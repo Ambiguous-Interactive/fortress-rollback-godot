@@ -273,3 +273,36 @@ occupancy and tag observations for #61. The [P2P oracle](oracle-p2p.md) compares
 production byte-session recovery against pinned upstream packet delivery.
 [#59](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/59)
 owns the broader differential envelope.
+
+## Confirmed input overwrite model check
+
+The queue must reject a conflicting sample for an already confirmed frame and
+retain both original tagged values. The bounded scenario uses capacity three,
+one-byte values from zero through three, frames zero through two, and no frame
+delay. Every add is followed by exact confirmed reads of all three frame tags.
+The final legal add must succeed after the conflicting resend.
+
+The checker projects those production observations onto the pinned
+`InputQueue.tla` add transition. An accepted add must take the model action.
+A refused add may leave the model unchanged only when that action is disabled.
+TLC must consume the complete observed trace. A control changes the refused
+add to an accepted overwrite and changes its observed confirmed value. TLC
+must reject that step after consuming the valid prefix.
+
+```sh
+python3 scripts/oracle/queue_formal.py --godot "$editor" --offline
+```
+
+Nightly runs this check on both pinned Godot versions. The receipt binds the
+source model, Java and TLC versions, observer, generated configurations,
+scenario and trace. Two fresh Godot processes must agree across 16 queue
+operations before projection. TLC walks four transitions and reaches five
+distinct states. The overwrite control stops at the third transition with
+three distinct states. The generated trace has one successor per step and
+uses deadlock checking with a terminal stuttering step. It assumes no fairness.
+
+This checks the tagged bytes read after each add and the accept or reject
+outcome. Hidden queue fields, delay changes, wraparound, prediction, freeze,
+reclamation and rollback stay outside this projection. The upstream
+`Rollback.tla` receive action does not itself guard already confirmed rows.
+The control uses the sequential-add guard in `InputQueue.tla`.
