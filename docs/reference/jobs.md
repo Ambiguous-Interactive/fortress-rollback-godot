@@ -89,8 +89,8 @@ The `direct` job's 26 labels pack into 14 waves. `clean` and `faults` stay
 exclusive at eight live pages each, `corrupt`, `default` and `mixed-disabled`
 share one wave, and the 21 `peer-drop` labels share 11 waves. The `mixed` job's four labels keep four waves because every eight-page
 label excludes every other; its wall shape is unchanged by this change.
-The merge-group Chromium `mixed` part also runs the three two-page
-`recording-asymmetric` rooms under the same eight-page cap.
+Chromium qualification also runs three two-page `recording-asymmetric` rooms
+under the same eight-page cap.
 
 Every packed wave member runs under its own cancellation handle (#397). An
 interrupt in the joining caller — the launcher's own watchdog or an
@@ -138,6 +138,33 @@ their exclusive waves predict). The recorded
 this file already documents as incomparable; the standing measure for this
 family is now the per-job table and the two consecutive warm-key runs the
 #148/#164 acceptance names, with the gates themselves unchanged.
+
+## Chromium transport lane balance
+
+In grouped run 46196900734, `recording-asymmetric` took 72 seconds on Godot
+4.3 and 95 seconds on 4.7.2.
+The 4.7.2 `mixed` witness step took 238 seconds. Moving `recording-asymmetric`
+to `clean` packs it with two three-page labels. Moving `peer-drop-room-after-drop`
+to `mixed` pairs it with the four-page overlap witness. The two new waves peak
+at eight and seven live pages. [Grouped run](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46196900734)
+
+One local comparison per pin used the same pinned server, Chromium pair,
+editor, export templates and six CPUs on an arm64 development host. The
+4.3 control ran first, and the 4.7.2 candidate ran first. For each lane, run the
+browser witness with `--offline --version <pin>` and
+the `--label` values in `qualification_transport.py` before and after the swap.
+Measure each invocation through receipt publication. [Browser witness command](../signalfish-webrtc.md)
+
+| Godot | Clean before | Mixed before | Clean after | Mixed after |
+| --- | ---: | ---: | ---: | ---: |
+| 4.3 | 100.6 s | 131.8 s | 76.4 s | 78.1 s |
+| 4.7.2 | 63.4 s | 90.2 s | 77.9 s | 71.2 s |
+
+Each pair ran ten labels and sixteen rooms. The receipts agree on the pinned
+source and tool inventories, canonical recording bytes, and 24 mutation
+diagnostics. Both new waves passed on a shared two-CPU mask. The local
+timings include setup and host variation. Hosted latency and runner cost
+use a separate measurement window under #451.
 
 ## Negative-control job deadline
 
