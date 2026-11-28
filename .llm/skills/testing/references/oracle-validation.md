@@ -127,6 +127,9 @@ A corruption control may desync before capture; require its typed cause and inde
 Keep the observed first failure separate from later cleanup termination. A stopped counterpart cannot replace the required desync or erase canonical history.
 For held packets, keep publication, release and socket consumption clocks separate. Bind a positive COMMIT to its real routes and the recipients' installed history.
 Fence both browser endpoints at the recovered prefix before releasing new input.
+For renderer qualification, sample the browser compositor before and after a
+known state change. Console silence and post-draw events can coexist with stale
+pixels. Bind the final sample to independently verified state.
 Join a held relay carrier to its exact browser message. Require a unique candidate for SDK admission when the SDK reports envelope bytes alone.
 When extending a browser witness, run the workflow's actual engine and browser axes.
 Swap the browser assignments in a mixed receipt while preserving its browser inventory.
