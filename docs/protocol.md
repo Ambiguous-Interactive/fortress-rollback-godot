@@ -54,7 +54,7 @@ roster slots to authenticated transport senders belong to the endpoint.
 | Offset | Field | Width |
 | --- | --- | --- |
 | 0 | ASCII `FRGP` | 4 bytes |
-| 4 | Layout version, exactly 2 | u16 |
+| 4 | Layout version, exactly 3 | u16 |
 | 6 | Message kind | u8 |
 | 7 | Flags, exactly 0 | u8 |
 | 8 | Session identity | 16 bytes |
@@ -157,9 +157,9 @@ byte boundaries support inputs wider than a chunk. This plan is immutable for
 the operation. Its `cut_digest` also announces the final candidate once available;
 a separate candidate packet cannot take the donor's publication slot. Data arriving
 before its plan is ignored and recovered by retry. The barrier is a Godot-scoped
-tier: the pinned source keeps its coordinated drop in a different byte layout,
-so the eleven pinned kinds keep the golden fixtures and this kind has its own
-round-trip and rejection coverage.
+tier. The pinned source keeps its coordinated drop in a different byte layout.
+The codec fixtures include a witnessed inventory report, a donor plan and a
+history chunk for the Godot layout.
 
 An input packet carries at least one complete frame and one slot. `players`
 contains strictly increasing, unique slot indices in the fixed roster.
@@ -261,7 +261,7 @@ keeps a fixed roster. Compression, fragmentation/snapshot transport, spectators,
 hot join and transparent recovery remain outside this codec release.
 
 [Independent golden fixtures](../tests/fixtures/protocol/golden.json) encode
-all eleven kinds with a separate Python fixed-width layout. The
+all twelve kinds with a separate Python fixed-width layout. The
 [codec suite](../tests/unit/test_protocol_codec.gd) checks those bytes, ownership,
 malformed prefixes/counts, negotiated bounds and semantic field preservation.
 Runtime endpoint integration and supported native/browser release validation

@@ -6,12 +6,13 @@ const Types = preload("res://addons/fortress_rollback/protocol/protocol_types.gd
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["golden", "truncation", "malformed", "limits", "types", "ownership", "semantics", "hostile_bytes"])
+	return PackedStringArray(["golden", "barrier_golden", "truncation", "malformed", "limits", "types", "ownership", "semantics", "hostile_bytes"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
 	match name:
 		"golden": _golden(context)
+		"barrier_golden": _barrier_golden(context)
 		"truncation": _truncation(context)
 		"malformed": _malformed(context)
 		"limits": _limits(context)
@@ -24,13 +25,13 @@ func run_case(name: String, context: RefCounted) -> void:
 
 func _fixtures() -> Dictionary:
 	var fixture: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/protocol/golden.json"))
-	for kind: String in fixture.packets:
-		fixture.packets[kind] = "".join(fixture.packets[kind])
+	for key: String in fixture.packets:
+		fixture.packets[key] = "".join(fixture.packets[key])
 	return fixture
 
 
-func _message(kind: int) -> RefCounted:
-	var message: RefCounted = Types.Message.new()
+func _message(kind: int) -> Types.Message:
+	var message: Types.Message = Types.Message.new()
 	message.kind = kind
 	message.session_id = "000102030405060708090a0b0c0d0e0f".hex_decode()
 	message.sender_id = "1011121314151617".hex_decode()
@@ -61,32 +62,79 @@ func _message(kind: int) -> RefCounted:
 
 func _golden(context: RefCounted) -> void:
 	var fixture: Dictionary = _fixtures()
-	var limits: RefCounted = Types.Limits.new()
+	var limits: Types.Limits = Types.Limits.new()
 	for kind: int in range(1, 12):
-		var expected: PackedByteArray = fixture.packets[str(kind)].hex_decode()
-		var encoded: RefCounted = Codec.encode(_message(kind), limits)
-		context.equal(encoded.code, 0, "golden encode %d" % kind)
-		context.bytes_equal(encoded.bytes, expected, kind, "independent golden")
-		var decoded: RefCounted = Codec.decode(expected, limits)
-		context.equal(decoded.code, 0, "golden decode %d" % kind)
-		if decoded.code == 0:
-			context.equal(decoded.message.kind, kind, "kind preserved")
-			var projected: RefCounted = Codec.semantic_projection(decoded.message, limits)
-			context.equal(projected.code, 0, "projection validated")
-			context.equal(JSON.stringify(projected.projection, "", true), JSON.stringify(_integers(fixture.projections[str(kind)]), "", true), "independent semantic projection")
-			context.bytes_equal(Codec.encode(decoded.message, limits).bytes, expected, kind, "canonical round trip")
-		context.state(kind, encoded.bytes)
+		_assert_golden(context, fixture, str(kind), _message(kind), limits)
 	context.bytes_equal(Codec.encode_config(Types.Config.new(), limits).bytes, fixture.config.hex_decode(), 0, "config golden")
 
 
+func _barrier_golden(context: RefCounted) -> void:
+	var fixture: Dictionary = _fixtures()
+	var limits: Types.Limits = Types.Limits.new()
+	limits.player_count = 4
+
+	var report: Types.Message = _barrier_message(2, 1, 0x0102038b, 0x01020303)
+	report.witnessed = 1
+	report.chunk_count = 17
+	report.bytes = "010201ffffffffffffffff03040302018b030201".hex_decode()
+	_assert_golden(context, fixture, "12_inventory_report", report, limits)
+
+	var plan: Types.Message = _barrier_message(1, 5, 0x0102038c, 0x01020304)
+	plan.cut_digest = 0x123456789abcdef0
+	# The plan assigns slot 2 a 272-byte budget, leaving two bytes in the final chunk.
+	plan.bytes = "021001".hex_decode()
+	_assert_golden(context, fixture, "12_history_plan", plan, limits)
+
+	var chunk: Types.Message = _barrier_message(3, 5, 0x0102038c, 0x01020304)
+	chunk.available_through = 2
+	chunk.chunk_index = 1
+	chunk.chunk_count = 2
+	chunk.bytes = "80ff".hex_decode()
+	_assert_golden(context, fixture, "12_history_chunk", chunk, limits)
+
+
+func _barrier_message(phase: int, stage: int, cut: int, bound: int) -> Types.Message:
+	var message: Types.Message = _message(Types.Kind.DROP_BARRIER)
+	message.phase = phase
+	message.stage = stage
+	message.reason = 0
+	message.coordinator_generation = 0x1234
+	message.operation = 0x89abcdef
+	message.target_set_digest = 0x725364758697a8b9
+	message.participants_digest = 0x6fedcba987654321
+	message.cut = cut
+	message.bound = bound
+	message.data = "01785603bc9a".hex_decode()
+	return message
+
+
+func _assert_golden(context: RefCounted, fixture: Dictionary, key: String, message: Types.Message, limits: Types.Limits) -> void:
+	var expected: PackedByteArray = fixture.packets[key].hex_decode()
+	var encoded: Types.Result = Codec.encode(message, limits)
+	context.equal(encoded.code, 0, "golden encode " + key)
+	context.bytes_equal(encoded.bytes, expected, message.kind, "independent golden " + key)
+	var decoded: Types.Result = Codec.decode(expected, limits)
+	context.equal(decoded.code, Types.Code.OK, "golden decode " + key)
+	if decoded.code == Types.Code.OK:
+		context.equal(decoded.message.kind, message.kind, "kind preserved " + key)
+		var projected: Types.Result = Codec.semantic_projection(decoded.message, limits)
+		context.equal(projected.code, Types.Code.OK, "projection validated " + key)
+		var projection: String = JSON.stringify(_integers(fixture.projections[key]), "", true)
+		context.equal(JSON.stringify(projected.projection, "", true), projection, "independent semantic projection " + key)
+		context.bytes_equal(Codec.encode(decoded.message, limits).bytes, expected, message.kind, "canonical round trip " + key)
+	context.state(message.kind, encoded.bytes)
+
+
 func _truncation(context: RefCounted) -> void:
-	var limits: RefCounted = Types.Limits.new()
-	for text: String in _fixtures().packets.values():
-		var packet: PackedByteArray = text.hex_decode()
+	var limits: Types.Limits = Types.Limits.new()
+	var packets: Dictionary = _fixtures().packets
+	for key: String in packets:
+		limits.player_count = 4 if key.begins_with("12_") else 2
+		var packet: PackedByteArray = packets[key].hex_decode()
 		for size: int in range(packet.size()):
-			context.equal(Codec.decode(packet.slice(0, size), limits).code != 0, true, "every truncation %d/%d" % [size, packet.size()])
+			context.equal(Codec.decode(packet.slice(0, size), limits).code != 0, true, "truncation %s %d/%d" % [key, size, packet.size()])
 		packet.append(0)
-		context.equal(Codec.decode(packet, limits).code != 0, true, "trailing garbage")
+		context.equal(Codec.decode(packet, limits).code != 0, true, "trailing garbage " + key)
 
 
 func _mutated(context: RefCounted, kind: int, offset: int, replacement: PackedByteArray, label: String) -> void:

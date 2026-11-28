@@ -2,7 +2,8 @@
   "provenance": [
     "Independent Python struct little-endian fixed-width layout.",
     "Core/config/status semantics: fortress f13cd5c0f2815926785a395947e18da0dbea0dd8.",
-    "Godot wire v3; no Rust bincode interoperability."
+    "Godot wire v3; no Rust bincode interoperability.",
+    "DROP_BARRIER fixtures follow the Godot layout in docs/protocol.md."
   ],
   "config": "02010000003c000000080000003c000000010000000100000001000000800000000000000000000000000000000000000000",
   "packets": {
@@ -41,6 +42,19 @@
     ],
     "11": [
       "4652475003000b00000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0d000000ffffffff02ffffffffffffff7f"
+    ],
+    "12_inventory_report": [
+      "4652475003000c00000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f580000000201000000003412efcdab89b9a8978675645372",
+      "8b03020103030201ffffffff00000000000000000000110001000600000001785603bc9a14000000010201ffffffffffffffff03040302018b03020121436587",
+      "a9cbed6f"
+    ],
+    "12_history_plan": [
+      "4652475003000c00000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f470000000105000000003412efcdab89b9a8978675645372",
+      "8c03020104030201fffffffff0debc9a785634120000000000000600000001785603bc9a0300000002100121436587a9cbed6f"
+    ],
+    "12_history_chunk": [
+      "4652475003000c00000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f460000000305000000003412efcdab89b9a8978675645372",
+      "8c030201040302010200000000000000000000000100020000000600000001785603bc9a0200000080ff21436587a9cbed6f"
     ]
   },
   "projections": {
@@ -186,6 +200,78 @@
         -1,
         2147483647
       ]
+    },
+    "12_inventory_report": {
+      "kind": 12,
+      "session_id": "000102030405060708090a0b0c0d0e0f",
+      "sender_id": "1011121314151617",
+      "connection_id": "18191a1b1c1d1e1f",
+      "phase": 2,
+      "stage": 1,
+      "operation": 2309737967,
+      "coordinator": 0,
+      "coordinator_generation": 4660,
+      "target_set_digest": "725364758697a8b9",
+      "participants_digest": "6fedcba987654321",
+      "cut": 16909195,
+      "bound": 16909059,
+      "available_through": -1,
+      "cut_digest": "0",
+      "chunk_index": 0,
+      "chunk_count": 17,
+      "slots": [
+        1,
+        3
+      ],
+      "bytes": "010201ffffffffffffffff03040302018b030201"
+    },
+    "12_history_plan": {
+      "kind": 12,
+      "session_id": "000102030405060708090a0b0c0d0e0f",
+      "sender_id": "1011121314151617",
+      "connection_id": "18191a1b1c1d1e1f",
+      "phase": 1,
+      "stage": 5,
+      "operation": 2309737967,
+      "coordinator": 0,
+      "coordinator_generation": 4660,
+      "target_set_digest": "725364758697a8b9",
+      "participants_digest": "6fedcba987654321",
+      "cut": 16909196,
+      "bound": 16909060,
+      "available_through": -1,
+      "cut_digest": "123456789abcdef0",
+      "chunk_index": 0,
+      "chunk_count": 0,
+      "slots": [
+        1,
+        3
+      ],
+      "bytes": "021001"
+    },
+    "12_history_chunk": {
+      "kind": 12,
+      "session_id": "000102030405060708090a0b0c0d0e0f",
+      "sender_id": "1011121314151617",
+      "connection_id": "18191a1b1c1d1e1f",
+      "phase": 3,
+      "stage": 5,
+      "operation": 2309737967,
+      "coordinator": 0,
+      "coordinator_generation": 4660,
+      "target_set_digest": "725364758697a8b9",
+      "participants_digest": "6fedcba987654321",
+      "cut": 16909196,
+      "bound": 16909060,
+      "available_through": 2,
+      "cut_digest": "0",
+      "chunk_index": 1,
+      "chunk_count": 2,
+      "slots": [
+        1,
+        3
+      ],
+      "bytes": "80ff"
     }
   }
 }
