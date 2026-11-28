@@ -1,15 +1,23 @@
 """Qualify WebKit canvas presentation without changing the Godot render loop."""
 
 from hashlib import sha256
+from io import BytesIO
+from zipfile import ZipFile
 
 
 _EXPLICIT_SWAP = b'explicitSwapControl:HEAP8[attributes+25]'
 _EMULATED_SWAP = b'if(contextAttributes.explicitSwapControl&&!contextAttributes.renderViaOffscreenBackBuffer)'
 
 
-def select_implicit_swap(glue):
+def select_implicit_swap(glue, templates):
     """Let WebKit present the WebGL canvas after Godot's render callback."""
+    with ZipFile(templates) as archive:
+        web_release = archive.read('templates/web_nothreads_release.zip')
+    with ZipFile(BytesIO(web_release)) as release:
+        expected = release.read('godot.js')
     original = glue.read_bytes()
+    if original != expected:
+        raise ValueError('exported Web glue differs from the pinned release template')
     if original.count(_EXPLICIT_SWAP) != 1 or original.count(_EMULATED_SWAP) != 1:
         raise ValueError('pinned Web template lacks the expected Emscripten presentation branch')
     changed = original.replace(_EXPLICIT_SWAP, b'explicitSwapControl:false')

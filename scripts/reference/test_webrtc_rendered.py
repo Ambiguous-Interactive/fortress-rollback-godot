@@ -2,9 +2,11 @@
 
 import copy
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 import tempfile
 import unittest
+from zipfile import ZipFile
 
 from browser.webrtc_rendered import select_implicit_swap, validate_rendering
 
@@ -13,20 +15,29 @@ class RenderedWebKitEvidence(unittest.TestCase):
     def test_implicit_swap_changes_only_the_pinned_presentation_selector(self):
         selector = b'explicitSwapControl:HEAP8[attributes+25]'
         expected_branch = b'if(contextAttributes.explicitSwapControl&&!contextAttributes.renderViaOffscreenBackBuffer)'
-        original = b';'.join((b'untouched', selector, expected_branch))
+        original = (b'function configure(){var contextAttributes={' + selector + b'};' + expected_branch
+                    + b'{contextAttributes.renderViaOffscreenBackBuffer=true}return contextAttributes}')
         patched = original.replace(selector, b'explicitSwapControl:false')
+        web_release = BytesIO()
+        with ZipFile(web_release, 'w') as release:
+            release.writestr('godot.js', original)
         with tempfile.TemporaryDirectory() as directory:
             glue = Path(directory) / 'index.js'
+            templates = Path(directory) / 'templates.zip'
+            with ZipFile(templates, 'w') as archive:
+                archive.writestr('templates/web_nothreads_release.zip', web_release.getvalue())
             glue.write_bytes(original)
-            self.assertEqual(select_implicit_swap(glue), {
+            self.assertEqual(select_implicit_swap(glue, templates), {
                 'original_glue_sha256': sha256(original).hexdigest(),
                 'implicit_swap_glue_sha256': sha256(patched).hexdigest(),
             })
             self.assertEqual(glue.read_bytes(), patched)
-            for unsupported in (patched, original + selector, selector):
+            mutated_body = original.replace(b'renderViaOffscreenBackBuffer=true', b'renderViaOffscreenBackBuffer=false')
+            tokens_in_comment = b'/* ' + selector + b';' + expected_branch + b' */'
+            for unsupported in (patched, mutated_body, tokens_in_comment):
                 glue.write_bytes(unsupported)
-                with self.subTest(unsupported=unsupported), self.assertRaisesRegex(ValueError, 'expected Emscripten presentation'):
-                    select_implicit_swap(glue)
+                with self.subTest(unsupported=unsupported), self.assertRaisesRegex(ValueError, 'differs from the pinned release'):
+                    select_implicit_swap(glue, templates)
                 self.assertEqual(glue.read_bytes(), unsupported)
 
     def test_rendered_canvas_requires_distinct_initial_and_canonical_pixels_at_each_endpoint(self):

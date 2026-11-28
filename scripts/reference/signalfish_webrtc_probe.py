@@ -651,7 +651,9 @@ def main():
                         raise ValueError('transport clock regression incomplete')
                     recording_engine = engine_identity(clock_output, version, actual)
                     run(command + ['--export-release', 'Web', str(export / 'index.html')], environment, args.output / f'{version}-export.log')
-                    presentation = select_implicit_swap(export / 'index.js') if args.render_profile == 'implicit-swap' else None
+                    presentation = None
+                    if args.render_profile == 'implicit-swap':
+                        presentation = select_implicit_swap(export / 'index.js', sources[f'templates_{version}'])
                     export_before = inventory({'export': export})
                     def run_label(label, cancel):
                         started = time.monotonic()
