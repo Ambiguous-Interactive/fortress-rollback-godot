@@ -28,6 +28,11 @@ state and every supported post-state, including actual backlog and pacing advice
 Do not substitute a model's sentinel rules for runtime policy observations.
 Test each prediction boundary before confirmation and after confirmed frame
 zero. The two conditions can use different frame-distance calculations.
+For a long prediction-window witness, drain outbound acknowledgements while
+remote samples are withheld. This isolates prediction from the send queue's
+capacity. Keep the leading peer still while the late peer catches up so one
+ordered repair can cover the accumulated arrivals. Capture any pacing events
+that the longer profile brings into scope.
 Label synthetic bootstrap separately, retain startup counterexamples, and require
 transition-control rejection inside the actual observed suffix, not only its setup.
 When a detailed observation stream accompanies a smaller comparison projection, validate its complete

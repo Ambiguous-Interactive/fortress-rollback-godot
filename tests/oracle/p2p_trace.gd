@@ -420,7 +420,7 @@ func _valid(value: Variant) -> bool:
 	if not _fields(value, required):
 		return false
 	for field: String in ["format", "players", "input_delay", "max_prediction"]:
-		var bounds: Array = {"format": [1, 1], "players": [2, 8], "input_delay": [0, 2], "max_prediction": [2, 8]}[field]
+		var bounds: Array = {"format": [1, 1], "players": [2, 8], "input_delay": [0, 2], "max_prediction": [2, Config.MAX_WINDOW]}[field]
 		if not _integer(value[field], bounds[0], bounds[1]):
 			return false
 	# Explicit non-default input width: only the compared representative set is accepted.
@@ -460,7 +460,7 @@ func _valid(value: Variant) -> bool:
 		if value.has("lifecycle"):
 			return false
 	if value.has("queue_capacity"):
-		if not _integer(value.queue_capacity, 2, 128):
+		if not _integer(value.queue_capacity, 2, 2 * (Config.MAX_WINDOW + 2) + 2):
 			return false
 	# The peer session refuses any agreed initial delay above its own unclamped bound.
 	var capacity_bound: int = int(value.queue_capacity) if value.has("queue_capacity") else 128

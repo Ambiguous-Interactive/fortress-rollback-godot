@@ -35,8 +35,9 @@ cut supply the basis. Duplicate JSON keys are rejected before projection.
 
 ## Source-only profile audits
 
-The default Rust, Python and Godot comparison profile accepts prediction windows
-2 through 8. Windows zero and one are rejected by both default executables.
+The default Rust, Python and Godot scenario grammar accepts prediction windows
+2 through 128 with sufficient input queue capacity. Windows zero and one are
+rejected by both default executables.
 For development audits of upstream low-window behavior, the Rust source adapter
 has an explicit mode:
 
@@ -163,7 +164,7 @@ and delay two; and loss, reorder/duplicate, prediction stall/recovery and retry
 cases for 2, 4 and 8 peers. Loss drops the first input and ACK flight. Retry
 checks exactly 200000 microseconds versus 200001, then drops ACKs and checks the
 next exact interval and interval-plus-one. Duplicate packets do not manufacture
-new input progress. Seven two-peer scenarios exercise every compared window from two through eight.
+new input progress. Eight two-peer scenarios exercise windows two through eight and 128.
 For each window, the receipt names the last admissible speculative advance,
 the first blocked call and its first staged input packet, and a blocked
 retry that sends nothing. The receipt links the remote frame-zero sample
@@ -176,6 +177,12 @@ frame. Full mesh receipts require these observations from both runtimes
 once per window, alongside canonical-state and packet comparison.
 Controls reject premature advancement, early or duplicate publication,
 an incorrect delivery, a missing LOAD and an extra resumed advance.
+At window 128, a 258-row input queue fits the peer's required history and input
+lead. The schedule delivers and acknowledges the first 128 outbound samples
+before the first blocked call. This keeps the ordinary packet-row limit and
+isolates the rollback cap while the receiving peer withholds its own inputs.
+After the first resumed advance, the lagging peer supplies its remaining
+original samples and the leading peer repairs them together.
 The three `mesh_<2,4,8>_window_8` schedules separately compare ordinary
 delivery at the largest compared window. Four multi-local layout scenarios compare couch co-op machines that
 own several local slots: `mesh_4_couch_2x2` and `mesh_6_split_2x2x2` compare
@@ -189,7 +196,7 @@ also drop an owned slot from a flight's player list and flip a non-leading
 input chunk. Four non-default input-width scenarios compare the width axis:
 `mesh_2_width_1` holds the smallest supported row, `mesh_4_width_1_loss` runs
 the loss fault under it, `mesh_4_width_32` carries one 32-byte input per slot,
-and `mesh_8_width_32_window_8` holds the maximum comparable prediction window
+and `mesh_8_width_32_window_8` holds the default prediction window
 at the wide width and full mesh size. `width_row` and `width_tail` negative
 controls flip a wide row's leading and final byte, and the scenario grammar
 rejects unsupported widths
@@ -627,8 +634,8 @@ with no cross-policy parity claim. Extra earlier triggers or later submitted
 operations invalidate the projection. Runtime tests separately verify frozen
 postterminal API calls and bounded terminal notification.
 
-The comparison profile remains prediction windows 2 through 8. A source-only
-zero-window checksum audit advances without SAVE requests or checksum reports.
+A source-only zero-window checksum audit advances without SAVE requests or
+checksum reports.
 Godot captures additional zero-window SAVE callbacks to provide usable checksums;
 that stronger runtime behavior is an explicit extension outside this comparison.
 Unknown or stale pong hardening, hostile peer policies, bounded diagnostic

@@ -27,7 +27,7 @@ class ScheduleHintTests(unittest.TestCase):
         from p2p_prediction import StallCase, require_complete_windows
 
         windows = sorted(builder.window for builder in case_builders(None).values() if isinstance(builder, StallCase))
-        self.assertEqual(windows, list(range(2, 9)))
+        self.assertEqual(windows, [*range(2, 9), 128])
         require_complete_windows(reversed(windows))
         for incomplete in ([], windows[:-1], [*windows, windows[0]], [*windows[1:], windows[-1]]):
             with self.subTest(windows=incomplete), self.assertRaisesRegex(ValueError, 'prediction witness inventory'):

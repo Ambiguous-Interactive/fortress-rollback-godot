@@ -4,7 +4,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 
-WINDOWS = range(2, 9)
+WINDOWS = (*range(2, 9), 128)
 
 
 @dataclass(frozen=True)
@@ -25,7 +25,7 @@ class StallCase:
 
 def require_complete_windows(windows):
     if sorted(windows) != list(WINDOWS):
-        raise ValueError('prediction witness inventory must cover each window from 2 through 8 once')
+        raise ValueError(f'prediction witness inventory must cover each selected window once: {WINDOWS}')
 
 
 def _input_row(packet, sender, frame):

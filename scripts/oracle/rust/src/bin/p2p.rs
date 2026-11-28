@@ -277,11 +277,12 @@ where [u8; N]: Copy + Clone + PartialEq + Eq + Default + Serialize + Deserialize
   // eight-peer default-ring wrap flood needs 16324 measured operations (129
   // confirmed boundaries at the full mesh's two packets per peer pair per
   // round), so the deliberate #379 raise admits it with margin.
-  if scenario.format!=1 || !(2..=8).contains(&scenario.players)||scenario.input_delay>2||!((if profile_audit {0}else{2})..=8).contains(&scenario.max_prediction)
+  let prediction_range = if profile_audit { 0..=8 } else { 2..=128 };
+  if scenario.format!=1 || !(2..=8).contains(&scenario.players)||scenario.input_delay>2||!prediction_range.contains(&scenario.max_prediction)
  ||scenario.operations.is_empty()||scenario.operations.len()>20000{return Err("scenario bounds".into());}
  // An omitted profile keeps the 128-row default; an explicit one configures both adapters' rings.
  let capacity=match scenario.queue_capacity {None=>128,Some(n)=>n};
- if !(2..=128).contains(&capacity){return Err("scenario bounds".into());}
+ if !(2..=262).contains(&capacity){return Err("scenario bounds".into());}
  if let Some(l)=&scenario.lifecycle {if l.quality_us<1000||l.keepalive_us<1000||l.notify_us==0||l.notify_us>=l.timeout_us||l.timeout_us>10000000
   ||l.quality_us>100000000||l.keepalive_us>100000000||l.checksum_interval>60||l.divergent_peer< -1
   ||l.divergent_peer>=scenario.players as i32{return Err("lifecycle bounds".into());}}

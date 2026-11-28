@@ -215,6 +215,10 @@ def process_controls(binary, engine, scenario, expected, actual, directory, *, s
     mutants['exponent_format'] = json.dumps(scenario).replace('"format": 1,', '"format": 1e0,', 1)
     for window in (0, 1):
         mutants['low_prediction_' + str(window)] = dict(scenario, max_prediction=window)
+    mutants['prediction_above_limit'] = dict(scenario, max_prediction=129, queue_capacity=262)
+    mutants['prediction_default_queue'] = dict(scenario, max_prediction=128)
+    mutants['prediction_short_queue'] = dict(scenario, max_prediction=128, queue_capacity=256)
+    mutants['queue_above_limit'] = dict(scenario, max_prediction=128, queue_capacity=263)
     controls = []
     for name, value in mutants.items():
         payload = value if type(value) is str else json.dumps(value)

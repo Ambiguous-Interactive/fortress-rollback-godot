@@ -674,8 +674,10 @@ class P2PContractTests(unittest.TestCase):
                     'operations': [step, {'kind': 'delay', 'peer': 0, 'delay': 6}]}
         validate_scenario(original)
         validate_scenario(dict(deepcopy(original), queue_capacity=128))
+        validate_scenario(dict(original, max_prediction=128, queue_capacity=258, operations=[step]))
         validate_scenario(dict(deepcopy(original), queue_capacity=16, operations=[step]))
-        for mutate in (lambda x: x.update(queue_capacity=5), lambda x: x.update(queue_capacity=129),
+        for mutate in (lambda x: x.update(queue_capacity=5), lambda x: x.update(queue_capacity=263),
+                       lambda x: x.update(max_prediction=129, queue_capacity=262), lambda x: x.update(max_prediction=128, queue_capacity=256),
                        lambda x: x.update(queue_capacity=True), lambda x: x.update(queue_capacity=9.0),
                        lambda x: x.update(queue_capacity=None),
                        lambda x: x.update(queue_capacity=8), lambda x: x.update(input_delay=1),
