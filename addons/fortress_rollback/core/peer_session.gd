@@ -483,11 +483,9 @@ func _prepare_step(now_us: Variant, local_inputs: Variant) -> Types.Result:
 		if result.code != Types.Code.OK:
 			_busy = false
 			return Types.Result.new(result.code)
-	var scheduled: int = _core.scheduled_local_input(_config.local_players[0]).frame
-	var data: PackedByteArray = PackedByteArray()
-	for player: int in _config.local_players:
-		data.append_array(_core.scheduled_local_input(player).bytes)
 	var statuses: Array[T.Status] = _statuses()
+	var scheduled: int = statuses[_config.local_players[0]].last_frame
+	var data: PackedByteArray = _core._pack_scheduled_local_inputs(_config.local_players)
 	for index: int in range(_ids.size()):
 		if _is_gone(index):
 			continue

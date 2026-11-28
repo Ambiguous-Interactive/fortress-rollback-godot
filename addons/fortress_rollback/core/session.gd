@@ -237,6 +237,14 @@ func scheduled_local_input(player: int) -> Types.InputResult:
 	return result
 
 
+# Use the peer's wire order, which can differ from declaration order.
+func _pack_scheduled_local_inputs(local_players: PackedInt32Array) -> PackedByteArray:
+	var row: PackedByteArray = PackedByteArray()
+	for player: int in local_players:
+		row.append_array(_samples[player])
+	return row
+
+
 func _scheduled_local_input_code(player: int) -> int:
 	if _config == null:
 		return Code.NOT_CONFIGURED
