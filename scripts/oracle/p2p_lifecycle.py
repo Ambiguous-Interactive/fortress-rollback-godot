@@ -2,6 +2,8 @@
 from contract import fields, integer, hex_bytes
 from source_wire import checksum_basis
 
+WRAPPED_CHECKSUM_FRAME = 180
+
 
 def settings(value, players):
     fields(value, 'quality_us keepalive_us notify_us timeout_us checksum_interval divergent_peer', 'lifecycle')
@@ -196,6 +198,8 @@ CORPUS_REQUIREMENTS = {
     'checksums_diverge': ('checksum_report nonzero_checksum desync_detected',
                           'checksum_payload terminal_peer terminal_earlier terminal_unfrozen invented_self_extension '
                           'desync_frame desync_local_checksum desync_remote_checksum duplicate_remote_extension duplicate_goodbye'),
+    'checksums_diverge_wrapped': ('checksum_report nonzero_checksum desync_detected repair_load',
+                                  'checksum_payload desync_frame desync_event_removed'),
     'pacing_skew': ('quality_report quality_reply wait_recommendation nonzero_advantage stats_transition',
                     'quality_advantage quality_ping quality_pong wait_payload')}
 
@@ -234,4 +238,58 @@ def corpus_evidence(name, source, controls):
             raise ValueError(f'corpus {name}: missing required control {mutation}')
     if name in {'checksums_match', 'checksums_repair'} and counts['desync_detected']:
         raise ValueError(f'corpus {name}: unexpected desync')
-    return {'required_observations': {key: counts[key] for key in required.split()}, 'required_controls': mutations.split()}
+    evidence = {'required_observations': {key: counts[key] for key in required.split()}, 'required_controls': mutations.split()}
+    if name == 'checksums_diverge_wrapped':
+        evidence['wrapped_desync'] = wrapped_desync(source)
+    return evidence
+
+
+def wrapped_desync(trace):
+    operations = trace['scenario']['operations']
+    final = trace['records'][-1]
+    mismatch = next((event for event in final['events'] if event['kind'] == 'desync_detected'), None)
+    if mismatch is None or len(operations) < 2 or operations[-1]['kind'] != 'step':
+        raise ValueError('wrapped desync missed the terminal step')
+    reports = [trace['packets'][op['packet']] for op in operations if op['kind'] == 'deliver'
+               and trace['packets'][op['packet']]['semantic']['kind'] == 'checksum_report']
+    report = trace['packets'][operations[-2]['packet']] if operations[-2]['kind'] == 'deliver' else None
+    if (reports != [report] or report is None
+            or (report['from'], report['to'], report['semantic']['frame'], report['semantic']['checksum'])
+            != (mismatch['peer'], final['peer'], WRAPPED_CHECKSUM_FRAME, mismatch['remote_checksum'])
+            or mismatch['frame'] != WRAPPED_CHECKSUM_FRAME or mismatch['local_checksum'] == mismatch['remote_checksum']):
+        raise ValueError('wrapped desync did not compare the sole late checksum receipt')
+    earlier_packets = (trace['packets'][packet_id] for record in trace['records'][:-2] if record['peer'] == final['peer']
+                       for packet_id in record['outgoing'])
+    if not any((packet['from'], packet['to'], packet['semantic'])
+               == (final['peer'], mismatch['peer'], {'kind': 'checksum_report', 'frame': WRAPPED_CHECKSUM_FRAME, 'checksum': mismatch['local_checksum']})
+               for packet in earlier_packets):
+        raise ValueError('wrapped desync missed the local checksum publication before receipt')
+    repairs = sum(request['kind'] == 'load' and request['frame'] >= 128
+                  for record in trace['records'][:-1] if record['peer'] == final['peer'] for request in record['requests'])
+    if repairs == 0 or final['pre_confirmed'] < WRAPPED_CHECKSUM_FRAME:
+        raise ValueError('wrapped desync missed corrected confirmed history')
+    delayed_rounds = wrapped_deliveries(trace)
+    if delayed_rounds[final['peer']] or delayed_rounds[mismatch['peer']] < 2:
+        raise ValueError('wrapped desync missed repeated asymmetric deliveries')
+    return {'frame': mismatch['frame'], 'receipt': final['index'] - 1, 'terminal': final['index'],
+            'wrapped_loads': repairs, 'wrapped_delayed_rounds_by_sender': delayed_rounds}
+
+
+def wrapped_deliveries(trace):
+    """Count post-wrap rounds with inputs held for at least two receiver steps."""
+    steps = [0] * trace['scenario']['players']
+    delayed_rounds = [set() for _ in steps]
+    published = {}
+    for op, record in zip(trace['scenario']['operations'], trace['records']):
+        peer = record['peer']
+        if op['kind'] == 'step' and record['frame_after'] > 128:
+            steps[peer] += 1
+        if op['kind'] == 'deliver':
+            packet = trace['packets'][op['packet']]
+            if packet['semantic']['kind'] == 'input' and steps[peer] - published[packet['id']] >= 2:
+                delayed_rounds[packet['from']].add(record['frame_after'])
+        for packet_id in record['outgoing']:
+            packet = trace['packets'][packet_id]
+            if packet['semantic']['kind'] == 'input':
+                published[packet_id] = steps[packet['to']]
+    return [len(rounds) for rounds in delayed_rounds]

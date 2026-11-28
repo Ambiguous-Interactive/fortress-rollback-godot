@@ -1,9 +1,10 @@
 """Lifecycle schedules are built from actual public source packet inventories."""
 from p2p_contract import validate_scenario
+from p2p_lifecycle import WRAPPED_CHECKSUM_FRAME
 
 NAMES = ('control_boundaries', 'quality_echo_resume', 'quality_rtt_advantage', 'disconnect_boundary',
          'partition_one_way', 'partition_heal', 'partition_heal_mesh', 'partition_heal_mesh8', 'partition_fairness',
-         'checksums_match', 'checksums_repair', 'checksums_diverge', 'pacing_skew')
+         'checksums_match', 'checksums_repair', 'checksums_diverge', 'checksums_diverge_wrapped', 'pacing_skew')
 
 
 def corpus(binary, observe, selected=None):
@@ -17,6 +18,8 @@ def build(binary, observe, name):
         settings.update(checksum_interval=2, quality_us=100000000, keepalive_us=100000000)
     if name == 'checksums_diverge':
         settings['divergent_peer'] = 1
+    if name == 'checksums_diverge_wrapped':
+        settings.update(checksum_interval=60, divergent_peer=1)
     if name == 'pacing_skew':
         settings.update(notify_us=5000000, timeout_us=10000000)
     if name == 'partition_one_way':
@@ -31,9 +34,9 @@ def build(binary, observe, name):
         scenario['operations'].append(dict(kind=kind, now_us=now, **kwargs))
         if refresh:
             latest = observe(binary, scenario)
-    def step(peer, at=None):
+    def step(peer, at=None, refresh=True):
         frame = next((r['frame_after'] for r in reversed(latest['records']) if r['peer'] == peer), 0) if latest else 0
-        append('step', peer=peer, bytes=((frame + 1) * (peer + 1) * 17).to_bytes(4, 'little').hex(), at=at)
+        append('step', peer=peer, bytes=((frame + 1) * (peer + 1) * 17).to_bytes(4, 'little').hex(), at=at, refresh=refresh)
     def flush(reverse=False):
         nonlocal latest
         for _ in range(20):
@@ -315,6 +318,19 @@ def build(binary, observe, name):
         append('poll', peer=0, at=5600000)
         append('poll', peer=1, at=5600001)
         append('poll', peer=2, at=5600002)
+    elif name == 'checksums_diverge_wrapped':
+        for frame in range(WRAPPED_CHECKSUM_FRAME + 3):
+            step(0, refresh=False)
+            step(1)
+            # Open staggered deliveries before the checksum sampling boundary so both peers sample frame 180.
+            hold_peer_one = frame < WRAPPED_CHECKSUM_FRAME and frame % 3 != 2
+            flush_around(lambda packet: packet['semantic']['kind'] == 'checksum_report' or (hold_peer_one and packet['from'] == 1))
+        report = next((packet for packet in latest['packets'] if packet['from'] == 1
+                       and packet['semantic']['kind'] == 'checksum_report' and packet['semantic']['frame'] == WRAPPED_CHECKSUM_FRAME), None)
+        if report is None:
+            raise ValueError('wrapped desync source did not publish the late checksum')
+        append('deliver', packet=report['id'])
+        step(0)
     else:
         for frame in range(48 if name == 'pacing_skew' else 14):
             if name == 'pacing_skew':

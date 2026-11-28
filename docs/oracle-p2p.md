@@ -164,8 +164,9 @@ and delay two; and loss, reorder/duplicate, prediction stall/recovery and retry
 cases for 2, 4 and 8 peers. Loss drops the first input and ACK flight. Retry
 checks exactly 200000 microseconds versus 200001, then drops ACKs and checks the
 next exact interval and interval-plus-one. Duplicate packets do not manufacture
-new input progress. Eight two-peer scenarios exercise windows two through eight and 128.
-For each window, the receipt names the last admissible speculative advance,
+new input progress. Nine two-peer scenarios exercise windows two through eight
+and 128. Window 128 runs with both 4-byte and 32-byte inputs.
+For each window and width, the receipt names the last admissible speculative advance,
 the first blocked call and its first staged input packet, and a blocked
 retry that sends nothing. The receipt links the remote frame-zero sample
 to its original packet, delivery and acknowledgement. The peer stays at
@@ -174,13 +175,14 @@ resimulate exactly the withheld prefix. The first resumed step loads
 frame one, consumes the staged sample once and ends at the next frame.
 Both peers confirm through at least the last initially speculative input
 frame. Full mesh receipts require these observations from both runtimes
-once per window, alongside canonical-state and packet comparison.
+once per profile, alongside canonical-state and packet comparison.
 Controls reject premature advancement, early or duplicate publication,
 an incorrect delivery, a missing LOAD and an extra resumed advance.
 At window 128, a 258-row input queue fits the peer's required history and input
-lead. The schedule delivers and acknowledges the first 128 outbound samples
-before the first blocked call. This keeps the ordinary packet-row limit and
-isolates the rollback cap while the receiving peer withholds its own inputs.
+lead. Both schedules deliver and acknowledge the first 128 outbound samples
+before the first blocked call. The 32-byte case drains at 32-row intervals to
+stay within the compressed byte bound. The receiving peer withholds its own
+inputs until after the blocked retry.
 After the first resumed advance, the lagging peer supplies its remaining
 original samples and the leading peer repairs them together.
 The three `mesh_<2,4,8>_window_8` schedules compare ordinary delivery at
@@ -328,23 +330,20 @@ The supported prediction window is eight; every peer must advance on all 133
 attempts. The scenario explicitly disables checksum exchange through its
 lifecycle settings. It does not change the source or production defaults.
 
-Both runtimes must execute repeated LOAD corrections, including a correction
-at or beyond frame 128, and retain at least 129 independently reconstructed
-canonical confirmed boundaries per peer. Ordered requests, packets, confirmation,
-inputs and statuses still pass the complete existing comparison. Additional
-controls remove wrapped LOAD evidence and corrupt a corrected canonical boundary;
-each must fail at its declared diagnostic. The existing source/tool identities,
-raw compressed-packet revalidation and fresh-process repeats apply unchanged.
+Both runtimes must execute a LOAD at or beyond frame 128 and retain at least
+129 independently reconstructed canonical confirmed boundaries per peer. The
+witness tracks each sender's contiguous original rows at each receiving peer.
+At every operation, it checks the reported confirmation against that frontier,
+the preceding confirmation, and the prediction window. It compares each
+delivered row with its original submission before counting it.
 
-This advances [#61](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/61)
+The controls alter confirmation during a late delivery, exceed the prediction
+window, corrupt a delivered row, remove wrapped LOAD evidence, and corrupt a
+corrected canonical boundary. Each control requires its declared diagnostic.
+This evidence supports the simulated profile and oracle work in
+[#34](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/34)
 and [#59](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/59).
-The issue's remaining acceptance is delivered elsewhere and closed: the
-global-floor reclamation, retained-floor side slot and the
-fast-local-high-water floor mutant compare through the session-engine
-differential (`sync-floor-probes`, PR #358), and the partition, heal and
-fairness-rotation schedules are lifecycle cases below. This scoped case alone
-still does not cover every queue profile at every roster size; the capacity
-axis has its own section.
+The capacity and lifecycle sections describe the other committed profiles.
 
 ## Non-power-of-two queue capacity
 
@@ -510,7 +509,7 @@ standalone Python validator — a denial-of-service guard, not a corpus limit.
 
 ## Lifecycle observations
 
-Ten additional two-peer scenarios compare real quality reports, echoed replies,
+Eleven two-peer lifecycle scenarios compare real quality reports, echoed replies,
 keepalives, interruption and resume events, timeout, pacing recommendations,
 and checksum exchange. Timer cases exercise interval equality and interval plus
 one. Delayed quality replies produce actual RTT observations. One case combines
@@ -519,6 +518,15 @@ The skew case produces an actual `WaitRecommendation`, including its skip count.
 Matching and reordered input cases exchange nonzero checksum inventories without
 false desync events. The divergent initial state produces an actual source
 `DesyncDetected` with frame, peer and both checksums.
+
+The `checksums_diverge_wrapped` case starts with divergent state and holds
+one direction's traffic for two turns out of every three through frame 179.
+The receiver loads corrected state after frame 128. Both peers publish
+checksums for frame 180 after prompt delivery resumes. Only peer one's
+frame-180 report is delivered. The next step reports its mismatch against
+peer zero's previously published checksum. A control removes the event and
+its associated close notifications and packets. The comparator rejects the
+missing terminal trigger.
 
 The one-way partition case first confirms three frames in both directions and
 then silently drops every packet from peer 0 while delivering all of peer 1's.

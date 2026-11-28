@@ -21,39 +21,44 @@ class ScheduleHintTests(unittest.TestCase):
             'Regenerate with python3 scripts/oracle/p2p_schedule.py --binary .cache/reference/target/debug/p2p '
             'after building the P2P observer against the selected pin.')
 
-    # Value: protects=stall-family receipt coverage; fails_when=matched traces omit or duplicate a window; why_new=hint inventory only checks schedule names; seam=none
-    def test_complete_prediction_windows(self):
+    # Value: protects=stall-family receipt coverage; fails_when=matched traces omit or duplicate a profile; why_new=hint inventory only checks names; seam=none
+    def test_complete_prediction_profiles(self):
         from p2p_launch import case_builders
-        from p2p_prediction import StallCase, require_complete_windows
+        from p2p_prediction import StallCase, require_complete_profiles
 
-        windows = sorted(builder.window for builder in case_builders(None).values() if isinstance(builder, StallCase))
-        self.assertEqual(windows, [*range(2, 9), 128])
-        require_complete_windows(reversed(windows))
-        for incomplete in ([], windows[:-1], [*windows, windows[0]], [*windows[1:], windows[-1]]):
-            with self.subTest(windows=incomplete), self.assertRaisesRegex(ValueError, 'prediction witness inventory'):
-                require_complete_windows(incomplete)
+        profiles = sorted((builder.window, builder.width) for builder in case_builders(None).values() if isinstance(builder, StallCase))
+        self.assertEqual(profiles, [(window, 4) for window in range(2, 9)] + [(128, 4), (128, 32)])
+        require_complete_profiles(reversed(profiles))
+        for incomplete in ([], profiles[:-1], [*profiles, profiles[0]], [*profiles[1:], profiles[-1]]):
+            with self.subTest(profiles=incomplete), self.assertRaisesRegex(ValueError, 'prediction witness inventory'):
+                require_complete_profiles(incomplete)
 
     # Value: protects=focused and full witness dispatch under renaming; fails_when=case labels define prediction intent; why_new=inventory alone misses focused runs; seam=none
     def test_renamed_prediction_builder_keeps_qualification(self):
         from p2p_launch import case_builders
-        from p2p_prediction import StallCase, require_complete_windows
+        from p2p_prediction import StallCase, require_complete_profiles
 
         builders = case_builders(None)
         selected = 'renamed_two_peer_stall'
-        builders[selected] = builders.pop('mesh_2_window_8_stall')
+        builders[selected] = builders.pop('mesh_2_window_128_width_32_stall')
         actual, expected, scenario = object(), object(), object()
-        with patch('p2p_prediction.evidence', side_effect=lambda _trace, _scenario, window, **_args: {'window': window}) as evidence:
+
+        def describe(_trace, _scenario, window, width, **_args):
+            return {'window': window, 'input_width': width}
+
+        with patch('p2p_prediction.evidence', side_effect=describe) as evidence:
             with patch('p2p_prediction.controls', return_value=['control']) as controls:
                 renamed, checks = builders[selected].qualify(actual, expected, scenario)
-                self.assertEqual(renamed, {'source': {'window': 8}, 'godot': {'window': 8}})
+                expected_profile = {'window': 128, 'input_width': 32}
+                self.assertEqual(renamed, {'source': expected_profile, 'godot': expected_profile})
                 self.assertEqual(checks, ['control'])
                 self.assertEqual(evidence.call_count, 2)
-                evidence.assert_any_call(expected, scenario, 8, source=True)
-                evidence.assert_any_call(actual, scenario, 8)
-                controls.assert_called_once_with(actual, scenario, 8)
-                results = [builder.qualify(actual, expected, scenario)[0]['godot']['window']
+                evidence.assert_any_call(expected, scenario, 128, 32, source=True)
+                evidence.assert_any_call(actual, scenario, 128, 32)
+                controls.assert_called_once_with(actual, scenario, 128, 32)
+                results = [builder.qualify(actual, expected, scenario)[0]['godot']
                            for builder in builders.values() if isinstance(builder, StallCase)]
-        require_complete_windows(results)
+        require_complete_profiles((result['window'], result['input_width']) for result in results)
 
     # Value: protects=hint reuse across SignalFish upgrades; fails_when=unrelated pins invalidate hints; why_new=prefix tests omit input identity; seam=none
     def test_hint_identity_tracks_p2p_generation_inputs(self):
