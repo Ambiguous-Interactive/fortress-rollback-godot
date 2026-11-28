@@ -263,6 +263,7 @@ fresh-process results with seed `9223372036854775807`. The Python fixture
 commands above use no simulation seed.
 
 Run the [release coverage check](reference/INVENTORY.md#reproduction-and-drift-checks)
-against the pinned source inventory. The current check exits 1 because
-[B2](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13)
-still needs the semantic applicability audit and reviewed port test mappings.
+against the pinned source inventory. The current `--release` check exits 1
+because the semantic coverage gate is unimplemented. Release certification
+also needs the applicability audit and reviewed port test mappings tracked
+in [B2](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13).

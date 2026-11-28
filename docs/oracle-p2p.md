@@ -466,7 +466,7 @@ these commands. To replay the minimized failure, set `scenario` to
 `$out/$case-minimized-scenario.json` when that artifact exists.
 
 ```sh
-scenario="$out/$case-scenario.json"
+scenario="${scenario:-$out/$case-scenario.json}"
 revision="$(jq -r '.sources.fortress.revision' docs/reference/pins.json)"
 .cache/reference/target/debug/p2p < "$scenario" > "$out/reproduced-source.json"
 "$editor" --headless --path . --script res://tests/oracle/p2p_trace.gd -- --scenario "$(realpath "$scenario")" > "$out/reproduced-godot.log"
