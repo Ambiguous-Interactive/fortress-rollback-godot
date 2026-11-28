@@ -142,7 +142,7 @@ func _run() -> void:
 		if not await _wait_cleanup("window.fortressTeardownReady || false"):
 			ok = false
 			errors.append("teardown_barrier")
-	if ok and not asymmetric.mode.is_empty():
+	if not records.is_empty() and not asymmetric.mode.is_empty():
 		# The healthy endpoint may admit another relay input while waiting for teardown.
 		records[0]["mixed"] = mixed.report()
 	_cleanup()
