@@ -135,6 +135,39 @@ fails; empty-work controls must fail scenario validation with zero requests.
 The load mutant selects by kind, preserves frame/checksum consistency, and must
 fail at that exact load's canonical state comparison.
 
+## Bounded rollback model projection
+
+The Rollback model check withholds one player's inputs for four frames, then
+releases the original rows. The shipped external-input session must load
+frame zero, resimulate all four corrected rows, advance frame four and
+confirm through frame four. The observer records 20 operations and the
+ordered callback inputs, frames and states. On each pinned Godot version, two
+fresh processes must agree. An independent uninterrupted history must
+produce the same final canonical bytes.
+
+```sh
+python3 scripts/oracle/rollback_formal.py --offline --godot "$editor"
+```
+
+The checker uses the pinned `Rollback.tla` actions for accepted input, save,
+load, advance, resimulation and confirmation. The upstream model has no
+transition for recording a prediction. The wrapper records the predicted
+byte from each speculative callback and leaves its confirmed flag clear.
+The LOAD request selects both the observed start target and the load action.
+The model has no save action during rollback. Historical SAVE callbacks
+must refer to an existing modeled frame and leave the model unchanged.
+Python checks all callback bytes and checksums against the independent game
+and validates the complete resimulation sequence.
+
+The projection uses three players, binary input values, frames zero through
+five and a four-frame prediction window. TLC checks the upstream safety
+invariant and consumes all 43 transitions across 44 distinct states.
+Changing the LOAD target to frame one blocks transition 33 after 32 valid
+transitions. The bounded trace uses a terminal stuttering step and assumes
+no fairness. This projection omits transport, input delay, capacity pressure,
+sparse saving and the game's snapshot bytes from the TLA+ state. Nightly runs
+the same check on both engine pins.
+
 ## Remaining requirements
 
 This launcher compares the two actual sync-test implementations. The separate

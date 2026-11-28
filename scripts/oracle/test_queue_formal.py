@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from queue_formal import run_tlc
+from tlc_trace import run_tlc
 
 
 class QueueFormalToolTests(unittest.TestCase):
