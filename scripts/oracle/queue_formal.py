@@ -82,6 +82,26 @@ def render_rows(rows):
     return f'---- MODULE QueueObservedRows ----\nEXTENDS Integers\nRows == <<\n    {body}\n>>\n====\n'
 
 
+def run_tlc(command, directory, log, *, timeout=60):
+    with log.open('wb') as stream:
+        stream.write(f'COMMAND_STARTED: {command!r}\n'.encode('utf-8'))
+        stream.flush()
+        try:
+            result = subprocess.run(command, cwd=directory, stdout=stream, stderr=subprocess.STDOUT, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            stream.write(f'\nTIMEOUT: TLC exceeded {timeout} seconds\n'.encode('utf-8'))
+            raise
+        except OSError as error:
+            stream.write(f'\nTOOL_FAILURE: {error}\n'.encode('utf-8', errors='backslashreplace'))
+            raise
+    try:
+        return result.returncode, log.read_text(encoding='utf-8')
+    except UnicodeDecodeError as error:
+        with log.open('ab') as stream:
+            stream.write(b'\nTOOL_FAILURE: invalid UTF-8 in TLC output\n')
+        raise ValueError(f'TLC output is not valid UTF-8, see {log}') from error
+
+
 def check_tlc(rows, directory, jar, upstream_model, *, blocked_at=None):
     directory.mkdir(exist_ok=True)
     local_model = directory / upstream_model.name
@@ -92,29 +112,28 @@ def check_tlc(rows, directory, jar, upstream_model, *, blocked_at=None):
     row_module.write_text(render_rows(rows))
     configuration = directory / 'QueueObservedTrace.cfg'
     configuration.write_text('INIT TraceInit\nNEXT TraceNext\nCONSTANTS QUEUE_LENGTH = 3\nMAX_FRAME = 2\nNULL_FRAME = 999\n')
+    log = directory / 'tlc.log'
     with TemporaryDirectory(dir=directory.resolve()) as temporary:
         command = ['java', '-XX:+UseParallelGC', f'-Djava.io.tmpdir={temporary}', '-cp', str(jar), 'tlc2.TLC',
                    '-workers', '1', '-seed', '0', '-fp', '0', '-noGenerateSpecTE', '-metadir', temporary, trace_model.stem]
-        result = subprocess.run(command, cwd=directory, capture_output=True, text=True, encoding='utf-8', timeout=60)
-    log = directory / 'tlc.log'
-    log.write_text(result.stdout + result.stderr)
-    states = re.findall(r'(\d+) states generated, (\d+) distinct states found, (\d+) states left on queue\.', result.stdout)
+        returncode, output = run_tlc(command, directory, log)
+    states = re.findall(r'(\d+) states generated, (\d+) distinct states found, (\d+) states left on queue\.', output)
     if blocked_at is None:
         distinct = len(rows) + 1
-        if result.returncode or 'Model checking completed. No error has been found.' not in result.stdout:
+        if returncode or 'Model checking completed. No error has been found.' not in output:
             raise ValueError(f'{CASE}: observed trace failed TLC, see {log}')
         message = f'{CASE}: TLC consumed all {len(rows)} observed transitions ({distinct} distinct states)'
     else:
         distinct = blocked_at + 1
-        indices = [int(value) for value in re.findall(r'^/\\ traceIndex = (\d+)$', result.stdout, re.MULTILINE)]
-        if result.returncode != 11 or 'Error: Deadlock reached.' not in result.stdout or indices != list(range(distinct)):
+        indices = [int(value) for value in re.findall(r'^/\\ traceIndex = (\d+)$', output, re.MULTILINE)]
+        if returncode != 11 or 'Error: Deadlock reached.' not in output or indices != list(range(distinct)):
             raise ValueError(f'{CASE}: TLC did not reject the overwrite after {blocked_at} transitions, see {log}')
         message = f'{CASE}: TLC rejected the conflicting overwrite at transition {blocked_at + 1}'
     if len(states) != 1 or tuple(map(int, states[0][1:])) != (distinct, 0):
         raise ValueError(f'{CASE}: incomplete TLC state counts, see {log}')
     print(message, flush=True)
     return {'distinct_states': distinct, 'consumed_transitions': distinct - 1, 'generated_states': int(states[0][0]),
-            'exit_code': result.returncode, 'rows_sha256': digest(row_module), 'config_sha256': digest(configuration),
+            'exit_code': returncode, 'rows_sha256': digest(row_module), 'config_sha256': digest(configuration),
             'log_sha256': digest(log)}
 
 
