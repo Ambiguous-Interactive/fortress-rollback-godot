@@ -50,8 +50,10 @@ Only completed, confirmed snapshot boundaries are eligible. A pending rollback
 hides affected saved states until the driver repairs them; earlier unaffected
 states remain eligible. `confirmed_checksums(include_boundary = false)` exposes
 owned frame, generation and checksum metadata without copying snapshot payloads.
-Sending uses the last completed advance's confirmation boundary. Comparison uses
-strictly earlier confirmed boundaries, matching the source's save/input ordering.
+Predictive sessions schedule reports using the prior advance or recovery's
+confirmation capped at its starting frame. A forward step samples confirmation
+before it stages its local inputs. Comparison uses strictly earlier confirmed
+boundaries, matching the source's save and input ordering.
 
 Enabled peer checksum exchange also captures saved boundaries in lockstep
 (prediction window zero). The core's optional `capture_confirmed_snapshots`

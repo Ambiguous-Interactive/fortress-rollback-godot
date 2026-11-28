@@ -1,4 +1,5 @@
 """Wide endpoint rows through rotating one-way faults and queue reuse."""
+from collections import Counter
 from copy import deepcopy
 from hashlib import blake2b, blake2s
 
@@ -7,7 +8,11 @@ from p2p_contract import fold_input, scenario_delays, slots_of
 
 WIDE_CASE = 'mesh_8_mixed_fault_wrap_width_64'
 PROFILES = {
+    'mesh_3_mixed_fault_wrap': ((2, 1), (2, 0), 32),
     'mesh_4_mixed_fault_wrap': ((2, 1, 1), (2, 0, 1), 32),
+    'mesh_5_mixed_fault_wrap': ((2, 2, 1), (2, 0, 1), 32),
+    'mesh_6_mixed_fault_wrap': ((2, 2, 1, 1), (0, 2, 1, 0), 32),
+    'mesh_7_mixed_fault_wrap': ((3, 2, 1, 1), (2, 1, 0, 2), 32),
     'mesh_8_mixed_fault_wrap': ((3, 2, 2, 1), (2, 0, 1, 0), 32),
     WIDE_CASE: ((3, 2, 2, 1), (2, 0, 1, 0), 64),
 }
@@ -115,6 +120,7 @@ def evidence(name, trace, scenario):
     sent = [[] for _ in range(ROUNDS + 1)]
     delivered = [[] for _ in sent]
     faults = []
+    requests = Counter()
     max_row = 0
     max_compressed = 0
 
@@ -136,16 +142,18 @@ def evidence(name, trace, scenario):
                 raise ValueError(f'operation {index}: mixed fault recipient')
             body = packet['semantic']
             if body['kind'] == 'input':
+                if steps == 0 or steps % players:
+                    raise ValueError(f'operation {index}: mixed fault input outside round delivery')
                 delivered[round_].append(packet['id'])
-                arrivals.setdefault(packet['id'], index)
                 slots = machines[packet['from']]
+                arrivals.setdefault(packet['id'], (index, received[endpoint][slots[0]]))
                 # The agreed delay pads the startup prefix with zeroes. Bind that
                 # implicit prefix to delivery of the first stamped remote sample.
                 for slot in slots:
                     if body['start_frame'] == delays[slot] and received[endpoint][slot] == -1:
                         received[endpoint][slot] = delays[slot] - 1
                 for frame, inputs in enumerate(body['frames'], body['start_frame']):
-                    if frame >= len(original) or inputs != ''.join(original[frame][slot] for slot in slots):
+                    if not 0 <= frame < len(original) or inputs != ''.join(original[frame][slot] for slot in slots):
                         raise ValueError(f'operation {index}: mixed fault flight differs from original input')
                     max_row = max(max_row, len(inputs) // 2)
                     for slot in slots:
@@ -158,7 +166,10 @@ def evidence(name, trace, scenario):
                     max_compressed = max(max_compressed, len(packet['raw']['body']['Input']['bytes']))
         # Steps emit round r flights; deliveries just after the final step of r
         # land in bin r + 1. Their ACKs do not enter the input flight inventory.
-        sent[round_].extend(packet_id for packet_id in record['outgoing'] if packets[packet_id]['semantic']['kind'] == 'input')
+        emitted_input = [packet_id for packet_id in record['outgoing'] if packets[packet_id]['semantic']['kind'] == 'input']
+        if emitted_input and op['kind'] != 'step':
+            raise ValueError(f'operation {index}: mixed fault input emitted outside step')
+        sent[round_].extend(emitted_input)
         frontier = record['confirmed_frame']
         if frontier > min(received[endpoint]):
             raise ValueError(f'operation {index}: mixed fault confirmation exceeds contiguous receipt')
@@ -166,7 +177,9 @@ def evidence(name, trace, scenario):
             raise ValueError(f'operation {index}: mixed fault confirmation or prediction bound')
         confirmed[endpoint] = frontier
 
-        for request in record['requests']:
+        callback_requests = record['requests']
+        for request_index, request in enumerate(callback_requests):
+            requests[request['kind']] += 1
             frame = request['frame']
             state = bytes.fromhex(request['state_bytes'])
             if request['kind'] == 'save':
@@ -174,7 +187,11 @@ def evidence(name, trace, scenario):
             elif request['kind'] == 'load':
                 if saved[endpoint].get(frame) != state:
                     raise ValueError(f'operation {index}: mixed fault LOAD differs from saved state')
-                loads[endpoint].setdefault(frame, []).append(index)
+                replay_index = request_index + 1
+                replay = callback_requests[replay_index] if replay_index < len(callback_requests) else None
+                if op['kind'] != 'step' or replay is None or (replay['kind'], replay['frame']) != ('advance', frame):
+                    raise ValueError(f'operation {index}: mixed fault LOAD lacks immediate replay of frame {frame}')
+                loads[endpoint].setdefault(frame, []).append((index, replay['state_bytes']))
             else:
                 boundaries[endpoint][frame + 1] = state
         if op['kind'] == 'step' and record['frame_after'] == round_ + 1:
@@ -196,6 +213,8 @@ def evidence(name, trace, scenario):
                                'minimum_verified_frame': min(verified) - 1, 'deadline_operation': index})
 
     held = []
+    dropped_flights = {}
+    release_flights = {}
     for round_ in range(ROUNDS):
         drop = plan.get(round_)
         hold = plan.get(round_ - 1) or plan.get(round_ - RELEASE)
@@ -203,13 +222,16 @@ def evidence(name, trace, scenario):
         for packet in sent[round_]:
             if is_input_to(packets[packet], hold):
                 held.append(packet)
-            elif not is_input_to(packets[packet], drop):
+            elif is_input_to(packets[packet], drop):
+                dropped_flights[round_] = packet
+            else:
                 expected.append(packet)
         if (drop is not None and sum(is_input_to(packets[packet], drop) for packet in sent[round_]) != 1
                 or hold is not None and sum(is_input_to(packets[packet], hold) for packet in sent[round_]) != 1):
             raise ValueError(f'mixed fault round {round_}: expected affected flight')
         if round_ - RELEASE in plan:
             older, newer = held
+            release_flights[round_ - RELEASE] = newer
             expected.extend([newer, older, newer])
             held.clear()
         if delivered[round_ + 1] != expected:
@@ -217,23 +239,38 @@ def evidence(name, trace, scenario):
 
     for fault in faults:
         round_ = fault['round']
-        link = (fault['from'], fault['to'])
-        release_packet = delivered[round_ + RELEASE + 1][-1]
-        body = packets[release_packet]['semantic']
         missing = fault['corrected_frame']
-        if not body['start_frame'] <= missing < body['start_frame'] + len(body['frames']):
-            raise ValueError(f'mixed fault round {round_}: newer flight omitted lost row')
-        fault['release_operation'] = arrivals[release_packet]
-        repairs = (index for index in loads[link[1]].get(missing, []) if fault['release_operation'] < index <= fault['deadline_operation'])
+        original_row = ''.join(original[missing][slot] for slot in machines[fault['from']])
+        fault['lost_row'] = original_row
+        for label, packet_id in (('dropped', dropped_flights[round_]), ('release', release_flights[round_])):
+            body = packets[packet_id]['semantic']
+            offset = missing - body['start_frame']
+            if not 0 <= offset < len(body['frames']) or body['frames'][offset] != original_row:
+                raise ValueError(f'mixed fault round {round_}: {label} flight differs from original lost row')
+            fault[f'{label}_packet'] = packet_id
+            fault[f'{label}_start_frame'] = body['start_frame']
+        fault['release_round'] = round_ + RELEASE
+        release_operation, received_before = arrivals[release_flights[round_]]
+        if received_before != missing - 1:
+            raise ValueError(f'mixed fault round {round_}: lost row was not next at release')
+        fault['release_operation'] = release_operation
+        fault['received_before_release'] = received_before
+        repairs = ((index, state) for index, state in loads[fault['to']].get(missing, []) if release_operation < index <= fault['deadline_operation'])
         repair = next(repairs, None)
         if repair is None:
             raise ValueError(f'mixed fault round {round_}: missing correction of the lost row')
-        fault['repair_operation'] = repair
+        index, state = repair
+        if bytes.fromhex(state) != canonical[missing + 1]:
+            raise ValueError(f'operation {index}: mixed fault repair differs from canonical frame {missing}')
+        fault['repair_operation'] = index
 
     if (steps != ROUNDS * players or len(faults) != len(plan) or max_row != width * max(scenario['layout'])
             or min(verified) <= RING or not any(fault['corrected_frame'] >= RING for fault in faults)):
         raise ValueError('mixed fault missing wide confirmed wrap')
-    result = {'verified_rows': verified, 'maximum_packet_row_bytes': max_row, 'progress_bound_rounds': PROGRESS_BOUND, 'faults': faults}
+    if len(set(plan.values())) != len(machines) * (len(machines) - 1):
+        raise ValueError('mixed fault missing directed link')
+    result = {'verified_rows': verified, 'requests': dict(sorted(requests.items())), 'maximum_packet_row_bytes': max_row,
+              'progress_bound_rounds': PROGRESS_BOUND, 'faults': faults}
     if width == 64:
         result.update(input_width=width, maximum_encoded_packet_bytes=max(packet['wire_bytes'] for packet in packets))
     if max_compressed:
@@ -250,7 +287,6 @@ def controls(name, trace, scenario):
     records = trace['records']
     repair = records[wrapped['repair_operation']]
     index = wrapped['release_operation']
-    packet_id = scenario['operations'][index]['packet']
     declared = []
 
     def rejects(label, expected, mutate):
@@ -265,26 +301,37 @@ def controls(name, trace, scenario):
         else:
             raise ValueError(f'{label}: mixed fault control survived')
 
-    def corrupt_input(mutated):
+    def corrupt_input(mutated, packet_id):
         body = mutated['packets'][packet_id]['semantic']
         row_index = frame - body['start_frame']
         original = body['frames'][row_index]
         body['frames'][row_index] = original[:-2] + f'{int(original[-2:], 16) ^ 1:02x}'
 
-    rejects('post_wrap_corrupt_flight', f'operation {index}: mixed fault flight differs from original input', corrupt_input)
+    rejects('post_wrap_corrupt_flight', f'operation {index}: mixed fault flight differs from original input',
+            lambda mutated: corrupt_input(mutated, wrapped['release_packet']))
+    rejects('post_wrap_corrupt_dropped_flight', f"mixed fault round {wrapped['round']}: dropped flight differs from original lost row",
+            lambda mutated: corrupt_input(mutated, wrapped['dropped_packet']))
     prior = next(record for record in reversed(records[:index]) if record['peer'] == target)
     rejects('post_wrap_false_confirmation', f"operation {prior['index']}: mixed fault confirmation exceeds contiguous receipt",
             lambda mutated: mutated['records'][prior['index']].update(confirmed_frame=frame))
 
     def corrupt_load(mutated):
-        load = next(request for request in mutated['records'][repair['index']]['requests'] if request['kind'] == 'load')
+        load = next(request for request in mutated['records'][repair['index']]['requests'] if request['kind'] == 'load' and request['frame'] == frame)
         state = load['state_bytes']
         load['state_bytes'] = state[:-2] + f'{int(state[-2:], 16) ^ 1:02x}'
 
     rejects('post_wrap_corrupt_load', f"operation {repair['index']}: mixed fault LOAD differs from saved state", corrupt_load)
 
+    def move_load(mutated):
+        requests = mutated['records'][repair['index']]['requests']
+        load_index = next(index for index, request in enumerate(requests) if request['kind'] == 'load' and request['frame'] == frame)
+        requests.append(requests.pop(load_index))
+
+    rejects('post_wrap_late_load', f"operation {repair['index']}: mixed fault LOAD lacks immediate replay of frame {frame}", move_load)
+
     def skip_load(mutated):
-        mutated['records'][repair['index']]['requests'] = [request for request in repair['requests'] if request['kind'] != 'load']
+        requests = mutated['records'][repair['index']]['requests']
+        requests[:] = [request for request in requests if request['kind'] != 'load' or request['frame'] != frame]
 
     rejects('post_wrap_skipped_load', f"mixed fault round {wrapped['round']}: missing correction of the lost row",
             skip_load)

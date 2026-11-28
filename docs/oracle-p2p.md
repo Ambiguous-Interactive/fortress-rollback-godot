@@ -371,37 +371,59 @@ The capacity and lifecycle sections describe the other committed profiles.
 
 ### Rotating faults with shared endpoints
 
-`mesh_4_mixed_fault_wrap` runs layout `[2,1,1]` with delays `[2,0,1]`.
-`mesh_8_mixed_fault_wrap` runs layout `[3,2,2,1]` with delays `[2,0,1,0]`.
-Both run 152 rounds at window eight and wrap the 128-row queue. Each slot's
-32-byte input is BLAKE2s of the ASCII string `<round>:<slot>` with decimal
-indices starting at zero. `mesh_8_mixed_fault_wrap_width_64` repeats the
-eight-player layout with 64-byte BLAKE2b samples. The combined packet row
-includes all local slots on the sending endpoint.
+`mesh_<n>_mixed_fault_wrap` runs each layout for 152 rounds at window eight
+and wraps the 128-row queue.
+
+| Players | Slots per endpoint | Construction delays | Directed links |
+| ---: | --- | --- | ---: |
+| 3 | `[2,1]` | `[2,0]` | 2 |
+| 4 | `[2,1,1]` | `[2,0,1]` | 6 |
+| 5 | `[2,2,1]` | `[2,0,1]` | 6 |
+| 6 | `[2,2,1,1]` | `[0,2,1,0]` | 12 |
+| 7 | `[3,2,1,1]` | `[2,1,0,2]` | 12 |
+| 8 | `[3,2,2,1]` | `[2,0,1,0]` | 12 |
+
+Each slot's 32-byte input is BLAKE2s of the ASCII string `<round>:<slot>`
+with decimal indices starting at zero. `mesh_8_mixed_fault_wrap_width_64`
+repeats the eight-player layout with 64-byte BLAKE2b samples. The packet
+row includes all local slots on the sending endpoint in slot order.
 
 Every seven rounds starting at round eight, the schedule rotates to a
 different directed link. It drops one input flight and holds the next two.
 After the second held round, it delivers the newer flight, the older flight,
 then the newer flight again. Every other input flight arrives in its emission
 round. This schedule exercises 20 loss cycles in each case and covers every
-directed link. The release must carry the original lost row. The target must
-reload the affected frame after the release, and each endpoint must confirm
-through that frame within six rounds of release.
+directed link. The receipt identifies the dropped and first released packets,
+their starting frames, the original row they both carry, and the exact release
+operation. After release, the target must load its saved frame and immediately
+advance it to the independently reconstructed state. Every endpoint must
+confirm through that frame within six rounds of release.
 
 The witness checks the contiguous receipt frontier on every operation. It
 counts the agreed zero-padding prefix after the first stamped sample arrives.
 At the next advance, it checks each newly confirmed boundary against a replay
 of the original rows and checks each LOAD against its saved bytes. The full
 differential comparison independently validates every callback against the
-game state. Post-wrap controls corrupt a packet and a saved-state restore,
-inflate confirmation before the release, and suppress the repair LOAD.
+game state. Post-wrap controls corrupt the dropped row, the released row, and
+the saved-state restore. Other controls inflate confirmation before the release,
+move the repair LOAD after the advance, and suppress it altogether.
 The [wrapped checksum case](#lifecycle-observations) covers lost mismatch events.
 
-| Players and input width | Operations | Packets | Largest packet row | Largest source compressed flight | Verified rows per endpoint |
-| --- | ---: | ---: | ---: | ---: | --- |
-| 4 and 32 bytes | 2,447 | 1,836 | 64 bytes | 263 bytes | 150, 151, 150 |
-| 8 and 32 bytes | 4,892 | 3,672 | 96 bytes | 393 bytes | 150, 150, 150, 150 |
-| 8 and 64 bytes | 4,892 | 3,672 | 192 bytes | 786 bytes | 150, 150, 150, 150 |
+| Players and input width | Operations | Packets | Requests (Godot / Rust) | Largest packet row | Largest source compressed flight | Verified rows per endpoint |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 3 and 32 bytes | 1,070 | 612 | 930 / 932 | 64 bytes | 262 bytes | 151, 152 |
+| 4 and 32 bytes | 2,447 | 1,836 | 1,544 / 1,547 | 64 bytes | 263 bytes | 150, 151, 150 |
+| 5 and 32 bytes | 2,599 | 1,836 | 1,544 / 1,547 | 64 bytes | 263 bytes | 150, 151, 150 |
+| 6 and 32 bytes | 4,588 | 3,672 | 2,458 / 2,462 | 64 bytes | 263 bytes | 150, 150, 150, 150 |
+| 7 and 32 bytes | 4,740 | 3,672 | 2,146 / 2,150 | 96 bytes | 393 bytes | 150, 150, 151, 150 |
+| 8 and 32 bytes | 4,892 | 3,672 | 2,458 / 2,462 | 96 bytes | 393 bytes | 150, 150, 150, 150 |
+| 8 and 64 bytes | 4,892 | 3,672 | 2,458 / 2,462 | 192 bytes | 786 bytes | 150, 150, 150, 150 |
+
+The three-player case also exercises periodic checksum timing. Before the
+fix, Godot emitted the solo endpoint's frame-60 report at operation 427,
+using the confirmation advanced by the previous local sample. The pinned
+Rust session checks its saved pre-submission frontier. Both engines now send
+the frame-60 reports at operations 433 and 434 and frame 120 at 852 and 853.
 
 The widest rotating-fault case uses encoded packets of up to 887 bytes in
 Godot and 878 bytes with the source datagram codec.
@@ -426,17 +448,31 @@ source resumes with the four-row packet. Both are compared against matching
 runs without the refusal through the next prediction and through repair.
 The ordinary mesh comparison uses the default transport budgets.
 
-Run this for each pinned Godot executable and each case name.
+Run the launcher for each of the seven case names with both pinned Godot
+editors. Each invocation runs the pinned Rust oracle and Godot twice and
+requires equal results from the fresh processes.
 
 ```sh
 python3 scripts/oracle/p2p_launch.py --offline --godot "$editor" --case "$case" --output "$out"
-jq '.cases[] | {name, operations, packets, recovery_evidence, negative_controls}' "$out/receipt.json"
+jq '.cases[] | {name, operations, packets, godot_requests: .recovery_evidence.godot.requests,
+    rust_requests: .recovery_evidence.source.requests,
+    recovery_evidence, negative_controls, scenario_sha256, source_sha256, actual_sha256}' "$out/receipt.json"
+sha256sum "$out/receipt.json"
 ```
 
-The command saves the submitted schedule and both runtimes' traces. The
-receipt hashes the artifacts and records the release and repair operation for
-each fault. On a differential failure the launcher saves the first divergence
-and the bounded shrink report in the same output directory.
+The launcher saves the submitted schedule, both runtimes' traces, and a bounded
+shrink report on differential failure. Replay the exact submitted schedule with
+these commands. To replay the minimized failure, set `scenario` to
+`$out/$case-minimized-scenario.json` when that artifact exists.
+
+```sh
+scenario="$out/$case-scenario.json"
+revision="$(jq -r '.sources.fortress.revision' docs/reference/pins.json)"
+.cache/reference/target/debug/p2p < "$scenario" > "$out/reproduced-source.json"
+"$editor" --headless --path . --script res://tests/oracle/p2p_trace.gd -- --scenario "$(realpath "$scenario")" > "$out/reproduced-godot.log"
+sed -n 's/^FORTRESS_P2P_RESULT //p' "$out/reproduced-godot.log" |
+  python3 scripts/oracle/p2p_validate.py --scenario "$scenario" --source-revision "$revision" --expected "$out/reproduced-source.json"
+```
 
 ## Non-power-of-two queue capacity
 
