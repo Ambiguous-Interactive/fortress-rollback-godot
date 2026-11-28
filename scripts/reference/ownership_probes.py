@@ -187,7 +187,7 @@ EXPECTED['res://tests/unit/test_history_backfill.gd'] = {
     'overlap_suffix', 'atomic_refusal', 'wrap_floor', 'prediction', 'session_fences', 'session_repair'}
 EXPECTED['res://tests/unit/test_driver_external_parity.gd'] = {'immediate', 'delayed_bursts', 'independent_delays', 'independent_delay_control'}
 EXPECTED['res://tests/unit/test_driver_peer_parity.gd'] = {
-    'two_peers', 'multiple_local_slots', 'eight_peers', 'observer_controls', 'partial_publication', 'retained_retry', 'runtime_delay'}
+    'two_peers', 'multiple_local_slots', 'eight_peers', 'observer_controls', 'partial_publication', 'retained_retry', 'runtime_delay', 'window_one_repair'}
 EXPECTED['res://tests/unit/test_driver_lifecycle_parity.gd'] = {'interrupted_recovery_expiry', 'missing_resume_control', 'stale_retained_sample_control'}
 EXPECTED['res://tests/unit/test_driver_drop_parity.gd'] = {
     'confirmed_departure', 'predicted_departure', 'repair_control', 'certification_control', 'withheld_certificate'}
