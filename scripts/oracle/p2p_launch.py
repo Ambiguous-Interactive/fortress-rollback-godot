@@ -97,6 +97,12 @@ def case_builders(binary, observe=source):
     for players in range(2, 9):
         for delay in (0, 2):
             builders[f'mesh_{players}_delay_{delay}'] = partial(build_case, binary, players, delay, 'ordinary', observe=observe)
+    for name, (players, window, delay) in p2p_prediction.LOW_PROFILES.items():
+        # This healthy profile needs withheld remote inputs to exercise the prediction cap.
+        if (players, window, delay) == (2, 1, 2):
+            builders[name] = partial(build_case, binary, players, delay, 'stall', window=window, opening_steps=4, rounds=10, observe=observe)
+        else:
+            builders[name] = partial(build_case, binary, players, delay, 'ordinary', window=window, rounds=10, observe=observe)
     for players in (2, 4, 8):
         for mode in ('loss', 'reorder', 'stall', 'retry'):
             builder = partial(build_case, binary, players, 0, mode, observe=observe)
@@ -401,7 +407,6 @@ def negative_controls(actual, expected, scenario, *, source_revision=REVISION):
         return p2p_lifecycle_controls.controls(actual, expected, scenario, source_revision=source_revision)
     request_op = next(i for i, r in enumerate(actual['records']) if any(q['kind'] == 'advance' for q in r['requests']))
     request_index = next(i for i, q in enumerate(actual['records'][request_op]['requests']) if q['kind'] == 'advance')
-    save_record = next(i for i, r in enumerate(actual['records']) if r['requests'] and r['requests'][0]['kind'] == 'save')
     controls = {
         'incomplete': lambda x: x.update(complete=False),
         'partial': lambda x: x['records'].pop(),
@@ -410,12 +415,14 @@ def negative_controls(actual, expected, scenario, *, source_revision=REVISION):
         'event': lambda x: x['records'][request_op]['events'].append('Synchronized'),
         'confirmed': lambda x: x['records'][request_op].update(confirmed_frame=42),
         'callback': lambda x: x['records'][request_op]['requests'].pop(request_index),
-        # A layout scenario's first record can be a refused incomplete-row step with no requests.
-        'duplicate_initial_save': lambda x: x['records'][save_record]['requests'].insert(
-            0, deepcopy(x['records'][save_record]['requests'][0])),
         'embedded_bool': lambda x: x['scenario'].update(format=True),
         'packet_ack': lambda x: x['packets'][0]['semantic'].update(ack_frame=42),
     }
+    if scenario['max_prediction'] > 0:
+        # A layout scenario's first record can be a refused incomplete-row step with no requests.
+        save_record = next(i for i, r in enumerate(actual['records']) if r['requests'] and r['requests'][0]['kind'] == 'save')
+        controls['duplicate_initial_save'] = lambda x: x['records'][save_record]['requests'].insert(
+            0, deepcopy(x['records'][save_record]['requests'][0]))
     stalled = next((i for i, record in enumerate(actual['records']) if record['error'] == 'PREDICTION_STALL'), None)
     if stalled is not None:
         controls['missing_stall_error'] = lambda x: x['records'][stalled].update(error=None)
@@ -685,6 +692,12 @@ def run(args, wrap_only):
         if isinstance(builder, p2p_prediction.StallCase):
             prediction_evidence, prediction_controls = builder.qualify(actuals[0], expected, scenario)
             controls.extend(prediction_controls)
+        if name in p2p_prediction.LOW_PROFILES:
+            profile = p2p_prediction.LOW_PROFILES[name]
+            prediction_evidence = {side: p2p_prediction.low_evidence(profile, trace, scenario, source=side == 'source')
+                                   for side, trace in [('source', expected), ('godot', actuals[0])]}
+            p2p_prediction.low_confirmation_control(actuals[0], expected, scenario, source_revision=source_revision)
+            controls.append('low_prediction_confirmed_frontier')
         capacity_evidence = {}
         if name == p2p_capacity.NAME:
             capacity_evidence = {'source': p2p_capacity.evidence(expected, scenario), 'godot': p2p_capacity.evidence(actuals[0], scenario)}
@@ -701,7 +714,8 @@ def run(args, wrap_only):
         print(name + ': actual input/ACK packets, ordered callbacks and confirmation match twice', flush=True)
     if not wrap_only and args.case is None:
         p2p_prediction.require_complete_profiles((profile['window'], profile['input_width'])
-                                                for item in evidence if (profile := item['prediction_evidence'].get('godot')))
+                                                for item in evidence if item['name'] not in p2p_prediction.LOW_PROFILES
+                                                and (profile := item['prediction_evidence'].get('godot')))
     process_evidence = process_controls(binary, engine, cases['mesh_2_delay_0'],
         json.loads((args.output / 'mesh_2_delay_0-source.json').read_text()),
         json.loads((args.output / 'mesh_2_delay_0-actual.json').read_text()), args.output, source_revision=source_revision) if 'mesh_2_delay_0' in cases else []

@@ -277,9 +277,15 @@ where [u8; N]: Copy + Clone + PartialEq + Eq + Default + Serialize + Deserialize
   // eight-peer default-ring wrap flood needs 16324 measured operations (129
   // confirmed boundaries at the full mesh's two packets per peer pair per
   // round), so the deliberate #379 raise admits it with margin.
-  let prediction_range = if profile_audit { 0..=8 } else { 2..=128 };
-  if scenario.format!=1 || !(2..=8).contains(&scenario.players)||scenario.input_delay>2||!prediction_range.contains(&scenario.max_prediction)
+  let prediction_limit = if profile_audit { 8 } else { 128 };
+  if scenario.format!=1 || !(2..=8).contains(&scenario.players)||scenario.input_delay>2||scenario.max_prediction>prediction_limit
  ||scenario.operations.is_empty()||scenario.operations.len()>20000{return Err("scenario bounds".into());}
+ if !profile_audit && scenario.max_prediction < 2
+  && (scenario.layout.is_some() || scenario.delays.is_some() || scenario.lifecycle.is_some() || scenario.input_delay == 1
+    || (scenario.players > 2 && (scenario.max_prediction, scenario.input_delay) != (1, 2))
+    || scenario.operations.iter().any(|op| matches!(op, Operation::Delay{..}))) {
+  return Err("low prediction profile".into());
+ }
  // An omitted profile keeps the 128-row default; an explicit one configures both adapters' rings.
  let capacity=match scenario.queue_capacity {None=>128,Some(n)=>n};
  if !(2..=262).contains(&capacity){return Err("scenario bounds".into());}

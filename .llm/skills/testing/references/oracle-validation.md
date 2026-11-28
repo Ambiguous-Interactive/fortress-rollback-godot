@@ -28,6 +28,10 @@ state and every supported post-state, including actual backlog and pacing advice
 Do not substitute a model's sentinel rules for runtime policy observations.
 Test each prediction boundary before confirmation and after confirmed frame
 zero. The two conditions can use different frame-distance calculations.
+When a step exposes the same confirmation on both runtimes but advances only
+one, observe the frontier at admission before comparing post-step status.
+Bind a blocked step, intervening receipt, and later advance to the same
+frame. An intervening advance ends that recovery witness.
 For a long prediction-window witness, drain outbound acknowledgements while
 remote samples are withheld. Size each drain interval for the row count and
 the compressed byte limit at the chosen width. Keep the leading peer still

@@ -89,7 +89,12 @@ def validate_scenario(value):
     integer(value['format'], 1, 1, 'format')
     integer(value['players'], 2, 8, 'players')
     integer(value['input_delay'], 0, 2, 'delay')
-    integer(value['max_prediction'], 2, 128, 'prediction')
+    integer(value['max_prediction'], 0, 128, 'prediction')
+    low_window = value['max_prediction'] < 2
+    if low_window and (any(field in value for field in ('layout', 'delays', 'lifecycle'))
+                       or value['input_delay'] not in (0, 2)
+                       or (value['players'] > 2 and (value['max_prediction'], value['input_delay']) != (1, 2))):
+        raise ValueError('low prediction profile')
     if 'input_width' in value:
         # Explicit non-default input width; only the compared representative set is accepted.
         integer(value['input_width'], 1, 32, 'input width')
@@ -150,6 +155,8 @@ def validate_scenario(value):
             # A delay change reuses the previous operation's clock; Godot's API takes no time.
             # Multi-local endpoints refuse runtime delay raises in production (UNSUPPORTED).
             integer(op['peer'], 0, value['players'] - 1, 'peer'); integer(op['delay'], 0, 1000, 'delay change')
+            if low_window:
+                raise ValueError('delay change under low prediction profile')
             if 'layout' in value:
                 raise ValueError('delay change under explicit layout')
             if op['peer'] not in stepped:

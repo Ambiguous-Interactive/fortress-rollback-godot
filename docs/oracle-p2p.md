@@ -33,23 +33,42 @@ semantics. Version 6 requires a checksum basis token as an exact unsigned
 tokens belong to coordinated-drop evidence, where the frozen slots and commit
 cut supply the basis. Duplicate JSON keys are rejected before projection.
 
-## Source-only profile audits
+## Low prediction windows
 
-The default Rust, Python and Godot scenario grammar accepts prediction windows
-2 through 128 with sufficient input queue capacity. Windows zero and one are
-rejected by both default executables.
-For development audits of upstream low-window behavior, the Rust source adapter
-has an explicit mode:
+The shared comparison accepts windows 2 through 128 with sufficient queue
+capacity. The zero- and one-frame corpus uses solo endpoints and uniform
+construction delay. It compares two endpoints at windows zero and one, each
+with delay zero and two, and three through eight endpoints at window one
+with delay two. Delay stays fixed, and each schedule ends before timers fire.
+
+Each case exercises every directed input and acknowledgement path and
+requires aligned canonical state and confirmed progress. The receipt
+records the blocked step, intervening input receipt and successful advance
+at that same frame. The two-endpoint window-one delay-two case deliberately
+withholds peer one's inputs to reach the cap at peer zero. Its measured
+stall, receipt and admission are operations 1, 5 and 11. The ten cases
+compare 3,568 operations and 3,112 packets per engine. The frontier
+mutation must fail at the modified operation's confirmation field.
+
+The [13-operation recovery difference](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/572)
+at window one and delay zero is excluded from the compared fault envelope.
+At operation 12 both runtimes expose confirmed frame one. The source
+repairs frame zero, saves frame one and stays at that frame. Godot also
+advances frame one. Test the case recorded in the issue when changing
+admission or the ordering of local input staging.
+
+### Source-only profile audits
+
+The Rust source adapter provides an explicit mode for excluded profiles.
 
 ```sh
 .cache/reference/target/debug/p2p --profile-audit < low-window-scenario.json
 ```
 
-This mode accepts windows zero through eight and executes the same actual
-upstream sessions. It does not enable Python/Godot comparison for unsupported
-profiles or produce a multiplayer comparison receipt. Its raw output preserves
-the original low-window scenario. The normal gate checks default rejection of
-zero/one and runs each explicit low-window audit twice in fresh processes.
+This mode accepts windows zero through eight and executes the same upstream
+sessions. Its raw output preserves the scenario for a source-only audit.
+The normal gate rejects excluded profiles in the shared grammar and runs
+the two explicit source-only controls twice in fresh processes.
 
 ## Actual session boundary
 
