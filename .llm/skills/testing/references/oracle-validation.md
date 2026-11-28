@@ -56,9 +56,12 @@ Check a reported confirmation at delivery as well as after callbacks. Track
 the contiguous original inputs at each receiving endpoint independently and
 inject a false frontier while a row is still withheld.
 For delayed endpoints, account for agreed startup padding when the first
-stamped sample arrives. During a one-way fault, reconcile unaffected flights
-too. Require the corrective LOAD to occur after the actual release and bind
-its bytes to the saved boundary.
+stamped sample arrives. Reconcile unaffected flights and reject input emissions
+outside the audited schedule. Bind the lost original row to both the dropped
+flight and its exact release. After that release, require a LOAD matching the
+saved boundary followed by an ADVANCE that replays the corrected frame and
+matches independent canonical bytes. Move the LOAD after that ADVANCE in a
+control so unchanged final state cannot stand in for an ordered repair.
 Diagnostic windows may include predicted inputs beyond received originals. Check
 their confirmed prefix against originals, then reproduce captured applied inputs
 for speculative playback; retain both confirmed-mismatch and viewer-state controls.
