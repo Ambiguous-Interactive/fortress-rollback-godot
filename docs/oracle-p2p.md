@@ -954,6 +954,35 @@ python3 scripts/oracle/drop_history_launch.py --offline --godot "$editor" \
     --source-revision 25e8020d1a5fd40c4f16b37f97b5ec5329a8566d --output "$output"
 ```
 
+The shared comparison covers the original retained and applied rows across
+unequal frontiers, ring wrap, operation deadlines and combined packet loss.
+Separate tests exercise each implementation's chunk layout. On both Godot
+pins run:
+
+```sh
+python3 scripts/run_godot_tests.py --godot "$editor" \
+    --suite res://tests/unit/test_peer_drop_backfill.gd --results "$output/backfill.json"
+```
+
+The `loss_reorder` case loses chunk zero and delivers its retry after the
+next chunk. The `conflicting_overlap` case preserves the existing actual
+sample and refuses the following missing row. In the verified upstream
+archive, run these library cases with the pinned Rust compiler:
+
+```sh
+for case_name in inventory_donor_multi_chunk_reordered_installs \
+    conflicting_overlap_rejects_without_mutating_queue \
+    first_announced_donor_owns_the_grid_and_conflicting_values_fail_closed; do
+    cargo test --offline --locked --no-default-features --lib \
+        --manifest-path "$source/Cargo.toml" --target-dir "$target" "$case_name" || exit
+done
+```
+
+These cases check ordered installation and immutable overlap in the source's
+frame-aligned chunks. Godot slices a byte stream, so the two targeted suites
+use different physical chunk schedules. The shared comparison above retains
+the end-to-end original history checks.
+
 ### Coordinator silence on the version-6 candidate
 
 The ordinary v6 observer build also compiles the coordinator-failover mode.

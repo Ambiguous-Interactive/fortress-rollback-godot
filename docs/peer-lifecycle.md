@@ -193,6 +193,11 @@ acknowledgements freeze the slot again or repeat `peer_dropped`. The exported
 exact-byte retry, and continues the canonical history after both survivors
 commit ([#166](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/166)).
 
+The coordinator stays fixed for the operation. If it stops delivering control
+traffic before survivors receive its COMMIT, the pending operation can time
+out. The [five-endpoint silence witness](oracle-p2p.md#coordinator-silence-on-the-version-6-candidate)
+observes this terminal outcome with original confirmed rows preserved.
+
 The barrier refuses a stale operation, a prepare of another connected era, a
 duplicated certificate and a commit that arrives without the local
 certificate. A proposal whose carried survivor roster the receiver cannot
@@ -366,6 +371,10 @@ At barrier opening, the proposer has target inputs through 3 and the donor
 through 6. The receipt checks every slot's confirmed input and status at each opening
 frontier before and after the certificate, the matching drop event at cut 6 and 38 original canonical prefixes
 per survivor.
+
+The recovery, all-chunks-lost and overlapping-departure cells also have
+live Chromium–Firefox receipts on both engine pins. See the
+[retained-history issue evidence](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/188#issuecomment-7226063472).
 
 The agreement runs in real sessions, not only in unit tests. Three peer
 sessions on the deterministic test transport play, one peer stops answering,

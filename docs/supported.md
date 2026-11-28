@@ -87,7 +87,7 @@ work, so a reader can tell an unfinished feature from an unsupported one.
 | Live SignalFish spectator identity and routing | [#47](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/47) |
 | Redundant spectator hosts and failover | [#49](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/49) |
 | Hot join and session reactivation | [#50](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/50) |
-| Live qualification of missing-history peer-drop recovery | [#48](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/48) |
+| Automatic coordinator takeover during peer drop | [#48](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/48) |
 | Transparent reconnect after a disconnect | [#38](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38) |
 | Mixed Rust and Godot wire compatibility | [#30](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/30) |
 | ICE restoration, relay congestion and replan handling | [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75) |
