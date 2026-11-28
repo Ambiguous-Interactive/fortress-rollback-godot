@@ -1,18 +1,21 @@
 """Pinned browser identities for the real exported transport witness."""
+import json
 import os
 from pathlib import Path
+import re
 import shutil
+import subprocess
 import zipfile
 
 from fetch import CACHE, fetch
 
 PAIRS = {'chromium': ('chromium', 'chromium'), 'firefox': ('firefox', 'firefox'),
-         'chromium-firefox': ('chromium', 'firefox')}
+         'chromium-firefox': ('chromium', 'firefox'), 'webkit': ('webkit', 'webkit')}
 
 
-def validate_identity(result, pair, pins):
+def validate_identity(result, pair, versions):
     preferences = {'webgl.force-enabled': True, 'webgl.disabled': False, 'toolkit.shutdown.fastShutdownStage': 0} if 'firefox' in pair else None
-    expected = [{'name': name, 'version': pins['browser'][name + '_version']} for name in pair]
+    expected = [{'name': name, 'version': versions[name]} for name in pair]
     if (not isinstance(result, dict) or result.get('browsers') != expected
             or result.get('firefox_preferences') != preferences
             or (preferences is not None and any(type(result['firefox_preferences'][key]) is not type(value) for key, value in preferences.items()))
@@ -39,7 +42,7 @@ def validate_identity(result, pair, pins):
                         or display['width'] < 81 or display['screen_width'] <= display['x']):
                     raise ValueError('Firefox window visibility evidence invalid')
             elif display is not None:
-                raise ValueError('headless Chromium cannot claim a displayed window')
+                raise ValueError('non-Firefox endpoint cannot claim Firefox window placement')
             if peer.get('browser') != pair[index % 2]:
                 raise ValueError('peer browser allocation differs from the selected pair')
 
@@ -83,3 +86,53 @@ def prepare_firefox(pins, arch, offline, sources, environment, installation=None
     sources['xdotool'] = Path(xdotool).resolve()
     environment['FORTRESS_XDOTOOL_EXECUTABLE'] = str(sources['xdotool'])
     environment['FORTRESS_FIREFOX_EXECUTABLE'] = str(sources['firefox_executable'])
+
+
+def prepare_webkit(pins, sources, environment):
+    if not environment.get('DISPLAY'):
+        raise ValueError('WebKit witness requires DISPLAY; launch with xvfb-run -a')
+    release = Path('/etc/os-release').read_text()
+    if 'ID=ubuntu\n' not in release or 'VERSION_ID="24.04"' not in release:
+        raise ValueError('WebKit witness requires Ubuntu 24.04')
+    registry = json.loads(sources['browser_registry'].read_text())
+    webkit = next(browser for browser in registry['browsers'] if browser['name'] == 'webkit')
+    if webkit['revision'] != pins['browser']['webkit_revision']:
+        raise ValueError('WebKit registry revision differs from the pin')
+    executable = Path(subprocess.check_output([str(sources['node']), '-p',
+        'require(process.env.FORTRESS_PLAYWRIGHT_PACKAGE).webkit.executablePath()'],
+        env=environment, text=True, timeout=10).strip())
+    if (executable.parent.name != 'webkit-' + webkit['revision'] or executable.name != 'pw_run.sh'
+            or not (executable.parent / 'INSTALLATION_COMPLETE').is_file() or not os.access(executable, os.X_OK)):
+        raise ValueError('install the pinned WebKit bundle with the project Playwright CLI')
+    sources['webkit_executable'] = executable
+    environment['FORTRESS_WEBKIT_EXECUTABLE'] = str(executable)
+    return webkit['browserVersion']
+
+
+def webkit_gtk_inputs(executable):
+    # The headed Playwright wrapper dispatches into minibrowser-gtk. Inventory
+    # the shipped library links by their logical name and resolved bytes.
+    gtk = executable.parent / 'minibrowser-gtk'
+    if gtk.is_symlink() or not os.access(gtk / 'bin/MiniBrowser', os.X_OK):
+        raise ValueError('pinned WebKit GTK MiniBrowser executable missing')
+    root = gtk.resolve()
+    inputs = {}
+    for entry in gtk.rglob('*'):
+        target = entry.resolve(strict=True)
+        if not target.is_relative_to(root) or (entry.is_symlink() and target.is_dir()):
+            raise ValueError('WebKit GTK link cannot be inventoried inside its bundle')
+        if target.is_file():
+            inputs['webkit_gtk/' + entry.relative_to(gtk).as_posix()] = target
+    return inputs
+
+
+def validate_webkit_gtk_inputs(executable, expected):
+    if webkit_gtk_inputs(executable) != expected:
+        raise ValueError('WebKit GTK file inventory changed during execution')
+
+
+def webkit_runtime_version(output):
+    versions = [line for line in output.splitlines() if line.startswith('WebKitGTK ')]
+    if len(versions) != 1 or not re.fullmatch(r'WebKitGTK [0-9]+\.[0-9]+\.[0-9]+(?: \([^()]+\))?', versions[0]):
+        raise ValueError('WebKit GTK executable did not report one native version')
+    return versions[0]

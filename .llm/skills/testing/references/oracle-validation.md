@@ -8,6 +8,8 @@ Validate embedded scenarios/results independently before comparing their identit
 to submitted artifacts. Python equality treats booleans, integral floats and
 integers as equal; it is not schema validation. Standalone executables also need
 their own complete schema and nonempty-work boundary.
+A filtered Cargo command can exit successfully with zero tests. Use the exact
+test name and require one completed case for a single-case evidence claim.
 Preserve decoded wire fields instead of substituting scenario expectations.
 Preserve request and export statuses separately; unknown or predicted status must not normalize to confirmed.
 Fault observers must check read success before interpreting returned bytes or default status fields.

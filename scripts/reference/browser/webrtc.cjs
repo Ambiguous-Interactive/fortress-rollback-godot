@@ -129,9 +129,11 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   dropAnswer = false, dropRelay = false, dropMissing = false, dropHistoryLost = false, dropDonorProcess = false, dropCommit = false,
   dropSecond = false, dropRollback = false, dropForeign = false,
   dropRoom = false, dropRoomContinue = false, dropProcess = false, dropProcessMissing = false,
-  dropRoomAfterDrop = false, dropRoomBeforeDrop = false, dropOverlap = false, recordingPressure = false, recordingMode = '', secondBoundary = '' }, decodeRecordingCarrier = null) {
+  dropRoomAfterDrop = false, dropRoomBeforeDrop = false, dropOverlap = false, recordingPressure = false, recordingMode = '',
+  secondBoundary = '', disableRenderLoop = false }, decodeRecordingCarrier = null) {
   window.fortressRecordingAsymmetric = recordingMode;
   window.fortressRecordingPressure = recordingPressure;
+  window.fortressDisableRenderLoop = disableRenderLoop;
   window.fortressEndpoint = endpoint;
   window.fortressPlayers = count;
   window.fortressLocal = index;
@@ -494,7 +496,7 @@ function describeFailure(value,failures,descriptions) {
 async function main() {
   const engines = require(process.env.FORTRESS_PLAYWRIGHT_PACKAGE);
   const browserPair = JSON.parse(process.env.FORTRESS_BROWSER_PAIR || '["chromium","chromium"]');
-  if (!Array.isArray(browserPair) || browserPair.length !== 2 || browserPair.some(name => !['chromium', 'firefox'].includes(name)))
+  if (!Array.isArray(browserPair) || browserPair.length !== 2 || browserPair.some(name => !['chromium', 'firefox', 'webkit'].includes(name)))
     throw new Error('invalid browser pair');
   const root = path.resolve(process.argv[2]);
   const endpoint = process.argv[3];
@@ -530,6 +532,8 @@ async function main() {
   const dropRelay = process.argv[4] === 'peer-drop-relay';
   const physicalClose = process.argv[4] === 'mixed-close';
   const recordingAsymmetric = process.argv[4] === 'recording-asymmetric';
+  if (browserPair.includes('webkit') && (!recordingAsymmetric || browserPair.some(name => name !== 'webkit')))
+    throw new Error('WebKit requires an asymmetric recording room with two WebKit endpoints');
   const mixed = recordingAsymmetric || ['mixed', 'mixed-default', 'mixed-disabled', 'mixed-close',
     'peer-drop-close', 'peer-drop-relay', 'recording-pressure'].includes(process.argv[4]);
   const recordingPressure = recordingAsymmetric || process.argv[4] === 'recording-pressure';
@@ -579,12 +583,14 @@ async function main() {
   const failures=[];
   const descriptions=new Map();
   try {
-    for (const name of browserPair) browsers.push(await engines[name].launch(name === 'chromium' ? {
-      headless: true, timeout: 30000, executablePath: process.env.FORTRESS_CHROMIUM_EXECUTABLE,
-      args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-background-timer-throttling', '--ignore-certificate-errors'],
-    } : { headless: false, timeout: 30000, executablePath: process.env.FORTRESS_FIREFOX_EXECUTABLE,
-      firefoxUserPrefs: FIREFOX_PREFS,
-    }));
+    for (const name of browserPair) {
+      const options = { headless: name === 'chromium', timeout: 30000, executablePath: process.env[`FORTRESS_${name.toUpperCase()}_EXECUTABLE`] };
+      if (name === 'chromium') {
+        options.args = ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
+          '--disable-background-timer-throttling', '--ignore-certificate-errors'];
+      } else if (name === 'firefox') options.firefoxUserPrefs = FIREFOX_PREFS;
+      browsers.push(await engines[name].launch(options));
+    }
     const counts = recordingPressure ? [2] : dropOverlap ? [4] : peerDrop ? [3] : (corrupt || defaultFactory || disableFallback) ? [2] : [2, 4, 8];
     const rooms = recordingAsymmetric ? ['changing', 'neutral', 'withheld'].map(mode => ({ count: 2, mode })) : counts.map(count => ({ count, mode: '' }));
     for (const { count, mode: recordingMode } of rooms) {
@@ -623,7 +629,8 @@ async function main() {
           const route = recordingMode ? `/v3/ws?recording_page=${index}` : '/v3/ws';
           const options = { endpoint: `wss://127.0.0.1:${server.address().port}${route}`, count, index,
             faults, corrupt, defaultFactory, mixed, mixedDefault, disableFallback, physicalClose, peerDrop,
-            dropCorrupt, dropClose, dropAnswer, dropRelay, dropMissing, dropHistoryLost, dropDonorProcess, dropCommit, dropSecond, dropRollback, dropForeign,
+            disableRenderLoop: browserPair[index % 2] === 'webkit', dropCorrupt, dropClose, dropAnswer, dropRelay, dropMissing, dropHistoryLost,
+            dropDonorProcess, dropCommit, dropSecond, dropRollback, dropForeign,
             dropRoom, dropRoomContinue, dropProcess, dropProcessMissing, dropRoomAfterDrop, dropRoomBeforeDrop, dropOverlap, recordingPressure, recordingMode, secondBoundary };
           if (recordingMode) {
             await page.addInitScript({ content: `(${instrument})(${JSON.stringify(options)}, (${decodeRelayDelivery}));` });

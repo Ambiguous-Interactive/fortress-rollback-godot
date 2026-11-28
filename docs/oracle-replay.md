@@ -575,3 +575,8 @@ with `--browser-pair firefox --label recording-asymmetric`. Use
 its local STUN listener. Both Firefox-containing pairs run this label in the
 nightly mixed transport jobs. The receipt verifies the selected browser
 process versions, room placement and the browser assigned to each endpoint.
+
+For Linux WebKit, use `--browser-pair webkit --label recording-asymmetric`
+with the [headed WebKit setup](signalfish-webrtc.md). The same three rooms,
+hold boundaries and receipt controls apply. The receipt also captures the
+installed Playwright wrapper and GTK browser file hashes.

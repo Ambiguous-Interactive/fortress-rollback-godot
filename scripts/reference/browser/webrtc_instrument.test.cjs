@@ -217,6 +217,9 @@ test('process death routes the room lifecycle and the dedicated hold flag', () =
 // Value: protects=failed-room socket evidence; fails_when=context cleanup precedes capture; why_new=successful teardown tests omit rejection; seam=actual main in VM.
 async function failedRoom(hung = false, pair = ['chromium', 'chromium']) {
   const launches = [];
+  const initializers = [];
+  const versions = { chromium: '141.0.7390.37', firefox: '142.0.1', webkit: '27.2' };
+  const label = pair[0] === 'webkit' ? 'recording-asymmetric' : 'clean';
   const output = [];
   const timers = new Map();
   const delays = [];
@@ -226,7 +229,8 @@ async function failedRoom(hung = false, pair = ['chromium', 'chromium']) {
   let closed = false;
   const original = new Error('original gameplay refusal');
   const page = {
-    on() {}, async addInitScript() {}, async goto() {}, async waitForFunction() {},
+    on() {}, async addInitScript(script, options) { initializers.push({ script, options }); },
+    async goto() {}, async waitForFunction() {},
     evaluate(operation, argument) {
       if (operation.toString().includes('fortressResources')) {
         assert.equal(closed, false, 'capture must precede context destruction');
@@ -256,9 +260,10 @@ async function failedRoom(hung = false, pair = ['chromium', 'chromium']) {
   const fakeRequire = name => {
     if (name === './webrtc_display.cjs') return { async placeFirefox() { return { x: 0, y: 0 }; } };
     if (name === './webrtc_watchdog.cjs') return { boundedRoom: operation => operation(), async waitGameplay() { throw original; } };
-    if (name === 'fake-playwright') return Object.fromEntries(['chromium', 'firefox'].map(engine => [engine, { async launch(options) {
+    if (name === './webrtc_asymmetric.cjs') return { async runAsymmetric() { throw original; } };
+    if (name === 'fake-playwright') return Object.fromEntries(Object.keys(versions).map(engine => [engine, { async launch(options) {
       launches.push({ engine, options });
-      return { ...browser, version() { return engine === 'chromium' ? '141.0.7390.37' : '142.0.1'; } };
+      return { ...browser, version() { return versions[engine]; } };
     } }]));
     if (name === 'node:https') return { createServer() { return server; } };
     if (name === 'node:fs') return { readFileSync() { return ''; } };
@@ -266,8 +271,9 @@ async function failedRoom(hung = false, pair = ['chromium', 'chromium']) {
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'webrtc.cjs'), 'utf8') + '\nmodule.exports.main = main;', {
     module: moduleValue, require: fakeRequire, setTimeout: setTimer, clearTimeout: clearTimer,
-    process: { argv: ['node', 'probe', '/export', 'ws://127.0.0.1:1/v3/ws', 'clean'],
-      env: { FORTRESS_PLAYWRIGHT_PACKAGE: 'fake-playwright', FORTRESS_BROWSER_PAIR: JSON.stringify(pair) } },
+    process: { argv: ['node', 'probe', '/export', 'ws://127.0.0.1:1/v3/ws', label],
+      env: { FORTRESS_PLAYWRIGHT_PACKAGE: 'fake-playwright', FORTRESS_BROWSER_PAIR: JSON.stringify(pair),
+        FORTRESS_WEBKIT_EXECUTABLE: '/pinned/webkit/pw_run.sh' } },
     console: { log() {}, error(value) { output.push(value); } },
   });
   const running = moduleValue.exports.main();
@@ -282,12 +288,21 @@ async function failedRoom(hung = false, pair = ['chromium', 'chromium']) {
   const failure = JSON.parse(output[0]);
   assert.equal(failure.failure, String(original));
   assert.deepEqual(launches.map(value => value.engine), pair);
+  assert.equal(initializers.length, pair.length);
+  for (const [index, { script, options }] of initializers.entries()) {
+    if (pair[index] === 'webkit') assert.match(script.content, /"disableRenderLoop":true/);
+    else assert.equal(options.disableRenderLoop, false);
+  }
   for (const value of launches) {
     assert.equal(value.options.headless, value.engine === 'chromium');
+    if (value.engine === 'webkit') {
+      assert.equal(value.options.executablePath, '/pinned/webkit/pw_run.sh');
+      assert.equal(value.options.firefoxUserPrefs, undefined);
+    }
     if (value.engine === 'firefox') assert.deepEqual(JSON.parse(JSON.stringify(value.options.firefoxUserPrefs)),
       { 'webgl.force-enabled': true, 'webgl.disabled': false, 'toolkit.shutdown.fastShutdownStage': 0 });
   }
-  assert.deepEqual(failure.browsers, pair.map(name => ({ name, version: name === 'chromium' ? '141.0.7390.37' : '142.0.1' })));
+  assert.deepEqual(failure.browsers, pair.map(name => ({ name, version: versions[name] })));
   assert.equal(failure.failed_rooms.length, 1);
   const peers = failure.failed_rooms[0].peers;
   assert.equal(peers.length, 2);
@@ -303,6 +318,7 @@ async function failedRoom(hung = false, pair = ['chromium', 'chromium']) {
 test('failed room captures live RTC counters before closing contexts and preserves the original rejection', () => failedRoom());
 
 test('browser pair selects independent Firefox launches with an available display', () => failedRoom(false, ['firefox', 'firefox']));
+test('asymmetric recording launches two independent headed WebKit processes', () => failedRoom(false, ['webkit', 'webkit']));
 test('mixed browser pair launches Chromium and Firefox separately', () => failedRoom(false, ['chromium', 'firefox']));
 
 test('hung RTC diagnostics expire independently after one second without replacing the original rejection', () => failedRoom(true));

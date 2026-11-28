@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify exported Godot rollback gameplay through real Chromium and Firefox WebRTC meshes."""
+"""Verify exported Godot rollback gameplay through real browser WebRTC and SignalFish relay."""
 from contextlib import ExitStack
 import hashlib
 import json
@@ -24,7 +24,7 @@ from browser.webrtc_drop_overlap import check_overlap_order_controls, validate_d
 from browser.webrtc_recording import engine_identity, validate_recording, validate_pressure
 from browser.webrtc_runner import room_count, run_browser, run_wave
 from browser.webrtc_asymmetric import check_asymmetric_controls, validate_asymmetric
-from browser.webrtc_matrix import PAIRS, prepare_firefox, validate_identity
+from browser.webrtc_matrix import PAIRS, prepare_firefox, prepare_webkit, validate_identity, validate_webkit_gtk_inputs, webkit_gtk_inputs, webkit_runtime_version
 from browser.owned_server import OwnedServer
 from fetch import CACHE, ROOT, digest, fetch, load_manifest, prepare_zip
 from godot_smoke import run
@@ -362,8 +362,10 @@ def main():
     if args.online_example and args.label:
         parser.error('--label applies to the transport witness')
     labels = [label for label in LABELS if label in (args.label or LABELS)]
+    if args.browser_pair == 'webkit' and labels != ['recording-asymmetric']:
+        parser.error('--browser-pair webkit requires --label recording-asymmetric')
     stun_tool = None
-    if args.browser_pair == 'chromium-firefox':
+    if args.browser_pair in ('chromium-firefox', 'webkit'):
         stun = os.environ.get('FORTRESS_STUN_EXECUTABLE') or shutil.which('turnserver')
         if not stun:
             parser.error('install Coturn or set FORTRESS_STUN_EXECUTABLE to its turnserver binary')
@@ -387,7 +389,7 @@ def main():
     if not args.online_example and not host_capacity.acquire_when_free(HOST_LEASE_NAME, HOST_WAIT_SECONDS):
         raise ValueError('the development host stayed busy; the browser witness needs a responsive host')
 
-    owned_logs = ['server.log', 'stun.log', 'tls-certificate.log', 'instrument-controls.log'] + [f'{version}-{suffix}.log' for version in versions
+    owned_logs = ['server.log', 'stun.log', 'tls-certificate.log', 'instrument-controls.log', 'webkit-gtk-version.log'] + [f'{version}-{suffix}.log' for version in versions
         for suffix in ('version', 'import', 'clock-test', 'export', 'clean', 'faults', 'corrupt', 'clean-events',
                        'faults-events', 'corrupt-events', 'default', 'default-events', 'mixed', 'mixed-events',
                        'recording-pressure', 'recording-pressure-events', 'recording-asymmetric', 'recording-asymmetric-events',
@@ -489,14 +491,15 @@ def main():
             raise ValueError('executed browser module is symlinked')
         if module.is_file():
             sources['browser_package/' + str(relative)] = module
-    browser_name = f"chromium-{pins['browser']['chromium_revision']}-{arch}.zip"
-    browser_archive = fetch(pins['artifacts'][browser_name], browser_name, args.offline)
-    browser_root = CACHE / 'webrtc-browser' / arch
-    browser_root.mkdir(parents=True, exist_ok=True)
-    prepare_zip(browser_archive, browser_root)
-    sources['browser_installation'] = browser_root
-    sources['browser_archive'] = browser_archive
-    sources['browser_executable'] = browser_root / pins['browser']['chromium_executables'][arch]
+    if 'webkit' not in pair:
+        browser_name = f"chromium-{pins['browser']['chromium_revision']}-{arch}.zip"
+        browser_archive = fetch(pins['artifacts'][browser_name], browser_name, args.offline)
+        browser_root = CACHE / 'webrtc-browser' / arch
+        browser_root.mkdir(parents=True, exist_ok=True)
+        prepare_zip(browser_archive, browser_root)
+        sources['browser_installation'] = browser_root
+        sources['browser_archive'] = browser_archive
+        sources['browser_executable'] = browser_root / pins['browser']['chromium_executables'][arch]
     sources['browser_registry'] = CACHE / 'browser/node_modules/playwright-core/browsers.json'
     if digest(sources['browser_registry']) != pins['browser']['browser_registry_sha256']:
         raise ValueError('browser registry differs from pin')
@@ -504,9 +507,16 @@ def main():
     sources['web_templates'] = ROOT / 'scripts/reference/web_templates.py'
     engines = {}
     environment = os.environ.copy()
-    environment.update(XDG_DATA_HOME=str(CACHE / 'godot-data'), FORTRESS_CHROMIUM_EXECUTABLE=str(sources['browser_executable']),
+    environment.update(XDG_DATA_HOME=str(CACHE / 'godot-data'),
                        FORTRESS_PLAYWRIGHT_PACKAGE=str(CACHE / 'browser/node_modules/@playwright/test'),
                        FORTRESS_BROWSER_PAIR=json.dumps(pair))
+    browser_versions = {name: pins['browser'][name + '_version'] for name in ('chromium', 'firefox')}
+    if 'webkit' in pair:
+        browser_versions['webkit'] = prepare_webkit(pins, sources, environment)
+        webkit_inputs = webkit_gtk_inputs(sources['webkit_executable'])
+        sources.update(webkit_inputs)
+    else:
+        environment['FORTRESS_CHROMIUM_EXECUTABLE'] = str(sources['browser_executable'])
     if 'firefox' in pair:
         prepare_firefox(pins, arch, args.offline, sources, environment)
     for version in versions:
@@ -536,6 +546,9 @@ def main():
     expected = {name: before[name] for name in ('builder', 'fetch', 'pins', 'run', 'native_launcher', 'sdk_launcher', 'receipt_arguments', 'cargo', 'rustc')}
     expected['archive'] = before['server_archive']
     validate_build_receipt(build, server_pin['revision'], server_before, before['server'], expected, before['build_log'])
+    if 'webkit' in pair:
+        version_output = run([environment['FORTRESS_WEBKIT_EXECUTABLE'], '--version'], environment, args.output / 'webkit-gtk-version.log', timeout=10)
+        gtk_version = webkit_runtime_version(version_output)
     run([str(sources['node']), '--test', str(sources['instrument_test']), str(sources['watchdog_test']), str(sources['display_test'])],
         environment, args.output / 'instrument-controls.log')
     records, executed_records = [], []
@@ -636,11 +649,11 @@ def main():
                             code, output = capture(browser_command, environment, args.output / f'{version}-{label}.log',
                                                    timeout=540, cancel=cancel)
                             result = validate_disabled_control(code, output)
-                            validate_identity(result, pair, pins)
+                            validate_identity(result, pair, browser_versions)
                         else:
                             output = run_browser(browser_command, environment, args.output / f'{version}-{label}.log',
                                                  rooms=room_count(label), cancel=cancel)
-                            validate_identity(json.loads(output), pair, pins)
+                            validate_identity(json.loads(output), pair, browser_versions)
                             if label == 'peer-drop-overlap':
                                 result = validate_drop_overlap(json.loads(output))
                                 control = check_overlap_order_controls(result)
@@ -699,6 +712,8 @@ def main():
                     executed_records.append({'engine': actual, 'source_inventory': frozen, 'export_inventory': export_before})
                 server.verify_live()
                 server_events = list(server.events)
+    if 'webkit' in pair:
+        validate_webkit_gtk_inputs(sources['webkit_executable'], webkit_inputs)
     if native_inventory(sources) != before or source_inventory(args.server_source) != server_before:
         raise ValueError('source or tool inventory changed during execution')
     report = {'passed': True, 'sdk_revision': sdk_pin['revision'], 'server_revision': server_pin['revision'],
@@ -706,8 +721,8 @@ def main():
               'template_artifacts': template_artifacts, 'server_source_inventory': server_before, 'executed': executed_records,
               'server_config': config, 'server_events': server_events, 'records': records,
               'log_sha256': {name: digest(args.output / name) for name in owned_logs if (args.output / name).exists()},
-              'limits': 'Real release Web exports in two independent selected pinned browser processes. '
-                        'The Chromium–Firefox pair also uses a local STUN-only listener. '
+              'limits': 'Real release Web exports in two independent selected browser processes. '
+                        'The Chromium–Firefox and WebKit pairs use a local STUN-only listener. '
                         'Ordinary labels use 2/4/8 peers, 40 submitted frames and 38 corrected canonical prefixes per peer. '
                         'Recording-pressure uses two peers and 257 original frames across queue reuse with repeated synthetic direct/socket buffer refusal, '
                         'post-wrap exact-byte relay retries, real addressed server receipts and decoded original final-state recordings. '
@@ -770,6 +785,11 @@ def main():
                         'A real unreliable channel closes at frame four; both ends retain relay through final confirmation while healthy links remain direct. '
                         'Disabled fallback fails the gameplay watchdog. Send drops/delays and pressure are synthetic; no WAN/NAT/TURN, '
                         'native WebRTC, unselected browsers, channel replacement, ICE recovery, relay congestion or reconnect/replan claim.'}
+    if 'webkit' in pair:
+        report['webkit_runtime'] = {'registry_revision': pins['browser']['webkit_revision'], 'playwright_version': browser_versions['webkit'],
+                                    'gtk_version': gtk_version}
+        report['limits'] += (' The Playwright registry selects the WebKit revision. The receipt measures the installed GTK bundle and native version. '
+                             'The launcher does not verify a WebKit archive digest.')
     if args.online_example:
         report['limits'] = ('Clean runtime installation without repository cache, fresh engine user directories, missing-SDK guidance '
                             'and offline canonical replay, then optional SDK installation and the documented production-scene export. '
