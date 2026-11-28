@@ -26,6 +26,10 @@ them before shared validation runs. Constrain omitted setup records to their
 exact allowed position. Formal projection must account for the observed initial
 state and every supported post-state, including actual backlog and pacing advice.
 Do not substitute a model's sentinel rules for runtime policy observations.
+Select the pinned action that enforces the observed guard. Run a mutation that
+would change state, and match its exact blocked transition after the valid
+prefix. Require both the successful trace's distinct-state count and the
+control's consumed index.
 Test each prediction boundary before confirmation and after confirmed frame
 zero. The two conditions can use different frame-distance calculations.
 When a step exposes the same confirmation on both runtimes but advances only
