@@ -183,8 +183,8 @@ before the first blocked call. This keeps the ordinary packet-row limit and
 isolates the rollback cap while the receiving peer withholds its own inputs.
 After the first resumed advance, the lagging peer supplies its remaining
 original samples and the leading peer repairs them together.
-The three `mesh_<2,4,8>_window_8` schedules separately compare ordinary
-delivery at the largest compared window. Four multi-local layout scenarios compare couch co-op machines that
+The three `mesh_<2,4,8>_window_8` schedules compare ordinary delivery at
+window eight. Four multi-local layout scenarios compare couch co-op machines that
 own several local slots: `mesh_4_couch_2x2` and `mesh_6_split_2x2x2` compare
 ordinary schedules where every machine's advance happens on the step that
 completes its local row, `mesh_4_couch_loss` recovers dropped round-zero

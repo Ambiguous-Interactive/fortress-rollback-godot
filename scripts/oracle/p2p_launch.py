@@ -224,7 +224,7 @@ MINIMIZED_PROFILES = {'mesh_2_delays_2_0_raise_min': {
 
 # Non-default input widths: (players, mode, window, width). The minimum-width cases hold the
 # smallest supported row and a loss fault under it; the wide case carries 32-byte rows; the
-# combined case holds the maximum comparable window at the wide width and full mesh size.
+# combined case uses the default prediction window at the wide width and full mesh size.
 WIDTH_CASES = {'mesh_2_width_1': (2, 'ordinary', 4, 1), 'mesh_4_width_1_loss': (4, 'loss', 4, 1),
                'mesh_4_width_32': (4, 'ordinary', 4, 32), 'mesh_8_width_32_window_8': (8, 'ordinary', 8, 32)}
 
