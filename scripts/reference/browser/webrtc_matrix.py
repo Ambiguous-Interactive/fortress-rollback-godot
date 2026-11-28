@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import zipfile
@@ -104,16 +105,34 @@ def prepare_webkit(pins, sources, environment):
             or not (executable.parent / 'INSTALLATION_COMPLETE').is_file() or not os.access(executable, os.X_OK)):
         raise ValueError('install the pinned WebKit bundle with the project Playwright CLI')
     sources['webkit_executable'] = executable
+    environment['FORTRESS_WEBKIT_EXECUTABLE'] = str(executable)
+    return webkit['browserVersion']
+
+
+def webkit_gtk_inputs(executable):
     # The headed Playwright wrapper dispatches into minibrowser-gtk. Inventory
     # the shipped library links by their logical name and resolved bytes.
     gtk = executable.parent / 'minibrowser-gtk'
-    if not os.access(gtk / 'bin/MiniBrowser', os.X_OK):
+    if gtk.is_symlink() or not os.access(gtk / 'bin/MiniBrowser', os.X_OK):
         raise ValueError('pinned WebKit GTK MiniBrowser executable missing')
+    root = gtk.resolve()
+    inputs = {}
     for entry in gtk.rglob('*'):
         target = entry.resolve(strict=True)
-        if not target.is_relative_to(gtk.resolve()):
-            raise ValueError('WebKit GTK file resolves outside its bundle')
+        if not target.is_relative_to(root) or (entry.is_symlink() and target.is_dir()):
+            raise ValueError('WebKit GTK link cannot be inventoried inside its bundle')
         if target.is_file():
-            sources['webkit_gtk/' + entry.relative_to(gtk).as_posix()] = target
-    environment['FORTRESS_WEBKIT_EXECUTABLE'] = str(executable)
-    return webkit['browserVersion']
+            inputs['webkit_gtk/' + entry.relative_to(gtk).as_posix()] = target
+    return inputs
+
+
+def validate_webkit_gtk_inputs(executable, expected):
+    if webkit_gtk_inputs(executable) != expected:
+        raise ValueError('WebKit GTK file inventory changed during execution')
+
+
+def webkit_runtime_version(output):
+    versions = [line for line in output.splitlines() if line.startswith('WebKitGTK ')]
+    if len(versions) != 1 or not re.fullmatch(r'WebKitGTK [0-9]+\.[0-9]+\.[0-9]+(?: \([^()]+\))?', versions[0]):
+        raise ValueError('WebKit GTK executable did not report one native version')
+    return versions[0]

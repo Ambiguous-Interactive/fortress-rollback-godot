@@ -238,13 +238,26 @@ and its system dependencies.
 .cache/reference/browser/node_modules/.bin/playwright install --with-deps webkit
 ```
 
-Prefix the witness command above with `xvfb-run -a -s '-screen 0 1920x1080x24'`
-and add `--browser-pair webkit --label recording-asymmetric`. The local STUN
-listener enables direct ICE before the scheduled relay phases. Godot 4.3
+With the pinned server built as above, run both Godot pins with this command.
+
+```sh
+build=.cache/reference/results/signalfish-server-build
+server_source=".cache/reference/$(jq -er .sources.server.root docs/reference/pins.json)"
+xvfb-run -a -s '-screen 0 1920x1080x24' python3 scripts/reference/signalfish_webrtc_probe.py \
+  --browser-pair webkit --label recording-asymmetric \
+  --server "$build/target/debug/signal-fish-server" --server-source "$server_source" \
+  --build-receipt "$build/build-receipt.json" --output .cache/reference/results/webkit-asymmetric-recording
+```
+
+The local STUN listener enables direct ICE before the scheduled relay phases. Godot 4.3
 reports WebGL framebuffer errors when drawing the empty fixture in GTK WebKit.
 The WebKit fixture disables scene drawing. Godot's Web runtime, browser ICE,
 SignalFish sockets and console error checks still run. Coverage is limited to
-this recording label on Linux Playwright WebKit.
+this recording label on Linux Playwright WebKit. The locked Playwright registry
+selects the release revision. The receipt measures the installed GTK bundle and
+records its native version separately from Playwright's compatibility version.
+WebKit installation uses Playwright's managed download and the witness hashes
+the files it actually runs.
 
 Merge qualification runs the complete Chromium witness against both engine
 pins. Nightly runs the Firefox witness and the eight original gameplay and

@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from browser.webrtc_matrix import PAIRS, validate_identity
+from browser.webrtc_matrix import PAIRS, validate_identity, validate_webkit_gtk_inputs, webkit_gtk_inputs, webkit_runtime_version
 from fetch import load_manifest
 import signalfish_webrtc_probe as probe
 
@@ -49,6 +49,42 @@ class BrowserMatrixIdentity(unittest.TestCase):
                 changed['records'][room]['peers'][-1]['browser'] = 'firefox' if pair[1] == 'webkit' else 'webkit'
                 with self.subTest(pair=pair, room=room), self.assertRaisesRegex(ValueError, 'peer browser'):
                     validate_identity(changed, pair, versions)
+
+
+class WebKitRuntimeEvidence(unittest.TestCase):
+    def test_native_gtk_version_is_distinct_from_playwright_compatibility_version(self):
+        native = 'WebKitGTK 2.55.0 (unknown)'
+        self.assertEqual(webkit_runtime_version('libEGL warning: DRI3 device missing\n' + native + '\n'), native)
+        for output in ('27.2', 'WebKitGTK 27.2', native + '\nWebKitGTK 2.55.1 (unknown)'):
+            with self.subTest(output=output), self.assertRaisesRegex(ValueError, 'one native version'):
+                webkit_runtime_version(output)
+
+    def test_installed_gtk_paths_and_logical_link_targets_are_frozen(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            gtk = root / 'minibrowser-gtk'
+            (gtk / 'bin').mkdir(parents=True)
+            executable = gtk / 'bin/MiniBrowser'
+            executable.touch()
+            executable.chmod(0o700)
+            for name in ('original', 'replacement'):
+                (gtk / name).write_bytes(b'identical library bytes')
+            alias = gtk / 'library.so'
+            alias.symlink_to('original')
+            wrapper = root / 'pw_run.sh'
+            expected = webkit_gtk_inputs(wrapper)
+
+            validate_webkit_gtk_inputs(wrapper, expected)
+            alias.unlink()
+            alias.symlink_to('replacement')
+            with self.assertRaisesRegex(ValueError, 'inventory changed'):
+                validate_webkit_gtk_inputs(wrapper, expected)
+            alias.unlink()
+            alias.symlink_to('original')
+            validate_webkit_gtk_inputs(wrapper, expected)
+            (gtk / 'unrecorded').touch()
+            with self.assertRaisesRegex(ValueError, 'inventory changed'):
+                validate_webkit_gtk_inputs(wrapper, expected)
 
 
 class BrowserArgumentReceipts(unittest.TestCase):

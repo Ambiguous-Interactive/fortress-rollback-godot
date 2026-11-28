@@ -24,7 +24,7 @@ from browser.webrtc_drop_overlap import check_overlap_order_controls, validate_d
 from browser.webrtc_recording import engine_identity, validate_recording, validate_pressure
 from browser.webrtc_runner import room_count, run_browser, run_wave
 from browser.webrtc_asymmetric import check_asymmetric_controls, validate_asymmetric
-from browser.webrtc_matrix import PAIRS, prepare_firefox, prepare_webkit, validate_identity
+from browser.webrtc_matrix import PAIRS, prepare_firefox, prepare_webkit, validate_identity, validate_webkit_gtk_inputs, webkit_gtk_inputs, webkit_runtime_version
 from browser.owned_server import OwnedServer
 from fetch import CACHE, ROOT, digest, fetch, load_manifest, prepare_zip
 from godot_smoke import run
@@ -389,7 +389,7 @@ def main():
     if not args.online_example and not host_capacity.acquire_when_free(HOST_LEASE_NAME, HOST_WAIT_SECONDS):
         raise ValueError('the development host stayed busy; the browser witness needs a responsive host')
 
-    owned_logs = ['server.log', 'stun.log', 'tls-certificate.log', 'instrument-controls.log'] + [f'{version}-{suffix}.log' for version in versions
+    owned_logs = ['server.log', 'stun.log', 'tls-certificate.log', 'instrument-controls.log', 'webkit-gtk-version.log'] + [f'{version}-{suffix}.log' for version in versions
         for suffix in ('version', 'import', 'clock-test', 'export', 'clean', 'faults', 'corrupt', 'clean-events',
                        'faults-events', 'corrupt-events', 'default', 'default-events', 'mixed', 'mixed-events',
                        'recording-pressure', 'recording-pressure-events', 'recording-asymmetric', 'recording-asymmetric-events',
@@ -491,7 +491,7 @@ def main():
             raise ValueError('executed browser module is symlinked')
         if module.is_file():
             sources['browser_package/' + str(relative)] = module
-    if 'chromium' in pair:
+    if 'webkit' not in pair:
         browser_name = f"chromium-{pins['browser']['chromium_revision']}-{arch}.zip"
         browser_archive = fetch(pins['artifacts'][browser_name], browser_name, args.offline)
         browser_root = CACHE / 'webrtc-browser' / arch
@@ -511,10 +511,12 @@ def main():
                        FORTRESS_PLAYWRIGHT_PACKAGE=str(CACHE / 'browser/node_modules/@playwright/test'),
                        FORTRESS_BROWSER_PAIR=json.dumps(pair))
     browser_versions = {name: pins['browser'][name + '_version'] for name in ('chromium', 'firefox')}
-    if 'chromium' in pair:
-        environment['FORTRESS_CHROMIUM_EXECUTABLE'] = str(sources['browser_executable'])
     if 'webkit' in pair:
         browser_versions['webkit'] = prepare_webkit(pins, sources, environment)
+        webkit_inputs = webkit_gtk_inputs(sources['webkit_executable'])
+        sources.update(webkit_inputs)
+    else:
+        environment['FORTRESS_CHROMIUM_EXECUTABLE'] = str(sources['browser_executable'])
     if 'firefox' in pair:
         prepare_firefox(pins, arch, args.offline, sources, environment)
     for version in versions:
@@ -544,6 +546,9 @@ def main():
     expected = {name: before[name] for name in ('builder', 'fetch', 'pins', 'run', 'native_launcher', 'sdk_launcher', 'receipt_arguments', 'cargo', 'rustc')}
     expected['archive'] = before['server_archive']
     validate_build_receipt(build, server_pin['revision'], server_before, before['server'], expected, before['build_log'])
+    if 'webkit' in pair:
+        version_output = run([environment['FORTRESS_WEBKIT_EXECUTABLE'], '--version'], environment, args.output / 'webkit-gtk-version.log', timeout=10)
+        gtk_version = webkit_runtime_version(version_output)
     run([str(sources['node']), '--test', str(sources['instrument_test']), str(sources['watchdog_test']), str(sources['display_test'])],
         environment, args.output / 'instrument-controls.log')
     records, executed_records = [], []
@@ -707,6 +712,8 @@ def main():
                     executed_records.append({'engine': actual, 'source_inventory': frozen, 'export_inventory': export_before})
                 server.verify_live()
                 server_events = list(server.events)
+    if 'webkit' in pair:
+        validate_webkit_gtk_inputs(sources['webkit_executable'], webkit_inputs)
     if native_inventory(sources) != before or source_inventory(args.server_source) != server_before:
         raise ValueError('source or tool inventory changed during execution')
     report = {'passed': True, 'sdk_revision': sdk_pin['revision'], 'server_revision': server_pin['revision'],
@@ -714,7 +721,7 @@ def main():
               'template_artifacts': template_artifacts, 'server_source_inventory': server_before, 'executed': executed_records,
               'server_config': config, 'server_events': server_events, 'records': records,
               'log_sha256': {name: digest(args.output / name) for name in owned_logs if (args.output / name).exists()},
-              'limits': 'Real release Web exports in two independent selected pinned browser processes. '
+              'limits': 'Real release Web exports in two independent selected browser processes. '
                         'The Chromium–Firefox and WebKit pairs use a local STUN-only listener. '
                         'Ordinary labels use 2/4/8 peers, 40 submitted frames and 38 corrected canonical prefixes per peer. '
                         'Recording-pressure uses two peers and 257 original frames across queue reuse with repeated synthetic direct/socket buffer refusal, '
@@ -778,6 +785,11 @@ def main():
                         'A real unreliable channel closes at frame four; both ends retain relay through final confirmation while healthy links remain direct. '
                         'Disabled fallback fails the gameplay watchdog. Send drops/delays and pressure are synthetic; no WAN/NAT/TURN, '
                         'native WebRTC, unselected browsers, channel replacement, ICE recovery, relay congestion or reconnect/replan claim.'}
+    if 'webkit' in pair:
+        report['webkit_runtime'] = {'registry_revision': pins['browser']['webkit_revision'], 'playwright_version': browser_versions['webkit'],
+                                    'gtk_version': gtk_version}
+        report['limits'] += (' The Playwright registry selects the WebKit revision. The receipt measures the installed GTK bundle and native version. '
+                             'The launcher does not verify a WebKit archive digest.')
     if args.online_example:
         report['limits'] = ('Clean runtime installation without repository cache, fresh engine user directories, missing-SDK guidance '
                             'and offline canonical replay, then optional SDK installation and the documented production-scene export. '
