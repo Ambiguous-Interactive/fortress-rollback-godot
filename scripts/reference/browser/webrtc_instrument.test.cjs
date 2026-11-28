@@ -217,6 +217,7 @@ test('process death routes the room lifecycle and the dedicated hold flag', () =
 // Value: protects=failed-room socket evidence; fails_when=context cleanup precedes capture; why_new=successful teardown tests omit rejection; seam=actual main in VM.
 async function failedRoom(hung = false, pair = ['chromium', 'chromium']) {
   const launches = [];
+  const initializers = [];
   const versions = { chromium: '141.0.7390.37', firefox: '142.0.1', webkit: '27.2' };
   const label = pair[0] === 'webkit' ? 'recording-asymmetric' : 'clean';
   const output = [];
@@ -228,7 +229,8 @@ async function failedRoom(hung = false, pair = ['chromium', 'chromium']) {
   let closed = false;
   const original = new Error('original gameplay refusal');
   const page = {
-    on() {}, async addInitScript() {}, async goto() {}, async waitForFunction() {},
+    on() {}, async addInitScript(script, options) { initializers.push({ script, options }); },
+    async goto() {}, async waitForFunction() {},
     evaluate(operation, argument) {
       if (operation.toString().includes('fortressResources')) {
         assert.equal(closed, false, 'capture must precede context destruction');
@@ -286,6 +288,11 @@ async function failedRoom(hung = false, pair = ['chromium', 'chromium']) {
   const failure = JSON.parse(output[0]);
   assert.equal(failure.failure, String(original));
   assert.deepEqual(launches.map(value => value.engine), pair);
+  assert.equal(initializers.length, pair.length);
+  for (const [index, { script, options }] of initializers.entries()) {
+    if (pair[index] === 'webkit') assert.match(script.content, /"disableRenderLoop":true/);
+    else assert.equal(options.disableRenderLoop, false);
+  }
   for (const value of launches) {
     assert.equal(value.options.headless, value.engine === 'chromium');
     if (value.engine === 'webkit') {
