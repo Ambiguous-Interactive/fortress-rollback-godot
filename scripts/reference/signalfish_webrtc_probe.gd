@@ -19,6 +19,7 @@ const Mixed = preload("res://webrtc_mixed.gd")
 const DropWitness = preload("res://webrtc_drop.gd")
 const Recording = preload("res://webrtc_recording.gd")
 const Asymmetric = preload("res://webrtc_asymmetric.gd")
+const Rendered = preload("res://webrtc_rendered.gd")
 const FAILURE_SIGNALS: PackedStringArray = ["protocol_error", "server_error", "room_join_failed", "authentication_error", "connection_failed",
 	"reconnection_failed", "disconnected", "going_away", "room_left", "reconnected"]
 const MEMBERSHIP_SIGNALS: PackedStringArray = ["room_joined", "player_joined", "player_left", "player_reconnected", "spectator_joined", "new_peer"]
@@ -74,10 +75,14 @@ var second_departure: bool = false
 var drop_witness: DropWitness = DropWitness.new()
 # The last service round moved bytes, sent bytes or still holds queued work.
 var _service_had_work: bool = false
+var _rendered: Rendered
 
 func _ready() -> void:
 	if JavaScriptBridge.eval("window.fortressDisableRenderLoop || false"):
 		RenderingServer.render_loop_enabled = false
+	if JavaScriptBridge.eval("window.fortressRendered || false"):
+		_rendered = Rendered.new()
+		_rendered.attach(self)
 	recording_pressure = JavaScriptBridge.eval("window.fortressRecordingPressure || false")
 	asymmetric.mode = JavaScriptBridge.eval("window.fortressRecordingAsymmetric || ''")
 	frame_count = 257 if recording_pressure else 40
@@ -104,6 +109,9 @@ func _run() -> void:
 	if not asymmetric.mode.is_empty():
 		JavaScriptBridge.eval("document.body.dataset.fortressUuid = " + JSON.stringify(local_uuid))
 	if ok: ok = await _play(player_count)
+	if ok and _rendered != null:
+		var boundary: int = Asymmetric.FIRST_FRAME if asymmetric.mode == "withheld" else frame_count - 2
+		_rendered.present(games[0].history[boundary])
 	if not (room_departure or history_lost or history_donor_process or drop_overlap):
 		ok = ok and _healthy(true)
 	var control: bool = JavaScriptBridge.eval("window.fortressCorrupt || window.fortressDefaultFactory || window.fortressDropCorrupt || window.fortressDropRoomContinue || false")
@@ -134,6 +142,9 @@ func _run() -> void:
 		if not await _wait_cleanup("window.fortressTeardownReady || false"):
 			ok = false
 			errors.append("teardown_barrier")
+	if not records.is_empty() and not asymmetric.mode.is_empty():
+		# The healthy endpoint may admit another relay input while waiting for teardown.
+		records[0]["mixed"] = mixed.report()
 	_cleanup()
 	if not ok or not errors.is_empty():
 		_publish({"passed": false, "failure": {"players": player_count, "stage": stage, "local_index": local_index,
@@ -179,7 +190,7 @@ func _play(count: int) -> bool:
 			if not await asymmetric.run(self, frame): return false
 			if asymmetric.mode == "withheld":
 				records.append({"players": count, "frames_submitted": asymmetric.cursor, "asymmetric": asymmetric.phases,
-					"rollback_loads": games[0].loads, "callbacks": games[0].callbacks, "mixed": mixed.report()})
+					"rollback_loads": games[0].loads, "callbacks": games[0].callbacks})
 				return true
 			continue
 		if not await _wait(func() -> bool:
@@ -228,7 +239,7 @@ func _play(count: int) -> bool:
 		if recording.is_empty() or not _healthy(true): return false
 	var row: Dictionary = {"players": count, "frames_submitted": frame_count, "minimum_confirmed": minimum_confirmed, "canonical_comparisons": comparisons,
 		"direct": _transport_totals(), "rollback_loads": games[0].loads, "active_comparisons": active_comparisons,
-		"mixed": mixed.report() if mixed_enabled else {}}
+		"mixed": mixed.report() if mixed_enabled and asymmetric.mode.is_empty() else {}}
 	if mixed_enabled:
 		row["recording"] = recording
 	if not asymmetric.mode.is_empty():

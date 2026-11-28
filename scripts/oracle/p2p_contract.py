@@ -89,7 +89,7 @@ def validate_scenario(value):
     integer(value['format'], 1, 1, 'format')
     integer(value['players'], 2, 8, 'players')
     integer(value['input_delay'], 0, 2, 'delay')
-    integer(value['max_prediction'], 2, 8, 'prediction')
+    integer(value['max_prediction'], 2, 128, 'prediction')
     if 'input_width' in value:
         # Explicit non-default input width; only the compared representative set is accepted.
         integer(value['input_width'], 1, 32, 'input width')
@@ -121,7 +121,7 @@ def validate_scenario(value):
     capacity = value.get('queue_capacity', 128)
     if 'queue_capacity' in value:
         # Explicit non-default queue profile; both adapters build their rings from it.
-        integer(value['queue_capacity'], 2, 128, 'queue capacity')
+        integer(value['queue_capacity'], 2, 262, 'queue capacity')
         if value['queue_capacity'] < value['input_delay'] + value['max_prediction'] + 2:
             raise ValueError('queue capacity below the delayed-input lead')
     # The peer session refuses any agreed initial delay above its own unclamped bound.

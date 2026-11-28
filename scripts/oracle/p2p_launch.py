@@ -103,12 +103,16 @@ def case_builders(binary, observe=source):
     for window in (2, 3, 5, 6, 7):
         builder = partial(build_case, binary, 2, 0, 'stall', window=window, opening_steps=max(6, window + 2), observe=observe)
         builders[f'mesh_2_window_{window}_stall'] = p2p_prediction.StallCase(window, builder)
-    # Exercise ordinary delivery and the actual cap at the maximum comparable window.
+    # Exercise ordinary delivery and the cap at the default production window.
     for players in (2, 4, 8):
         builders[f'mesh_{players}_window_8'] = partial(build_case, binary, players, 0, 'ordinary', window=8, observe=observe)
     # Eight admissions, two blocked attempts, then enough receipt turns to confirm the whole speculative prefix.
     builders['mesh_2_window_8_stall'] = p2p_prediction.StallCase(
         8, partial(build_case, binary, 2, 0, 'stall', window=8, opening_steps=10, rounds=7, observe=observe))
+    builders['mesh_2_window_128_stall'] = p2p_prediction.StallCase(
+        128, partial(build_case, binary, 2, 0, 'stall', window=128, capacity=258, opening_steps=130, rounds=2, catch_up_steps=125,
+                     lifecycle={'quality_us': 100000000, 'keepalive_us': 100000000, 'notify_us': 5000000,
+                                'timeout_us': 10000000, 'checksum_interval': 0, 'divergent_peer': -1}, observe=observe))
     # Explicit multi-local endpoint layouts: couch co-op machines owning several local slots.
     for name, (layout, mode) in LAYOUT_CASES.items():
         builders[name] = partial(build_layout_case, binary, layout, mode, observe=observe)
@@ -220,7 +224,7 @@ MINIMIZED_PROFILES = {'mesh_2_delays_2_0_raise_min': {
 
 # Non-default input widths: (players, mode, window, width). The minimum-width cases hold the
 # smallest supported row and a loss fault under it; the wide case carries 32-byte rows; the
-# combined case holds the maximum comparable window at the wide width and full mesh size.
+# combined case uses the default prediction window at the wide width and full mesh size.
 WIDTH_CASES = {'mesh_2_width_1': (2, 'ordinary', 4, 1), 'mesh_4_width_1_loss': (4, 'loss', 4, 1),
                'mesh_4_width_32': (4, 'ordinary', 4, 32), 'mesh_8_width_32_window_8': (8, 'ordinary', 8, 32)}
 
@@ -289,8 +293,13 @@ def build_layout_case(binary, layout, mode, delays=None, *, observe=source):
     return scenario
 
 
-def build_case(binary, players, delay, mode, window=4, width=4, delays=None, *, opening_steps=6, rounds=6, observe=source):
+def build_case(binary, players, delay, mode, window=4, width=4, delays=None, *, capacity=128, opening_steps=6, rounds=6,
+               catch_up_steps=0, lifecycle=None, observe=source):
     scenario = {'format': 1, 'players': players, 'input_delay': delay, 'max_prediction': window, 'operations': []}
+    if capacity != 128:
+        scenario['queue_capacity'] = capacity
+    if lifecycle is not None:
+        scenario['lifecycle'] = lifecycle
     if width != 4:
         scenario['input_width'] = width
     if delays is not None:
@@ -331,8 +340,12 @@ def build_case(binary, players, delay, mode, window=4, width=4, delays=None, *, 
                 append('deliver', refresh=False, packet=p['id'])
             latest = observe(binary, scenario)
     if mode in {'stall', 'delay_stall'}:
-        for _ in range(opening_steps):
+        for ordinal in range(opening_steps):
             step(0)
+            # Drain outbound samples before the pending flight would exceed its 128-row limit.
+            # The other peer still withholds all actual input until after both blocked attempts.
+            if ordinal == 127:
+                flush()
             if mode == 'delay_stall' and latest['records'][-1]['frame_before'] == latest['records'][-1]['frame_after']:
                 change(0, 2)
         for peer in range(1, players):
@@ -362,6 +375,14 @@ def build_case(binary, players, delay, mode, window=4, width=4, delays=None, *, 
             append('deliver', packet=initial[0])
         else:
             flush(lose=(mode == 'loss' and frame == 0) or (mode == 'delay_loss' and frame < 4))
+    if catch_up_steps:
+        # Keep the first peer at its resumed frontier while the late peer catches up.
+        # One final step repairs the accumulated deliveries in order.
+        for _ in range(catch_up_steps):
+            step(1)
+        flush()
+        step(0)
+        flush()
     for peer in range(players):
         append('poll', peer=peer)
     validate_scenario(scenario)

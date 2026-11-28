@@ -28,6 +28,11 @@ state and every supported post-state, including actual backlog and pacing advice
 Do not substitute a model's sentinel rules for runtime policy observations.
 Test each prediction boundary before confirmation and after confirmed frame
 zero. The two conditions can use different frame-distance calculations.
+For a long prediction-window witness, drain outbound acknowledgements while
+remote samples are withheld. This isolates prediction from the send queue's
+capacity. Keep the leading peer still while the late peer catches up so one
+ordered repair can cover the accumulated arrivals. Capture any pacing events
+that the longer profile brings into scope.
 Label synthetic bootstrap separately, retain startup counterexamples, and require
 transition-control rejection inside the actual observed suffix, not only its setup.
 When a detailed observation stream accompanies a smaller comparison projection, validate its complete
@@ -122,6 +127,9 @@ A corruption control may desync before capture; require its typed cause and inde
 Keep the observed first failure separate from later cleanup termination. A stopped counterpart cannot replace the required desync or erase canonical history.
 For held packets, keep publication, release and socket consumption clocks separate. Bind a positive COMMIT to its real routes and the recipients' installed history.
 Fence both browser endpoints at the recovered prefix before releasing new input.
+For renderer qualification, sample the browser compositor before and after a
+known state change. Console silence and post-draw events can coexist with stale
+pixels. Bind the final sample to independently verified state.
 Join a held relay carrier to its exact browser message. Require a unique candidate for SDK admission when the SDK reports envelope bytes alone.
 When extending a browser witness, run the workflow's actual engine and browser axes.
 Swap the browser assignments in a mixed receipt while preserving its browser inventory.

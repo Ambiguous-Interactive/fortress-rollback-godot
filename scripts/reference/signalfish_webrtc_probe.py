@@ -24,6 +24,7 @@ from browser.webrtc_drop_overlap import check_overlap_order_controls, validate_d
 from browser.webrtc_recording import engine_identity, validate_recording, validate_pressure
 from browser.webrtc_runner import room_count, run_browser, run_wave
 from browser.webrtc_asymmetric import check_asymmetric_controls, validate_asymmetric
+from browser.webrtc_rendered import select_implicit_swap, validate_rendering
 from browser.webrtc_matrix import PAIRS, prepare_firefox, prepare_webkit, validate_identity, validate_webkit_gtk_inputs, webkit_gtk_inputs, webkit_runtime_version
 from browser.owned_server import OwnedServer
 from fetch import CACHE, ROOT, digest, fetch, load_manifest, prepare_zip
@@ -353,6 +354,8 @@ def main():
     parser.add_argument('--version', action='append', help='pinned engine version; defaults to minimum and current')
     parser.add_argument('--offline', action='store_true')
     parser.add_argument('--browser-pair', choices=PAIRS, default='chromium', help='two independent browser processes; default chromium')
+    parser.add_argument('--render-profile', choices=('default', 'pinned', 'implicit-swap'), default='default',
+                        help='render the recording fixture using the pinned template or the browser’s implicit canvas swap')
     parser.add_argument('--online-example', action='store_true', help='export and drive the shipped two-player online example')
     parser.add_argument('--label', action='append', choices=LABELS, help='transport witness label to run; defaults to all, in order')
     args = parser.parse_args()
@@ -364,6 +367,11 @@ def main():
     labels = [label for label in LABELS if label in (args.label or LABELS)]
     if args.browser_pair == 'webkit' and labels != ['recording-asymmetric']:
         parser.error('--browser-pair webkit requires --label recording-asymmetric')
+    if args.render_profile != 'default' and (args.online_example or labels != ['recording-asymmetric']
+            or args.browser_pair not in ('chromium', 'webkit')):
+        parser.error('render profiles require --label recording-asymmetric with Chromium or WebKit')
+    if args.render_profile == 'implicit-swap' and args.browser_pair != 'webkit':
+        parser.error('implicit-swap requires --browser-pair webkit')
     stun_tool = None
     if args.browser_pair in ('chromium-firefox', 'webkit'):
         stun = os.environ.get('FORTRESS_STUN_EXECUTABLE') or shutil.which('turnserver')
@@ -454,6 +462,8 @@ def main():
                'display_test': ROOT / 'scripts/reference/browser/webrtc_display.test.cjs',
                'watchdog_test': ROOT / 'scripts/reference/browser/webrtc_watchdog.test.cjs', 'node': Path(shutil.which('node')),
                'browser_lock': ROOT / 'scripts/reference/browser/package-lock.json', 'openssl': Path(shutil.which('openssl'))}
+    sources.update(rendered_scene=ROOT / 'scripts/reference/browser/webrtc_rendered.gd',
+                   rendered_profile=ROOT / 'scripts/reference/browser/webrtc_rendered.py')
     sources['local_stun'] = ROOT / 'scripts/reference/browser/local_stun.py'
     if stun_tool is not None:
         sources['stun'] = stun_tool
@@ -509,7 +519,7 @@ def main():
     environment = os.environ.copy()
     environment.update(XDG_DATA_HOME=str(CACHE / 'godot-data'),
                        FORTRESS_PLAYWRIGHT_PACKAGE=str(CACHE / 'browser/node_modules/@playwright/test'),
-                       FORTRESS_BROWSER_PAIR=json.dumps(pair))
+                       FORTRESS_BROWSER_PAIR=json.dumps(pair), FORTRESS_WEBRTC_RENDER_PROFILE=args.render_profile)
     browser_versions = {name: pins['browser'][name + '_version'] for name in ('chromium', 'firefox')}
     if 'webkit' in pair:
         browser_versions['webkit'] = prepare_webkit(pins, sources, environment)
@@ -605,7 +615,8 @@ def main():
                     shutil.copytree(sources['addon'], project / 'addons/fortress_rollback')
                     shutil.copytree(sdk / 'addons/signal_fish', project / 'addons/signal_fish')
                     for key, filename in [('host', 'host.gd'), ('game', 'webrtc_game.gd'), ('setup', 'webrtc_setup.gd'),
-                                          ('mixed', 'webrtc_mixed.gd'), ('recording', 'webrtc_recording.gd'), ('asymmetric', 'webrtc_asymmetric.gd'), ('drop', 'webrtc_drop.gd'),
+                                          ('mixed', 'webrtc_mixed.gd'), ('recording', 'webrtc_recording.gd'), ('asymmetric', 'webrtc_asymmetric.gd'),
+                                          ('rendered_scene', 'webrtc_rendered.gd'), ('drop', 'webrtc_drop.gd'),
                                           ('drop_overlap', 'webrtc_drop_overlap.gd'), ('drop_donor', 'webrtc_drop_donor.gd'),
                                           ('clock_test', 'clock_test.gd'), ('clock_fixture', 'clock_fixture.gd')]:
                         shutil.copyfile(sources[key], project / filename)
@@ -625,6 +636,7 @@ def main():
                                 'asymmetric': project / 'webrtc_asymmetric.gd',
                                 'drop_overlap': project / 'webrtc_drop_overlap.gd', 'drop_donor': project / 'webrtc_drop_donor.gd',
                                 'clock_test': project / 'clock_test.gd', 'clock_fixture': project / 'clock_fixture.gd',
+                                'rendered_scene': project / 'webrtc_rendered.gd',
                                 'scene': project / 'main.tscn', 'preset': project / 'export_presets.cfg', 'certificate': certificate, 'private_key': tls_private_key}
                     frozen = inventory(executed)
                     command = [str(engine), '--headless', '--path', str(project)]
@@ -639,6 +651,9 @@ def main():
                         raise ValueError('transport clock regression incomplete')
                     recording_engine = engine_identity(clock_output, version, actual)
                     run(command + ['--export-release', 'Web', str(export / 'index.html')], environment, args.output / f'{version}-export.log')
+                    presentation = None
+                    if args.render_profile == 'implicit-swap':
+                        presentation = select_implicit_swap(export / 'index.js', sources[f'templates_{version}'])
                     export_before = inventory({'export': export})
                     def run_label(label, cancel):
                         started = time.monotonic()
@@ -685,6 +700,7 @@ def main():
                                     (args.output / f'{version}-{label}-control.json').write_text(json.dumps(control) + '\n')
                             elif label == 'recording-asymmetric':
                                 result = validate_asymmetric(json.loads(output), recording_engine, pair=pair)
+                                validate_rendering(result, args.render_profile)
                                 controls = check_asymmetric_controls(result, recording_engine, pair=pair)
                                 (args.output / f'{version}-{label}-control.json').write_text(json.dumps(controls) + '\n')
                             elif label == 'recording-pressure':
@@ -709,7 +725,8 @@ def main():
                         records.append(results[label])
                     if inventory(executed) != frozen or inventory({'export': export}) != export_before:
                         raise ValueError('executed Web sources changed')
-                    executed_records.append({'engine': actual, 'source_inventory': frozen, 'export_inventory': export_before})
+                    executed_records.append({'engine': actual, 'source_inventory': frozen, 'export_inventory': export_before,
+                                             'presentation': presentation})
                 server.verify_live()
                 server_events = list(server.events)
     if 'webkit' in pair:
@@ -717,7 +734,7 @@ def main():
     if native_inventory(sources) != before or source_inventory(args.server_source) != server_before:
         raise ValueError('source or tool inventory changed during execution')
     report = {'passed': True, 'sdk_revision': sdk_pin['revision'], 'server_revision': server_pin['revision'],
-              'browser_pair': list(pair), 'labels': [] if args.online_example else labels, 'input_inventory': before,
+              'browser_pair': list(pair), 'render_profile': args.render_profile, 'labels': [] if args.online_example else labels, 'input_inventory': before,
               'template_artifacts': template_artifacts, 'server_source_inventory': server_before, 'executed': executed_records,
               'server_config': config, 'server_events': server_events, 'records': records,
               'log_sha256': {name: digest(args.output / name) for name in owned_logs if (args.output / name).exists()},
