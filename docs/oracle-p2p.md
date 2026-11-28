@@ -239,8 +239,9 @@ diagnostic and exit code rather than accepting unrelated engine parse errors.
 
 When a comparison disagrees, the launcher minimizes the submitted schedule
 before failing. It truncates at the operation or packet the comparison names,
-then removes remaining operations one at a time while both sides rerun and
-keep disagreeing. Deliveries stay anchored to the operation that produced
+then removes remaining operations one at a time. Each accepted reduction must
+reproduce the original diagnostic after operation or packet renumbering.
+Deliveries stay anchored to the operation that produced
 their packet: removing a producer also removes its dependent deliveries, and
 every surviving reference is re-ranked against the shortened schedule. A
 rejected schedule is never probed twice, and the loop stops at a bounded
@@ -250,11 +251,11 @@ failure raises. The case's output directory keeps the minimized scenario, both
 confirmed traces, the raw validation, per-repeat logs and a report with the
 original and minimized first-divergence messages plus shrink statistics.
 
-Minimization only claims that the reduced schedule still disagrees. Later
-removals can shift protocol timing, so the minimized first divergence may name
-a neighboring symptom of the same defect. The stub-probe unit tests cover
-truncation, delivery cascades, re-ranking, budget bounds, conservative
-validity handling and convergence without engines.
+The two confirmation runs must reproduce the reduced diagnostic exactly.
+This check is conservative for diagnostics that include packet contents.
+Those contents can change during reduction, leaving some operations in the
+replay. The stub-probe unit tests cover diagnostic stability, truncation,
+delivery cascades, re-ranking, budget bounds, validity and convergence.
 
 
 ## Runtime input-delay changes

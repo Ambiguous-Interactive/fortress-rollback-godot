@@ -3,7 +3,7 @@
 When the P2P differential disagrees, this module reduces the submitted schedule
 to a minimal failing scenario: it truncates at the operation the comparison
 names, then greedily removes remaining operations while the differential keeps
-disagreeing. Deliveries stay anchored to the operation that produced their
+reproducing the original diagnostic. Deliveries stay anchored to the operation that produced their
 packet, so removing a producer also removes the deliveries that reference it,
 and every surviving reference is re-ranked against the shortened schedule. All
 candidates are built from the original operations and the original packet
@@ -18,6 +18,12 @@ import re
 DEFAULT_BUDGET = 200
 _OPERATION = re.compile(r'operation (\d+):')
 _PACKET = re.compile(r'packet (\d+):')
+_POSITION = re.compile(r'^(operation|packet) \d+:')
+
+
+def failure_key(message):
+    """Compare diagnostics after removing the only identifier shrinking always reassigns."""
+    return _POSITION.sub(r'\1:', message)
 
 
 def producer_op(packet_id, counts):
@@ -111,6 +117,7 @@ def minimize(scenario, counts, failure, probe, budget=DEFAULT_BUDGET):
 
     `probe(candidate)` returns the fresh failure message when the differential
     still disagrees, or None when the candidate passes or cannot execute.
+    A different diagnostic does not reproduce the original disagreement.
     `counts` must have one entry per operation, taken from the outgoing packet
     counts of a validated run of the original scenario. Rejected candidates are
     remembered by schedule signature so repeated passes never re-run the same
@@ -120,6 +127,7 @@ def minimize(scenario, counts, failure, probe, budget=DEFAULT_BUDGET):
     operations = scenario['operations']
     removed = set()
     best, message = scenario, failure
+    original = failure_key(failure)
     stats = {'probes': 0, 'removed': 0, 'original_operations': len(operations), 'budget_exhausted': False}
     rejected = set()
     index = divergence_op(failure, counts)
@@ -131,7 +139,7 @@ def minimize(scenario, counts, failure, probe, budget=DEFAULT_BUDGET):
             else:
                 stats['probes'] += 1
                 observed = probe(trial)
-                if observed is None:
+                if observed is None or failure_key(observed) != original:
                     rejected.add(schedule_signature(trial['operations']))
                 else:
                     removed = with_cascades(operations, counts, set(range(index + 1, len(operations))))
@@ -152,7 +160,7 @@ def minimize(scenario, counts, failure, probe, budget=DEFAULT_BUDGET):
                 continue
             stats['probes'] += 1
             observed = probe(trial)
-            if observed is None:
+            if observed is None or failure_key(observed) != original:
                 rejected.add(mark)
                 continue
             removed = with_cascades(operations, counts, removed | {position})

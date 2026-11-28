@@ -541,7 +541,9 @@ def differential_failure(name, binary, engine, scenario, expected, failure, outp
             (output / f'{name}-minimized-actual-{repeat}.json').write_text(json.dumps(actual, indent=2) + '\n')
             try:
                 compare(actual, source_results[0], minimized, source_revision=source_revision)
-            except ValueError:
+            except ValueError as disagreement:
+                if str(disagreement) != message:
+                    raise ValueError(f'minimized diagnostic changed on repeat {repeat}: {disagreement}') from disagreement
                 continue
             raise ValueError('minimized scenario does not reproduce on repeat ' + str(repeat))
         if godot_actuals[0] != godot_actuals[1]:
