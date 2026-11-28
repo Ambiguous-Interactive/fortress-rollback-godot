@@ -15,10 +15,16 @@ const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["two_peers", "multiple_local_slots", "eight_peers", "observer_controls", "partial_publication", "retained_retry", "runtime_delay"])
+	return PackedStringArray(
+		["two_peers", "multiple_local_slots", "eight_peers", "observer_controls", "partial_publication", "retained_retry", "runtime_delay", "window_one_repair"]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
+	if name == "window_one_repair":
+		_window_one_repair(context)
+		context.finish()
+		return
 	if name == "runtime_delay":
 		_partial_publication(context, false, true, false, true)
 		var collector: RefCounted = Collector.new(context.seed)
@@ -59,6 +65,40 @@ func _sample(player: int, frame: int) -> PackedByteArray:
 	var bytes: PackedByteArray = PackedByteArray([0, 0, 0, 0])
 	bytes.encode_u32(0, (frame * 7 + player * 11 + 3) % 97)
 	return bytes
+
+
+# Value: protects=expert repair-only admission and retained buttons; fails_when=new local input admits a frame at the cap or retry replaces it; seam=none
+func _window_one_repair(context: RefCounted) -> void:
+	var fixture: RefCounted = Fixture.new()
+	var mesh: Dictionary = fixture._build(context, 2, 0, false, 128, true, false, 1, null, 0, 0, null, 128, 0, true)
+	for endpoint: int in [0, 0, 1]:
+		mesh.now += 1
+		var result: Driver.StepResult = _manual(mesh.peers[endpoint], mesh.games[endpoint], mesh.now, _inputs(mesh, endpoint), true)
+		context.equal(result.code, Types.Code.PREDICTION_STALL if mesh.now == 2 else Types.Code.OK, "withhold remote rows until both peers reach the cap")
+	fixture._deliver(context, mesh, fixture._drain(mesh))
+	fixture._deliver(context, mesh, fixture._drain(mesh))
+	var peer: Peer = mesh.peers[1]
+	var game: RefCounted = mesh.games[1]
+	game.requests.clear()
+	context.equal(peer.status().confirmed_frame, 0, "receipt frontier before staging")
+	var stalled: Driver.StepResult = _manual(peer, game, 4, _inputs(mesh, 1), true)
+	context.equal(stalled.code, Types.Code.PREDICTION_STALL, "late input repairs without forward advance")
+	context.equal(stalled.frame_after, 1, "repair remains at the cap")
+	context.equal(peer.status().confirmed_frame, 1, "new sample raises the public receipt frontier")
+	var callbacks: Array[String] = []
+	for request: Dictionary in game.requests:
+		callbacks.append("%s %d" % [request.kind, request.frame])
+	context.equal(callbacks, ["load 0", "advance 0", "save 1"], "repair callbacks stop at the corrected boundary")
+	var original: Array[PackedByteArray] = _original(context, 2, 0, 2)
+	context.bytes_equal(game.game.bytes(), original[1], 1, "repaired state agrees with original inputs")
+	context.equal(fixture._drain(mesh).size(), 1, "stalled local row publishes once")
+	var conflicting: Array[Driver.LocalInput] = [Driver.LocalInput.new(1, 1, _sample(1, 2))]
+	context.equal(peer.begin_step(5, conflicting).code, Types.Code.INPUT_ALREADY_SUBMITTED, "retry cannot substitute different buttons")
+	var resumed: Driver.StepResult = _manual(peer, game, 5, [], true)
+	context.equal(resumed.code, Types.Code.OK, "empty retry consumes retained buttons")
+	context.equal(resumed.frame_after, 2, "retry advances the staged frame")
+	context.bytes_equal(game.game.bytes(), original[2], 2, "retained buttons determine canonical state")
+	context.equal(fixture._drain(mesh).size(), 0, "retry does not publish another row")
 
 
 func _inputs(mesh: Dictionary, endpoint: int, permute: bool = false) -> Array[Driver.LocalInput]:

@@ -50,12 +50,16 @@ stall, receipt and admission are operations 1, 5 and 11. The ten cases
 compare 3,568 operations and 3,112 packets per engine. The frontier
 mutation must fail at the modified operation's confirmation field.
 
-The [13-operation recovery difference](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/572)
-at window one and delay zero is excluded from the compared fault envelope.
-At operation 12 both runtimes expose confirmed frame one. The source
-repairs frame zero, saves frame one and stays at that frame. Godot also
-advances frame one. Test the case recorded in the issue when changing
-admission or the ordering of local input staging.
+The `mesh_2_window_1_delay_0_recovery` case extends the
+[withheld-input replay](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/572)
+through the first successful retry. At operation 12 the admission frontier
+is frame zero. Staging the local row raises reported confirmation to frame
+one. Both runtimes issue LOAD 0, ADVANCE 0 and SAVE 1, then stay at frame one.
+Their repaired state bytes are `0100000079000000f200000068004e6755000000`.
+Operation 13 advances with the staged `44000000` sample and sends no duplicate
+input. A control inserts that advance at operation 12 and requires rejection.
+The expert peer test also rejects a changed retry sample and resumes with an
+empty sample list, comparing the resulting state against independent play.
 
 ### Source-only profile audits
 

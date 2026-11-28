@@ -103,6 +103,7 @@ def case_builders(binary, observe=source):
             builders[name] = partial(build_case, binary, players, delay, 'stall', window=window, opening_steps=4, rounds=10, observe=observe)
         else:
             builders[name] = partial(build_case, binary, players, delay, 'ordinary', window=window, rounds=10, observe=observe)
+    builders[p2p_prediction.WINDOW_ONE_RECOVERY] = p2p_prediction.window_one_scenario
     for players in (2, 4, 8):
         for mode in ('loss', 'reorder', 'stall', 'retry'):
             builder = partial(build_case, binary, players, 0, mode, observe=observe)
@@ -698,6 +699,11 @@ def run(args, wrap_only):
                                    for side, trace in [('source', expected), ('godot', actuals[0])]}
             p2p_prediction.low_confirmation_control(actuals[0], expected, scenario, source_revision=source_revision)
             controls.append('low_prediction_confirmed_frontier')
+        if name == p2p_prediction.WINDOW_ONE_RECOVERY:
+            prediction_evidence = {'source': p2p_prediction.window_one_evidence(expected, scenario, source=True),
+                                   'godot': p2p_prediction.window_one_evidence(actuals[0], scenario)}
+            p2p_prediction.window_one_control(actuals[0], scenario)
+            controls.append('window_one_early_forward_admission')
         capacity_evidence = {}
         if name == p2p_capacity.NAME:
             capacity_evidence = {'source': p2p_capacity.evidence(expected, scenario), 'godot': p2p_capacity.evidence(actuals[0], scenario)}
@@ -714,7 +720,8 @@ def run(args, wrap_only):
         print(name + ': actual input/ACK packets, ordered callbacks and confirmation match twice', flush=True)
     if not wrap_only and args.case is None:
         p2p_prediction.require_complete_profiles((profile['window'], profile['input_width'])
-                                                for item in evidence if item['name'] not in p2p_prediction.LOW_PROFILES
+                                                for item in evidence
+                                                if item['name'] not in (*p2p_prediction.LOW_PROFILES, p2p_prediction.WINDOW_ONE_RECOVERY)
                                                 and (profile := item['prediction_evidence'].get('godot')))
     process_evidence = process_controls(binary, engine, cases['mesh_2_delay_0'],
         json.loads((args.output / 'mesh_2_delay_0-source.json').read_text()),
