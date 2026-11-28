@@ -237,6 +237,14 @@ func scheduled_local_input(player: int) -> Types.InputResult:
 	return result
 
 
+# Use the peer's wire order, which can differ from declaration order.
+func _pack_scheduled_local_inputs(local_players: PackedInt32Array) -> PackedByteArray:
+	var row: PackedByteArray = PackedByteArray()
+	for player: int in local_players:
+		row.append_array(_samples[player])
+	return row
+
+
 func _scheduled_local_input_code(player: int) -> int:
 	if _config == null:
 		return Code.NOT_CONFIGURED
@@ -490,7 +498,7 @@ func begin_capture_replay_boundary() -> Types.Result:
 
 
 func begin_advance() -> Types.Result:
-	return _begin_advance(true)
+	return _begin_advance(true, _confirmed())
 
 
 ## Correct already simulated remote-input history without consuming or requiring a local sample.
@@ -498,7 +506,7 @@ func begin_advance() -> Types.Result:
 ## Sync-test and spectator sessions do not accept this operation.
 func begin_recovery() -> Types.Result:
 	var code: int = _recovery_code()
-	return _begin_advance(false) if code == Code.OK else Types.Result.new(code)
+	return _begin_advance(false, -1) if code == Code.OK else Types.Result.new(code)
 
 
 func _recovery_code() -> int:
@@ -520,7 +528,7 @@ func _check_advance_limits() -> int:
 	return Code.OK
 
 
-func _begin_advance(allow_advance: bool) -> Types.Result:
+func _begin_advance(allow_advance: bool, admission_confirmed: int) -> Types.Result:
 	var code: int = _check_advance_limits()
 	if code != Code.OK:
 		return Types.Result.new(code)
@@ -559,7 +567,7 @@ func _begin_advance(allow_advance: bool) -> Types.Result:
 			if frame > rollback:
 				_plan.append(Vector2i(Kind.SAVE, frame))
 			_plan.append(Vector2i(Kind.ADVANCE, frame))
-	var can_advance: bool = allow_advance and (_config.sync_test or _can_advance())
+	var can_advance: bool = allow_advance and (_config.sync_test or _can_advance(admission_confirmed))
 	var save_mesh_boundary: bool = allow_advance and _has_confirmation_limit and _config.max_prediction_frames > 0
 	if not allow_advance and _plan.is_empty():
 		_record_replay()
@@ -818,14 +826,13 @@ func _consistent() -> bool:
 	return true
 
 
-func _can_advance() -> bool:
+func _can_advance(confirmed: int) -> bool:
 	if _config.max_prediction_frames == 0:
 		for queue: Queue in _queues:
 			# A frozen slot repeats its agreed value, so it never blocks a lockstep advance.
 			if queue.retained_simulated_input(_current).code != Queue.Code.OK:
 				return false
 		return true
-	var confirmed: int = _confirmed()
 	var ahead: int = _current if confirmed == -1 else _current - confirmed
 	return ahead < _config.max_prediction_frames
 

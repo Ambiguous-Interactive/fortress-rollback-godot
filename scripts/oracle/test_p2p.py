@@ -722,7 +722,7 @@ class P2PContractTests(unittest.TestCase):
         original = {'format': 1, 'players': 2, 'input_delay': 0, 'max_prediction': 4, 'input_width': 1,
                     'operations': [step, dict(step, peer=1, now_us=1)]}
         validate_scenario(original)
-        for width, payload in ((4, '00000000'), (32, 'ab' * 32)):
+        for width, payload in ((4, '00000000'), (32, 'ab' * 32), (64, 'ab' * 64)):
             validate_scenario(dict(deepcopy(original), input_width=width,
                                    operations=[dict(step, bytes=payload), dict(step, peer=1, now_us=1, bytes=payload)]))
         for mutate in (lambda x: x.update(input_width=3), lambda x: x.update(input_width=2),

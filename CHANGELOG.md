@@ -34,6 +34,8 @@
 
 ### Fixed
 
+- Keep a window-one peer at its current frame when a late input requires repair and the new local sample is what would admit advancement. The next step can reuse the retained sample.
+
 - Fix the native driver status for retained local samples.
 
 - Fix missing frame and request details when a rollback snapshot is unavailable.

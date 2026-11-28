@@ -114,6 +114,9 @@ func _build(
 		for slot: int in range(count):
 			if owners[slot] == player:
 				config.local_players.append(slot)
+		# Change declaration order without changing the roster slots on the wire.
+		if multiple and player == 0:
+			config.local_players.reverse()
 		config.input_width = 4
 		config.neutral_input = PackedByteArray([0, 0, 0, 0])
 		config.input_delay = delays[player] if delays != null else delay

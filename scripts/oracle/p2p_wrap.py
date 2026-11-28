@@ -1,14 +1,16 @@
 """Long ring-wrap runs under a withheld multi-round flood release."""
 from copy import deepcopy
 
-from p2p_contract import validate_scenario, WIDTHS
+from p2p_contract import validate_scenario
+
+FLOOD_WIDTHS = (1, 32)
 
 # name -> (players, queue capacity, rounds, prediction window, per-peer construction
 # delays, endpoint layout, input width). A None layout stays one local slot per
 # endpoint; a list gives each machine's local slot count and omits the lifecycle
 # section (the shared grammar refuses that combination; the engines' defaults keep
 # every timer inert). A None width stays the four-byte production default; the
-# compared representative set {1, 4, 32} owns the rest.
+# explicit flood widths are one and 32 bytes.
 # Every count two through eight holds the real default ring: the confirmed frontier climbs past
 # the 128-row queues the production mesh configures by default, so the named
 # count cases compare the default-capacity wrap at every supported roster size.
@@ -110,7 +112,7 @@ def build(binary, observe, players, capacity, rounds, window=WINDOW, delays=None
     so the fold contribution lives in the tail bytes too; rows are compared
     positionally, so an aliased row between two (frame, slot) pairs cannot
     alias any check."""
-    if width is not None and (type(width) is not int or width not in WIDTHS or width == 4):
+    if width is not None and (type(width) is not int or width not in FLOOD_WIDTHS):
         # Fail with the grammar's own rejection before any payload can carry a
         # width the compared contract refuses.
         raise ValueError('input width')

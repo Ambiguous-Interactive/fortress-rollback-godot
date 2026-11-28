@@ -11,7 +11,7 @@ DELAY_ERRORS = {'InputDelayDecreaseUnsupported': 'UNSUPPORTED', 'FrameDelayTooLa
 # refusal is the pinned upstream's partially-staged advance (one row slot missing).
 INPUT_ERRORS = {'MissingLocalInput': 'MISSING_LOCAL_INPUT'}
 # Configured input widths both engines compare; an omitted field stays four bytes.
-WIDTHS = (1, 4, 32)
+WIDTHS = (1, 4, 32, 64)
 DEFAULT_WIDTH = 4
 
 
@@ -97,7 +97,7 @@ def validate_scenario(value):
         raise ValueError('low prediction profile')
     if 'input_width' in value:
         # Explicit non-default input width; only the compared representative set is accepted.
-        integer(value['input_width'], 1, 32, 'input width')
+        integer(value['input_width'], 1, max(WIDTHS), 'input width')
         if value['input_width'] not in WIDTHS:
             raise ValueError('input width outside the compared set')
     if 'layout' in value:
@@ -181,7 +181,9 @@ def validate_scenario(value):
 
 
 def packet(value, players, source, slots_by_machine=None, width=DEFAULT_WIDTH, *, wire=2):
-    fields(value, 'id from to semantic raw' if source else 'id from to semantic', 'packet')
+    fields(value, 'id from to semantic' + (' raw' if source else '') + (' wire_bytes' if width == 64 else ''), 'packet')
+    if width == 64:
+        integer(value['wire_bytes'], 1, 65536, 'encoded packet bytes')
     integer(value['id'], 0, 100000, 'packet id')
     # Endpoints are machine addresses; an explicit layout has fewer machines than slots,
     # so the integer-valid-but-machine-invalid band must still raise ValueError.
@@ -428,6 +430,7 @@ def normalize(value, source=False):
     result = deepcopy(value)
     for outgoing in result['packets']:
         outgoing.pop('raw', None)
+        outgoing.pop('wire_bytes', None)
     first_successes = set()
     for record in result['records']:
         record.pop('extension_events', None)

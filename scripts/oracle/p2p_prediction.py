@@ -12,6 +12,57 @@ LOW_PROFILES = {
 }
 
 PROFILES = tuple((window, 4) for window in (*range(2, 9), 128)) + ((128, 32),)
+WINDOW_ONE_RECOVERY = 'mesh_2_window_1_delay_0_recovery'
+
+
+def window_one_scenario():
+    operations = []
+    for peer, sample in ((0, '11'), (0, '22'), (0, '22'), (0, '22'), (1, '22')):
+        operations.append({'kind': 'step', 'peer': peer, 'bytes': sample + '000000'})
+    operations.extend({'kind': 'deliver', 'packet': packet} for packet in range(6))
+    for peer, sample in ((0, '22'), (1, '44'), (1, '44')):
+        operations.append({'kind': 'step', 'peer': peer, 'bytes': sample + '000000'})
+    return {'format': 1, 'players': 2, 'input_delay': 0, 'max_prediction': 1,
+            'operations': [{**op, 'now_us': index} for index, op in enumerate(operations, start=1)]}
+
+
+def window_one_evidence(trace, scenario, *, source=False):
+    before, repair, resumed = trace['records'][10], trace['records'][12], trace['records'][13]
+    if (before['peer'], before['frame_after'], before['confirmed_frame']) != (1, 1, 0):
+        raise ValueError('window-one recovery missed its pre-staging frontier')
+    stall_code = None if source else 'PREDICTION_STALL'
+    if (repair['peer'], repair['frame_before'], repair['frame_after'], repair['confirmed_frame'], repair['error']) != (1, 1, 1, 1, stall_code):
+        raise ValueError('window-one recovery must stop at the repaired boundary')
+    if [(request['kind'], request['frame']) for request in repair['requests']] != [('load', 0), ('advance', 0), ('save', 1)]:
+        raise ValueError('window-one recovery changed the ordered repair')
+    if repair['requests'][1]['state_bytes'] != repair['state'] or repair['state'] != repair['requests'][2]['state_bytes']:
+        raise ValueError('window-one recovery must save the corrected state')
+    sample = scenario['operations'][repair['index']]['bytes']
+    if len(repair['outgoing']) != 1 or _input_row(trace['packets'][repair['outgoing'][0]], 1, 1) != sample:
+        raise ValueError('window-one recovery missed the newly staged local row')
+    if (resumed['peer'], resumed['frame_before'], resumed['frame_after'], resumed['confirmed_frame'], resumed['error']) != (1, 1, 2, 1, None):
+        raise ValueError('window-one retry missed its first forward advance')
+    if [(request['kind'], request['frame']) for request in resumed['requests']] != [('save', 1), ('advance', 1)]:
+        raise ValueError('window-one retry changed the ordered callbacks')
+    if (resumed['outgoing'] or scenario['operations'][resumed['index']]['bytes'] != sample
+            or resumed['requests'][-1]['inputs'][1] != {'player': 1, 'status': 'confirmed', 'bytes': sample}):
+        raise ValueError('window-one retry changed or republished the staged sample')
+    return {'repair': repair['index'], 'decision_frontier': before['confirmed_frame'], 'reported_frontier': repair['confirmed_frame'],
+            'repair_state': repair['state'], 'resumed': resumed['index'], 'resumed_state': resumed['state'], 'staged_bytes': sample}
+
+
+def window_one_control(actual, scenario):
+    mutant = deepcopy(actual)
+    repair, resumed = mutant['records'][12:14]
+    repair.update(frame_after=resumed['frame_after'], error=None, state=resumed['state'])
+    repair['requests'].append(resumed['requests'][-1])
+    try:
+        window_one_evidence(mutant, scenario)
+    except ValueError as error:
+        if str(error) != 'window-one recovery must stop at the repaired boundary':
+            raise
+    else:
+        raise ValueError('window-one early forward admission survived')
 
 
 @dataclass(frozen=True)

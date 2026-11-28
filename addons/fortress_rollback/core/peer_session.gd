@@ -394,11 +394,11 @@ func _step(now_us: Variant, local_inputs: Variant) -> Driver.StepResult:
 	return _consume_prepared(_prepare_step(now_us, local_inputs), before, true)
 
 
-func _begin_core_requests(now_us: int, forward: bool) -> Types.Result:
+func _begin_core_requests(now_us: int, forward: bool, admission_confirmed: int = -1) -> Types.Result:
 	var polled: Types.Result = _core.poll(now_us)
 	if polled.code != Types.Code.OK:
 		return polled
-	return _core.begin_advance() if forward else _core.begin_recovery()
+	return _core._begin_advance(true, admission_confirmed) if forward else _core.begin_recovery()
 
 
 func _consume_prepared(opened: Types.Result, before: int, forward: bool) -> Driver.StepResult:
@@ -474,17 +474,18 @@ func _prepare_step(now_us: Variant, local_inputs: Variant) -> Types.Result:
 	if _barrier_pending():
 		# The coordinated drop holds the match until the survivors agree the frozen frame.
 		return Types.Result.new(Types.Code.PREDICTION_STALL)
+	# The receipt frontier may rise when the local sample is staged. Positive-window
+	# admission uses the earlier fold, as the pinned P2P session does.
+	var admission_confirmed: int = _core._confirmed()
 	_busy = true
 	for sample: Driver.LocalInput in local_inputs:
 		var result: Types.Result = _core.submit_local_input(sample.player, sample.sample_frame, sample.bytes)
 		if result.code != Types.Code.OK:
 			_busy = false
 			return Types.Result.new(result.code)
-	var scheduled: int = _core.scheduled_local_input(_config.local_players[0]).frame
-	var data: PackedByteArray = PackedByteArray()
-	for player: int in _config.local_players:
-		data.append_array(_core.scheduled_local_input(player).bytes)
 	var statuses: Array[T.Status] = _statuses()
+	var scheduled: int = statuses[_config.local_players[0]].last_frame
+	var data: PackedByteArray = _core._pack_scheduled_local_inputs(_config.local_players)
 	for index: int in range(_ids.size()):
 		if _is_gone(index):
 			continue
@@ -502,7 +503,7 @@ func _prepare_step(now_us: Variant, local_inputs: Variant) -> Types.Result:
 		_busy = false
 		return Types.Result.new(code)
 	_now = now_us
-	return _begin_core_requests(now_us, true)
+	return _begin_core_requests(now_us, true, admission_confirmed)
 
 
 func status() -> Types.Status:

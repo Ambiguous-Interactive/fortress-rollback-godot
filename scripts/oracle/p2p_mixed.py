@@ -1,15 +1,16 @@
 """Wide endpoint rows through rotating one-way faults and queue reuse."""
 from copy import deepcopy
-from hashlib import blake2s
+from hashlib import blake2b, blake2s
 
 from contract import advance_game_state, initial_game_state
 from p2p_contract import fold_input, scenario_delays, slots_of
 
+WIDE_CASE = 'mesh_8_mixed_fault_wrap_width_64'
 PROFILES = {
-    'mesh_4_mixed_fault_wrap': ((2, 1, 1), (2, 0, 1)),
-    'mesh_8_mixed_fault_wrap': ((3, 2, 2, 1), (2, 0, 1, 0)),
+    'mesh_4_mixed_fault_wrap': ((2, 1, 1), (2, 0, 1), 32),
+    'mesh_8_mixed_fault_wrap': ((3, 2, 2, 1), (2, 0, 1, 0), 32),
+    WIDE_CASE: ((3, 2, 2, 1), (2, 0, 1, 0), 64),
 }
-WIDTH = 32
 WINDOW = 8
 RING = 128
 ROUNDS = 152
@@ -20,13 +21,14 @@ PROGRESS_BOUND = 6
 
 
 def profile(name):
-    layout, delays = PROFILES[name]
+    layout, delays, width = PROFILES[name]
     return {'format': 1, 'players': sum(layout), 'layout': list(layout), 'delays': list(delays),
-            'input_delay': 0, 'input_width': WIDTH, 'max_prediction': WINDOW}
+            'input_delay': 0, 'input_width': width, 'max_prediction': WINDOW}
 
 
-def row(frame, slot):
-    return blake2s(f'{frame}:{slot}'.encode('ascii')).hexdigest()
+def row(frame, slot, width):
+    digest = blake2s if width == 32 else blake2b
+    return digest(f'{frame}:{slot}'.encode('ascii'), digest_size=width).hexdigest()
 
 
 def fault_plan(machine_count):
@@ -54,7 +56,7 @@ def build(name, binary, observe):
     for round_ in range(ROUNDS):
         for slots in machines:
             for slot in slots:
-                append('step', peer=slot, bytes=row(round_, slot))
+                append('step', peer=slot, bytes=row(round_, slot, scenario['input_width']))
         trace = observe(binary, scenario)
         link = plan.get(round_)
         holding = plan.get(round_ - 1) or plan.get(round_ - RELEASE)
@@ -94,7 +96,8 @@ def evidence(name, trace, scenario):
     machines = slots_of(scenario)
     delays = scenario_delays(scenario)
     plan = fault_plan(len(machines))
-    original = [['00' * WIDTH if frame < delay else row(frame - delay, slot) for slot, delay in enumerate(delays)]
+    width = scenario['input_width']
+    original = [['00' * width if frame < delay else row(frame - delay, slot, width) for slot, delay in enumerate(delays)]
                 for frame in range(ROUNDS + max(delays))]
     canonical = [initial_game_state(players, 2)]
     for inputs in original:
@@ -227,10 +230,12 @@ def evidence(name, trace, scenario):
             raise ValueError(f'mixed fault round {round_}: missing correction of the lost row')
         fault['repair_operation'] = repair
 
-    if (steps != ROUNDS * players or len(faults) != len(plan) or max_row != WIDTH * max(scenario['layout'])
+    if (steps != ROUNDS * players or len(faults) != len(plan) or max_row != width * max(scenario['layout'])
             or min(verified) <= RING or not any(fault['corrected_frame'] >= RING for fault in faults)):
         raise ValueError('mixed fault missing wide confirmed wrap')
     result = {'verified_rows': verified, 'maximum_packet_row_bytes': max_row, 'progress_bound_rounds': PROGRESS_BOUND, 'faults': faults}
+    if width == 64:
+        result.update(input_width=width, maximum_encoded_packet_bytes=max(packet['wire_bytes'] for packet in packets))
     if max_compressed:
         result['maximum_compressed_input_bytes'] = max_compressed
     return result

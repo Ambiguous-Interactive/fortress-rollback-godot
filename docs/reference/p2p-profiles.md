@@ -52,14 +52,14 @@ example the qualification run of PR
 | Roster size | every supported count 2–8, each at input delay 0 and 2 | `mesh_<n>_delay_<d>` |
 | Packet faults | loss, reorder/duplicate, prediction stall/recovery, retry timing at exact interval boundaries | `mesh_<2,4,8>_<loss,reorder,stall,retry>` |
 | Prediction window | windows 2–8 and 128 at the stall boundary before confirmation and with frame zero confirmed, with 4- and 32-byte rows at 128, plus window 8 under ordinary delivery | `mesh_2_stall`, `mesh_2_window_<2,3,5,6,7,8,128>_stall`, `mesh_2_window_128_width_32_stall`, `mesh_<n>_window_8` |
-| Low prediction windows | two solo endpoints at windows zero and one with uniform delay zero or two. Three to eight solo endpoints at window one with delay two. | [`mesh_<n>_window_<0,1>_delay_<0,2>`](../oracle-p2p.md#low-prediction-windows) |
+| Low prediction windows | Two solo endpoints at windows zero and one with uniform delay zero or two. Three to eight solo endpoints at window one with delay two. Withheld-input repair at window one and delay zero. | [Low-window cases](../oracle-p2p.md#low-prediction-windows) |
 | Construction delay profiles | heterogeneous per-peer schedules `[2,0]`, `[2,1,0]` (under loss), `[2,0,2,0]`, couch `[2,2]`, plus the profile-plus-raise differential and its pinned minimized regression | `mesh_*_delays_*`, `mesh_2_delays_2_0_raise[_min]` |
 | Runtime delay changes | raise, repeat, refused decrease and too-large values under loss, rapid churn and stall, compared after each peer's first step | `mesh_*_delay_change_*` |
 | Endpoint layouts | solo machines; couch `[2,2]` and `[3,1]`; three-machine split `[2,1,1]` and `[2,2,2]`; couch loss and reversed-withheld stall recovery | `mesh_*_couch_*`, `mesh_*_split_*` |
-| Input width | default 4-byte rows; minimum width 1 with a loss case; wide 32-byte rows with eight peers at window 8 | `mesh_*_width_*` |
+| Input width | Default 4-byte inputs, 1-byte inputs with loss, 32-byte inputs with eight peers, and 64-byte inputs across shared endpoints at window eight. | `mesh_*_width_*` |
 | Ring wrap | total-silence flood wrapping the default 128-row ring at every count 2–8; capacity 9 (flood and partial outage); 32-row fanout at eight peers; window 8; width 1 and 32; couch/split layouts; delay profiles | `mesh_*_wrap_flood*`, `mesh_3_capacity9_late_flight` |
 | Asymmetric recovery | asymmetric correction histories across queue wrap with unequal frontiers | `mesh_3_asymmetric_recovery_wrap` |
-| Rotating mixed faults | 152 rounds with four and eight players, heterogeneous delays, shared endpoints, and 64- and 96-byte packet rows | [`mesh_{4,8}_mixed_fault_wrap`](../oracle-p2p.md#rotating-faults-with-shared-endpoints) |
+| Rotating mixed faults | 152 rounds with four and eight players, heterogeneous delays, shared endpoints, and 64-, 96- and 192-byte packet rows. | [Rotating fault cases](../oracle-p2p.md#rotating-faults-with-shared-endpoints) |
 | Lifecycle | pacing/skew, quality echo and RTT, frame advantage, interruption/resume, disconnect boundary, one-way partition, heal, three-player and eight-player mesh heal, fairness rotation, checksum match/repair/diverge, and checksum divergence after asymmetric ring wrap | `control_boundaries` … `pacing_skew` |
 | Handshake | full negotiated-field matrix both directions (min compat, roster, width, fps, prediction, desync interval, feature bits, config digest), precedence, retries, timeout recovery, duplicate/reordered echoes, wrong source/connection | the 26 `handshake` scenarios |
 
@@ -79,18 +79,13 @@ exclusions, not silent gaps:
   upstream source-only audits reproduce a gossip deadlock there.
 - Low-window profiles with shared or mixed-delay endpoints, uniform delay
   one, runtime delay changes, or lifecycle timers are outside this comparison.
-  A withheld-input recovery at window one and delay zero exposes an admission
-  difference at operation 12. The compared round-robin case and the
-  [withheld-input replay](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/572)
-  have separate evidence.
 - Rust/Godot mixed wire sessions: outside the committed compatibility scope.
 - Real transports and browsers — SignalFish relay, WebRTC, exported witnesses
   and live recovery: owned by the S3–S5 tasks and
   [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75),
   not by this simulated scope.
-- Per-slot widths beyond the compared set of 1, 4 and 32 bytes. Combining
-  three 32-byte slots produces the largest compared input flight row at
-  96 bytes. The product's larger widths have separate encoding unit checks.
+- Per-slot widths outside the compared set of 1, 4, 32 and 64 bytes. The
+  largest compared input flight row combines three 64-byte slots.
 - Prediction windows 9 through 127 have no dedicated schedule. The comparison
   tools accept them with sufficient queue capacity.
 - Advanced parity — deterministic replay, spectators, coordinated drop and
@@ -147,7 +142,7 @@ proves the inventory block still names exactly the committed corpora.
 
 <!-- inventory: generated by scripts/oracle/profile_report.py; edit only through the case tables it derives from -->
 
-Committed inventory: 125 cases across 3 launchers, derived from the case tables the launchers execute at the pinned revision.
+Committed inventory: 127 cases across 3 launchers, derived from the case tables the launchers execute at the pinned revision.
 
 - `handshake` — 26 cases:
   `model_matching`, `duplicate`, `reordered`, `timeout_retry`, `request_then_reply`
@@ -158,25 +153,26 @@ Committed inventory: 125 cases across 3 launchers, derived from the case tables 
   `reply_input_bytes_per_player`, `reply_fps`, `reply_max_prediction`, `reply_desync_interval`
   `reply_features`, `reply_config_digest`, `precedence`
 
-- `p2p` — 82 cases:
+- `p2p` — 84 cases:
   `mesh_2_delay_0`, `mesh_2_delay_2`, `mesh_3_delay_0`, `mesh_3_delay_2`, `mesh_4_delay_0`
   `mesh_4_delay_2`, `mesh_5_delay_0`, `mesh_5_delay_2`, `mesh_6_delay_0`, `mesh_6_delay_2`
   `mesh_7_delay_0`, `mesh_7_delay_2`, `mesh_8_delay_0`, `mesh_8_delay_2`
   `mesh_2_window_0_delay_0`, `mesh_2_window_0_delay_2`, `mesh_2_window_1_delay_0`
   `mesh_2_window_1_delay_2`, `mesh_3_window_1_delay_2`, `mesh_4_window_1_delay_2`
   `mesh_5_window_1_delay_2`, `mesh_6_window_1_delay_2`, `mesh_7_window_1_delay_2`
-  `mesh_8_window_1_delay_2`, `mesh_2_loss`, `mesh_2_reorder`, `mesh_2_stall`, `mesh_2_retry`
-  `mesh_4_loss`, `mesh_4_reorder`, `mesh_4_stall`, `mesh_4_retry`, `mesh_8_loss`, `mesh_8_reorder`
-  `mesh_8_stall`, `mesh_8_retry`, `mesh_2_window_2_stall`, `mesh_2_window_3_stall`
-  `mesh_2_window_5_stall`, `mesh_2_window_6_stall`, `mesh_2_window_7_stall`, `mesh_2_window_8`
-  `mesh_4_window_8`, `mesh_8_window_8`, `mesh_2_window_8_stall`, `mesh_2_window_128_stall`
-  `mesh_2_window_128_width_32_stall`, `mesh_4_couch_2x2`, `mesh_6_split_2x2x2`
-  `mesh_4_couch_loss`, `mesh_4_couch_stall`, `mesh_2_delays_2_0`, `mesh_3_delays_2_1_0_loss`
-  `mesh_4_delays_2_0_2_0`, `mesh_4_couch_delays_2_0`, `mesh_2_delays_2_0_raise`
-  `mesh_2_delays_2_0_raise_min`, `mesh_2_width_1`, `mesh_4_width_1_loss`, `mesh_4_width_32`
-  `mesh_8_width_32_window_8`, `mesh_2_delay_change_loss`, `mesh_4_delay_change_rapid`
-  `mesh_3_delay_change_stall`, `mesh_3_asymmetric_recovery_wrap`, `mesh_3_capacity9_late_flight`
-  `mesh_4_mixed_fault_wrap`, `mesh_8_mixed_fault_wrap`, `control_boundaries`
+  `mesh_8_window_1_delay_2`, `mesh_2_window_1_delay_0_recovery`, `mesh_2_loss`, `mesh_2_reorder`
+  `mesh_2_stall`, `mesh_2_retry`, `mesh_4_loss`, `mesh_4_reorder`, `mesh_4_stall`, `mesh_4_retry`
+  `mesh_8_loss`, `mesh_8_reorder`, `mesh_8_stall`, `mesh_8_retry`, `mesh_2_window_2_stall`
+  `mesh_2_window_3_stall`, `mesh_2_window_5_stall`, `mesh_2_window_6_stall`
+  `mesh_2_window_7_stall`, `mesh_2_window_8`, `mesh_4_window_8`, `mesh_8_window_8`
+  `mesh_2_window_8_stall`, `mesh_2_window_128_stall`, `mesh_2_window_128_width_32_stall`
+  `mesh_4_couch_2x2`, `mesh_6_split_2x2x2`, `mesh_4_couch_loss`, `mesh_4_couch_stall`
+  `mesh_2_delays_2_0`, `mesh_3_delays_2_1_0_loss`, `mesh_4_delays_2_0_2_0`
+  `mesh_4_couch_delays_2_0`, `mesh_2_delays_2_0_raise`, `mesh_2_delays_2_0_raise_min`
+  `mesh_2_width_1`, `mesh_4_width_1_loss`, `mesh_4_width_32`, `mesh_8_width_32_window_8`
+  `mesh_2_delay_change_loss`, `mesh_4_delay_change_rapid`, `mesh_3_delay_change_stall`
+  `mesh_3_asymmetric_recovery_wrap`, `mesh_3_capacity9_late_flight`, `mesh_4_mixed_fault_wrap`
+  `mesh_8_mixed_fault_wrap`, `mesh_8_mixed_fault_wrap_width_64`, `control_boundaries`
   `quality_echo_resume`, `quality_rtt_advantage`, `disconnect_boundary`, `partition_one_way`
   `partition_heal`, `partition_heal_mesh`, `partition_heal_mesh8`, `partition_fairness`
   `checksums_match`, `checksums_repair`, `checksums_diverge`, `checksums_diverge_wrapped`

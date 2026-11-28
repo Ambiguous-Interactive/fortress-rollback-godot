@@ -20,6 +20,7 @@ import p2p_lifecycle_corpus
 import p2p_lifecycle
 import p2p_lifecycle_controls
 import p2p_mixed
+import p2p_flight_bound
 import p2p_recovery
 import p2p_capacity
 import p2p_prediction
@@ -103,6 +104,7 @@ def case_builders(binary, observe=source):
             builders[name] = partial(build_case, binary, players, delay, 'stall', window=window, opening_steps=4, rounds=10, observe=observe)
         else:
             builders[name] = partial(build_case, binary, players, delay, 'ordinary', window=window, rounds=10, observe=observe)
+    builders[p2p_prediction.WINDOW_ONE_RECOVERY] = p2p_prediction.window_one_scenario
     for players in (2, 4, 8):
         for mode in ('loss', 'reorder', 'stall', 'retry'):
             builder = partial(build_case, binary, players, 0, mode, observe=observe)
@@ -573,7 +575,7 @@ def source_files():
         *(ROOT / 'tests/oracle').glob('*.gd'), *Path(__file__).parent.glob('*.py'), *FIXTURES.glob('*'),
         *p2p_schedule.HINTS.parent.glob(p2p_schedule.HINTS.name), ROOT / 'scripts/oracle/rust/src/bin/p2p.rs',
         ROOT / 'scripts/oracle/rust/Cargo.toml', ROOT / 'scripts/oracle/rust/Cargo.lock',
-        ROOT / 'scripts/oracle/rust/src/source_revision.rs', ROOT / 'scripts/oracle/rust/src/bin/p2p/unique_json.rs', ROOT / 'docs/reference/pins.json',
+        ROOT / 'scripts/oracle/rust/src/source_revision.rs', *(ROOT / 'scripts/oracle/rust/src/bin/p2p').glob('*.rs'), ROOT / 'docs/reference/pins.json',
         *(ROOT / 'scripts/reference').glob('*.py')]
 
 def executable_identity(path):
@@ -687,6 +689,8 @@ def run(args, wrap_only):
             recovery_evidence = {'source': p2p_mixed.evidence(name, expected, scenario),
                                  'godot': p2p_mixed.evidence(name, actuals[0], scenario)}
             controls.extend(p2p_mixed.controls(name, actuals[0], scenario))
+        if name == p2p_mixed.WIDE_CASE:
+            recovery_evidence['flight_bounds'] = p2p_flight_bound.qualify(binary, engine, ROOT, args.output, execute)
         prediction_evidence = {}
         builder = builders.get(name)
         if isinstance(builder, p2p_prediction.StallCase):
@@ -698,6 +702,11 @@ def run(args, wrap_only):
                                    for side, trace in [('source', expected), ('godot', actuals[0])]}
             p2p_prediction.low_confirmation_control(actuals[0], expected, scenario, source_revision=source_revision)
             controls.append('low_prediction_confirmed_frontier')
+        if name == p2p_prediction.WINDOW_ONE_RECOVERY:
+            prediction_evidence = {'source': p2p_prediction.window_one_evidence(expected, scenario, source=True),
+                                   'godot': p2p_prediction.window_one_evidence(actuals[0], scenario)}
+            p2p_prediction.window_one_control(actuals[0], scenario)
+            controls.append('window_one_early_forward_admission')
         capacity_evidence = {}
         if name == p2p_capacity.NAME:
             capacity_evidence = {'source': p2p_capacity.evidence(expected, scenario), 'godot': p2p_capacity.evidence(actuals[0], scenario)}
@@ -714,7 +723,8 @@ def run(args, wrap_only):
         print(name + ': actual input/ACK packets, ordered callbacks and confirmation match twice', flush=True)
     if not wrap_only and args.case is None:
         p2p_prediction.require_complete_profiles((profile['window'], profile['input_width'])
-                                                for item in evidence if item['name'] not in p2p_prediction.LOW_PROFILES
+                                                for item in evidence
+                                                if item['name'] not in (*p2p_prediction.LOW_PROFILES, p2p_prediction.WINDOW_ONE_RECOVERY)
                                                 and (profile := item['prediction_evidence'].get('godot')))
     process_evidence = process_controls(binary, engine, cases['mesh_2_delay_0'],
         json.loads((args.output / 'mesh_2_delay_0-source.json').read_text()),

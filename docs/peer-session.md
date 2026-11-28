@@ -63,6 +63,9 @@ inputs, or pass an empty list once every local slot is staged.
 `PREDICTION_STALL` preserves the current frame but can still repair old
 predictions and save that boundary. Save/load callbacks must therefore tolerate
 repeated frames. Changing an already submitted sample is rejected.
+With a positive prediction window, admission uses the confirmation available
+before staging the new local sample. Reported confirmation can rise on that
+same step. Retry the staged sample to advance once that confirmation admits it.
 
 Read `scheduled_local_input(player)` to rebuild a stalled retry without a second
 input cache. `OK` returns owned bytes and the scheduled frame, which includes
