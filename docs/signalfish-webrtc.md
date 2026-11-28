@@ -283,6 +283,20 @@ error but presented stale pixels after Godot updated the scene. The implicit
 swap presented the updated pixels on both pins. This qualifies the rendered
 asymmetric label in the measured Linux environment.
 
+The official Godot 4.8 RC 1 release reproduced the same error. The minimal
+scene switched a `ColorRect` from red
+to blue after a keyboard event. Screenshots taken after the initial and
+updated draw callbacks showed `[255,0,0,255]` and `[0,0,255,255]` on both
+browsers. Each WebKit trial logged 16 framebuffer self-blit errors. Each
+Chromium 156.0.8078.4 trial logged zero errors. This held for the official
+single-threaded and threaded Web release templates on 4.3, 4.7.2, and 4.8 RC 1.
+The threaded trials served cross-origin isolation headers and verified
+`crossOriginIsolated`. `cmp` confirmed that each exported `index.js` matched
+the template's `godot.js`. The 4.8 RC 1 trial used unchanged WebKitGTK 2.55.0,
+GTK 4.14.5, Mesa 25.2.8, and Xvfb 21.1.12.
+[Official release](https://github.com/godotengine/godot-builds/releases/tag/4.8-rc1) ·
+[Stock WebKit acceptance](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/567)
+
 Merge qualification runs the complete Chromium witness against both engine
 pins. Nightly runs the Firefox witness and the eight original gameplay and
 negative controls with alternating Chromium–Firefox peers on both pins.
