@@ -345,6 +345,56 @@ This evidence supports the simulated profile and oracle work in
 and [#59](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/59).
 The capacity and lifecycle sections describe the other committed profiles.
 
+### Rotating faults with shared endpoints
+
+`mesh_4_mixed_fault_wrap` runs layout `[2,1,1]` with delays `[2,0,1]`.
+`mesh_8_mixed_fault_wrap` runs layout `[3,2,2,1]` with delays `[2,0,1,0]`.
+Both run 152 rounds at window eight and wrap the 128-row queue. Each slot's
+32-byte input is BLAKE2s of the ASCII string `<round>:<slot>` with decimal
+indices starting at zero. The combined packet row includes all local slots
+on the sending endpoint.
+
+Every seven rounds starting at round eight, the schedule rotates to a
+different directed link. It drops one input flight and holds the next two.
+After the second held round, it delivers the newer flight, the older flight,
+then the newer flight again. Every other input flight arrives in its emission
+round. This schedule exercises 20 loss cycles in each case and covers every
+directed link. The release must carry the original lost row. The target must
+reload the affected frame after the release, and each endpoint must confirm
+through that frame within six rounds of release.
+
+The witness checks the contiguous receipt frontier on every operation. It
+counts the agreed zero-padding prefix after the first stamped sample arrives.
+At the next advance, it checks each newly confirmed boundary against a replay
+of the original rows and checks each LOAD against its saved bytes. The full
+differential comparison independently validates every callback against the
+game state. Post-wrap controls corrupt a packet and a saved-state restore,
+inflate confirmation before the release, and suppress the repair LOAD.
+The [wrapped checksum case](#lifecycle-observations) covers lost mismatch events.
+
+| Players | Operations | Packets | Largest packet row | Largest source compressed flight | Verified rows per endpoint |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 4 | 2,447 | 1,836 | 64 bytes | 263 bytes | 150, 151, 150 |
+| 8 | 4,892 | 3,672 | 96 bytes | 393 bytes | 150, 150, 150, 150 |
+
+The source trace validator bounds the compressed flight at 4,096 bytes.
+The largest per-slot width in the shared grammar is 32 bytes. Its Rust
+adapter uses fixed arrays with standard library and Serde trait bounds.
+The table reports exercised sizes and leaves larger per-slot widths and the
+production packet ceiling outside this comparison.
+
+Run this for each pinned Godot executable and both case names.
+
+```sh
+python3 scripts/oracle/p2p_launch.py --offline --godot "$editor" --case "$case" --output "$out"
+jq '.cases[] | {name, operations, packets, recovery_evidence, negative_controls}' "$out/receipt.json"
+```
+
+The command saves the submitted schedule and both runtimes' traces. The
+receipt hashes the artifacts and records the release and repair operation for
+each fault. On a differential failure the launcher saves the first divergence
+and the bounded shrink report in the same output directory.
+
 ## Non-power-of-two queue capacity
 
 `mesh_3_capacity9_late_flight` is the first differential case with an explicit

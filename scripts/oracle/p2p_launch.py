@@ -19,6 +19,7 @@ from p2p_controls import process_controls
 import p2p_lifecycle_corpus
 import p2p_lifecycle
 import p2p_lifecycle_controls
+import p2p_mixed
 import p2p_recovery
 import p2p_capacity
 import p2p_prediction
@@ -134,6 +135,8 @@ def case_builders(binary, observe=source):
         builders[name] = partial(build_case, binary, players, delay, mode, observe=observe)
     builders[p2p_recovery.NAME] = partial(p2p_recovery.build, binary, observe)
     builders[p2p_capacity.NAME] = partial(p2p_capacity.build, binary, observe)
+    for name in p2p_mixed.PROFILES:
+        builders[name] = partial(p2p_mixed.build, name, binary, observe)
     return builders
 
 
@@ -671,6 +674,10 @@ def run(args, wrap_only):
         if name == p2p_recovery.NAME:
             recovery_evidence = {'source': p2p_recovery.evidence(expected, scenario), 'godot': p2p_recovery.evidence(actuals[0], scenario)}
             controls.extend(p2p_recovery.controls(actuals[0], scenario))
+        if name in p2p_mixed.PROFILES:
+            recovery_evidence = {'source': p2p_mixed.evidence(name, expected, scenario),
+                                 'godot': p2p_mixed.evidence(name, actuals[0], scenario)}
+            controls.extend(p2p_mixed.controls(name, actuals[0], scenario))
         prediction_evidence = {}
         builder = builders.get(name)
         if isinstance(builder, p2p_prediction.StallCase):
