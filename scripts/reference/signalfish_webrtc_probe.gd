@@ -134,6 +134,9 @@ func _run() -> void:
 		if not await _wait_cleanup("window.fortressTeardownReady || false"):
 			ok = false
 			errors.append("teardown_barrier")
+	if ok and not asymmetric.mode.is_empty():
+		# The healthy endpoint may admit another relay input while waiting for teardown.
+		records[0]["mixed"] = mixed.report()
 	_cleanup()
 	if not ok or not errors.is_empty():
 		_publish({"passed": false, "failure": {"players": player_count, "stage": stage, "local_index": local_index,
@@ -179,7 +182,7 @@ func _play(count: int) -> bool:
 			if not await asymmetric.run(self, frame): return false
 			if asymmetric.mode == "withheld":
 				records.append({"players": count, "frames_submitted": asymmetric.cursor, "asymmetric": asymmetric.phases,
-					"rollback_loads": games[0].loads, "callbacks": games[0].callbacks, "mixed": mixed.report()})
+					"rollback_loads": games[0].loads, "callbacks": games[0].callbacks})
 				return true
 			continue
 		if not await _wait(func() -> bool:
@@ -228,7 +231,7 @@ func _play(count: int) -> bool:
 		if recording.is_empty() or not _healthy(true): return false
 	var row: Dictionary = {"players": count, "frames_submitted": frame_count, "minimum_confirmed": minimum_confirmed, "canonical_comparisons": comparisons,
 		"direct": _transport_totals(), "rollback_loads": games[0].loads, "active_comparisons": active_comparisons,
-		"mixed": mixed.report() if mixed_enabled else {}}
+		"mixed": mixed.report() if mixed_enabled and asymmetric.mode.is_empty() else {}}
 	if mixed_enabled:
 		row["recording"] = recording
 	if not asymmetric.mode.is_empty():
