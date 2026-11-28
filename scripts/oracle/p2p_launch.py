@@ -20,6 +20,7 @@ import p2p_lifecycle_corpus
 import p2p_lifecycle
 import p2p_lifecycle_controls
 import p2p_mixed
+import p2p_flight_bound
 import p2p_recovery
 import p2p_capacity
 import p2p_prediction
@@ -574,7 +575,7 @@ def source_files():
         *(ROOT / 'tests/oracle').glob('*.gd'), *Path(__file__).parent.glob('*.py'), *FIXTURES.glob('*'),
         *p2p_schedule.HINTS.parent.glob(p2p_schedule.HINTS.name), ROOT / 'scripts/oracle/rust/src/bin/p2p.rs',
         ROOT / 'scripts/oracle/rust/Cargo.toml', ROOT / 'scripts/oracle/rust/Cargo.lock',
-        ROOT / 'scripts/oracle/rust/src/source_revision.rs', ROOT / 'scripts/oracle/rust/src/bin/p2p/unique_json.rs', ROOT / 'docs/reference/pins.json',
+        ROOT / 'scripts/oracle/rust/src/source_revision.rs', *(ROOT / 'scripts/oracle/rust/src/bin/p2p').glob('*.rs'), ROOT / 'docs/reference/pins.json',
         *(ROOT / 'scripts/reference').glob('*.py')]
 
 def executable_identity(path):
@@ -688,6 +689,8 @@ def run(args, wrap_only):
             recovery_evidence = {'source': p2p_mixed.evidence(name, expected, scenario),
                                  'godot': p2p_mixed.evidence(name, actuals[0], scenario)}
             controls.extend(p2p_mixed.controls(name, actuals[0], scenario))
+        if name == p2p_mixed.WIDE_CASE:
+            recovery_evidence['flight_bounds'] = p2p_flight_bound.qualify(binary, engine, ROOT, args.output, execute)
         prediction_evidence = {}
         builder = builders.get(name)
         if isinstance(builder, p2p_prediction.StallCase):

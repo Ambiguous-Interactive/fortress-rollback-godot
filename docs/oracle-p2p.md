@@ -91,9 +91,9 @@ The submitted scheduler contains `step(peer, now_us, bytes)`,
 Schedules are generated from observed outgoing packet inventories. Input samples
 are submitted explicitly; observed requests never choose Godot game callbacks.
 An optional scenario `input_width` sets every session's fixed input width in
-bytes from the compared representative set {1, 4, 32}; an omitted field stays
-four bytes, which keeps every earlier fixture's meaning. The Rust adapter
-generic input type dispatches the configured width at startup, and the Godot
+bytes from the compared set {1, 4, 32, 64}. An omitted field stays four bytes.
+The Rust adapter dispatches the configured fixed tuple width at startup and
+verifies its exact bytes with the pinned source codec. The Godot
 peer session, neutral input, codec limits and flight-row slicing follow the
 same field. The advance fold — one XOR per byte at position `index % 4` — is
 exactly the little-endian u32 read at the default width, so the earlier
@@ -375,8 +375,9 @@ The capacity and lifecycle sections describe the other committed profiles.
 `mesh_8_mixed_fault_wrap` runs layout `[3,2,2,1]` with delays `[2,0,1,0]`.
 Both run 152 rounds at window eight and wrap the 128-row queue. Each slot's
 32-byte input is BLAKE2s of the ASCII string `<round>:<slot>` with decimal
-indices starting at zero. The combined packet row includes all local slots
-on the sending endpoint.
+indices starting at zero. `mesh_8_mixed_fault_wrap_width_64` repeats the
+eight-player layout with 64-byte BLAKE2b samples. The combined packet row
+includes all local slots on the sending endpoint.
 
 Every seven rounds starting at round eight, the schedule rotates to a
 different directed link. It drops one input flight and holds the next two.
@@ -396,18 +397,36 @@ game state. Post-wrap controls corrupt a packet and a saved-state restore,
 inflate confirmation before the release, and suppress the repair LOAD.
 The [wrapped checksum case](#lifecycle-observations) covers lost mismatch events.
 
-| Players | Operations | Packets | Largest packet row | Largest source compressed flight | Verified rows per endpoint |
+| Players and input width | Operations | Packets | Largest packet row | Largest source compressed flight | Verified rows per endpoint |
 | --- | ---: | ---: | ---: | ---: | --- |
-| 4 | 2,447 | 1,836 | 64 bytes | 263 bytes | 150, 151, 150 |
-| 8 | 4,892 | 3,672 | 96 bytes | 393 bytes | 150, 150, 150, 150 |
+| 4 and 32 bytes | 2,447 | 1,836 | 64 bytes | 263 bytes | 150, 151, 150 |
+| 8 and 32 bytes | 4,892 | 3,672 | 96 bytes | 393 bytes | 150, 150, 150, 150 |
+| 8 and 64 bytes | 4,892 | 3,672 | 192 bytes | 786 bytes | 150, 150, 150, 150 |
 
-The source trace validator bounds the compressed flight at 4,096 bytes.
-The largest per-slot width in the shared grammar is 32 bytes. Its Rust
-adapter uses fixed arrays with standard library and Serde trait bounds.
-The table reports exercised sizes and leaves larger per-slot widths and the
-production packet ceiling outside this comparison.
+The widest rotating-fault case uses encoded packets of up to 887 bytes in
+Godot and 878 bytes with the source datagram codec.
 
-Run this for each pinned Godot executable and both case names.
+The trace validator caps decompressed bytes at 4,096. The pinned runtime's
+configured decoded limit is the row width times the pending-row budget, up
+to its global decoded-byte cap. The wider case separately measures a
+four-row receiver limit with three 64-byte slots per row.
+
+| Payload | Source compressed bytes, accepted four rows | Source compressed bytes, refused five rows |
+| --- | ---: | ---: |
+| Per-slot BLAKE2b samples | 778 | 970 |
+| Held inputs with zero padding | 48 | 60 |
+
+The pinned source accepted 768 decoded bytes and refused the next full row
+at 960 decoded bytes in both cases. Godot accepted an 859-byte encoded packet
+and clipped the fifth pending row to the four-row budget. At an 858-byte
+receiver limit it refused that same packet. Both runtimes kept confirmation
+at `-1` after refusal and reached frame 3 on accepted original rows. The
+lower-budget Godot receiver resumes with a fitting three-row packet. The
+source resumes with the four-row packet. Both are compared against matching
+runs without the refusal through the next prediction and through repair.
+The ordinary mesh comparison uses the default transport budgets.
+
+Run this for each pinned Godot executable and each case name.
 
 ```sh
 python3 scripts/oracle/p2p_launch.py --offline --godot "$editor" --case "$case" --output "$out"

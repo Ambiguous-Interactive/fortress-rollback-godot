@@ -3,16 +3,20 @@
 use fortress_rollback::{Config, FortressRequest, InputQueueConfig, InputStatus, PlayerHandle, SessionBuilder, Message, NonBlockingSocket, PlayerType,
  ProtocolConfig, SyncConfig, DesyncDetection, FortressEvent, FortressError, InvalidRequestKind};
 use fortress_rollback::network::compression::decode_with_max_len;
-use serde::{Deserialize, Serialize};
-use serde::de::DeserializeOwned;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{io::{self, Read}, sync::{Arc, Mutex}, collections::BTreeMap, time::Duration};
 #[path = "../source_revision.rs"]
 mod source_revision;
 #[path = "p2p/unique_json.rs"]
 mod unique_json;
+#[path = "p2p/fixed_input.rs"]
+mod fixed_input;
+use fixed_input::FixedInput;
+#[path = "p2p/flight_bound.rs"]
+mod flight_bound;
 /// Configured input widths the adapter monomorphizes over; an omitted field stays four bytes.
-const WIDTHS: [usize; 3] = [1, 4, 32];
+const WIDTHS: [usize; 4] = [1, 4, 32, 64];
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Scenario { format:u32, players:usize, input_delay:usize, max_prediction:usize, operations:Vec<Operation>,
@@ -95,11 +99,8 @@ impl Game {
 
 #[derive(Debug)]
 struct OracleConfig<const N: usize>;
-// std and serde only implement array traits up to size 32; the dispatch set {1, 4, 32}
-// satisfies every bound, and a wider demand fails to compile instead of silently narrowing.
-impl<const N: usize> Config for OracleConfig<N>
-where [u8; N]: Copy + Clone + PartialEq + Eq + Default + Serialize + DeserializeOwned {
-    type Input = [u8; N];
+impl<const N: usize> Config for OracleConfig<N> {
+    type Input = FixedInput<N>;
     type State = Game;
     type Address = String;
 }
@@ -108,7 +109,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn input_bytes<const N: usize>(text: &str) -> Result<[u8; N], String> {
+fn input_bytes<const N: usize>(text: &str) -> Result<FixedInput<N>, String> {
     if text.len() != 2 * N || !text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
         return Err("input bytes must be exactly the configured width in lowercase hexadecimal digits".into());
     }
@@ -116,7 +117,7 @@ fn input_bytes<const N: usize>(text: &str) -> Result<[u8; N], String> {
     for (index, byte) in bytes.iter_mut().enumerate() {
         *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).map_err(|error| error.to_string())?;
     }
-    Ok(bytes)
+    Ok(FixedInput(bytes))
 }
 
 /// Fold one input of any configured width into the game's u32 accumulator
@@ -187,8 +188,7 @@ impl MeshReferences {
 }
 
 
-fn apply<const N: usize>(session:&mut fortress_rollback::P2PSession<OracleConfig<N>>, game:&mut Game)->Result<(Vec<Value>,Option<String>),String>
-where [u8; N]: Copy + Clone + PartialEq + Eq + Default + Serialize + DeserializeOwned{
+fn apply<const N: usize>(session:&mut fortress_rollback::P2PSession<OracleConfig<N>>, game:&mut Game)->Result<(Vec<Value>,Option<String>),String>{
  let mut records=Vec::new();
  let requests=match session.advance_frame(){Ok(v)=>v,Err(e)=>return Ok((records,Some(advance_error(e))))};
  for request in requests { match request {
@@ -206,8 +206,8 @@ where [u8; N]: Copy + Clone + PartialEq + Eq + Default + Serialize + Deserialize
   game.rng=game.rng.wrapping_mul(1664525).wrapping_add(1013904223);
   for (player,(input,status)) in inputs.iter().enumerate(){
    let status=match status {InputStatus::Confirmed=>"confirmed",InputStatus::Predicted=>"predicted",InputStatus::Disconnected=>"disconnected"};
-   traced.push(json!({"player":player,"bytes":hex(input),"status":status}));
-   let value=fold_input(input);let event=game.pending.wrapping_add((game.rng&255)*(player as u32+1));
+   traced.push(json!({"player":player,"bytes":hex(&input.0),"status":status}));
+   let value=fold_input(&input.0);let event=game.pending.wrapping_add((game.rng&255)*(player as u32+1));
    game.accumulators[player]=game.accumulators[player].wrapping_add(value).wrapping_add(event);
    next_pending=next_pending.wrapping_add(value.wrapping_mul(player as u32+1));
   }
@@ -245,7 +245,7 @@ fn project_packet(raw:&Value,peer:usize,destination:usize,references:&mut MeshRe
    };
    Ok(semantic)
 }
-fn event<const N: usize>(e:FortressEvent<OracleConfig<N>>)->Result<Value,String> where [u8; N]: Copy + Clone + PartialEq + Eq + Default + Serialize + DeserializeOwned{Ok(match e {
+fn event<const N: usize>(e:FortressEvent<OracleConfig<N>>)->Result<Value,String>{Ok(match e {
  FortressEvent::NetworkInterrupted{addr,disconnect_timeout}=>json!({"kind":"network_interrupted","peer":addr.parse::<usize>().unwrap(),
   "disconnect_timeout":disconnect_timeout as u64}),
  FortressEvent::NetworkResumed{addr}=>json!({"kind":"network_resumed","peer":addr.parse::<usize>().unwrap()}),
@@ -270,9 +270,9 @@ fn run(original:Value,profile_audit:bool)->Result<Value,String>{
  // deserialization, and only the monomorphized widths reach session building.
  let width=scenario.input_width.unwrap_or(4);
  if !WIDTHS.contains(&width) {return Err("width bounds".into());}
- match width {1=>run_width::<1>(original,scenario,profile_audit),4=>run_width::<4>(original,scenario,profile_audit),_=>run_width::<32>(original,scenario,profile_audit)}}
-fn run_width<const N:usize>(original:Value,scenario:Scenario,profile_audit:bool)->Result<Value,String>
-where [u8; N]: Copy + Clone + PartialEq + Eq + Default + Serialize + DeserializeOwned{
+ match width {1=>run_width::<1>(original,scenario,profile_audit),4=>run_width::<4>(original,scenario,profile_audit),32=>run_width::<32>(original,scenario,profile_audit),
+ 64=>run_width::<64>(original,scenario,profile_audit),_=>Err("width bounds".into())}}
+fn run_width<const N:usize>(original:Value,scenario:Scenario,profile_audit:bool)->Result<Value,String>{
   // The operation bound stays a denial-of-service guard, not a corpus limit: the
   // eight-peer default-ring wrap flood needs 16324 measured operations (129
   // confirmed boundaries at the full mesh's two packets per peer pair per
@@ -368,7 +368,9 @@ where [u8; N]: Copy + Clone + PartialEq + Eq + Default + Serialize + Deserialize
    let destination=destination.parse::<usize>().unwrap();let raw=serde_json::to_value(&message).unwrap();
    let semantic=project_packet(&raw,peer,destination,&mut references,&slots_of)?;
    let id=packets.len();packets.push((peer,destination,message));
-   packet_values.push(json!({"id":id,"from":peer,"to":destination,"raw":raw,"semantic":semantic}));outgoing.push(id);
+   let mut value=json!({"id":id,"from":peer,"to":destination,"raw":raw,"semantic":semantic});
+   if N == 64 {value["wire_bytes"]=json!(packet_wire_bytes(&packets[id].2)?);}
+   packet_values.push(value);outgoing.push(id);
   }
   let events=sessions[peer].events().map(|e|if scenario.lifecycle.is_some(){event(e)}else{Ok(json!(format!("{e:?}"))) }).collect::<Result<Vec<_>,_>>()?;
   let mut record=json!({"index":index,"peer":peer,"frame_before":before,"frame_after":sessions[peer].current_frame().as_i32(),
@@ -383,6 +385,10 @@ where [u8; N]: Copy + Clone + PartialEq + Eq + Default + Serialize + Deserialize
  }
  Ok(json!({"format":1,"complete":true,"upstream_revision":source_revision::compiled()?,"scenario":original,"records":records,"packets":packet_values}))
 }
+fn packet_wire_bytes(message: &Message) -> Result<usize, String> {
+    fortress_rollback::network::codec::encode(message).map(|wire| wire.len()).map_err(|error| error.to_string())
+}
+
 /// Validated packet endpoints; a hostile machine index fails the replay cleanly.
 fn packet_endpoints(packet:&Value,slots_of:&[Vec<usize>])->Result<(usize,usize),String>{
  let from=packet["from"].as_u64().ok_or("from")? as usize;
@@ -438,7 +444,8 @@ fn main(){let result=(||{
     if visited[packet_id] {return Err("packet observed twice".into());}
     visited[packet_id]=true;
     let packet=&packets[packet_id];
-    let raw=&packet["raw"];let _:Message=serde_json::from_value(raw.clone()).map_err(|e|e.to_string())?;
+    let raw=&packet["raw"];let message:Message=serde_json::from_value(raw.clone()).map_err(|e|e.to_string())?;
+    if width == 64 && packet["wire_bytes"] != packet_wire_bytes(&message)? {return Err("raw packet encoded size".into());}
     if raw["header"]["protocol_version"] != fortress_rollback::PROTOCOL_VERSION {return Err("raw trace wire version".into());}
     let (from,to)=packet_endpoints(packet,&slots_of)?;
     let semantic=project_packet(raw,from,to,&mut references,&slots_of)?;
@@ -449,6 +456,7 @@ fn main(){let result=(||{
   Ok(json!({"complete":true,"packets":packets.len()}))
  }else if std::env::args().len()==1 {run(value,false)}
  else if std::env::args().skip(1).collect::<Vec<_>>()==vec!["--profile-audit"] {run(value,true)}
+ else if std::env::args().skip(1).collect::<Vec<_>>()==vec!["--flight-bound-audit"] {flight_bound::audit(value)}
  else{return Err("unknown argument".into());}})();
  match result{Ok(v)=>println!("{v}"),Err(e)=>{eprintln!("p2p oracle: {e}");std::process::exit(2);}}}
 

@@ -51,12 +51,23 @@ func _initialize() -> void:
 		_fail("invalid scenario")
 		return
 	var scenario: Dictionary = _canonical(parser.data)
+	if not _start(scenario):
+		return
+	for index: int in range(scenario.operations.size()):
+		if not _operation(scenario.operations[index], index):
+			return
+	print("FORTRESS_P2P_RESULT " + JSON.stringify({"format": 1, "complete": true, "upstream_revision": REVISION, "scenario": scenario, "records": records, "packets": packets}))
+	quit(0)
+
+
+func _start(scenario: Dictionary, packet_bound: int = 65536) -> bool:
 	scenario_settings = scenario
 	var width: int = scenario.get("input_width", 4)
 	_layout(scenario)
 	limits = T.Limits.new()
 	limits.player_count = scenario.players
 	limits.input_width = width
+	limits.max_packet_bytes = packet_bound
 	var neutral: PackedByteArray = PackedByteArray()
 	neutral.resize(width)
 	# Per-slot starting delay = the owning machine's construction delay; runtime delay
@@ -100,13 +111,14 @@ func _initialize() -> void:
 			local.config.roster.append(_id(owner_of[slot]))
 		var options: H.Options = H.Options.new()
 		options.roundtrips = 1
+		options.max_packet_bytes = packet_bound
 		var game: RefCounted = Game.new(scenario.players, width)
 		if scenario.get("lifecycle", {}).get("divergent_peer", -1) == machine:
 			game.game.accumulators[0] = 1
 		var peer: RefCounted = Peer.new()
 		if peer.configure(config, local, game, options, I.Options.new(), Lifecycle.options(scenario)) != I.Code.OK:
 			_fail("configuration")
-			return
+			return false
 		peers.append(peer)
 		games.append(game)
 		staged.append({})
@@ -115,7 +127,7 @@ func _initialize() -> void:
 			tokens.append(_token(machine, remote.decode_u64(0)))
 		if peer.begin(0, tokens) != I.Code.OK:
 			_fail("begin")
-			return
+			return false
 	# Deliver actual production handshake bytes to a bounded fixed point.
 	for iteration: int in range(8):
 		for player: int in range(peers.size()):
@@ -123,17 +135,13 @@ func _initialize() -> void:
 				var destination: int = packet.to.decode_u64(0) - 1
 				if peers[destination].receive(packet.bytes, _id(player), 0) != I.Code.OK:
 					_fail("handshake delivery")
-					return
+					return false
 	for peer: RefCounted in peers:
 		if peer.network_status().state != "running":
 			_fail("handshake incomplete")
-			return
+			return false
 		peer.drain_events()
-	for index: int in range(scenario.operations.size()):
-		if not _operation(scenario.operations[index], index):
-			return
-	print("FORTRESS_P2P_RESULT " + JSON.stringify({"format": 1, "complete": true, "upstream_revision": REVISION, "scenario": scenario, "records": records, "packets": packets}))
-	quit(0)
+	return true
 
 
 func machines() -> int:
@@ -329,6 +337,8 @@ func _register(item: Dictionary, outgoing: Array[int]) -> void:
 	var id: int = packets.size()
 	outgoing.append(id)
 	packets.append({"id": id, "from": item.sender, "to": item.destination, "semantic": item.semantic})
+	if limits.input_width == 64:
+		packets[-1].wire_bytes = packet.bytes.size()
 	raw_packets.append(packet.bytes.duplicate())
 
 
@@ -430,7 +440,7 @@ func _valid(value: Variant) -> bool:
 	# Explicit non-default input width: only the compared representative set is accepted.
 	var width: int = 4
 	if value.has("input_width"):
-		if not _integer(value.input_width, 1, 32) or int(value.input_width) not in [1, 4, 32]:
+		if not _integer(value.input_width, 1, 64) or int(value.input_width) not in [1, 4, 32, 64]:
 			return false
 		width = int(value.input_width)
 	# Per-machine construction delays: one value per machine, inside the compared band and
