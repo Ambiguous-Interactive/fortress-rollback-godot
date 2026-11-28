@@ -92,6 +92,14 @@ def mutations_for(actual, expected):
                 mutations['invented_self_extension'] = (lambda x, i=index: x['records'][i]['extension_events'].append(
                     {'kind': 'disconnected', 'peer': x['records'][i]['peer'], 'reason': 255}), 'terminal extension outside final desync policy')
                 if event['kind'] == 'desync_detected':
+                    def remove_desync(x, i=index, j=offset):
+                        record = x['records'][i]
+                        record['events'].pop(j)
+                        record['extension_events'] = [event for event in record['extension_events'] if event['kind'] != 'disconnected']
+                        first_goodbye = next(packet for packet in record['outgoing'] if x['packets'][packet]['semantic']['kind'] == 'goodbye')
+                        record['outgoing'] = [packet for packet in record['outgoing'] if packet < first_goodbye]
+                        del x['packets'][first_goodbye:]
+                    mutations['desync_event_removed'] = (remove_desync, 'terminal projection requires first final trigger')
                     mutations['desync_frame'] = (lambda x, i=index, j=offset: x['records'][i]['events'][j].update(frame=x['records'][i]['events'][j]['frame'] + 1),
                                                  f'operation {index}: terminal trigger mismatch')
                     for key in ('local_checksum', 'remote_checksum'):

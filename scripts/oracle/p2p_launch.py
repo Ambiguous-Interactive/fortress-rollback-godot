@@ -109,10 +109,12 @@ def case_builders(binary, observe=source):
     # Eight admissions, two blocked attempts, then enough receipt turns to confirm the whole speculative prefix.
     builders['mesh_2_window_8_stall'] = p2p_prediction.StallCase(
         8, partial(build_case, binary, 2, 0, 'stall', window=8, opening_steps=10, rounds=7, observe=observe))
-    builders['mesh_2_window_128_stall'] = p2p_prediction.StallCase(
-        128, partial(build_case, binary, 2, 0, 'stall', window=128, capacity=258, opening_steps=130, rounds=2, catch_up_steps=125,
-                     lifecycle={'quality_us': 100000000, 'keepalive_us': 100000000, 'notify_us': 5000000,
-                                'timeout_us': 10000000, 'checksum_interval': 0, 'divergent_peer': -1}, observe=observe))
+    for width, suffix in ((4, ''), (32, '_width_32')):
+        builders[f'mesh_2_window_128{suffix}_stall'] = p2p_prediction.StallCase(
+            128, partial(build_case, binary, 2, 0, 'stall', window=128, width=width, capacity=258,
+                         opening_steps=130, rounds=2, catch_up_steps=125, flight_batch=128 if width == 4 else 32,
+                         lifecycle={'quality_us': 100000000, 'keepalive_us': 100000000, 'notify_us': 5000000,
+                                    'timeout_us': 10000000, 'checksum_interval': 0, 'divergent_peer': -1}, observe=observe), width=width)
     # Explicit multi-local endpoint layouts: couch co-op machines owning several local slots.
     for name, (layout, mode) in LAYOUT_CASES.items():
         builders[name] = partial(build_layout_case, binary, layout, mode, observe=observe)
@@ -294,7 +296,7 @@ def build_layout_case(binary, layout, mode, delays=None, *, observe=source):
 
 
 def build_case(binary, players, delay, mode, window=4, width=4, delays=None, *, capacity=128, opening_steps=6, rounds=6,
-               catch_up_steps=0, lifecycle=None, observe=source):
+               catch_up_steps=0, flight_batch=128, lifecycle=None, observe=source):
     scenario = {'format': 1, 'players': players, 'input_delay': delay, 'max_prediction': window, 'operations': []}
     if capacity != 128:
         scenario['queue_capacity'] = capacity
@@ -342,9 +344,9 @@ def build_case(binary, players, delay, mode, window=4, width=4, delays=None, *, 
     if mode in {'stall', 'delay_stall'}:
         for ordinal in range(opening_steps):
             step(0)
-            # Drain outbound samples before the pending flight would exceed its 128-row limit.
+            # Drain outbound samples before the pending flight reaches a row or compressed byte limit.
             # The other peer still withholds all actual input until after both blocked attempts.
-            if ordinal == 127:
+            if (ordinal + 1) % flight_batch == 0:
                 flush()
             if mode == 'delay_stall' and latest['records'][-1]['frame_before'] == latest['records'][-1]['frame_after']:
                 change(0, 2)
@@ -378,8 +380,10 @@ def build_case(binary, players, delay, mode, window=4, width=4, delays=None, *, 
     if catch_up_steps:
         # Keep the first peer at its resumed frontier while the late peer catches up.
         # One final step repairs the accumulated deliveries in order.
-        for _ in range(catch_up_steps):
+        for ordinal in range(catch_up_steps):
             step(1)
+            if (ordinal + 1) % flight_batch == 0:
+                flush()
         flush()
         step(0)
         flush()
@@ -687,8 +691,8 @@ def run(args, wrap_only):
             'wrap_evidence': wrap_evidence, 'fresh_process_repeat_equal': True})
         print(name + ': actual input/ACK packets, ordered callbacks and confirmation match twice', flush=True)
     if not wrap_only and args.case is None:
-        p2p_prediction.require_complete_windows(
-            item['prediction_evidence']['godot']['window'] for item in evidence if item['prediction_evidence'])
+        p2p_prediction.require_complete_profiles((profile['window'], profile['input_width'])
+                                                for item in evidence if (profile := item['prediction_evidence'].get('godot')))
     process_evidence = process_controls(binary, engine, cases['mesh_2_delay_0'],
         json.loads((args.output / 'mesh_2_delay_0-source.json').read_text()),
         json.loads((args.output / 'mesh_2_delay_0-actual.json').read_text()), args.output, source_revision=source_revision) if 'mesh_2_delay_0' in cases else []

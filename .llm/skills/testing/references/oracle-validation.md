@@ -29,10 +29,10 @@ Do not substitute a model's sentinel rules for runtime policy observations.
 Test each prediction boundary before confirmation and after confirmed frame
 zero. The two conditions can use different frame-distance calculations.
 For a long prediction-window witness, drain outbound acknowledgements while
-remote samples are withheld. This isolates prediction from the send queue's
-capacity. Keep the leading peer still while the late peer catches up so one
-ordered repair can cover the accumulated arrivals. Capture any pacing events
-that the longer profile brings into scope.
+remote samples are withheld. Size each drain interval for the row count and
+the compressed byte limit at the chosen width. Keep the leading peer still
+while the late peer catches up so one ordered repair can cover the accumulated
+arrivals. Capture pacing events that the longer profile brings into scope.
 Label synthetic bootstrap separately, retain startup counterexamples, and require
 transition-control rejection inside the actual observed suffix, not only its setup.
 When a detailed observation stream accompanies a smaller comparison projection, validate its complete
@@ -44,6 +44,9 @@ Compare intermediate canonical prefixes against original submitted histories.
 A final checksum or accumulator sum can match after reordered inputs; replaying
 an oracle's own requests can preserve the same mistake. Keep a temporal mutation
 that retains the final state while violating an intermediate frame.
+Check a reported confirmation at delivery as well as after callbacks. Track
+the contiguous original inputs at each receiving endpoint independently and
+inject a false frontier while a row is still withheld.
 Diagnostic windows may include predicted inputs beyond received originals. Check
 their confirmed prefix against originals, then reproduce captured applied inputs
 for speculative playback; retain both confirmed-mismatch and viewer-state controls.

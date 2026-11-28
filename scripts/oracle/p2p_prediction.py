@@ -3,29 +3,32 @@ from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 
+from p2p_contract import scenario_width
 
-WINDOWS = (*range(2, 9), 128)
+
+PROFILES = tuple((window, 4) for window in (*range(2, 9), 128)) + ((128, 32),)
 
 
 @dataclass(frozen=True)
 class StallCase:
     window: int
     build: Callable[[], dict]
+    width: int = 4
 
     def __call__(self):
         return self.build()
 
     def qualify(self, actual, expected, scenario):
         return (
-            {'source': evidence(expected, scenario, self.window, source=True),
-             'godot': evidence(actual, scenario, self.window)},
-            controls(actual, scenario, self.window),
+            {'source': evidence(expected, scenario, self.window, self.width, source=True),
+             'godot': evidence(actual, scenario, self.window, self.width)},
+            controls(actual, scenario, self.window, self.width),
         )
 
 
-def require_complete_windows(windows):
-    if sorted(windows) != list(WINDOWS):
-        raise ValueError(f'prediction witness inventory must cover each selected window once: {WINDOWS}')
+def require_complete_profiles(profiles):
+    if sorted(profiles) != list(PROFILES):
+        raise ValueError(f'prediction witness inventory must cover each selected window and width once: {PROFILES}')
 
 
 def _input_row(packet, sender, frame):
@@ -70,9 +73,9 @@ def _received_frame_zero(trace, operations, after_retry, before_repair, window):
     return submitted_bytes, emission, delivery, acks[0]
 
 
-def evidence(trace, scenario, window, *, source=False):
+def evidence(trace, scenario, window, width, *, source=False):
     """Check boundary coverage after the general canonical and packet validators."""
-    if (scenario['max_prediction'], scenario['players'], scenario['input_delay']) != (window, 2, 0):
+    if (scenario['max_prediction'], scenario_width(scenario), scenario['players'], scenario['input_delay']) != (window, width, 2, 0):
         raise ValueError('prediction witness profile')
     operations = scenario['operations']
     records = trace['records']
@@ -142,15 +145,15 @@ def evidence(trace, scenario, window, *, source=False):
     if min(confirmed) < window - 1:
         raise ValueError('prediction witness left the withheld prefix unconfirmed')
     return {
-        'window': window, 'last_allowed': last['index'], 'blocked': staged['index'], 'retry': retry['index'],
+        'window': window, 'input_width': width, 'last_allowed': last['index'], 'blocked': staged['index'], 'retry': retry['index'],
         'staged_packet': packet_id, 'repair': repair['index'], 'repair_rows': window, 'continued': continued['index'],
         'remote_packet': remote_packet, 'remote_delivery': remote_delivery, 'remote_ack': remote_ack,
         'confirmed': confirmed,
     }
 
 
-def controls(trace, scenario, window):
-    marks = evidence(trace, scenario, window)
+def controls(trace, scenario, window, width):
+    marks = evidence(trace, scenario, window, width)
     cases = (
         ('unconfirmed_cap_advanced', 'blocked', 'prediction witness missed unconfirmed cap', {'frame_after': window + 1}),
         ('stalled_retry_published', 'retry', 'prediction witness repeated stalled publication', {'outgoing': [marks['staged_packet']]}),
@@ -162,7 +165,7 @@ def controls(trace, scenario, window):
 
     def reject(name, expected, changed_trace, changed_scenario=scenario):
         try:
-            evidence(changed_trace, changed_scenario, window)
+            evidence(changed_trace, changed_scenario, window, width)
         except ValueError as error:
             if str(error) != expected:
                 raise ValueError(f'{name}: wrong prediction diagnostic: {error}') from error
