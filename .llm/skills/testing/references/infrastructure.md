@@ -153,6 +153,7 @@ Merge-group qualification runs the full inventory. A reachable unresolved reader
 If a fixed-input generated script needs a reviewed digest, isolate its source and literal inputs from the caller.
 Run the selector against the real checkout after moving it. Verify an unrelated document, a literal file read and an opaque dependency.
 Direct launcher calls default to 30 seconds; pass `--timeout 180` when selecting long stress or full-duration replay cases, as the full Makefile target does.
+When using a restricted CPU mask, pass a job count that fits it. The Godot launcher's default counts machine CPUs.
 Compare the same case inventory by name and through changed-suite selection to isolate discovery time.
 For competing CI layouts, compare the complete case records, longest job and summed runner-seconds on the same source revision.
 The [iteration study](../../../../docs/reference/iteration.md) records both workloads.
