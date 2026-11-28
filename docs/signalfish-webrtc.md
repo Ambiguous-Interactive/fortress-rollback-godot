@@ -229,6 +229,23 @@ only the launcher's own windows before navigation. Receipts record the verified
 window geometry, display bounds and WebGL preferences. Hidden-tab suspension and
 operating-system behavior remain separate lifecycle acceptance work.
 
+For the asymmetric recording label, use two independent headed Playwright
+WebKit processes on Ubuntu 24.04. Install Xvfb and Coturn, then use the
+[locked Playwright install](reference/README.md) to install the WebKit bundle
+and its system dependencies.
+
+```sh
+.cache/reference/browser/node_modules/.bin/playwright install --with-deps webkit
+```
+
+Prefix the witness command above with `xvfb-run -a -s '-screen 0 1920x1080x24'`
+and add `--browser-pair webkit --label recording-asymmetric`. The local STUN
+listener enables direct ICE before the scheduled relay phases. Godot 4.3
+reports WebGL framebuffer errors when drawing the empty fixture in GTK WebKit.
+The WebKit fixture disables scene drawing. Godot's Web runtime, browser ICE,
+SignalFish sockets and console error checks still run. Coverage is limited to
+this recording label on Linux Playwright WebKit.
+
 Merge qualification runs the complete Chromium witness against both engine
 pins. Nightly runs the Firefox witness and the eight original gameplay and
 negative controls with alternating Chromium–Firefox peers on both pins.

@@ -76,6 +76,8 @@ var drop_witness: DropWitness = DropWitness.new()
 var _service_had_work: bool = false
 
 func _ready() -> void:
+	if JavaScriptBridge.eval("window.fortressDisableRenderLoop || false"):
+		RenderingServer.render_loop_enabled = false
 	recording_pressure = JavaScriptBridge.eval("window.fortressRecordingPressure || false")
 	asymmetric.mode = JavaScriptBridge.eval("window.fortressRecordingAsymmetric || ''")
 	frame_count = 257 if recording_pressure else 40
