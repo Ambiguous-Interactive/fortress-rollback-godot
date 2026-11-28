@@ -3,7 +3,7 @@ name: Nightly Axes
 # Nightly tier: the verification axes that moved off the per-push Gate and the
 # merge-to-main qualification. The Firefox ownership matrix and the Firefox
 # transport witness keep their previous labels, receipts and artifacts; the
-# Java model checks (SpectatorSession model, handshake TLA+ formal check) run
+# Java model checks (spectator, handshake, queue overwrite and rollback) run
 # here instead of inside the qualify oracle legs. A failure here catches a
 # regression in an axis the faster tiers do not exercise.
 
@@ -282,6 +282,16 @@ jobs:
           version="${{ matrix.version }}"
           editor=".cache/reference/editors/$version/Godot_v${version}-stable_linux.x86_64"
           python3 scripts/oracle/handshake_launch.py --godot "$editor" --output ".cache/reference/results/nightly-handshake-formal-$version"
+      - name: Verify confirmed input overwrite against the pinned queue model
+        run: |
+          version="${{ matrix.version }}"
+          editor=".cache/reference/editors/$version/Godot_v${version}-stable_linux.x86_64"
+          python3 scripts/oracle/queue_formal.py --godot "$editor" --output ".cache/reference/results/nightly-queue-formal-$version"
+      - name: Verify observed recovery against the pinned rollback model
+        run: |
+          version="${{ matrix.version }}"
+          editor=".cache/reference/editors/$version/Godot_v${version}-stable_linux.x86_64"
+          python3 scripts/oracle/rollback_formal.py --godot "$editor" --output ".cache/reference/results/nightly-rollback-formal-$version"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

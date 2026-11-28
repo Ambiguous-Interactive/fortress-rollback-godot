@@ -80,6 +80,22 @@ class CascadeAndRewriteTests(unittest.TestCase):
 
 
 class MinimizeTests(unittest.TestCase):
+    # Value: protects=first-divergence evidence; fails_when=an unrelated mismatch replaces the original during shrinking; seam=probe
+    def test_retains_original_diagnostic_during_truncation_and_removal(self):
+        scenario = make_scenario([1, 2, 3, 4])
+
+        def probe(trial):
+            times = [op['now_us'] for op in trial['operations']]
+            if 3 in times:
+                if 2 in times and 4 in times:
+                    return f'operation {times.index(3)}: confirmed_frame mismatch'
+                return f'operation {times.index(3)}: error mismatch'
+            return None
+
+        best, diagnostic, _ = minimize(scenario, stub_counts(scenario), 'operation 2: confirmed_frame mismatch', probe)
+        self.assertEqual([op['now_us'] for op in best['operations']], [2, 3, 4])
+        self.assertEqual(diagnostic, 'operation 1: confirmed_frame mismatch')
+
     # Value: protects=memo injectivity; fails_when=distinct delay values or bytes share a memo slot and a never-probed candidate is skipped;
     # why_new=the shipped corpus raises repeated delay changes on one peer; seam=p2p_shrink.schedule_signature
     def test_signature_distinguishes_delay_values_and_bytes(self):
@@ -187,7 +203,7 @@ class MinimizeTests(unittest.TestCase):
                 return None  # the injected disagreement only manifests under the runtime delay raise
             return outcome
 
-        best, _, stats = minimize(scenario, stub_counts(scenario), 'operation 2: events mismatch', probe)
+        best, _, stats = minimize(scenario, stub_counts(scenario), 'operation 2: state mismatch', probe)
         schedule = best['operations']
         self.assertEqual([op['kind'] for op in schedule], ['step', 'delay', 'poll'])
         self.assertEqual(schedule[0]['bytes'], '01020304')  # the delay would be invalid without this step
@@ -199,8 +215,9 @@ class MinimizeTests(unittest.TestCase):
     # why_new=stub world avoids engines; seam=p2p_shrink.minimize probe
     def test_message_without_index_keeps_the_tail(self):
         scenario = make_scenario([1, 2, 3])
-        best, _, stats = minimize(scenario, stub_counts(scenario), 'packet count mismatch', make_probe(bug_time=3),
-                                  budget=DEFAULT_BUDGET)
+        probe = make_probe(bug_time=3)
+        best, _, stats = minimize(scenario, stub_counts(scenario), 'packet count mismatch',
+                                  lambda trial: 'packet count mismatch' if probe(trial) else None, budget=DEFAULT_BUDGET)
         self.assertEqual([op['now_us'] for op in best['operations']], [3])
         self.assertEqual(stats['probes'], 3)
         self.assertEqual(stats['final_operations'], 1)

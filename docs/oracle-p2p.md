@@ -33,23 +33,42 @@ semantics. Version 6 requires a checksum basis token as an exact unsigned
 tokens belong to coordinated-drop evidence, where the frozen slots and commit
 cut supply the basis. Duplicate JSON keys are rejected before projection.
 
-## Source-only profile audits
+## Low prediction windows
 
-The default Rust, Python and Godot scenario grammar accepts prediction windows
-2 through 128 with sufficient input queue capacity. Windows zero and one are
-rejected by both default executables.
-For development audits of upstream low-window behavior, the Rust source adapter
-has an explicit mode:
+The shared comparison accepts windows 2 through 128 with sufficient queue
+capacity. The zero- and one-frame corpus uses solo endpoints and uniform
+construction delay. It compares two endpoints at windows zero and one, each
+with delay zero and two, and three through eight endpoints at window one
+with delay two. Delay stays fixed, and each schedule ends before timers fire.
+
+Each case exercises every directed input and acknowledgement path and
+requires aligned canonical state and confirmed progress. The receipt
+records the blocked step, intervening input receipt and successful advance
+at that same frame. The two-endpoint window-one delay-two case deliberately
+withholds peer one's inputs to reach the cap at peer zero. Its measured
+stall, receipt and admission are operations 1, 5 and 11. The ten cases
+compare 3,568 operations and 3,112 packets per engine. The frontier
+mutation must fail at the modified operation's confirmation field.
+
+The [13-operation recovery difference](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/572)
+at window one and delay zero is excluded from the compared fault envelope.
+At operation 12 both runtimes expose confirmed frame one. The source
+repairs frame zero, saves frame one and stays at that frame. Godot also
+advances frame one. Test the case recorded in the issue when changing
+admission or the ordering of local input staging.
+
+### Source-only profile audits
+
+The Rust source adapter provides an explicit mode for excluded profiles.
 
 ```sh
 .cache/reference/target/debug/p2p --profile-audit < low-window-scenario.json
 ```
 
-This mode accepts windows zero through eight and executes the same actual
-upstream sessions. It does not enable Python/Godot comparison for unsupported
-profiles or produce a multiplayer comparison receipt. Its raw output preserves
-the original low-window scenario. The normal gate checks default rejection of
-zero/one and runs each explicit low-window audit twice in fresh processes.
+This mode accepts windows zero through eight and executes the same upstream
+sessions. Its raw output preserves the scenario for a source-only audit.
+The normal gate rejects excluded profiles in the shared grammar and runs
+the two explicit source-only controls twice in fresh processes.
 
 ## Actual session boundary
 
@@ -239,8 +258,9 @@ diagnostic and exit code rather than accepting unrelated engine parse errors.
 
 When a comparison disagrees, the launcher minimizes the submitted schedule
 before failing. It truncates at the operation or packet the comparison names,
-then removes remaining operations one at a time while both sides rerun and
-keep disagreeing. Deliveries stay anchored to the operation that produced
+then removes remaining operations one at a time. Each accepted reduction must
+reproduce the original diagnostic after operation or packet renumbering.
+Deliveries stay anchored to the operation that produced
 their packet: removing a producer also removes its dependent deliveries, and
 every surviving reference is re-ranked against the shortened schedule. A
 rejected schedule is never probed twice, and the loop stops at a bounded
@@ -250,11 +270,11 @@ failure raises. The case's output directory keeps the minimized scenario, both
 confirmed traces, the raw validation, per-repeat logs and a report with the
 original and minimized first-divergence messages plus shrink statistics.
 
-Minimization only claims that the reduced schedule still disagrees. Later
-removals can shift protocol timing, so the minimized first divergence may name
-a neighboring symptom of the same defect. The stub-probe unit tests cover
-truncation, delivery cascades, re-ranking, budget bounds, conservative
-validity handling and convergence without engines.
+The two confirmation runs must reproduce the reduced diagnostic exactly.
+This check is conservative for diagnostics that include packet contents.
+Those contents can change during reduction, leaving some operations in the
+replay. The stub-probe unit tests cover diagnostic stability, truncation,
+delivery cascades, re-ranking, budget bounds, validity and convergence.
 
 
 ## Runtime input-delay changes
@@ -344,6 +364,56 @@ This evidence supports the simulated profile and oracle work in
 [#34](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/34)
 and [#59](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/59).
 The capacity and lifecycle sections describe the other committed profiles.
+
+### Rotating faults with shared endpoints
+
+`mesh_4_mixed_fault_wrap` runs layout `[2,1,1]` with delays `[2,0,1]`.
+`mesh_8_mixed_fault_wrap` runs layout `[3,2,2,1]` with delays `[2,0,1,0]`.
+Both run 152 rounds at window eight and wrap the 128-row queue. Each slot's
+32-byte input is BLAKE2s of the ASCII string `<round>:<slot>` with decimal
+indices starting at zero. The combined packet row includes all local slots
+on the sending endpoint.
+
+Every seven rounds starting at round eight, the schedule rotates to a
+different directed link. It drops one input flight and holds the next two.
+After the second held round, it delivers the newer flight, the older flight,
+then the newer flight again. Every other input flight arrives in its emission
+round. This schedule exercises 20 loss cycles in each case and covers every
+directed link. The release must carry the original lost row. The target must
+reload the affected frame after the release, and each endpoint must confirm
+through that frame within six rounds of release.
+
+The witness checks the contiguous receipt frontier on every operation. It
+counts the agreed zero-padding prefix after the first stamped sample arrives.
+At the next advance, it checks each newly confirmed boundary against a replay
+of the original rows and checks each LOAD against its saved bytes. The full
+differential comparison independently validates every callback against the
+game state. Post-wrap controls corrupt a packet and a saved-state restore,
+inflate confirmation before the release, and suppress the repair LOAD.
+The [wrapped checksum case](#lifecycle-observations) covers lost mismatch events.
+
+| Players | Operations | Packets | Largest packet row | Largest source compressed flight | Verified rows per endpoint |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 4 | 2,447 | 1,836 | 64 bytes | 263 bytes | 150, 151, 150 |
+| 8 | 4,892 | 3,672 | 96 bytes | 393 bytes | 150, 150, 150, 150 |
+
+The source trace validator bounds the compressed flight at 4,096 bytes.
+The largest per-slot width in the shared grammar is 32 bytes. Its Rust
+adapter uses fixed arrays with standard library and Serde trait bounds.
+The table reports exercised sizes and leaves larger per-slot widths and the
+production packet ceiling outside this comparison.
+
+Run this for each pinned Godot executable and both case names.
+
+```sh
+python3 scripts/oracle/p2p_launch.py --offline --godot "$editor" --case "$case" --output "$out"
+jq '.cases[] | {name, operations, packets, recovery_evidence, negative_controls}' "$out/receipt.json"
+```
+
+The command saves the submitted schedule and both runtimes' traces. The
+receipt hashes the artifacts and records the release and repair operation for
+each fault. On a differential failure the launcher saves the first divergence
+and the bounded shrink report in the same output directory.
 
 ## Non-power-of-two queue capacity
 

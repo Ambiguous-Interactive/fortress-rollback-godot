@@ -49,11 +49,11 @@ def temporal_permutation(actual):
 
 
 def profile_audit_controls(binary, directory, *, source_revision=REVISION):
-    """Low windows require explicit source-only mode and never enter comparison."""
+    """Excluded low-window meshes remain available in source-only mode."""
     from contract import fields, integer
     controls = []
     for window in (0, 1):
-        scenario = {'format': 1, 'players': 2, 'input_delay': 0, 'max_prediction': window,
+        scenario = {'format': 1, 'players': 3, 'input_delay': 0, 'max_prediction': window,
                     'operations': [{'kind': 'poll', 'peer': 0, 'now_us': 0}]}
         outputs = []
         for repeat in (1, 2):
@@ -70,7 +70,7 @@ def profile_audit_controls(binary, directory, *, source_revision=REVISION):
                 integer(record[key], 0, 0, 'profile audit ' + key)
             integer(record['confirmed_frame'], -1, -1, 'profile audit confirmed frame')
             if (record['error'] is not None or record['requests'] != [] or record['events'] != [] or record['outgoing'] != []
-                    or record['state'] != initial_game_state(2, 2).hex()):
+                    or record['state'] != initial_game_state(3, 2).hex()):
                 raise ValueError('profile audit observed poll')
             outputs.append(value)
         if outputs[0] != outputs[1]:
@@ -213,8 +213,12 @@ def process_controls(binary, engine, scenario, expected, actual, directory, *, s
                                 ('delay_after_other_peer', {'kind': 'delay', 'peer': peer, 'delay': 1}, 2)]:
             value = deepcopy(scenario); value['operations'].insert(index, op); mutants[name] = value
     mutants['exponent_format'] = json.dumps(scenario).replace('"format": 1,', '"format": 1e0,', 1)
-    for window in (0, 1):
-        mutants['low_prediction_' + str(window)] = dict(scenario, max_prediction=window)
+    for window, delay in ((0, 0), (0, 2), (1, 0), (1, 1)):
+        mutants[f'low_prediction_{window}_mesh_delay_{delay}'] = dict(scenario, players=3, max_prediction=window, input_delay=delay)
+    mutants['low_prediction_layout'] = dict(scenario, max_prediction=0, layout=[1, 1])
+    mutants['low_prediction_delay_profile'] = dict(scenario, max_prediction=1, delays=[2, 2])
+    mutants['low_prediction_runtime_delay'] = dict(scenario, max_prediction=1, operations=[
+        {'kind': 'step', 'peer': 0, 'now_us': 0, 'bytes': '11000000'}, {'kind': 'delay', 'peer': 0, 'delay': 2}])
     mutants['prediction_above_limit'] = dict(scenario, max_prediction=129, queue_capacity=262)
     mutants['prediction_default_queue'] = dict(scenario, max_prediction=128)
     mutants['prediction_short_queue'] = dict(scenario, max_prediction=128, queue_capacity=256)
@@ -222,7 +226,8 @@ def process_controls(binary, engine, scenario, expected, actual, directory, *, s
     controls = []
     for name, value in mutants.items():
         payload = value if type(value) is str else json.dumps(value)
-        reject([str(binary)], directory / f'control-rust-{name}.log', environment, payload, 'p2p oracle:', 2)
+        source_diagnostic = 'p2p oracle: low prediction profile' if name.startswith('low_prediction_') else 'p2p oracle:'
+        reject([str(binary)], directory / f'control-rust-{name}.log', environment, payload, source_diagnostic, 2)
         path = directory / f'control-{name}.json'; path.write_text(payload + '\n')
         reject([str(engine.resolve()), '--headless', '--path', str(Path(__file__).resolve().parents[2]), '--script',
             'res://tests/oracle/p2p_trace.gd', '--', '--scenario', str(path.resolve())], directory / f'control-godot-{name}.log',

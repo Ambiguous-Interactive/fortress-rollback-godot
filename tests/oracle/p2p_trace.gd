@@ -420,9 +420,13 @@ func _valid(value: Variant) -> bool:
 	if not _fields(value, required):
 		return false
 	for field: String in ["format", "players", "input_delay", "max_prediction"]:
-		var bounds: Array = {"format": [1, 1], "players": [2, 8], "input_delay": [0, 2], "max_prediction": [2, Config.MAX_WINDOW]}[field]
+		var bounds: Array = {"format": [1, 1], "players": [2, 8], "input_delay": [0, 2], "max_prediction": [0, Config.MAX_WINDOW]}[field]
 		if not _integer(value[field], bounds[0], bounds[1]):
 			return false
+	var low_window: bool = int(value.max_prediction) < 2
+	if low_window and (value.has("layout") or value.has("delays") or value.has("lifecycle") or int(value.input_delay) == 1
+			or (int(value.players) > 2 and (int(value.max_prediction) != 1 or int(value.input_delay) != 2))):
+		return false
 	# Explicit non-default input width: only the compared representative set is accepted.
 	var width: int = 4
 	if value.has("input_width"):
@@ -496,7 +500,7 @@ func _valid(value: Variant) -> bool:
 		if op.kind == "delay":
 			# Only changes after the peer's first step, outside the band where the two bounds
 			# differ; multi-local endpoints refuse runtime delay raises in production.
-			if value.has("layout"):
+			if low_window or value.has("layout"):
 				return false
 			if not _integer(op.peer, 0, int(value.players) - 1) or not stepped.has(int(op.peer)) or addressed != int(op.peer) or not _integer(op.delay, 0, 1000):
 				return false

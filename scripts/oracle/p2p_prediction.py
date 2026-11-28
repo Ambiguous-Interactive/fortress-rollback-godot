@@ -1,10 +1,15 @@
-"""Require the exact prediction boundary in the two-peer stall schedules."""
+"""Require the prediction boundaries and gameplay coverage of the compared schedules."""
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 
-from p2p_contract import scenario_width
+from p2p_contract import compare, scenario_width
 
+
+LOW_PROFILES = {
+    f'mesh_{players}_window_{window}_delay_{delay}': (players, window, delay)
+    for players, window, delay in ((2, 0, 0), (2, 0, 2), (2, 1, 0), *((count, 1, 2) for count in range(2, 9)))
+}
 
 PROFILES = tuple((window, 4) for window in (*range(2, 9), 128)) + ((128, 32),)
 
@@ -192,3 +197,70 @@ def controls(trace, scenario, window, width):
     requests.append({**requests[-1], 'frame': window + 1})
     reject('resumed_over_advance', 'prediction witness missed ordered resumed advance', over_advance)
     return rejected
+
+
+def low_evidence(profile, trace, scenario, *, source=False):
+    """Require gameplay, complete mesh delivery, and final agreement after exact comparison."""
+    players, window, delay = profile
+    if (scenario['players'], scenario['max_prediction'], scenario['input_delay']) != profile:
+        raise ValueError('low prediction witness profile')
+    records = trace['records']
+    terminals = {record['peer']: record for record in records}
+    finals = {(record['frame_after'], record['confirmed_frame'], record['state']) for record in terminals.values()}
+    if set(terminals) != set(range(players)) or len(finals) != 1:
+        raise ValueError('low prediction witness endpoint agreement')
+    frame, confirmed, _ = finals.pop()
+    if frame < 4 or confirmed < 3:
+        raise ValueError('low prediction witness confirmation progress')
+    delivered = [op['packet'] for op in scenario['operations'] if op['kind'] == 'deliver']
+    if sorted(delivered) != list(range(len(trace['packets']))):
+        raise ValueError('low prediction witness delivery inventory')
+    observed = {(packet['from'], packet['to'], packet['semantic']['kind']) for packet in trace['packets']}
+    links = {(sender, receiver, kind) for sender in range(players) for receiver in range(players)
+             if sender != receiver for kind in ('input', 'input_ack')}
+    if observed != links:
+        raise ValueError('low prediction witness mesh links')
+    neutral = '00' * scenario_width(scenario)
+    for peer in terminals:
+        requests = [request for record in records if record['peer'] == peer for request in record['requests']]
+        if window == 0 and any(request['kind'] != 'advance' for request in requests):
+            raise ValueError('low prediction witness lockstep callbacks')
+        if not any(request['kind'] == 'advance' and request['frame'] >= delay
+                   and all(row['status'] == 'confirmed' and row['bytes'] != neutral for row in request['inputs']) for request in requests):
+            raise ValueError('low prediction witness confirmed nonzero samples')
+    transitions = {}
+    stall_code = None if source else 'PREDICTION_STALL'
+    for peer in terminals:
+        stalled = received = None
+        for record, op in zip(records, scenario['operations']):
+            if record['peer'] != peer:
+                continue
+            index = record['index']
+            if op['kind'] == 'step':
+                if stalled is None and record['frame_before'] == record['frame_after'] and record['error'] == stall_code:
+                    stalled = index
+                elif record['frame_after'] > record['frame_before']:
+                    if received is not None and record['frame_before'] == records[stalled]['frame_before'] and record['error'] is None:
+                        transitions[peer] = [stalled, received, index]
+                        break
+                    stalled = received = None
+            if stalled is not None and op['kind'] == 'deliver' and trace['packets'][op['packet']]['semantic']['kind'] == 'input':
+                received = index
+    required = {0} if profile == (2, 1, 2) else set(terminals)
+    if not required <= transitions.keys():
+        raise ValueError('low prediction witness missing ordered stall, receipt and recovery')
+    return {'frame': frame, 'confirmed': confirmed, 'stall_receipt_recovery': transitions}
+
+
+def low_confirmation_control(actual, expected, scenario, *, source_revision):
+    """Alter a well-formed noninitial frontier and require the exact comparison failure."""
+    mutant = deepcopy(actual)
+    final = mutant['records'][-1]
+    final['confirmed_frame'] -= 1
+    try:
+        compare(mutant, expected, scenario, source_revision=source_revision)
+    except ValueError as error:
+        if str(error) != f"operation {final['index']}: confirmed_frame mismatch":
+            raise ValueError('low prediction frontier control failed at the wrong boundary') from error
+    else:
+        raise ValueError('low prediction frontier control survived')

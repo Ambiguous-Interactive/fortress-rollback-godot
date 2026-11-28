@@ -447,11 +447,30 @@ class P2PContractTests(unittest.TestCase):
                     validate_scenario(mutant)
         for mutate in (lambda x: x.update(operations=[]), lambda x: x.update(extra=1),
                        lambda x: x['operations'][0].update(peer=False), lambda x: x['operations'][0].update(now_us=0.0),
-                       lambda x: x['operations'][0].update(kind='unknown'),
-                       lambda x: x.update(max_prediction=0), lambda x: x.update(max_prediction=1)):
+                       lambda x: x['operations'][0].update(kind='unknown')):
             mutant = deepcopy(original); mutate(mutant)
             with self.assertRaises(ValueError):
                 validate_scenario(mutant)
+
+    # Value: protects=low-window comparison admission; fails_when=unsupported distinct-identity meshes enter grammar; why_new=expanded gameplay cases; seam=none
+    def test_low_prediction_profile_grammar(self):
+        scenario = {'format': 1, 'players': 2, 'input_delay': 0, 'max_prediction': 0,
+                    'operations': [{'kind': 'poll', 'peer': 0, 'now_us': 0}]}
+        for players in range(2, 9):
+            for window in (0, 1):
+                for delay in range(3):
+                    with self.subTest(players=players, window=window, delay=delay):
+                        value = dict(scenario, players=players, max_prediction=window, input_delay=delay)
+                        if (players == 2 and delay in (0, 2)) or (window == 1 and delay == 2):
+                            self.assertEqual(validate_scenario(value), value)
+                        else:
+                            with self.assertRaisesRegex(ValueError, 'low prediction profile'):
+                                validate_scenario(value)
+        for optional in ({'layout': [1, 1]}, {'delays': [0, 0]}, {'lifecycle': {}},
+                         {'operations': [{'kind': 'step', 'peer': 0, 'now_us': 0, 'bytes': '11000000'},
+                                         {'kind': 'delay', 'peer': 0, 'delay': 2}]}):
+            with self.assertRaisesRegex(ValueError, 'low prediction profile'):
+                validate_scenario(dict(scenario, **optional))
 
     # Value: protects=the scenario-operation bound stays deliberate; fails_when=the corpus
     # scale the #379 raise admits drifts, or an above-bound inventory passes; why_new=#379
