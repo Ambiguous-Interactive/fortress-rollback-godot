@@ -329,10 +329,10 @@ the target. Identical copies queued at the same transport-clock sample are
 withheld together. The validator requires a later exact-byte retry on each link,
 decodes each packet against the sender's role and the shared operation, and
 requires the coordinator to have received the follower's acknowledgement.
-Both survivors continue through 38 canonical comparisons. Full pinned-source
-trace comparison and the expanded live fault matrix remain in
-[#188](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/188), under
-[#48](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/48).
+Both survivors continue through 38 canonical comparisons. The
+[source comparison](oracle-p2p.md#donor-retention-at-the-live-recipient-bound)
+covers retained history and the coordinator-silence policy. The release
+prerequisites stay in [#48](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/48).
 `CONTINUE` terminates a match when no eligible donor retains the required actual history.
 In the supported predicting mesh, a donor includes each still-live recipient's highest
 contiguous actual receipt for the target slot in its confirmation limit. If the recipient

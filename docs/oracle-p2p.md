@@ -848,12 +848,11 @@ See the pinned [confirmation fold](https://github.com/wallstop/fortress-rollback
 and [ring reclamation](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L1647-L1675).
 The wrap schedules exercise recovery after old slots are reused. The Godot
 [minimum-capacity witness](peer-lifecycle.md#unequal-confirmation-frontiers)
-checks a physical tag directly. Post-partition membership or availability changes fall
-outside this retention argument. Live browser recovery has its own exported witness. Broader
-acceptance remains
-under [#188](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/188),
-[#48](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/48)
-and [#166](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/166).
+checks a physical tag directly. The retention argument applies while the
+recipient remains in the confirmation fold and the target remains active.
+The [live browser witnesses](peer-lifecycle.md#unequal-confirmation-frontiers)
+exercise recovery and its refusal paths. The release prerequisites stay in
+[#48](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/48).
 
 ### Selected history donor leaves
 
@@ -961,20 +960,29 @@ pins run:
 
 ```sh
 python3 scripts/run_godot_tests.py --godot "$editor" \
-    --suite res://tests/unit/test_peer_drop_backfill.gd --results "$output/backfill.json"
+    --suite res://tests/unit/test_peer_drop_backfill.gd --jobs 1 --results "$output/backfill.json"
 ```
 
 The `loss_reorder` case loses chunk zero and delivers its retry after the
 next chunk. The `conflicting_overlap` case preserves the existing actual
-sample and refuses the following missing row. In the verified upstream
-archive, run these library cases with the pinned Rust compiler:
+sample and refuses the following missing row. From the repository root
+after the archive and toolchain verification above, run these library cases:
 
 ```sh
-for case_name in inventory_donor_multi_chunk_reordered_installs \
-    conflicting_overlap_rejects_without_mutating_queue \
-    first_announced_donor_owns_the_grid_and_conflicting_values_fail_closed; do
-    cargo test --offline --locked --no-default-features --lib \
-        --manifest-path "$source/Cargo.toml" --target-dir "$target" "$case_name" || exit
+export CARGO_HOME="$PWD/.cache/reference/cargo"
+export RUSTUP_HOME="$PWD/.cache/reference/rustup"
+rust=$(jq -r '.rust.version' docs/reference/pins.json)
+revision=25e8020d1a5fd40c4f16b37f97b5ec5329a8566d
+source="$PWD/.cache/reference/fortress-rollback-$revision"
+target="$PWD/.cache/reference/target/upstream-lib-$revision"
+for case_name in \
+    sessions::p2p_session::tests::inventory_donor_multi_chunk_reordered_installs \
+    input_queue::input_queue_tests::conflicting_overlap_rejects_without_mutating_queue \
+    sessions::p2p_session::tests::first_announced_donor_owns_the_grid_and_conflicting_values_fail_closed; do
+    result=$("$CARGO_HOME/bin/cargo" "+$rust" test --offline --locked --no-default-features \
+        --lib --manifest-path "$source/Cargo.toml" --target-dir "$target" -- "$case_name" --exact) || exit
+    printf '%s\n' "$result"
+    printf '%s\n' "$result" | rg -q '^test result: ok\. 1 passed; 0 failed;' || exit 1
 done
 ```
 
