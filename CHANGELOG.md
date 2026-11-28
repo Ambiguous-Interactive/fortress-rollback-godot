@@ -34,6 +34,8 @@
 
 ### Fixed
 
+- Fix a checksum report arriving one step early when staging local input raises confirmation.
+
 - Keep a window-one peer at its current frame when a late input requires repair and the new local sample is what would admit advancement. The next step can reuse the retained sample.
 
 - Fix the native driver status for retained local samples.

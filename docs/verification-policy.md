@@ -1,7 +1,6 @@
 # Verification and release evidence
 
-Status: development contract for [B4](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/15).
-This policy defines gates; it does not claim that their future runners exist.
+Development contract for [B4](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/15).
 The [implementation plan](../PLAN.md) owns supported product decisions and
 GitHub task issues own changing implementation status.
 Use authenticated MCP first and authenticated `gh` for capability gaps when
@@ -78,6 +77,13 @@ devcontainer surface does not substitute for a hosted matrix cell.
 | PR | Harness/tooling gates; changed-path unit and core tests; exact fixed differential corpus; independent invariants; short seeded network faults for 2–8 players; minimum Godot 4.3 and pinned current stable |
 | Nightly | Larger seeded exploration, valid shrinking, comparator/runner/model mutations, bounded models and real exported-browser transport integration |
 | Release | PR/nightly evidence plus Linux/macOS/Windows state-byte equality; Chromium/Firefox/WebKit and mixed peers; direct/relay/fallback; sustained bounded-memory runs; clean addon install without development tools |
+
+The [CI iteration guide](reference/iteration.md#what-runs-on-a-candidate)
+describes which checks run on PRs and merge candidates. The
+[Nightly Axes workflow](../.github/workflows/nightly.yml) runs Firefox witnesses
+and scoped model checks. [The supported release
+task](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/44)
+tracks the remaining release gates and the release evidence bundle.
 
 Until a tier exists and has completed successfully, its gate is **missing**, not
 green. Select the scope appropriate to the implementation task; an early baseline
@@ -213,7 +219,8 @@ known-allocation positive control; flat memory alone is insufficient.
   clean native/web installation works without Rust, model tools or reference
   caches. Constructing a candidate does not authorize publishing a release.
 - Reviewer feedback and CI failures are resolved, task/parent status reflects
-  actual evidence, and the session log and retrospective are committed.
+  actual evidence, and the retrospective records the delivery. Publish exact
+  evidence in the issue and PR. Keep the session log in local `progress/`.
 
 ## Task closure checklist
 
@@ -230,38 +237,33 @@ known-allocation positive control; flat memory alone is insufficient.
 
 ## Current worked example
 
-The [reference baseline](reference/README.md) is the first reproduction bundle.
-Its pin manifest and run reports must be audited against B1's requirements before
-closure. It proves only the listed upstream tests and engine controls. Pending
-browser execution, formal checks, addon packaging and port differential coverage
-remain missing until their named gates exist and run. The session progress log
-records the concrete red/green CLI-probe repair and its history limitation.
-
-The following compact B4 policy witness runs entirely from committed source
-using Python's standard library. It requires no cache or external installation:
+Run these commands from the repository root with Python 3.11 or later.
+They use committed fixtures and the Python standard library.
 
 ```sh
 git rev-parse HEAD
 python3 -m unittest discover -s scripts/reference -p test_inventory.py -v
+python3 -m unittest discover -s scripts/reference -p test_coverage.py -v
 python3 -m unittest discover -s scripts/oracle -p test_contract.py -v
 ```
 
-The first suite passes nine methods. Its false-coverage controls change pending
-decisions to covered, add invented test IDs and claim audit completion; release
-validation still rejects them. The second suite passes four methods. Removing
-an operation is rejected by complete trace validation. Its temporal control
-swaps two input frames while retaining the correct final state and valid schema;
-the independent submitted-history invariant rejects it with `submitted history`.
-These controls deliberately make the invalid evidence fail; the test methods
-pass only when the intended rejection occurs. They do not certify a release.
+The inventory tests reject fabricated mappings and a false claim of audit
+completion. The coverage tests accept a complete fixture bundle and reject
+altered artifacts, stale evidence and incomplete results. The trace tests
+reject a removed operation. Swapping two input frames preserves the final
+state and schema, and the independent invariant rejects the resulting
+`submitted history` mismatch. Each negative control checks the specific
+reason for rejection.
 
-For the test-only false-positive engine boundary, run the minimum/current
-[runner controls](test-runner.md). `after_completion_error` emits a completed
-case before a real script error; the host rejects it as `engine_error` despite
-successful completion output. Normal runner startup cannot satisfy this control.
+Run the [runner controls](test-runner.md#failure-controls-and-scope) with
+both pinned Godot editors. The `after_completion_error` fixture reports a
+completed case before an uncaught script error. The launcher marks that case
+`case_aborted`. The category repeat controls compare in-process and
+fresh-process results with seed `9223372036854775807`. The Python fixture
+commands above use no simulation seed.
 
-This bundle fixes commands, fixture source, mutations and expected rejection
-boundaries so another engineer can reproduce it without undocumented state.
-No simulation seed is consumed by these fixed Python fixtures; engine category
-repeat controls explicitly use `9223372036854775807`. B4 policy publication
-does not complete its B2 semantic-audit prerequisite or implement future tiers.
+Run the [release coverage check](reference/INVENTORY.md#reproduction-and-drift-checks)
+against the pinned source inventory. The current `--release` check exits 1
+because the semantic coverage gate is unimplemented. Release certification
+also needs the applicability audit and reviewed port test mappings tracked
+in [B2](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13).

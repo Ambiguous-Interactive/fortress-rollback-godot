@@ -31,6 +31,11 @@ per-run output directory.** Both cost a gigabyte-scale multiple per session.
    cited path; it removes everything else once it is older than the
    retention age.
 
+Cargo locks builds. A launcher's executable identity check spans the whole
+comparison. Use one checkout for Cargo-backed oracle launches at a time if
+they resolve to the same target binary. Replay saved scenarios against the
+verified binary in the other checkout without rebuilding it.
+
 ## Why
 
 `shutil.copytree` of the repository root also copies the gitignored

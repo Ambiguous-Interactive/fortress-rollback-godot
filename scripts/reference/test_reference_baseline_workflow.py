@@ -194,6 +194,8 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
         self.assertIn('version: ["4.3", "4.7.2"]', relay)
         self.assertCountEqual(re.search(r'part: \[(.*?)\]', relay).group(1).split(', '), transport.PARTS)
         self.assertCountEqual([label for labels in transport.TRANSPORT.values() for label in labels], transport.LABELS)
+        self.assertIn('recording-asymmetric', transport.TRANSPORT['clean'])
+        self.assertIn('peer-drop-room-after-drop', transport.TRANSPORT['mixed'])
         self.assertCountEqual([cell for cells in transport.SPECTATORS.values() for cell in cells],
                               ['healthy', 'initial-state', 'room-identity', 'viewer-departure', 'host-departure', 'delayed-accept'])
         self.assertTrue(set(transport.SPECTATORS) <= set(transport.PARTS))

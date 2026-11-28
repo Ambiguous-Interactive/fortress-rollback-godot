@@ -17,18 +17,21 @@ First obtain the verified archive using the reference fetch workflow. The scanne
 reads the extracted cache without executing upstream code or modifying it:
 
 ```sh
+python3 scripts/reference/fetch.py
 python3 scripts/reference/inventory.py
 python3 -m unittest discover -s scripts/reference -p test_inventory.py -v
 python3 scripts/reference/inventory.py --release
 ```
 
-The first command must pass against the pinned extraction. The last command must
-currently **fail**: schema 1 records discovery only, the semantic audit is incomplete,
-and every decision is pending. It is intentionally unsuitable for release approval.
-Even changing all records to `covered` cannot certify a release using this schema.
-A future semantic ledger and executable test-evidence verifier are required before
-release certification can be implemented; [issue 55](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/55)
-records that verifier's evidence boundary and negative controls.
+The discovery check must pass against the pinned extraction. The `--release`
+check currently exits 1 and reports `Source-family schema is discovery evidence
+only; semantic coverage certification is not implemented`. Every decision is
+pending. Release approval requires semantic decisions and results from actual
+port suites. The [coverage verifier](README.md#coverage-certification) from
+[#55](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/55)
+checks the result bundle that the
+[release qualification task](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/44)
+will produce.
 
 `--root`, `--pins`, and `--ledger` allow isolated verification. `--write` creates a
 new ledger only and refuses overwriting an existing file. For a reviewed baseline
@@ -62,6 +65,9 @@ No marker is counted as a passing test or individually reviewed contract.
 rationale, port test IDs and review evidence. Allowed statuses are `pending`,
 `covered`, `deferred`, `not-applicable` and `intentional-divergence`. Every generated
 decision is `pending` with `unknown` applicability and no mapped port test IDs.
+The checked-in ledger includes scoped mappings for the raised-frontier P2P
+case and spectator model witnesses. Their four family decisions remain `pending`
+with `unknown` applicability.
 Owning tasks are conservative routing suggestions, explicitly provisional; unknown
 sources stay assigned to B2 instead of disappearing. Known-failure, legacy-wire,
 regression and witness artifacts remain pending evidence, including Loom/Kani/SMT

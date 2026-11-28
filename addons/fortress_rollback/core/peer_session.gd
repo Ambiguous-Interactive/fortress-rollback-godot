@@ -66,6 +66,7 @@ var _next_wait: int = 0
 var _frames_ahead: int = 0
 var _terminal_notified: bool = false
 var _checksum_confirmation: int = -1
+var _request_checksum_confirmation: int = -1
 var _diagnostic_failure: Dictionary = {}
 var _fps: int = 60
 var _advisor: Advisor = Advisor.new()
@@ -398,6 +399,9 @@ func _begin_core_requests(now_us: int, forward: bool, admission_confirmed: int =
 	var polled: Types.Result = _core.poll(now_us)
 	if polled.code != Types.Code.OK:
 		return polled
+	if _checksums.interval > 0 and _config.max_prediction_frames > 0:
+		# Upstream records the pre-submission fold at this simulation boundary.
+		_request_checksum_confirmation = mini(_core.status().current_frame, admission_confirmed if forward else _core._confirmed())
 	return _core._begin_advance(true, admission_confirmed) if forward else _core.begin_recovery()
 
 
@@ -410,7 +414,7 @@ func _consume_prepared(opened: Types.Result, before: int, forward: bool) -> Driv
 
 func _finish_requests(result: Driver.StepResult, forward: bool) -> Driver.StepResult:
 	if result.code == Types.Code.OK or (forward and result.code == Types.Code.PREDICTION_STALL):
-		_checksum_confirmation = _core.status().confirmed_frame
+		_checksum_confirmation = _core.status().confirmed_frame if _config.max_prediction_frames == 0 else _request_checksum_confirmation
 	_busy = false
 	_service_controls(_now, false)
 	# A committing drop freeze lifts a slot out of the fold, so the limit re-derives
