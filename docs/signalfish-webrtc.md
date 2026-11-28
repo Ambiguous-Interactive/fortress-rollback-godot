@@ -249,15 +249,39 @@ xvfb-run -a -s '-screen 0 1920x1080x24' python3 scripts/reference/signalfish_web
   --build-receipt "$build/build-receipt.json" --output .cache/reference/results/webkit-asymmetric-recording
 ```
 
-The local STUN listener enables direct ICE before the scheduled relay phases. Godot 4.3
-reports WebGL framebuffer errors when drawing the empty fixture in GTK WebKit.
-The WebKit fixture disables scene drawing. Godot's Web runtime, browser ICE,
-SignalFish sockets and console error checks still run. Coverage is limited to
-this recording label on Linux Playwright WebKit. The locked Playwright registry
-selects the release revision. The receipt measures the installed GTK bundle and
-records its native version separately from Playwright's compatibility version.
-WebKit installation uses Playwright's managed download and the witness hashes
-the files it actually runs.
+The local STUN listener enables direct ICE before the scheduled relay phases.
+The default WebKit fixture disables scene drawing while the Godot Web runtime,
+browser ICE, SignalFish sockets and console error checks continue to run.
+The receipt measures the installed GTK bundle and records its native version
+separately from Playwright's compatibility version.
+
+Append `--render-profile implicit-swap` to run the same WebKit rooms with
+Godot's Compatibility renderer drawing. The launcher disables Emscripten's
+emulated offscreen framebuffer in the exported JavaScript so WebKit presents
+the canvas at the end of Godot's render callback. It records both JavaScript
+hashes and the executed export inventory. The two peers'
+canvas screenshots must each show the initial scene and the color derived from
+their independently verified canonical state after gameplay. The withheld
+room shows the last common confirmed boundary. Browser errors, history and
+relay checks, and teardown remain mandatory.
+
+Use `--render-profile pinned` with `--browser-pair chromium` for the rendered
+Chromium control. Use the same profile with `--browser-pair webkit` to reproduce
+the error on the unmodified template. Test each pin independently with
+`--version 4.3` and `--version 4.7.2`, since the launcher exits at the first
+failed pin. The smallest reproduction uses the Compatibility renderer, a Web
+release preset with threads disabled, and a main scene consisting of a single
+`Node`. No SDK, socket or gameplay code is needed. Adding a `ColorRect` also
+preserves the failure.
+
+The observed environment was Ubuntu 24.04 ARM64, headed WebKitGTK 2.55.0
+(Playwright 27.2, revision 2370), GTK 4.14.5, Mesa 25.2.8, and X11 on Xvfb
+21.1.12 at 1920×1080×24. Both pinned templates reported the same
+`glBlitFramebuffer` attachment error in Emscripten's final copy to the
+browser-owned framebuffer. Emscripten's shader-copy fallback avoided the
+error but presented stale pixels after Godot updated the scene. The implicit
+swap presented the updated pixels on both pins. This qualifies the rendered
+asymmetric label in the measured Linux environment.
 
 Merge qualification runs the complete Chromium witness against both engine
 pins. Nightly runs the Firefox witness and the eight original gameplay and

@@ -1,5 +1,6 @@
 // Real independent exported Godot instances, with faults at the browser data-channel boundary.
 const { inspect } = require('node:util');
+const { createRequire } = require('node:module');
 const fs = require('node:fs');
 const https = require('node:https');
 const net = require('node:net');
@@ -130,10 +131,11 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   dropSecond = false, dropRollback = false, dropForeign = false,
   dropRoom = false, dropRoomContinue = false, dropProcess = false, dropProcessMissing = false,
   dropRoomAfterDrop = false, dropRoomBeforeDrop = false, dropOverlap = false, recordingPressure = false, recordingMode = '',
-  secondBoundary = '', disableRenderLoop = false }, decodeRecordingCarrier = null) {
+  secondBoundary = '', disableRenderLoop = false, rendered = false }, decodeRecordingCarrier = null) {
   window.fortressRecordingAsymmetric = recordingMode;
   window.fortressRecordingPressure = recordingPressure;
   window.fortressDisableRenderLoop = disableRenderLoop;
+  window.fortressRendered = rendered === true;
   window.fortressEndpoint = endpoint;
   window.fortressPlayers = count;
   window.fortressLocal = index;
@@ -534,6 +536,19 @@ async function main() {
   const recordingAsymmetric = process.argv[4] === 'recording-asymmetric';
   if (browserPair.includes('webkit') && (!recordingAsymmetric || browserPair.some(name => name !== 'webkit')))
     throw new Error('WebKit requires an asymmetric recording room with two WebKit endpoints');
+  const renderProfile = process.env.FORTRESS_WEBRTC_RENDER_PROFILE || 'default';
+  if (!['default', 'pinned', 'implicit-swap'].includes(renderProfile) || (renderProfile !== 'default' && !recordingAsymmetric))
+    throw new Error('invalid rendered recording profile');
+  const rendered = renderProfile !== 'default';
+  const PNG = rendered && createRequire(require.resolve(process.env.FORTRESS_PLAYWRIGHT_PACKAGE))('playwright-core/lib/utilsBundle').PNG;
+  const sampleCanvas = async page => {
+    const frame = PNG.sync.read(await page.locator('canvas#canvas').screenshot({ scale: 'css', timeout: 3000 }));
+    if (frame.width < 105 || frame.height < 41) throw new Error('rendered Godot canvas has no visible sample region');
+    return [40, 104].map(x => {
+      const start = (40 * frame.width + x) * 4;
+      return Array.from(frame.data.subarray(start, start + 4));
+    });
+  };
   const mixed = recordingAsymmetric || ['mixed', 'mixed-default', 'mixed-disabled', 'mixed-close',
     'peer-drop-close', 'peer-drop-relay', 'recording-pressure'].includes(process.argv[4]);
   const recordingPressure = recordingAsymmetric || process.argv[4] === 'recording-pressure';
@@ -608,6 +623,7 @@ async function main() {
       let serialDispatch;
       let donorHistory;
       let recordingHolds;
+      let initialCanvas;
       try {
         await boundedRoom(async () => {
         await boundedRoom(async () => {
@@ -629,7 +645,7 @@ async function main() {
           const route = recordingMode ? `/v3/ws?recording_page=${index}` : '/v3/ws';
           const options = { endpoint: `wss://127.0.0.1:${server.address().port}${route}`, count, index,
             faults, corrupt, defaultFactory, mixed, mixedDefault, disableFallback, physicalClose, peerDrop,
-            disableRenderLoop: browserPair[index % 2] === 'webkit', dropCorrupt, dropClose, dropAnswer, dropRelay, dropMissing, dropHistoryLost,
+            disableRenderLoop: !rendered && browserPair[index % 2] === 'webkit', rendered, dropCorrupt, dropClose, dropAnswer, dropRelay, dropMissing, dropHistoryLost,
             dropDonorProcess, dropCommit, dropSecond, dropRollback, dropForeign,
             dropRoom, dropRoomContinue, dropProcess, dropProcessMissing, dropRoomAfterDrop, dropRoomBeforeDrop, dropOverlap, recordingPressure, recordingMode, secondBoundary };
           if (recordingMode) {
@@ -651,6 +667,7 @@ async function main() {
               await Promise.all(pages.map(page => page.evaluate(value => { window.fortressSecondUuid = value; }, second)));
             }
           }
+          if (rendered) initialCanvas = await Promise.all(pages.map(sampleCanvas));
           await Promise.all(pages.map(page => page.evaluate(() => { window.fortressFirstStepReady = true; })));
           await Promise.all(pages.map(page => page.waitForFunction(() => document.body.dataset.fortressFrame === '0' || document.body.dataset.fortressGameplayDone === 'true'
             || document.body.dataset.fortressWebrtc !== undefined, null, { timeout: 10000 })));
@@ -858,6 +875,9 @@ async function main() {
           peer.display = displays[pageIndex];
           if (donorHistory) peer.page_index = pageIndex;
         });
+        if (rendered) await Promise.all(peers.map(async (peer, index) => {
+          peer.canvas = { initial: initialCanvas[index], final: await sampleCanvas(evidencePages[index]) };
+        }));
         records.push({ players: count, peers, departedUuid, processClosed, processHeld, survivorUuids, serialDispatch, donorHistory, recordingMode, recordingHolds });
         });
       } catch (error) {
@@ -881,7 +901,7 @@ async function main() {
     if (errors.length) throw new Error(JSON.stringify(errors));
     console.log(JSON.stringify({ passed: true, browser: browserPair.join('/'),
       browsers: browsers.map((browser, index) => ({ name: browserPair[index], version: browser.version() })),
-      version: browsers[0].version(), browser_instances: 2, firefox_preferences: browserPair.includes('firefox') ? FIREFOX_PREFS : null,
+      version: browsers[0].version(), browser_instances: 2, render_profile: renderProfile, firefox_preferences: browserPair.includes('firefox') ? FIREFOX_PREFS : null,
       faults, corrupt, defaultFactory, mixed, mixedDefault, disableFallback, physicalClose, peerDrop, dropCorrupt, dropClose,
       dropAnswer, dropRelay, dropMissing, dropHistoryLost, dropDonorProcess, dropCommit, dropSecond, dropRollback, dropForeign, dropRoom, dropRoomContinue,
       dropProcess, dropProcessMissing, dropRoomAfterDrop, dropRoomBeforeDrop, dropOverlap, recordingPressure, recordingAsymmetric, secondBoundary, records, errors }));
