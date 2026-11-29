@@ -22,6 +22,7 @@ import p2p_lifecycle_corpus
 import p2p_lifecycle
 import p2p_lifecycle_controls
 import p2p_mixed
+import p2p_mutation_controls
 import p2p_partition_wrap
 import p2p_flight_bound
 import p2p_fleet
@@ -31,6 +32,7 @@ import p2p_prediction
 import p2p_artifact
 from p2p_artifact import parse_godot
 import p2p_topology_controls
+import p2p_value_controls
 import p2p_wrap
 import p2p_schedule
 from source_build import prepare_source_build, source_build_environment, upstream_inventory
@@ -113,10 +115,13 @@ def case_builders(binary, observe=source):
     # Eight admissions, two blocked attempts, then enough receipt turns to confirm the whole speculative prefix.
     builders['mesh_2_window_8_stall'] = p2p_prediction.StallCase(
         8, partial(build_case, binary, 2, 0, 'stall', window=8, opening_steps=10, rounds=7, observe=observe))
-    for width, suffix in ((4, ''), (32, '_width_32')):
+    for width in (4, 32, 64):
+        suffix = '' if width == 4 else f'_width_{width}'
+        # Bound each undrained decoded flight to 1024 bytes for the wider rows.
+        flight_batch = min(128, 1024 // width)
         builders[f'mesh_2_window_128{suffix}_stall'] = p2p_prediction.StallCase(
             128, partial(build_case, binary, 2, 0, 'stall', window=128, width=width, capacity=258,
-                         opening_steps=130, rounds=2, catch_up_steps=125, flight_batch=128 if width == 4 else 32,
+                         opening_steps=130, rounds=2, catch_up_steps=125, flight_batch=flight_batch,
                          lifecycle={'quality_us': 100000000, 'keepalive_us': 100000000, 'notify_us': 5000000,
                                     'timeout_us': 10000000, 'checksum_interval': 0, 'divergent_peer': -1}, observe=observe), width=width)
     # Explicit multi-local endpoint layouts: couch co-op machines owning several local slots.
@@ -575,6 +580,8 @@ def qualify_case(binary, engine, output, source_revision, seed, case):
     if name == 'mesh_2_delays_2_0_raise':
         evidence['shrink_control'] = p2p_artifact.confirm_reduction(binary, engine, scenario, output, source_revision=source_revision)
         evidence['topology_control'] = p2p_topology_controls.qualify(binary, engine, output, source_revision=source_revision)
+        evidence['value_control'] = p2p_value_controls.qualify(binary, engine, output, source_revision=source_revision)
+        evidence['mutation_controls'] = p2p_mutation_controls.qualify(binary, engine, output, source_revision=source_revision)
         controls.append('confirmed_frontier_reduces_with_same_first_diagnostic')
     return evidence
 

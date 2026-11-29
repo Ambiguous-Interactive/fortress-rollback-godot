@@ -198,8 +198,8 @@ and delay two; and loss, reorder/duplicate, prediction stall/recovery and retry
 cases for 2, 4 and 8 peers. Loss drops the first input and ACK flight. Retry
 checks exactly 200000 microseconds versus 200001, then drops ACKs and checks the
 next exact interval and interval-plus-one. Duplicate packets do not manufacture
-new input progress. Nine two-peer scenarios exercise windows two through eight
-and 128. Window 128 runs with both 4-byte and 32-byte inputs.
+new input progress. Ten two-peer scenarios exercise windows two through eight
+and 128. Window 128 runs with 4-, 32- and 64-byte inputs.
 For each window and width, the receipt names the last admissible speculative advance,
 the first blocked call and its first staged input packet, and a blocked
 retry that sends nothing. The receipt links the remote frame-zero sample
@@ -213,9 +213,9 @@ once per profile, alongside canonical-state and packet comparison.
 Controls reject premature advancement, early or duplicate publication,
 an incorrect delivery, a missing LOAD and an extra resumed advance.
 At window 128, a 258-row input queue fits the peer's required history and input
-lead. Both schedules deliver and acknowledge the first 128 outbound samples
-before the first blocked call. The 32-byte case drains at 32-row intervals to
-stay within the compressed byte bound. The receiving peer withholds its own
+lead. All three schedules deliver and acknowledge the first 128 outbound
+samples before the first blocked call. The 32- and 64-byte cases drain at
+32- and 16-row intervals, respectively. The receiving peer withholds its own
 inputs until after the blocked retry.
 After the first resumed advance, the lagging peer supplies its remaining
 original samples and the leading peer repairs them together.
@@ -318,6 +318,14 @@ producer operation, send ordinal, route and packet kind against the actual
 source trace before probing Godot and during repeated confirmation. The reducer
 counts each schedule and retained origin mapping against one bounded probe budget.
 It does not retry a rejected pair.
+After removing operations, the reducer groups retained submissions by local
+slot, simulation cursor observed in Rust and active delay. It tries zeroing
+each fixed-width sample, then splits rejected bit ranges into smaller ranges.
+Every submission in a group changes together. Probes use the remaining shared
+budget and require the same staged positions and delivery origins before
+Godot runs. A retained input may change the bytes carried by its packet.
+The packet's producer, send ordinal, route and kind must still match.
+
 The minimized scenario is confirmed under the full gates —
 twice per side in fresh processes with raw compression validation — before the
 failure raises. The case's output directory keeps the minimized scenario,
@@ -331,6 +339,18 @@ This check is conservative for diagnostics that include packet contents.
 Those contents can change during reduction, leaving some operations in the
 replay. The stub-probe unit tests cover diagnostic stability, truncation,
 delivery cascades, re-ranking, budget bounds, validity and convergence.
+
+The `mesh_2_delays_2_0_raise` case also qualifies the reducer. The replay
+retains both submissions of a stalled 32-byte sample at a two-frame delay and
+reduces both to zero. Its companion schedule removes an incomplete local
+step. The same delivery ID then refers to a later producer. The diagnostic
+would still reproduce if the origin check were bypassed.
+Four production controls run in a disposable copy of the addon. They change
+repeat-last queue prediction, the exact prediction limit, standalone duplicate
+ACK processing and confirmed bytes in a resimulation callback. Each saves
+its changed source, original and reduced schedules, and both runtimes'
+fresh observations. Stock Godot must also match the original and minimized
+schedules.
 
 
 ## Runtime input-delay changes
