@@ -3,7 +3,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from p2p_contract import slots_of
-from p2p_shrink import failure_key, packet_origins
+from p2p_shrink import failure_key, original_diagnostic_position, packet_origins
 
 
 @dataclass(frozen=True)
@@ -76,6 +76,7 @@ def minimize_topology(scenario, trace, origins, failure, probe, budget):
     best = project(scenario, origins, set())
     message, probes = failure, 0
     diagnosis = failure_key(failure)
+    failure_position = original_diagnostic_position(failure, trace, best.positions)
     tried = set()
     while probes < budget:
         dropped = set(range(scenario['players'])) - best.slots.keys()
@@ -89,7 +90,8 @@ def minimize_topology(scenario, trace, origins, failure, probe, budget):
                 continue
             probes += 1
             observed, observed_trace = probe(candidate)
-            if observed is not None and failure_key(observed) == diagnosis:
+            if (observed is not None and failure_key(observed) == diagnosis
+                    and original_diagnostic_position(observed, observed_trace, candidate.positions) == failure_position):
                 best, trace, message = candidate, observed_trace, observed
                 break
             if probes == budget:

@@ -7,7 +7,7 @@ import subprocess
 from launch import execute, ROOT
 from fetch import digest
 from p2p_contract import compare, validate, validate_scenario
-from p2p_shrink import DEFAULT_BUDGET, minimize, packet_origins, require_delivery_origins
+from p2p_shrink import DEFAULT_BUDGET, minimize, original_diagnostic_position, packet_origins, require_delivery_origins
 from p2p_topology import minimize_topology
 from source_wire import decode_trace
 
@@ -149,7 +149,10 @@ def shrink(name, binary, engine, scenario, expected, failure, output, *, source_
     def operation_probe(candidate, kept):
         def check_origins(trace):
             require_delivery_origins(scenario['operations'], candidate['operations'], kept, origins, trace)
-        return probe(candidate, check_origins)[0]
+        diagnosis, trace = probe(candidate, check_origins)
+        if projection is not None and original_diagnostic_position(diagnosis, trace, kept) != failure_position:
+            return None
+        return diagnosis
 
     budget = DEFAULT_BUDGET
     initial_failure = failure
@@ -163,6 +166,7 @@ def shrink(name, binary, engine, scenario, expected, failure, output, *, source_
         scenario = projection.scenario
         origins = packet_origins(expected, range(len(scenario['operations'])))
         budget -= topology_probes
+    failure_position = original_diagnostic_position(failure, expected, range(len(scenario['operations']))) if topology else None
 
     counts = [len(record['outgoing']) for record in expected['records']]
     reduced, kept, message, stats = minimize(scenario, counts, failure, operation_probe, budget)

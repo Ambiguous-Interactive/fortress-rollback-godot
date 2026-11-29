@@ -552,7 +552,9 @@ It drops deliveries on removed routes or from removed operations. Before
 Godot runs, the pinned Rust observer must reproduce each retained delivery's
 original producer, projected send position, route and message kind. A slot removal
 can change when its endpoint sends, so a valid numeric delivery ID alone is
-insufficient. The original diagnostic must survive both fresh replay pairs.
+insufficient. If the first diagnostic names an operation or a packet
+producer, the reducer ties it to the retained original operation. The
+minimized diagnostic must survive both fresh replay pairs.
 
 The ordinary corpus exercises a three-endpoint schedule, a multi-local
 schedule and a rejected projection. The rejected projection keeps the

@@ -48,6 +48,13 @@ def divergence_op(message, counts):
     return None
 
 
+def original_diagnostic_position(message, trace, positions):
+    if message is None:
+        return None
+    index = divergence_op(message, (len(record['outgoing']) for record in trace['records']))
+    return positions[index] if index is not None else None
+
+
 def with_cascades(operations, counts, removed):
     """Expand a removal set with deliveries anchored on removed producers, transitively.
 
