@@ -5,7 +5,7 @@ from multiprocessing import get_context
 import os
 import unittest
 
-from p2p_launch import qualify_cases
+from launch import qualify_cases
 
 
 def observe(case):

@@ -120,7 +120,10 @@ class ParallelLauncherRunnerTests(unittest.TestCase):
             pressure = self.results / f'p2p-pressure-lane-{lane}' / 'argv.txt'
             self.assertEqual(pressure.exists(), lane == 3)
             if lane == 3:
-                self.assertIn('--wide-pressure', pressure.read_text().splitlines())
+                pressure_args = pressure.read_text().splitlines()
+                self.assertIn('--wide-pressure', pressure_args)
+                self.assertIn('--case-jobs', pressure_args)
+                self.assertEqual(pressure_args[pressure_args.index('--case-jobs') + 1], '2')
             self.assertEqual(wrap[wrap.index('--wrap-part') + 1], str(lane))
             self.assertEqual('--include-lifecycle' in wrap, lane == 2)
             self.assertEqual('--case-jobs' in wrap, lane == 2)

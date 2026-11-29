@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Compare pinned upstream requests with the production Godot session and independent game."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import hashlib
 import json
+from multiprocessing import get_context
 import os
 from pathlib import Path
 import platform
@@ -75,6 +76,14 @@ def execute(command, log, input_text=None, timeout=120, *, environment=None):
     if returncode:
         raise ValueError(f'process failed ({returncode}); see {log}')
     return stdout, stderr
+
+
+def qualify_cases(qualify, cases, jobs):
+    if jobs == 1 or len(cases) < 2:
+        yield from map(qualify, cases.items())
+        return
+    with ProcessPoolExecutor(max_workers=jobs, mp_context=get_context('spawn')) as workers:
+        yield from workers.map(qualify, cases.items())
 
 
 def oracle_result(stdout, stderr, scenario, *, source_revision=REVISION):
