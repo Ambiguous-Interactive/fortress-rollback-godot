@@ -167,7 +167,9 @@ def terminal_projection(actual, expected, scenario):
             expected['packets'] = expected['packets'][:removed[0]]
             e['outgoing'] = [p for p in e['outgoing'] if p not in removed]
     else:
-        actual_terminals[0][1].pop('reason')
+        offset = a['events'].index(actual_terminals[0][1])
+        a['events'] = a['events'][:]
+        a['events'][offset] = observed
     removed = [packet_id for packet_id in a['outgoing'] if actual['packets'][packet_id]['semantic']['kind'] == 'goodbye']
     if removed:
         if removed != list(range(removed[0], len(actual['packets']))):

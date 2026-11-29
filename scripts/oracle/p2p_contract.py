@@ -1,5 +1,4 @@
 """Strict multiplayer observations and independent submitted-input canonical prefixes."""
-from copy import deepcopy
 import p2p_lifecycle as lifecycle
 from contract import fields, integer, hex_bytes, checksum, initial_game_state, advance_game_state
 from source_wire import REVIEWED_REVISION as REVISION, header as _raw_header, wire_version
@@ -431,7 +430,8 @@ def validate(value, scenario, source=False, *, source_revision=REVISION):
 
 
 def normalize(value, source=False):
-    result = deepcopy(value)
+    """Copy the projected fields and share unmodified observation data for comparison."""
+    result = dict(value, packets=[dict(packet) for packet in value['packets']], records=[dict(record) for record in value['records']])
     for outgoing in result['packets']:
         outgoing.pop('raw', None)
         outgoing.pop('wire_bytes', None)
@@ -456,7 +456,7 @@ def normalize(value, source=False):
             first_successes.add(record['peer'])
             if (len(requests) >= 2 and requests[0]['kind'] == requests[1]['kind'] == 'save'
                     and requests[0]['frame'] == requests[1]['frame'] == 0 and requests[0] == requests[1]):
-                requests.pop(0)
+                record['requests'] = requests[1:]
     return result
 
 

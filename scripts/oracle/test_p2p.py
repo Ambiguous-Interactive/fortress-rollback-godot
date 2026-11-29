@@ -326,7 +326,9 @@ class P2PContractTests(unittest.TestCase):
     # Value: protects=terminal projection stops onlyfirstfinal event; fails_when=later source operations silently disappear; why_new=membership policy differs; seam=none
     def test_terminal_projection_full_timeout_boundary(self):
         actual, expected, scenario = timeout_fixture()
+        originals = deepcopy((actual, expected, scenario))
         compare(actual, expected, scenario)
+        self.assertEqual((actual, expected, scenario), originals)
         for mutate in (lambda x: x['records'][0]['events'][-1].update(peer=0),
                        lambda x: x['records'][0]['events'][-1].update(reason='invented'),
                        lambda x: x['records'][0].update(pre_confirmed=0)):
@@ -896,6 +898,7 @@ class P2PContractTests(unittest.TestCase):
                    for index, (peer, error, after) in enumerate([(0, None, 0), (0, None, 1), (0, None, 1), (1, None, 1)])]
         trace = {'scenario': {'operations': [{'kind': 'step'} for _ in records]}, 'records': records, 'packets': []}
         self.assertEqual([len(record['requests']) for record in normalize(trace, True)['records']], [2, 1, 2, 1])
+        self.assertEqual([len(record['requests']) for record in trace['records']], [2, 2, 2, 2])
 
     # Value: protects=Godot stall error evidence; fails_when=null is silently mapped to success; why_new=source-only error asymmetry; seam=none
     def test_stall_error_exception_is_source_only(self):
