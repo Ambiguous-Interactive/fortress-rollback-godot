@@ -539,6 +539,25 @@ A reproduced disagreement is recorded as `outcome: reproduced`. The receipt
 qualifies the reproduction and keeps that outcome distinct from `matched`.
 The new schedule is saved as `artifact-minimized-scenario.json`.
 
+Use `--minimize-topology` in place of `--minimize` to try removing endpoints
+or individual local slots before removing operations. Both passes share the
+same probe budget. The report maps retained original slots, endpoints and
+operations to the minimized schedule.
+
+The reducer supports implicit single-slot rosters and explicit multi-local
+layouts with at least two endpoints. It preserves per-endpoint starting
+delays and any endpoint named by the lifecycle divergence policy.
+It drops removed slots' submissions and preserves polls on surviving endpoints.
+It drops deliveries on removed routes or from removed operations. Before
+Godot runs, the pinned Rust observer must reproduce each retained delivery's
+original producer, projected send position, route and message kind. A slot removal
+can change when its endpoint sends, so a valid numeric delivery ID alone is
+insufficient. The original diagnostic must survive both fresh replay pairs.
+
+The ordinary corpus exercises a three-endpoint schedule, a multi-local
+schedule and a rejected projection. The rejected projection keeps the
+comparison diagnostic but shifts the delivery to another original producer.
+
 ## Seeded rotating faults
 
 Generate a new rotating-loss schedule from a decimal unsigned 64-bit seed and

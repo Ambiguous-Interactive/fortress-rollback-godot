@@ -30,6 +30,7 @@ import p2p_capacity
 import p2p_prediction
 import p2p_artifact
 from p2p_artifact import parse_godot
+import p2p_topology_controls
 import p2p_wrap
 import p2p_schedule
 from source_build import prepare_source_build, source_build_environment, upstream_inventory
@@ -573,6 +574,7 @@ def qualify_case(binary, engine, output, source_revision, seed, case):
         evidence['generation'] = {'seed': seed, 'players': scenario['players']}
     if name == 'mesh_2_delays_2_0_raise':
         evidence['shrink_control'] = p2p_artifact.confirm_reduction(binary, engine, scenario, output, source_revision=source_revision)
+        evidence['topology_control'] = p2p_topology_controls.qualify(binary, engine, output, source_revision=source_revision)
         controls.append('confirmed_frontier_reduces_with_same_first_diagnostic')
     return evidence
 
@@ -620,6 +622,7 @@ def main(wrap_only=False):
         parser.add_argument('--players', type=int, choices=range(2, 9), help='player count for --seed')
         parser.add_argument('--expect-divergence', help='require this exact first diagnostic on both fresh runs')
         parser.add_argument('--minimize', action='store_true', help='reduce a reproduced --expect-divergence')
+        parser.add_argument('--minimize-topology', action='store_true', help='also try removing endpoints and local slots from a reproduced divergence')
         group.add_argument('--mesh-only', nargs='?', const='mesh', choices=('mesh', 'main', 'long'),
                            help='run the full ordinary mesh corpus or one hosted partition')
     fleet_selected = not wrap_only and preview_arguments(sys.argv[1:], ('--fleet',)).fleet is not None
@@ -639,10 +642,10 @@ def main(wrap_only=False):
         parser.error('--seed and --players must be supplied together')
     if not wrap_only and args.seed is not None and not 0 <= args.seed < 2 ** 64:
         parser.error('--seed must be an unsigned 64-bit integer')
-    if not wrap_only and args.scenario is None and (args.expect_divergence is not None or args.minimize):
-        parser.error('--expect-divergence and --minimize require --scenario')
-    if not wrap_only and args.minimize and args.expect_divergence is None:
-        parser.error('--minimize requires --expect-divergence')
+    if not wrap_only and args.scenario is None and (args.expect_divergence is not None or args.minimize or args.minimize_topology):
+        parser.error('--expect-divergence, --minimize and --minimize-topology require --scenario')
+    if not wrap_only and (args.minimize or args.minimize_topology) and args.expect_divergence is None:
+        parser.error('--minimize and --minimize-topology require --expect-divergence')
     with parser.claim_output(args.output):
         return run(args, wrap_only, artifact)
 
@@ -707,7 +710,7 @@ def run(args, wrap_only, artifact=None):
         evidence.append(dict(fleet_evidence, planner_identity=fleet_identity, planner_features=['fleet-oracle']))
     if artifact is not None:
         evidence.append(p2p_artifact.replay(binary, engine, artifact_scenario, args.output,
-                                           args.expect_divergence, args.minimize, source_revision=source_revision))
+                                           args.expect_divergence, args.minimize, source_revision=source_revision, topology=args.minimize_topology))
         evidence[0]['artifact_sha256'] = artifact_digest
 
     qualify = partial(qualify_case, binary, engine, args.output, source_revision, seed)

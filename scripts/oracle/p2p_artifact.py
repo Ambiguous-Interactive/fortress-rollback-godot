@@ -7,7 +7,8 @@ import subprocess
 from launch import execute, ROOT
 from fetch import digest
 from p2p_contract import compare, validate, validate_scenario
-from p2p_shrink import minimize, packet_origins, require_delivery_origins
+from p2p_shrink import DEFAULT_BUDGET, minimize, packet_origins, require_delivery_origins
+from p2p_topology import minimize_topology
 from source_wire import decode_trace
 
 
@@ -102,7 +103,7 @@ def replay_godot(name, engine, submitted, scenario, expected, failure, output, s
     return {'actual_artifact': artifacts[0].name, 'actual_sha256': digest(artifacts[0])}
 
 
-def replay(binary, engine, scenario, output, failure, reduce, *, source_revision, observer=OBSERVER):
+def replay(binary, engine, scenario, output, failure, reduce, *, source_revision, observer=OBSERVER, topology=False):
     name = 'artifact'
     report_path = output / f'{name}-minimized-report.json'
     report_path.unlink(missing_ok=True)
@@ -114,50 +115,74 @@ def replay(binary, engine, scenario, output, failure, reduce, *, source_revision
                'diagnostic': failure, 'operations': len(scenario['operations']), 'packets': len(expected['packets']),
                'scenario_sha256': digest(submitted), 'source_sha256': digest(output / f'{name}-source.json'),
                **actual, 'fresh_process_repeat_equal': True}
-    if reduce:
-        receipt['minimized'] = shrink(name, binary, engine, scenario, expected, failure, output, source_revision=source_revision, observer=observer)
+    if reduce or topology:
+        receipt['minimized'] = shrink(name, binary, engine, scenario, expected, failure, output,
+                                      source_revision=source_revision, observer=observer, topology=topology)
     print(f'{name}: {receipt["outcome"]} on both fresh Rust and Godot runs', flush=True)
     return receipt
 
 
-def shrink(name, binary, engine, scenario, expected, failure, output, *, source_revision, observer=OBSERVER):
+def shrink(name, binary, engine, scenario, expected, failure, output, *, source_revision, observer=OBSERVER, topology=False):
     """Reduce only while replay keeps the same diagnostic, then confirm the result twice."""
-    counts = [len(record['outgoing']) for record in expected['records']]
     operations = scenario['operations']
     origins = packet_origins(expected, range(len(operations)))
 
-    def probe(candidate, kept):
+    def probe(candidate, check_origins):
         try:
             validate_scenario(candidate)
             stdout, stderr = execute([str(binary)], output / f'{name}-shrink-source.log', json.dumps(candidate))
             if stderr.strip():
-                return None
+                return None, None
             value = decode_trace(stdout)
             validate(value, candidate, True, source_revision=source_revision)
-            require_delivery_origins(operations, candidate['operations'], kept, origins, value)
+            check_origins(value)
             submitted = output / f'{name}-shrink-scenario.json'
             submitted.write_text(json.dumps(candidate, indent=2) + '\n', encoding='utf-8')
-            actual = observe_godot(engine, submitted, output / f'{name}-shrink-godot.log', observer)
-        except ObservationError as error:
-            return str(error)
+            try:
+                actual = observe_godot(engine, submitted, output / f'{name}-shrink-godot.log', observer)
+            except ObservationError as error:
+                return str(error), value
         except (ValueError, subprocess.TimeoutExpired, OSError):
-            return None
-        return comparison_diagnostic(actual, value, candidate, source_revision)
+            return None, None
+        return comparison_diagnostic(actual, value, candidate, source_revision), value
 
-    reduced, kept, message, stats = minimize(scenario, counts, failure, probe)
+    def operation_probe(candidate, kept):
+        def check_origins(trace):
+            require_delivery_origins(scenario['operations'], candidate['operations'], kept, origins, trace)
+        return probe(candidate, check_origins)[0]
+
+    budget = DEFAULT_BUDGET
+    initial_failure = failure
+    projection = None
+    topology_probes = 0
+    if topology:
+        def roster_probe(candidate):
+            return probe(candidate.scenario, candidate.check)
+
+        projection, expected, failure, topology_probes = minimize_topology(scenario, expected, origins, failure, roster_probe, budget)
+        scenario = projection.scenario
+        origins = packet_origins(expected, range(len(scenario['operations'])))
+        budget -= topology_probes
+
+    counts = [len(record['outgoing']) for record in expected['records']]
+    reduced, kept, message, stats = minimize(scenario, counts, failure, operation_probe, budget)
+    stats.update(probes=stats['probes'] + topology_probes, removed=len(operations) - len(reduced['operations']), original_operations=len(operations))
     reduced_name = f'{name}-minimized'
     submitted = output / f'{reduced_name}-scenario.json'
     submitted.write_text(json.dumps(reduced, indent=2) + '\n', encoding='utf-8')
     report_path = output / f'{reduced_name}-report.json'
-    report = {'case': name, 'original_failure': failure, 'minimized_failure': message, 'statistics': stats}
+    report = {'case': name, 'original_failure': initial_failure, 'minimized_failure': message, 'statistics': stats}
+    if projection is not None:
+        report['topology'] = {'slots': projection.slots, 'endpoints': projection.endpoints,
+                              'retained_operations': [projection.positions[index] for index in kept], 'probes': topology_probes}
     try:
         reduced_source = replay_source(binary, submitted, reduced, output, reduced_name, source_revision=source_revision, log_label='source')
-        require_delivery_origins(operations, reduced['operations'], kept, origins, reduced_source)
+        require_delivery_origins(scenario['operations'], reduced['operations'], kept, origins, reduced_source)
         actual = replay_godot(reduced_name, engine, submitted, reduced, reduced_source, message, output, source_revision, observer)
     except (ValueError, subprocess.TimeoutExpired, OSError) as error:
         report.update({'outcome': 'aborted', 'error': str(error)})
         report_path.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
-        raise ValueError(f'{name}: differential confirmation aborted: {error}; original failure: {failure}') from error
+        raise ValueError(f'{name}: differential confirmation aborted: {error}; original failure: {initial_failure}') from error
     report.update({'outcome': 'reproduced', 'scenario_sha256': digest(submitted),
                    'source_sha256': digest(output / f'{reduced_name}-source.json'), **actual})
     report_path.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
