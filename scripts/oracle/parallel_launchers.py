@@ -47,7 +47,7 @@ LAUNCHERS = {
 
 # The longest rotating-fault cases share the replay lane, which has room beside its wrap fixtures.
 QUALIFICATION_LANES = (
-    {'p2p': ('--mesh-only', 'main'), 'p2p-wrap': ('--wrap-part', '1')},
+    {'p2p': ('--mesh-only', 'main', '--case-jobs', '2'), 'p2p-wrap': ('--wrap-part', '1')},
     {'drop-history': (), 'p2p-wrap': ('--wrap-part', '2', '--include-lifecycle')},
     {'p2p': ('--mesh-only', 'long'), 'replay': (), 'p2p-wrap': ('--wrap-part', '3')},
     {'oracle': (), 'handshake': (), 'queue': (), 'sync-floor': (), 'p2p-wrap': ('--wrap-part', '4')},

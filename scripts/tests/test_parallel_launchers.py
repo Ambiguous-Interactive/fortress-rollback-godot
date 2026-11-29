@@ -124,7 +124,10 @@ class ParallelLauncherRunnerTests(unittest.TestCase):
             self.assertEqual(mesh.exists(), lane in mesh_parts)
             if mesh.exists():
                 mesh_options = mesh.read_text().splitlines()
-                self.assertEqual(mesh_options[mesh_options.index('--mesh-only') + 1:], [mesh_parts[lane]])
+                self.assertEqual(mesh_options[mesh_options.index('--mesh-only') + 1], mesh_parts[lane])
+                self.assertEqual('--case-jobs' in mesh_options, lane == 1)
+                if lane == 1:
+                    self.assertEqual(mesh_options[mesh_options.index('--case-jobs') + 1], '2')
 
     def test_failing_launcher_fails_run_and_later_launchers_still_join(self):
         table = {'alpha': str(write_script(self.root, 'alpha.py', PASS_SCRIPT)),

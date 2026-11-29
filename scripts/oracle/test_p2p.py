@@ -1102,6 +1102,18 @@ class P2PContractTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 require_unchanged('executable', identity, executable_identity(executable))
 
+    def test_same_byte_executable_replacement_changes_identity(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            engine, replacement = root / 'engine', root / 'replacement'
+            for executable in (engine, replacement):
+                executable.write_bytes(b'editor bytes')
+                executable.chmod(0o755)
+            before = executable_identity(engine)
+            replacement.replace(engine)
+            with self.assertRaisesRegex(ValueError, 'evidence identity changed: executable'):
+                require_unchanged('executable', before, executable_identity(engine))
+
     # Value: protects=drift fail-closed publication; fails_when=old receipt survives failed guard; why_new=end-of-run hash alone was mixed provenance; seam=none
     def test_upstream_drift_invalidates_previous_receipt(self):
         with TemporaryDirectory() as directory:

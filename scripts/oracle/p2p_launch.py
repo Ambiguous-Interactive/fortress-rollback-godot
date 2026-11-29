@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Run actual upstream P2P mesh and shipped Godot byte sessions, twice each."""
+from concurrent.futures import ProcessPoolExecutor
 from copy import deepcopy
 import hashlib
 import json
 from functools import partial
+from multiprocessing import get_context
 from pathlib import Path
 import subprocess
 import sys
@@ -12,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'reference'))
 from fetch import ROOT, CACHE, digest, load_manifest, sources
 from receipt_arguments import OwnedReceiptParser, preview_arguments
 from run import setup_rust, rust_environment
-from launch import execute, git_identity, require_unchanged
+from launch import executable_fingerprint, execute, git_identity, require_unchanged
 from engine_path import resolve_engine
 from p2p_contract import validate, validate_scenario, compare, REVISION
 from p2p_controls import process_controls
@@ -499,6 +501,91 @@ def differential_failure(name, binary, engine, scenario, expected, failure, outp
         f'evidence in {output}')
 
 
+def qualify_case(binary, engine, output, source_revision, seed, case):
+    name, scenario = case
+    submitted = output / (name + '-scenario.json'); submitted.write_text(json.dumps(scenario, indent=2) + '\n')
+    expected = p2p_artifact.replay_source(binary, submitted, scenario, output, name, source_revision=source_revision)
+    raw = output / (name + '-source.json')
+    actuals = []
+    for repeat in (1, 2):
+        stdout, stderr = execute([str(engine), '--headless', '--path', str(ROOT), '--script',
+            'res://tests/oracle/p2p_trace.gd', '--', '--scenario', str(submitted.resolve())], output / f'{name}-godot-{repeat}.log')
+        try:
+            actual = parse_godot(stdout, stderr)
+        except ValueError as failure:
+            # A rejected trace script is itself a Godot-side disagreement with the validated source run.
+            differential_failure(name, binary, engine, scenario, expected, failure, output, source_revision=source_revision)
+        try:
+            compare(actual, expected, scenario, source_revision=source_revision)
+        except ValueError as failure:
+            differential_failure(name, binary, engine, scenario, expected, failure, output, source_revision=source_revision)
+        actuals.append(actual)
+    if actuals[0] != actuals[1]:
+        raise ValueError('Godot repeat mismatch')
+    path = output / (name + '-actual.json'); path.write_text(json.dumps(actuals[0], indent=2) + '\n')
+    controls = negative_controls(actuals[0], expected, scenario, source_revision=source_revision)
+    lifecycle_evidence = p2p_lifecycle.corpus_evidence(name, expected, controls) if 'lifecycle' in scenario else {}
+    if name in p2p_partition_wrap.PROFILES:
+        lifecycle_evidence = {'source': p2p_partition_wrap.evidence(name, expected, scenario),
+                              'godot': p2p_partition_wrap.evidence(name, actuals[0], scenario),
+                              'control_diagnostics': p2p_partition_wrap.controls(name, actuals[0], scenario)}
+        controls.extend(lifecycle_evidence['control_diagnostics'])
+    recovery_evidence = {}
+    if name == p2p_recovery.NAME:
+        recovery_evidence = {'source': p2p_recovery.evidence(expected, scenario), 'godot': p2p_recovery.evidence(actuals[0], scenario)}
+        controls.extend(p2p_recovery.controls(actuals[0], scenario))
+    if name in p2p_mixed.PROFILES:
+        recovery_evidence = {'source': p2p_mixed.evidence(name, expected, scenario, seed=seed),
+                             'godot': p2p_mixed.evidence(name, actuals[0], scenario, seed=seed)}
+        controls.extend(p2p_mixed.controls(name, actuals[0], scenario, seed=seed))
+    if name == p2p_mixed.WIDE_CASE:
+        recovery_evidence['flight_bounds'] = p2p_flight_bound.qualify(binary, engine, ROOT, output, execute)
+    prediction_evidence = {}
+    builder = case_builders(None).get(name)
+    if isinstance(builder, p2p_prediction.StallCase):
+        prediction_evidence, prediction_controls = builder.qualify(actuals[0], expected, scenario)
+        controls.extend(prediction_controls)
+    if name in p2p_prediction.LOW_PROFILES:
+        profile = p2p_prediction.LOW_PROFILES[name]
+        prediction_evidence = {side: p2p_prediction.low_evidence(profile, trace, scenario, source=side == 'source')
+                               for side, trace in [('source', expected), ('godot', actuals[0])]}
+        p2p_prediction.low_confirmation_control(actuals[0], expected, scenario, source_revision=source_revision)
+        controls.append('low_prediction_confirmed_frontier')
+    if name == p2p_prediction.WINDOW_ONE_RECOVERY:
+        prediction_evidence = {'source': p2p_prediction.window_one_evidence(expected, scenario, source=True),
+                               'godot': p2p_prediction.window_one_evidence(actuals[0], scenario)}
+        p2p_prediction.window_one_control(actuals[0], scenario)
+        controls.append('window_one_early_forward_admission')
+    capacity_evidence = {}
+    if name == p2p_capacity.NAME:
+        capacity_evidence = {'source': p2p_capacity.evidence(expected, scenario), 'godot': p2p_capacity.evidence(actuals[0], scenario)}
+        controls.extend(p2p_capacity.controls(actuals[0], scenario))
+    wrap_evidence = {}
+    if name in p2p_wrap.NAMES:
+        wrap_evidence = {'source': p2p_wrap.evidence(expected, scenario), 'godot': p2p_wrap.evidence(actuals[0], scenario)}
+        controls.extend(p2p_wrap.controls(actuals[0], scenario))
+    evidence = {'name': name, 'operations': len(scenario['operations']), 'packets': len(expected['packets']),
+        'scenario_sha256': digest(submitted), 'source_sha256': digest(raw), 'actual_sha256': digest(path),
+        'negative_controls': controls, 'lifecycle_evidence': lifecycle_evidence, 'recovery_evidence': recovery_evidence,
+        'capacity_evidence': capacity_evidence, 'prediction_evidence': prediction_evidence,
+        'wrap_evidence': wrap_evidence, 'fresh_process_repeat_equal': True}
+    if seed is not None:
+        evidence['generation'] = {'seed': seed, 'players': scenario['players']}
+    if name == 'mesh_2_delays_2_0_raise':
+        evidence['shrink_control'] = p2p_artifact.confirm_reduction(binary, engine, scenario, output, source_revision=source_revision)
+        controls.append('confirmed_frontier_reduces_with_same_first_diagnostic')
+    return evidence
+
+
+
+def qualify_cases(qualify, cases, jobs):
+    if jobs == 1 or len(cases) < 2:
+        yield from map(qualify, cases.items())
+        return
+    with ProcessPoolExecutor(max_workers=jobs, mp_context=get_context('spawn')) as workers:
+        yield from workers.map(qualify, cases.items())
+
+
 def source_files():
     return [*(ROOT / 'addons/fortress_rollback/core').glob('*.gd'), *(ROOT / 'addons/fortress_rollback/protocol').glob('*.gd'),
         *(ROOT / 'tests/oracle').glob('*.gd'), *Path(__file__).parent.glob('*.py'), *FIXTURES.glob('*'),
@@ -510,7 +597,8 @@ def source_files():
 
 def executable_identity(path):
     resolved = path.resolve(strict=True)
-    return {'path': str(resolved), 'sha256': digest(resolved), 'mode': resolved.stat().st_mode & 0o777}
+    fingerprint = executable_fingerprint(resolved)
+    return {**fingerprint, 'path': str(resolved), 'mode': fingerprint['file'][-1] & 0o777}
 
 
 def main(wrap_only=False):
@@ -519,6 +607,7 @@ def main(wrap_only=False):
     parser = OwnedReceiptParser(description=__doc__, receipt='receipt.json')
     parser.add_argument('--godot', required=True, help='engine name on PATH or a path to it')
     parser.add_argument('--offline', action='store_true')
+    parser.add_argument('--case-jobs', type=int, choices=(1, 2), default=1, help='number of independent case workers')
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--case')
     if wrap_only:
@@ -620,80 +709,11 @@ def run(args, wrap_only, artifact=None):
         evidence.append(p2p_artifact.replay(binary, engine, artifact_scenario, args.output,
                                            args.expect_divergence, args.minimize, source_revision=source_revision))
         evidence[0]['artifact_sha256'] = artifact_digest
-    builders = case_builders(None)
-    for name, scenario in cases.items():
-        submitted = args.output / (name + '-scenario.json'); submitted.write_text(json.dumps(scenario, indent=2) + '\n')
-        expected = p2p_artifact.replay_source(binary, submitted, scenario, args.output, name, source_revision=source_revision)
-        raw = args.output / (name + '-source.json')
-        actuals = []
-        for repeat in (1, 2):
-            stdout, stderr = execute([str(engine), '--headless', '--path', str(ROOT), '--script',
-                'res://tests/oracle/p2p_trace.gd', '--', '--scenario', str(submitted.resolve())], args.output / f'{name}-godot-{repeat}.log')
-            try:
-                actual = parse_godot(stdout, stderr)
-            except ValueError as failure:
-                # A rejected trace script is itself a Godot-side disagreement with the validated source run.
-                differential_failure(name, binary, engine, scenario, expected, failure, args.output, source_revision=source_revision)
-            try:
-                compare(actual, expected, scenario, source_revision=source_revision)
-            except ValueError as failure:
-                differential_failure(name, binary, engine, scenario, expected, failure, args.output, source_revision=source_revision)
-            actuals.append(actual)
-        if actuals[0] != actuals[1]:
-            raise ValueError('Godot repeat mismatch')
-        path = args.output / (name + '-actual.json'); path.write_text(json.dumps(actuals[0], indent=2) + '\n')
-        controls = negative_controls(actuals[0], expected, scenario, source_revision=source_revision)
-        lifecycle_evidence = p2p_lifecycle.corpus_evidence(name, expected, controls) if 'lifecycle' in scenario else {}
-        if name in p2p_partition_wrap.PROFILES:
-            lifecycle_evidence = {'source': p2p_partition_wrap.evidence(name, expected, scenario),
-                                  'godot': p2p_partition_wrap.evidence(name, actuals[0], scenario),
-                                  'control_diagnostics': p2p_partition_wrap.controls(name, actuals[0], scenario)}
-            controls.extend(lifecycle_evidence['control_diagnostics'])
-        recovery_evidence = {}
-        if name == p2p_recovery.NAME:
-            recovery_evidence = {'source': p2p_recovery.evidence(expected, scenario), 'godot': p2p_recovery.evidence(actuals[0], scenario)}
-            controls.extend(p2p_recovery.controls(actuals[0], scenario))
-        if name in p2p_mixed.PROFILES:
-            recovery_evidence = {'source': p2p_mixed.evidence(name, expected, scenario, seed=seed),
-                                 'godot': p2p_mixed.evidence(name, actuals[0], scenario, seed=seed)}
-            controls.extend(p2p_mixed.controls(name, actuals[0], scenario, seed=seed))
-        if name == p2p_mixed.WIDE_CASE:
-            recovery_evidence['flight_bounds'] = p2p_flight_bound.qualify(binary, engine, ROOT, args.output, execute)
-        prediction_evidence = {}
-        builder = builders.get(name)
-        if isinstance(builder, p2p_prediction.StallCase):
-            prediction_evidence, prediction_controls = builder.qualify(actuals[0], expected, scenario)
-            controls.extend(prediction_controls)
-        if name in p2p_prediction.LOW_PROFILES:
-            profile = p2p_prediction.LOW_PROFILES[name]
-            prediction_evidence = {side: p2p_prediction.low_evidence(profile, trace, scenario, source=side == 'source')
-                                   for side, trace in [('source', expected), ('godot', actuals[0])]}
-            p2p_prediction.low_confirmation_control(actuals[0], expected, scenario, source_revision=source_revision)
-            controls.append('low_prediction_confirmed_frontier')
-        if name == p2p_prediction.WINDOW_ONE_RECOVERY:
-            prediction_evidence = {'source': p2p_prediction.window_one_evidence(expected, scenario, source=True),
-                                   'godot': p2p_prediction.window_one_evidence(actuals[0], scenario)}
-            p2p_prediction.window_one_control(actuals[0], scenario)
-            controls.append('window_one_early_forward_admission')
-        capacity_evidence = {}
-        if name == p2p_capacity.NAME:
-            capacity_evidence = {'source': p2p_capacity.evidence(expected, scenario), 'godot': p2p_capacity.evidence(actuals[0], scenario)}
-            controls.extend(p2p_capacity.controls(actuals[0], scenario))
-        wrap_evidence = {}
-        if name in p2p_wrap.NAMES:
-            wrap_evidence = {'source': p2p_wrap.evidence(expected, scenario), 'godot': p2p_wrap.evidence(actuals[0], scenario)}
-            controls.extend(p2p_wrap.controls(actuals[0], scenario))
-        evidence.append({'name': name, 'operations': len(scenario['operations']), 'packets': len(expected['packets']),
-            'scenario_sha256': digest(submitted), 'source_sha256': digest(raw), 'actual_sha256': digest(path),
-            'negative_controls': controls, 'lifecycle_evidence': lifecycle_evidence, 'recovery_evidence': recovery_evidence,
-            'capacity_evidence': capacity_evidence, 'prediction_evidence': prediction_evidence,
-            'wrap_evidence': wrap_evidence, 'fresh_process_repeat_equal': True})
-        if seed is not None:
-            evidence[-1]['generation'] = {'seed': seed, 'players': scenario['players']}
-        if name == 'mesh_2_delays_2_0_raise':
-            evidence[-1]['shrink_control'] = p2p_artifact.confirm_reduction(binary, engine, scenario, args.output, source_revision=source_revision)
-            controls.append('confirmed_frontier_reduces_with_same_first_diagnostic')
-        print(name + ': actual input/ACK packets, ordered callbacks and confirmation match twice', flush=True)
+
+    qualify = partial(qualify_case, binary, engine, args.output, source_revision, seed)
+    for result in qualify_cases(qualify, cases, args.case_jobs):
+        evidence.append(result)
+        print(result['name'] + ': actual input/ACK packets, ordered callbacks and confirmation match twice', flush=True)
     if artifact is None and seed is None and not wrap_only and not args.fleet and args.case is None and mesh_part != 'long':
         p2p_prediction.require_complete_profiles((profile['window'], profile['input_width'])
                                                 for item in evidence
