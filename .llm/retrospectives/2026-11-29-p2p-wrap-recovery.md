@@ -6,6 +6,7 @@
 | Receipt confirmation can precede canonical replay. | The healed links report frame 134 immediately before the LOADs at operations 4364 and 4366. The applied canonical frontier was still frame 130 at both endpoints before these steps. | Record both frontiers and require a canonical callback before giving repair credit. |
 | A generic parser rejection gives weak clock evidence. | A schedule starting at 1 and 2 microseconds completes 38 operations. Moving only the first timestamp to 3 now makes both standalone observers report `protocol clock regressed`. | Keep the exact diagnostic in the standalone control. |
 | Changing a launcher can invalidate all schedule hints. | The refreshed fingerprint covers 89 live-validated recipes. All 88 prior recipes reproduce unchanged. | Refresh the bundle when launcher routing changes, and keep the inventory test. |
+| Editing a reviewed file reader widens affected-suite selection until its digest is renewed. | The eight selector tests passed on main. The edited observer caused three assertions to report `unresolved_resource`. The observer still reads only its explicit command-line scenario path. | Reaudit the reader and refresh its SHA-256 in the selector. Keep the unknown-reader controls. |
 
 The [oracle guidance](../skills/testing/references/oracle-validation.md) now
 covers endpoint attribution and the distinction between receipt and applied

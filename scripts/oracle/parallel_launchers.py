@@ -11,6 +11,7 @@ order is named, and only the cargo lock serializes work that used to serialize t
 whole step.
 """
 import argparse
+from collections import Counter
 import concurrent.futures
 import os
 from pathlib import Path
@@ -215,8 +216,9 @@ def main() -> int:
     launchers = LAUNCHERS
     if args.lane:
         args.suffix = '-'.join(filter(None, (args.suffix, f'lane-{args.lane}')))
-        if {name for lane in QUALIFICATION_LANES for name in lane} != set(LAUNCHERS):
-            raise ValueError('qualification lanes must cover every oracle launcher')
+        inventory = Counter(name for lane in QUALIFICATION_LANES for name in lane)
+        if inventory.keys() != LAUNCHERS.keys() or any(count != 1 for name, count in inventory.items() if name not in ('p2p', 'p2p-wrap')):
+            raise ValueError('qualification lanes must cover every oracle launcher and run unpartitioned launchers once')
         launchers = {name: LAUNCHERS[name] for name in QUALIFICATION_LANES[args.lane - 1]}
     jobs = max(1, min(args.jobs, len(launchers)))
     # Every main() run is a fresh wave: a leftover abort from a caught
