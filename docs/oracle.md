@@ -246,12 +246,23 @@ for the frame-eleven LOAD. The snapshots address the same index in the five-slot
 history. All three faults fail on the changed operation. All 100 schedules verify the original
 canonical prefix before reuse and the corrected continuation after the later cut.
 
+A third profile runs the same 100 wrapped schedules with input delay two.
+Local samples submitted for frame N are scheduled at frame N+2. The
+first stamped receipt at frame two fills each remote queue's preceding
+rows with neutral input. The early repair loads frame three. Later
+corrections load frame thirteen in the same five-slot snapshot history.
+The witness validates the old and new input tags at ring reuse, along
+with all canonical request bytes and input statuses. This profile
+observes 1,936 advance attempts, 57 projected states, 36 stalls and 176
+LOADs. Five controls check the scheduled frame, neutral prefill, stale
+snapshot and both evicted input tags.
+
 Nightly runs each profile twice in fresh processes on each Godot pin and
 compares every observation with the independent expected trace. The output
-contains both schedule bundles, full observed traces, engine identity and a
-format 2 receipt. Use `cmp` on the two pins' `godot-traces.json` and
-`wrapped-godot-traces.json` files for direct comparisons. The external-input
-session uses a four-frame window, capacity nine and zero input delay. Recovery
+contains the schedule bundles, full observed traces, engine identity and a
+format 2 receipt. Use `cmp` on the two pins' `godot-traces.json`,
+`wrapped-godot-traces.json` and `delayed-godot-traces.json` files for direct
+comparisons. The external-input session uses a four-frame window and capacity nine. Recovery
 assumes the scripted release and one actual row per slot per turn after release.
 Network transport, indefinite loss and delay changes are outside this bound.
 The pinned TLC trace checks above retain their own configuration.
