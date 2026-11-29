@@ -150,7 +150,7 @@ def shrink(name, binary, engine, scenario, expected, failure, output, *, source_
         def check_origins(trace):
             require_delivery_origins(scenario['operations'], candidate['operations'], kept, origins, trace)
         diagnosis, trace = probe(candidate, check_origins)
-        if projection is not None and original_diagnostic_position(diagnosis, trace, kept) != failure_position:
+        if original_diagnostic_position(diagnosis, trace, kept) != failure_position:
             return None
         return diagnosis
 
@@ -166,7 +166,7 @@ def shrink(name, binary, engine, scenario, expected, failure, output, *, source_
         scenario = projection.scenario
         origins = packet_origins(expected, range(len(scenario['operations'])))
         budget -= topology_probes
-    failure_position = original_diagnostic_position(failure, expected, range(len(scenario['operations']))) if topology else None
+    failure_position = original_diagnostic_position(failure, expected, range(len(scenario['operations'])))
 
     counts = [len(record['outgoing']) for record in expected['records']]
     reduced, kept, message, stats = minimize(scenario, counts, failure, operation_probe, budget)
@@ -182,6 +182,8 @@ def shrink(name, binary, engine, scenario, expected, failure, output, *, source_
     try:
         reduced_source = replay_source(binary, submitted, reduced, output, reduced_name, source_revision=source_revision, log_label='source')
         require_delivery_origins(scenario['operations'], reduced['operations'], kept, origins, reduced_source)
+        if original_diagnostic_position(message, reduced_source, kept) != failure_position:
+            raise ValueError('fresh confirmation changed the original diagnostic position')
         actual = replay_godot(reduced_name, engine, submitted, reduced, reduced_source, message, output, source_revision, observer)
     except (ValueError, subprocess.TimeoutExpired, OSError) as error:
         report.update({'outcome': 'aborted', 'error': str(error)})
