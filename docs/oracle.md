@@ -168,6 +168,37 @@ no fairness. This projection omits transport, input delay, capacity pressure,
 sparse saving and the game's snapshot bytes from the TLA+ state. Nightly runs
 the same check on both engine pins.
 
+## Bounded runtime prediction exploration
+
+```sh
+python3 scripts/oracle/prediction_exhaustive.py --godot "$editor" --output "$out"
+```
+
+Both remote slots release independently on turns zero through four. Each slot
+releases its withheld inputs in frame order and then delivers one actual row per
+turn. All four binary prefixes of length two are covered per slot. Later remote
+rows are zero. The local slot alternates between one and two. These bounds give
+400 schedules of five completed frames each. When a slot waits until turn four,
+the staged local sample must stall once before that turn's remote rows arrive.
+
+The witness checks the actual advance result, receipt frontier, earliest
+rollback target, ordered SAVE/LOAD/ADVANCE callbacks and canonical game bytes.
+An independent uninterrupted history supplies the confirmed prefixes. The
+bounded state count projects each advance attempt onto the received and applied
+input histories. It reaches 109 distinct states across 2,144 attempts, with
+144 stalls and 409 LOADs. The latest release sustains exactly four speculative
+frames and then confirms the entire sequence. Five controls change the stall
+code, confirmation frontier, LOAD target, callback inventory or predicted
+byte. Each must fail on its changed operation.
+
+Nightly runs two fresh processes on each Godot pin. The output contains the
+authored schedules, full observed traces, engine identity and a receipt. This
+runtime enumeration covers the external-input session with a four-frame
+window, capacity nine and zero input delay. Its only delivery guarantee is the
+scheduled release and one actual row per slot per turn after release. Network
+transport, indefinite loss, delay changes and ring eviction are outside this
+bound. The pinned TLC trace checks above retain their own configuration.
+
 ## Remaining requirements
 
 This launcher compares the two actual sync-test implementations. The separate

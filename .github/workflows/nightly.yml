@@ -292,6 +292,11 @@ jobs:
           version="${{ matrix.version }}"
           editor=".cache/reference/editors/$version/Godot_v${version}-stable_linux.x86_64"
           python3 scripts/oracle/rollback_formal.py --godot "$editor" --output ".cache/reference/results/nightly-rollback-formal-$version"
+      - name: Exhaust the bounded prediction schedules
+        run: |
+          version="${{ matrix.version }}"
+          editor=".cache/reference/editors/$version/Godot_v${version}-stable_linux.x86_64"
+          python3 scripts/oracle/prediction_exhaustive.py --godot "$editor" --output ".cache/reference/results/nightly-prediction-exhaustive-$version"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
