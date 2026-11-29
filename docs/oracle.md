@@ -219,15 +219,40 @@ two-slot cases. Seven controls cover the stall code, confirmation frontier,
 LOAD target, callback inventory, cold and warm prediction bytes, and a false
 advance claim after repair. Each fails on its changed operation.
 
-Nightly runs two fresh processes on each Godot pin and compares each
-observation with the same independent expected trace. The output contains
-the authored schedules, full observed traces, engine identity and a receipt.
-Use `cmp` on the two pins' `godot-traces.json` files for a direct comparison. This
-runtime enumeration covers the external-input session with a four-frame
-window, capacity nine and zero input delay. Its only delivery guarantee is the
-scheduled release and one actual row per slot per turn after release. Network
-transport, indefinite loss, delay changes and ring eviction are outside this
-bound. The pinned TLC trace checks above retain their own configuration.
+A separate 100-schedule profile repairs frame one, completes a confirmed prefix
+through frame ten, then exhausts another remote cut. Immediately after frame nine,
+tagged reads for all players require frame zero to be absent and frame nine to carry
+its own original byte. The two tags address the same capacity-nine slot. The cut
+starts at frame eleven. Each remote slot releases independently before advancing
+frames eleven through fourteen, or after the initial frame-fourteen attempt stalls.
+Each slot independently repeats its last actual byte or supplies a different byte.
+Both slots resume on-time delivery after release. The run completes seventeen frames,
+including two clean advances after recovery.
+
+| Wrapped profile observation | Count |
+| --- | ---: |
+| Advance attempts | 1,736 |
+| Distinct projected input-history states | 55 |
+| Stalls without callbacks / stalls that repair history | 32 / 4 |
+| LOAD callbacks (before / after ring reuse) | 100 / 76 |
+| Advances with nonzero predicted input | 384 |
+| Matching single-slot / two-slot releases | 60 / 4 |
+
+The controls reintroduce the overwritten frame-zero tag at operation 43 and
+substitute the full frame-one snapshot and its valid checksum for the frame-eleven
+LOAD at operation 69. The snapshots address the same index in the five-slot history.
+Both faults fail on the changed operation. All 100 schedules verify the original
+canonical prefix before reuse and the corrected continuation after the later cut.
+
+Nightly runs each profile twice in fresh processes on each Godot pin and
+compares every observation with the independent expected trace. The output
+contains both schedule bundles, full observed traces, engine identity and a
+format 2 receipt. Use `cmp` on the two pins' `godot-traces.json` and
+`wrapped-godot-traces.json` files for direct comparisons. The external-input
+session uses a four-frame window, capacity nine and zero input delay. Recovery
+assumes the scripted release and one actual row per slot per turn after release.
+Network transport, indefinite loss and delay changes are outside this bound.
+The pinned TLC trace checks above retain their own configuration.
 
 ## Remaining requirements
 
