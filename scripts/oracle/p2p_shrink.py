@@ -19,11 +19,12 @@ DEFAULT_BUDGET = 200
 _OPERATION = re.compile(r'operation (\d+):')
 _PACKET = re.compile(r'packet (\d+):')
 _POSITION = re.compile(r'^(operation|packet) \d+:')
+_STATE_DETAIL = re.compile(r'^(operation: (?:canonical callback state|lifecycle pre state|canonical post-operation state)) \[detail: .*\]$')
 
 
 def failure_key(message):
-    """Compare diagnostics after removing the only identifier shrinking always reassigns."""
-    return _POSITION.sub(r'\1:', message)
+    """Ignore renumbering and attached state bytes that can change during valid replay reduction."""
+    return _STATE_DETAIL.sub(r'\1', _POSITION.sub(r'\1:', message))
 
 
 def producer_op(packet_id, counts):

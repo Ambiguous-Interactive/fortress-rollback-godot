@@ -25,22 +25,12 @@ import p2p_flight_bound
 import p2p_recovery
 import p2p_capacity
 import p2p_prediction
-import p2p_shrink
+import p2p_artifact
+from p2p_artifact import parse_godot
 import p2p_wrap
 import p2p_schedule
 from source_build import prepare_source_build, source_build_environment, upstream_inventory
 from source_wire import decode_trace
-
-PREFIX = 'FORTRESS_P2P_RESULT '
-
-
-def parse_godot(stdout, stderr):
-    if any(marker in stdout + stderr for marker in ('SCRIPT ERROR:', 'ERROR:', 'Parse Error:')):
-        raise ValueError('Godot engine error')
-    rows = [line[len(PREFIX):] for line in stdout.splitlines() if line.startswith(PREFIX)]
-    if len(rows) != 1:
-        raise ValueError('missing/duplicate Godot completion')
-    return json.loads(rows[0])
 
 
 def source(binary, scenario, *, source_revision=REVISION):
@@ -501,86 +491,11 @@ def negative_controls(actual, expected, scenario, *, source_revision=REVISION):
 
 
 def differential_failure(name, binary, engine, scenario, expected, failure, output, *, source_revision=REVISION):
-    """Shrink a fresh differential disagreement to a minimal scenario, confirm it, and raise with the evidence.
-
-    Every probe candidate reruns both sides, so an adopted removal always
-    reproduces the disagreement; the confirmation then replays the minimized
-    scenario under the full green-path gates (twice per side, raw compression
-    validation included) and writes its artifacts next to the shrink logs.
-    """
-    counts = [len(record['outgoing']) for record in expected['records']]
-
-    def probe(candidate):
-        try:
-            validate_scenario(candidate)
-            stdout, stderr = execute([str(binary)], output / f'{name}-shrink-source.log', json.dumps(candidate))
-            if stderr.strip():
-                return None
-            value = decode_trace(stdout); validate(value, candidate, True, source_revision=source_revision)
-        except (ValueError, subprocess.TimeoutExpired, OSError):
-            return None
-        submitted = output / f'{name}-shrink-scenario.json'; submitted.write_text(json.dumps(candidate, indent=2) + '\n')
-        try:
-            stdout, stderr = execute([str(engine), '--headless', '--path', str(ROOT), '--script',
-                'res://tests/oracle/p2p_trace.gd', '--', '--scenario', str(submitted.resolve())],
-                output / f'{name}-shrink-godot.log')
-            actual = parse_godot(stdout, stderr)
-        except (ValueError, subprocess.TimeoutExpired, OSError):
-            return None
-        try:
-            compare(actual, value, candidate, source_revision=source_revision)
-        except ValueError as disagreement:
-            return str(disagreement)
-        return None
-
-    minimized, message, stats = p2p_shrink.minimize(scenario, counts, str(failure), probe)
-    submitted = output / f'{name}-minimized-scenario.json'; submitted.write_text(json.dumps(minimized, indent=2) + '\n')
-    statistics = {'case': name, 'original_failure': str(failure), 'minimized_failure': message, 'statistics': stats}
-    try:
-        source_results = []
-        for repeat in (1, 2):
-            stdout, stderr = execute([str(binary)], output / f'{name}-minimized-source-{repeat}.log', submitted.read_text())
-            if stderr.strip():
-                raise ValueError('minimized source stderr')
-            value = decode_trace(stdout); validate(value, minimized, True, source_revision=source_revision); source_results.append(value)
-        if source_results[0] != source_results[1]:
-            raise ValueError('minimized source repeat mismatch')
-        verified, stderr = execute([str(binary), '--validate-trace'],
-            output / f'{name}-minimized-raw-validate.log', json.dumps(source_results[0]))
-        raw_validation = json.loads(verified)
-        if (stderr.strip() or type(raw_validation) is not dict or set(raw_validation) != {'complete', 'packets'}
-                or raw_validation['complete'] is not True or type(raw_validation['packets']) is not int
-                or raw_validation['packets'] != len(source_results[0]['packets'])):
-            raise ValueError('minimized raw compression validator completion')
-        (output / f'{name}-minimized-source.json').write_text(json.dumps(source_results[0], indent=2) + '\n')
-        godot_actuals = []
-        for repeat in (1, 2):
-            stdout, stderr = execute([str(engine), '--headless', '--path', str(ROOT), '--script',
-                'res://tests/oracle/p2p_trace.gd', '--', '--scenario', str(submitted.resolve())],
-                output / f'{name}-minimized-godot-{repeat}.log')
-            actual = parse_godot(stdout, stderr)
-            godot_actuals.append(actual)
-            (output / f'{name}-minimized-actual-{repeat}.json').write_text(json.dumps(actual, indent=2) + '\n')
-            try:
-                compare(actual, source_results[0], minimized, source_revision=source_revision)
-            except ValueError as disagreement:
-                if str(disagreement) != message:
-                    raise ValueError(f'minimized diagnostic changed on repeat {repeat}: {disagreement}') from disagreement
-                continue
-            raise ValueError('minimized scenario does not reproduce on repeat ' + str(repeat))
-        if godot_actuals[0] != godot_actuals[1]:
-            raise ValueError('minimized Godot repeat mismatch')
-    except (ValueError, subprocess.TimeoutExpired, OSError) as error:
-        statistics.update({'outcome': 'aborted', 'error': str(error)})
-        (output / f'{name}-minimized-report.json').write_text(json.dumps(statistics, indent=2) + '\n')
-        raise ValueError(f'{name}: differential confirmation aborted: {error}; original failure: {failure}') from error
-    statistics.update({'outcome': 'reproduced', 'scenario_sha256': digest(submitted),
-        'source_sha256': digest(output / f'{name}-minimized-source.json')})
-    (output / f'{name}-minimized-report.json').write_text(json.dumps(statistics, indent=2) + '\n')
+    report = p2p_artifact.shrink(name, binary, engine, scenario, expected, str(failure), output, source_revision=source_revision)
+    stats = report['statistics']
     raise ValueError(f'{name}: differential disagreement survives shrinking from {stats["original_operations"]} to '
-        f'{stats["final_operations"]} operations; first divergence: {message}; original failure: {failure}; '
+        f'{stats["final_operations"]} operations; first divergence: {report["minimized_failure"]}; original failure: {failure}; '
         f'evidence in {output}')
-
 
 
 def source_files():
@@ -608,19 +523,31 @@ def main(wrap_only=False):
         group.add_argument('--wrap-part', type=int, choices=range(1, 5))
         parser.add_argument('--include-lifecycle', action='store_true', help='also run all lifecycle schedules with the same verified oracle')
     else:
+        group.add_argument('--scenario', type=Path, help='replay one saved schedule on pinned Rust and Godot')
+        parser.add_argument('--expect-divergence', help='require this exact first diagnostic on both fresh runs')
+        parser.add_argument('--minimize', action='store_true', help='reduce a reproduced --expect-divergence')
         group.add_argument('--mesh-only', nargs='?', const='mesh', choices=('mesh', 'main', 'long'),
                            help='run the full ordinary mesh corpus or one hosted partition')
     parser.add_argument('--output', type=Path, default=CACHE / 'results/p2p-oracle')
     args = parser.parse_args()
     if wrap_only and args.include_lifecycle and args.wrap_part is None:
         parser.error('--include-lifecycle requires --wrap-part')
+    if not wrap_only and args.scenario is None and (args.expect_divergence is not None or args.minimize):
+        parser.error('--expect-divergence and --minimize require --scenario')
+    if not wrap_only and args.minimize and args.expect_divergence is None:
+        parser.error('--minimize requires --expect-divergence')
+    artifact = None if wrap_only or args.scenario is None else args.scenario.resolve()
+    if artifact is not None and artifact.parent == args.output.resolve():
+        raise ValueError('scenario artifact must be outside the output directory')
     with parser.claim_output(args.output):
-        return run(args, wrap_only)
+        return run(args, wrap_only, artifact)
 
 
-def run(args, wrap_only):
+def run(args, wrap_only, artifact=None):
     args.output.mkdir(parents=True, exist_ok=True)
     receipt = args.output / 'receipt.json'; receipt.unlink(missing_ok=True)
+    if artifact is not None:
+        artifact_scenario, artifact_digest = p2p_artifact.read_scenario(artifact)
     identity = git_identity()
     engine = resolve_engine(args.godot)
     files = source_files()
@@ -651,31 +578,22 @@ def run(args, wrap_only):
     require_unchanged('Godot executable', engine_identity, executable_identity(engine))
     wrap_part = getattr(args, 'wrap_part', None)
     mesh_part = None if wrap_only else args.mesh_only
-    cases = corpus(binary, args.case, wrap_only=wrap_only, wrap_part=wrap_part, group=mesh_part, source_revision=source_revision)
+    cases = {} if artifact is not None else corpus(
+        binary, args.case, wrap_only=wrap_only, wrap_part=wrap_part, group=mesh_part, source_revision=source_revision)
     if wrap_only and args.include_lifecycle:
         cases.update(corpus(binary, group='lifecycle', source_revision=source_revision))
     if args.case:
         cases = {args.case: cases[args.case]}
     evidence = []
+    if artifact is not None:
+        evidence.append(p2p_artifact.replay(binary, engine, artifact_scenario, args.output,
+                                           args.expect_divergence, args.minimize, source_revision=source_revision))
+        evidence[0]['artifact_sha256'] = artifact_digest
     builders = case_builders(None)
     for name, scenario in cases.items():
         submitted = args.output / (name + '-scenario.json'); submitted.write_text(json.dumps(scenario, indent=2) + '\n')
-        source_results = []
-        for repeat in (1, 2):
-            stdout, stderr = execute([str(binary)], args.output / f'{name}-rust-{repeat}.log', submitted.read_text())
-            if stderr.strip():
-                raise ValueError('source stderr')
-            value = decode_trace(stdout); validate(value, scenario, True, source_revision=source_revision); source_results.append(value)
-        if source_results[0] != source_results[1]:
-            raise ValueError('source process repeat mismatch')
-        expected = source_results[0]
-        verified, stderr = execute([str(binary), '--validate-trace'], args.output / f'{name}-raw-validate.log', json.dumps(expected))
-        raw_validation = json.loads(verified)
-        if (stderr.strip() or type(raw_validation) is not dict or set(raw_validation) != {'complete', 'packets'}
-                or raw_validation['complete'] is not True or type(raw_validation['packets']) is not int
-                or raw_validation['packets'] != len(expected['packets'])):
-            raise ValueError('raw compression validator completion')
-        raw = args.output / (name + '-source.json'); raw.write_text(json.dumps(expected, indent=2) + '\n')
+        expected = p2p_artifact.replay_source(binary, submitted, scenario, args.output, name, source_revision=source_revision)
+        raw = args.output / (name + '-source.json')
         actuals = []
         for repeat in (1, 2):
             stdout, stderr = execute([str(engine), '--headless', '--path', str(ROOT), '--script',
@@ -739,8 +657,11 @@ def run(args, wrap_only):
             'negative_controls': controls, 'lifecycle_evidence': lifecycle_evidence, 'recovery_evidence': recovery_evidence,
             'capacity_evidence': capacity_evidence, 'prediction_evidence': prediction_evidence,
             'wrap_evidence': wrap_evidence, 'fresh_process_repeat_equal': True})
+        if name == 'mesh_2_delays_2_0_raise':
+            evidence[-1]['shrink_control'] = p2p_artifact.confirm_reduction(binary, engine, scenario, args.output, source_revision=source_revision)
+            controls.append('confirmed_frontier_reduces_with_same_first_diagnostic')
         print(name + ': actual input/ACK packets, ordered callbacks and confirmation match twice', flush=True)
-    if not wrap_only and args.case is None and mesh_part != 'long':
+    if artifact is None and not wrap_only and args.case is None and mesh_part != 'long':
         p2p_prediction.require_complete_profiles((profile['window'], profile['input_width'])
                                                 for item in evidence
                                                 if item['name'] not in (*p2p_prediction.LOW_PROFILES, p2p_prediction.WINDOW_ONE_RECOVERY)
@@ -755,6 +676,8 @@ def run(args, wrap_only):
     require_unchanged('Rust oracle executable', binary_identity, executable_identity(binary))
     require_unchanged('Cargo adapter inventory', adapter_hashes, upstream_inventory(cargo_manifest.parent))
     require_unchanged('repository identity', identity, git_identity())
+    if artifact is not None:
+        require_unchanged('scenario artifact', artifact_digest, digest(artifact))
     receipt.write_text(json.dumps({'format': 1, 'complete': True, 'passed': True,
         'upstream_revision': source_revision, 'upstream_archive_sha256': manifest['sources']['fortress']['archive']['digest'],
         'manifest_sha256': digest(ROOT / 'docs/reference/pins.json'), 'upstream_source_sha256': upstream_hashes,

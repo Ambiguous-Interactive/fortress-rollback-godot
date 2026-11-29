@@ -498,19 +498,32 @@ jq '.cases[] | {name, operations, packets, godot_requests: .recovery_evidence.go
 sha256sum "$out/receipt.json"
 ```
 
-The launcher saves the submitted schedule, both runtimes' traces, and a bounded
-shrink report on differential failure. Replay the exact submitted schedule with
-these commands. To replay the minimized failure, set `scenario` to
-`$out/$case-minimized-scenario.json` when that artifact exists.
+The launcher saves the submitted schedule, both runtime traces and a bounded
+shrink report on differential failure. Replay a saved schedule with the same
+pinned source build and two fresh processes per runtime. Use a separate output
+directory to keep the original artifact available for another replay.
 
 ```sh
-scenario="${scenario:-$out/$case-scenario.json}"
-revision="$(jq -r '.sources.fortress.revision' docs/reference/pins.json)"
-.cache/reference/target/debug/p2p < "$scenario" > "$out/reproduced-source.json"
-"$editor" --headless --path . --script res://tests/oracle/p2p_trace.gd -- --scenario "$(realpath "$scenario")" > "$out/reproduced-godot.log"
-sed -n 's/^FORTRESS_P2P_RESULT //p' "$out/reproduced-godot.log" |
-  python3 scripts/oracle/p2p_validate.py --scenario "$scenario" --source-revision "$revision" --expected "$out/reproduced-source.json"
+python3 scripts/oracle/p2p_launch.py --offline --godot "$editor" \
+  --scenario "$out/$case-scenario.json" --output "$replay_out"
 ```
+
+To reproduce a known disagreement, pass the exact first diagnostic from the
+failure report. Add `--minimize` to reduce the schedule and verify the reduced
+diagnostic twice. The receipt records the original artifact hash, both trace
+hashes and the minimized report when requested. A changed diagnostic, a process
+failure or a clean comparison when a disagreement is required fails the command.
+
+```sh
+python3 scripts/oracle/p2p_launch.py --offline --godot "$editor" \
+  --scenario "$out/$case-scenario.json" --expect-divergence "$diagnostic" \
+  --minimize --output "$minimized_out"
+jq '.cases[0] | {outcome, diagnostic, minimized}' "$minimized_out/receipt.json"
+```
+
+A reproduced disagreement is recorded as `outcome: reproduced`. The receipt
+qualifies the reproduction and keeps that outcome distinct from `matched`.
+The new schedule is saved as `artifact-minimized-scenario.json`.
 
 ## Non-power-of-two queue capacity
 
