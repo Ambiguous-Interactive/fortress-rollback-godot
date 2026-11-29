@@ -21,7 +21,7 @@ def parse_godot(stdout, stderr):
     rows = [line[len(PREFIX):] for line in stdout.splitlines() if line.startswith(PREFIX)]
     if len(rows) != 1:
         raise ValueError('missing/duplicate Godot completion')
-    return json.loads(rows[0])
+    return decode_trace(rows[0])
 
 
 def read_scenario(path):

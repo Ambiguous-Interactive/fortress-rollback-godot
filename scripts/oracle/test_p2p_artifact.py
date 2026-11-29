@@ -5,11 +5,18 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from p2p_artifact import read_scenario, replay_godot
+from p2p_artifact import parse_godot, read_scenario, replay_godot
 from p2p_contract import REVISION
 
 
 class ArtifactReplayTests(unittest.TestCase):
+    # Value: protects=unambiguous observations; fails_when=one frontier hides another; why_new=raw Godot trace, not scenario ingress; seam=stdout parser
+    def test_observation_rejects_duplicate_frontier(self):
+        prefix = 'FORTRESS_P2P_RESULT '
+        self.assertEqual(parse_godot(prefix + '{"records":[{"confirmed_frame":-1}]}', ''), {'records': [{'confirmed_frame': -1}]})
+        with self.assertRaisesRegex(ValueError, 'duplicate trace field: confirmed_frame'):
+            parse_godot(prefix + '{"records":[{"confirmed_frame":12,"confirmed_frame":-1}]}', '')
+
     # Value: protects=both repeats must reproduce the full expected diagnostic; fails_when=one match earns a receipt;
     # why_new=core shrink tests do not exercise repeated confirmation; seam=fixture repeat results
     def test_each_run_requires_the_complete_diagnostic_and_repeat_equal(self):
