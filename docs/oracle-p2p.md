@@ -14,6 +14,9 @@ supported-profile matrix for the whole initial P2P scope, its declared
 exclusions and the reproducible zero-unexplained-divergence report live in
 [the P2P profile report](reference/p2p-profiles.md).
 
+Run the [pinned upstream fleet schedule](reference/p2p-fleet.md) with
+`--fleet` to compare its translated loss and recovery on either pinned editor.
+
 ## Raw source revision
 
 The standalone validator can check a saved upstream trace from an explicitly

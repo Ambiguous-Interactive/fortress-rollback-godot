@@ -44,10 +44,10 @@ renumbered independently for a send or a reply. Connection IDs similarly retain
 their u32 value in eight little-endian bytes. Digests remain exact eight-byte hex,
 never JSON numeric values on the Godot side.
 
-The two protocols intentionally have different semantic profiles. This fixture
-maps upstream local compatibility **2 to Godot 1**, and the tested incompatible
-upstream **3 to Godot 2**. These are the only accepted version mappings; the tool
-does not subtract one from arbitrary versions or claim wire compatibility.
+The current source pin uses compatibility version **6**, which projects to
+Godot **1**. The incompatible control uses upstream **7**, which projects to
+Godot **2**. The previous reviewed pin uses the equivalent **2** and **3**
+pair. The source revision selects the exact version pair before projection.
 Raw upstream versions remain available in every artifact. Other shared fields
 and oriented mismatch values are compared directly. Godot-only roster, neutral
 input, delay, formats, and checksum-algorithm policy are outside this differential.
@@ -69,12 +69,15 @@ Each upstream and Godot process runs twice. Comparison includes every operation,
 ordered emitted handshake packet, application event (including progress counts,
 request counts and elapsed milliseconds), and relevant post-transition snapshot.
 Mismatch reasons preserve field and ours/theirs orientation. A partial result,
-unknown field, boolean or float in an integer field, altered token, changed packet,
+unknown or duplicate field, boolean or float in an integer field, altered token, changed packet,
 missing event, changed remaining count, or altered timeout duration is rejected.
 These negative controls run against the actual result, with rejection localized
-to the affected operation. Receipts record source, binary, submitted scenario,
-raw upstream trace, and model artifacts by SHA-256. A failed attempt produces no
-success receipt.
+to the affected operation. The matching case changes the duplicate reply's
+token to another outstanding token while preserving its disposition. The
+comparator identifies the changed token field and the launcher retains the
+mutated trace and diagnostic. Receipts record source, binary, submitted scenario,
+raw upstream trace, and model artifacts by SHA-256. The launcher checks both
+executable fingerprints again before publishing success.
 
 The existing scoped runtime tests cover Godot-specific wrong-session fences,
 caller token reuse, owned buffers, bounded queues, and atomic rejection. Those
@@ -99,6 +102,6 @@ environment actions; they are not a second Godot runtime. The model has two
 configuration fields (player count and input width), two successful roundtrips,
 three request identities, and a three-message network. It omits byte layout,
 source/session fencing, most compatibility fields, finite buffer pressure,
-connection reuse, RNG collisions, and exact microsecond time. The independently
-executed source differential covers the broader fields and exact timing. Neither
-check replaces the planned broader transport, gameplay, and P2P oracle gates.
+connection reuse, RNG collisions, and exact microsecond time. The source
+differential covers the broader fields and exact timing. The
+[P2P oracle](oracle-p2p.md) covers gameplay and logical packet delivery.

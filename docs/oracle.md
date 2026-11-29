@@ -4,9 +4,12 @@ The development oracle executes the pinned Fortress public sync-test API.
 It emits actual ordered save/load/advance requests and API errors. Rust remains
 development-only. Godot independently executes the same scenario operations
 through its shipped session engine, then compares complete generated requests.
-This advances [V2](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/17)
-and the sync-test portion of V3. The [P2P oracle](oracle-p2p.md) covers
-actual gameplay separately.
+The [P2P oracle](oracle-p2p.md) compares actual gameplay using an injected
+protocol clock and scheduled deliveries. The [handshake oracle](oracle-handshake.md)
+compares observed synchronization transitions, token relationships and events.
+Together these executables supply the runtime evidence for
+[V2](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/17)
+and [V3](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/18).
 
 ## Reproduce
 
@@ -29,9 +32,12 @@ Run separately with Godot 4.3 and current pinned 4.7.2. CI runs both.
 
 The result directory contains exact scenarios, traces, process logs, mutants
 and `receipt.json`. A failed attempt removes the previous success receipt first.
-The receipt records source/manifest/compiler/binary/engine identity, commit,
-dirty-worktree state and scenario/trace hashes. It is scoped development evidence,
-not a release coverage certificate.
+The development receipt records source, manifest, Cargo, Rust compiler and
+engine identity, commit, dirty-worktree state and scenario and trace hashes.
+The launcher records the Godot and Rust executable hashes and file identities
+before their first call and checks them again before publishing success.
+Each result parser rejects
+duplicate JSON object fields before checking the record inventory.
 
 ## Scenario versions 1 and 2
 

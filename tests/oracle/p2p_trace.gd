@@ -250,6 +250,8 @@ func _operation(op: Dictionary, index: int) -> bool:
 		records[-1].pre_confirmed = pre_confirmed
 		records[-1].metrics = Lifecycle.metrics(peer, player, peers.size(), op.now_us)
 	game.requests.clear()
+	# The observer does not export endpoint diagnostics. Release their bounded queue after each operation.
+	peer.drain_transitions()
 	return true
 
 

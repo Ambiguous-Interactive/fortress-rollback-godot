@@ -11,6 +11,7 @@ serde_json = { version = "=1.0.154", features = ["arbitrary_precision"] }
 web-time = "=1.1.0"
 
 [features]
+fleet-oracle = []
 coordinator-failover = []
 replay-recovery = []
 handshake-oracle = ["fortress-rollback/trace-validation"]
@@ -28,3 +29,9 @@ path = "src/bin/p2p.rs"
 [[bin]]
 name = "replay"
 path = "src/bin/replay.rs"
+
+[[bin]]
+name = "p2p_fleet"
+path = "src/bin/p2p_fleet.rs"
+required-features = ["fleet-oracle"]
+test = false

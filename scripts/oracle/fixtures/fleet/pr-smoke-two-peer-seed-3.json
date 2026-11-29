@@ -1,0 +1,96 @@
+{
+  "schema_version": 20,
+  "seed": 3,
+  "link_seed": 1229801703532086343,
+  "config": {
+    "n_players": 2,
+    "steps": 600,
+    "step_dt_ms": 16,
+    "input_delay": 1,
+    "max_prediction": 8,
+    "desync_interval": 30,
+    "noise": "Mild",
+    "scenario_mix": "NetworkOnly",
+    "disconnect_behavior": "Halt",
+    "save_mode": "EveryFrame",
+    "app_model": "Ignore",
+    "frame_model": "Lockstep",
+    "clock_skew_ppm": [],
+    "starve_events": [],
+    "event_queue_size": null,
+    "spectator_hosts": []
+  },
+  "initial_links": [
+    [
+      0,
+      1,
+      {
+        "drop_rate": 0.0019,
+        "dup_rate": 0.0096,
+        "base_delay": {
+          "secs": 0,
+          "nanos": 17000000
+        },
+        "jitter": {
+          "secs": 0,
+          "nanos": 10000000
+        },
+        "burst_rate": 0.0,
+        "burst_len": 0,
+        "retransmit_delay": {
+          "secs": 0,
+          "nanos": 0
+        }
+      }
+    ],
+    [
+      1,
+      0,
+      {
+        "drop_rate": 0.0031,
+        "dup_rate": 0.008,
+        "base_delay": {
+          "secs": 0,
+          "nanos": 16000000
+        },
+        "jitter": {
+          "secs": 0,
+          "nanos": 3000000
+        },
+        "burst_rate": 0.0,
+        "burst_len": 0,
+        "retransmit_delay": {
+          "secs": 0,
+          "nanos": 0
+        }
+      }
+    ]
+  ],
+  "events": [
+    [
+      206,
+      {
+        "Block": {
+          "from": 0,
+          "to": 1,
+          "blocked": true
+        }
+      }
+    ],
+    [
+      233,
+      {
+        "Block": {
+          "from": 0,
+          "to": 1,
+          "blocked": false
+        }
+      }
+    ],
+    [
+      350,
+      "HealAll"
+    ]
+  ],
+  "heal_at": 350
+}

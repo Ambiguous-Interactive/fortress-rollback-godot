@@ -4,6 +4,7 @@ import json
 import re
 
 from contract import REVISION, fields, integer, validate_trace
+from source_wire import decode_trace
 
 PREFIX = 'FORTRESS_ORACLE_SESSION_RESULT '
 
@@ -34,7 +35,7 @@ def compare_result(stdout, stderr, expected, *, source_revision=REVISION):
     records = [line[len(PREFIX):] for line in stdout.splitlines() if line.startswith(PREFIX)]
     if len(records) != 1:
         raise ValueError('session: missing or duplicate completion')
-    value = json.loads(records[0])
+    value = decode_trace(records[0])
     fields(value, 'format complete passed engine_version errors trace', 'session result')
     integer(value['format'], 1, 1, 'session result format')
     if value['complete'] is not True or value['passed'] is not True or value['errors'] != []:

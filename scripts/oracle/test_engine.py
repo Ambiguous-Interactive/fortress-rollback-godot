@@ -34,18 +34,19 @@ from engine_path import resolve_engine
 from receipt_arguments import OwnedReceiptParser
 
 ORACLE = Path(__file__).resolve().parent
+ENGINE_HASH_EXPRESSION = r'\b(?:digest|executable_fingerprint)\(engine\)'
 
 # Every launcher that takes `--godot`, with the receipt it writes, the
 # calls that stand in for the expensive work, and the exact expressions
 # that must use the resolved path.
 LAUNCHERS = {
-    'launch.py': ('receipt.json', ('sources',), ("'engine_path': str(engine)", "execute([str(engine), '--version']", 'digest(engine)')),
+    'launch.py': ('receipt.json', ('sources',), ("'engine_path': str(engine)", "execute([str(engine), '--version']")),
     'queue_launch.py': ('receipt.json', ('sources', 'observation_source'),
-                        ("'engine_path': str(engine)", "execute([str(engine), '--version']", 'digest(engine)')),
+                        ("'engine_path': str(engine)", "execute([str(engine), '--version']")),
     'replay_launch.py': ('replay.json', ('sources', 'verified_engine'),
                          ('engine_path=str(engine)', 'digest(engine) != engine_hash')),
     'handshake_launch.py': ('receipt.json', ('sources', 'ensure_jar'),
-                            ("'engine_path': str(engine)", "execute([str(engine), '--version']", 'digest(engine)')),
+                            ("'engine_path': str(engine)", "execute([str(engine), '--version']")),
     'p2p_launch.py': ('receipt.json', ('sources',),
                       ("'engine_path': str(engine)", "execute([str(engine), '--version']", 'executable_identity(engine)')),
 }
@@ -229,6 +230,8 @@ class ResolvedPathUseTest(unittest.TestCase):
                 source = (ORACLE / name).read_text(encoding='utf-8')
                 for expression in expressions:
                     self.assertIn(expression, source)
+                if name in ('launch.py', 'handshake_launch.py', 'queue_launch.py'):
+                    self.assertRegex(source, ENGINE_HASH_EXPRESSION)
 
 
 class OracleOutputOwnershipTest(unittest.TestCase):

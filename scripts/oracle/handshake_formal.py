@@ -8,7 +8,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'reference'))
 from fetch import digest
 from launch import require_unchanged
-from handshake_contract import strict_shape
+from handshake_contract import strict_match
 
 def check(actual, output, jar, *, upstream, jar_digest):
     if digest(jar) != jar_digest:
@@ -88,6 +88,4 @@ def check(actual, output, jar, *, upstream, jar_digest):
 def validate_begin(value):
     expected = {'action': 'begin_synchronization', 'token': '', 'disposition': '', 'state': 'synchronizing', 'remaining': 2,
                 'outstanding_request_count': 0, 'remote_connection': '', 'timeout_sent': False, 'mismatch': {}, 'elapsed_ms': -1}
-    strict_shape(value, expected, 'formal begin')
-    if value != expected:
-        raise ValueError('formal begin must match complete initial snapshot')
+    strict_match(value, expected, 'formal begin')

@@ -270,16 +270,29 @@ fn run(original:Value,profile_audit:bool)->Result<Value,String>{
  // deserialization, and only the monomorphized widths reach session building.
  let width=scenario.input_width.unwrap_or(4);
  if !WIDTHS.contains(&width) {return Err("width bounds".into());}
- match width {1=>run_width::<1>(original,scenario,profile_audit),4=>run_width::<4>(original,scenario,profile_audit),32=>run_width::<32>(original,scenario,profile_audit),
- 64=>run_width::<64>(original,scenario,profile_audit),_=>Err("width bounds".into())}}
-fn run_width<const N:usize>(original:Value,scenario:Scenario,profile_audit:bool)->Result<Value,String>{
+ match width {
+  1=>run_width::<1>(original,scenario,profile_audit,None),
+  4=>run_width::<4>(original,scenario,profile_audit,None),
+  32=>run_width::<32>(original,scenario,profile_audit,None),
+  64=>run_width::<64>(original,scenario,profile_audit,None),
+  _=>Err("width bounds".into())
+ }}
+type Planner<'a> = dyn FnMut(&[Value], &[Value]) -> Result<Option<Value>, String> + 'a;
+
+#[cfg(feature = "fleet-oracle")]
+pub(super) fn plan(original: Value, planner: &mut Planner<'_>) -> Result<Value, String> {
+    let scenario = serde_json::from_value(original.clone()).map_err(|error| error.to_string())?;
+    run_width::<4>(original, scenario, false, Some(planner))
+}
+
+fn run_width<const N:usize>(mut original:Value,scenario:Scenario,profile_audit:bool,mut planner:Option<&mut Planner<'_>>)->Result<Value,String>{
   // The operation bound stays a denial-of-service guard, not a corpus limit: the
   // eight-peer default-ring wrap flood needs 16324 measured operations (129
   // confirmed boundaries at the full mesh's two packets per peer pair per
   // round), so the deliberate #379 raise admits it with margin.
   let prediction_limit = if profile_audit { 8 } else { 128 };
   if scenario.format!=1 || !(2..=8).contains(&scenario.players)||scenario.input_delay>2||scenario.max_prediction>prediction_limit
- ||scenario.operations.is_empty()||scenario.operations.len()>20000{return Err("scenario bounds".into());}
+ ||(scenario.operations.is_empty() && planner.is_none())||scenario.operations.len()>20000{return Err("scenario bounds".into());}
  if !profile_audit && scenario.max_prediction < 2
   && (scenario.layout.is_some() || scenario.delays.is_some() || scenario.lifecycle.is_some() || scenario.input_delay == 1
     || (scenario.players > 2 && (scenario.max_prediction, scenario.input_delay) != (1, 2))
@@ -347,7 +360,21 @@ fn run_width<const N:usize>(original:Value,scenario:Scenario,profile_audit:bool)
  for session in &mut sessions {if format!("{:?}",session.current_state())!="Running"{return Err("bootstrap incomplete".into());}session.events().for_each(drop);}
  let mut packets:Vec<(usize,usize,Message)>=Vec::new();let mut packet_values=Vec::new();let mut records=Vec::new();
  let mut references=MeshReferences::new(&slots_of,N);
- for (index,op) in scenario.operations.iter().enumerate(){
+ let mut replay_operations = scenario.operations.iter();
+ let mut planned_operations = Vec::new();
+ loop {
+  let planned_operation;
+  let op = if let Some(next) = &mut planner {
+   let Some(value) = next(&records, &packet_values)? else { break };
+   if planned_operations.len() >= 20000 { return Err("planned operation bounds".into()) }
+   planned_operation = serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+   planned_operations.push(value);
+   &planned_operation
+  } else {
+   let Some(op) = replay_operations.next() else { break };
+   op
+  };
+  let index = records.len();
   // Step and poll operations address one local slot; the driven session is the owning
   // machine's. Deliveries address the destination machine directly.
   let (peer,now)=match op {Operation::Step{peer,now_us,..}|Operation::Poll{peer,now_us}=>(owner[*peer],*now_us),
@@ -383,6 +410,7 @@ fn run_width<const N:usize>(original:Value,scenario:Scenario,profile_audit:bool)
   }).collect::<Vec<_>>();record["metrics"]=json!({"frames_ahead":sessions[peer].frames_ahead(),"peers":stats});}
   records.push(record);
  }
+ if planner.is_some() { original["operations"] = json!(planned_operations); }
  Ok(json!({"format":1,"complete":true,"upstream_revision":source_revision::compiled()?,"scenario":original,"records":records,"packets":packet_values}))
 }
 fn packet_wire_bytes(message: &Message) -> Result<usize, String> {
@@ -415,7 +443,7 @@ fn replay_scenario_slots(scenario:&Value)->Result<Vec<Vec<usize>>,String>{
  if let Some(sizes)=&layout {if sizes.is_empty()||sizes.len()<2||sizes.iter().any(|size|*size==0||*size>players)||sizes.iter().sum::<usize>()!=players
   {return Err("layout bounds".into());}}
  Ok(slots_of(players,&layout))}
-fn read_input<R:Read>(mut reader:R)->Result<String,String>{let mut input=String::new();reader.take(32000001).read_to_string(&mut input).map_err(|e|e.to_string())?;
+fn read_input<R:Read>(reader:R)->Result<String,String>{let mut input=String::new();reader.take(32000001).read_to_string(&mut input).map_err(|e|e.to_string())?;
  if input.len()>32000000{return Err("input bounds".into());}Ok(input)}
 fn main(){let result=(||{
  let compiled_revision=source_revision::compiled()?;

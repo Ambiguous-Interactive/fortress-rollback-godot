@@ -19,7 +19,7 @@ import hashlib
 import shutil
 import tempfile
 
-from launch import ROOT, CACHE, execute, digest, load_manifest, sources, setup_rust, git_identity, require_unchanged
+from launch import ROOT, CACHE, execute, digest, executable_fingerprint, load_manifest, sources, setup_rust, git_identity, require_unchanged
 from engine_path import resolve_engine
 from fetch import retain_verified_tree
 from receipt_arguments import OwnedReceiptParser
@@ -260,7 +260,7 @@ def run_mutant_control(binary, clean_rust, scenario_data, output):
         raise ValueError('floor mutant rejected the artifact instead of mis-reclaiming: ' + error) from error
     if stderr.strip():
         raise ValueError('floor mutant emitted unexpected stderr')
-    mutant = json.loads(stdout)
+    mutant = decode_trace(stdout)
     divergence = first_acceptance_divergence(clean_rust, mutant)
     if divergence is None:
         raise ValueError('floor mutant trace matched the clean trace')
@@ -323,6 +323,7 @@ def run(args):
            ROOT / 'scripts/oracle/rust/Cargo.lock', ROOT / 'docs/reference/pins.json'])
     source_hashes = {str(path.relative_to(ROOT)): digest(path) for path in source_paths}
     engine = resolve_engine(args.godot)
+    engine_fingerprint = executable_fingerprint(engine)
     manifest = load_manifest()
     pin = manifest['sources']['fortress']
     revision = pin['revision']
@@ -362,7 +363,7 @@ def run(args):
         stdout, stderr = execute([str(clean_binary)], args.output / f'rust-{repetition}.log', artifact_text)
         if stderr.strip():
             raise ValueError('floor oracle emitted unexpected stderr')
-        rust_runs.append(json.loads(stdout))
+        rust_runs.append(decode_trace(stdout))
         stdout, stderr = execute(game_command + ['--artifact', str(artifact.resolve())],
                                  args.output / f'godot-{repetition}.log')
         godot_runs.append(parse_godot(stdout, stderr))
@@ -403,12 +404,13 @@ def run(args):
         require_unchanged(name + ' Cargo adapter', evidence['adapter_sha256'], upstream_inventory(adapter.parent))
         require_unchanged(name + ' executable', evidence['binary_sha256'], digest(CACHE / 'target/debug' / name))
     require_unchanged('repository identity', identity, git_identity())
+    require_unchanged('Godot executable', engine_fingerprint, executable_fingerprint(engine))
     result = {'format': 1, 'passed': True, 'upstream_revision': revision,
               'upstream_archive': pin['archive'],
               'upstream_lock_sha256': source_hashes_before['Cargo.lock'], 'upstream_source_sha256': source_hashes_before,
               'commit': identity['commit'],
               'working_tree_dirty': identity['working_tree_dirty'],
-              'engine': version.strip(), 'engine_sha256': digest(engine), 'engine_path': str(engine),
+              'engine': version.strip(), 'engine_sha256': engine_fingerprint['sha256'], 'engine_path': str(engine),
               'platform': platform.platform(),
               'operations': len(scenario_data['operations']), 'repeat_equal': True,
               'controls': controls, 'observation': observation, 'mutant': mutant_receipt,
