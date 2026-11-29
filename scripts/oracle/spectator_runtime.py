@@ -14,6 +14,7 @@ import subprocess
 
 from spectator_model import SPEC
 from fetch import digest
+from launch import executable_fingerprint
 from replay_launch import verified_engine
 
 VARIABLES = ('sessionState', 'currentFrame', 'lastRecvFrame', 'inputBuffer', 'inputFrames',
@@ -174,7 +175,7 @@ def illegal_advance(trace):
 def check(engine, output, jar, root, *, manifest, upstream):
     output.mkdir(parents=True, exist_ok=True)
     command = [str(engine), '--headless', '--path', str(root), '--script', 'res://tests/oracle/spectator_trace.gd']
-    engine_pin, engine_hash = verified_engine(Path(engine), manifest, False)
+    engine_pin, engine_fingerprint = verified_engine(Path(engine), manifest, False)
     version = subprocess.check_output([str(engine), '--version'], text=True, encoding='utf-8', timeout=20).strip()
     if not version.startswith(engine_pin + '.stable'):
         raise ValueError('unsupported spectator engine profile')
@@ -226,11 +227,11 @@ def check(engine, output, jar, root, *, manifest, upstream):
             negative.update(observation_index=target, deadlock_cursor=deadlock_cursor)
             item['illegal_advance'] = negative
         evidence.append(item)
-    if digest(Path(engine)) != engine_hash:
+    if executable_fingerprint(Path(engine)) != engine_fingerprint:
         raise ValueError('spectator engine changed during observation')
     return {'complete': True, 'traces': evidence, 'rust': rust, 'delayed': delayed, 'roster': roster, 'statuses': statuses, 'reordered': reordered, 'repetitions': 2,
             'engine_version': version,
-            'engine_sha256': engine_hash, 'observations_sha256': digest(output / 'observed.json'),
+            'engine_sha256': engine_fingerprint['sha256'], 'observations_sha256': digest(output / 'observed.json'),
             'pinned_runtime_sha256': digest(upstream / 'src/sessions/p2p_spectator_session.rs'),
             'limitations': ['Preplay backlog diverges from the pinned model at its NULL frame sentinel; see issue #203.',
                             'The runtime-aligned model changes two NULL-frame backlog predicates and checks one-request microsteps.',
