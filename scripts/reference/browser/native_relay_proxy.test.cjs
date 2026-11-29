@@ -230,6 +230,7 @@ test('an unchanged addressed carrier distinguishes forwarding from decoding', as
   const sender = Buffer.alloc(16, 17);
   const recipient = Buffer.alloc(16, 34);
   const room = Buffer.alloc(16, 51);
+  const sibling = Buffer.alloc(16, 68);
   const carrier = deliveryWire(sender, recipient, room);
   const envelope = decodeRelayDelivery(carrier).envelope;
   const hex = bytes => bytes.toString('hex');
@@ -239,7 +240,7 @@ test('an unchanged addressed carrier distinguishes forwarding from decoding', as
   globalThis.crypto ??= webcrypto;
   const proxy = createRelayProxyTrace();
   const browser = createRelayWireTrace('', 512, 45000, decodeRelayDelivery, true);
-  browser.bind(hex(room), hex(recipient), [hex(sender), hex(recipient)]);
+  browser.bind(hex(room), hex(recipient), [hex(sender), hex(recipient), hex(sibling)]);
   const upstream = new PassThrough();
   const socketWrites = [];
   const socket = new Writable({ write(chunk, _encoding, callback) { socketWrites.push(chunk); callback(); } });
@@ -247,9 +248,10 @@ test('an unchanged addressed carrier distinguishes forwarding from decoding', as
   const inlet = Promise.withResolvers();
   const resume = Promise.withResolvers();
   traceProxyWrites(upstream, socket, proxy.open(), () => { inlet.resolve(); return resume.promise; });
-  const trace = async () => {
+  const direction = `${hex(sender)}/${hex(recipient)}`;
+  const trace = async (links = []) => {
     const carrier_capture_started_ms = performance.now();
-    const page = { ...await browser.freeze(), carrier_capture_started_ms };
+    const page = { ...await browser.freeze(links), carrier_capture_started_ms };
     return joinRelayReceive({ rows: [stamp] }, proxy.snapshot(), [page], hex(room)).rows[0];
   };
   const sent = once(socket, 'finish');
@@ -266,8 +268,12 @@ test('an unchanged addressed carrier distinguishes forwarding from decoding', as
   const stalled = await trace();
   assert.equal(stalled.first_unobserved, 'relay_decode');
   assert.equal(stalled.message.length, 1);
+  browser.record('raw', deliveryWire(sibling, recipient, room));
+  const focused = await trace([direction]);
+  assert.equal(focused.first_unobserved, 'relay_decode', 'other directions are omitted from the focused receipt');
+  assert.equal((await trace([`${hex(sibling)}/${hex(recipient)}`])).coverage_gap, 'decoder_capture');
   browser.record('raw', message, null, carrierOrdinal);
-  assert.equal((await trace()).first_unobserved, null);
+  assert.equal((await trace([direction])).first_unobserved, null);
 });
 
 test('trace rejects nonminimal framing and binary messages after Close', () => {
@@ -318,7 +324,7 @@ test('incomplete coverage and a different carrier copy cannot prove a missing or
   const first = { ...stamp, room, ordinal: 1, inlet_ms: 1, outlet_ms: 2, carrier_sha256: 'one' };
   const other = { ...first, ordinal: 2, outlet_ms: null, carrier_sha256: 'two' };
   const page = { local: recipient, room, carrier_capture_started_ms: 3, streams: { raw: { quality: { omitted: 0 } } },
-    carriers: { omitted: 0, skipped: 0, events: [{ ordinal: 1, carrier_sha256: 'two' }] } };
+    carriers: { omitted: 0, skipped: 0, events: [{ ordinal: 1, at_ms: 10, carrier_sha256: 'two' }] } };
   const inspect = (events, pages = [page], socket = {}) =>
     joinRelayReceive({ rows: [stamp] }, { sockets: [{ ...socket, events }], refused: 0 }, pages, room).rows[0];
   const unrelated = inspect([first, other]);
@@ -337,4 +343,58 @@ test('incomplete coverage and a different carrier copy cannot prove a missing or
   page.streams.raw.quality.events = [];
   page.streams.raw.quality.omitted = 1;
   assert.equal(inspect([received]).coverage_gap, 'decoder_capture');
+  page.capture_at_ms = 12;
+  for (const [evicted, verdict] of [[null, 'relay_decode'], [9, 'relay_decode'], [10, null], [11, null], [undefined, null]]) {
+    page.streams.raw.quality.evicted_through_ms = { [sender]: evicted };
+    const result = inspect([received]);
+    assert.equal(result.first_unobserved, verdict, `decoder eviction watermark ${evicted}`);
+    assert.equal(result.coverage_gap, verdict ? null : 'decoder_capture');
+  }
+  page.streams.raw.quality.evicted_through_ms = { [sender]: null };
+  page.capture_at_ms = 9;
+  assert.equal(inspect([received]).coverage_gap, 'decoder_capture');
+  page.streams.raw.quality.omitted = 0;
+  delete page.capture_at_ms;
+  assert.equal(inspect([received]).coverage_gap, 'decoder_capture', 'a directional watermark requires its focused sample cutoff');
+  delete page.streams.raw.quality.evicted_through_ms;
+  page.streams.raw.input = { omitted: 0, evicted_through_ms: { [sender]: null } };
+  assert.equal(inspect([received]).coverage_gap, 'decoder_capture', 'a sibling watermark still requires the page sample cutoff');
+  delete page.streams.raw.input;
+  assert.equal(inspect([received]).first_unobserved, 'relay_decode', 'a complete unfocused capture uses its aggregate count');
+  page.capture_at_ms = 12;
+  page.streams.raw.quality.evicted_through_ms = { [sender]: null };
+  const decoder = { ...stamp, carrier_ordinal: 1, at_ms: 13 };
+  page.streams.raw.quality.events = [decoder];
+  const afterCutoff = inspect([received]);
+  assert.equal(afterCutoff.message[0].decoded, false, 'a future decoder event cannot prove receipt');
+  assert.equal(afterCutoff.coverage_gap, 'decoder_capture');
+  decoder.at_ms = 12;
+  const atCutoff = inspect([received]);
+  assert.equal(atCutoff.message[0].decoded, true, 'a decoder event at the cutoff remains visible');
+  assert.equal(atCutoff.coverage_gap, null);
+  page.carriers.events[0].at_ms = 13;
+  const futureMessage = inspect([received]);
+  assert.equal(futureMessage.message[0].decoded, false, 'a future browser event cannot prove receipt');
+  assert.equal(futureMessage.coverage_gap, 'decoder_capture');
+});
+
+test('focused sync uses complete aggregate coverage and a valid cutoff', () => {
+  const sender = 'ab'.repeat(16);
+  const recipient = 'cd'.repeat(16);
+  const room = 'ef'.repeat(16);
+  const stamp = { sender, recipient, lane: 'addressed', epoch: 3, seq: '42', kind: 0, family: 'sync',
+    envelope_bytes: 103, envelope_sha256: 'digest', write: [1], raw: [] };
+  const event = { ...stamp, room, ordinal: 1, inlet_ms: 1, outlet_ms: 2, carrier_sha256: 'sync-carrier' };
+  const proxy = { sockets: [{ events: [event] }], refused: 0 };
+  for (const [omitted, cutoff, at, events, complete] of [[0, 12, 10, [], true], [1, 12, 10, [], false],
+    [0, 9, 10, [], false], [0, '12', 10, [], false], [0, -1, -2, [], false], [0, 12, undefined, [], false],
+    [0, 12, 10, 'malformed', false], [0, 12, 10, undefined, false], [0, 12, 10, [{}], false], [0, 12, 10, [null], false],
+    [0, 12, 10, [{ ...stamp, ordinal: 9, at_ms: 8, carrier_ordinal: 9 }], true]]) {
+    const page = { local: recipient, room, carrier_capture_started_ms: 3, capture_at_ms: cutoff,
+      streams: { raw: { sync: { count: omitted + (Array.isArray(events) ? events.length : 0), omitted, events }, input: { omitted: 1, evicted_through_ms: { [sender]: null } } } },
+      carriers: { omitted: 0, skipped: 0, events: [{ ordinal: 1, at_ms: at, carrier_sha256: 'sync-carrier' }] } };
+    const [row] = joinRelayReceive({ rows: [stamp] }, proxy, [page], room).rows;
+    assert.equal(row.first_unobserved, complete ? 'relay_decode' : null, 'sync decoder boundary');
+    assert.equal(row.coverage_gap, complete ? null : 'decoder_capture', 'sync coverage gap');
+  }
 });

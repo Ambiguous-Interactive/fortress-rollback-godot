@@ -5,6 +5,7 @@ from functools import partial
 import json
 
 from contract import advance_game_state, initial_game_state
+from launch import qualify_cases
 from p2p_artifact import replay_source
 from p2p_contract import compare, fold_input, scenario_delays
 from p2p_fleet import FIXTURE, delivery_control, qualify_plan, write_json
@@ -252,39 +253,44 @@ def recovery(plan, profile, rows, flights):
             'recovery_elapsed_us': ops[repair]['now_us'] - plan['wide_pressure']['heal']['now_us']}
 
 
-def qualify(binary, planner, engine, source_revision, output):
+def qualify_case(binary, planner, engine, source_revision, output, profile, case):
+    name, shaped = case
+    (output / f'{name}-first-divergence.json').unlink(missing_ok=True)
+    path = output / f'{name}-planner-input.json'
+    planner_input_sha256 = write_json(path, {'wide_pressure': profile, 'shaped': shaped})
+    plan, observed, evidence = qualify_plan(binary, planner, engine, path.read_text(encoding='utf-8'),
+                                            partial(confirmed_history, profile=profile), source_revision, output, name)
+    flights = inspect_flights(plan, profile, shaped)
+    rows = json.loads((output / f'{name}-confirmed.json').read_text(encoding='utf-8'))
+    evidence.update(plan['wide_pressure'], planner_input_sha256=planner_input_sha256, dispositions=flights)
+    if shaped:
+        evidence['recovery'] = recovered = recovery(plan, profile, rows, flights)
+        control = delivery_control(name, engine, plan['trace'], observed, recovered['first_recovery_operation'], output)
+        control_path = output / f'{name}-control-scenario.json'
+        control_input = decode_trace(control_path.read_text(encoding='utf-8'))
+        source_control = replay_source(binary, control_path, control_input, output, f'{name}-control', source_revision=source_revision)
+        actual_control = decode_trace((output / f'{name}-control-godot.json').read_text(encoding='utf-8'))
+        compare(actual_control, source_control, control_input, source_revision=source_revision)
+        evidence['control'] = dict(control, diagnostic=f"operation {control['operation']}: confirmed_frame mismatch")
+    else:
+        heal = plan['wide_pressure']['heal']['operation']
+        recipient = profile['bandwidth']['to']
+        evidence['confirmation_before_heal'] = next(
+            record['confirmed_frame'] for record in reversed(plan['trace']['records'][:heal]) if record['peer'] == recipient
+        )
+    return evidence, rows
+
+
+def qualify(binary, planner, engine, source_revision, output, jobs):
     profile = decode_trace(FIXTURE.read_text(encoding='utf-8'))
-    cases = {}
-    shaped_rows = []
-    for name, shaped in ((NAME, True), (f'{NAME}_unlimited', False)):
-        (output / f'{name}-first-divergence.json').unlink(missing_ok=True)
-        path = output / f'{name}-planner-input.json'
-        planner_input_sha256 = write_json(path, {'wide_pressure': profile, 'shaped': shaped})
-        plan, observed, evidence = qualify_plan(binary, planner, engine, path.read_text(encoding='utf-8'),
-                                                partial(confirmed_history, profile=profile), source_revision, output, name)
-        flights = inspect_flights(plan, profile, shaped)
-        rows = json.loads((output / f'{name}-confirmed.json').read_text(encoding='utf-8'))
-        evidence.update(plan['wide_pressure'], planner_input_sha256=planner_input_sha256, dispositions=flights)
-        cases[name] = evidence
-        if shaped:
-            shaped_rows = rows
-            evidence['recovery'] = recovered = recovery(plan, profile, rows, flights)
-            control = delivery_control(name, engine, plan['trace'], observed, recovered['first_recovery_operation'], output)
-            control_path = output / f'{name}-control-scenario.json'
-            control_input = decode_trace(control_path.read_text(encoding='utf-8'))
-            source_control = replay_source(binary, control_path, control_input, output, f'{name}-control', source_revision=source_revision)
-            actual_control = decode_trace((output / f'{name}-control-godot.json').read_text(encoding='utf-8'))
-            compare(actual_control, source_control, control_input, source_revision=source_revision)
-            evidence['control'] = dict(control, diagnostic=f"operation {control['operation']}: confirmed_frame mismatch")
-        else:
-            heal = plan['wide_pressure']['heal']['operation']
-            recipient = profile['bandwidth']['to']
-            frontier = next(record['confirmed_frame'] for record in reversed(plan['trace']['records'][:heal]) if record['peer'] == recipient)
-            evidence['confirmation_before_heal'] = frontier
-            if (len(rows) < len(shaped_rows) or rows[:len(shaped_rows)] != shaped_rows
-                    or frontier <= cases[NAME]['recovery']['confirmation_before_heal']):
-                raise ValueError('wide pressure unlimited control must lead at heal and confirm the same prefix')
-    return cases
+    unlimited_name = f'{NAME}_unlimited'
+    cases = {NAME: True, unlimited_name: False}
+    run = partial(qualify_case, binary, planner, engine, source_revision, output, profile)
+    (shaped, shaped_rows), (unlimited, unlimited_rows) = qualify_cases(run, cases, jobs)
+    if (unlimited_rows[:len(shaped_rows)] != shaped_rows
+            or unlimited['confirmation_before_heal'] <= shaped['recovery']['confirmation_before_heal']):
+        raise ValueError('wide pressure unlimited control must lead at heal and confirm the same prefix')
+    return {NAME: shaped, unlimited_name: unlimited}
 
 
 def report(cases):

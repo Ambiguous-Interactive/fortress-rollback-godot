@@ -50,7 +50,7 @@ LAUNCHERS = {
 QUALIFICATION_LANES = (
     {'p2p': ('--mesh-only', 'main', '--case-jobs', '2'), 'p2p-wrap': ('--wrap-part', '1')},
     {'drop-history': (), 'p2p-wrap': ('--wrap-part', '2', '--include-lifecycle', '--case-jobs', '2')},
-    {'p2p-pressure': (), 'p2p': ('--mesh-only', 'long'), 'replay': (), 'p2p-wrap': ('--wrap-part', '3')},
+    {'p2p-pressure': ('--case-jobs', '2'), 'p2p': ('--mesh-only', 'long'), 'replay': (), 'p2p-wrap': ('--wrap-part', '3')},
     {'oracle': (), 'handshake': (), 'queue': (), 'sync-floor': (), 'p2p-wrap': ('--wrap-part', '4')},
 )
 

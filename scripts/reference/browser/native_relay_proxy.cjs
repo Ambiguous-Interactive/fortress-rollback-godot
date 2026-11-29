@@ -198,6 +198,29 @@ function proxyCaptureIncomplete(sockets, refused) {
   return !sockets.length || refused > 0 || sockets.some(socket => socket.error || socket.omitted || socket.skipped || socket.rejected);
 }
 
+function withinCapture(at, cutoff) {
+  return Number.isFinite(at) && Number.isFinite(cutoff) && at >= 0 && at <= cutoff;
+}
+
+function decoderCaptureIncomplete(page, family, sender, messages) {
+  if (page.omitted || page.skipped) return true;
+  const omitted = page.raw_omitted[family];
+  if (!Number.isSafeInteger(omitted) || omitted < 0) return true;
+  const evictions = page.raw_evicted_through_ms[family];
+  if (page.capture_at_ms === undefined) return Object.keys(page.raw_evicted_through_ms).length !== 0 || omitted !== 0;
+  if (messages.some(({ at_ms }) => !withinCapture(at_ms, page.capture_at_ms))) return true;
+  if (family === 'sync') return evictions !== undefined || omitted !== 0;
+  if (!Object.hasOwn(evictions ?? {}, sender)) return true;
+  const evicted = evictions[sender];
+  return evicted !== null && (!Number.isFinite(evicted) || messages.some(({ at_ms }) => evicted >= at_ms));
+}
+
+function validSyncRecord(packet) {
+  return Number.isSafeInteger(packet?.ordinal) && Number.isFinite(packet.at_ms)
+    && (packet.kind === 0 || packet.kind === 1) && typeof packet.sender === 'string' && typeof packet.recipient === 'string'
+    && Number.isSafeInteger(packet.envelope_bytes) && typeof packet.envelope_sha256 === 'string';
+}
+
 function joinRelayReceive(joined, proxy, pages, room) {
   const carriers = new Map();
   const pageStreams = {};
@@ -205,16 +228,25 @@ function joinRelayReceive(joined, proxy, pages, room) {
     if (!page?.carriers) continue;
     if (page.room !== room) continue;
     const { events, ...coverage } = page.carriers;
-    pageStreams[page.local] = { ...coverage, started_ms: page.carrier_capture_started_ms,
-      raw_omitted: Object.fromEntries(Object.entries(page.streams.raw).map(([family, stream]) => [family, stream.omitted])) };
+    const raw = Object.entries(page.streams.raw);
+    const cutoff = page.capture_at_ms;
+    const raw_omitted = {};
     const decoded = new Map();
-    for (const stream of Object.values(page.streams.raw)) {
-      for (const packet of stream.events ?? []) if (packet.carrier_ordinal !== undefined) decoded.set(packet.carrier_ordinal, packet);
+    for (const [family, stream] of raw) {
+      if (!Array.isArray(stream.events) || (cutoff !== undefined && stream.events.some(packet => !withinCapture(packet?.at_ms, cutoff)))) continue;
+      if (family === 'sync' && (!Number.isSafeInteger(stream.count) || stream.count - stream.events.length !== stream.omitted
+        || !stream.events.every(validSyncRecord))) continue;
+      raw_omitted[family] = stream.omitted;
+      for (const packet of stream.events) if (packet?.carrier_ordinal !== undefined) decoded.set(packet.carrier_ordinal, packet);
     }
+    pageStreams[page.local] = { ...coverage, started_ms: page.carrier_capture_started_ms, capture_at_ms: page.capture_at_ms, raw_omitted,
+      raw_evicted_through_ms: Object.fromEntries(raw.filter(([, stream]) => stream.evicted_through_ms !== undefined)
+        .map(([family, stream]) => [family, stream.evicted_through_ms])) };
     for (const event of events) {
       const id = `${page.local}/${event.carrier_sha256}`;
       if (!carriers.has(id)) carriers.set(id, []);
-      carriers.get(id).push({ ...event, decoded: decoded.get(event.ordinal) });
+      const rawPacket = cutoff === undefined || withinCapture(event.at_ms, cutoff) ? decoded.get(event.ordinal) : undefined;
+      carriers.get(id).push({ ...event, decoded: rawPacket });
     }
   }
   const byStamp = new Map();
@@ -252,7 +284,7 @@ function joinRelayReceive(joined, proxy, pages, room) {
       else first_unobserved = 'browser_message';
     } else if (!message.some(event => event.decoded)) {
       if (proxyIncomplete) coverage_gap = 'proxy_capture';
-      else if (browserCoverage.omitted || browserCoverage.skipped || browserCoverage.raw_omitted[row.family]) coverage_gap = 'decoder_capture';
+      else if (decoderCaptureIncomplete(browserCoverage, row.family, sender, message)) coverage_gap = 'decoder_capture';
       else first_unobserved = 'relay_decode';
     }
     return { sender, recipient, epoch, seq, kind, envelope_sha256, envelope_bytes, proxy: proxyMatches,

@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Run actual upstream P2P mesh and shipped Godot byte sessions, twice each."""
-from concurrent.futures import ProcessPoolExecutor
 from copy import deepcopy
 import hashlib
 import json
 from functools import partial
-from multiprocessing import get_context
 from pathlib import Path
 import subprocess
 import sys
@@ -14,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'reference'))
 from fetch import ROOT, CACHE, digest, load_manifest, sources
 from receipt_arguments import OwnedReceiptParser, preview_arguments
 from run import setup_rust, rust_environment
-from launch import executable_fingerprint, execute, git_identity, require_unchanged
+from launch import executable_fingerprint, execute, git_identity, qualify_cases, require_unchanged
 from engine_path import resolve_engine
 from p2p_contract import validate, validate_scenario, compare, REVISION
 from p2p_controls import process_controls
@@ -588,14 +586,6 @@ def qualify_case(binary, engine, output, source_revision, seed, case):
 
 
 
-def qualify_cases(qualify, cases, jobs):
-    if jobs == 1 or len(cases) < 2:
-        yield from map(qualify, cases.items())
-        return
-    with ProcessPoolExecutor(max_workers=jobs, mp_context=get_context('spawn')) as workers:
-        yield from workers.map(qualify, cases.items())
-
-
 def source_files():
     return [*(ROOT / 'addons/fortress_rollback/core').glob('*.gd'), *(ROOT / 'addons/fortress_rollback/protocol').glob('*.gd'),
         *(ROOT / 'tests/oracle').glob('*.gd'), *Path(__file__).parent.glob('*.py'), *FIXTURES.glob('*'),
@@ -726,7 +716,7 @@ def run(args, wrap_only, artifact=None):
         if include_fleet:
             fleet_evidence = p2p_fleet.qualify(binary, fleet_binary, engine, trees['fortress'], source_revision, args.output)
         else:
-            fleet_evidence = {'wide_pressure': p2p_wide_pressure.qualify(binary, fleet_binary, engine, source_revision, args.output)}
+            fleet_evidence = {'wide_pressure': p2p_wide_pressure.qualify(binary, fleet_binary, engine, source_revision, args.output, args.case_jobs)}
         evidence.append(dict(fleet_evidence, planner_identity=fleet_identity, planner_features=['fleet-oracle']))
     if artifact is not None:
         evidence.append(p2p_artifact.replay(binary, engine, artifact_scenario, args.output,

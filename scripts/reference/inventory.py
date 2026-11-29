@@ -308,7 +308,7 @@ def binding_errors(ledger: dict, bundles: list, commit: str, pins_digest: str) -
     return errors
 
 
-def release_decision_errors(identity: str, item, source_revision: str) -> list[str]:
+def release_decision_errors(identity: str, item, source_revision: str, *, release=True) -> list[str]:
     """Check a release decision independently of the available receipts."""
     if not isinstance(item, dict) or item.get("status") not in STATES:
         return [f"Invalid status: {identity}"]
@@ -316,9 +316,10 @@ def release_decision_errors(identity: str, item, source_revision: str) -> list[s
     status, applicability = item["status"], item.get("applicability")
     if status == "pending" or applicability == "unknown":
         errors.append(f"Unreviewed behavior blocks release: {identity}")
-    if status == "deferred" or (applicability == "supported" and status != "covered"):
+    if (release and status == "deferred") or (applicability == "supported" and status != "covered"):
         errors.append(f"Uncovered supported or deferred behavior blocks release: {identity}")
-    required_applicability = {"covered": "supported", "not-applicable": "excluded", "intentional-divergence": "divergent"}
+    required_applicability = {"covered": "supported", "deferred": "deferred", "not-applicable": "excluded",
+                              "intentional-divergence": "divergent"}
     if status in required_applicability and applicability != required_applicability[status]:
         errors.append(f"Status and applicability disagree: {identity}")
     rationale = item.get("rationale")
@@ -334,13 +335,55 @@ def release_decision_errors(identity: str, item, source_revision: str) -> list[s
     return errors
 
 
+def scoped_decisions(ledger: dict, inventory: dict, *, release=False) -> tuple[dict, list[str]]:
+    """Validate named semantic decisions within discovered source families."""
+    families = {record["id"]: record for record in inventory["records"]}
+    scopes, errors = {}, []
+    decisions = ledger.get("decisions", {})
+    for family, item in decisions.items():
+        if not isinstance(item, dict) or "scopes" not in item:
+            continue
+        record = families.get(family)
+        if record is None or not isinstance(item["scopes"], dict) or not item["scopes"]:
+            errors.append(f"{family}: scopes require a discovered source family and a nonempty object")
+            continue
+        marker_lines = {line for _, line, _ in record["markers"]}
+        for name, scope in item["scopes"].items():
+            identity = f"{family}::{name}"
+            if identity in decisions:
+                errors.append(f"{identity}: scope conflicts with a source family decision")
+                continue
+            if not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", name) or not isinstance(scope, dict):
+                errors.append(f"{identity}: invalid scope identity or decision")
+                continue
+            scope_errors = release_decision_errors(identity, scope, record["source_revision"], release=release)
+            if scope.get("source_sha256") != record["source_sha256"]:
+                scope_errors.append(f"{identity}: scope source hash differs from the discovered family")
+            lines = scope.get("source_markers")
+            if not isinstance(lines, list) or not lines or any(type(line) is not int or line not in marker_lines for line in lines):
+                scope_errors.append(f"{identity}: scope source markers are absent from the discovered family")
+            if scope_errors:
+                errors.extend(scope_errors)
+            else:
+                scopes[identity] = scope
+    if scopes or errors:
+        for identity in sorted(decisions.keys() - families.keys()):
+            errors.append(f"{identity}: decision is absent from the discovered source families")
+    return scopes, errors
+
+
+def inventory_matches(recorded, expected) -> bool:
+    """Compare JSON values without equating different JSON number and boolean types."""
+    return json.dumps(recorded, sort_keys=True) == json.dumps(expected, sort_keys=True)
+
+
 def validate(ledger: dict, inventory: dict, release: bool = False) -> list[str]:
     errors = identity_errors(ledger)
     if release:
         errors.append("Source-family schema is discovery evidence only; semantic coverage certification is not implemented")
     if ledger.get("schema_version") != 1:
         errors.append("Unsupported parity ledger schema")
-    if ledger.get("inventory") != inventory:
+    if not inventory_matches(ledger.get("inventory"), inventory):
         old = ledger.get("inventory", {}).get("files", {})
         current = inventory["files"]
         errors.append("Source inventory drift: " + json.dumps({
@@ -351,6 +394,8 @@ def validate(ledger: dict, inventory: dict, release: bool = False) -> list[str]:
     if not isinstance(decisions, dict) or set(decisions) != expected:
         errors.append("Decision identities differ from discovered source families")
         return errors
+    _, scope_errors = scoped_decisions(ledger, inventory, release=release)
+    errors.extend(scope_errors)
     for identity, item in decisions.items():
         if not isinstance(item, dict) or item.get("status") not in STATES:
             errors.append(f"Invalid status: {identity}")

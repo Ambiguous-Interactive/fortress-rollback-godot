@@ -1664,6 +1664,88 @@
         "reviewer": "Codex source audit; fresh-context adversarial review completed in session 005",
         "revision": "f13cd5c0f2815926785a395947e18da0dbea0dd8"
       },
+      "scopes": {
+        "blank-prediction": {
+          "applicability": "excluded",
+          "port_test_ids": [],
+          "rationale": "The pinned queue hardcodes RepeatLastConfirmed. BlankPrediction is a standalone Rust strategy with no queue configuration point and is outside the GDScript supported surface.",
+          "review": {
+            "evidence": "docs/input-queue.md#prediction-strategy-applicability",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            110,
+            119,
+            142,
+            167
+          ],
+          "source_sha256": "0711bff8dd43fb6f2ca45c98e50dc1d45627044c32fae5f593db690a21dc39ac",
+          "status": "not-applicable"
+        },
+        "custom-strategy": {
+          "applicability": "excluded",
+          "port_test_ids": [],
+          "rationale": "The standalone Rust extension trait has no queue configuration point. The GDScript queue supplies a fixed deterministic predictor instead of a custom strategy callback.",
+          "review": {
+            "evidence": "docs/input-queue.md#prediction-strategy-applicability",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            21,
+            56,
+            67,
+            80
+          ],
+          "source_sha256": "0711bff8dd43fb6f2ca45c98e50dc1d45627044c32fae5f593db690a21dc39ac",
+          "status": "not-applicable"
+        },
+        "repeat-last-confirmed": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::prediction",
+            "res://tests/unit/test_input_queue.gd::ownership"
+          ],
+          "rationale": "The production GDScript queue falls back to the configured neutral bytes before any actual sample and repeats the latest actual sample when prediction begins. Prediction stays independently owned and follows the same rule for every queue.",
+          "review": {
+            "evidence": "docs/input-queue.md#prediction-strategy-applicability",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            91,
+            100,
+            154,
+            167
+          ],
+          "source_sha256": "0711bff8dd43fb6f2ca45c98e50dc1d45627044c32fae5f593db690a21dc39ac",
+          "status": "covered"
+        },
+        "rust-traits": {
+          "applicability": "excluded",
+          "port_test_ids": [],
+          "rationale": "Display, Debug and Copy for zero-sized Rust strategy values and Send/Sync bounds for the trait are Rust interface guarantees. The GDScript predictor preserves deterministic output and independent input-byte ownership through the repeat-last-confirmed scope.",
+          "review": {
+            "evidence": "docs/input-queue.md#prediction-strategy-applicability",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            67,
+            94,
+            113,
+            185,
+            192,
+            199,
+            204,
+            209,
+            218
+          ],
+          "source_sha256": "0711bff8dd43fb6f2ca45c98e50dc1d45627044c32fae5f593db690a21dc39ac",
+          "status": "not-applicable"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/json.rs": {

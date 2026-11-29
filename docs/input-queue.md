@@ -124,12 +124,27 @@ The ADR's idempotent submission wrapper is also distinct from Rust queue-level
 duplicate rejection. Compare supported legal queue traces directly; test the
 additional Godot validation and ownership contracts independently.
 
-## Deferred modes and acceptance evidence
+## Prediction strategy applicability
 
-The exported Rust `BlankPrediction` and custom `PredictionStrategy` implementations
-are standalone strategy APIs. The audited queue has no strategy-selection field;
-its reads hardcode repeat-last prediction. The first Godot tier supports that
-behavior only. Do not infer selectable queue strategies from those exports.
+The [pinned strategy module](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/prediction.rs#L67)
+defines repeat-last, blank and custom strategies. The
+[pinned queue](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L1052)
+uses repeat-last at the start of a prediction episode. The GDScript queue
+predicts its configured neutral bytes before the first actual sample. It
+uses the latest actual bytes for a new episode and keeps those bytes stable
+through that episode. The `prediction` and `ownership` cases in
+[the queue suite](../tests/unit/test_input_queue.gd) cover that behavior,
+including a nonzero neutral sample and caller mutation.
+
+Blank prediction and custom strategies are standalone Rust APIs outside
+the current GDScript surface. The pinned queue offers no strategy selector.
+Rust trait diagnostics, copying zero-sized strategy values and the trait's
+thread-safety bounds are specific to that interface. The GDScript tests check
+deterministic selection and owned input bytes. The
+[semantic ledger scopes](reference/INVENTORY.md#scoped-queue-source-audit)
+record the decisions under the prediction task.
+
+## Deferred modes and acceptance evidence
 
 Frozen queues, agreed freeze frames, thaw/reset-to-frame, coordinated-drop
 backfill, retained-floor recovery and hot-join lifecycle require separate semantic
