@@ -108,6 +108,16 @@ remain behavioral obligations of each codec. The native backend runs the
 upstream codec directly. The ledger records these distinctions as scoped source
 inspection. P1 still owns whole-family coverage and release evidence.
 
+## Scoped SignalFish lifecycle audit
+
+The [membership contract](../signalfish-membership.md#freeze-membership-and-configure-a-peer)
+links the pinned SDK and server lifecycle code. The SDK filters roster events
+using the server epoch. Its public binary signal omits per-packet epochs, so
+the adapter requires a new rollback lifetime after an accepted reconnect of a
+frozen member. The existing [lifecycle witnesses](../signalfish-membership.md#room-departure-and-process-death-end-the-session)
+track the observable restart fence. Transparent replacement remains S4 work.
+This source inspection covers the roster and binary-signal boundary.
+
 ## Remaining B2 requirements
 
 Issue 13 stays open. The next source audit must:
