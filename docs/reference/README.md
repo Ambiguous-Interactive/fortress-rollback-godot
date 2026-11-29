@@ -275,7 +275,9 @@ of Godot. For `scripts/oracle/spectator_runtime.py::check`, the spectator
 launcher receipt must include both production observations, all comparison
 groups and the controls on the declared Godot engine. The verifier checks the
 full source inventory, the pinned editor, the model and the raw Rust and Godot
-observations in the model launcher's `runtime/` directory. Model-only execution cannot verify that
+observations in the model launcher's `runtime/` directory. It reconstructs the
+formal projections, checks TLC configurations and matches logged completion
+or rejection to each trace. Model-only execution cannot verify that
 mapping. Use seed 0 for both Python receipt types.
 
 ```sh
@@ -284,7 +286,8 @@ python3 scripts/oracle/spectator_launch.py --godot "$editor" --output "$evidence
 ```
 
 Use the model's output directory as the bundle's artifact directory. Keep
-`receipt.json` beside `runtime/` and copy `python-unittest.json` beside them. The bundle's `run_id` is the canonical
+the receipt, observations, models, configurations and logs in their original
+locations. Copy `python-unittest.json` beside `receipt.json`. The bundle's `run_id` is the canonical
 digest of its results array and `ledger_sha256` pins the exact ledger bytes,
 so tampered results and bundles certified against an older ledger fail. With
 `semantic_audit_complete` set, the verifier rebuilds the inventory from the

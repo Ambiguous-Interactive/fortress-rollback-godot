@@ -121,6 +121,19 @@ def validate_bundle(value):
     return value
 
 
+TRACE_CONFIG = 'INIT Init\nNEXT Next\nINVARIANT Safety\n'
+
+
+def projected_module(trace, aligned=False, hide_startup=False):
+    projected = module(trace, aligned)
+    if hide_startup:
+        anchor = 'framesBehind |-> 1, inCatchupMode |-> FALSE'
+        if anchor not in projected:
+            raise ValueError('missing startup backlog control anchor')
+        projected = projected.replace(anchor, 'framesBehind |-> 0, inCatchupMode |-> FALSE', 1)
+    return projected
+
+
 def run_trace(trace, output, jar, label, expect_ok=True, deadlock_cursor=None, aligned=False, hide_startup=False, *, upstream):
     directory = output / label
     directory.mkdir(parents=True, exist_ok=True)
@@ -131,20 +144,15 @@ def run_trace(trace, output, jar, label, expect_ok=True, deadlock_cursor=None, a
         model = repair_model(model)
     source.write_text(model)
     generated = directory / 'SpectatorRuntime.tla'
-    projected = module(trace, aligned)
-    if hide_startup:
-        anchor = 'framesBehind |-> 1, inCatchupMode |-> FALSE'
-        if anchor not in projected:
-            raise ValueError('missing startup backlog control anchor')
-        projected = projected.replace(anchor, 'framesBehind |-> 0, inCatchupMode |-> FALSE', 1)
-    generated.write_text(projected)
+    generated.write_text(projected_module(trace, aligned, hide_startup))
     config = directory / 'SpectatorRuntime.cfg'
-    config.write_text('INIT Init\nNEXT Next\nINVARIANT Safety\n')
+    config.write_text(TRACE_CONFIG)
     command = ['java', '-XX:+UseParallelGC', '-jar', str(jar), '-config', str(config.resolve()), '-workers', '1',
                '-metadir', str((directory / 'states').resolve()), str(generated.resolve())]
     result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', timeout=60)
     log = result.stdout + result.stderr
-    (directory / 'tlc.log').write_text(log)
+    log_path = directory / 'tlc.log'
+    log_path.write_text(log)
     if expect_ok:
         if result.returncode or 'No error has been found' not in log:
             raise ValueError(f'{label}: runtime spectator trace rejected; inspect tlc.log')
@@ -155,7 +163,8 @@ def run_trace(trace, output, jar, label, expect_ok=True, deadlock_cursor=None, a
         cursors = re.findall(r'^cursor = (\d+)$', log, re.MULTILINE)
         if not cursors or int(cursors[-1]) != deadlock_cursor:
             raise ValueError(f'{label}: rejection occurred at an unexpected transition')
-    return {'passed': True, 'returncode': result.returncode, 'trace_sha256': digest(generated), 'model_sha256': digest(source)}
+    return {'passed': True, 'returncode': result.returncode, 'trace_sha256': digest(generated), 'model_sha256': digest(source),
+            'config_sha256': digest(config), 'log_sha256': digest(log_path)}
 
 
 

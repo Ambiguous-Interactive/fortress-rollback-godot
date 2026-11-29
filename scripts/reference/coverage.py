@@ -76,8 +76,20 @@ def digest_bytes(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def parse_json(contents):
+    def unique_object(pairs):
+        value = {}
+        for key, entry in pairs:
+            if key in value:
+                raise ValueError(f'duplicate JSON key: {key}')
+            value[key] = entry
+        return value
+
+    return json.loads(contents, object_pairs_hook=unique_object)
+
+
 def load_json(path):
-    return json.loads(Path(path).read_text(encoding='utf-8'))
+    return parse_json(Path(path).read_bytes())
 
 
 def canonical_results_digest(results):
@@ -181,9 +193,9 @@ def mapping_errors(supported, godot, gate_engine):
 
 def receipt_errors(artifact_bytes, origin, identity, commit, pins_digest, engine, seed, *, registered, spectator):
     try:
-        receipt = json.loads(artifact_bytes)
-    except ValueError:
-        return [f'{origin}: artifact is not a launcher receipt']
+        receipt = parse_json(artifact_bytes)
+    except ValueError as error:
+        return [f'{origin}: artifact is not an unambiguous launcher receipt: {error}']
     match = IDENTITY_PATTERN.fullmatch(identity)
     if script := match.group('script'):
         error = python_coverage.receipt_error(receipt, script, match.group('qualname'), REPO, commit, pins_digest,
@@ -217,7 +229,7 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
     if bundle.get('ledger_sha256') != digest_bytes(ledger_bytes):
         reasons.append('bundle certifies a different parity ledger '
                        f'(expected {digest_bytes(ledger_bytes)}, got {bundle.get("ledger_sha256")})')
-    ledger = json.loads(ledger_bytes)
+    ledger = parse_json(ledger_bytes)
     source = (ledger.get('inventory') or {}).get('source') or {}
     revision = source.get('revision') if isinstance(source, dict) else None
     if not revision:
