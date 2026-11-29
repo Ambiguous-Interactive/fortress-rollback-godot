@@ -1,5 +1,6 @@
 """Qualify first-divergence reduction against individual production peer faults."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from difflib import unified_diff
 import json
@@ -122,17 +123,23 @@ def verify_control(binary, engine, project, output, control, source_revision):
                 diagnostic_outgoing_origins=outgoing, unmutated=matched, minimized_unmutated=matched_minimized, mutant=reproduced)
 
 
-def qualify(binary, engine, output, *, source_revision):
-    output = output / 'control-peer-mutations'
-    output.mkdir(exist_ok=True)
+@contextmanager
+def disposable_project():
     scratch = artifact.ROOT / '.cache/scratch'
     scratch.mkdir(parents=True, exist_ok=True)
-    results = {}
     with TemporaryDirectory(prefix='p2p-mutations-', dir=scratch) as directory:
         project = Path(directory)
         copy2(artifact.ROOT / 'project.godot', project)
         for relative in ('addons/fortress_rollback', 'tests/oracle'):
             copytree(artifact.ROOT / relative, project / relative)
+        yield project
+
+
+def qualify(binary, engine, output, *, source_revision):
+    output = output / 'control-peer-mutations'
+    output.mkdir(exist_ok=True)
+    results = {}
+    with disposable_project() as project:
         for name, control in CONTROLS.items():
             case_output = output / name
             case_output.mkdir(exist_ok=True)

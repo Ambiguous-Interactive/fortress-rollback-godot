@@ -17,6 +17,7 @@ from sync_floor_launch import parse_godot
 OBSERVER = 'tests/oracle/sync_floor_trace.gd'
 FRAMES = MAX_PREDICTION + 1
 ADVANCE = 'advance_status'
+CONFIRMED = 'read_confirmed'
 INITIAL_STATE = state_bytes(0, 8173, 0, 0)
 
 
@@ -73,6 +74,48 @@ def warm_schedules(revision):
         yield name, scenario(revision, operations), original
 
 
+def wrapped_schedules(revision):
+    """Replay a warm repair, reuse the input ring, then exhaust a second prediction cut."""
+    cut = QUEUE_CAPACITY + 2
+    retry_frame = cut + MAX_PREDICTION - 1
+    for first, second, left, right in product(range(FRAMES), range(FRAMES), (False, True), (False, True)):
+        name = f'wrapped-{first}-{second}-match-{int(left)}{int(right)}'
+        original = [(1 + frame % 2, 17 + frame, 29 + frame) for frame in range(retry_frame + 3)]
+        before_cut = original[cut - 1]
+        suffix = (before_cut[1] if left else 1, before_cut[2] if right else 2)
+        for frame in range(cut, retry_frame + 1):
+            original[frame] = (original[frame][0], *suffix)
+
+        operations = []
+        for frame, row in enumerate(original):
+            operations.append(dict(kind='submit', player=0, frame=frame, bytes=f'{row[0]:02x}'))
+            delayed = []
+            for player, release in enumerate((first, second), 1):
+                if frame < cut or frame > retry_frame:
+                    if player == 1 and frame == 1:
+                        continue
+                    start = 1 if player == 1 and frame == 2 else frame
+                elif release == FRAMES - 1:
+                    if frame == retry_frame:
+                        delayed.extend(receive(player, incoming, original) for incoming in range(cut, frame + 1))
+                    continue
+                elif frame < cut + release:
+                    continue
+                else:
+                    start = cut if frame == cut + release else frame
+                operations.extend(receive(player, incoming, original) for incoming in range(start, frame + 1))
+            operations.append(dict(kind=ADVANCE))
+            if delayed:
+                operations.extend(delayed)
+                operations.append(dict(kind=ADVANCE))
+
+            if frame in (0, QUEUE_CAPACITY, retry_frame):
+                # A modulo slot must stop answering for its old frame when reused.
+                operations.extend(dict(kind=CONFIRMED, player=player, frame=tag)
+                                  for player, tag in product(range(PLAYERS), sorted({max(0, frame - QUEUE_CAPACITY), frame})))
+        yield name, scenario(revision, operations), original
+
+
 def prefix_states(rows):
     states = [INITIAL_STATE]
     for row in rows:
@@ -93,6 +136,12 @@ def expected_trace(scenario, original):
         kind = operation['kind']
         record = dict(index=index, **operation)
         records.append(record)
+        if kind == CONFIRMED:
+            samples = actual[operation['player']]
+            frame = operation['frame']
+            resident = max(0, len(samples) - QUEUE_CAPACITY) <= frame < len(samples)
+            record['bytes'] = f'{samples[frame]:02x}' if resident else None
+            continue
         if kind != ADVANCE:
             samples = actual[operation['player']]
             if operation['frame'] != len(samples):
@@ -177,6 +226,31 @@ def warm_controls(trace):
     )
 
 
+def wrapped_controls(trace):
+    records = trace['operations']
+    before, after = (row for row in records if row.get('pending_before', -1) >= 0)
+    old_snapshot = before['requests'][0]
+    new_snapshot = after['requests'][0]
+    distance = new_snapshot['frame'] - old_snapshot['frame']
+    if (old_snapshot['kind'] != 'load' or new_snapshot['kind'] != 'load'
+            or distance <= 0 or distance % (MAX_PREDICTION + 1) != 0
+            or old_snapshot['state_bytes'] == new_snapshot['state_bytes']):
+        raise ValueError('missing same-slot rollback snapshot reuse')
+
+    def stale_load(record):
+        record['requests'][0].update(state_bytes=old_snapshot['state_bytes'], checksum=old_snapshot['checksum'])
+
+    outcomes = [('stale_wrapped_load', after, 'requests', stale_load)]
+    stale_tags = [row for row in records if row['kind'] == CONFIRMED and row['player'] == 1 and row['bytes'] is None]
+    for name, stale_tag in zip(('stale_wrapped_input_tag', 'stale_refilled_input_tag'), stale_tags, strict=True):
+        new_tag = records[stale_tag['index'] + 1]
+        if (new_tag['kind'] != CONFIRMED or new_tag['player'] != stale_tag['player']
+                or new_tag['frame'] != stale_tag['frame'] + QUEUE_CAPACITY or new_tag['bytes'] is None):
+            raise ValueError('missing confirmed input slot reuse')
+        outcomes.append((name, stale_tag, 'bytes', lambda row, value=new_tag['bytes']: row.update(bytes=value)))
+    return outcomes
+
+
 def controls(trace, name, mutations):
     outcomes = {}
     for control, row, field, mutate in mutations:
@@ -215,23 +289,15 @@ def source_hashes():
     return {str(path.relative_to(ROOT)): digest(path) for path in sorted(files)}
 
 
-def run(args):
-    receipt = args.output / 'receipt.json'
-    receipt.unlink(missing_ok=True)
-    identity = git_identity()
-    sources = source_hashes()
-    revision = load_manifest()['sources']['fortress']['revision']
-    engine = resolve_engine(args.godot)
-    engine_hash = executable_fingerprint(engine)
-    authored = [*schedules(revision), *warm_schedules(revision)]
-    artifact = args.output / 'schedules.json'
+def run_profile(engine, revision, output, authored, controls_by_case, prefix=''):
+    artifact = output / f'{prefix}schedules.json'
     artifact.write_text(json.dumps(dict(format=1, cases=[dict(name=name, scenario=scenario) for name, scenario, _ in authored])) + '\n')
     artifact_hash = digest(artifact)
     command = [str(engine), '--headless', '--path', str(ROOT), '--script', f'res://{OBSERVER}', '--',
                '--source-revision', revision, '--bundle', str(artifact.resolve())]
     observed = []
     for repeat in (1, 2):
-        stdout, stderr = execute(command, args.output / f'godot-{repeat}.log')
+        stdout, stderr = execute(command, output / f'{prefix}godot-{repeat}.log')
         result = parse_godot(stdout, stderr)
         if (not isinstance(result, dict) or set(result) != {'format', 'cases'} or type(result['format']) is not int or result['format'] != 1
                 or not isinstance(result['cases'], list) or len(result['cases']) != len(authored)):
@@ -260,28 +326,48 @@ def run(args):
             for row in advances for request in row['requests'])
         loads += sum(request['kind'] == 'load' for row in advances for request in row['requests'])
         matches.update(matching_release_sizes(trace['operations']))
-        if name == 'release-4-4-bits-10-01':
-            outcomes.update(controls(trace, name, cold_controls(trace)))
-        if name == 'warm-4-5-match-00':
-            outcomes.update(controls(trace, name, warm_controls(trace)))
+        if name in controls_by_case:
+            outcomes.update(controls(trace, name, controls_by_case[name](trace)))
     counts = dict(cases=len(authored), advance_attempts=attempts, stalls=stalls, loads=loads, distinct_advance_states=len(states),
                   matching_single_slot_releases=matches[1], matching_two_slot_releases=matches[2],
                   repair_only_attempts=repair_only, warm_prediction_callbacks=warm_predictions)
-    if tuple(counts.values()) != (500, 2680, 180, 485, 146, 220, 11, 4, 284) or len(outcomes) != 7:
-        raise ValueError(f'incomplete prediction coverage: {counts}')
-    path = args.output / 'godot-traces.json'
+    path = output / f'{prefix}godot-traces.json'
     path.write_text(json.dumps(dict(format=1, cases=observed[0]), sort_keys=True) + '\n')
-    version, _ = execute([str(engine), '--version'], args.output / 'engine-version.log')
     require_unchanged('prediction schedules', artifact_hash, digest(artifact))
+    print(f'prediction exploration: {counts}, {len(outcomes)} controls passed', flush=True)
+    return dict(**counts, schedules_sha256=artifact_hash, traces_sha256=digest(path), controls=outcomes)
+
+
+def require_coverage(profile, result, expected, control_count):
+    counts = tuple(value for key, value in result.items() if key not in ('schedules_sha256', 'traces_sha256', 'controls'))
+    if counts != expected or len(result['controls']) != control_count:
+        raise ValueError(f'incomplete {profile} prediction coverage: {counts}')
+
+
+def run(args):
+    receipt = args.output / 'receipt.json'
+    receipt.unlink(missing_ok=True)
+    identity = git_identity()
+    sources = source_hashes()
+    revision = load_manifest()['sources']['fortress']['revision']
+    engine = resolve_engine(args.godot)
+    engine_hash = executable_fingerprint(engine)
+    startup = run_profile(engine, revision, args.output, [*schedules(revision), *warm_schedules(revision)], {
+        'release-4-4-bits-10-01': cold_controls, 'warm-4-5-match-00': warm_controls,
+    })
+    require_coverage('startup', startup, (500, 2680, 180, 485, 146, 220, 11, 4, 284), 7)
+    wrapped = run_profile(engine, revision, args.output, list(wrapped_schedules(revision)), {
+        'wrapped-4-4-match-00': wrapped_controls,
+    }, prefix='wrapped-')
+    require_coverage('wrapped', wrapped, (100, 1736, 36, 176, 55, 60, 4, 4, 384), 3)
+    version, _ = execute([str(engine), '--version'], args.output / 'engine-version.log')
     require_unchanged('prediction sources', sources, source_hashes())
     require_unchanged('prediction engine', engine_hash, executable_fingerprint(engine))
     require_unchanged('repository identity', identity, git_identity())
-    receipt.write_text(json.dumps({'format': 1, 'passed': True, 'complete': True, **identity, **counts,
+    receipt.write_text(json.dumps({'format': 2, 'passed': True, 'complete': True, **identity, **startup, 'wrapped': wrapped,
                                    'upstream_revision': revision, 'engine': version.strip(), 'engine_sha256': engine_hash['sha256'],
                                    'engine_identity': engine_hash,
-                                   'fresh_processes': 2, 'source_sha256': sources, 'schedules_sha256': artifact_hash,
-                                   'traces_sha256': digest(path), 'controls': outcomes}, indent=2) + '\n')
-    print(f'prediction exploration: {counts}, {len(outcomes)} controls passed', flush=True)
+                                   'fresh_processes_per_profile': 2, 'source_sha256': sources}, indent=2) + '\n')
 
 
 def main():

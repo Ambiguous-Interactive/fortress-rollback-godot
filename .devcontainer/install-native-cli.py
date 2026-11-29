@@ -19,11 +19,16 @@ from urllib.parse import urlsplit
 
 
 class PublicationPending(Exception):
-    """A known native dependency is not fully published yet."""
+    """The selected release or a matching native dependency is unavailable."""
 
 
 QUERY_CREDENTIALS = re.compile(r'(https?://[^\s?#]+)\?[^\s]*')
+NPM_URL_PASSWORD = re.compile(r'^(https?://[^:/?#@\s]*:)[^/?#@\s]+(?=@)')
 NPM_ERROR = re.compile(r'npm (?:ERR!|error) code ([A-Z0-9_]+)')
+ERROR_CODE_PREFIX = re.compile(r'^npm (?:ERR!|error) code\b')
+# The request delimiter identifies competing archive diagnostics with malformed requests.
+ARCHIVE_ERROR_PREFIX = re.compile(r'^npm (?:ERR!|error) 404 .*? - ')
+ARCHIVE_GET = re.compile(r'GET (https?://\S+)(?:[ \t]+- .*)?[ \t]*')
 PACKAGE_VERSION = re.compile(r'(?<![A-Za-z0-9_@/.+-])(@[a-z0-9._-]+/[a-z0-9._-]+@[0-9A-Za-z.+_-]+)(?![A-Za-z0-9_@/.+-])')
 PUBLICATION_ERRORS = {'ETARGET', 'E404'}
 SAFE_NPM_ERRORS = PUBLICATION_ERRORS | {'E401', 'EACCES'}
@@ -31,6 +36,7 @@ PHASE_UNKNOWN = 'no registry or wrapper postinstall evidence observed'
 PHASE_REGISTRY = 'registry activity observed; wrapper postinstall start unobserved'
 PHASE_POSTINSTALL = 'wrapper postinstall started; completion unobserved'
 PHASE_POSTINSTALL_DONE = 'wrapper postinstall completed; subsequent phase unclassified'
+WRAPPER_ARCHIVE_MISSING = 'npm HTTP 404 on the selected wrapper archive'
 LIFECYCLE_RECORDS = (PHASE_POSTINSTALL, PHASE_POSTINSTALL_DONE)
 JOURNAL_FULL = '...[journal truncated at the byte budget]'
 HTTP_STATUS = r'[1-5][0-9]{2}|\(status unreported\)'
@@ -38,6 +44,7 @@ ERROR_CODE = '|'.join(sorted(SAFE_NPM_ERRORS))
 SAFE_JOURNAL_RECORD = re.compile('|'.join((
     f'npm HTTP GET (?:{HTTP_STATUS}); (?:' + '|'.join((PHASE_REGISTRY, *LIFECYCLE_RECORDS)) + ')',
     *LIFECYCLE_RECORDS,
+    WRAPPER_ARCHIVE_MISSING,
     f'npm error code (?:{ERROR_CODE})(?:, (?:{ERROR_CODE})){{0,3}}',
     r'npm error \(details omitted\)',
     re.escape(JOURNAL_FULL),
@@ -69,6 +76,15 @@ def redact_query_strings(text):
     and timeout diagnostics never print one.
     """
     return QUERY_CREDENTIALS.sub(r'\1?<redacted>', text)
+
+
+def archive_get_url(line):
+    """Read the request after the first delimiter, before any response text."""
+    prefix, separator, request = line.partition(' - ')
+    if not separator or not ARCHIVE_ERROR_PREFIX.fullmatch(prefix + separator) or ' - GET ' in request:
+        return None
+    match = ARCHIVE_GET.fullmatch(request)
+    return match[1] if match else None
 
 
 def journal_path(package):
@@ -158,15 +174,19 @@ def journal_tail(package):
 class InstallEvidence:
     """Extract bounded diagnostics without retaining registry URLs or script output."""
 
-    def __init__(self, wrapper, publication_specs):
+    def __init__(self, wrapper, publication_specs, wrapper_archive=None):
         self.wrapper = wrapper
         self.publication_specs = publication_specs
+        # npm masks the password when rendering the error. Keep every other byte for comparison.
+        self.wrapper_archive_urls = (wrapper_archive, NPM_URL_PASSWORD.sub(r'\1***', wrapper_archive)) if isinstance(wrapper_archive, str) else ()
         self.registry = False
         self.postinstall_started = False
         self.postinstall_completed = False
-        self.publication_error = False
+        self.publication_codes = set()
         self.other_error = False
         self.missing_spec = False
+        self.wrapper_archive_missing = False
+        self.wrapper_evidence_ambiguous = False
         self.incomplete = False
         self.recent = deque(maxlen=JOURNAL_TAIL_LINES)
 
@@ -179,24 +199,44 @@ class InstallEvidence:
             return PHASE_REGISTRY
         return PHASE_UNKNOWN
 
+    def pending_publication(self):
+        if self.incomplete or self.other_error or not self.publication_codes:
+            return None
+        if (self.wrapper_archive_missing and not self.wrapper_evidence_ambiguous
+                and self.publication_codes == {'E404'} and not (self.postinstall_started or self.postinstall_completed)):
+            return 'selected wrapper archive during install'
+        if self.missing_spec:
+            return 'matching native dependency during install'
+        return None
+
     def observe(self, line, complete=True):
         if len(line) > PENDING_LIMIT_BYTES:
             self.incomplete = True
             return None
-        evidence = self._extract(line.rstrip('\r\n'), complete)
+        line = line.rstrip('\r\n')
+        if line and not complete:
+            # A final fragment cannot rule out a competing error or lifecycle record.
+            self.wrapper_evidence_ambiguous = True
+        evidence = self._extract(line, complete)
         if evidence:
             self.recent.append(evidence)
         return evidence
 
     def _extract(self, line, complete):
-        # Publication matching stays independent of rendering. Only fixed error
-        # codes and a match against the frozen dependency set can leave here.
+        # Keep raw URLs inside this comparison. Only fixed observations leave it.
         diagnostic = redact_query_strings(line)
         errors = set(NPM_ERROR.findall(diagnostic))
-        self.publication_error |= bool(errors & PUBLICATION_ERRORS)
+        self.publication_codes.update(errors & PUBLICATION_ERRORS)
         self.other_error |= bool(errors - PUBLICATION_ERRORS)
+        if (errors or ERROR_CODE_PREFIX.match(diagnostic)) and not NPM_ERROR.fullmatch(diagnostic):
+            self.wrapper_evidence_ambiguous = True
         self.missing_spec |= any(match.removesuffix('.') in self.publication_specs
                                  for match in PACKAGE_VERSION.findall(diagnostic))
+        if complete and archive_get_url(line) in self.wrapper_archive_urls:
+            self.wrapper_archive_missing = True
+            return WRAPPER_ARCHIVE_MISSING
+        if ARCHIVE_ERROR_PREFIX.match(line):
+            self.wrapper_evidence_ambiguous = True
         marker = f'npm info run {self.wrapper} postinstall '
         if complete and self.wrapper and line.startswith(marker):
             payload = line[len(marker):]
@@ -342,7 +382,7 @@ class Installer:
             for line in tail:
                 print(line, file=sys.stderr, flush=True)
 
-    def command(self, command, publication=False, *, phase, merged=False, archive=None, wrapper=None):
+    def command(self, command, publication=False, *, phase, merged=False, archive=None, wrapper=None, wrapper_archive=None):
         remaining = self.deadline - time.monotonic()
         if remaining <= 0:
             if merged and self._journaled:
@@ -367,7 +407,7 @@ class Installer:
         # TimeoutExpired diagnostic and the hang moved into Python itself.
         process = subprocess.Popen(command, encoding='utf-8', stdout=stdout, stderr=stderr,
                                    start_new_session=True)
-        evidence = InstallEvidence(wrapper, publication or ()) if merged else None
+        evidence = InstallEvidence(wrapper, publication or (), wrapper_archive) if merged else None
         fileno = self._stream_fileno(process) if merged else None
         try:
             if fileno is not None:
@@ -434,20 +474,19 @@ class Installer:
                 for line in raw.splitlines():
                     evidence.observe(line)
                 evidence.print_summary()
-                retry = evidence.missing_spec and evidence.publication_error and not (evidence.other_error or evidence.incomplete)
+                retry = evidence.pending_publication()
                 if retry or not self._journaled:
                     for record in evidence.recent:
                         print(record, file=sys.stderr)
                 if retry:
-                    raise PublicationPending('matching native dependency during install')
+                    raise PublicationPending(retry)
             else:
                 combined = redact_query_strings(raw)
                 print(combined, end='', file=sys.stderr)
                 codes = set(NPM_ERROR.findall(combined))
                 missing = publication is True
                 if archive is not None:
-                    requests = re.findall(r'(?m)^npm (?:ERR!|error) 404 .*? - GET (https?://\S+)(?:[ \t]+- .*)?[ \t]*$', raw)
-                    missing = archive in requests
+                    missing = any(archive == archive_get_url(line) for line in raw.splitlines())
                 if missing and codes and codes <= PUBLICATION_ERRORS:
                     raise PublicationPending(phase)
             if merged and self._journaled:
@@ -476,6 +515,8 @@ class Installer:
             raise ValueError('latest wrapper metadata has no exact version')
         if package == '@opencode/cli' and not version.startswith('2.'):
             raise ValueError(f'expected OpenCode v2, got {version}')
+        dist = metadata.get('dist')
+        wrapper_archive = dist.get('tarball') if isinstance(dist, dict) else None
         print(f'selected latest {package}@{version} for linux-{arch}', flush=True)
         dependencies = metadata.get('optionalDependencies')
         prefix = '@opencode/cli-linux-' if package == '@opencode/cli' else '@openai/codex-linux-'
@@ -520,7 +561,7 @@ class Installer:
                 wrapper = package + '@' + version
                 self.command(['npm', 'install', '-g', '--include=optional', '--prefer-offline',
                               '--foreground-scripts=false', '--loglevel=info', wrapper],
-                             install_specs, phase='global installation', merged=True, wrapper=wrapper)
+                             install_specs, phase='global installation', merged=True, wrapper=wrapper, wrapper_archive=wrapper_archive)
                 break
             except PublicationPending as failure:
                 if attempt == self.args.attempts or time.monotonic() + self.args.interval >= self.deadline:
@@ -535,7 +576,7 @@ class Installer:
                     else:
                         note = ''
                     raise ValueError(f'publication retry budget exhausted for {package}@{version} after {attempt} attempts{note}') from failure
-                print(f'native release pending ({failure}); retry {attempt + 1}/{self.args.attempts} '
+                print(f'release publication pending ({failure}); retry {attempt + 1}/{self.args.attempts} '
                       f'in {self.args.interval:g}s; keeping {package}@{version}', file=sys.stderr, flush=True)
                 time.sleep(self.args.interval)
         root = self.command(['npm', 'root', '-g'], phase='global root lookup')

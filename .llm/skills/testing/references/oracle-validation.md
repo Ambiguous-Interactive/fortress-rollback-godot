@@ -60,6 +60,13 @@ during reduction and compare the complete detail on repeated execution.
 After changing a comparator diagnostic, run an ordinary case and a lifecycle
 case through their standalone launcher controls. Their mutation tables assert
 different error prefixes.
+When a gameplay fault changes the outgoing packet sequence, use the original
+schedule through the first failing operation. A full suffix can fail on an
+unobserved packet before the observer publishes any trace. Recheck the passing
+prefix in the same disposable project, require identical earlier rows and
+packets, and bind the failing operation to the triggering flight. An expected
+validator error still needs the specific callback, confirmation or event
+evidence that identifies its cause.
 Check a reported confirmation at delivery as well as after callbacks. Track
 the contiguous original inputs at each receiving endpoint independently and
 inject a false frontier while a row is still withheld.

@@ -6,6 +6,7 @@ const { instrumentNativeWire } = require('./native_online.cjs');
 const { createRelayWireTrace, decodeRelayDelivery } = require('./native_relay_trace.cjs');
 const { createRelayHold, RELAY_HOLD_PREFIX } = require('./native_relay_hold.cjs');
 const { readRelayWireDiagnostic, readRelayWireReceipt } = require('./native_relay_control.cjs');
+const { relayExpiryTraffic } = require('./native_relay_proxy.cjs');
 const { boundedRoom } = require('./webrtc_watchdog.cjs');
 
 const [room, first, second, other] = ['11', '22', '33', '44'].map(value => value.repeat(16));
@@ -222,7 +223,7 @@ test('relay hold keeps the first observations at capacity without changing the r
 test('relay wire receipt exports the exact retained bytes at the page cutoff', async () => {
   // Value: protects=full and scoped receipt digests and cutoff; fails_when=export needs page crypto or uses a stamp as packet identity; seam=page receipt
   const realm = {
-    window: {}, WebSocket: class {}, RTCPeerConnection: class {}, ArrayBuffer, DataView, Uint8Array, performance, btoa,
+    window: {}, WebSocket: class {}, RTCPeerConnection: class {}, ArrayBuffer, DataView, Uint8Array, performance: { now: () => 50 }, btoa,
     crypto: globalThis.crypto,
   };
   runInNewContext(`(${instrumentNativeWire})(false, '', (${createRelayWireTrace})('', 512, 45000, (${decodeRelayDelivery}), true))`, realm);
@@ -268,6 +269,59 @@ test('relay wire receipt exports the exact retained bytes at the page cutoff', a
   record(report);
   assert.deepEqual(await pending, full);
   assert.equal((await readRelayWireReceipt(page)).streams.raw.quality.count, 132);
+});
+
+test('focused expiry coverage keeps per-link eviction and the page cutoff', async () => {
+  // Value: protects=stage absence attribution; fails_when=focused capture hides eviction or appears complete before expiry; seam=receipt export
+  let now = 1;
+  const trace = runInNewContext(`(${createRelayWireTrace})('', 512, 45000, (${decodeRelayDelivery}))`, {
+    ArrayBuffer, DataView, Uint8Array, performance: { now: () => now }, btoa,
+  });
+  trace.bind(room, second, [first, second, other]);
+  const selected = first + '/' + second;
+  const candidate = envelope(first, second, 4);
+  const unrelated = envelope(other, second, 4);
+  function native(sender, packet) {
+    trace.recordEngine('native', sender, packet.subarray(57).toString('hex'), 7, String(now), 0, true);
+  }
+  const page = { async evaluate(_operation, links) { return JSON.stringify(trace.encodeReceipt(links)); } };
+  const expiry = { page_ms: 1025, frontier: { room, sender: first, recipient: second, packets: [{ kind: 4 }] } };
+  const coverage = async () => {
+    const receipt = await readRelayWireReceipt(page, [selected]);
+    const [row] = relayExpiryTraffic([expiry], { rows: [] }, [receipt]);
+    return { receipt, row };
+  };
+  for (now = 1; now <= 513; ++now) native(other, unrelated);
+  now = 514;
+  native(first, candidate);
+  let { receipt, row } = await coverage();
+  assert.equal(row.page_coverage, 'partial');
+  assert.equal(row.page_stage_coverage.capture_at_ms, 514);
+  assert.equal(receipt.streams.native.quality.omitted, 513);
+  assert.equal(row.page_stage_coverage.evicted_through_ms.native, null);
+
+  now = 1025;
+  assert.equal((await coverage()).row.page_coverage, 'partial');
+  now = 1026;
+  ({ receipt, row } = await coverage());
+  assert.equal(row.page_coverage, 'retained');
+  assert.deepEqual(row.page_stage_coverage.evicted_through_ms, { raw: null, sdk: null, native: null });
+
+  for (now = 1027; now < 1539; ++now) native(first, candidate);
+  ({ receipt, row } = await coverage());
+  assert.equal(row.page_coverage, 'partial');
+  assert.deepEqual(row.page_stage_coverage.evicted_through_ms, { raw: null, sdk: null, native: 514 });
+  const { events } = receipt.streams.native.quality;
+  assert.equal(events.length, 512);
+  assert.equal(events[0].at_ms, 1027);
+  assert.ok(events.every(event => event.sender === first && event.envelope_sha256 === sha256(candidate)));
+  const [old] = relayExpiryTraffic([expiry], { rows: [] }, [{ ...receipt, capture_at_ms: undefined }]);
+  assert.equal(old.page_coverage, 'partial');
+  const malformed = structuredClone(receipt);
+  delete malformed.streams.sdk.quality.evicted_through_ms;
+  malformed.streams.native.quality.evicted_through_ms[first] = null;
+  const [unknown] = relayExpiryTraffic([expiry], { rows: [] }, [malformed]);
+  assert.equal(unknown.page_coverage, 'partial');
 });
 
 test('relay wire diagnostics enforce the clock cutoff after reading a page', async t => {

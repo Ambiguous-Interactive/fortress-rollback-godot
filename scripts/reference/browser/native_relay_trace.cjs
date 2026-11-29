@@ -64,7 +64,7 @@ function createRelayWireTrace(holdPrefix = '', holdCap = 512, holdWindow = 45000
   const wireArchiveCap = 1024;
   const families = ['sync', 'sync', 'input', 'input', 'quality', 'quality'];
   const streams = Object.fromEntries(['send', 'raw', 'sdk', 'native'].map(stage => [stage, Object.fromEntries(
-    [...new Set(families)].map(family => [family, { count: 0, links: new Map() }]))]));
+    [...new Set(families)].map(family => [family, { count: 0, links: new Map(), evicted: new Map() }]))]));
   const expiryPins = new Map();
   const carrierCap = 8192;
   const carriers = new Array(traceCarrier ? carrierCap : 0);
@@ -140,7 +140,7 @@ function createRelayWireTrace(holdPrefix = '', holdCap = 512, holdWindow = 45000
     if (!stream.links.has(peer)) stream.links.set(peer, []);
     const events = stream.links.get(peer);
     const capacity = identity.kind < 2 ? cap : stage === 'send' || stage === 'raw' ? wireArchiveCap : archiveCap;
-    if (events.length === capacity) events.shift();
+    if (events.length === capacity) stream.evicted.set(peer, events.shift().at_ms);
     const packet = { ordinal, ...identity, ...metadata, bytes: Uint8Array.from(envelope) };
     events.push(packet);
     const holdStream = hold?.streams[stage];
@@ -168,17 +168,26 @@ function createRelayWireTrace(holdPrefix = '', holdCap = 512, holdWindow = 45000
       const [sender, recipient, extra] = link.split('/');
       return extra !== undefined || sender === recipient || !roster?.has(sender) || !roster.has(recipient);
     })) throw new Error('invalid relay wire link selection');
-    function retained(stage, family, peer, records) {
-      const link = stage === 'send' ? `${local}/${peer}` : `${peer}/${local}`;
-      if (selected.size && !selected.has(link)) return [];
-      return selected.size && family !== 'sync' ? records : records.slice(-cap);
+    const senders = [];
+    const recipients = [];
+    for (const link of selected) {
+      const [sender, recipient] = link.split('/');
+      if (sender === local) recipients.push(recipient);
+      if (recipient === local) senders.push(sender);
     }
-    const entries = Object.entries(streams).flatMap(([stage, groups]) => Object.entries(groups).map(([family, stream]) =>
-      ({ stage, family, count: stream.count, events: [...stream.links].flatMap(([peer, records]) =>
-        retained(stage, family, peer, records)).sort((a, b) => a.ordinal - b.ordinal) })));
-    const snapshot = { version: 1, clock: 'page.performance.now', room, local, streams: Object.fromEntries(Object.keys(streams).map(stage => [stage, {}])) };
-    for (const { stage, family, count, events } of entries)
-      snapshot.streams[stage][family] = { count, omitted: count - events.length, events: events.map(mapPacket) };
+    const snapshot = { version: 1, clock: 'page.performance.now', room, local, streams: {} };
+    if (selected.size) snapshot.capture_at_ms = performance.now();
+    for (const [stage, groups] of Object.entries(streams)) {
+      const peers = stage === 'send' ? recipients : senders;
+      snapshot.streams[stage] = {};
+      for (const [family, { count, links: streamLinks, evicted }] of Object.entries(groups)) {
+        const wide = selected.size && family !== 'sync';
+        const records = selected.size ? peers.map(peer => streamLinks.get(peer) ?? []) : [...streamLinks.values()];
+        const events = records.flatMap(events => wide ? events : events.slice(-cap)).sort((a, b) => a.ordinal - b.ordinal);
+        snapshot.streams[stage][family] = { count, omitted: count - events.length, events: events.map(mapPacket),
+          ...(wide && peers.length && { evicted_through_ms: Object.fromEntries(peers.map(peer => [peer, evicted.get(peer) ?? null])) }) };
+      }
+    }
     if (traceCarrier) {
       const retained = carriers.filter(Boolean).sort((a, b) => a.ordinal - b.ordinal);
       snapshot.carriers = { count: carrierCount, skipped: carrierSkipped, omitted: carrierCount - retained.length, events: retained.map(mapCarrier) };

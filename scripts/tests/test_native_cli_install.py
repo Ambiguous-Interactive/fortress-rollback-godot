@@ -35,7 +35,8 @@ if args[:1] == ['view']:
                         for arch in ('x64', 'arm64')}
         if package == '@opencode/cli':
             dependencies[prefix + 'x64-baseline'] = version
-        print(json.dumps({'version': version, 'optionalDependencies': dependencies} if not scenario.get('bad_metadata') else {}))
+        print(json.dumps({'version': version, 'optionalDependencies': dependencies,
+                          'dist': {'tarball': scenario.get('wrapper_archive')}} if not scenario.get('bad_metadata') else {}))
     else:
         counter = root / 'attempts'
         attempt = int(counter.read_text()) + 1 if counter.exists() else 1
@@ -53,10 +54,25 @@ elif args[:2] == ['cache', 'add']:
     counter.write_text(str(attempt))
     if attempt <= scenario.get('archive_failures', 0):
         print('npm error code ' + scenario.get('archive_error', 'E404'), file=sys.stderr)
-        print('npm error 404 native tarball unavailable - GET https://registry.example/' + scenario.get('archive_path', 'native.tgz') + ' - Not found', file=sys.stderr)
+        detail = scenario.get('archive_detail', 'GET https://registry.example/' + scenario.get('archive_path', 'native.tgz') + ' - Not found')
+        print('npm error 404 native tarball unavailable - ' + detail, file=sys.stderr)
         sys.exit(1)
     (root / 'archive_ready').touch()
 elif args[:1] == ['install']:
+    if scenario.get('wrapper_failure'):
+        counter = root / 'wrapper_installs'
+        attempt = int(counter.read_text()) + 1 if counter.exists() else 1
+        counter.write_text(str(attempt))
+        if attempt <= scenario.get('install_failures', 1):
+            if scenario.get('wrapper_started'):
+                print('npm info run ' + package + '@' + version + ' postinstall /some/path node ./postinstall.mjs', file=sys.stderr)
+            print('npm error code ' + scenario.get('wrapper_error', 'E404'), file=sys.stderr)
+            detail = scenario.get('wrapper_detail', 'GET ' + scenario['wrapper_failure'] + ' - archive unavailable')
+            print('npm error 404 Not Found - ' + detail, file=sys.stderr)
+            if scenario.get('second_wrapper_error'):
+                ending = '' if scenario.get('unterminated') else '\\n'
+                print(scenario['second_wrapper_error'], end=ending, file=sys.stderr)
+            sys.exit(1)
     if scenario.get('stall'):
         (root / 'npm.pid').write_text(str(os.getpid()))
     if '--loglevel=info' in args:
@@ -550,7 +566,11 @@ class NativeCliInstallTests(unittest.TestCase):
                 self.assertFalse(any(call[0] == 'install' for call in calls))
 
     def test_unrelated_archive_404_and_invalid_archive_metadata_do_not_retry(self):
-        for scenario in ({'archive_failures': 1, 'archive_path': 'unrelated.tgz'}, {'tarball': 'invalid'}):
+        for scenario in (
+                {'archive_failures': 1, 'archive_path': 'unrelated.tgz'},
+                {'archive_failures': 1, 'archive_detail': 'POST https://registry.example/audit - GET https://registry.example/native.tgz'},
+                {'tarball': 'invalid'},
+        ):
             with self.subTest(scenario=scenario):
                 result, calls = self.invoke(**scenario)
                 self.assertNotEqual(result.returncode, 0)
@@ -736,6 +756,41 @@ class NativeCliInstallTests(unittest.TestCase):
                 result, _ = self.invoke(**scenario)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn('installed @', result.stdout)
+
+    def test_wrapper_publication_retry_requires_the_exact_archive_failure(self):
+        request = '@registry.example/PRIVATE-PATH/cli-2.0.30.tgz?token=PRIVATE-TOKEN'
+        archive = 'https://user:' + 'PRIVATE-USER' + request
+        redacted = 'https://user:***' + request
+        cases = (
+            ({}, 2, True),
+            ({'wrapper_failure': archive}, 2, True),
+            ({'wrapper_detail': 'POST https://registry.example/audit - GET ' + redacted}, 1, False),
+            ({'install_failures': 100}, 3, False),
+            ({'wrapper_failure': redacted.replace('2.0.30', '2.0.31')}, 1, False),
+            ({'wrapper_failure': redacted.replace('PRIVATE-TOKEN', 'WRONG-TOKEN')}, 1, False),
+            ({'wrapper_error': 'EACCES'}, 1, False),
+            ({'wrapper_error': 'E404-local'}, 1, False),
+            ({'second_wrapper_error': 'npm error code'}, 1, False),
+            ({'second_wrapper_error': 'npm error code ETARGET'}, 1, False),
+            ({'second_wrapper_error': 'npm error 404 Not Found - GET https://registry.example/unrelated.tgz - absent'}, 1, False),
+            ({'second_wrapper_error': 'npm error 404 Not Found - GET'}, 1, False),
+            ({'second_wrapper_error': 'npm error 404 Not Found - GE'}, 1, False),
+            ({'wrapper_failure': archive, 'second_wrapper_error': 'npm error 404 Not Found -', 'unterminated': True}, 1, False),
+            ({'wrapper_failure': archive + ' - GET https://registry.example/unrelated.tgz'}, 1, False),
+            ({'wrapper_started': True}, 1, False),
+        )
+        for overrides, expected_installs, success in cases:
+            with self.subTest(overrides=overrides):
+                scenario = {'wrapper_archive': archive, 'wrapper_failure': redacted} | overrides
+                result, calls = self.invoke(**scenario)
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                installs = [call[-1] for call in calls if call[0] == 'install']
+                self.assertEqual(installs, ['@opencode/cli@2.0.30'] * expected_installs)
+                self.assertEqual(sum(call[:2] == ['view', '@opencode/cli@latest'] for call in calls), 1)
+                if expected_installs > 1:
+                    self.assertIn('selected wrapper archive during install', result.stderr)
+                for secret in ('PRIVATE-USER', 'PRIVATE-PATH', 'PRIVATE-TOKEN'):
+                    self.assertNotIn(secret, result.stderr)
 
     def test_install_error_requires_a_complete_matching_package_version_token(self):
         cases = [('@opencode/cli', '@opencode/cli-linux-x64@2.0.30'),

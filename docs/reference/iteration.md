@@ -213,6 +213,21 @@ disagreements in two cases, both layouts reported the first case in corpus
 order and saved the same minimized report.
 [Lifecycle measurement issue](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/587)
 
+### November 29 wide-input candidate
+
+The rollout report through 20:56:10 UTC counted 136 completed PR heads at p95
+269 seconds and 84 completed merge candidates at p95 498 seconds. Matched
+runner-minute ratios were 0.8816 and 0.9514. These counts span several layouts.
+
+The first grouped candidate that included eight-peer wide-input pressure reached
+its final verdict in 587 seconds. In the Godot 4.3 third oracle lane, the wide
+pressure launcher took 537.9 seconds. The other three launchers took 155.1,
+193.9 and 209.2 seconds in the same job. Its final artifact upload took 13
+seconds. The archive includes the separate shaped, omitted-delivery and unlimited
+observations. After the other launchers completed, the unlimited phase alone
+still ran through the end of the job. The latency target remains open in #451.
+[Qualification job](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46302527658/job/141470442993)
+
 ## Reproducing an experiment
 
 Compare CI layouts at the same revision. Across local revisions, match the edits, engine, host capacity, cases and results. Keep cold and warm

@@ -16,6 +16,7 @@ const KIND_FIELDS: Dictionary = {
 	"submit": ["player", "frame", "bytes"],
 	"delay": ["player", "value"],
 	"observe": [],
+	"read_confirmed": ["player", "frame"],
 	"advance": [],
 	"advance_status": [],
 }
@@ -247,6 +248,15 @@ func _operation(source: Dictionary, index: int) -> Dictionary:
 			record["last_added"] = _session._queues[0]._last_added if record["ok"] else null
 		"observe":
 			record.merge(_observe())
+		"read_confirmed":
+			var player: int = int(source["player"])
+			var frame: int = int(source["frame"])
+			var row: RefCounted = _session._queues[player].confirmed_input(frame)
+			record["player"] = player
+			record["frame"] = frame
+			record["bytes"] = row.bytes.hex_encode() if row.code == Queue.Code.OK else null
+			if row.code not in [Queue.Code.OK, Queue.Code.NO_CONFIRMED_INPUT]:
+				_error = "operation %d: unexpected confirmed read result" % index
 		"advance", "advance_status":
 			var has_status: bool = source["kind"] == "advance_status"
 			var current: int = -1
