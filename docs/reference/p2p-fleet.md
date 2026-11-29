@@ -55,8 +55,29 @@ rows in two fresh executions. Replacing delivery 1339 with a poll at the
 same peer and time produces the first difference at operation 1339.
 The confirmed frontier and acknowledgement differ.
 
+## Directional bandwidth
+
+The same command also runs the fixed schedule with the
+[bandwidth profile](../../scripts/oracle/fixtures/fleet/pr-smoke-two-peer-seed-3-bandwidth.json).
+Peer 0 → peer 1 receives a rate of 4,200 bytes/s, a 512-byte burst, and a
+256-byte queue. The pinned fabric charges the upstream codec's encoded
+packet length. The reverse link keeps its generated policy.
+
+The shaper queues 393 datagrams and tail-drops 63 datagrams totaling 4,325
+bytes. The queue reaches its 256-byte limit and delays a datagram by up to
+59.9 ms. At the original heal step, 154 queued bytes remain across three
+datagrams. The queue reaches zero by the final step. The reopened link
+delivers an input at operation 1242, and the next step loads frame 207
+and advances.
+
+Both pinned editors match complete Rust traces across 3,370 operations and
+2,261 sent packets in two fresh executions. An independent game rebuilds
+the 571 confirmed rows from the original fleet sample formula, including
+the first sample retained during stalled retries.
+
 The launcher keeps the original schedule, translated scenario, runtime logs,
 confirmed rows, negative-control scenario and first differing records in
 `.cache/reference/results/p2p-fleet/` by default. The fleet entry in
 `receipt.json` binds these artifacts to the source, planner executable and
-engine. It also records the network counts and recovery boundaries.
+engine. It also records the network counts, recovery boundaries, and shaped
+link statistics.

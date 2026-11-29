@@ -600,7 +600,7 @@ def source_files():
         *(ROOT / 'tests/oracle').glob('*.gd'), *Path(__file__).parent.glob('*.py'), *FIXTURES.glob('*'),
         *p2p_schedule.HINTS.parent.glob(p2p_schedule.HINTS.name), ROOT / 'scripts/oracle/rust/src/bin/p2p.rs',
         ROOT / 'scripts/oracle/rust/Cargo.toml', ROOT / 'scripts/oracle/rust/Cargo.lock',
-        ROOT / 'scripts/oracle/rust/src/bin/p2p_fleet.rs', p2p_fleet.FIXTURE,
+        ROOT / 'scripts/oracle/rust/src/bin/p2p_fleet.rs', p2p_fleet.FIXTURE, p2p_fleet.BANDWIDTH_FIXTURE,
         ROOT / 'scripts/oracle/rust/src/source_revision.rs', *(ROOT / 'scripts/oracle/rust/src/bin/p2p').glob('*.rs'), ROOT / 'docs/reference/pins.json',
         *(ROOT / 'scripts/reference').glob('*.py')]
 

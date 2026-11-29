@@ -1,0 +1,9 @@
+{
+  "from": 0,
+  "to": 1,
+  "policy": {
+    "rate_bytes_per_second": 4200,
+    "burst_bytes": 512,
+    "queue_capacity_bytes": 256
+  }
+}
