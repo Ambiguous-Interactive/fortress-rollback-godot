@@ -250,6 +250,12 @@ def packet(value, players, source, slots_by_machine=None, width=DEFAULT_WIDTH, *
                 integer(byte, 0, 255, 'compressed byte')
 
 
+def require_state(actual, expected, index, diagnosis, context):
+    if actual != expected:
+        offset = next(i for i, (left, right) in enumerate(zip(actual, expected, strict=True)) if left != right)
+        raise ValueError(f'operation {index}: {diagnosis} [detail: {context}, byte {offset}, expected {expected[offset]:02x}, actual {actual[offset]:02x}]')
+
+
 def validate(value, scenario, source=False, *, source_revision=REVISION):
     validate_scenario(scenario)
     fields(value, 'format complete upstream_revision scenario records packets', 'p2p trace')
@@ -334,10 +340,9 @@ def validate(value, scenario, source=False, *, source_revision=REVISION):
             if record['requests'] or record['frame_before'] != record['frame_after']:
                 raise ValueError(f'operation {index}: missing-input step advanced')
         if 'lifecycle' in scenario:
-            hex_bytes(record['pre_state'], 4 * (scenario['players'] + 3), 'pre state')
+            observed = hex_bytes(record['pre_state'], 4 * (scenario['players'] + 3), 'pre state')
             integer(record['pre_confirmed'], -1, 10000, 'pre confirmed')
-            if bytes.fromhex(record['pre_state']) != states[peer]:
-                raise ValueError('lifecycle pre state')
+            require_state(observed, states[peer], index, 'lifecycle pre state', f"peer {peer} frame {record['frame_before']}")
             lifecycle.events(record['events'], machines)
             lifecycle.metrics(record['metrics'], peer, machines)
         elif type(record['events']) is not list or record['events']:
@@ -367,9 +372,9 @@ def validate(value, scenario, source=False, *, source_revision=REVISION):
         for request in record['requests']:
             fields(request, 'kind frame state_bytes checksum inputs', 'request')
             integer(request['frame'], 0, 10000, 'request frame')
-            hex_bytes(request['state_bytes'], 4 * (scenario['players'] + 3), 'request state')
+            observed = hex_bytes(request['state_bytes'], 4 * (scenario['players'] + 3), 'request state')
             hex_bytes(request['checksum'], 16, 'checksum')
-            if request['checksum'] != checksum(bytes.fromhex(request['state_bytes'])):
+            if request['checksum'] != checksum(observed):
                 raise ValueError('request checksum')
             if type(request['inputs']) is not list:
                 raise ValueError('inputs')
@@ -402,10 +407,10 @@ def validate(value, scenario, source=False, *, source_revision=REVISION):
                 states[peer] = advance_game_state(states[peer], incoming, 2)
             else:
                 raise ValueError('request kind')
-            if bytes.fromhex(request['state_bytes']) != states[peer]:
-                raise ValueError(f'operation {index}: canonical callback state')
-        hex_bytes(record['state'], 4 * (scenario['players'] + 3), 'state')
-        if bytes.fromhex(record['state']) != states[peer] or record['frame_after'] != int.from_bytes(states[peer][:4], 'little'):
+            require_state(observed, states[peer], index, 'canonical callback state', f"peer {peer} {request['kind']} frame {frame}")
+        observed = hex_bytes(record['state'], 4 * (scenario['players'] + 3), 'state')
+        require_state(observed, states[peer], index, 'canonical post-operation state', f"peer {peer} frame {record['frame_after']}")
+        if record['frame_after'] != int.from_bytes(states[peer][:4], 'little'):
             raise ValueError('game/session after frame')
         if type(record['outgoing']) is not list:
             raise ValueError('outgoing inventory')

@@ -246,6 +246,14 @@ prefix. A temporal mutation swaps the first two confirmed samples, recomputes
 consistent callback states and checksums, and preserves every final peer state.
 It must still fail at operation zero's confirmed prefix.
 
+The `mesh_2_delay_0` process controls require different speculative bytes
+after each peer advances frame zero. Both peers must replay frame zero to
+the same canonical bytes once it is confirmed. The standalone comparator
+accepts that trace and rejects changes to callback order and input status.
+A changed callback byte with its checksum recomputed must report the
+operation, peer, request frame, byte offset and both byte values. A separate
+unit control forces a checksum collision and still requires byte comparison.
+
 Both programs run twice in fresh processes. Standalone scenario validation
 rejects empty work, unknown fields, wrong input widths and malformed numeric
 values. Python validates embedded scenarios and every nested trace field before

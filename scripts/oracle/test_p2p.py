@@ -35,6 +35,26 @@ def timeout_fixture():
 
 
 class P2PContractTests(unittest.TestCase):
+    # Value: protects=byte equality; fails_when=validator trusts checksums alone; why_new=unequal callbacks can share a checksum; seam=checksum double
+    def test_equal_checksums_do_not_hide_canonical_byte_difference(self):
+        scenario = {'format': 1, 'players': 2, 'input_delay': 0, 'max_prediction': 4,
+                    'operations': [{'kind': 'step', 'peer': 0, 'now_us': 0, 'bytes': '11000000'}]}
+        state = '0100000079000000d000000068004e6711000000'
+        request = {'kind': 'advance', 'frame': 0, 'state_bytes': state, 'checksum': '00' * 16,
+                   'inputs': [{'player': 0, 'bytes': '11000000', 'status': 'confirmed'},
+                              {'player': 1, 'bytes': '00000000', 'status': 'predicted'}]}
+        record = {'index': 0, 'peer': 0, 'frame_before': 0, 'frame_after': 1, 'confirmed_frame': -1,
+                  'state': state, 'error': None, 'requests': [request], 'outgoing': [], 'events': []}
+        expected = {'format': 1, 'complete': True, 'upstream_revision': REVISION, 'scenario': scenario, 'records': [record], 'packets': []}
+        actual = deepcopy(expected)
+        actual['records'][0]['extension_events'] = []
+        detail = r'^operation 0: canonical callback state \[detail: peer 0 advance frame 0, byte 4, expected 79, actual 78\]$'
+        with patch('p2p_contract.checksum', return_value=request['checksum']):
+            compare(actual, expected, scenario)
+            actual['records'][0]['requests'][0]['state_bytes'] = state[:8] + '78' + state[10:]
+            with self.assertRaisesRegex(ValueError, detail):
+                compare(actual, expected, scenario)
+
     # Value: protects=standalone timeout mismatch localization; fails_when=projection pops trailing event; why_new=valid suffix passes schema; seam=none
     def test_standalone_timeout_event_suffix(self):
         actual, expected, scenario = timeout_fixture()
