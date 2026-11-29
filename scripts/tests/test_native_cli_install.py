@@ -762,6 +762,7 @@ class NativeCliInstallTests(unittest.TestCase):
             ({'second_wrapper_error': 'npm error code ETARGET'}, 1, False),
             ({'second_wrapper_error': 'npm error 404 Not Found - GET https://registry.example/unrelated.tgz - absent'}, 1, False),
             ({'second_wrapper_error': 'npm error 404 Not Found - GET'}, 1, False),
+            ({'second_wrapper_error': 'npm error 404 Not Found - GE'}, 1, False),
             ({'wrapper_failure': archive + ' - GET https://registry.example/unrelated.tgz'}, 1, False),
             ({'wrapper_started': True}, 1, False),
         )

@@ -25,8 +25,9 @@ class PublicationPending(Exception):
 QUERY_CREDENTIALS = re.compile(r'(https?://[^\s?#]+)\?[^\s]*')
 NPM_ERROR = re.compile(r'npm (?:ERR!|error) code ([A-Z0-9_]+)')
 ERROR_CODE_PREFIX = re.compile(r'^npm (?:ERR!|error) code\b')
-ARCHIVE_ERROR_PREFIX = re.compile(r'^npm (?:ERR!|error) 404 .*? - GET\b')
-ARCHIVE_NOT_FOUND = re.compile(ARCHIVE_ERROR_PREFIX.pattern + r' (https?://\S+)(?:[ \t]+- .*)?[ \t]*$', re.MULTILINE)
+# The request delimiter also identifies incomplete archive diagnostics.
+ARCHIVE_ERROR_PREFIX = re.compile(r'^npm (?:ERR!|error) 404 .*? - ')
+ARCHIVE_NOT_FOUND = re.compile(ARCHIVE_ERROR_PREFIX.pattern + r'GET (https?://\S+)(?:[ \t]+- .*)?[ \t]*$', re.MULTILINE)
 PACKAGE_VERSION = re.compile(r'(?<![A-Za-z0-9_@/.+-])(@[a-z0-9._-]+/[a-z0-9._-]+@[0-9A-Za-z.+_-]+)(?![A-Za-z0-9_@/.+-])')
 PUBLICATION_ERRORS = {'ETARGET', 'E404'}
 SAFE_NPM_ERRORS = PUBLICATION_ERRORS | {'E401', 'EACCES'}
