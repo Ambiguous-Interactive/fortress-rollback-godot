@@ -26,12 +26,13 @@ class CoverageVerifierTests(unittest.TestCase):
             'inventory': {'source': {'repository': 'https://github.com/example/fortress',
                                      'revision': REVISION}},
             'decisions': decisions if decisions is not None else {
-                'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'applicable',
+                'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported',
                                           'port_test_ids': [IDENTITY]},
                 'fortress:src/idle.rs': {'status': 'pending', 'applicability': 'unknown',
                                          'port_test_ids': []},
             },
         }
+        ledger['inventory']['records'] = [{'id': identity} for identity in ledger['decisions']]
         path = Path(folder) / 'ledger.json'
         path.write_text(json.dumps(ledger), encoding='utf-8')
         return path
@@ -83,6 +84,53 @@ class CoverageVerifierTests(unittest.TestCase):
             self.assertEqual(reasons, [])
             self.assertEqual(count, 1)
 
+    def test_reviewed_release_decisions_bind_to_the_pinned_revision(self):
+        artifact = json.dumps({'suite': 'queue', 'frames': 3}).encode()
+        review = {'reviewer': 'reviewer', 'evidence': 'audit.md', 'revision': REVISION}
+        decisions = {
+            'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported',
+                                      'port_test_ids': [IDENTITY], 'rationale': 'Keep queue ordering.', 'review': review},
+            'fortress:src/idle.rs': {'status': 'not-applicable', 'applicability': 'excluded',
+                                     'port_test_ids': [], 'rationale': 'Cargo-only publication metadata.', 'review': review},
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            options = {'results': [self.result(artifact_bytes=artifact)], 'audit_complete': True, 'ledger_decisions': decisions}
+            ledger, bundle, artifacts = self.make_bundle(folder, **options)
+            self.assertEqual((True, [], 1), self.verify(ledger, bundle, artifacts))
+
+            decisions['fortress:src/idle.rs']['review'] = dict(review, revision='d' * 40)
+            ledger, bundle, artifacts = self.make_bundle(folder, **options)
+            verified, reasons, _ = self.verify(ledger, bundle, artifacts)
+            self.assertFalse(verified)
+            self.assertIn('Missing reviewed applicability evidence for the pinned revision: fortress:src/idle.rs', reasons)
+
+    def test_empty_pending_ledger_has_no_coverage_verdict(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ledger, bundle, artifacts = self.make_bundle(
+                folder, results=[],
+                ledger_decisions={'fortress:src/queue.rs': {'status': 'pending', 'applicability': 'unknown',
+                                                            'port_test_ids': []}})
+            self.assertEqual((False, ['ledger has no supported coverage claims'], 0), self.verify(ledger, bundle, artifacts))
+
+    def test_pending_supported_decision_needs_a_test_mapping(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ledger, bundle, artifacts = self.make_bundle(
+                folder, results=[],
+                ledger_decisions={'fortress:src/queue.rs': {'status': 'pending', 'applicability': 'supported',
+                                                            'port_test_ids': []}})
+            verified, reasons, _ = self.verify(ledger, bundle, artifacts)
+            self.assertFalse(verified)
+            self.assertTrue(any('without applicable port-test identities' in line for line in reasons), reasons)
+
+    def test_audit_complete_rejects_pending_behavior_beside_passing_claim(self):
+        artifact = json.dumps({'suite': 'queue', 'frames': 3}).encode()
+        with tempfile.TemporaryDirectory() as folder:
+            ledger, bundle, artifacts = self.make_bundle(
+                folder, results=[self.result(artifact_bytes=artifact)], audit_complete=True)
+            verified, reasons, _ = self.verify(ledger, bundle, artifacts)
+            self.assertFalse(verified)
+            self.assertIn('Unreviewed behavior blocks release: fortress:src/idle.rs', reasons)
+
     # Data-driven mutation table over issue #55's hostile shapes: each row
     # mutates exactly one evidence property and must fail for its own reason.
     def test_hostile_shapes_fail_for_their_specific_reason(self):
@@ -92,7 +140,7 @@ class CoverageVerifierTests(unittest.TestCase):
              'no executed result'),
             ('shared_forged_identity',
              {'results': [self.result(artifact_bytes=artifact, test_id='res://tests/unit/absent_suite.gd')],
-              'ledger_decisions': {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'applicable',
+              'ledger_decisions': {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported',
                                                              'port_test_ids': ['res://tests/unit/absent_suite.gd']}}},
              'names a missing repository file'),
             ('failed_result', {'results': [self.result(artifact_bytes=artifact, status='failed')]},
@@ -114,7 +162,7 @@ class CoverageVerifierTests(unittest.TestCase):
                                                              'port_test_ids': ['queue_rolls_back']}}},
              'without applicable port-test identities'),
             ('malformed_identities',
-             {'ledger_decisions': {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'applicable',
+             {'ledger_decisions': {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported',
                                                              'port_test_ids': 'queue_rolls_back'}}},
              'without applicable port-test identities'),
             ('artifact_path_traversal',
@@ -148,9 +196,9 @@ class CoverageVerifierTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             ledger, bundle, artifacts = self.make_bundle(
                 folder, results=results, audit_complete=True,
-                ledger_decisions={'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'applicable',
+                ledger_decisions={'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported',
                                                             'port_test_ids': [IDENTITY]},
-                                  'fortress:src/idle.rs': {'status': 'covered', 'applicability': 'applicable',
+                                  'fortress:src/idle.rs': {'status': 'covered', 'applicability': 'supported',
                                                            'port_test_ids': ['res://tests/unit/test_session.gd']}})
             verified, reasons, _ = self.verify(ledger, bundle, artifacts)
             self.assertFalse(verified)
@@ -188,7 +236,7 @@ class CoverageVerifierTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             ledger, bundle, artifacts = self.make_bundle(
                 folder, ledger_decisions={'fortress:src/queue.rs': {'status': 'covered',
-                                                                    'applicability': 'applicable',
+                                                                    'applicability': 'supported',
                                                                     'port_test_ids': []}})
             verified, reasons, _ = self.verify(ledger, bundle, artifacts)
             self.assertFalse(verified)

@@ -287,6 +287,32 @@ def binding_errors(ledger: dict, bundles: list, commit: str, pins_digest: str) -
     return errors
 
 
+def release_decision_errors(identity: str, item, source_revision: str) -> list[str]:
+    """Check a release decision independently of the available receipts."""
+    if not isinstance(item, dict) or item.get("status") not in STATES:
+        return [f"Invalid status: {identity}"]
+    errors = []
+    status, applicability = item["status"], item.get("applicability")
+    if status == "pending" or applicability == "unknown":
+        errors.append(f"Unreviewed behavior blocks release: {identity}")
+    if status == "deferred" or (applicability == "supported" and status != "covered"):
+        errors.append(f"Uncovered supported or deferred behavior blocks release: {identity}")
+    required_applicability = {"covered": "supported", "not-applicable": "excluded", "intentional-divergence": "divergent"}
+    if status in required_applicability and applicability != required_applicability[status]:
+        errors.append(f"Status and applicability disagree: {identity}")
+    rationale = item.get("rationale")
+    if not isinstance(rationale, str) or not rationale.strip():
+        errors.append(f"Missing applicability rationale: {identity}")
+    review = item.get("review")
+    if (not isinstance(review, dict) or review.get("revision") != source_revision
+            or any(not isinstance(review.get(key), str) or not review[key].strip() for key in ("reviewer", "evidence"))):
+        errors.append(f"Missing reviewed applicability evidence for the pinned revision: {identity}")
+    tests = item.get("port_test_ids")
+    if status == "covered" and (not isinstance(tests, list) or not tests or any(identity_error(test) for test in tests)):
+        errors.append(f"Supported behavior lacks mapped port tests: {identity}")
+    return errors
+
+
 def validate(ledger: dict, inventory: dict, release: bool = False) -> list[str]:
     errors = identity_errors(ledger)
     if release:
@@ -316,16 +342,7 @@ def validate(ledger: dict, inventory: dict, release: bool = False) -> list[str]:
         if not isinstance(tests, list) or any(not isinstance(t, str) or not t.strip() for t in tests):
             errors.append(f"Invalid port test IDs: {identity}")
         if release:
-            status = item["status"]
-            review = item.get("review")
-            if status == "pending" or item.get("applicability") == "unknown":
-                errors.append(f"Unreviewed behavior blocks release: {identity}")
-            if not isinstance(review, dict) or not all(review.get(k) for k in ("reviewer", "evidence", "revision")):
-                errors.append(f"Missing reviewed applicability evidence: {identity}")
-            if status == "covered" and (item.get("applicability") != "supported" or not tests):
-                errors.append(f"Supported behavior lacks mapped port tests: {identity}")
-            if status == "deferred" or (item.get("applicability") == "supported" and status != "covered"):
-                errors.append(f"Uncovered supported or deferred behavior blocks release: {identity}")
+            errors.extend(release_decision_errors(identity, item, inventory["source"]["revision"]))
     if release and ledger.get("semantic_audit_complete") is not True:
         errors.append("Incomplete semantic audit blocks release; lexical discovery cannot prove behavior coverage")
     return errors

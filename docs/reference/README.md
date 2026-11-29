@@ -256,16 +256,18 @@ and the `gh api` JSON input contract.
 
 Task #55 owns the boundary between source-family discovery and executable
 coverage certification. `scripts/reference/coverage.py` verifies a result
-bundle against the parity ledger: a `covered` + `applicable` decision counts
+bundle against the parity ledger: a `covered` + `supported` decision counts
 only when every `port_test_ids` entry names a result that passed and
 completed at the ledger's pinned source revision, on the bundle's declared
 engine gate, with its cited artifact present in the evidence directory and
 byte-identical to its recorded digest. The bundle's `run_id` is the canonical
 digest of its results array and `ledger_sha256` pins the exact ledger bytes,
 so tampered results and bundles certified against an older ledger fail. With
-`semantic_audit_complete` set, the verified set must equal the declared
-supported set exactly — no unverified supported decision, no result outside
-it, and never an entirely pending ledger. Forged identities, flipped flags,
+`semantic_audit_complete` set, each discovered family requires a compatible
+applicability decision reviewed against the pinned revision. Pending and
+deferred decisions block certification, and the verified set must equal the
+declared supported set. A scoped check requires at least one supported claim.
+Forged identities, flipped flags,
 stale success JSON, partial completions, missing artifacts and stale
 revisions each fail for their specific reason; exit 0 verifies, 1 fails
 verification, 2 is a tooling error. The data-driven mutation table in

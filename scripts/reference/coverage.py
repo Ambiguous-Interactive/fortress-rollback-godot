@@ -11,8 +11,9 @@ the given evidence directory and byte-identical to its recorded digest. A
 status flag or a nonempty `port_test_ids` list alone is never coverage: forged
 identities, stale revisions, partial completions and missing artifacts fail
 for their specific reasons. `semantic_audit_complete` is held to the strict
-shape: with the flag set, the verified set must equal the declared supported
-set exactly — no unverified supported decision and no result outside it.
+shape: with the flag set, each inventory family requires a decision reviewed
+against the pinned revision. Verified results must cover exactly the supported
+test set.
 
 Result bundle (schema 1) — produced by the engineer running the port suite:
 
@@ -53,10 +54,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from inventory import identity_error
-
-SUPPORTED_STATUSES = {'covered'}
-SUPPORTED_APPLICABILITY = {'applicable'}
+from inventory import identity_error, release_decision_errors
 
 
 def digest_bytes(data):
@@ -74,19 +72,22 @@ def canonical_results_digest(results):
 def supported_decisions(ledger):
     """The ledger decisions that claim executable coverage.
 
-    A decision claiming `covered` without applicable applicability, without a
+    A decision claiming `covered` without `supported` applicability, without a
     list of non-empty string port-test identities, or without any identity at
-    all, is malformed for certification purposes and surfaces as a named
-    failure, never as silent support.
+    all, fails certification. Any `supported` decision also needs `covered`
+    status to be verified.
     """
     supported, malformed = [], []
     for key, decision in ledger.get('decisions', {}).items():
-        if not isinstance(decision, dict) or decision.get('status') not in SUPPORTED_STATUSES:
+        if not isinstance(decision, dict):
+            continue
+        status, applicability = decision.get('status'), decision.get('applicability')
+        if status != 'covered' and applicability != 'supported':
             continue
         identities = decision.get('port_test_ids')
         well_formed = isinstance(identities, list) and bool(identities) \
             and all(isinstance(identity, str) and identity for identity in identities)
-        if decision.get('applicability') in SUPPORTED_APPLICABILITY and well_formed:
+        if status == 'covered' and applicability == 'supported' and well_formed:
             supported.append((key, identities))
         else:
             malformed.append(key)
@@ -132,7 +133,7 @@ def verify(ledger_path, bundle_path, artifacts_dir):
         raise ValueError('result bundle lacks a declared engine gate')
     supported, malformed = supported_decisions(ledger)
     for key in malformed:
-        reasons.append(f'covered decision without applicable port-test identities: {key}')
+        reasons.append(f'coverage decision without applicable port-test identities: {key}')
     verified = set()
     for key, identities in supported:
         for identity in identities:
@@ -183,19 +184,25 @@ def verify(ledger_path, bundle_path, artifacts_dir):
                                f'(recorded {recorded}, actual {actual})')
                 continue
             verified.add((key, identity))
-    unverified_keys = sorted({key for key, _ in supported} - {key for key, _ in verified})
+    unverified_keys = sorted({key for key, identities in supported if any((key, identity) not in verified for identity in identities)})
     if ledger.get('semantic_audit_complete') is True:
         if unverified_keys:
             reasons.append('audit-complete flag set with unverified coverage: ' + ', '.join(unverified_keys))
         claimed = {identity for _, identities in supported for identity in identities}
         for identity in sorted(set(results) - claimed):
             reasons.append(f'audit-complete flag set with results outside the supported set: {identity}')
-        decided = {decision.get('status') for decision in ledger.get('decisions', {}).values()
-                   if isinstance(decision, dict) and decision.get('status') != 'pending'}
-        if not decided:
+        decisions = ledger.get('decisions', {})
+        records = ledger.get('inventory', {}).get('records')
+        if not records or set(decisions) != {record['id'] for record in records}:
+            reasons.append('Decision identities differ from discovered source families')
+        for identity, decision in decisions.items():
+            reasons.extend(release_decision_errors(identity, decision, revision))
+        if all(isinstance(decision, dict) and decision.get('status') == 'pending' for decision in decisions.values()):
             reasons.append('audit-complete flag set with an entirely pending ledger')
     elif unverified_keys:
         reasons.append('unverified supported decisions: ' + ', '.join(unverified_keys))
+    elif not supported and not malformed:
+        reasons.append('ledger has no supported coverage claims')
     return not reasons, reasons, len(verified)
 
 
