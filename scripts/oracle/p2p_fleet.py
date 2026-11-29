@@ -14,6 +14,8 @@ from source_wire import decode_trace
 
 NAME = 'fleet_two_peer_smoke_seed_3'
 FIXTURE = Path(__file__).parent / 'fixtures/fleet/pr-smoke-two-peer-seed-3.json'
+BANDWIDTH_FIXTURE = FIXTURE.with_name('pr-smoke-two-peer-seed-3-bandwidth.json')
+BANDWIDTH_NAME = f'{NAME}_bandwidth'
 SOURCE = 'tests/simulation/fleet.rs'
 SOURCE_SHA256 = '96532f138450d6495a1fa1fdefe32647cfacaf1f735456d6f042f2f778ccb0fe'
 FIXTURE_SHA256 = '8aa902fa7b338afbbc40edef688717ebf5b4a1956800d790b126efaa235394e9'
@@ -25,23 +27,34 @@ def write_json(path, value):
     return digest(path)
 
 
-def canonical_confirmed_rows(trace):
-    """Rebuild the confirmed prefix from submitted bytes and compare its applied state."""
+def canonical_confirmed_rows(trace, schedule):
+    """Rebuild the confirmed prefix from the fleet sample formula and compare its applied state."""
     scenario = trace['scenario']
     players = scenario['players']
     delay = scenario['input_delay']
     submitted = [{frame: '00000000' for frame in range(delay)} for _ in range(players)]
     applied = [{} for _ in range(players)]
     ends = [-1] * players
+    step_count = 0
+    step_us = schedule['config']['step_dt_ms'] * 1000
     for record, operation in zip(trace['records'], scenario['operations'], strict=True):
         peer = record['peer']
         if operation['kind'] == 'step':
-            submitted[peer].setdefault(record['frame_before'] + delay, operation['bytes'])
+            step, slot = divmod(step_count, players)
+            if peer != slot or operation['now_us'] != step * step_us:
+                raise ValueError(f'fleet source submission clock/order at step {step}, peer {slot}')
+            original = (step * 31 + peer * 7 + 1).to_bytes(4, 'little').hex()
+            kept = submitted[peer].setdefault(record['frame_before'] + delay, original)
+            if kept != operation['bytes']:
+                raise ValueError(f'fleet original sample mismatch at step {step}, peer {peer}')
+            step_count += 1
         ends[peer] = min(record['confirmed_frame'], record['frame_after'] - 1)
         for request in record['requests']:
             if request['kind'] == 'advance':
                 row = [entry['bytes'] for entry in request['inputs']]
                 applied[peer][request['frame']] = (row, request['state_bytes'])
+    if step_count != schedule['config']['steps'] * players:
+        raise ValueError('fleet source submission count')
     frontier = min(ends)
     if frontier < 500:
         raise ValueError(f'fleet confirmed mesh only reached frame {frontier}')
@@ -164,18 +177,11 @@ def reject_unsupported_event(planner, schedule, output):
     raise ValueError('fleet planner accepted an unsupported event')
 
 
-def qualify(binary, planner, engine, source_tree, source_revision, output):
-    difference_path = output / f'{NAME}-first-divergence.json'
-    difference_path.unlink(missing_ok=True)
-    source_path = source_tree / SOURCE
-    if source_revision != REVISION or digest(source_path) != SOURCE_SHA256 or digest(FIXTURE) != FIXTURE_SHA256:
-        raise ValueError('fleet source revision, source file or retained schedule digest drift')
-    source_text = FIXTURE.read_text(encoding='utf-8')
-    source_schedule = decode_trace(source_text)
-    unsupported_event = reject_unsupported_event(planner, source_schedule, output)
+def qualify_plan(binary, planner, engine, planner_input, schedule, source_revision, output, name):
+    difference_path = output / f'{name}-first-divergence.json'
     plans = []
     for repeat in (1, 2):
-        stdout, stderr = execute([str(planner)], output / f'{NAME}-plan-{repeat}.log', source_text)
+        stdout, stderr = execute([str(planner)], output / f'{name}-plan-{repeat}.log', planner_input)
         if stderr.strip():
             raise ValueError('fleet planner stderr')
         plans.append(decode_trace(stdout))
@@ -184,19 +190,16 @@ def qualify(binary, planner, engine, source_tree, source_revision, output):
     plan = plans[0]
     expected = plan['trace']
     scenario = expected['scenario']
-    source_schedule_sha256 = write_json(output / f'{NAME}-upstream-schedule.json', source_schedule)
-    if source_schedule_sha256 != FIXTURE_SHA256:
-        raise ValueError('fleet retained schedule bytes changed')
-    submitted = output / f'{NAME}-scenario.json'
+    submitted = output / f'{name}-scenario.json'
     scenario_sha256 = write_json(submitted, scenario)
-    replayed = replay_source(binary, submitted, scenario, output, NAME, source_revision=source_revision)
+    replayed = replay_source(binary, submitted, scenario, output, name, source_revision=source_revision)
     if replayed != expected:
         raise ValueError('fleet planned trace differs from fresh Rust replay')
     observed = []
     for repeat in (1, 2):
         actual = None
         try:
-            actual = observe_godot(engine, submitted, output / f'{NAME}-godot-{repeat}.log')
+            actual = observe_godot(engine, submitted, output / f'{name}-godot-{repeat}.log')
             compare(actual, expected, scenario, source_revision=source_revision)
         except ValueError as error:
             write_json(difference_path, {'diagnostic': str(error), 'repeat': repeat, 'actual': actual})
@@ -204,23 +207,70 @@ def qualify(binary, planner, engine, source_tree, source_revision, output):
         observed.append(actual)
     if observed[0] != observed[1]:
         raise ValueError('fleet Godot repeat mismatch')
-    rows = canonical_confirmed_rows(replayed)
-    if canonical_confirmed_rows(observed[0]) != rows:
+    rows = canonical_confirmed_rows(replayed, schedule)
+    if canonical_confirmed_rows(observed[0], schedule) != rows:
         raise ValueError('fleet canonical confirmed rows disagree')
-    actual_sha256 = write_json(output / f'{NAME}-godot.json', observed[0])
-    confirmed_sha256 = write_json(output / f'{NAME}-confirmed.json', rows)
+    actual_sha256 = write_json(output / f'{name}-godot.json', observed[0])
+    confirmed_sha256 = write_json(output / f'{name}-confirmed.json', rows)
+    evidence = {'name': name, 'scenario_sha256': scenario_sha256, 'source_sha256': digest(output / f'{name}-source.json'),
+                'actual_sha256': actual_sha256, 'confirmed_rows_sha256': confirmed_sha256, 'confirmed_rows': len(rows),
+                'events': plan['events'], 'network': plan['network'], 'operations': len(scenario['operations']), 'packets': len(expected['packets']),
+                'fresh_process_repeat_equal': True}
+    return plan, observed[0], evidence
+
+
+def bandwidth_recovery(plan, profile):
+    bandwidth = plan['bandwidth']
+    expected_link = [profile['from'], profile['to']]
+    if bandwidth['profile'] != profile:
+        raise ValueError('fleet bandwidth profile differs from declared direction or byte budget')
+    stats = bandwidth['link']
+    if (not 0 < stats.get('bandwidth_max_queue_bytes', 0) <= profile['policy']['queue_capacity_bytes']
+            or not all(stats.get(field, 0) > 0 for field in ('bandwidth_queued_datagrams', 'bandwidth_tail_drops',
+                                                       'bandwidth_tail_dropped_bytes', 'bandwidth_max_queue_delay_ns'))
+            or any(stats.get(field, 0) for field in ('bandwidth_oversize_drops', 'bandwidth_reservation_cap_drops',
+                                                      'bandwidth_time_overflow_drops'))):
+        raise ValueError(f'fleet directed link {expected_link} never reached bounded bandwidth pressure')
+    if not bandwidth['queue_at_heal']['queued_bytes'] or any(bandwidth['queue_at_end'].values()):
+        raise ValueError('fleet bandwidth backlog did not survive heal and drain')
+    return bandwidth
+
+
+def qualify(binary, planner, engine, source_tree, source_revision, output):
+    for name in (NAME, BANDWIDTH_NAME):
+        (output / f'{name}-first-divergence.json').unlink(missing_ok=True)
+    source_path = source_tree / SOURCE
+    if source_revision != REVISION or digest(source_path) != SOURCE_SHA256 or digest(FIXTURE) != FIXTURE_SHA256:
+        raise ValueError('fleet source revision, source file or retained schedule digest drift')
+    source_text = FIXTURE.read_text(encoding='utf-8')
+    source_schedule = decode_trace(source_text)
+    unsupported_event = reject_unsupported_event(planner, source_schedule, output)
+    source_schedule_sha256 = write_json(output / f'{NAME}-upstream-schedule.json', source_schedule)
+    if source_schedule_sha256 != FIXTURE_SHA256:
+        raise ValueError('fleet retained schedule bytes changed')
+    plan, actual, evidence = qualify_plan(binary, planner, engine, source_text, source_schedule, source_revision, output, NAME)
     observed_recovery = recovery(plan, source_schedule)
-    control = delivery_control(NAME, engine, expected, observed[0], observed_recovery['recovery_delivery_operation'], output)
-    return {'format': 1, 'name': NAME, 'upstream_revision': source_revision, 'upstream_file': SOURCE, 'upstream_file_sha256': SOURCE_SHA256,
-               'schedule_sha256': source_schedule_sha256, 'schedule_schema': source_schedule['schema_version'],
-               'seed': source_schedule['seed'], 'link_seed': source_schedule['link_seed'], 'config': source_schedule['config'],
-               'scenario_sha256': scenario_sha256, 'source_sha256': digest(output / f'{NAME}-source.json'), 'actual_sha256': actual_sha256,
-               'confirmed_rows_sha256': confirmed_sha256, 'confirmed_rows': len(rows), 'events': plan['events'], 'network': plan['network'],
-               'operations': len(scenario['operations']), 'packets': len(expected['packets']), 'recovery': observed_recovery,
-               'control': control, 'unsupported_event': unsupported_event, 'fresh_process_repeat_equal': True}
+    control = delivery_control(NAME, engine, plan['trace'], actual, observed_recovery['recovery_delivery_operation'], output)
+
+    profile = decode_trace(BANDWIDTH_FIXTURE.read_text(encoding='utf-8'))
+    shaped_input = {'schedule': source_schedule, 'bandwidth': profile}
+    shaped_path = output / f'{BANDWIDTH_NAME}-planner-input.json'
+    shaped_input_sha256 = write_json(shaped_path, shaped_input)
+    shaped_plan, _, shaped = qualify_plan(binary, planner, engine, shaped_path.read_text(encoding='utf-8'), source_schedule,
+                                          source_revision, output, BANDWIDTH_NAME)
+    shaped.update(bandwidth_recovery(shaped_plan, profile), planner_input_sha256=shaped_input_sha256,
+                  profile_sha256=digest(BANDWIDTH_FIXTURE), recovery=recovery(shaped_plan, source_schedule))
+    return dict(evidence, format=1, upstream_revision=source_revision, upstream_file=SOURCE, upstream_file_sha256=SOURCE_SHA256,
+                schedule_sha256=source_schedule_sha256, schedule_schema=source_schedule['schema_version'], seed=source_schedule['seed'],
+                link_seed=source_schedule['link_seed'], config=source_schedule['config'], recovery=observed_recovery, control=control,
+                unsupported_event=unsupported_event, bandwidth=shaped)
 
 
 def report(receipt):
     print(f'{NAME}: {receipt["confirmed_rows"]} confirmed rows and ordered requests match twice; '
           f'{receipt["recovery"]["blocked_inputs"]} input sends blocked before recovery; '
           f'delivery control diverges at operation {receipt["control"]["operation"]}', flush=True)
+    shaped = receipt['bandwidth']
+    print(f'{BANDWIDTH_NAME}: {shaped["confirmed_rows"]} confirmed rows and ordered requests match twice; '
+          f'{shaped["link"]["bandwidth_queued_datagrams"]} queued, {shaped["link"]["bandwidth_tail_drops"]} tail dropped, '
+          f'{shaped["queue_at_heal"]["queued_bytes"]} bytes at heal and 0 at finish', flush=True)

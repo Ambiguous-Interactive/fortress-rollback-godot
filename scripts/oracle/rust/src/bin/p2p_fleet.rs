@@ -13,9 +13,11 @@ mod common {
 #[path = "../../../../../.cache/reference/fortress-rollback-25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/simulation/harness/schedule.rs"]
 #[allow(unused_imports, unexpected_cfgs)]
 mod schedule;
+use p2p::SentPacket;
 use schedule::{Schedule, ScheduleEvent, SimConfig};
-use sim_net::{SimNet, SimSocket};
+use sim_net::{BandwidthPolicy, SimBandwidthState, SimNet, SimPayloadMetadata, SimSocket, MAX_BANDWIDTH_BYTES};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::VecDeque,
@@ -47,38 +49,65 @@ fn source_schedule(value: Value) -> Result<Schedule, String> {
     Ok(observed)
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct BandwidthProfile {
+    from: usize,
+    to: usize,
+    policy: BandwidthPolicy,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShapedSchedule {
+    schedule: Value,
+    bandwidth: BandwidthProfile,
+}
+
+#[derive(Clone, Copy)]
+struct Payload {
+    id: usize,
+    metadata: SimPayloadMetadata,
+}
+
 struct Fleet<'a> {
     schedule: &'a Schedule,
     now: Arc<AtomicU64>,
-    mesh: SimNet<usize>,
+    mesh: SimNet<Payload>,
     addresses: [SocketAddr; PLAYERS],
-    sockets: [SimSocket<usize>; PLAYERS],
+    sockets: [SimSocket<Payload>; PLAYERS],
     visit: usize,
     due: VecDeque<usize>,
     visited: bool,
     next_event: usize,
     decisions: Vec<Value>,
     next_input: [Option<u32>; PLAYERS],
+    bandwidth: Option<BandwidthProfile>,
+    queue_at_heal: Option<SimBandwidthState>,
 }
 
 impl<'a> Fleet<'a> {
-    fn new(schedule: &'a Schedule) -> Self {
+    fn new(schedule: &'a Schedule, bandwidth: Option<BandwidthProfile>) -> Self {
         let now = Arc::new(AtomicU64::new(0));
         let time = now.clone();
         let origin = web_time::Instant::now();
-        let mesh = SimNet::new(schedule.link_seed, Arc::new(move || {
+        let mesh = SimNet::new_size_aware(schedule.link_seed, Arc::new(move || {
             origin + Duration::from_micros(time.load(Ordering::Relaxed))
-        }));
+        }), |payload: &Payload| payload.metadata);
         let addresses = std::array::from_fn(|peer| ([127, 0, 0, 1], 20_001 + peer as u16).into());
         let sockets = std::array::from_fn(|peer| mesh.attach(addresses[peer]));
         for (from, to, policy) in &schedule.initial_links {
-            mesh.set_link(addresses[*from], addresses[*to], policy.clone());
+            let mut policy = policy.clone();
+            if let Some(profile) = bandwidth.filter(|profile| (profile.from, profile.to) == (*from, *to)) {
+                policy.bandwidth = Some(profile.policy);
+            }
+            mesh.set_link(addresses[*from], addresses[*to], policy);
         }
         Self { schedule, now, mesh, addresses, sockets, visit: 0, due: VecDeque::new(),
-               visited: false, next_event: 0, decisions: Vec::new(), next_input: [None; PLAYERS] }
+               visited: false, next_event: 0, decisions: Vec::new(), next_input: [None; PLAYERS], bandwidth, queue_at_heal: None }
     }
 
-    fn next(&mut self, records: &[Value], packets: &[Value]) -> Result<Option<Value>, String> {
+    fn next(&mut self, records: &[Value], packets: &[Value], sent: &[SentPacket]) -> Result<Option<Value>, String> {
         if let Some(record) = records.last() {
             let peer = index(&record["peer"])?;
             if record["frame_after"] != record["frame_before"] {
@@ -87,9 +116,12 @@ impl<'a> Fleet<'a> {
             for outgoing in record["outgoing"].as_array().ok_or("fleet outgoing inventory")? {
                 let id = index(outgoing)?;
                 let packet = &packets[id];
-                let from = index(&packet["from"])?;
-                let to = index(&packet["to"])?;
-                self.sockets[from].send_payload(self.addresses[to], id);
+                let (from, to, message) = &sent[id];
+                let metadata = SimPayloadMetadata {
+                    encoded_len: p2p::packet_wire_bytes(message)?,
+                    is_input: packet["semantic"]["kind"] == "input",
+                };
+                self.sockets[*from].send_payload(self.addresses[*to], Payload { id, metadata });
             }
         }
         let step = (self.visit / PLAYERS) as u32;
@@ -107,14 +139,19 @@ impl<'a> Fleet<'a> {
                 match event {
                     ScheduleEvent::Block { from, to, blocked } =>
                         self.mesh.set_blocked(self.addresses[*from], self.addresses[*to], *blocked),
-                    ScheduleEvent::HealAll => self.mesh.heal_all(),
+                    ScheduleEvent::HealAll => {
+                        self.mesh.heal_all();
+                        if let Some(profile) = self.bandwidth {
+                            self.queue_at_heal = Some(self.mesh.bandwidth_states()[&(self.addresses[profile.from], self.addresses[profile.to])]);
+                        }
+                    }
                     _ => return Err(format!("fleet event {}: unsupported {event:?}", self.next_event)),
                 }
                 self.decisions.push(json!({"event_index":self.next_event, "step":step, "now_us":now, "first_operation":records.len()}));
                 self.next_event += 1;
             }
-            for (from, id) in self.sockets[peer].recv_payloads() {
-                if from != self.addresses[index(&packets[id]["from"])?] || packets[id]["to"] != peer {
+            for (from, Payload { id, .. }) in self.sockets[peer].recv_payloads() {
+                if from != self.addresses[sent[id].0] || sent[id].1 != peer {
                     return Err("fleet delivery endpoint mismatch".into());
                 }
                 self.due.push_back(id);
@@ -144,19 +181,39 @@ fn run() -> Result<Value, String> {
         return Err("fleet schedule bounds".into());
     }
     let raw: Value = serde_json::from_str(&input).map_err(|error| error.to_string())?;
+    let (raw, bandwidth) = if raw.get("bandwidth").is_some() {
+        let input: ShapedSchedule = serde_json::from_value(raw).map_err(|error| error.to_string())?;
+        let profile = input.bandwidth;
+        if profile.from >= PLAYERS || profile.to >= PLAYERS || profile.from == profile.to
+            || profile.policy.rate_bytes_per_second == 0
+            || !(1..=MAX_BANDWIDTH_BYTES).contains(&profile.policy.burst_bytes)
+            || !(1..=MAX_BANDWIDTH_BYTES).contains(&profile.policy.queue_capacity_bytes)
+        {
+            return Err("fleet bandwidth profile bounds".into());
+        }
+        (input.schedule, Some(profile))
+    } else {
+        (raw, None)
+    };
     let schedule = source_schedule(raw)?;
-    let mut fleet = Fleet::new(&schedule);
+    let mut fleet = Fleet::new(&schedule, bandwidth);
     let scenario = json!({"format":1, "players":PLAYERS, "input_delay":schedule.config.input_delay,
         "max_prediction":schedule.config.max_prediction, "operations":[],
         "lifecycle":{"quality_us":100000000,"keepalive_us":100000000,"notify_us":500000,"timeout_us":2000000,
                      "checksum_interval":schedule.config.desync_interval,"divergent_peer":-1}});
-    let trace = p2p::plan(scenario, &mut |records, packets| fleet.next(records, packets))?;
+    let trace = p2p::plan(scenario, &mut |records, packets, sent| fleet.next(records, packets, sent))?;
     let stats = fleet.mesh.stats();
-    Ok(json!({"trace":trace, "events":fleet.decisions, "network":{
+    let mut result = json!({"trace":trace, "events":fleet.decisions, "network":{
         "sent":stats.sent, "delivered":stats.delivered, "dropped_blocked":stats.dropped_blocked,
         "dropped_by_policy":stats.dropped_by_policy, "duplicated":stats.duplicated,
         "reordered":stats.reordered_deliveries
-    }}))
+    }});
+    if let Some(profile) = bandwidth {
+        let link = (fleet.addresses[profile.from], fleet.addresses[profile.to]);
+        result["bandwidth"] = json!({"profile": profile, "link": fleet.mesh.link_stats()[&link],
+            "queue_at_heal": fleet.queue_at_heal, "queue_at_end": fleet.mesh.bandwidth_states()[&link]});
+    }
+    Ok(result)
 }
 
 fn main() {

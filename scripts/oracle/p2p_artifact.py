@@ -7,8 +7,9 @@ import subprocess
 from launch import execute, ROOT
 from fetch import digest
 from p2p_contract import compare, validate, validate_scenario
-from p2p_shrink import DEFAULT_BUDGET, minimize, original_diagnostic_position, packet_origins, require_delivery_origins
+from p2p_shrink import DEFAULT_BUDGET, failure_key, minimize, original_diagnostic_position, packet_origins, require_delivery_origins
 from p2p_topology import minimize_topology
+from p2p_values import minimize_values, sample_positions
 from source_wire import decode_trace
 
 
@@ -65,8 +66,8 @@ def replay_source(binary, submitted, scenario, output, name, *, source_revision,
     return results[0]
 
 
-def observe_godot(engine, submitted, log, observer=OBSERVER):
-    stdout, stderr = execute([str(engine), '--headless', '--path', str(ROOT), '--script',
+def observe_godot(engine, submitted, log, observer=OBSERVER, *, project=ROOT):
+    stdout, stderr = execute([str(engine), '--headless', '--path', str(project), '--script',
                              str(observer.resolve()), '--', '--scenario', str(submitted.resolve())], log)
     return parse_godot(stdout, stderr)
 
@@ -79,13 +80,13 @@ def comparison_diagnostic(actual, expected, scenario, source_revision):
     return None
 
 
-def replay_godot(name, engine, submitted, scenario, expected, failure, output, source_revision, observer=OBSERVER):
+def replay_godot(name, engine, submitted, scenario, expected, failure, output, source_revision, observer=OBSERVER, *, project=ROOT):
     observations = []
     artifacts = []
     for repeat in (1, 2):
         log = output / f'{name}-godot-{repeat}.log'
         try:
-            actual = observe_godot(engine, submitted, log, observer)
+            actual = observe_godot(engine, submitted, log, observer, project=project)
         except ObservationError as error:
             diagnostic = str(error)
             observations.append(log.read_bytes())
@@ -103,26 +104,26 @@ def replay_godot(name, engine, submitted, scenario, expected, failure, output, s
     return {'actual_artifact': artifacts[0].name, 'actual_sha256': digest(artifacts[0])}
 
 
-def replay(binary, engine, scenario, output, failure, reduce, *, source_revision, observer=OBSERVER, topology=False):
+def replay(binary, engine, scenario, output, failure, reduce, *, source_revision, observer=OBSERVER, topology=False, project=ROOT):
     name = 'artifact'
     report_path = output / f'{name}-minimized-report.json'
     report_path.unlink(missing_ok=True)
     submitted = output / f'{name}-scenario.json'
     submitted.write_text(json.dumps(scenario, indent=2) + '\n', encoding='utf-8')
     expected = replay_source(binary, submitted, scenario, output, name, source_revision=source_revision)
-    actual = replay_godot(name, engine, submitted, scenario, expected, failure, output, source_revision, observer)
+    actual = replay_godot(name, engine, submitted, scenario, expected, failure, output, source_revision, observer, project=project)
     receipt = {'name': name, 'outcome': 'matched' if failure is None else 'reproduced',
                'diagnostic': failure, 'operations': len(scenario['operations']), 'packets': len(expected['packets']),
                'scenario_sha256': digest(submitted), 'source_sha256': digest(output / f'{name}-source.json'),
                **actual, 'fresh_process_repeat_equal': True}
     if reduce or topology:
         receipt['minimized'] = shrink(name, binary, engine, scenario, expected, failure, output,
-                                      source_revision=source_revision, observer=observer, topology=topology)
+                                      source_revision=source_revision, observer=observer, topology=topology, project=project)
     print(f'{name}: {receipt["outcome"]} on both fresh Rust and Godot runs', flush=True)
     return receipt
 
 
-def shrink(name, binary, engine, scenario, expected, failure, output, *, source_revision, observer=OBSERVER, topology=False):
+def shrink(name, binary, engine, scenario, expected, failure, output, *, source_revision, observer=OBSERVER, topology=False, project=ROOT):
     """Reduce only while replay keeps the same diagnostic, then confirm the result twice."""
     operations = scenario['operations']
     origins = packet_origins(expected, range(len(operations)))
@@ -139,20 +140,12 @@ def shrink(name, binary, engine, scenario, expected, failure, output, *, source_
             submitted = output / f'{name}-shrink-scenario.json'
             submitted.write_text(json.dumps(candidate, indent=2) + '\n', encoding='utf-8')
             try:
-                actual = observe_godot(engine, submitted, output / f'{name}-shrink-godot.log', observer)
+                actual = observe_godot(engine, submitted, output / f'{name}-shrink-godot.log', observer, project=project)
             except ObservationError as error:
                 return str(error), value
         except (ValueError, subprocess.TimeoutExpired, OSError):
             return None, None
         return comparison_diagnostic(actual, value, candidate, source_revision), value
-
-    def operation_probe(candidate, kept):
-        def check_origins(trace):
-            require_delivery_origins(scenario['operations'], candidate['operations'], kept, origins, trace)
-        diagnosis, trace = probe(candidate, check_origins)
-        if original_diagnostic_position(diagnosis, trace, kept) != failure_position:
-            return None
-        return diagnosis
 
     budget = DEFAULT_BUDGET
     initial_failure = failure
@@ -167,24 +160,60 @@ def shrink(name, binary, engine, scenario, expected, failure, output, *, source_
         origins = packet_origins(expected, range(len(scenario['operations'])))
         budget -= topology_probes
     failure_position = original_diagnostic_position(failure, expected, range(len(scenario['operations'])))
+    diagnosis_key = failure_key(failure)
+
+    def same_failure(diagnosis, trace, kept):
+        return (diagnosis is not None and failure_key(diagnosis) == diagnosis_key
+                and original_diagnostic_position(diagnosis, trace, kept) == failure_position)
+
+    def check_deliveries(candidate, trace, kept):
+        require_delivery_origins(scenario['operations'], candidate['operations'], kept, origins, trace)
+
+    reduced_trace = expected
+
+    def operation_probe(candidate, kept):
+        nonlocal reduced_trace
+        diagnosis, trace = probe(candidate, lambda value: check_deliveries(candidate, value, kept))
+        if same_failure(diagnosis, trace, kept):
+            reduced_trace = trace
+            return diagnosis
+        return None
 
     counts = [len(record['outgoing']) for record in expected['records']]
     reduced, kept, message, stats = minimize(scenario, counts, failure, operation_probe, budget)
-    stats.update(probes=stats['probes'] + topology_probes, removed=len(operations) - len(reduced['operations']), original_operations=len(operations))
+    groups = sample_positions(reduced, reduced_trace)
+
+    def check_values(candidate, trace):
+        check_deliveries(candidate, trace, kept)
+        if sample_positions(candidate, trace) != groups:
+            raise ValueError('reduced staged input position changed')
+
+    def value_probe(candidate):
+        diagnosis, trace = probe(candidate, lambda value: check_values(candidate, value))
+        return diagnosis if same_failure(diagnosis, trace, kept) else None
+
+    reduced, message, value_probes, reduced_inputs, values_exhausted = minimize_values(reduced, groups, message, value_probe, budget - stats['probes'])
+    stats.update(probes=stats['probes'] + topology_probes + value_probes, value_probes=value_probes, reduced_inputs=reduced_inputs,
+                 budget_exhausted=stats.get('budget_exhausted', False) or values_exhausted,
+                 removed=len(operations) - len(reduced['operations']), original_operations=len(operations))
     reduced_name = f'{name}-minimized'
     submitted = output / f'{reduced_name}-scenario.json'
     submitted.write_text(json.dumps(reduced, indent=2) + '\n', encoding='utf-8')
     report_path = output / f'{reduced_name}-report.json'
-    report = {'case': name, 'original_failure': initial_failure, 'minimized_failure': message, 'statistics': stats}
+    positions = projection.positions if projection is not None else range(len(operations))
+    retained = [positions[index] for index in kept]
+    report = {'case': name, 'original_failure': initial_failure, 'minimized_failure': message, 'statistics': stats,
+              'retained_operations': retained,
+              'original_diagnostic_operation': positions[failure_position] if failure_position is not None else None}
     if projection is not None:
         report['topology'] = {'slots': projection.slots, 'endpoints': projection.endpoints,
-                              'retained_operations': [projection.positions[index] for index in kept], 'probes': topology_probes}
+                              'retained_operations': retained, 'probes': topology_probes}
     try:
         reduced_source = replay_source(binary, submitted, reduced, output, reduced_name, source_revision=source_revision, log_label='source')
-        require_delivery_origins(scenario['operations'], reduced['operations'], kept, origins, reduced_source)
+        check_values(reduced, reduced_source)
         if original_diagnostic_position(message, reduced_source, kept) != failure_position:
             raise ValueError('fresh confirmation changed the original diagnostic position')
-        actual = replay_godot(reduced_name, engine, submitted, reduced, reduced_source, message, output, source_revision, observer)
+        actual = replay_godot(reduced_name, engine, submitted, reduced, reduced_source, message, output, source_revision, observer, project=project)
     except (ValueError, subprocess.TimeoutExpired, OSError) as error:
         report.update({'outcome': 'aborted', 'error': str(error)})
         report_path.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')

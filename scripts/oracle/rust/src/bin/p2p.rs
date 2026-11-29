@@ -277,7 +277,8 @@ fn run(original:Value,profile_audit:bool)->Result<Value,String>{
   64=>run_width::<64>(original,scenario,profile_audit,None),
   _=>Err("width bounds".into())
  }}
-type Planner<'a> = dyn FnMut(&[Value], &[Value]) -> Result<Option<Value>, String> + 'a;
+pub(crate) type SentPacket = (usize, usize, Message);
+type Planner<'a> = dyn FnMut(&[Value], &[Value], &[SentPacket]) -> Result<Option<Value>, String> + 'a;
 
 #[cfg(feature = "fleet-oracle")]
 pub(super) fn plan(original: Value, planner: &mut Planner<'_>) -> Result<Value, String> {
@@ -358,14 +359,14 @@ fn run_width<const N:usize>(mut original:Value,scenario:Scenario,profile_audit:b
   }}
  }
  for session in &mut sessions {if format!("{:?}",session.current_state())!="Running"{return Err("bootstrap incomplete".into());}session.events().for_each(drop);}
- let mut packets:Vec<(usize,usize,Message)>=Vec::new();let mut packet_values=Vec::new();let mut records=Vec::new();
+ let mut packets:Vec<SentPacket>=Vec::new();let mut packet_values=Vec::new();let mut records=Vec::new();
  let mut references=MeshReferences::new(&slots_of,N);
  let mut replay_operations = scenario.operations.iter();
  let mut planned_operations = Vec::new();
  loop {
   let planned_operation;
   let op = if let Some(next) = &mut planner {
-   let Some(value) = next(&records, &packet_values)? else { break };
+   let Some(value) = next(&records, &packet_values, &packets)? else { break };
    if planned_operations.len() >= 20000 { return Err("planned operation bounds".into()) }
    planned_operation = serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
    planned_operations.push(value);
@@ -413,7 +414,7 @@ fn run_width<const N:usize>(mut original:Value,scenario:Scenario,profile_audit:b
  if planner.is_some() { original["operations"] = json!(planned_operations); }
  Ok(json!({"format":1,"complete":true,"upstream_revision":source_revision::compiled()?,"scenario":original,"records":records,"packets":packet_values}))
 }
-fn packet_wire_bytes(message: &Message) -> Result<usize, String> {
+pub(crate) fn packet_wire_bytes(message: &Message) -> Result<usize, String> {
     fortress_rollback::network::codec::encode(message).map(|wire| wire.len()).map_err(|error| error.to_string())
 }
 
