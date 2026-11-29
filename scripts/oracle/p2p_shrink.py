@@ -140,8 +140,8 @@ def minimize(scenario, counts, failure, probe, budget=DEFAULT_BUDGET):
     A different diagnostic does not reproduce the original disagreement.
     `counts` must have one entry per operation, taken from the outgoing packet
     counts of a validated run of the original scenario. Rejected candidates are
-    remembered by schedule signature so repeated passes never re-run the same
-    probe, and no probe runs beyond the budget. Returns the best scenario, its
+    remembered by schedule and retained lineage so repeated passes never re-run
+    the same probe, and no probe runs beyond the budget. Returns the best scenario, its
     original positions, failure message and shrink statistics.
     """
     operations = scenario['operations']
@@ -154,14 +154,15 @@ def minimize(scenario, counts, failure, probe, budget=DEFAULT_BUDGET):
     if index is not None and 0 <= index < len(operations) - 1:
         trial_removed = with_cascades(operations, counts, set(range(index + 1, len(operations))))
         trial = candidate(scenario, counts, trial_removed)
-        if trial is not None and schedule_signature(trial['operations']) not in rejected:
+        kept = kept_positions(operations, trial_removed)
+        if trial is not None:
             if stats['probes'] >= budget:
                 stats['budget_exhausted'] = True
             else:
                 stats['probes'] += 1
-                observed = probe(trial, kept_positions(operations, trial_removed))
+                observed = probe(trial, kept)
                 if observed is None or failure_key(observed) != original:
-                    rejected.add(schedule_signature(trial['operations']))
+                    rejected.add((schedule_signature(trial['operations']), kept))
                 else:
                     removed = trial_removed
                     best, message = trial, observed
@@ -177,11 +178,12 @@ def minimize(scenario, counts, failure, probe, budget=DEFAULT_BUDGET):
             trial = candidate(scenario, counts, trial_removed)
             if trial is None:
                 continue
-            mark = schedule_signature(trial['operations'])
+            kept = kept_positions(operations, trial_removed)
+            mark = (schedule_signature(trial['operations']), kept)
             if mark in rejected:
                 continue
             stats['probes'] += 1
-            observed = probe(trial, kept_positions(operations, trial_removed))
+            observed = probe(trial, kept)
             if observed is None or failure_key(observed) != original:
                 rejected.add(mark)
                 continue

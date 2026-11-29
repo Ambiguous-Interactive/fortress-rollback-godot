@@ -125,6 +125,19 @@ class MinimizeTests(unittest.TestCase):
         self.assertNotEqual(schedule_signature(first), schedule_signature(third))
         self.assertNotIn(None, schedule_signature(second))  # every field renders into the signature
 
+    def test_rejection_does_not_skip_an_identical_schedule_with_different_origins(self):
+        scenario = make_scenario([1, 1], deliveries=[(2, 0), (2, 1)])
+        operation_counts = [1, 1, 0, 0]
+        attempts = {}
+
+        def observe(trial, kept):
+            attempts[kept] = trial
+            return 'same disagreement' if kept == (0, 2) else None
+
+        reduced, kept, _, _ = reduce_scenario(scenario, operation_counts, 'same disagreement', observe)
+        self.assertEqual(kept, (0, 2))
+        self.assertEqual(reduced, attempts[(1, 3)])
+
     # Value: protects=minimal convergence on repeated delays; fails_when=a delay op keeps its sibling delay alive or drops the step the delays need;
     # why_new=reviewer scenario with two consecutive raises; seam=p2p_shrink.minimize probe
     def test_consecutive_delay_ops_shrink_independently(self):
