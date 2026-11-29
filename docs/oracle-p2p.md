@@ -308,8 +308,9 @@ Deliveries stay anchored to the operation that produced
 their packet: removing a producer also removes its dependent deliveries, and
 every surviving reference is re-ranked against the shortened schedule. Check its
 producer operation, send ordinal, route and packet kind against the actual
-source trace before probing Godot and during repeated confirmation. A rejected
-schedule is never probed twice, and the loop stops at a bounded execution budget.
+source trace before probing Godot and during repeated confirmation. The reducer
+counts each schedule and retained origin mapping against one bounded probe budget.
+It does not retry a rejected pair.
 The minimized scenario is confirmed under the full gates —
 twice per side in fresh processes with raw compression validation — before the
 failure raises. The case's output directory keeps the minimized scenario,
