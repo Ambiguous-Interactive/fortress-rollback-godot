@@ -89,6 +89,25 @@ applicability. Queue mechanisms share their source family with advanced
 membership, recovery and Rust verification obligations. Schema 1 cannot express
 that split, so the audit does not certify those families or complete B2.
 
+## Scoped wire fixture audit
+
+The pinned Rust decoder accepts protocol v6. The active v6 fixture suite pins
+each message kind and checks rejection when hot join is disabled. The released
+v1 through v5 arrays remain immutable and exercise version rejection before
+feature dispatch. The unversioned 0.9.0 packets preserve a separate case for
+legacy header classification and rejection. The Rust test results and archived
+byte identities for the v1 through v6 suites are in the pin review.
+[Decoder](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/codec.rs#L1713),
+[pin review](pin-reviews/fortress-v6-evidence.md#decision-223),
+[legacy source](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/wire_golden_legacy_0_9.rs#L161).
+
+The GDScript codec uses its own wire layout. Its [protocol contract](../protocol.md)
+owns the independent golden fixtures and malformed-packet tests. Exact encoded
+bytes, complete variant classification and rejection before state mutation
+remain behavioral obligations of each codec. The native backend runs the
+upstream codec directly. The ledger records these distinctions as scoped source
+inspection. P1 still owns whole-family coverage and release evidence.
+
 ## Remaining B2 requirements
 
 Issue 13 stays open. The next source audit must:

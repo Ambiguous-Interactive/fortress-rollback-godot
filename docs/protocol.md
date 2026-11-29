@@ -1,13 +1,18 @@
 # Godot protocol codec v1
 
-The shipped [codec](../addons/fortress_rollback/protocol/protocol_codec.gd)
-serializes bounded messages for fixed rosters of 2–8 players. It is a byte
-boundary for the planned P2P endpoint; it does not implement synchronization,
-retransmission, acknowledgements, timeouts or remote input acceptance.
-The local session remains the implemented gameplay API.
+The [GDScript codec](../addons/fortress_rollback/protocol/protocol_codec.gd)
+serializes bounded messages for fixed rosters of 2–8 players. It provides the
+byte boundary for [fixed-membership sessions](peer-session.md). The peer
+endpoints own synchronization, retransmission, acknowledgements, timeouts and
+remote input acceptance.
 
-The wire format is Godot-specific. Rust bincode interoperability is outside
-scope. Every integer uses fixed-width little-endian encoding. No Variant,
+The GDScript codec and the native backend use separate wire formats. The native
+backend uses the pinned Fortress protocol v6. The
+[upstream fixture inventory](reference/INVENTORY.md#scoped-wire-fixture-audit)
+records which upstream layouts are active and which are retained for rejection
+checks.
+
+Every integer uses fixed-width little-endian encoding. No Variant,
 JSON, float, engine object serialization or compressed input encoding occurs.
 Unsigned 64/128-bit identities, tokens, digests and checksums remain exact
 byte arrays; never convert them to signed integers or JSON numbers.
