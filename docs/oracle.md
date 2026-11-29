@@ -228,6 +228,8 @@ frames eleven through fourteen, or after the initial frame-fourteen attempt stal
 Each slot independently repeats its last actual byte or supplies a different byte.
 Both slots resume on-time delivery after release. The run completes seventeen frames,
 including two clean advances after recovery.
+After the later release, reads also require the refilled slot to carry frame
+fourteen and reject the evicted frame five for each player.
 
 | Wrapped profile observation | Count |
 | --- | ---: |
@@ -238,10 +240,10 @@ including two clean advances after recovery.
 | Advances with nonzero predicted input | 384 |
 | Matching single-slot / two-slot releases | 60 / 4 |
 
-The controls reintroduce the overwritten frame-zero tag at operation 43 and
-substitute the full frame-one snapshot and its valid checksum for the frame-eleven
-LOAD at operation 69. The snapshots address the same index in the five-slot history.
-Both faults fail on the changed operation. All 100 schedules verify the original
+The controls reintroduce the overwritten frame-zero tag and the evicted
+frame-five tag, and substitute the full frame-one snapshot and its valid checksum
+for the frame-eleven LOAD. The snapshots address the same index in the five-slot
+history. All three faults fail on the changed operation. All 100 schedules verify the original
 canonical prefix before reuse and the corrected continuation after the later cut.
 
 Nightly runs each profile twice in fresh processes on each Godot pin and

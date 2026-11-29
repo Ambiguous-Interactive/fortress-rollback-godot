@@ -100,7 +100,12 @@ def qualify_wrapped(binary, engine, scenario, directory, source, clean, *, sourc
             submitted = case / 'scenario.json'
             submitted.write_text(json.dumps(prefix, indent=2) + '\n', encoding='utf-8')
             expected = artifact.replay_source(binary, submitted, prefix, case, name, source_revision=source_revision)
-            unmodified = artifact.replay_godot('clean', engine, submitted, prefix, expected, None, case, source_revision)
+            unmodified = artifact.replay_godot('clean', engine, submitted, prefix, expected, None,
+                                               case, source_revision, observer, project=project)
+            baseline = json.loads((case / unmodified['actual_artifact']).read_text(encoding='utf-8'))
+            packet_count = sum(len(record['outgoing']) for record in clean['records'][:control.operation + 1])
+            if baseline['records'] != clean['records'][:control.operation + 1] or baseline['packets'] != clean['packets'][:packet_count]:
+                raise ValueError(f'wrapped control {name}: disposable project does not preserve the clean trace')
             path = 'addons/fortress_rollback/core/' + control.script
             target = project / path
             original = target.read_text(encoding='utf-8')

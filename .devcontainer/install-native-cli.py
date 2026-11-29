@@ -24,7 +24,9 @@ class PublicationPending(Exception):
 
 QUERY_CREDENTIALS = re.compile(r'(https?://[^\s?#]+)\?[^\s]*')
 NPM_ERROR = re.compile(r'npm (?:ERR!|error) code ([A-Z0-9_]+)')
-ARCHIVE_NOT_FOUND = re.compile(r'(?m)^npm (?:ERR!|error) 404 .*? - GET (https?://\S+)(?:[ \t]+- .*)?[ \t]*$')
+ERROR_CODE_PREFIX = re.compile(r'^npm (?:ERR!|error) code\b')
+ARCHIVE_ERROR_PREFIX = re.compile(r'^npm (?:ERR!|error) 404 .*? - GET\b')
+ARCHIVE_NOT_FOUND = re.compile(ARCHIVE_ERROR_PREFIX.pattern + r' (https?://\S+)(?:[ \t]+- .*)?[ \t]*$', re.MULTILINE)
 PACKAGE_VERSION = re.compile(r'(?<![A-Za-z0-9_@/.+-])(@[a-z0-9._-]+/[a-z0-9._-]+@[0-9A-Za-z.+_-]+)(?![A-Za-z0-9_@/.+-])')
 PUBLICATION_ERRORS = {'ETARGET', 'E404'}
 SAFE_NPM_ERRORS = PUBLICATION_ERRORS | {'E401', 'EACCES'}
@@ -211,7 +213,7 @@ class InstallEvidence:
         errors = set(NPM_ERROR.findall(diagnostic))
         self.publication_codes.update(errors & PUBLICATION_ERRORS)
         self.other_error |= bool(errors - PUBLICATION_ERRORS)
-        if errors and not (complete and NPM_ERROR.fullmatch(diagnostic)):
+        if (errors or ERROR_CODE_PREFIX.match(diagnostic)) and not (complete and NPM_ERROR.fullmatch(diagnostic)):
             self.wrapper_error_ambiguous = True
         self.missing_spec |= any(match.removesuffix('.') in self.publication_specs
                                  for match in PACKAGE_VERSION.findall(diagnostic))
@@ -220,6 +222,7 @@ class InstallEvidence:
             if line.count(' - GET ') == 1 and archive_failure[1] == self.wrapper_archive:
                 self.wrapper_archive_missing = True
                 return WRAPPER_ARCHIVE_MISSING
+        if ARCHIVE_ERROR_PREFIX.match(line):
             self.other_archive_missing = True
         marker = f'npm info run {self.wrapper} postinstall '
         if complete and self.wrapper and line.startswith(marker):

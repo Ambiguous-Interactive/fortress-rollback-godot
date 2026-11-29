@@ -109,10 +109,10 @@ def wrapped_schedules(revision):
                 operations.extend(delayed)
                 operations.append(dict(kind=ADVANCE))
 
-            if frame in (0, QUEUE_CAPACITY):
+            if frame in (0, QUEUE_CAPACITY, retry_frame):
                 # A modulo slot must stop answering for its old frame when reused.
                 operations.extend(dict(kind=CONFIRMED, player=player, frame=tag)
-                                  for player, tag in product(range(PLAYERS), sorted({0, frame})))
+                                  for player, tag in product(range(PLAYERS), sorted({max(0, frame - QUEUE_CAPACITY), frame})))
         yield name, scenario(revision, operations), original
 
 
@@ -240,15 +240,15 @@ def wrapped_controls(trace):
     def stale_load(record):
         record['requests'][0].update(state_bytes=old_snapshot['state_bytes'], checksum=old_snapshot['checksum'])
 
-    stale_tag = next(row for row in records if row['kind'] == CONFIRMED and row['bytes'] is None)
-    new_tag = records[stale_tag['index'] + 1]
-    if (new_tag['kind'] != CONFIRMED or new_tag['player'] != stale_tag['player']
-            or new_tag['frame'] != stale_tag['frame'] + QUEUE_CAPACITY or new_tag['bytes'] is None):
-        raise ValueError('missing confirmed input slot reuse')
-    return (
-        ('stale_wrapped_load', after, 'requests', stale_load),
-        ('stale_wrapped_input_tag', stale_tag, 'bytes', lambda row: row.update(bytes=new_tag['bytes'])),
-    )
+    outcomes = [('stale_wrapped_load', after, 'requests', stale_load)]
+    stale_tags = [row for row in records if row['kind'] == CONFIRMED and row['player'] == 1 and row['bytes'] is None]
+    for name, stale_tag in zip(('stale_wrapped_input_tag', 'stale_refilled_input_tag'), stale_tags, strict=True):
+        new_tag = records[stale_tag['index'] + 1]
+        if (new_tag['kind'] != CONFIRMED or new_tag['player'] != stale_tag['player']
+                or new_tag['frame'] != stale_tag['frame'] + QUEUE_CAPACITY or new_tag['bytes'] is None):
+            raise ValueError('missing confirmed input slot reuse')
+        outcomes.append((name, stale_tag, 'bytes', lambda row, value=new_tag['bytes']: row.update(bytes=value)))
+    return outcomes
 
 
 def controls(trace, name, mutations):
@@ -359,7 +359,7 @@ def run(args):
     wrapped = run_profile(engine, revision, args.output, list(wrapped_schedules(revision)), {
         'wrapped-4-4-match-00': wrapped_controls,
     }, prefix='wrapped-')
-    require_coverage('wrapped', wrapped, (100, 1736, 36, 176, 55, 60, 4, 4, 384), 2)
+    require_coverage('wrapped', wrapped, (100, 1736, 36, 176, 55, 60, 4, 4, 384), 3)
     version, _ = execute([str(engine), '--version'], args.output / 'engine-version.log')
     require_unchanged('prediction sources', sources, source_hashes())
     require_unchanged('prediction engine', engine_hash, executable_fingerprint(engine))
