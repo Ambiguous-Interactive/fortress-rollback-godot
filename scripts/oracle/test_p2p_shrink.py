@@ -2,7 +2,14 @@
 import unittest
 
 from p2p_contract import validate_scenario
-from p2p_shrink import DEFAULT_BUDGET, candidate, divergence_op, failure_key, minimize, producer_op, rewrite, schedule_signature, with_cascades
+from p2p_shrink import DEFAULT_BUDGET, candidate, divergence_op, failure_key, producer_op, rewrite, schedule_signature, with_cascades
+from p2p_shrink import minimize as reduce_scenario
+
+
+def minimize(scenario, counts, failure, probe, budget=DEFAULT_BUDGET):
+    reduced, positions, message, stats = reduce_scenario(scenario, counts, failure, lambda trial, _kept: probe(trial), budget)
+    assert reduced['operations'] == rewrite(scenario['operations'], counts, set(range(len(counts))) - set(positions))
+    return reduced, message, stats
 
 
 def stub_counts(scenario):

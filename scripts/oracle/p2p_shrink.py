@@ -113,17 +113,36 @@ def schedule_signature(operations):
     return tuple(tuple(sorted(op.items())) for op in operations)
 
 
+def packet_origins(trace, positions):
+    """Index validated packet IDs by original producer, send ordinal, route and kind."""
+    packets = trace['packets']
+    return {
+        packet_id: (original, ordinal, packets[packet_id]['from'], packets[packet_id]['to'], packets[packet_id]['semantic']['kind'])
+        for original, record in zip(positions, trace['records'], strict=True)
+        for ordinal, packet_id in enumerate(record['outgoing'])
+    }
+
+
+def require_delivery_origins(original, operations, kept, expected, trace):
+    """Reject a valid numeric delivery ID when it now leads to a different packet."""
+    observed = packet_origins(trace, kept)
+    for index, (operation, position) in enumerate(zip(operations, kept, strict=True)):
+        if operation['kind'] == 'deliver' and observed[operation['packet']] != expected[original[position]['packet']]:
+            raise ValueError(f'operation {index}: reduced delivery packet origin changed')
+
+
 def minimize(scenario, counts, failure, probe, budget=DEFAULT_BUDGET):
     """Reduce a failing scenario while a probe keeps reporting a disagreement.
 
-    `probe(candidate)` returns the fresh failure message when the differential
+    `probe(candidate, kept)` returns the fresh failure message when the differential
     still disagrees, or None when the candidate passes or cannot execute.
+    `kept` maps each candidate operation to its position in the original schedule.
     A different diagnostic does not reproduce the original disagreement.
     `counts` must have one entry per operation, taken from the outgoing packet
     counts of a validated run of the original scenario. Rejected candidates are
     remembered by schedule signature so repeated passes never re-run the same
     probe, and no probe runs beyond the budget. Returns the best scenario, its
-    failure message and shrink statistics.
+    original positions, failure message and shrink statistics.
     """
     operations = scenario['operations']
     removed = set()
@@ -133,17 +152,18 @@ def minimize(scenario, counts, failure, probe, budget=DEFAULT_BUDGET):
     rejected = set()
     index = divergence_op(failure, counts)
     if index is not None and 0 <= index < len(operations) - 1:
-        trial = candidate(scenario, counts, set(range(index + 1, len(operations))))
+        trial_removed = with_cascades(operations, counts, set(range(index + 1, len(operations))))
+        trial = candidate(scenario, counts, trial_removed)
         if trial is not None and schedule_signature(trial['operations']) not in rejected:
             if stats['probes'] >= budget:
                 stats['budget_exhausted'] = True
             else:
                 stats['probes'] += 1
-                observed = probe(trial)
+                observed = probe(trial, kept_positions(operations, trial_removed))
                 if observed is None or failure_key(observed) != original:
                     rejected.add(schedule_signature(trial['operations']))
                 else:
-                    removed = with_cascades(operations, counts, set(range(index + 1, len(operations))))
+                    removed = trial_removed
                     best, message = trial, observed
     while True:
         progressed = False
@@ -153,22 +173,27 @@ def minimize(scenario, counts, failure, probe, budget=DEFAULT_BUDGET):
             if stats['probes'] >= budget:
                 stats['budget_exhausted'] = True
                 break
-            trial = candidate(scenario, counts, removed | {position})
+            trial_removed = with_cascades(operations, counts, removed | {position})
+            trial = candidate(scenario, counts, trial_removed)
             if trial is None:
                 continue
             mark = schedule_signature(trial['operations'])
             if mark in rejected:
                 continue
             stats['probes'] += 1
-            observed = probe(trial)
+            observed = probe(trial, kept_positions(operations, trial_removed))
             if observed is None or failure_key(observed) != original:
                 rejected.add(mark)
                 continue
-            removed = with_cascades(operations, counts, removed | {position})
+            removed = trial_removed
             best, message = trial, observed
             progressed = True
         if not progressed or stats['budget_exhausted']:
             break
     stats['removed'] = len(removed)
     stats['final_operations'] = len(best['operations'])
-    return best, message, stats
+    return best, kept_positions(operations, removed), message, stats
+
+
+def kept_positions(operations, removed):
+    return tuple(index for index in range(len(operations)) if index not in removed)

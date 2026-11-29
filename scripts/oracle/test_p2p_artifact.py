@@ -6,12 +6,71 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from p2p_artifact import parse_godot, read_scenario, replay_godot
+from p2p_artifact import parse_godot, read_scenario, replay_godot, shrink
 from p2p_contract import REVISION
 from p2p_launch import main
 
 
 class ArtifactReplayTests(unittest.TestCase):
+    # Value: a valid re-ranked packet ID must not silently switch to an earlier producer.
+    def test_shrink_replays_only_deliveries_from_the_original_producer(self):
+        operations = [dict(kind='poll', peer=0, now_us=time) for time in (10, 20, 30, 40)]
+        operations.append(dict(kind='deliver', packet=3, now_us=50))
+        scenario = dict(format=1, players=2, input_delay=0, max_prediction=4, operations=operations)
+
+        def trace(value, retarget):
+            records, packets = [], []
+            for index, operation in enumerate(value['operations']):
+                time = operation['now_us']
+                count = int(time in (10, 20, 30, 40)) + int(time == 30 and retarget and len(value['operations']) == 4)
+                packet_ids = list(range(len(packets), len(packets) + count))
+                records.append(dict(index=index, outgoing=packet_ids))
+                packets.extend(dict(id=packet_id, **{'from': 0, 'to': 1, 'semantic': {'kind': 'input'}}) for packet_id in packet_ids)
+            return dict(records=records, packets=packets)
+
+        mandatory = {10, 30, 40, 50}
+        for phase in ('never', 'probe', 'confirmation'):
+            with self.subTest(retarget=phase), TemporaryDirectory() as temporary:
+                output = Path(temporary)
+                godot_probes = []
+
+                def execute_source(_command, _log, contents):
+                    return json.dumps(trace(json.loads(contents), phase == 'probe')), ''
+
+                def observe(_engine, path, _log, _observer):
+                    times = {op['now_us'] for op in json.loads(path.read_text())['operations']}
+                    godot_probes.append(times)
+                    return times
+
+                def compare(times, expected, _candidate, _revision):
+                    if mandatory <= times:
+                        return f'operation {len(expected["records"]) - 1}: confirmed_frame mismatch'
+                    return None
+
+                def replay_source(_binary, _path, value, directory, name, **_options):
+                    observed = trace(value, phase == 'confirmation')
+                    (directory / f'{name}-source.json').write_text(json.dumps(observed))
+                    return observed
+
+                with (patch('p2p_artifact.execute', side_effect=execute_source),
+                      patch('p2p_artifact.validate'),
+                      patch('p2p_artifact.observe_godot', side_effect=observe),
+                      patch('p2p_artifact.comparison_diagnostic', side_effect=compare),
+                      patch('p2p_artifact.replay_source', side_effect=replay_source),
+                      patch('p2p_artifact.replay_godot', return_value={}) as confirm):
+                    arguments = ('origin', Path('p2p'), Path('godot'), scenario, trace(scenario, False),
+                                 'operation 4: confirmed_frame mismatch', output)
+                    if phase == 'confirmation':
+                        with self.assertRaisesRegex(ValueError, 'differential confirmation aborted: operation 3: reduced delivery packet origin changed'):
+                            shrink(*arguments, source_revision=REVISION)
+                        confirm.assert_not_called()
+                        continue
+                    result = shrink(*arguments, source_revision=REVISION)
+                self.assertEqual(result['statistics']['final_operations'], 5 if phase == 'probe' else 4)
+                self.assertEqual(mandatory in godot_probes, phase == 'never')
+                reduced = json.loads((output / 'origin-minimized-scenario.json').read_text())
+                self.assertEqual(reduced['operations'][-1]['packet'], 3 if phase == 'probe' else 2)
+
     # Value: protects=unambiguous observations; fails_when=one frontier hides another; why_new=raw Godot trace, not scenario ingress; seam=stdout parser
     def test_observation_rejects_duplicate_frontier(self):
         prefix = 'FORTRESS_P2P_RESULT '

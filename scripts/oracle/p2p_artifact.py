@@ -7,7 +7,7 @@ import subprocess
 from launch import execute, ROOT
 from fetch import digest
 from p2p_contract import compare, validate, validate_scenario
-from p2p_shrink import minimize
+from p2p_shrink import minimize, packet_origins, require_delivery_origins
 from source_wire import decode_trace
 
 
@@ -123,8 +123,10 @@ def replay(binary, engine, scenario, output, failure, reduce, *, source_revision
 def shrink(name, binary, engine, scenario, expected, failure, output, *, source_revision, observer=OBSERVER):
     """Reduce only while replay keeps the same diagnostic, then confirm the result twice."""
     counts = [len(record['outgoing']) for record in expected['records']]
+    operations = scenario['operations']
+    origins = packet_origins(expected, range(len(operations)))
 
-    def probe(candidate):
+    def probe(candidate, kept):
         try:
             validate_scenario(candidate)
             stdout, stderr = execute([str(binary)], output / f'{name}-shrink-source.log', json.dumps(candidate))
@@ -132,6 +134,7 @@ def shrink(name, binary, engine, scenario, expected, failure, output, *, source_
                 return None
             value = decode_trace(stdout)
             validate(value, candidate, True, source_revision=source_revision)
+            require_delivery_origins(operations, candidate['operations'], kept, origins, value)
             submitted = output / f'{name}-shrink-scenario.json'
             submitted.write_text(json.dumps(candidate, indent=2) + '\n', encoding='utf-8')
             actual = observe_godot(engine, submitted, output / f'{name}-shrink-godot.log', observer)
@@ -141,7 +144,7 @@ def shrink(name, binary, engine, scenario, expected, failure, output, *, source_
             return None
         return comparison_diagnostic(actual, value, candidate, source_revision)
 
-    reduced, message, stats = minimize(scenario, counts, failure, probe)
+    reduced, kept, message, stats = minimize(scenario, counts, failure, probe)
     reduced_name = f'{name}-minimized'
     submitted = output / f'{reduced_name}-scenario.json'
     submitted.write_text(json.dumps(reduced, indent=2) + '\n', encoding='utf-8')
@@ -149,6 +152,7 @@ def shrink(name, binary, engine, scenario, expected, failure, output, *, source_
     report = {'case': name, 'original_failure': failure, 'minimized_failure': message, 'statistics': stats}
     try:
         reduced_source = replay_source(binary, submitted, reduced, output, reduced_name, source_revision=source_revision, log_label='source')
+        require_delivery_origins(operations, reduced['operations'], kept, origins, reduced_source)
         actual = replay_godot(reduced_name, engine, submitted, reduced, reduced_source, message, output, source_revision, observer)
     except (ValueError, subprocess.TimeoutExpired, OSError) as error:
         report.update({'outcome': 'aborted', 'error': str(error)})
