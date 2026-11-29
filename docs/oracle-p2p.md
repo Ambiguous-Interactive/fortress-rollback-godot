@@ -784,6 +784,28 @@ peer zero's previously published checksum. A control removes the event and
 its associated close notifications and packets. The comparator rejects the
 missing terminal trigger.
 
+The same case also runs three controls through disposable copies of the
+Godot addon. Reproduce them on each pinned editor with
+`python3 scripts/oracle/p2p_launch.py --offline --godot "$editor" --case checksums_diverge_wrapped --output "$out"`.
+The full unmodified schedule matches pinned Rust in two fresh processes per
+runtime. Each altered schedule runs twice and keeps all earlier records and
+packets identical to the original Godot trace. Truncating at the failed step
+preserves the original packet IDs without requiring later packets that the
+altered session may never send.
+
+| Control | Failed operation | Causal packet |
+| --- | ---: | --- |
+| Skip the frame-128 repair LOAD on peer 1 | 775 | Input 514, created at 762 and received at 768 |
+| Publish peer 0's frame-129 confirmation early | 777 | Input 521, created at 775 and received at 782 |
+| Suppress peer 0's frame-180 mismatch event | 1099 | Checksum 734, created at 1093 and received at 1098 |
+
+The skipped LOAD causes the game to refuse the next callback at the wrong
+frame. The confirmation control changes only the published frontier on the
+last recorded operation. The mismatch control retains the terminal code and
+close notifications while dropping the comparison event. The oracle saves the
+original trace, each control's schedule and addon diff, both fresh observations,
+and the SHA-256 inventory under `control-wrapped-gameplay/`.
+
 The one-way partition case first confirms three frames in both directions and
 then silently drops every packet from peer 0 while delivering all of peer 1's.
 The starved peer predicts through the missing inputs and latches its own
