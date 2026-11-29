@@ -174,6 +174,8 @@ For reproducible oracle commands and receipt provenance, see
 [spectator probes](../../../../docs/spectators.md).
 Clear owned success receipts on parse and execution-option rejection, including
 malformed worker values; real subprocess controls verify mode isolation and help.
+Give distinct launcher modes separate default directories. Keep one success
+receipt per run and bind helper executables and their build features in it.
 
 Keep verified source timestamps when bytes, modes, entry inventories and symlinks
 match freshly extracted pinned archives. A timestamp-only cache or a hash of an
