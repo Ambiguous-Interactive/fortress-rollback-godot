@@ -22,4 +22,12 @@ They reported 63 pinned source cases, three portable versions, both interfaces,
 and 21 comparison controls. The two case and fixture digests match the prior
 known-good bundles.
 
+Using `p2p_launch.py --mesh-only main --case-jobs 2` on both pins kept
+73 ordered cases, 219 scenario and trace digests, 900 case controls and 79
+shared process controls equal to serial execution. The 4.7.2 case stage took
+212.00 seconds compared with 269.55 in the baseline. The unchanged shared
+control stage took 62.23 seconds compared with 32.88. The local whole run
+therefore does not isolate the change in worker layout. Grouped CI provides
+the matched-runner comparison.
+
 Outcome is `findings-acted`.
