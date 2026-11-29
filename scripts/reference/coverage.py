@@ -65,7 +65,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fetch
 import python_coverage
 from inventory import (
-    IDENTITY_PATTERN, REPO, executed_suite_cases, identity_error, release_decision_errors, result_bundle_errors, scan_contents,
+    IDENTITY_PATTERN, REPO, executed_suite_cases, identity_error, inventory_matches, release_decision_errors, result_bundle_errors, scan_contents,
+    scoped_decisions,
 )
 
 sys.path.insert(0, str(REPO / 'scripts'))
@@ -96,7 +97,7 @@ def canonical_results_digest(results):
     return digest_bytes(json.dumps(results, sort_keys=True, separators=(',', ':')).encode('utf-8'))
 
 
-def supported_decisions(ledger):
+def supported_decisions(decisions, scopes, scoped_inventory):
     """The ledger decisions that claim executable coverage.
 
     A decision claiming `covered` without `supported` applicability, without a
@@ -104,8 +105,11 @@ def supported_decisions(ledger):
     all, fails certification. Any `supported` decision also needs `covered`
     status to be verified.
     """
+    if scoped_inventory is not None:
+        families = {record['id'] for record in scoped_inventory['records']}
+        decisions = {key: decision for key, decision in decisions.items() if key in families}
     supported, malformed = [], []
-    for key, decision in ledger.get('decisions', {}).items():
+    for key, decision in (decisions | scopes).items():
         if not isinstance(decision, dict):
             continue
         status, applicability = decision.get('status'), decision.get('applicability')
@@ -253,7 +257,16 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
     gate_engine = bundle.get('engine')
     if not isinstance(gate_engine, str) or not gate_engine:
         raise ValueError('result bundle lacks a declared engine gate')
-    supported, malformed = supported_decisions(ledger)
+    decisions = ledger.get('decisions', {})
+    audit_complete = ledger.get('semantic_audit_complete') is True
+    archive_inventory = memoize(lambda: pinned_inventory(cache))
+    scopes, scope_errors = scoped_decisions(ledger, ledger['inventory'], release=audit_complete)
+    reasons.extend(scope_errors)
+    scoped_inventory = archive_inventory() if scopes or scope_errors else None
+    if (scoped_inventory is not None or audit_complete) and not inventory_matches(ledger['inventory'], archive_inventory()):
+        reasons.append('Ledger differs from the pinned inventory regenerated from the verified archive')
+        scopes = {}
+    supported, malformed = supported_decisions(decisions, scopes, scoped_inventory)
     for key in malformed:
         reasons.append(f'coverage decision without applicable port-test identities: {key}')
     invalid_mappings = mapping_errors(supported, godot, gate_engine)
@@ -318,7 +331,7 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
                     sys.path.insert(0, str(REPO / 'scripts/oracle'))
                     try:
                         from spectator_coverage import receipt_error
-                        spectator_results[actual] = receipt_error(receipt, REPO, manifest, pinned_inventory(cache)['files'],
+                        spectator_results[actual] = receipt_error(receipt, REPO, manifest, archive_inventory()['files'],
                                                                   godot, gate_engine, cache, Path(artifacts_dir).resolve() / 'runtime')
                     finally:
                         sys.path[:] = original_path
@@ -331,16 +344,13 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
                 continue
             verified.add((key, identity))
     unverified_keys = sorted({key for key, identities in supported if any((key, identity) not in verified for identity in identities)})
-    if ledger.get('semantic_audit_complete') is True:
+    if audit_complete:
         if unverified_keys:
             reasons.append('audit-complete flag set with unverified coverage: ' + ', '.join(unverified_keys))
         claimed = {identity for _, identities in supported for identity in identities}
         for identity in sorted(set(results) - claimed):
             reasons.append(f'audit-complete flag set with results outside the supported set: {identity}')
-        decisions = ledger.get('decisions', {})
-        canonical = pinned_inventory(cache)
-        if ledger.get('inventory') != canonical:
-            reasons.append('Ledger differs from the pinned inventory regenerated from the verified archive')
+        canonical = archive_inventory()
         if set(decisions) != {record['id'] for record in canonical['records']}:
             reasons.append('Decision identities differ from discovered source families')
         for identity, decision in decisions.items():
@@ -371,7 +381,10 @@ def main_with_args(argv):
     total = 0
     try:
         verified, reasons, verified_count = verify(args.ledger, args.bundle, args.artifacts, cache=args.cache, godot=args.godot)
-        supported, _ = supported_decisions(load_json(args.ledger))
+        ledger = load_json(args.ledger)
+        scopes, scope_errors = scoped_decisions(ledger, ledger['inventory'])
+        scoped_inventory = ledger['inventory'] if scopes or scope_errors else None
+        supported, _ = supported_decisions(ledger.get('decisions', {}), scopes, scoped_inventory)
         total = sum(len(identities) for _, identities in supported)
     except (ValueError, OSError, KeyError, TypeError, AttributeError, tarfile.TarError, subprocess.SubprocessError) as failure:
         print(f'coverage tooling failed: {failure}', file=sys.stderr)

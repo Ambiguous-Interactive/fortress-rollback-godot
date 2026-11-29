@@ -79,15 +79,22 @@ regression and witness artifacts remain pending evidence, including Loom/Kani/SM
 and allocation-related assets. Rust-specific execution mechanisms are not grounds
 for discarding behavioral obligations.
 
+A family decision can include a `scopes` object keyed by stable behavior
+names. Each scope has its own decision, the pinned family SHA-256 and the
+line numbers of discovered source markers. It inherits the family's owning
+task. A coverage receipt can certify a named scope after the verifier
+recreates the inventory from the archive and binds every mapped test to
+executed evidence. Family review and release gates still apply.
+
 ## Scoped queue source audit
 
 The [input queue contract](../input-queue.md) reviews ordinary delay, retained
 actual input and prediction-episode semantics in `src/input_queue/mod.rs` and
-`src/input_queue/prediction.rs`. Those two decisions record the scoped source
-inspection, while retaining `pending` status and `unknown` whole-family
-applicability. Queue mechanisms share their source family with advanced
-membership, recovery and Rust verification obligations. Schema 1 cannot express
-that split, so the audit does not certify those families or complete B2.
+`src/input_queue/prediction.rs`. The strategy family now records executable
+repeat-last coverage and reviewed applicability for blank prediction, custom
+strategies and Rust trait behavior. Both family decisions remain pending.
+Advanced membership, recovery and the remaining verification obligations
+belong to the wider audit.
 
 ## Scoped wire fixture audit
 

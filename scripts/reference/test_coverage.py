@@ -131,6 +131,58 @@ class CoverageVerifierTests(unittest.TestCase):
             self.assertEqual(reasons, [])
             self.assertEqual(count, 1)
 
+    def test_supported_scope_requires_source_and_execution_evidence(self):
+        family = 'fortress:src/queue.rs'
+        scope = {
+            'status': 'covered', 'applicability': 'supported', 'port_test_ids': [IDENTITY],
+            'rationale': 'The queue operation covers the pinned function.',
+            'review': {'revision': REVISION, 'reviewer': 'test', 'evidence': 'queue case'},
+            'source_sha256': self.pinned['files']['src/queue.rs'], 'source_markers': [1],
+        }
+        for change, flags, marker, alias, diagnostic in (
+            ({}, {}, None, False, None),
+            ({}, {'drop_source': True}, None, False, 'Ledger differs from the pinned inventory'),
+            ({}, {'audit_complete': True}, None, False, 'Unreviewed behavior blocks release'),
+            ({}, {}, True, False, 'Ledger differs from the pinned inventory'),
+            ({}, {}, 1.0, False, 'Ledger differs from the pinned inventory'),
+            ({}, {}, None, 'queue', 'conflicts with a source family decision'),
+            ({}, {}, None, 'unreviewed', 'is absent from the discovered source families'),
+            ({'source_sha256': '0' * 64}, {}, None, False, 'scope source hash differs'),
+            ({'source_markers': [2]}, {}, None, False, 'scope source markers are absent'),
+            ({'review': scope['review'] | {'revision': 'f' * 40}}, {}, None, False, 'Missing reviewed applicability evidence'),
+            ({'port_test_ids': []}, {}, None, False, 'Supported behavior lacks mapped port tests'),
+            ({'port_test_ids': [SUITE + '::ownership']}, {}, None, False, 'was not executed and passed in the native receipt'),
+            ({'port_test_ids': [IDENTITY, SUITE + '::ownership']}, {}, None, False, 'no executed result for'),
+        ):
+            with self.subTest(change=change, flags=flags, marker=marker, alias=alias), tempfile.TemporaryDirectory() as folder:
+                decisions = {family: {'status': 'pending', 'applicability': 'unknown', 'port_test_ids': [],
+                                      'scopes': {'queue': scope | change}}}
+                if alias:
+                    decisions[family + '::' + alias] = {'status': 'covered', 'applicability': 'supported',
+                                                      'port_test_ids': [IDENTITY]}
+                identity = (scope | change)['port_test_ids'] or [IDENTITY]
+                result = self.result(test_id=identity[0], artifact_bytes=self.receipt_bytes())
+                ledger, bundle, artifacts = self.make_bundle(folder, results=[result], ledger_decisions=decisions, **flags)
+                if marker is not None:
+                    changed = coverage.load_json(ledger)
+                    family_record = next(record for record in changed['inventory']['records'] if record['id'] == family)
+                    family_record['markers'][0][1] = marker
+                    ledger.write_text(json.dumps(changed), encoding='utf-8')
+                    result_bundle = coverage.load_json(bundle)
+                    result_bundle['ledger_sha256'] = coverage.digest_bytes(ledger.read_bytes())
+                    bundle.write_text(json.dumps(result_bundle), encoding='utf-8')
+                verified, reasons, count = self.verify(ledger, bundle, artifacts)
+                if diagnostic is None:
+                    self.assertTrue(verified, reasons)
+                    self.assertEqual(count, 1)
+                else:
+                    self.assertFalse(verified)
+                    self.assertTrue(any(diagnostic in reason for reason in reasons), reasons)
+                    if alias == 'queue' or marker is not None or 'source_sha256' in change or 'source_markers' in change:
+                        self.assertEqual(count, 0)
+                    if alias == 'unreviewed':
+                        self.assertEqual(count, 1)
+
     def test_duplicate_keys_cannot_change_a_receipt_verdict(self):
         artifact = self.receipt_bytes().replace(b'"passed": true', b'"passed": false, "passed": true', 1)
         with tempfile.TemporaryDirectory() as folder:
