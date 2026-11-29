@@ -22,6 +22,7 @@ import p2p_lifecycle_controls
 import p2p_mixed
 import p2p_partition_wrap
 import p2p_flight_bound
+import p2p_fleet
 import p2p_recovery
 import p2p_capacity
 import p2p_prediction
@@ -503,6 +504,7 @@ def source_files():
         *(ROOT / 'tests/oracle').glob('*.gd'), *Path(__file__).parent.glob('*.py'), *FIXTURES.glob('*'),
         *p2p_schedule.HINTS.parent.glob(p2p_schedule.HINTS.name), ROOT / 'scripts/oracle/rust/src/bin/p2p.rs',
         ROOT / 'scripts/oracle/rust/Cargo.toml', ROOT / 'scripts/oracle/rust/Cargo.lock',
+        ROOT / 'scripts/oracle/rust/src/bin/p2p_fleet.rs', p2p_fleet.FIXTURE,
         ROOT / 'scripts/oracle/rust/src/source_revision.rs', *(ROOT / 'scripts/oracle/rust/src/bin/p2p').glob('*.rs'), ROOT / 'docs/reference/pins.json',
         *(ROOT / 'scripts/reference').glob('*.py')]
 
@@ -523,6 +525,7 @@ def main(wrap_only=False):
         group.add_argument('--wrap-part', type=int, choices=range(1, 5))
         parser.add_argument('--include-lifecycle', action='store_true', help='also run all lifecycle schedules with the same verified oracle')
     else:
+        group.add_argument('--fleet', action='store_true', help='run only the fixed upstream fleet schedule')
         group.add_argument('--scenario', type=Path, help='replay one saved schedule on pinned Rust and Godot')
         group.add_argument('--seed', type=int, help='generate and run a rotating-loss schedule from an unsigned 64-bit seed')
         parser.add_argument('--players', type=int, choices=range(2, 9), help='player count for --seed')
@@ -556,6 +559,8 @@ def main(wrap_only=False):
 def run(args, wrap_only, artifact=None):
     args.output.mkdir(parents=True, exist_ok=True)
     receipt = args.output / 'receipt.json'; receipt.unlink(missing_ok=True)
+    fleet_receipt = args.output / p2p_fleet.RECEIPT
+    fleet_receipt.unlink(missing_ok=True)
     if artifact is not None:
         artifact_scenario, artifact_digest = p2p_artifact.read_scenario(artifact)
     identity = git_identity()
@@ -589,17 +594,27 @@ def run(args, wrap_only, artifact=None):
     wrap_part = getattr(args, 'wrap_part', None)
     mesh_part = None if wrap_only else args.mesh_only
     seed = None if wrap_only else args.seed
+    include_fleet = not wrap_only and args.fleet
     if seed is not None:
         name = f'mesh_{args.players}_mixed_fault_wrap'
         cases = {name: p2p_mixed.build(name, binary, partial(source, source_revision=source_revision), seed=seed)}
     else:
-        cases = {} if artifact is not None else corpus(
+        cases = {} if artifact is not None or include_fleet else corpus(
             binary, args.case, wrap_only=wrap_only, wrap_part=wrap_part, group=mesh_part, source_revision=source_revision)
     if wrap_only and args.include_lifecycle:
         cases.update(corpus(binary, group='lifecycle', source_revision=source_revision))
     if args.case:
         cases = {args.case: cases[args.case]}
     evidence = []
+    if include_fleet:
+        if source_revision != p2p_fleet.REVISION:
+            raise ValueError('fleet fixture requires its recorded upstream revision')
+        fleet_binary = CACHE / 'target/debug/p2p_fleet'
+        execute([str(cargo), '+' + version, 'build', '--locked', '--offline', '--manifest-path',
+            str(cargo_manifest), '--features', 'fleet-oracle', '--bin', 'p2p_fleet'],
+            args.output / 'fleet-build.log', timeout=600, environment=build_environment)
+        fleet_identity = executable_identity(fleet_binary)
+        evidence.append(p2p_fleet.qualify(binary, fleet_binary, engine, trees['fortress'], source_revision, args.output))
     if artifact is not None:
         evidence.append(p2p_artifact.replay(binary, engine, artifact_scenario, args.output,
                                            args.expect_divergence, args.minimize, source_revision=source_revision))
@@ -678,7 +693,7 @@ def run(args, wrap_only, artifact=None):
             evidence[-1]['shrink_control'] = p2p_artifact.confirm_reduction(binary, engine, scenario, args.output, source_revision=source_revision)
             controls.append('confirmed_frontier_reduces_with_same_first_diagnostic')
         print(name + ': actual input/ACK packets, ordered callbacks and confirmation match twice', flush=True)
-    if artifact is None and seed is None and not wrap_only and args.case is None and mesh_part != 'long':
+    if artifact is None and seed is None and not wrap_only and not args.fleet and args.case is None and mesh_part != 'long':
         p2p_prediction.require_complete_profiles((profile['window'], profile['input_width'])
                                                 for item in evidence
                                                 if item['name'] not in (*p2p_prediction.LOW_PROFILES, p2p_prediction.WINDOW_ONE_RECOVERY)
@@ -695,6 +710,9 @@ def run(args, wrap_only, artifact=None):
     require_unchanged('repository identity', identity, git_identity())
     if artifact is not None:
         require_unchanged('scenario artifact', artifact_digest, digest(artifact))
+    if include_fleet:
+        require_unchanged('fleet planner executable', fleet_identity, executable_identity(fleet_binary))
+        p2p_fleet.publish(fleet_receipt, evidence[0])
     receipt.write_text(json.dumps({'format': 1, 'complete': True, 'passed': True,
         'upstream_revision': source_revision, 'upstream_archive_sha256': manifest['sources']['fortress']['archive']['digest'],
         'manifest_sha256': digest(ROOT / 'docs/reference/pins.json'), 'upstream_source_sha256': upstream_hashes,

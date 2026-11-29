@@ -1,0 +1,64 @@
+"""Keep the upstream fixture and single-decision control reproducible."""
+
+from copy import deepcopy
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from p2p_launch import p2p_fleet
+
+
+class FleetTests(unittest.TestCase):
+    def test_schedule_carries_the_original_clock_and_order(self):
+        schedule = json.loads(p2p_fleet.FIXTURE.read_text(encoding='utf-8'))
+        self.assertEqual(p2p_fleet.digest(p2p_fleet.FIXTURE), p2p_fleet.FIXTURE_SHA256)
+        self.assertEqual((schedule['schema_version'], schedule['seed']), (20, 3))
+        self.assertEqual((schedule['config']['scenario_mix'], schedule['config']['n_players']), ('NetworkOnly', 2))
+        self.assertEqual((schedule['config']['steps'], schedule['config']['step_dt_ms']), (600, 16))
+        self.assertEqual([link[:2] for link in schedule['initial_links']], [[0, 1], [1, 0]])
+        self.assertEqual(schedule['events'], [
+            [206, {'Block': {'from': 0, 'to': 1, 'blocked': True}}],
+            [233, {'Block': {'from': 0, 'to': 1, 'blocked': False}}],
+            [350, 'HealAll'],
+        ])
+
+    def test_control_changes_one_delivery_and_refuses_an_earlier_difference(self):
+        operations = [
+            {'kind': 'step', 'peer': 0, 'now_us': 0, 'bytes': '01000000'},
+            {'kind': 'deliver', 'packet': 0, 'now_us': 16000},
+            {'kind': 'poll', 'peer': 1, 'now_us': 16000},
+        ]
+        records = [
+            {'peer': 0, 'index': 0, 'outgoing': [0], 'confirmed_frame': -1, 'requests': []},
+            {'peer': 1, 'index': 1, 'outgoing': [1], 'confirmed_frame': 1, 'requests': []},
+            {'peer': 1, 'index': 2, 'outgoing': [], 'confirmed_frame': 1, 'requests': []},
+        ]
+        packets = [{'from': 0, 'to': 1, 'semantic': {'kind': 'input'}},
+                   {'from': 1, 'to': 0, 'semantic': {'kind': 'input_ack'}}]
+        trace = {'scenario': {'operations': operations}, 'packets': packets, 'records': records}
+        replacement = {'kind': 'poll', 'peer': 1, 'now_us': 16000}
+        mutated = {'scenario': {'operations': [operations[0], replacement]}, 'packets': packets[:1],
+                   'records': [records[0], dict(records[1], confirmed_frame=-1, outgoing=[])]}
+
+        with TemporaryDirectory() as directory, patch.object(p2p_fleet, 'validate') as validate:
+            output = Path(directory)
+            with patch.object(p2p_fleet, 'observe_godot', return_value=mutated) as observe:
+                result = p2p_fleet.delivery_control('fleet', 'godot', trace, trace, 1, output)
+            scenario = json.loads((output / 'fleet-control-scenario.json').read_text(encoding='utf-8'))
+            self.assertEqual(scenario['operations'], [operations[0], replacement])
+            self.assertEqual(result['operation'], 1)
+            self.assertEqual(result['original'], operations[1])
+            self.assertEqual(observe.call_count, 2)
+            self.assertEqual(validate.call_count, 2)
+
+            earlier = deepcopy(mutated)
+            earlier['records'][0]['confirmed_frame'] = 0
+            with patch.object(p2p_fleet, 'observe_godot', return_value=earlier), self.assertRaisesRegex(
+                    ValueError, 'fleet control first divergence 0, expected 1'):
+                p2p_fleet.delivery_control('fleet', 'godot', trace, trace, 1, output)
+
+
+if __name__ == '__main__':
+    unittest.main()
