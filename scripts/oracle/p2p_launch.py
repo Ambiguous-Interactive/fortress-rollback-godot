@@ -532,6 +532,13 @@ def main(wrap_only=False):
                            help='run the full ordinary mesh corpus or one hosted partition')
     parser.add_argument('--output', type=Path, default=CACHE / 'results/p2p-oracle')
     args = parser.parse_args()
+    artifact = None if wrap_only or args.scenario is None else args.scenario.resolve(strict=True)
+    if artifact is not None:
+        output = args.output.resolve()
+        if artifact.parent == output:
+            raise ValueError('scenario artifact must be outside the output directory')
+        if output.is_dir() and any(path.is_file() and artifact.samefile(path) for path in output.iterdir()):
+            raise ValueError('scenario artifact aliases an existing output file')
     if wrap_only and args.include_lifecycle and args.wrap_part is None:
         parser.error('--include-lifecycle requires --wrap-part')
     if not wrap_only and (args.seed is None) != (args.players is None):
@@ -542,9 +549,6 @@ def main(wrap_only=False):
         parser.error('--expect-divergence and --minimize require --scenario')
     if not wrap_only and args.minimize and args.expect_divergence is None:
         parser.error('--minimize requires --expect-divergence')
-    artifact = None if wrap_only or args.scenario is None else args.scenario.resolve()
-    if artifact is not None and artifact.parent == args.output.resolve():
-        raise ValueError('scenario artifact must be outside the output directory')
     with parser.claim_output(args.output):
         return run(args, wrap_only, artifact)
 

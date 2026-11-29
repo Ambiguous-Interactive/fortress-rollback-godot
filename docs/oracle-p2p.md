@@ -307,9 +307,11 @@ every surviving reference is re-ranked against the shortened schedule. A
 rejected schedule is never probed twice, and the loop stops at a bounded
 execution budget. The minimized scenario is confirmed under the full gates —
 twice per side in fresh processes with raw compression validation — before the
-failure raises. The case's output directory keeps the minimized scenario, both
-confirmed traces, the raw validation, per-repeat logs and a report with the
-original and minimized first-divergence messages plus shrink statistics.
+failure raises. The case's output directory keeps the minimized scenario,
+the raw validation, per-repeat observations and a report with both diagnostics
+and shrink statistics. If Godot completes with malformed observer output,
+the report binds the raw logs. Both repeats must emit the same bytes and
+parser diagnostic.
 
 The two confirmation runs must reproduce the reduced diagnostic exactly.
 This check is conservative for diagnostics that include packet contents.
@@ -533,7 +535,7 @@ a player count from two through eight. The seed determines input bytes and the
 order of the affected directed links. The schedule retains real packet IDs,
 two rounds of withholding, release in reverse order and a duplicate delivery.
 Every directed link is exercised, and affected rows must be confirmed within
-six complete rounds after release. The default committed corpus is unchanged.
+six complete rounds after release.
 
 ```sh
 python3 scripts/oracle/p2p_launch.py --offline --godot "$editor" \

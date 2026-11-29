@@ -15,13 +15,20 @@ PREFIX = 'FORTRESS_P2P_RESULT '
 OBSERVER = ROOT / 'tests/oracle/p2p_trace.gd'
 
 
+class ObservationError(ValueError):
+    """A successful Godot process emitted invalid observer evidence."""
+
+
 def parse_godot(stdout, stderr):
     if any(marker in stdout + stderr for marker in ('SCRIPT ERROR:', 'ERROR:', 'Parse Error:')):
-        raise ValueError('Godot engine error')
+        raise ObservationError('Godot engine error')
     rows = [line[len(PREFIX):] for line in stdout.splitlines() if line.startswith(PREFIX)]
     if len(rows) != 1:
-        raise ValueError('missing/duplicate Godot completion')
-    return decode_trace(rows[0])
+        raise ObservationError('missing/duplicate Godot completion')
+    try:
+        return decode_trace(rows[0])
+    except ValueError as error:
+        raise ObservationError(str(error)) from error
 
 
 def read_scenario(path):
@@ -72,17 +79,27 @@ def comparison_diagnostic(actual, expected, scenario, source_revision):
 
 
 def replay_godot(name, engine, submitted, scenario, expected, failure, output, source_revision, observer=OBSERVER):
-    actuals = []
+    observations = []
+    artifacts = []
     for repeat in (1, 2):
-        actual = observe_godot(engine, submitted, output / f'{name}-godot-{repeat}.log', observer)
-        (output / f'{name}-actual-{repeat}.json').write_text(json.dumps(actual, indent=2) + '\n', encoding='utf-8')
-        actuals.append(actual)
-        diagnostic = comparison_diagnostic(actual, expected, scenario, source_revision)
+        log = output / f'{name}-godot-{repeat}.log'
+        try:
+            actual = observe_godot(engine, submitted, log, observer)
+        except ObservationError as error:
+            diagnostic = str(error)
+            observations.append(log.read_bytes())
+            artifacts.append(log)
+        else:
+            artifact = output / f'{name}-actual-{repeat}.json'
+            artifact.write_text(json.dumps(actual, indent=2) + '\n', encoding='utf-8')
+            diagnostic = comparison_diagnostic(actual, expected, scenario, source_revision)
+            observations.append(actual)
+            artifacts.append(artifact)
         if diagnostic != failure:
             raise ValueError(f'{name}: expected diagnostic {failure!r} on repeat {repeat}, observed {diagnostic!r}')
-    if actuals[0] != actuals[1]:
+    if observations[0] != observations[1]:
         raise ValueError(f'{name}: Godot repeat mismatch')
-    return digest(output / f'{name}-actual-1.json')
+    return {'actual_artifact': artifacts[0].name, 'actual_sha256': digest(artifacts[0])}
 
 
 def replay(binary, engine, scenario, output, failure, reduce, *, source_revision, observer=OBSERVER):
@@ -92,11 +109,11 @@ def replay(binary, engine, scenario, output, failure, reduce, *, source_revision
     submitted = output / f'{name}-scenario.json'
     submitted.write_text(json.dumps(scenario, indent=2) + '\n', encoding='utf-8')
     expected = replay_source(binary, submitted, scenario, output, name, source_revision=source_revision)
-    actual_digest = replay_godot(name, engine, submitted, scenario, expected, failure, output, source_revision, observer)
+    actual = replay_godot(name, engine, submitted, scenario, expected, failure, output, source_revision, observer)
     receipt = {'name': name, 'outcome': 'matched' if failure is None else 'reproduced',
                'diagnostic': failure, 'operations': len(scenario['operations']), 'packets': len(expected['packets']),
                'scenario_sha256': digest(submitted), 'source_sha256': digest(output / f'{name}-source.json'),
-               'actual_sha256': actual_digest, 'fresh_process_repeat_equal': True}
+               **actual, 'fresh_process_repeat_equal': True}
     if reduce:
         receipt['minimized'] = shrink(name, binary, engine, scenario, expected, failure, output, source_revision=source_revision, observer=observer)
     print(f'{name}: {receipt["outcome"]} on both fresh Rust and Godot runs', flush=True)
@@ -118,6 +135,8 @@ def shrink(name, binary, engine, scenario, expected, failure, output, *, source_
             submitted = output / f'{name}-shrink-scenario.json'
             submitted.write_text(json.dumps(candidate, indent=2) + '\n', encoding='utf-8')
             actual = observe_godot(engine, submitted, output / f'{name}-shrink-godot.log', observer)
+        except ObservationError as error:
+            return str(error)
         except (ValueError, subprocess.TimeoutExpired, OSError):
             return None
         return comparison_diagnostic(actual, value, candidate, source_revision)
@@ -130,13 +149,13 @@ def shrink(name, binary, engine, scenario, expected, failure, output, *, source_
     report = {'case': name, 'original_failure': failure, 'minimized_failure': message, 'statistics': stats}
     try:
         reduced_source = replay_source(binary, submitted, reduced, output, reduced_name, source_revision=source_revision, log_label='source')
-        actual_digest = replay_godot(reduced_name, engine, submitted, reduced, reduced_source, message, output, source_revision, observer)
+        actual = replay_godot(reduced_name, engine, submitted, reduced, reduced_source, message, output, source_revision, observer)
     except (ValueError, subprocess.TimeoutExpired, OSError) as error:
         report.update({'outcome': 'aborted', 'error': str(error)})
         report_path.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
         raise ValueError(f'{name}: differential confirmation aborted: {error}; original failure: {failure}') from error
     report.update({'outcome': 'reproduced', 'scenario_sha256': digest(submitted),
-                   'source_sha256': digest(output / f'{reduced_name}-source.json'), 'actual_sha256': actual_digest})
+                   'source_sha256': digest(output / f'{reduced_name}-source.json'), **actual})
     report_path.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     return report
 
