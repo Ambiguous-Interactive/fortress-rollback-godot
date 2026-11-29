@@ -7,8 +7,11 @@ result bundle produced by one actual test execution and checks that every
 declared supported behavior is backed by a passing, complete result that
 executed at the ledger's pinned source revision, on the bundle's declared
 engine gate, with an integer seed, and with its named artifact present under
-the given evidence directory and byte-identical to its recorded digest. A
-status flag or a nonempty `port_test_ids` list alone is never coverage: forged
+the given evidence directory and byte-identical to its recorded digest. The
+artifact must contain a native launcher receipt for the candidate commit and
+checkout pins. Its completed shards must record the mapped case and match the
+declared engine and seed. A status flag or a nonempty `port_test_ids` list alone
+is never coverage: forged
 identities, stale revisions, partial completions and missing artifacts fail
 for their specific reasons. With `semantic_audit_complete` set, regenerate the
 source inventory from the digest-verified Fortress archive. Each discovered
@@ -52,13 +55,16 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tarfile
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fetch
-from inventory import IDENTITY_PATTERN, REPO, identity_error, release_decision_errors, scan
+from inventory import (
+    IDENTITY_PATTERN, REPO, executed_suite_cases, identity_error, release_decision_errors, result_bundle_errors, scan,
+)
 
 sys.path.insert(0, str(REPO / 'scripts'))
 from run_godot_tests import case_inventory, capture, discover
@@ -155,6 +161,24 @@ def mapping_errors(supported, godot, gate_engine):
     return errors
 
 
+def receipt_errors(artifact_bytes, origin, identity, commit, pins_digest, engine, seed):
+    try:
+        receipt = json.loads(artifact_bytes)
+    except ValueError:
+        return [f'{origin}: artifact is not a native launcher receipt']
+    errors = result_bundle_errors(receipt, origin, commit, pins_digest)
+    if errors:
+        return errors
+    if receipt['engine'] != engine or receipt['seed'] != str(seed):
+        return [f'{origin}: native receipt engine or seed differs from the declared result']
+    executed, errors = executed_suite_cases(receipt, origin)
+    match = IDENTITY_PATTERN.fullmatch(identity)
+    suite, case = 'res://' + match.group('suite'), match.group('case')
+    if not any(executed_suite == suite and (case is None or case == executed_case) for executed_suite, executed_case in executed):
+        errors.append(f'{origin}: {identity} was not executed and passed in the native receipt')
+    return errors
+
+
 def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot='godot'):
     """Check one bundle against one ledger; return (verified, reasons, verified count)."""
     ledger_bytes = Path(ledger_path).read_bytes()
@@ -197,6 +221,7 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
         reasons.append(f'coverage decision without applicable port-test identities: {key}')
     invalid_mappings = mapping_errors(supported, godot, gate_engine)
     verified = set()
+    candidate = None
     for key, identities in supported:
         for identity in identities:
             if problem := invalid_mappings.get(identity):
@@ -235,13 +260,21 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
                 continue
             artifact = Path(artifacts_dir) / name
             try:
-                actual = digest_bytes(artifact.read_bytes())
+                artifact_bytes = artifact.read_bytes()
+                actual = digest_bytes(artifact_bytes)
             except OSError:
                 reasons.append(f'{key}: {identity} cites missing artifact {name}')
                 continue
             if actual != recorded:
                 reasons.append(f'{key}: {identity} artifact {name} digest drift '
                                f'(recorded {recorded}, actual {actual})')
+                continue
+            if candidate is None:
+                commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, encoding='utf-8').strip()
+                candidate = commit, digest_bytes(fetch.MANIFEST.read_bytes())
+            receipt_failures = receipt_errors(artifact_bytes, f'{key}: {name}', identity, *candidate, gate_engine, entry['seed'])
+            if receipt_failures:
+                reasons.extend(receipt_failures)
                 continue
             verified.add((key, identity))
     unverified_keys = sorted({key for key, identities in supported if any((key, identity) not in verified for identity in identities)})
@@ -287,7 +320,7 @@ def main_with_args(argv):
         verified, reasons, verified_count = verify(args.ledger, args.bundle, args.artifacts, cache=args.cache, godot=args.godot)
         supported, _ = supported_decisions(load_json(args.ledger))
         total = sum(len(identities) for _, identities in supported)
-    except (ValueError, OSError, KeyError, TypeError, AttributeError, tarfile.TarError) as failure:
+    except (ValueError, OSError, KeyError, TypeError, AttributeError, tarfile.TarError, subprocess.SubprocessError) as failure:
         print(f'coverage tooling failed: {failure}', file=sys.stderr)
         return 2
     print(summarize(verified, reasons, total, verified_count))

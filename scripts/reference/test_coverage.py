@@ -7,6 +7,7 @@ behaviors, stale source revisions and ledger drift — for its specific reason.
 """
 import hashlib
 import json
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -17,7 +18,8 @@ import coverage
 
 
 REVISION = 'c' * 40
-IDENTITY = 'res://tests/unit/test_input_endpoint.gd'
+SUITE = 'res://tests/unit/test_input_endpoint.gd'
+IDENTITY = SUITE + '::loss_ack'
 
 
 class CoverageVerifierTests(unittest.TestCase):
@@ -39,11 +41,24 @@ class CoverageVerifierTests(unittest.TestCase):
         self.pinned = coverage.scan(pinned_root, pin)
         manifest = patch.object(coverage.fetch, 'load_manifest', return_value={'sources': {'fortress': pin}})
         cases = patch.object(coverage, 'registered_suite_cases', side_effect=lambda suites, *_: {
-            suite: ['loss_ack'] for suite in suites})
+            suite: ['loss_ack', 'ownership'] for suite in suites})
         manifest.start()
         cases.start()
         self.addCleanup(manifest.stop)
         self.addCleanup(cases.stop)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=coverage.REPO, encoding='utf-8').strip()
+        cls.pins_digest = hashlib.sha256(coverage.fetch.MANIFEST.read_bytes()).hexdigest()
+
+    def receipt_bytes(self, case='loss_ack', **overrides):
+        text = 'FORTRESS_TEST_RESULT ' + json.dumps({'format': 1, 'complete': True, 'passed': True,
+                                                     'records': [{'suite': SUITE, 'case': case}]})
+        receipt = {'format': 1, 'passed': True, 'working_tree_dirty': False, 'commit': self.commit,
+                   'pin_manifest_sha256': self.pins_digest, 'engine': '4.3.stable.official.77dcf97d8', 'seed': '1234',
+                   'platform': 'Linux', 'machine': 'arm64', 'runs': [{'shards': [{'exit': 0, 'command': ['godot'], 'stdout': text}]}]}
+        return json.dumps(dict(receipt, **overrides)).encode()
 
     def make_ledger(self, folder, decisions=None, audit_complete=False, drop_source=False):
         ledger = {
@@ -84,7 +99,7 @@ class CoverageVerifierTests(unittest.TestCase):
         bundle_path.write_text(json.dumps(bundle), encoding='utf-8')
         artifacts = Path(folder) / 'artifacts'; artifacts.mkdir(exist_ok=True)
         artifact = artifacts / 'run-queue.json'
-        artifact.write_text(json.dumps({'suite': 'queue', 'frames': 3}), encoding='utf-8')
+        artifact.write_bytes(self.receipt_bytes())
         return ledger, bundle_path, artifacts
 
     @staticmethod
@@ -104,7 +119,7 @@ class CoverageVerifierTests(unittest.TestCase):
         return coverage.verify(ledger, bundle, artifacts, cache=self.cache)
 
     def test_honest_bundle_verifies(self):
-        artifact = json.dumps({'suite': 'queue', 'frames': 3}).encode()
+        artifact = self.receipt_bytes()
         with tempfile.TemporaryDirectory() as folder:
             ledger, bundle, artifacts = self.make_bundle(
                 folder, results=[self.result(artifact_bytes=artifact)])
@@ -114,7 +129,7 @@ class CoverageVerifierTests(unittest.TestCase):
             self.assertEqual(count, 1)
 
     def test_reviewed_release_decisions_bind_to_the_pinned_revision(self):
-        artifact = json.dumps({'suite': 'queue', 'frames': 3}).encode()
+        artifact = self.receipt_bytes()
         review = {'reviewer': 'reviewer', 'evidence': 'audit.md', 'revision': REVISION}
         decisions = {
             'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported',
@@ -134,7 +149,7 @@ class CoverageVerifierTests(unittest.TestCase):
             self.assertIn('Missing reviewed applicability evidence for the pinned revision: fortress:src/idle.rs', reasons)
 
     def test_audit_complete_cannot_remove_a_source_and_its_decision(self):
-        artifact = json.dumps({'suite': 'queue', 'frames': 3}).encode()
+        artifact = self.receipt_bytes()
         review = {'reviewer': 'reviewer', 'evidence': 'audit.md', 'revision': REVISION}
         decisions = {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported',
                       'port_test_ids': [IDENTITY], 'rationale': 'Keep queue ordering.', 'review': review}}
@@ -153,8 +168,8 @@ class CoverageVerifierTests(unittest.TestCase):
             coverage.pinned_inventory(self.cache)
 
     def test_matching_bundle_cannot_certify_a_nonexistent_case_or_non_test_file(self):
-        artifact = json.dumps({'suite': 'queue', 'frames': 3}).encode()
-        for identity in (IDENTITY + '::nonexistent', 'res://docs/reference/README.md'):
+        artifact = self.receipt_bytes()
+        for identity in (SUITE + '::nonexistent', 'res://docs/reference/README.md'):
             with self.subTest(identity=identity), tempfile.TemporaryDirectory() as folder:
                 decisions = {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported', 'port_test_ids': [identity]}}
                 ledger, bundle, artifacts = self.make_bundle(
@@ -162,6 +177,32 @@ class CoverageVerifierTests(unittest.TestCase):
                 verified, reasons, _ = self.verify(ledger, bundle, artifacts)
                 self.assertFalse(verified)
                 self.assertTrue(any('repository test suite' in reason for reason in reasons), reasons)
+
+    def test_registered_case_requires_matching_executed_receipt(self):
+        identity = IDENTITY
+        artifact = self.receipt_bytes(case='ownership')
+        decisions = {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported', 'port_test_ids': [identity]}}
+        with tempfile.TemporaryDirectory() as folder:
+            ledger, bundle, artifacts = self.make_bundle(
+                folder, results=[self.result(artifact_bytes=artifact, test_id=identity)], ledger_decisions=decisions)
+            (artifacts / 'run-queue.json').write_bytes(artifact)
+            verified, reasons, _ = self.verify(ledger, bundle, artifacts)
+            self.assertFalse(verified)
+            self.assertTrue(any('not executed and passed in the native receipt' in reason for reason in reasons), reasons)
+
+    def test_stale_or_mismatched_native_receipt_cannot_bind_a_case(self):
+        for overrides, expected in (
+            ({'commit': '0' * 40}, 'bundle commit differs'),
+            ({'seed': '5678'}, 'native receipt engine or seed differs'),
+            ({'passed': False}, 'bundle did not pass'),
+        ):
+            with self.subTest(overrides=overrides), tempfile.TemporaryDirectory() as folder:
+                artifact = self.receipt_bytes(**overrides)
+                ledger, bundle, artifacts = self.make_bundle(folder, results=[self.result(artifact_bytes=artifact)])
+                (artifacts / 'run-queue.json').write_bytes(artifact)
+                verified, reasons, _ = self.verify(ledger, bundle, artifacts)
+                self.assertFalse(verified)
+                self.assertTrue(any(expected in reason for reason in reasons), reasons)
 
     def test_empty_pending_ledger_has_no_coverage_verdict(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -182,7 +223,7 @@ class CoverageVerifierTests(unittest.TestCase):
             self.assertTrue(any('without applicable port-test identities' in line for line in reasons), reasons)
 
     def test_audit_complete_rejects_pending_behavior_beside_passing_claim(self):
-        artifact = json.dumps({'suite': 'queue', 'frames': 3}).encode()
+        artifact = self.receipt_bytes()
         with tempfile.TemporaryDirectory() as folder:
             ledger, bundle, artifacts = self.make_bundle(
                 folder, results=[self.result(artifact_bytes=artifact)], audit_complete=True)
@@ -193,7 +234,7 @@ class CoverageVerifierTests(unittest.TestCase):
     # Data-driven mutation table over issue #55's hostile shapes: each row
     # mutates exactly one evidence property and must fail for its own reason.
     def test_hostile_shapes_fail_for_their_specific_reason(self):
-        artifact = json.dumps({'suite': 'queue', 'frames': 3}).encode()
+        artifact = self.receipt_bytes()
         cases = [
             ('forged_test_id', {'results': [self.result(artifact_bytes=artifact, test_id='res://tests/unit/absent_suite.gd')]},
              'no executed result'),
@@ -249,7 +290,7 @@ class CoverageVerifierTests(unittest.TestCase):
                                     f'{name}: {reasons}')
 
     def test_audit_flag_with_results_outside_the_supported_set(self):
-        artifact = json.dumps({'suite': 'queue', 'frames': 3}).encode()
+        artifact = self.receipt_bytes()
         results = [self.result(artifact_bytes=artifact),
                    self.result(test_id='res://tests/unit/absent_suite.gd', artifact='none.json')]
         with tempfile.TemporaryDirectory() as folder:
@@ -266,7 +307,7 @@ class CoverageVerifierTests(unittest.TestCase):
 
     def test_artifact_digest_drift_fails(self):
         with tempfile.TemporaryDirectory() as folder:
-            real = json.dumps({'suite': 'queue', 'frames': 3}).encode()
+            real = self.receipt_bytes()
             results = [self.result(artifact_bytes=real, artifact_sha256=hashlib.sha256(b'other').hexdigest())]
             ledger, bundle, artifacts = self.make_bundle(folder, results=results)
             verified, reasons, _ = self.verify(ledger, bundle, artifacts)
@@ -302,7 +343,7 @@ class CoverageVerifierTests(unittest.TestCase):
             self.assertTrue(any('without applicable port-test identities' in line for line in reasons), reasons)
 
     def test_main_exit_codes(self):
-        artifact = json.dumps({'suite': 'queue', 'frames': 3}).encode()
+        artifact = self.receipt_bytes()
         with tempfile.TemporaryDirectory() as folder:
             ledger, bundle, artifacts = self.make_bundle(
                 folder, results=[self.result(artifact_bytes=artifact)])

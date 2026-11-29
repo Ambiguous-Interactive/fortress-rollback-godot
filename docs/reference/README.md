@@ -260,8 +260,10 @@ bundle against the parity ledger: a `covered` + `supported` decision counts
 only when every `port_test_ids` entry names a result that passed and
 completed at the ledger's pinned source revision, on the bundle's declared
 engine gate, with its cited artifact present in the evidence directory and
-byte-identical to its recorded digest. Pass `--godot` for the executable on the
-declared engine gate. The runner lists the declared suites and cases. Python
+byte-identical to its recorded digest. The artifact must be a passing native
+launcher receipt for the checkout commit and pins. Its completed records
+must contain the mapped suite or case at the declared engine and seed.
+Pass `--godot` for the executable on the declared engine gate. The runner lists the declared suites and cases. Python
 receipt binding remains pending. The bundle's `run_id` is the canonical
 digest of its results array and `ledger_sha256` pins the exact ledger bytes,
 so tampered results and bundles certified against an older ledger fail. With
