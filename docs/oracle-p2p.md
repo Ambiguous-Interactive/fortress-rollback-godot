@@ -526,6 +526,25 @@ A reproduced disagreement is recorded as `outcome: reproduced`. The receipt
 qualifies the reproduction and keeps that outcome distinct from `matched`.
 The new schedule is saved as `artifact-minimized-scenario.json`.
 
+## Seeded rotating faults
+
+Generate a new rotating-loss schedule from a decimal unsigned 64-bit seed and
+a player count from two through eight. The seed determines input bytes and the
+order of the affected directed links. The schedule retains real packet IDs,
+two rounds of withholding, release in reverse order and a duplicate delivery.
+Every directed link is exercised, and affected rows must be confirmed within
+six complete rounds after release. The default committed corpus is unchanged.
+
+```sh
+python3 scripts/oracle/p2p_launch.py --offline --godot "$editor" \
+  --seed 7 --players 4 --output "$seed_out"
+jq '.cases[0] | {generation, scenario_sha256, source_sha256, actual_sha256}' "$seed_out/receipt.json"
+```
+
+The launch writes the seed alongside the runtime receipts and saves the full
+schedule as `mesh_4_mixed_fault_wrap-scenario.json` in this example. Use
+`--scenario` to replay those exact operations later.
+
 ## Non-power-of-two queue capacity
 
 `mesh_3_capacity9_late_flight` is the first differential case with an explicit

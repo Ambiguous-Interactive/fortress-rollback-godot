@@ -32,13 +32,16 @@ def profile(name):
             'input_delay': 0, 'input_width': width, 'max_prediction': WINDOW}
 
 
-def row(frame, slot, width):
+def row(frame, slot, width, seed=None):
     digest = blake2s if width == 32 else blake2b
-    return digest(f'{frame}:{slot}'.encode('ascii'), digest_size=width).hexdigest()
+    key = f'{frame}:{slot}' if seed is None else f'{seed}:{frame}:{slot}'
+    return digest(key.encode('ascii'), digest_size=width).hexdigest()
 
 
-def fault_plan(machine_count):
+def fault_plan(machine_count, seed=None):
     links = [(sender, target) for sender in range(machine_count) for target in range(machine_count) if sender != target]
+    if seed is not None:
+        links.sort(key=lambda link: (blake2s(f'{seed}:{link[0]}:{link[1]}'.encode('ascii')).digest(), link))
     return {round_: links[index % len(links)]
             for index, round_ in enumerate(range(FIRST_FAULT, ROUNDS - PROGRESS_BOUND - RELEASE, PERIOD))}
 
@@ -47,12 +50,12 @@ def is_input_to(packet, link):
     return (packet['from'], packet['to']) == link and packet['semantic']['kind'] == 'input'
 
 
-def build(name, binary, observe):
+def build(name, binary, observe, *, seed=None):
     """Derive packet IDs from the pinned engine. The checked volume is replayed from hints in CI."""
     scenario = {**profile(name), 'operations': []}
     operations = scenario['operations']
     machines = slots_of(scenario)
-    plan = fault_plan(len(machines))
+    plan = fault_plan(len(machines), seed)
     cursor = 0
     held = []
 
@@ -62,7 +65,7 @@ def build(name, binary, observe):
     for round_ in range(ROUNDS):
         for slots in machines:
             for slot in slots:
-                append('step', peer=slot, bytes=row(round_, slot, scenario['input_width']))
+                append('step', peer=slot, bytes=row(round_, slot, scenario['input_width'], seed))
         trace = observe(binary, scenario)
         link = plan.get(round_)
         holding = plan.get(round_ - 1) or plan.get(round_ - RELEASE)
@@ -91,7 +94,7 @@ def build(name, binary, observe):
     return scenario
 
 
-def evidence(name, trace, scenario):
+def evidence(name, trace, scenario, *, seed=None):
     """Bind loss and healing to real flights, original rows and confirmed callback bytes."""
     if {key: value for key, value in scenario.items() if key != 'operations'} != profile(name):
         raise ValueError('mixed fault profile')
@@ -101,9 +104,9 @@ def evidence(name, trace, scenario):
     players = scenario['players']
     machines = slots_of(scenario)
     delays = scenario_delays(scenario)
-    plan = fault_plan(len(machines))
+    plan = fault_plan(len(machines), seed)
     width = scenario['input_width']
-    original = [['00' * width if frame < delay else row(frame - delay, slot, width) for slot, delay in enumerate(delays)]
+    original = [['00' * width if frame < delay else row(frame - delay, slot, width, seed) for slot, delay in enumerate(delays)]
                 for frame in range(ROUNDS + max(delays))]
     canonical = [initial_game_state(players, 2)]
     for inputs in original:
@@ -279,9 +282,9 @@ def evidence(name, trace, scenario):
     return result
 
 
-def controls(name, trace, scenario):
+def controls(name, trace, scenario, *, seed=None):
     """Mutate the same exercised post-wrap delivery, confirmation and repair."""
-    marks = evidence(name, trace, scenario)
+    marks = evidence(name, trace, scenario, seed=seed)
     wrapped = next(fault for fault in marks['faults'] if fault['corrected_frame'] >= RING)
     target = wrapped['to']
     frame = wrapped['corrected_frame']
@@ -294,7 +297,7 @@ def controls(name, trace, scenario):
         mutated = deepcopy(trace)
         mutate(mutated)
         try:
-            evidence(name, mutated, scenario)
+            evidence(name, mutated, scenario, seed=seed)
         except ValueError as failure:
             if str(failure) != expected:
                 raise ValueError(f'{label}: {failure}') from failure

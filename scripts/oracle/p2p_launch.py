@@ -524,6 +524,8 @@ def main(wrap_only=False):
         parser.add_argument('--include-lifecycle', action='store_true', help='also run all lifecycle schedules with the same verified oracle')
     else:
         group.add_argument('--scenario', type=Path, help='replay one saved schedule on pinned Rust and Godot')
+        group.add_argument('--seed', type=int, help='generate and run a rotating-loss schedule from an unsigned 64-bit seed')
+        parser.add_argument('--players', type=int, choices=range(2, 9), help='player count for --seed')
         parser.add_argument('--expect-divergence', help='require this exact first diagnostic on both fresh runs')
         parser.add_argument('--minimize', action='store_true', help='reduce a reproduced --expect-divergence')
         group.add_argument('--mesh-only', nargs='?', const='mesh', choices=('mesh', 'main', 'long'),
@@ -532,6 +534,10 @@ def main(wrap_only=False):
     args = parser.parse_args()
     if wrap_only and args.include_lifecycle and args.wrap_part is None:
         parser.error('--include-lifecycle requires --wrap-part')
+    if not wrap_only and (args.seed is None) != (args.players is None):
+        parser.error('--seed and --players must be supplied together')
+    if not wrap_only and args.seed is not None and not 0 <= args.seed < 2 ** 64:
+        parser.error('--seed must be an unsigned 64-bit integer')
     if not wrap_only and args.scenario is None and (args.expect_divergence is not None or args.minimize):
         parser.error('--expect-divergence and --minimize require --scenario')
     if not wrap_only and args.minimize and args.expect_divergence is None:
@@ -578,8 +584,13 @@ def run(args, wrap_only, artifact=None):
     require_unchanged('Godot executable', engine_identity, executable_identity(engine))
     wrap_part = getattr(args, 'wrap_part', None)
     mesh_part = None if wrap_only else args.mesh_only
-    cases = {} if artifact is not None else corpus(
-        binary, args.case, wrap_only=wrap_only, wrap_part=wrap_part, group=mesh_part, source_revision=source_revision)
+    seed = None if wrap_only else args.seed
+    if seed is not None:
+        name = f'mesh_{args.players}_mixed_fault_wrap'
+        cases = {name: p2p_mixed.build(name, binary, partial(source, source_revision=source_revision), seed=seed)}
+    else:
+        cases = {} if artifact is not None else corpus(
+            binary, args.case, wrap_only=wrap_only, wrap_part=wrap_part, group=mesh_part, source_revision=source_revision)
     if wrap_only and args.include_lifecycle:
         cases.update(corpus(binary, group='lifecycle', source_revision=source_revision))
     if args.case:
@@ -623,9 +634,9 @@ def run(args, wrap_only, artifact=None):
             recovery_evidence = {'source': p2p_recovery.evidence(expected, scenario), 'godot': p2p_recovery.evidence(actuals[0], scenario)}
             controls.extend(p2p_recovery.controls(actuals[0], scenario))
         if name in p2p_mixed.PROFILES:
-            recovery_evidence = {'source': p2p_mixed.evidence(name, expected, scenario),
-                                 'godot': p2p_mixed.evidence(name, actuals[0], scenario)}
-            controls.extend(p2p_mixed.controls(name, actuals[0], scenario))
+            recovery_evidence = {'source': p2p_mixed.evidence(name, expected, scenario, seed=seed),
+                                 'godot': p2p_mixed.evidence(name, actuals[0], scenario, seed=seed)}
+            controls.extend(p2p_mixed.controls(name, actuals[0], scenario, seed=seed))
         if name == p2p_mixed.WIDE_CASE:
             recovery_evidence['flight_bounds'] = p2p_flight_bound.qualify(binary, engine, ROOT, args.output, execute)
         prediction_evidence = {}
@@ -657,11 +668,13 @@ def run(args, wrap_only, artifact=None):
             'negative_controls': controls, 'lifecycle_evidence': lifecycle_evidence, 'recovery_evidence': recovery_evidence,
             'capacity_evidence': capacity_evidence, 'prediction_evidence': prediction_evidence,
             'wrap_evidence': wrap_evidence, 'fresh_process_repeat_equal': True})
+        if seed is not None:
+            evidence[-1]['generation'] = {'seed': seed, 'players': scenario['players']}
         if name == 'mesh_2_delays_2_0_raise':
             evidence[-1]['shrink_control'] = p2p_artifact.confirm_reduction(binary, engine, scenario, args.output, source_revision=source_revision)
             controls.append('confirmed_frontier_reduces_with_same_first_diagnostic')
         print(name + ': actual input/ACK packets, ordered callbacks and confirmation match twice', flush=True)
-    if artifact is None and not wrap_only and args.case is None and mesh_part != 'long':
+    if artifact is None and seed is None and not wrap_only and args.case is None and mesh_part != 'long':
         p2p_prediction.require_complete_profiles((profile['window'], profile['input_width'])
                                                 for item in evidence
                                                 if item['name'] not in (*p2p_prediction.LOW_PROFILES, p2p_prediction.WINDOW_ONE_RECOVERY)
