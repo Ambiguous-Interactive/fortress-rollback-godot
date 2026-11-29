@@ -112,9 +112,12 @@ A real process control replaces the v4 bytes with valid v5 bytes and
 requires rejection at the format identity boundary.
 
 Receipts bind authored sources, verified engine archive bytes, oracle binary,
-scenario files and the pinned source/lockfile identities. Source and tool hashes
-must remain unchanged throughout execution. A failed attempt removes its prior
-success receipt and retains raw logs.
+scenario files and the pinned source/lockfile identities. The launcher captures
+both executable fingerprints before observation, including file identity and
+SHA-256, and checks them again before publishing. It records the Cargo and
+Rust compiler versions and the selected adapter feature. Both runtime and
+control result decoders reject duplicate fields before comparison. A failed
+attempt removes its prior success receipt and retains raw logs.
 
 This playback corpus does not establish recording parity; the separate
 [recording comparison](#actual-recording-applicability) qualifies all-local exports.

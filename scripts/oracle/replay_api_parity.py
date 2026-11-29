@@ -1,8 +1,8 @@
 """Manual request execution must preserve the callback driver's complete recording history."""
 import copy
-import json
 
 from replay_launch import compare
+from source_wire import decode_trace
 
 
 def validate(actual, wanted, terminal):
@@ -30,7 +30,7 @@ def observe(engine, root, output, execute, wanted, mode, terminal=False):
                  if line.startswith('FORTRESS_REPLAY_RESULT ')]
         if len(lines) != 1 or any(marker in stdout + stderr for marker in ('SCRIPT ERROR:', 'ERROR:', 'Parse Error:')):
             raise ValueError('invalid manual recording completion')
-        actual = json.loads(lines[0])
+        actual = decode_trace(lines[0])
         validate(actual, wanted, terminal)
         observations.append(actual)
     compare(observations[0], observations[1], 'api_parity.repeat')

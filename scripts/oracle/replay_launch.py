@@ -10,12 +10,12 @@ import struct
 import subprocess
 import zipfile
 
-from launch import ROOT, CACHE, execute, digest, load_manifest, sources, setup_rust
+from launch import ROOT, CACHE, execute, digest, executable_fingerprint, load_manifest, require_unchanged, sources, setup_rust
 from engine_path import resolve_engine
 from fetch import fetch
 from receipt_arguments import OwnedReceiptParser
 from source_build import prepare_source_build, source_build_environment, upstream_inventory
-from source_wire import RECOVERY_REVISION, REVIEWED_REVISION
+from source_wire import RECOVERY_REVISION, REVIEWED_REVISION, decode_trace
 
 # Preserve the original source label in portable fixtures and serialized controls.
 REVISION = REVIEWED_REVISION
@@ -327,7 +327,7 @@ def reject_mutations(observed, wanted, mutations, *, compare_result=compare, pre
 
 def fingerprints():
     paths = [*Path(ROOT / 'scripts/oracle').glob('*.py'), ROOT / 'scripts/oracle/rust/src/bin/replay.rs',
-             ROOT / 'scripts/oracle/rust/src/bin/replay/remote.rs',
+             ROOT / 'scripts/oracle/rust/src/bin/replay/remote.rs', ROOT / 'scripts/oracle/rust/src/source_revision.rs',
              ROOT / 'scripts/oracle/rust/Cargo.toml', ROOT / 'scripts/oracle/rust/Cargo.lock',
              ROOT / 'docs/reference/pins.json']
     pending = [ROOT / 'tests/oracle/replay_session_trace.gd', ROOT / 'tests/oracle/replay_remote_trace.gd']
@@ -340,7 +340,9 @@ def fingerprints():
         pending.extend(ROOT / match[6:] for match in re.findall(r'(?:preload|load)\("(res://[^"\n]+\.gd)"\)', path.read_text()))
     paths += list(scripts)
     paths += [ROOT / 'scripts/oracle/launch.py', ROOT / 'scripts/reference/fetch.py',
-              ROOT / 'scripts/reference/run.py', ROOT / 'scripts/reference/receipt_arguments.py', ROOT / 'scripts/reference/local_ownership.py']
+              ROOT / 'scripts/reference/run.py', ROOT / 'scripts/reference/receipt_arguments.py',
+              ROOT / 'scripts/reference/local_ownership.py', ROOT / 'scripts/reference/engine_path.py',
+              ROOT / 'scripts/reference/owned_process.py']
     return {str(path.relative_to(ROOT)): digest(path) for path in sorted(set(paths))}
 
 
@@ -374,7 +376,7 @@ def rejection_controls(binary, engine, cases, output):
 
 
 def verified_engine(engine, manifest, offline):
-    actual = digest(engine)
+    fingerprint = executable_fingerprint(engine)
     arch = {'aarch64': 'arm64', 'x86_64': 'x86_64'}[platform.machine()]
     for version in (manifest['godot']['minimum'], manifest['godot']['current_stable']):
         name = f'Godot_v{version}-stable_linux.{arch}.zip'
@@ -383,8 +385,8 @@ def verified_engine(engine, manifest, offline):
             files = [entry for entry in package.infolist() if not entry.is_dir()]
             if len(files) != 1:
                 raise ValueError('unexpected engine archive contents')
-            if hashlib.sha256(package.read(files[0])).hexdigest() == actual:
-                return version, actual
+            if hashlib.sha256(package.read(files[0])).hexdigest() == fingerprint['sha256']:
+                return version, fingerprint
     raise ValueError('engine differs from both verified pinned archives')
 
 
@@ -403,20 +405,23 @@ def run(args):
     receipt = args.output / 'replay.json'
     receipt.unlink(missing_ok=True)
     engine = resolve_engine(args.godot)
+    frozen = fingerprints()
     manifest = load_manifest()
     revision = manifest['sources']['fortress']['revision']
     if revision not in (REVISION, RECOVERY_REVISION):
         raise ValueError('replay adapter revision differs from pinned source')
+    version, engine_fingerprint = verified_engine(engine, manifest, args.offline)
     trees = sources(manifest, args.offline)
-    version, engine_hash = verified_engine(engine, manifest, args.offline)
-    frozen = fingerprints()
     cargo, _ = setup_rust(manifest, args.offline)
     cargo_manifest = prepare_source_build(ROOT / 'scripts/oracle/rust/Cargo.toml', trees['fortress'], revision, CACHE)
     environment = source_build_environment(cargo_manifest, trees['fortress'], revision)
     source_hashes = upstream_inventory(trees['fortress'])
     adapter_hashes = upstream_inventory(cargo_manifest.parent)
     recovery = revision == RECOVERY_REVISION
-    command = [str(cargo), '+' + manifest['rust']['version'], 'build', '--locked', '--bin', 'replay',
+    toolchain = '+' + manifest['rust']['version']
+    cargo_version, _ = execute([str(cargo), toolchain, '--version'], args.output / 'cargo-version.log')
+    rust_version, _ = execute([str(cargo.with_name('rustc')), toolchain, '--version'], args.output / 'rustc-version.log')
+    command = [str(cargo), toolchain, 'build', '--locked', '--bin', 'replay',
                '--manifest-path', str(cargo_manifest)]
     if recovery:
         command.extend(['--features', 'replay-recovery'])
@@ -427,20 +432,22 @@ def run(args):
     test_command[2] = 'test'
     execute(test_command, args.output / 'observer-tests.log', timeout=600, environment=environment)
     binary = CACHE / 'target/debug/replay'
-    binary_hash = digest(binary)
+    binary_fingerprint = executable_fingerprint(binary)
     cases = corpus()
     scenario = json.dumps(cases, indent=2) + '\n'
-    (args.output / 'cases.json').write_text(scenario)
+    scenario_path = args.output / 'cases.json'
+    scenario_path.write_text(scenario, encoding='utf-8')
     bundle = [dict(name=case['name'], seed=case['seed'], validate=case['validate'], replay=encoded(case).hex(),
                    replay_v4=encoded(case, 4).hex(), replay_v6=encoded(case, 6).hex()) for case in cases]
     fixture = args.output / 'files.json'
-    fixture.write_text(json.dumps(bundle, indent=2) + '\n')
+    fixture_text = json.dumps(bundle, indent=2) + '\n'
+    fixture.write_text(fixture_text, encoding='utf-8')
     observations = []
     for repeat in (1, 2):
         stdout, stderr = execute([str(binary)], args.output / f'rust-{repeat}.log', scenario)
         if stderr.strip():
             raise ValueError('Rust replay emitted unexpected stderr')
-        rust = json.loads(stdout)
+        rust = decode_trace(stdout)
         wanted = dict(format=1, cases=[expected(case, True) for case in cases])
         compare(rust, wanted)
         stdout, stderr = execute([str(engine), '--headless', '--path', str(ROOT), '--script',
@@ -451,7 +458,7 @@ def run(args):
         lines = [line[len(prefix):] for line in stdout.splitlines() if line.startswith(prefix)]
         if len(lines) != 1:
             raise ValueError('missing or duplicate Godot replay completion')
-        godot = json.loads(lines[0])
+        godot = decode_trace(lines[0])
         compare(godot, godot_expected(cases))
         observations.append(dict(rust=rust, godot=godot))
     compare(observations[0], observations[1])
@@ -467,17 +474,22 @@ def run(args):
     recording = observe_recording(binary, engine, ROOT, args.output, execute)
     from replay_remote import observe as observe_remote
     remote_recording = observe_remote(binary, engine, ROOT, args.output, execute, recovery=recovery)
-    if adapter_hashes != upstream_inventory(cargo_manifest.parent):
-        raise ValueError('staged Cargo adapter changed during replay observation')
-    if source_hashes != upstream_inventory(trees['fortress']):
-        raise ValueError('upstream source changed during replay observation')
-    if fingerprints() != frozen or digest(engine) != engine_hash or digest(binary) != binary_hash:
-        raise ValueError('source or tool changed during replay observation')
+    cases_sha256 = hashlib.sha256(scenario.encode('utf-8')).hexdigest()
+    files_sha256 = hashlib.sha256(fixture_text.encode('utf-8')).hexdigest()
+    require_unchanged('replay scenarios', cases_sha256, digest(scenario_path))
+    require_unchanged('replay fixture', files_sha256, digest(fixture))
+    require_unchanged('Cargo adapter inventory', adapter_hashes, upstream_inventory(cargo_manifest.parent))
+    require_unchanged('upstream source inventory', source_hashes, upstream_inventory(trees['fortress']))
+    require_unchanged('local source inventory', frozen, fingerprints())
+    require_unchanged('Rust oracle executable', binary_fingerprint, executable_fingerprint(binary))
+    require_unchanged('Godot executable', engine_fingerprint, executable_fingerprint(engine))
     receipt.write_text(json.dumps(dict(format=1, passed=True, repeat_equal=True, engine=version,
-        engine_sha256=engine_hash, engine_path=str(engine), binary_sha256=binary_hash, upstream_revision=manifest['sources']['fortress']['revision'],
-        upstream_lock_sha256=source_hashes['Cargo.lock'], source_sha256=frozen,
+        engine_sha256=engine_fingerprint['sha256'], engine_path=str(engine), engine_fingerprint=engine_fingerprint,
+        binary_sha256=binary_fingerprint['sha256'], binary_path=str(binary), binary_fingerprint=binary_fingerprint,
+        cargo=cargo_version.strip(), rustc=rust_version.strip(), features=['replay-recovery'] if recovery else [],
+        upstream_revision=revision, upstream_lock_sha256=source_hashes['Cargo.lock'], source_sha256=frozen,
         upstream_archive_sha256=manifest['sources']['fortress']['archive']['digest'], upstream_source_sha256=source_hashes,
-        cases_sha256=digest(args.output / 'cases.json'), files_sha256=digest(fixture),
+        cases_sha256=cases_sha256, files_sha256=files_sha256,
         acceptance_workloads=acceptance, terminal_acceptance_workloads=terminal_acceptance, width_acceptance_workloads=width_acceptance,
         width_negative_controls=width_negative, negative_controls=negative,
         standalone_rejections=rejected, observations=observations[0], recording=recording, remote_recording=remote_recording,

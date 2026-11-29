@@ -1,10 +1,10 @@
 """Independent stalled/resumed asymmetric recording history across default queue reuse."""
 import copy
-import json
 
 from replay_launch import advance, compare, expected as playback_expected, state_bytes
 from replay_remote import sample
 from replay_recovery import controls as source_final_controls, source_observation
+from source_wire import decode_trace
 
 
 def expected(rust, neutral=False, terminal=False, *, source_recovery=False):
@@ -199,7 +199,7 @@ def observe(binary, engine, root, output, execute, *, recovery=False):
                     stdout = lines[0]
                 elif stderr.strip():
                     raise ValueError('unexpected pressure source stderr')
-                observed[runtime] = json.loads(stdout)
+                observed[runtime] = decode_trace(stdout)
                 validate(observed[runtime], runtime == 'rust', neutral, source_recovery=recovery)
             repeats.append(observed)
         compare(repeats[0], repeats[1], 'pressure.repeat')

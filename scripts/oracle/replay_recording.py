@@ -4,6 +4,7 @@ import hashlib
 import json
 
 from replay_launch import advance, compare, expected as playback_expected, state_bytes
+from source_wire import decode_trace
 
 
 def corpus():
@@ -81,7 +82,7 @@ def observe(binary, engine, root, output, execute):
             stdout, stderr = execute([str(binary), '--recording'], output / f'recording-rust-{repeat}-prediction{prediction}.log', text)
             if stderr.strip():
                 raise ValueError('Rust recording emitted unexpected stderr')
-            rust = json.loads(stdout)
+            rust = decode_trace(stdout)
             stdout, stderr = execute(command[:-1] + [str(part_file.resolve())], output / f'recording-godot-{repeat}-prediction{prediction}.log')
             if any(marker in stdout + stderr for marker in ('SCRIPT ERROR:', 'ERROR:', 'Parse Error:')):
                 raise ValueError('Godot recording engine error')
@@ -89,7 +90,7 @@ def observe(binary, engine, root, output, execute):
             lines = [line[len(prefix):] for line in stdout.splitlines() if line.startswith(prefix)]
             if len(lines) != 1:
                 raise ValueError('missing or duplicate recording completion')
-            for runtime, actual in [('rust', rust), ('godot', json.loads(lines[0]))]:
+            for runtime, actual in [('rust', rust), ('godot', decode_trace(lines[0]))]:
                 compare(actual, dict(format=1, cases=[expected(case, runtime == 'rust') for case in partition]), f'recording.{runtime}')
                 combined[runtime]['cases'].extend(actual['cases'])
         for runtime, actual in combined.items():
@@ -128,7 +129,7 @@ def standalone_controls(binary, command, output, execute):
                 stdout = lines[0]
             elif stderr.strip():
                 raise ValueError('Rust standalone green control stderr')
-            compare(json.loads(stdout), dict(format=1, cases=[expected(specification, runtime == 'rust')]), f'{runtime}.{name}')
+            compare(decode_trace(stdout), dict(format=1, cases=[expected(specification, runtime == 'rust')]), f'{runtime}.{name}')
 
         accept(json.dumps([valid], indent=2), 'integer-control')
         for field, limits in [('players', (2, 8)), ('count', (0, 64)), ('delay', (0, 2)), ('seed', (0, 0xffffffff))]:
@@ -366,7 +367,7 @@ def observe_extraction(binary, command, output, execute):
                 stdout = lines[0]
             elif stderr.strip():
                 raise ValueError('Rust continuing extraction stderr')
-            combined[runtime] = json.loads(stdout)
+            combined[runtime] = decode_trace(stdout)
         extraction_acceptance(combined)
         observations.append(combined)
     compare(observations[0], observations[1])
