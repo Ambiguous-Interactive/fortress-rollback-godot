@@ -23,11 +23,12 @@ class PublicationPending(Exception):
 
 
 QUERY_CREDENTIALS = re.compile(r'(https?://[^\s?#]+)\?[^\s]*')
+NPM_URL_PASSWORD = re.compile(r'^(https?://[^:/?#@\s]*:)[^/?#@\s]+(?=@)')
 NPM_ERROR = re.compile(r'npm (?:ERR!|error) code ([A-Z0-9_]+)')
 ERROR_CODE_PREFIX = re.compile(r'^npm (?:ERR!|error) code\b')
-# The request delimiter also identifies incomplete archive diagnostics.
+# The request delimiter identifies competing archive diagnostics with malformed requests.
 ARCHIVE_ERROR_PREFIX = re.compile(r'^npm (?:ERR!|error) 404 .*? - ')
-ARCHIVE_NOT_FOUND = re.compile(ARCHIVE_ERROR_PREFIX.pattern + r'GET (https?://\S+)(?:[ \t]+- .*)?[ \t]*$', re.MULTILINE)
+ARCHIVE_NOT_FOUND = re.compile(r'^npm (?:ERR!|error) 404 .*? - GET (https?://\S+)(?:[ \t]+- .*)?[ \t]*$', re.MULTILINE)
 PACKAGE_VERSION = re.compile(r'(?<![A-Za-z0-9_@/.+-])(@[a-z0-9._-]+/[a-z0-9._-]+@[0-9A-Za-z.+_-]+)(?![A-Za-z0-9_@/.+-])')
 PUBLICATION_ERRORS = {'ETARGET', 'E404'}
 SAFE_NPM_ERRORS = PUBLICATION_ERRORS | {'E401', 'EACCES'}
@@ -167,7 +168,8 @@ class InstallEvidence:
     def __init__(self, wrapper, publication_specs, wrapper_archive=None):
         self.wrapper = wrapper
         self.publication_specs = publication_specs
-        self.wrapper_archive = wrapper_archive
+        # npm masks the password when rendering the error. Keep every other byte for comparison.
+        self.wrapper_archive_urls = (wrapper_archive, NPM_URL_PASSWORD.sub(r'\1***', wrapper_archive)) if isinstance(wrapper_archive, str) else ()
         self.registry = False
         self.postinstall_started = False
         self.postinstall_completed = False
@@ -175,8 +177,7 @@ class InstallEvidence:
         self.other_error = False
         self.missing_spec = False
         self.wrapper_archive_missing = False
-        self.other_archive_missing = False
-        self.wrapper_error_ambiguous = False
+        self.wrapper_evidence_ambiguous = False
         self.incomplete = False
         self.recent = deque(maxlen=JOURNAL_TAIL_LINES)
 
@@ -192,7 +193,7 @@ class InstallEvidence:
     def pending_publication(self):
         if self.incomplete or self.other_error or not self.publication_codes:
             return None
-        if (self.wrapper_archive_missing and not (self.other_archive_missing or self.wrapper_error_ambiguous)
+        if (self.wrapper_archive_missing and not self.wrapper_evidence_ambiguous
                 and self.publication_codes == {'E404'} and not (self.postinstall_started or self.postinstall_completed)):
             return 'selected wrapper archive during install'
         if self.missing_spec:
@@ -203,7 +204,11 @@ class InstallEvidence:
         if len(line) > PENDING_LIMIT_BYTES:
             self.incomplete = True
             return None
-        evidence = self._extract(line.rstrip('\r\n'), complete)
+        line = line.rstrip('\r\n')
+        if line and not complete:
+            # A final fragment cannot rule out a competing error or lifecycle record.
+            self.wrapper_evidence_ambiguous = True
+        evidence = self._extract(line, complete)
         if evidence:
             self.recent.append(evidence)
         return evidence
@@ -214,17 +219,16 @@ class InstallEvidence:
         errors = set(NPM_ERROR.findall(diagnostic))
         self.publication_codes.update(errors & PUBLICATION_ERRORS)
         self.other_error |= bool(errors - PUBLICATION_ERRORS)
-        if (errors or ERROR_CODE_PREFIX.match(diagnostic)) and not (complete and NPM_ERROR.fullmatch(diagnostic)):
-            self.wrapper_error_ambiguous = True
+        if (errors or ERROR_CODE_PREFIX.match(diagnostic)) and not NPM_ERROR.fullmatch(diagnostic):
+            self.wrapper_evidence_ambiguous = True
         self.missing_spec |= any(match.removesuffix('.') in self.publication_specs
                                  for match in PACKAGE_VERSION.findall(diagnostic))
         archive_failure = ARCHIVE_NOT_FOUND.fullmatch(line) if complete else None
-        if archive_failure:
-            if line.count(' - GET ') == 1 and archive_failure[1] == self.wrapper_archive:
-                self.wrapper_archive_missing = True
-                return WRAPPER_ARCHIVE_MISSING
+        if archive_failure and line.count(' - GET ') == 1 and archive_failure[1] in self.wrapper_archive_urls:
+            self.wrapper_archive_missing = True
+            return WRAPPER_ARCHIVE_MISSING
         if ARCHIVE_ERROR_PREFIX.match(line):
-            self.other_archive_missing = True
+            self.wrapper_evidence_ambiguous = True
         marker = f'npm info run {self.wrapper} postinstall '
         if complete and self.wrapper and line.startswith(marker):
             payload = line[len(marker):]

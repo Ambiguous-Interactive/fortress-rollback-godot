@@ -68,7 +68,8 @@ elif args[:1] == ['install']:
             print('npm error code ' + scenario.get('wrapper_error', 'E404'), file=sys.stderr)
             print('npm error 404 Not Found - GET ' + scenario['wrapper_failure'] + ' - archive unavailable', file=sys.stderr)
             if scenario.get('second_wrapper_error'):
-                print(scenario['second_wrapper_error'], file=sys.stderr)
+                ending = '' if scenario.get('unterminated') else '\\n'
+                print(scenario['second_wrapper_error'], end=ending, file=sys.stderr)
             sys.exit(1)
     if scenario.get('stall'):
         (root / 'npm.pid').write_text(str(os.getpid()))
@@ -751,11 +752,15 @@ class NativeCliInstallTests(unittest.TestCase):
                 self.assertNotIn('installed @', result.stdout)
 
     def test_wrapper_publication_retry_requires_the_exact_archive_failure(self):
-        archive = 'https://user:PRIVATE-USER@registry.example/PRIVATE-PATH/cli-2.0.30.tgz?token=PRIVATE-TOKEN'
+        request = '@registry.example/PRIVATE-PATH/cli-2.0.30.tgz?token=PRIVATE-TOKEN'
+        archive = 'https://user:' + 'PRIVATE-USER' + request
+        redacted = 'https://user:***' + request
         cases = (
             ({}, 2, True),
+            ({'wrapper_failure': archive}, 2, True),
             ({'install_failures': 100}, 3, False),
-            ({'wrapper_failure': archive.replace('2.0.30', '2.0.31')}, 1, False),
+            ({'wrapper_failure': redacted.replace('2.0.30', '2.0.31')}, 1, False),
+            ({'wrapper_failure': redacted.replace('PRIVATE-TOKEN', 'WRONG-TOKEN')}, 1, False),
             ({'wrapper_error': 'EACCES'}, 1, False),
             ({'wrapper_error': 'E404-local'}, 1, False),
             ({'second_wrapper_error': 'npm error code'}, 1, False),
@@ -763,12 +768,13 @@ class NativeCliInstallTests(unittest.TestCase):
             ({'second_wrapper_error': 'npm error 404 Not Found - GET https://registry.example/unrelated.tgz - absent'}, 1, False),
             ({'second_wrapper_error': 'npm error 404 Not Found - GET'}, 1, False),
             ({'second_wrapper_error': 'npm error 404 Not Found - GE'}, 1, False),
+            ({'wrapper_failure': archive, 'second_wrapper_error': 'npm error 404 Not Found -', 'unterminated': True}, 1, False),
             ({'wrapper_failure': archive + ' - GET https://registry.example/unrelated.tgz'}, 1, False),
             ({'wrapper_started': True}, 1, False),
         )
         for overrides, expected_installs, success in cases:
             with self.subTest(overrides=overrides):
-                scenario = dict(wrapper_archive=archive, wrapper_failure=archive) | overrides
+                scenario = {'wrapper_archive': archive, 'wrapper_failure': redacted} | overrides
                 result, calls = self.invoke(**scenario)
                 self.assertEqual(result.returncode == 0, success, result.stderr)
                 installs = [call[-1] for call in calls if call[0] == 'install']
