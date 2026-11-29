@@ -262,6 +262,31 @@ confirmation at operation 17,212. The confirmed-history SHA-256 on both
 engines is `eb252f79f0b194068fb35fb98b7c4c7e9b2789ce984759688f6ddf69dbc11178`.
 [Wide-input qualification issue](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/594)
 
+### Wide-input trace comparison
+
+The Python comparator now copies the record and packet fields it projects.
+Both implementations validated and compared the same saved Rust and Godot
+traces. The table shows median process CPU time from five alternating pairs
+on Linux ARM64, with trace decoding outside the measurement.
+
+| Godot | Profile | Full copy | Selective copy |
+| --- | --- | ---: | ---: |
+| 4.3 | Shaped | 3.292 s | 0.988 s |
+| 4.3 | Unlimited | 3.693 s | 0.981 s |
+| 4.7.2 | Shaped | 3.017 s | 1.057 s |
+| 4.7.2 | Unlimited | 3.605 s | 1.008 s |
+
+The comparisons preserved the saved scenario, replay and confirmed-history
+digests on both pins. The omitted-delivery control first changed confirmation
+at operation 17,212 on both pins.
+
+The prior grouped Gate took 478 seconds. It spent 10,647 runner-seconds
+against an unrounded ceiling of 10,646.784615 seconds. Measure the new
+candidate on the same grouped lanes, verify both pressure artifacts and
+check the matched cost in the iteration report. The rollout p95 still
+requires 40 natural revisions per event.
+[Prior grouped Gate](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46319782439)
+
 ## Reproducing an experiment
 
 Compare CI layouts at the same revision. Across local revisions, match the edits, engine, host capacity, cases and results. Keep cold and warm

@@ -147,7 +147,7 @@ func _execute(source: Dictionary, revision: String) -> Dictionary:
 	configuration.local_players = PackedInt32Array([0])
 	configuration.input_width = 1
 	configuration.neutral_input = PackedByteArray([0])
-	configuration.input_delay = 0
+	configuration.input_delay = int(source["input_delay"])
 	configuration.check_distance = 0
 	configuration.sync_test = false
 	configuration.max_prediction_frames = 4
@@ -184,7 +184,7 @@ func _artifact_problem(source: Dictionary, revision: String) -> String:
 		or int(source["max_prediction"]) != 4
 		or int(source["queue_capacity"]) != 9
 		or int(source["input_width"]) != 1
-		or int(source["input_delay"]) != 0
+		or int(source["input_delay"]) not in [0, 2]
 	):
 		return "artifact outside the canonical floor configuration"
 	var operations: Array = source["operations"]

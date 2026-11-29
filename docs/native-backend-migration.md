@@ -299,6 +299,45 @@ interval establishes receipt after expiry. Overlap, invalid samples, and
 evicted frame candidates leave the order unresolved. Use the original phase
 receipt to check subsequent page message, decoder, SDK, and native observations.
 
+The archived Godot 4.3 Firefox `relay:8` run on Linux ARM64 CPUs 0–2
+recorded a natural expiry on page 1 for traffic from page 3. The controller
+received eight release receipts and seven history receipts before it received
+expiry. All eight histories eventually matched 40 original input rows and
+canonical snapshots. On the controller clock, the first SDK removal and
+intentional Leave followed the expiry receipt by 612.475 ms and 1,063.463 ms,
+respectively. The reporting page's SDK queue was empty before polling and
+at expiry. Its service gap was
+36.599 ms, and its last native admission was 2,005.941 ms before the expiry
+report on the Godot clock.
+[Archived Firefox room and receipt hashes](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/498#issuecomment-7210640752)
+
+For this archive, the same recipient and proxy connection join the last
+accepted input and quality report at epoch 1, sequences 3104 and 3105. Use
+the exact quality carrier as the timing anchor. Its Gecko frame precedes
+native admission. The Godot interval from the last admission to the start
+of the expiry service turn supplies a lower bound on the time from that
+frame to expiry. The proxy inlet precedes the Gecko frame, and the
+controller expiry receipt follows native expiry. Their controller interval
+supplies an upper bound. The debugger callback time supplies neither bound.
+
+With a continuous host wall clock and at most 10 ms of combined elapsed-clock
+disagreement and timestamp precision error, those bounds place expiry
+1,994.620–2,884.203 ms after the quality anchor's Gecko frame. The first
+later input-family carrier, sequence 3134, arrived between 2,251.115 and
+1,361.533 ms before expiry. The first later quality-family carrier, sequence
+3133, arrived between 2,251.120 and 1,361.538 ms before expiry. The complete
+page capture had no WebSocket message for any of the 15 exact later carriers
+with strictly negative intervals. Ordering remains unresolved for the other
+20 exact carriers. Each classified carrier remained at least 451 ms before
+expiry at the selected error bound. The archive predates direct same-page wall samples, so
+its bounds are conditional on the stated elapsed-clock limit. The live
+qualification still needs that direct calibration on a natural expiry.
+The causal bounds enclosed each matched carrier's direct wall-clock interval
+in two deliberate Godot 4.7.2 Firefox controls. The comparisons verified
+172 and 179 exact carriers, using each control's exact quality anchor.
+[Release-to-history expiry](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/529)
+[Gecko clock qualification](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/542)
+
 Use `--trace-mixed-receive --browser-pair chromium-firefox` with the trace
 server to collect both receipts in one relay room. Each engine observes
 its own frozen recipients. On failure, both supplemental receipts refer

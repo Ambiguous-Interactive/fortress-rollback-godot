@@ -6,13 +6,15 @@ const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["delay", "prediction", "ring", "validation", "ownership", "reclaim", "reclaim_delay"])
+	return PackedStringArray(["delay", "insertion", "prediction", "ring", "validation", "ownership", "reclaim", "reclaim_delay"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
 	match name:
 		"delay":
 			_delay(context)
+		"insertion":
+			_insertion(context)
 		"prediction":
 			_prediction(context)
 		"ring":
@@ -31,16 +33,34 @@ func run_case(name: String, context: RefCounted) -> void:
 func _delay(context: RefCounted) -> void:
 	for delay: int in [0, 1, 3]:
 		var queue: RefCounted = Queue.new()
-		context.equal(queue.configure(8, PackedByteArray([0])), Queue.Code.OK, "configure")
-		context.equal(queue.set_frame_delay(delay), Queue.Code.OK, "initial delay")
+		context.equal(queue.configure(8, PackedByteArray([6])), Queue.Code.OK, "configure")
+		context.equal(queue.set_frame_delay(delay + 1), Queue.Code.OK, "initial delay")
+		context.equal(queue.set_frame_delay(delay), Queue.Code.OK, "decrease before inputs")
+		context.equal(queue.confirmed_input(0).code, Queue.Code.NO_CONFIRMED_INPUT, "setter alone stores no inputs")
 		context.equal(queue.add_input(0, PackedByteArray([9])).frame, delay, "scheduled")
 		for frame: int in range(delay):
-			context.bytes_equal(queue.confirmed_input(frame).bytes, PackedByteArray([0]), frame, "neutral gap")
+			context.bytes_equal(queue.confirmed_input(frame).bytes, PackedByteArray([6]), frame, "neutral gap")
+		context.bytes_equal(queue.confirmed_input(delay).bytes, PackedByteArray([9]), delay, "first actual at scheduled frame")
+		context.equal(queue.set_frame_delay(delay), Queue.Code.OK, "same delay after input")
+		context.equal(queue.confirmed_input(delay + 1).code, Queue.Code.NO_CONFIRMED_INPUT, "same delay inserts nothing")
 		context.equal(queue.set_frame_delay(delay + 2), Queue.Code.OK, "increase")
 		for frame: int in range(delay + 1, delay + 3):
 			context.bytes_equal(queue.confirmed_input(frame).bytes, PackedByteArray([9]), frame, "repeat gap")
 		context.equal(queue.set_frame_delay(delay), Queue.Code.DELAY_DECREASE_UNSUPPORTED, "decrease")
 		context.equal(queue.add_input(1, PackedByteArray([7])).frame, delay + 3, "sample after increase")
+
+
+# Value: protects=accepted delayed bytes and next frame; fails_when=a resend replaces bytes or advances the queue; why_new=validation checks return codes; seam=none
+func _insertion(context: RefCounted) -> void:
+	var queue: RefCounted = Queue.new()
+	queue.configure(4, PackedByteArray([0]))
+	queue.set_frame_delay(1)
+	context.equal(queue.add_input(0, PackedByteArray([7])).frame, 1, "first delayed submission")
+	for value: int in [7, 9]:
+		context.equal(queue.add_input(0, PackedByteArray([value])).code, Queue.Code.OUT_OF_ORDER, "repeated sample rejected")
+		context.bytes_equal(queue.confirmed_input(1).bytes, PackedByteArray([7]), 1, "repeated sample preserves first bytes")
+	context.equal(queue.add_input(1, PackedByteArray([8])).frame, 2, "next sequential sample accepted")
+	context.bytes_equal(queue.confirmed_input(2).bytes, PackedByteArray([8]), 2, "next sequential bytes stored")
 
 
 func _prediction(context: RefCounted) -> void:
@@ -74,7 +94,8 @@ func _ring(context: RefCounted) -> void:
 	context.equal(queue.add_input(3, PackedByteArray([3])).code, Queue.Code.CAPACITY, "full rejects")
 	queue.input(1)
 	queue.discard_confirmed_frames(3)
-	context.equal(queue.input(0).code, Queue.Code.BEFORE_RETAINED, "discard clamps last request")
+	context.equal(queue.input(0).code, Queue.Code.BEFORE_RETAINED, "discard evicts older logical input")
+	context.bytes_equal(queue.input(1).bytes, PackedByteArray([1]), 1, "discard preserves last requested input")
 	context.equal(queue.confirmed_input(0).code, Queue.Code.OK, "physical tag until overwritten")
 	context.equal(queue.add_input(3, PackedByteArray([3])).code, Queue.Code.OK, "retry after discard")
 	context.equal(queue.confirmed_input(0).code, Queue.Code.NO_CONFIRMED_INPUT, "overwritten tag")

@@ -1,5 +1,6 @@
 """Strict multiplayer observations and independent submitted-input canonical prefixes."""
 from copy import deepcopy
+
 import p2p_lifecycle as lifecycle
 from contract import fields, integer, hex_bytes, checksum, initial_game_state, advance_game_state
 from source_wire import REVIEWED_REVISION as REVISION, header as _raw_header, wire_version
@@ -430,8 +431,9 @@ def validate(value, scenario, source=False, *, source_revision=REVISION):
     return value
 
 
-def normalize(value, source=False):
-    result = deepcopy(value)
+def _project_for_comparison(value, source=False):
+    """Copy the projected fields and share unmodified observation data for comparison."""
+    result = dict(value, packets=[dict(packet) for packet in value['packets']], records=[dict(record) for record in value['records']])
     for outgoing in result['packets']:
         outgoing.pop('raw', None)
         outgoing.pop('wire_bytes', None)
@@ -456,13 +458,18 @@ def normalize(value, source=False):
             first_successes.add(record['peer'])
             if (len(requests) >= 2 and requests[0]['kind'] == requests[1]['kind'] == 'save'
                     and requests[0]['frame'] == requests[1]['frame'] == 0 and requests[0] == requests[1]):
-                requests.pop(0)
+                record['requests'] = requests[1:]
     return result
+
+
+def normalize(value, source=False):
+    """Return an owned, editable projection."""
+    return deepcopy(_project_for_comparison(value, source))
 
 
 def compare(actual, expected, scenario, *, source_revision=REVISION):
     validate(expected, scenario, True, source_revision=source_revision); validate(actual, scenario)
-    actual = normalize(actual); expected = normalize(expected, True)
+    actual = _project_for_comparison(actual); expected = _project_for_comparison(expected, True)
     if 'lifecycle' in scenario:
         lifecycle.terminal_projection(actual, expected, scenario)
     for index, (left, right) in enumerate(zip(actual['records'], expected['records'])):

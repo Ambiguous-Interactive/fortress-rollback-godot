@@ -19,11 +19,12 @@ FRAMES = MAX_PREDICTION + 1
 ADVANCE = 'advance_status'
 CONFIRMED = 'read_confirmed'
 INITIAL_STATE = state_bytes(0, 8173, 0, 0)
+WRAPPED_INPUT_DELAY = 2
 
 
-def scenario(revision, operations):
+def scenario(revision, operations, input_delay=INPUT_DELAY):
     return dict(format=1, upstream_revision=revision, players=PLAYERS, max_prediction=MAX_PREDICTION,
-                queue_capacity=QUEUE_CAPACITY, input_width=INPUT_WIDTH, input_delay=INPUT_DELAY, operations=operations)
+                queue_capacity=QUEUE_CAPACITY, input_width=INPUT_WIDTH, input_delay=input_delay, operations=operations)
 
 
 def receive(player, frame, original):
@@ -74,27 +75,35 @@ def warm_schedules(revision):
         yield name, scenario(revision, operations), original
 
 
-def wrapped_schedules(revision):
+def wrapped_schedules(revision, input_delay=INPUT_DELAY):
     """Replay a warm repair, reuse the input ring, then exhaust a second prediction cut."""
-    cut = QUEUE_CAPACITY + 2
+    cut = QUEUE_CAPACITY + 2 + input_delay
     retry_frame = cut + MAX_PREDICTION - 1
+    first_held = input_delay + 1
+    reads = {0: (0,), QUEUE_CAPACITY: (0, QUEUE_CAPACITY), retry_frame: (retry_frame - QUEUE_CAPACITY, retry_frame)}
+    if input_delay:
+        reused = retry_frame - QUEUE_CAPACITY
+        reads.update({input_delay: tuple(range(input_delay)), reused: (reused,)})
     for first, second, left, right in product(range(FRAMES), range(FRAMES), (False, True), (False, True)):
         name = f'wrapped-{first}-{second}-match-{int(left)}{int(right)}'
-        original = [(1 + frame % 2, 17 + frame, 29 + frame) for frame in range(retry_frame + 3)]
+        local_samples = [1 + frame % 2 for frame in range(retry_frame + 3)]
+        original = [(0, 0, 0)] * input_delay
+        original += [(local_samples[frame - input_delay], 17 + frame, 29 + frame)
+                     for frame in range(input_delay, len(local_samples))]
         before_cut = original[cut - 1]
         suffix = (before_cut[1] if left else 1, before_cut[2] if right else 2)
         for frame in range(cut, retry_frame + 1):
             original[frame] = (original[frame][0], *suffix)
 
         operations = []
-        for frame, row in enumerate(original):
-            operations.append(dict(kind='submit', player=0, frame=frame, bytes=f'{row[0]:02x}'))
+        for frame, sample in enumerate(local_samples):
+            operations.append(dict(kind='submit', player=0, frame=frame, bytes=f'{sample:02x}'))
             delayed = []
             for player, release in enumerate((first, second), 1):
                 if frame < cut or frame > retry_frame:
-                    if player == 1 and frame == 1:
+                    if frame < input_delay or (player == 1 and frame == first_held):
                         continue
-                    start = 1 if player == 1 and frame == 2 else frame
+                    start = first_held if player == 1 and frame == first_held + 1 else frame
                 elif release == FRAMES - 1:
                     if frame == retry_frame:
                         delayed.extend(receive(player, incoming, original) for incoming in range(cut, frame + 1))
@@ -109,11 +118,9 @@ def wrapped_schedules(revision):
                 operations.extend(delayed)
                 operations.append(dict(kind=ADVANCE))
 
-            if frame in (0, QUEUE_CAPACITY, retry_frame):
-                # A modulo slot must stop answering for its old frame when reused.
-                operations.extend(dict(kind=CONFIRMED, player=player, frame=tag)
-                                  for player, tag in product(range(PLAYERS), sorted({max(0, frame - QUEUE_CAPACITY), frame})))
-        yield name, scenario(revision, operations), original
+            operations.extend(dict(kind=CONFIRMED, player=player, frame=tag)
+                              for player, tag in product(range(PLAYERS), reads.get(frame, ())))
+        yield name, scenario(revision, operations, input_delay), original
 
 
 def prefix_states(rows):
@@ -128,6 +135,7 @@ def callback(kind, frame, state, inputs=()):
 
 
 def expected_trace(scenario, original):
+    input_delay = scenario['input_delay']
     actual = [[] for _ in range(PLAYERS)]
     applied = []
     records, states = [], set()
@@ -144,12 +152,16 @@ def expected_trace(scenario, original):
             continue
         if kind != ADVANCE:
             samples = actual[operation['player']]
-            if operation['frame'] != len(samples):
+            frame = operation['frame']
+            if kind == 'submit':
+                frame += input_delay
+                record['scheduled'] = frame
+            if not samples and frame == input_delay:
+                samples.extend([0] * input_delay)
+            if frame != len(samples):
                 raise ValueError('noncontiguous authored delivery')
             samples.append(int(operation['bytes'], 16))
             record['accepted'] = True
-            if kind == 'submit':
-                record['scheduled'] = operation['frame']
             continue
 
         cursor = len(applied)
@@ -241,14 +253,28 @@ def wrapped_controls(trace):
         record['requests'][0].update(state_bytes=old_snapshot['state_bytes'], checksum=old_snapshot['checksum'])
 
     outcomes = [('stale_wrapped_load', after, 'requests', stale_load)]
-    stale_tags = [row for row in records if row['kind'] == CONFIRMED and row['player'] == 1 and row['bytes'] is None]
-    for name, stale_tag in zip(('stale_wrapped_input_tag', 'stale_refilled_input_tag'), stale_tags, strict=True):
-        new_tag = records[stale_tag['index'] + 1]
-        if (new_tag['kind'] != CONFIRMED or new_tag['player'] != stale_tag['player']
-                or new_tag['frame'] != stale_tag['frame'] + QUEUE_CAPACITY or new_tag['bytes'] is None):
+    reused_slots = [(old, new) for old, new in zip(records, records[1:])
+                    if old['kind'] == new['kind'] == CONFIRMED and old['player'] == new['player'] == 1
+                    and new['frame'] == old['frame'] + QUEUE_CAPACITY]
+    for name, (old, new) in zip(('stale_wrapped_input_tag', 'stale_refilled_input_tag'), reused_slots, strict=True):
+        if old['bytes'] is not None or new['bytes'] is None:
             raise ValueError('missing confirmed input slot reuse')
-        outcomes.append((name, stale_tag, 'bytes', lambda row, value=new_tag['bytes']: row.update(bytes=value)))
+        outcomes.append((name, old, 'bytes', lambda row, value=new['bytes']: row.update(bytes=value)))
     return outcomes
+
+
+def delayed_controls(trace):
+    operations = trace['operations']
+    first_submit = next(row for row in operations if row['kind'] == 'submit')
+    first_advance = next(row for row in operations if row['kind'] == ADVANCE)
+    padding = next(row for row in operations if row['kind'] == CONFIRMED and row['player'] == 1 and row['frame'] == WRAPPED_INPUT_DELAY - 1)
+    return (
+        ('scheduled_without_delay', first_submit, 'scheduled', lambda row: row.update(scheduled=row['frame'])),
+        ('sample_replaces_neutral_prefill', first_advance, 'requests',
+         lambda row: row['requests'][-1]['inputs'][0].update(bytes=first_submit['bytes'])),
+        ('missing_remote_padding', padding, 'bytes', lambda row: row.update(bytes=None)),
+        *wrapped_controls(trace),
+    )
 
 
 def controls(trace, name, mutations):
@@ -360,11 +386,15 @@ def run(args):
         'wrapped-4-4-match-00': wrapped_controls,
     }, prefix='wrapped-')
     require_coverage('wrapped', wrapped, (100, 1736, 36, 176, 55, 60, 4, 4, 384), 3)
+    delayed = run_profile(engine, revision, args.output, list(wrapped_schedules(revision, WRAPPED_INPUT_DELAY)), {
+        'wrapped-4-4-match-00': delayed_controls,
+    }, prefix='delayed-')
+    require_coverage('delayed', delayed, (100, 1936, 36, 176, 57, 60, 4, 4, 384), 6)
     version, _ = execute([str(engine), '--version'], args.output / 'engine-version.log')
     require_unchanged('prediction sources', sources, source_hashes())
     require_unchanged('prediction engine', engine_hash, executable_fingerprint(engine))
     require_unchanged('repository identity', identity, git_identity())
-    receipt.write_text(json.dumps({'format': 2, 'passed': True, 'complete': True, **identity, **startup, 'wrapped': wrapped,
+    receipt.write_text(json.dumps({'format': 2, 'passed': True, 'complete': True, **identity, **startup, 'wrapped': wrapped, 'delayed': delayed,
                                    'upstream_revision': revision, 'engine': version.strip(), 'engine_sha256': engine_hash['sha256'],
                                    'engine_identity': engine_hash,
                                    'fresh_processes_per_profile': 2, 'source_sha256': sources}, indent=2) + '\n')
