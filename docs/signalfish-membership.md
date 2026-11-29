@@ -26,19 +26,23 @@ The application supplies an owned eight-byte transport-incarnation ID for each
 local connection lifetime. It must change for a new transport lifetime and stay
 stable during the handshake.
 
-The pinned server stamps v3 relay traffic with an epoch and sequence for each
+The pinned server stamps v3 broadcast relay traffic with an epoch and sequence for each
 sender and room. On reconnect, the server increments the last epoch with
-saturation at `u32::MAX`. The SDK keeps roster epochs in
-`PlayerInfo.raw` and filters stale departure and reconnect events before it
-emits `player_left` or `player_reconnected`. The public
+saturation at `u32::MAX`. The SDK uses its internal `_player_epochs` map to
+filter stale departure and reconnect events before it emits `player_left` or
+`player_reconnected`. `PlayerInfo.raw` holds supplied roster metadata. An
+accepted reconnect without metadata can update the map while that roster
+metadata retains an earlier epoch. The public
 `game_data_binary_received` signal supplies the sender, encoding and payload.
 Per-packet attribution to a server epoch requires that epoch from the transport.
 The current seam fences an accepted reconnect of a frozen member and requires a
 new rollback session.
-[Server relay envelope](https://github.com/Ambiguous-Interactive/signal-fish-server/blob/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1/src/protocol/messages.rs#L867),
-[server reconnect epoch](https://github.com/Ambiguous-Interactive/signal-fish-server/blob/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1/src/server/reconnection_service.rs#L1705),
-[SDK binary dispatch](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/blob/a634bf7ee3c19fd81eb66eec56e089f963670d86/addons/signal_fish/signal_fish_client.gd#L934),
-[SDK lifecycle dispatch](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/blob/a634bf7ee3c19fd81eb66eec56e089f963670d86/addons/signal_fish/signal_fish_client.gd#L1121).
+[Server broadcast relay envelope](https://github.com/Ambiguous-Interactive/signal-fish-server/blob/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1/src/protocol/messages.rs#L854-L875),
+[server reconnect epoch](https://github.com/Ambiguous-Interactive/signal-fish-server/blob/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1/src/server/reconnection_service.rs#L1716-L1730),
+[server repair notification](https://github.com/Ambiguous-Interactive/signal-fish-server/blob/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1/src/server/reconnection_service.rs#L259-L265),
+[SDK binary dispatch](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/blob/a634bf7ee3c19fd81eb66eec56e089f963670d86/addons/signal_fish/signal_fish_client.gd#L936-L957),
+[SDK lifecycle dispatch](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/blob/a634bf7ee3c19fd81eb66eec56e089f963670d86/addons/signal_fish/signal_fish_client.gd#L1121-L1138),
+[SDK reconnect metadata handling](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/blob/a634bf7ee3c19fd81eb66eec56e089f963670d86/addons/signal_fish/signal_fish_client.gd#L1422-L1442).
 
 The following code assumes installed SDK instances `client` and `mesh`, game
 callbacks `game`, and already agreed `session_id` and `incarnation_id` byte arrays:
