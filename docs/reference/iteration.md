@@ -167,6 +167,25 @@ with the refreshed bundle. On Godot 4.3, the clean before and after
 `p2p_launch.py --offline --mesh-only` receipts contain identical scenarios,
 source and Godot trace digests, 572 record controls and 59 process controls.
 
+### November 29 ordinary P2P lane split
+
+The two longest eight-player mixed-fault cases move from oracle lane 1 to
+lane 3 beside replay. One warm A/B pair per pin used the same checkout,
+pinned source and four CPUs per lane. The measured interval ends after both
+affected lanes write their results.
+
+| Godot | Previous elapsed | Split elapsed | Previous lane sum | Split lane sum |
+| --- | ---: | ---: | ---: | ---: |
+| 4.3 | 342.6 s | 298.6 s | 476.4 s | 445.8 s |
+| 4.7.2 | 341.8 s | 336.0 s | 481.1 s | 499.3 s |
+
+Each layout compared the same 74 ordinary cases, including 44,759 operations,
+35,576 packets, 922 case controls, and 73 process controls. The case records
+and schedule and trace digests match, as do the parallel wrap and replay
+receipts. A cold 4.3 wave included first-use Cargo build and test work.
+The table uses its warm repeat. The hosted verdict and cost observation
+continues under [#451](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/451).
+
 ## Reproducing an experiment
 
 Compare CI layouts at the same revision. Across local revisions, match the edits, engine, host capacity, cases and results. Keep cold and warm
