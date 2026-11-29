@@ -164,6 +164,10 @@ The [iteration study](../../../../docs/reference/iteration.md) records both work
 Scope tool installation to the matrix legs that actually invoke it; preserve every verification command when removing unused setup.
 The oracle launcher defaults to four independent scenario workers; `--jobs 1`
 selects serial diagnosis. Preserve deterministic receipt order and unique logs.
+When two cases share an acceptance check, finish each case's independent
+planner, wire checks and replay in its own output namespace. Compare their
+canonical evidence before publishing the common receipt. Verify exact
+artifact inventories and digests in serial and concurrent modes.
 Concurrent native launchers must use distinct `--results` paths: a focused review
 can overwrite the default `latest.json` receipt from a full-suite run.
 Keep a subagent's verification turn active until its child processes finish.

@@ -228,6 +228,40 @@ observations. After the other launchers completed, the unlimited phase alone
 still ran through the end of the job. The latency target remains open in #451.
 [Qualification job](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46302527658/job/141470442993)
 
+### Wide-input qualification case workers
+
+Run the shaped and unlimited profiles with two independent workers in lane 3.
+Both workers use the same verified tools. Each writes its own planner,
+replay and raw packet evidence before the launcher compares the shared
+confirmed prefix. The shaped worker also runs the omitted-delivery control.
+
+```sh
+time python3 scripts/oracle/p2p_launch.py --offline --wide-pressure \
+  --case-jobs "$workers" --godot "$editor" --output "$out"
+```
+
+The local Linux ARM64 comparison used baseline `da98c6a9` with one worker
+and `6fd4d735` with two. Each pin ran with the same verified upstream
+archive and warm Cargo tools.
+
+| Godot | Serial | Two workers | Planner total | Rust replay total | Raw validation total | Godot observer total | Full-profile Python comparison |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4.3 | 326.3 s | 208.4 s | 34.0 s | 40.0 s | 7.0 s | 193.8 s | 13.9 s |
+| 4.7.2 | 308.0 s | 177.8 s | 34.6 s | 41.3 s | 6.8 s | 168.1 s | 14.0 s |
+
+The phase columns are sums from the serial runs. They include the control
+except for the full-profile Python comparison column. The original grouped
+lane 3 uploaded its full artifact in 12 seconds on 4.3 and 9 seconds on
+4.7.2. [Baseline grouped Gate](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46312990046)
+
+Each serial and parallel pair has identical case records and 32 identical
+case files. The shaped and unlimited profiles each confirmed 154 rows.
+The shaped link queued eight datagrams and dropped eight at the tail.
+It repaired row 144 in 64,000 microseconds. The omitted delivery changed
+confirmation at operation 17,212. The confirmed-history SHA-256 on both
+engines is `eb252f79f0b194068fb35fb98b7c4c7e9b2789ce984759688f6ddf69dbc11178`.
+[Wide-input qualification issue](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/594)
+
 ## Reproducing an experiment
 
 Compare CI layouts at the same revision. Across local revisions, match the edits, engine, host capacity, cases and results. Keep cold and warm
