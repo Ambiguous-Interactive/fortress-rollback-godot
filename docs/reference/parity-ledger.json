@@ -1647,11 +1647,142 @@
     "fortress:src/input_queue/mod.rs": {
       "applicability": "unknown",
       "port_test_ids": [],
-      "rationale": "Scoped source audit in docs/input-queue.md resolves ordinary queue retention, delay and frozen prediction episodes. Mixed first-tier, advanced-session and Rust-specific obligations require semantic entries; whole-family applicability and executable coverage remain pending.",
+      "rationale": "The ordinary queue scopes below bind pinned behaviors to executed port cases. Prediction episodes, freeze, membership and retained-floor recovery, and formal obligations remain pending at the family level.",
       "review": {
-        "evidence": "docs/input-queue.md (source inspection only; no whole-family runtime certification)",
-        "reviewer": "Codex source audit; fresh-context adversarial review completed in session 005",
-        "revision": "f13cd5c0f2815926785a395947e18da0dbea0dd8"
+        "evidence": "docs/input-queue.md#pinned-ordinary-queue-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "scopes": {
+        "conflicting-insertion": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::insertion"
+          ],
+          "rationale": "A resend with changed bytes targets an already accepted delayed frame and is refused before insertion. The original bytes and next legal append are preserved.",
+          "review": {
+            "evidence": "docs/input-queue.md#pinned-ordinary-queue-applicability",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            1523,
+            1540,
+            1577
+          ],
+          "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
+          "status": "covered"
+        },
+        "delay-changes": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::delay",
+            "res://tests/unit/test_input_queue.gd::validation"
+          ],
+          "rationale": "Before input, a valid setter changes only the configured delay. An unchanged delay is a no-op. After input, a raise copies the latest actual bytes across the gap. A decrease or a raise that exceeds available capacity leaves the accepted delay and input sequence intact.",
+          "review": {
+            "evidence": "docs/input-queue.md#pinned-ordinary-queue-applicability",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            330,
+            376,
+            388,
+            3027,
+            3063,
+            3090,
+            3238,
+            3258
+          ],
+          "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
+          "status": "covered"
+        },
+        "delay-prefill": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::delay"
+          ],
+          "rationale": "A frame-zero sample at delay D fills frames below D with the configured neutral payload and stores the actual bytes at D. The Rust queue supplies its default input for the same gap.",
+          "review": {
+            "evidence": "docs/input-queue.md#pinned-ordinary-queue-applicability",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            275,
+            1523,
+            1830,
+            2525
+          ],
+          "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
+          "status": "covered"
+        },
+        "identical-insertion": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::insertion"
+          ],
+          "rationale": "The raw queue rejects an identical resend to the same delayed frame. The original bytes and next legal append are preserved.",
+          "review": {
+            "evidence": "docs/input-queue.md#pinned-ordinary-queue-applicability",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            1523,
+            1540,
+            2491,
+            4899
+          ],
+          "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
+          "status": "covered"
+        },
+        "lookup": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::ownership",
+            "res://tests/unit/test_input_queue.gd::prediction",
+            "res://tests/unit/test_input_queue.gd::ring"
+          ],
+          "rationale": "Exact confirmed lookup follows frame tags and bypasses prediction, including a pending mismatch. A normal actual read returns confirmed status when no prediction is active and enforces the retained lower bound.",
+          "review": {
+            "evidence": "docs/input-queue.md#pinned-ordinary-queue-applicability",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            542,
+            550,
+            973,
+            2543,
+            2562,
+            3647
+          ],
+          "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
+          "status": "covered"
+        },
+        "retained-slot-reuse": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::ring"
+          ],
+          "rationale": "A full ordinary ring refuses the next append until discard frees a slot. Discard clamps to the last requested frame. The old physical tag can still be read after discard until reuse replaces it with the new frame and bytes, including in a non-power-of-two ring.",
+          "review": {
+            "evidence": "docs/input-queue.md#pinned-ordinary-queue-applicability",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            94,
+            864,
+            1577,
+            2836,
+            2947
+          ],
+          "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
+          "status": "covered"
+        }
       },
       "status": "pending"
     },

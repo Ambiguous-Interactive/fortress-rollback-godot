@@ -70,8 +70,8 @@ No marker is counted as a passing test or individually reviewed contract.
 rationale, port test IDs and review evidence. Allowed statuses are `pending`,
 `covered`, `deferred`, `not-applicable` and `intentional-divergence`. Every generated
 decision is `pending` with `unknown` applicability and no mapped port test IDs.
-The checked-in ledger includes scoped mappings for the raised-frontier P2P
-case and spectator model witnesses. Their four family decisions remain `pending`
+The checked-in ledger includes executable scopes for ordinary queue and
+prediction-strategy behavior. The queue family decisions remain `pending`
 with `unknown` applicability.
 Owning tasks are conservative routing suggestions, explicitly provisional; unknown
 sources stay assigned to B2 instead of disappearing. Known-failure, legacy-wire,
@@ -88,13 +88,19 @@ executed evidence. Family review and release gates still apply.
 
 ## Scoped queue source audit
 
-The [input queue contract](../input-queue.md) reviews ordinary delay, retained
-actual input and prediction-episode semantics in `src/input_queue/mod.rs` and
-`src/input_queue/prediction.rs`. The strategy family now records executable
-repeat-last coverage and reviewed applicability for blank prediction, custom
-strategies and Rust trait behavior. Both family decisions remain pending.
-Advanced membership, recovery and the remaining verification obligations
-belong to the wider audit.
+The [pinned ordinary queue audit](../input-queue.md#pinned-ordinary-queue-applicability)
+records delay prefill and changes, identical and conflicting insertion, lookup,
+and retained slot reuse in `src/input_queue/mod.rs`. Each scope binds the pinned
+source digest and discovered source markers to named cases from
+`res://tests/unit/test_input_queue.gd`. The
+[coverage verifier](README.md#coverage-certification) checks those cases against
+the actual receipts on Godot 4.3 and 4.7.2.
+
+The [strategy audit](../input-queue.md#prediction-strategy-applicability)
+records executable repeat-last coverage and reviewed applicability for blank
+prediction, custom strategies and Rust trait behavior. Both family decisions
+remain pending. Freeze, membership and retained-floor recovery, prediction-episode
+lifecycle and formal obligations belong to the wider audit.
 
 ## Scoped wire fixture audit
 

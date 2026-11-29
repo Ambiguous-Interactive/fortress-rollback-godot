@@ -124,6 +124,31 @@ The ADR's idempotent submission wrapper is also distinct from Rust queue-level
 duplicate rejection. Compare supported legal queue traces directly; test the
 additional Godot validation and ownership contracts independently.
 
+## Pinned ordinary queue applicability
+
+The [source ledger](reference/INVENTORY.md#scoped-queue-source-audit) binds these
+ordinary behaviors to `src/input_queue/mod.rs` at
+`25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`. The file SHA-256 is
+`05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287`.
+The mapped cases run the production queue through the
+[Godot unit suite](../tests/unit/test_input_queue.gd).
+
+| Scope | Pinned source | Godot cases and observations |
+| --- | --- | --- |
+| Delay prefill | [`advance_queue_head`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L1830) | `delay` checks a configured nonzero neutral prefix and the first actual bytes at the scheduled frame. The pinned Rust queue uses its default input for the prefix. |
+| Delay changes | [`set_frame_delay_with_reclaim_floor`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L388) | `delay` checks pre-input changes, an unchanged delay, gap replication after a raise, refusal to decrease after input, and the next scheduled sample. `validation` checks an out-of-capacity raise preserves the previous delay and leaves no partial gap fill. |
+| Identical insertion | [`add_input_with_reclaim_floor`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L1540), [`test_add_input_twice`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L2491) | `insertion` checks raw rejection of an identical resend, preservation of the originally accepted bytes, and successful append of the next sample. Session retry semantics are defined separately by the [session ADR](contracts.md). |
+| Conflicting insertion | [`add_input_with_reclaim_floor`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L1540) | `insertion` checks the same guarantees with different bytes at the already accepted frame. The pinned sequential-frame guard rejects both resends before the write. |
+| Lookup | [`confirmed_input`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L550), [`input`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L973) | `ownership` checks exact actual bytes, `prediction` checks the confirmed result and bypass of a pending mismatch, and `ring` checks rejection of a normal read below the retained bound. |
+| Retained slot reuse | [`discard_confirmed_frames`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L864), [`add_input_by_frame`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L1577) | `ring` checks a full ring refusal, the last-request discard clamp, the old physical tag before reuse, and exact new bytes and old-tag rejection after wrap at capacity three. |
+
+The ordinary differential corpus provides independent pinned Rust observations
+in `delay-0` through `delay-3`, `initial-skipped`, `capacity-setter-atomic`,
+and `wrap-width-1`, `wrap-width-4`, `wrap-width-8` and `wrap-width-32`.
+Coverage certification uses the exact Godot cases in the table. Freeze, membership
+and retained-floor recovery, prediction-episode lifecycle, and formal obligations
+remain under the parent applicability audit.
+
 ## Prediction strategy applicability
 
 The [pinned strategy module](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/prediction.rs#L67)
@@ -171,9 +196,8 @@ resimulation equal an uninterrupted actual-input run. Queue fixtures alone do
 not close C3 rollback/history, C4 sync-test, event parity, or session lifecycle.
 Upstream unit tests, property tests, fuzz regressions, allocation checks and
 formal models remain source obligations until mapped to executable evidence.
-The schema-1 [ledger](reference/parity-ledger.json) cannot split these mixed
-source families into semantic entries. Their family status remains pending;
-this document supplies scoped audit evidence without a coverage certification.
+The [ledger](reference/parity-ledger.json) records scoped coverage.
+Whole-family applicability and release certification remain pending.
 
 ## Reproduce the current implementation
 
