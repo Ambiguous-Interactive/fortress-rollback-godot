@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exhaust the bounded two-slot delivery schedules through the Godot session."""
+from collections import Counter
 from copy import deepcopy
 from itertools import product
 import json
@@ -144,6 +145,19 @@ def controls(trace, name):
     return outcomes
 
 
+def matching_release_sizes(operations):
+    cursor = 0
+    late_slots = set()
+    for row in operations:
+        if row['kind'] == 'receive' and row['frame'] < cursor:
+            late_slots.add(row['player'])
+        elif row['kind'] == ADVANCE:
+            if late_slots and row['advanced'] and all(request['kind'] != 'load' for request in row['requests']):
+                yield len(late_slots)
+            late_slots.clear()
+            cursor = row['current_frame']
+
+
 def source_hashes():
     files = [ROOT / OBSERVER, ROOT / 'docs/reference/pins.json',
              *(ROOT / 'addons/fortress_rollback/core').glob('*.gd'),
@@ -175,6 +189,7 @@ def run(args):
         observed.append(result['cases'])
 
     states = set()
+    matches = Counter()
     attempts = stalls = loads = 0
     outcomes = None
     for (name, scenario, original), first, second in zip(authored, *observed, strict=True):
@@ -188,11 +203,14 @@ def run(args):
         advances = [row for row in trace['operations'] if row['kind'] == ADVANCE]
         attempts += len(advances)
         stalls += sum(row['advance_code'] == 'PREDICTION_STALL' for row in advances)
-        loads += sum(row['pending_before'] >= 0 for row in advances)
+        loads += sum(request['kind'] == 'load' for row in advances for request in row['requests'])
+        matches.update(matching_release_sizes(trace['operations']))
         if name == 'release-4-4-bits-10-01':
             outcomes = controls(trace, name)
-    if (len(authored), attempts, stalls, loads, len(states)) != (400, 2144, 144, 409, 109) or not outcomes:
-        raise ValueError(f'incomplete prediction coverage: {len(authored)} schedules, {attempts} attempts, {stalls} stalls, {loads} loads, {len(states)} states')
+    counts = dict(cases=len(authored), advance_attempts=attempts, stalls=stalls, loads=loads, distinct_advance_states=len(states),
+                  matching_single_slot_releases=matches[1], matching_two_slot_releases=matches[2])
+    if tuple(counts.values()) != (400, 2144, 144, 409, 109, 160, 7) or not outcomes:
+        raise ValueError(f'incomplete prediction coverage: {counts}')
     path = args.output / 'godot-traces.json'
     path.write_text(json.dumps(dict(format=1, cases=observed[0]), sort_keys=True) + '\n')
     version, _ = execute([str(engine), '--version'], args.output / 'engine-version.log')
@@ -200,7 +218,6 @@ def run(args):
     require_unchanged('prediction sources', sources, source_hashes())
     require_unchanged('prediction engine', engine_hash, digest(engine))
     require_unchanged('repository identity', identity, git_identity())
-    counts = dict(cases=len(authored), advance_attempts=attempts, stalls=stalls, loads=loads, distinct_advance_states=len(states))
     receipt.write_text(json.dumps({'format': 1, 'passed': True, 'complete': True, **identity, **counts,
                                    'upstream_revision': revision, 'engine': version.strip(), 'engine_sha256': engine_hash,
                                    'fresh_processes': 2, 'source_sha256': sources, 'schedules_sha256': artifact_hash,

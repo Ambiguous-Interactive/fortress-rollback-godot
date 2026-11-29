@@ -5,7 +5,8 @@ It emits actual ordered save/load/advance requests and API errors. Rust remains
 development-only. Godot independently executes the same scenario operations
 through its shipped session engine, then compares complete generated requests.
 This advances [V2](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/17)
-and the sync-test portion of V3; P2P and advanced-feature evidence remain open.
+and the sync-test portion of V3. The [P2P oracle](oracle-p2p.md) covers
+actual gameplay separately.
 
 ## Reproduce
 
@@ -186,13 +187,16 @@ rollback target, ordered SAVE/LOAD/ADVANCE callbacks and canonical game bytes.
 An independent uninterrupted history supplies the confirmed prefixes. The
 bounded state count projects each advance attempt onto the received and applied
 input histories. It reaches 109 distinct states across 2,144 attempts, with
-144 stalls and 409 LOADs. The latest release sustains exactly four speculative
-frames and then confirms the entire sequence. Five controls change the stall
-code, confirmation frontier, LOAD target, callback inventory or predicted
-byte. Each must fail on its changed operation.
+144 stalls and 409 LOADs. A matching late release advances without LOAD in
+160 single-slot cases and seven two-slot cases. The latest release sustains
+exactly four speculative frames and then confirms the entire sequence.
+Five controls change the stall code, confirmation frontier, LOAD target,
+callback inventory or predicted byte. Each must fail on its changed operation.
 
-Nightly runs two fresh processes on each Godot pin. The output contains the
-authored schedules, full observed traces, engine identity and a receipt. This
+Nightly runs two fresh processes on each Godot pin and compares each
+observation with the same independent expected trace. The output contains
+the authored schedules, full observed traces, engine identity and a receipt.
+Use `cmp` on the two pins' `godot-traces.json` files for a direct comparison. This
 runtime enumeration covers the external-input session with a four-frame
 window, capacity nine and zero input delay. Its only delivery guarantee is the
 scheduled release and one actual row per slot per turn after release. Network
@@ -205,7 +209,7 @@ This launcher compares the two actual sync-test implementations. The separate
 [P2P oracle](oracle-p2p.md) exercises explicit time and packet delivery,
 compares protocol observations, and shrinks the first divergence.
 [Follow-up #59](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/59)
-tracks wider fault envelopes and sustained controls for V2 and V3.
+records completed P2P timing and delivery evidence for V2 and V3.
 Browser and advanced-feature qualification have separate gates.
 
 The corpus observes missing-input errors and recovery retries through the real

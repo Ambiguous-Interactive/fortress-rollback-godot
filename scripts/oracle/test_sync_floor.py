@@ -21,6 +21,17 @@ class SyncFloorCorpusTests(unittest.TestCase):
         self.scenario = self.bundle['scenario']
         self.baseline = [bytes.fromhex(state) for state in self.bundle['baseline']]
 
+    # Value: protects=observer evidence; fails_when=duplicate nested status hides a conflicting advance; why_new=bounded traces require exact statuses; seam=stdout parser
+    def test_observer_rejects_duplicate_advance_status(self):
+        from sync_floor_launch import parse_godot
+
+        prefix = 'FORTRESS_SYNC_FLOOR_RESULT '
+        clean = '{"operations":[{"advance_code":"READY"}]}'
+        self.assertEqual(parse_godot(prefix + clean, ''), {'operations': [{'advance_code': 'READY'}]})
+        mutant = clean.replace('"advance_code":"READY"', '"advance_code":"PREDICTION_STALL","advance_code":"READY"')
+        with self.assertRaisesRegex(ValueError, 'duplicate trace field: advance_code'):
+            parse_godot(prefix + mutant, '')
+
     # Value: protects=clean adapter provenance; fails_when=leftover Cargo build script survives; seam=staging
     def test_adapter_reconciles_expected_files_before_build(self):
         import sync_floor_launch
