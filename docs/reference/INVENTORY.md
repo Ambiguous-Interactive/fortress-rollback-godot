@@ -5,11 +5,13 @@ baseline**, advancing [B2 / issue 13](https://github.com/Ambiguous-Interactive/f
 It is not a completed semantic applicability audit or evidence of port coverage.
 The pinned Fortress revision is `25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`.
 
-The snapshot contains 741 upstream files, including hidden files, and 383 classified
+The snapshot contains 741 upstream files, including hidden files, and 401 classified
 source/documentation/verification families. Each file has a SHA-256 hash. Classified
 records additionally bind their source revision, source identity, provisional
 protected behavior, owning task/epic, and lexical discovery markers. Cargo feature
 maps are extracted from every Cargo manifest without evaluating feature gates.
+Formal model support includes the verification manifest and tool scripts, and
+formal model files include TLA+, SMT-LIB and Lean source.
 
 ## Reproduction and drift checks
 
@@ -29,9 +31,10 @@ only; semantic coverage certification is not implemented`. Every decision is
 pending. Release approval requires semantic decisions and results from actual
 port suites. The [coverage verifier](README.md#coverage-certification) from
 [#55](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/55)
-checks the result bundle that the
+checks the result bundle against the ledger's supported claims and requires
+pinned-revision applicability decisions for an audit marked complete. The
 [release qualification task](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/44)
-will produce.
+will produce these bundles.
 
 `--root`, `--pins`, and `--ledger` allow isolated verification. `--write` creates a
 new ledger only and refuses overwriting an existing file. For a reviewed baseline
@@ -55,8 +58,10 @@ source-family records identified as `fortress:<archive-relative-path>`; source
 identity is independent of line numbers. `markers` are `[kind, line, source text]`
 lexical candidates. Markers discover public declarations, all Rust function names,
 test attributes, property/fuzz macros, cfg/default candidates, documentation fences,
-allocation references and formal declarations. They do not resolve module paths,
-macro expansions, visibility, nested cfg inheritance or assertion semantics.
+allocation references and formal declarations. Rust test candidates include
+namespaced test attributes and same-line `cfg_attr` test candidates. Resolving
+module paths, macro expansion, visibility, nested cfg inheritance and assertion
+semantics requires a source audit.
 Hashes preserve the entire file even when lexical extraction misses a construct.
 Documentation fences may contain non-Rust code or intentionally failing examples.
 No marker is counted as a passing test or individually reviewed contract.
@@ -83,6 +88,35 @@ inspection, while retaining `pending` status and `unknown` whole-family
 applicability. Queue mechanisms share their source family with advanced
 membership, recovery and Rust verification obligations. Schema 1 cannot express
 that split, so the audit does not certify those families or complete B2.
+
+## Scoped wire fixture audit
+
+The pinned Rust decoder accepts protocol v6. The active v6 fixture suite pins
+each message kind and checks rejection when hot join is disabled. The released
+v1 through v5 arrays remain immutable and exercise version rejection before
+feature dispatch. The unversioned 0.9.0 packets preserve a separate case for
+legacy header classification and rejection. The Rust test results and archived
+byte identities for the v1 through v6 suites are in the pin review.
+[Decoder](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/codec.rs#L1713),
+[pin review](pin-reviews/fortress-v6-evidence.md#decision-223),
+[legacy source](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/wire_golden_legacy_0_9.rs#L161).
+
+The GDScript codec uses its own wire layout. Its [protocol contract](../protocol.md)
+owns the independent golden fixtures and malformed-packet tests. Exact encoded
+bytes, complete variant classification and rejection before state mutation
+remain behavioral obligations of each codec. The native backend runs the
+upstream codec directly. The ledger records these distinctions as scoped source
+inspection. P1 still owns whole-family coverage and release evidence.
+
+## Scoped SignalFish lifecycle audit
+
+The [membership contract](../signalfish-membership.md#freeze-membership-and-configure-a-peer)
+links the pinned SDK and server lifecycle code. The SDK filters roster events
+using the server epoch. Its public binary signal omits per-packet epochs, so
+the adapter requires a new rollback lifetime after an accepted reconnect of a
+frozen member. The existing [lifecycle witnesses](../signalfish-membership.md#room-departure-and-process-death-end-the-session)
+track the observable restart fence. Transparent replacement remains S4 work.
+This source inspection covers the roster and binary-signal boundary.
 
 ## Remaining B2 requirements
 

@@ -264,6 +264,7 @@ commands above use no simulation seed.
 
 Run the [release coverage check](reference/INVENTORY.md#reproduction-and-drift-checks)
 against the pinned source inventory. The current `--release` check exits 1
-because the semantic coverage gate is unimplemented. Release certification
-also needs the applicability audit and reviewed port test mappings tracked
-in [B2](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13).
+while applicability decisions are pending. The coverage verifier checks
+reviewed mappings against registered cases and their executed native test
+receipts. The full applicability audit and binding for other verification
+tools remain tracked by [B2](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13).

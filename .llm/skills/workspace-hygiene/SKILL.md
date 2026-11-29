@@ -32,9 +32,9 @@ per-run output directory.** Both cost a gigabyte-scale multiple per session.
    retention age.
 
 Cargo locks builds. A launcher's executable identity check spans the whole
-comparison. Use one checkout for Cargo-backed oracle launches at a time if
-they resolve to the same target binary. Replay saved scenarios against the
-verified binary in the other checkout without rebuilding it.
+comparison. Run one Cargo-backed comparison wave at a time per canonical
+target binary, even from the same checkout or with different Godot pins.
+Replay saved scenarios against the verified binary without rebuilding it.
 
 ## Why
 

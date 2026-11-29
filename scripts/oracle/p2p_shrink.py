@@ -18,7 +18,7 @@ import re
 DEFAULT_BUDGET = 200
 _OPERATION = re.compile(r'operation (\d+):')
 _PACKET = re.compile(r'packet (\d+):')
-_POSITION = re.compile(r'^(operation|packet) \d+:')
+_POSITION = re.compile(r'^(operation|packet) (\d+):')
 _STATE_DETAIL = re.compile(r'^(operation: (?:canonical callback state|lifecycle pre state|canonical post-operation state)) \[detail: .*\]$')
 
 
@@ -46,6 +46,18 @@ def divergence_op(message, counts):
     if match:
         return producer_op(int(match.group(1)), counts)
     return None
+
+
+def original_diagnostic_position(message, trace, positions):
+    match = _POSITION.match(message) if message is not None else None
+    if match is None:
+        return None
+    position = int(match[2])
+    if match[1] == 'packet':
+        position = producer_op(position, (len(record['outgoing']) for record in trace['records']))
+    if position is None or position >= len(positions):
+        raise ValueError('diagnostic outside the submitted source trace')
+    return positions[position]
 
 
 def with_cascades(operations, counts, removed):

@@ -12,6 +12,63 @@ from p2p_launch import main
 
 
 class ArtifactReplayTests(unittest.TestCase):
+    def test_fresh_confirmation_rejects_changed_diagnostic_packet_producer(self):
+        operations = [dict(kind='poll', peer=0, now_us=time) for time in (1, 2)]
+        scenario = dict(format=1, players=2, input_delay=0, max_prediction=4, operations=operations)
+        packet = {'from': 0, 'to': 1, 'semantic': {'kind': 'input'}}
+        original = dict(records=[dict(outgoing=[0]), dict(outgoing=[])], packets=[packet])
+        drifted = dict(records=[dict(outgoing=[]), dict(outgoing=[0])], packets=[packet])
+        message = 'packet 0: semantic mismatch'
+
+        def replay_source(_binary, _path, _value, directory, name, **_options):
+            (directory / f'{name}-source.json').write_text(json.dumps(drifted))
+            return drifted
+
+        with (TemporaryDirectory() as temporary,
+              patch('p2p_artifact.minimize', return_value=(scenario, (0, 1), message, {'probes': 0})),
+              patch('p2p_artifact.replay_source', side_effect=replay_source),
+              patch('p2p_artifact.replay_godot', return_value={}) as godot):
+            with self.assertRaisesRegex(ValueError, 'fresh confirmation changed the original diagnostic position'):
+                shrink('anchored', Path('p2p'), Path('godot'), scenario, original,
+                       message, Path(temporary), source_revision=REVISION)
+            godot.assert_not_called()
+
+    def test_operation_only_shrink_keeps_the_original_failing_operation(self):
+        operations = [dict(kind='poll', peer=0, now_us=time) for time in (1, 2, 3)]
+        scenario = dict(format=1, players=2, input_delay=0, max_prediction=4, operations=operations)
+
+        def trace(value):
+            return dict(records=[dict(outgoing=[]) for _ in value['operations']], packets=[])
+
+        def execute(_binary, _log, contents):
+            return json.dumps(trace(json.loads(contents))), ''
+
+        def observe(_engine, path, _log, _observer):
+            return [operation['now_us'] for operation in json.loads(path.read_text())['operations']]
+
+        def compare(times, *_):
+            if times == [1, 2, 3]:
+                return 'operation 2: confirmed_frame mismatch'
+            if times == [1, 2]:
+                return 'operation 1: confirmed_frame mismatch'
+            return None
+
+        def replay_source(_binary, _path, value, directory, name, **_options):
+            (directory / f'{name}-source.json').write_text(json.dumps(trace(value)))
+            return trace(value)
+
+        with (TemporaryDirectory() as temporary,
+              patch('p2p_artifact.execute', side_effect=execute),
+              patch('p2p_artifact.validate'),
+              patch('p2p_artifact.observe_godot', side_effect=observe),
+              patch('p2p_artifact.comparison_diagnostic', side_effect=compare),
+              patch('p2p_artifact.replay_source', side_effect=replay_source),
+              patch('p2p_artifact.replay_godot', return_value={})):
+            reduced = shrink('anchored', Path('p2p'), Path('godot'), scenario, trace(scenario),
+                             'operation 2: confirmed_frame mismatch', Path(temporary), source_revision=REVISION)
+        self.assertEqual(reduced['minimized_failure'], 'operation 2: confirmed_frame mismatch')
+        self.assertEqual(reduced['statistics']['final_operations'], 3)
+
     # Value: a valid re-ranked packet ID must not silently switch to an earlier producer.
     def test_shrink_replays_only_deliveries_from_the_original_producer(self):
         operations = [dict(kind='poll', peer=0, now_us=time) for time in (10, 20, 30, 40)]

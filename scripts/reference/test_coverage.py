@@ -6,40 +6,87 @@ stale success JSON, partial completions, missing artifacts, unknown supported
 behaviors, stale source revisions and ledger drift — for its specific reason.
 """
 import hashlib
+import io
 import json
+import subprocess
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import coverage
+from inventory import scan
 
 
 REVISION = 'c' * 40
-IDENTITY = 'res://tests/unit/test_input_endpoint.gd'
+SUITE = 'res://tests/unit/test_input_endpoint.gd'
+IDENTITY = SUITE + '::loss_ack'
 
 
 class CoverageVerifierTests(unittest.TestCase):
-    def make_ledger(self, folder, decisions=None, audit_complete=False):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.cache = Path(work.name)
+        downloads = self.cache / 'downloads'
+        downloads.mkdir()
+        pinned_root = self.cache / 'fortress-test-pin'
+        (pinned_root / 'src').mkdir(parents=True)
+        (pinned_root / 'src' / 'queue.rs').write_text('pub fn queue() {}\n')
+        (pinned_root / 'src' / 'idle.rs').write_text('pub fn idle() {}\n')
+        archive = downloads / 'fortress.tar.gz'
+        with tarfile.open(archive, 'w:gz') as bundle:
+            bundle.add(pinned_root, arcname=pinned_root.name)
+        pin = {'repository': 'https://github.com/example/fortress', 'revision': REVISION, 'root': pinned_root.name,
+               'archive': {'algorithm': 'sha256', 'digest': hashlib.sha256(archive.read_bytes()).hexdigest()}}
+        self.pinned = scan(pinned_root, pin)
+        manifest = patch.object(coverage.fetch, 'load_manifest', return_value={'sources': {'fortress': pin}})
+        cases = patch.object(coverage, 'registered_suite_cases', side_effect=lambda suites, *_: {
+            suite: ['loss_ack', 'ownership'] for suite in suites})
+        manifest.start()
+        cases.start()
+        self.addCleanup(manifest.stop)
+        self.addCleanup(cases.stop)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=coverage.REPO, encoding='utf-8').strip()
+        cls.pins_digest = hashlib.sha256(coverage.fetch.MANIFEST.read_bytes()).hexdigest()
+
+    def receipt_bytes(self, case='loss_ack', **overrides):
+        text = 'FORTRESS_TEST_RESULT ' + json.dumps({'format': 1, 'complete': True, 'passed': True,
+                                                     'records': [{'suite': SUITE, 'case': case}]})
+        receipt = {'format': 1, 'passed': True, 'working_tree_dirty': False, 'commit': self.commit,
+                   'pin_manifest_sha256': self.pins_digest, 'engine': '4.3.stable.official.77dcf97d8', 'seed': '1234',
+                   'platform': 'Linux', 'machine': 'arm64', 'runs': [{'shards': [{'exit': 0, 'command': ['godot'], 'stdout': text}]}]}
+        return json.dumps(dict(receipt, **overrides)).encode()
+
+    def make_ledger(self, folder, decisions=None, audit_complete=False, drop_source=False):
         ledger = {
             'schema_version': 1,
             'semantic_audit_complete': audit_complete,
-            'inventory': {'source': {'repository': 'https://github.com/example/fortress',
-                                     'revision': REVISION}},
+            'inventory': self.pinned,
             'decisions': decisions if decisions is not None else {
-                'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'applicable',
+                'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported',
                                           'port_test_ids': [IDENTITY]},
                 'fortress:src/idle.rs': {'status': 'pending', 'applicability': 'unknown',
                                          'port_test_ids': []},
             },
         }
+        if drop_source:
+            ledger['inventory'] = {
+                **self.pinned, 'files': {'src/queue.rs': self.pinned['files']['src/queue.rs']},
+                'records': [record for record in self.pinned['records'] if record['path'] == 'src/queue.rs'],
+            }
         path = Path(folder) / 'ledger.json'
         path.write_text(json.dumps(ledger), encoding='utf-8')
         return path
 
     def make_bundle(self, folder, results=None, revision=REVISION, ledger_digest=None,
-                    run_id=None, audit_complete=False, ledger_decisions=None):
+                    run_id=None, audit_complete=False, ledger_decisions=None, drop_source=False):
         """Ledger + bundle + artifact store; the honest corpus by default."""
-        ledger = self.make_ledger(folder, audit_complete=audit_complete, decisions=ledger_decisions)
+        ledger = self.make_ledger(folder, audit_complete=audit_complete, decisions=ledger_decisions, drop_source=drop_source)
         if results is None:
             results = [self.result()]
         bundle = {
@@ -54,7 +101,7 @@ class CoverageVerifierTests(unittest.TestCase):
         bundle_path.write_text(json.dumps(bundle), encoding='utf-8')
         artifacts = Path(folder) / 'artifacts'; artifacts.mkdir(exist_ok=True)
         artifact = artifacts / 'run-queue.json'
-        artifact.write_text(json.dumps({'suite': 'queue', 'frames': 3}), encoding='utf-8')
+        artifact.write_bytes(self.receipt_bytes())
         return ledger, bundle_path, artifacts
 
     @staticmethod
@@ -71,10 +118,10 @@ class CoverageVerifierTests(unittest.TestCase):
         return entry
 
     def verify(self, ledger, bundle, artifacts):
-        return coverage.verify(ledger, bundle, artifacts)
+        return coverage.verify(ledger, bundle, artifacts, cache=self.cache)
 
     def test_honest_bundle_verifies(self):
-        artifact = json.dumps({'suite': 'queue', 'frames': 3}).encode()
+        artifact = self.receipt_bytes()
         with tempfile.TemporaryDirectory() as folder:
             ledger, bundle, artifacts = self.make_bundle(
                 folder, results=[self.result(artifact_bytes=artifact)])
@@ -83,16 +130,152 @@ class CoverageVerifierTests(unittest.TestCase):
             self.assertEqual(reasons, [])
             self.assertEqual(count, 1)
 
+    def test_reviewed_release_decisions_bind_to_the_pinned_revision(self):
+        artifact = self.receipt_bytes()
+        review = {'reviewer': 'reviewer', 'evidence': 'audit.md', 'revision': REVISION}
+        decisions = {
+            'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported',
+                                      'port_test_ids': [IDENTITY], 'rationale': 'Keep queue ordering.', 'review': review},
+            'fortress:src/idle.rs': {'status': 'not-applicable', 'applicability': 'excluded',
+                                     'port_test_ids': [], 'rationale': 'Cargo-only publication metadata.', 'review': review},
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            options = {'results': [self.result(artifact_bytes=artifact)], 'audit_complete': True, 'ledger_decisions': decisions}
+            ledger, bundle, artifacts = self.make_bundle(folder, **options)
+            self.assertEqual((True, [], 1), self.verify(ledger, bundle, artifacts))
+
+            decisions['fortress:src/idle.rs']['review'] = dict(review, revision='d' * 40)
+            ledger, bundle, artifacts = self.make_bundle(folder, **options)
+            verified, reasons, _ = self.verify(ledger, bundle, artifacts)
+            self.assertFalse(verified)
+            self.assertIn('Missing reviewed applicability evidence for the pinned revision: fortress:src/idle.rs', reasons)
+
+    def test_audit_complete_cannot_remove_a_source_and_its_decision(self):
+        artifact = self.receipt_bytes()
+        review = {'reviewer': 'reviewer', 'evidence': 'audit.md', 'revision': REVISION}
+        decisions = {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported',
+                      'port_test_ids': [IDENTITY], 'rationale': 'Keep queue ordering.', 'review': review}}
+        with tempfile.TemporaryDirectory() as folder:
+            ledger, bundle, artifacts = self.make_bundle(
+                folder, results=[self.result(artifact_bytes=artifact)], audit_complete=True, ledger_decisions=decisions, drop_source=True)
+            verified, reasons, _ = self.verify(ledger, bundle, artifacts)
+            self.assertFalse(verified)
+            self.assertTrue(any('differs from the pinned inventory' in reason for reason in reasons), reasons)
+            self.assertIn('Decision identities differ from discovered source families', reasons)
+
+    def test_release_inventory_refuses_unverified_archive_bytes(self):
+        archive = self.cache / 'downloads' / 'fortress.tar.gz'
+        archive.write_bytes(archive.read_bytes() + b'changed')
+        with self.assertRaisesRegex(ValueError, 'archive digest differs from the checkout pin'):
+            coverage.pinned_inventory(self.cache)
+
+    def test_pinned_inventory_reads_archive_without_extractall(self):
+        def early_python_extractall(_archive, _destination):
+            self.fail('release inventory must support a tarfile without extraction filters')
+
+        with patch.object(tarfile.TarFile, 'extractall', early_python_extractall):
+            self.assertEqual(coverage.pinned_inventory(self.cache), self.pinned)
+
+    def test_inventory_archive_refuses_non_file_entries(self):
+        contents = io.BytesIO()
+        with tarfile.open(fileobj=contents, mode='w') as archive:
+            member = tarfile.TarInfo('pinned/src/alias.rs')
+            member.type = tarfile.SYMTYPE
+            member.linkname = 'source.rs'
+            archive.addfile(member)
+        contents.seek(0)
+        with tarfile.open(fileobj=contents) as archive:
+            with self.assertRaisesRegex(ValueError, 'Unsupported or duplicate Fortress source archive member'):
+                list(coverage.archive_contents(archive, 'pinned'))
+
+    def test_inventory_archive_refuses_file_directory_conflicts(self):
+        for name, entry_type in (('pinned/src', tarfile.DIRTYPE), ('pinned/src/queue.rs', tarfile.REGTYPE)):
+            with self.subTest(name=name, entry_type=entry_type):
+                contents = io.BytesIO()
+                with tarfile.open(fileobj=contents, mode='w') as archive:
+                    archive.addfile(tarfile.TarInfo('pinned/src'), io.BytesIO())
+                    member = tarfile.TarInfo(name)
+                    member.type = entry_type
+                    archive.addfile(member, io.BytesIO())
+                contents.seek(0)
+                with tarfile.open(fileobj=contents) as archive:
+                    with self.assertRaisesRegex(ValueError, 'duplicate Fortress source archive member|has a file parent'):
+                        list(coverage.archive_contents(archive, 'pinned'))
+
+    def test_matching_bundle_cannot_certify_a_nonexistent_case_or_non_test_file(self):
+        artifact = self.receipt_bytes()
+        for identity in (SUITE + '::nonexistent', 'res://docs/reference/README.md'):
+            with self.subTest(identity=identity), tempfile.TemporaryDirectory() as folder:
+                decisions = {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported', 'port_test_ids': [identity]}}
+                ledger, bundle, artifacts = self.make_bundle(
+                    folder, results=[self.result(artifact_bytes=artifact, test_id=identity)], ledger_decisions=decisions)
+                verified, reasons, _ = self.verify(ledger, bundle, artifacts)
+                self.assertFalse(verified)
+                self.assertTrue(any('repository test suite' in reason for reason in reasons), reasons)
+
+    def test_registered_case_requires_matching_executed_receipt(self):
+        identity = IDENTITY
+        artifact = self.receipt_bytes(case='ownership')
+        decisions = {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported', 'port_test_ids': [identity]}}
+        with tempfile.TemporaryDirectory() as folder:
+            ledger, bundle, artifacts = self.make_bundle(
+                folder, results=[self.result(artifact_bytes=artifact, test_id=identity)], ledger_decisions=decisions)
+            (artifacts / 'run-queue.json').write_bytes(artifact)
+            verified, reasons, _ = self.verify(ledger, bundle, artifacts)
+            self.assertFalse(verified)
+            self.assertTrue(any('not executed and passed in the native receipt' in reason for reason in reasons), reasons)
+
+    def test_stale_or_mismatched_native_receipt_cannot_bind_a_case(self):
+        for overrides, expected in (
+            ({'commit': '0' * 40}, 'bundle commit differs'),
+            ({'seed': '5678'}, 'native receipt engine or seed differs'),
+            ({'passed': False}, 'bundle did not pass'),
+        ):
+            with self.subTest(overrides=overrides), tempfile.TemporaryDirectory() as folder:
+                artifact = self.receipt_bytes(**overrides)
+                ledger, bundle, artifacts = self.make_bundle(folder, results=[self.result(artifact_bytes=artifact)])
+                (artifacts / 'run-queue.json').write_bytes(artifact)
+                verified, reasons, _ = self.verify(ledger, bundle, artifacts)
+                self.assertFalse(verified)
+                self.assertTrue(any(expected in reason for reason in reasons), reasons)
+
+    def test_empty_pending_ledger_has_no_coverage_verdict(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ledger, bundle, artifacts = self.make_bundle(
+                folder, results=[],
+                ledger_decisions={'fortress:src/queue.rs': {'status': 'pending', 'applicability': 'unknown',
+                                                            'port_test_ids': []}})
+            self.assertEqual((False, ['ledger has no supported coverage claims'], 0), self.verify(ledger, bundle, artifacts))
+
+    def test_pending_supported_decision_needs_a_test_mapping(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ledger, bundle, artifacts = self.make_bundle(
+                folder, results=[],
+                ledger_decisions={'fortress:src/queue.rs': {'status': 'pending', 'applicability': 'supported',
+                                                            'port_test_ids': []}})
+            verified, reasons, _ = self.verify(ledger, bundle, artifacts)
+            self.assertFalse(verified)
+            self.assertTrue(any('without applicable port-test identities' in line for line in reasons), reasons)
+
+    def test_audit_complete_rejects_pending_behavior_beside_passing_claim(self):
+        artifact = self.receipt_bytes()
+        with tempfile.TemporaryDirectory() as folder:
+            ledger, bundle, artifacts = self.make_bundle(
+                folder, results=[self.result(artifact_bytes=artifact)], audit_complete=True)
+            verified, reasons, _ = self.verify(ledger, bundle, artifacts)
+            self.assertFalse(verified)
+            self.assertIn('Unreviewed behavior blocks release: fortress:src/idle.rs', reasons)
+
     # Data-driven mutation table over issue #55's hostile shapes: each row
     # mutates exactly one evidence property and must fail for its own reason.
     def test_hostile_shapes_fail_for_their_specific_reason(self):
-        artifact = json.dumps({'suite': 'queue', 'frames': 3}).encode()
+        artifact = self.receipt_bytes()
         cases = [
             ('forged_test_id', {'results': [self.result(artifact_bytes=artifact, test_id='res://tests/unit/absent_suite.gd')]},
              'no executed result'),
             ('shared_forged_identity',
              {'results': [self.result(artifact_bytes=artifact, test_id='res://tests/unit/absent_suite.gd')],
-              'ledger_decisions': {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'applicable',
+              'ledger_decisions': {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported',
                                                              'port_test_ids': ['res://tests/unit/absent_suite.gd']}}},
              'names a missing repository file'),
             ('failed_result', {'results': [self.result(artifact_bytes=artifact, status='failed')]},
@@ -114,7 +297,7 @@ class CoverageVerifierTests(unittest.TestCase):
                                                              'port_test_ids': ['queue_rolls_back']}}},
              'without applicable port-test identities'),
             ('malformed_identities',
-             {'ledger_decisions': {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'applicable',
+             {'ledger_decisions': {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported',
                                                              'port_test_ids': 'queue_rolls_back'}}},
              'without applicable port-test identities'),
             ('artifact_path_traversal',
@@ -142,15 +325,15 @@ class CoverageVerifierTests(unittest.TestCase):
                                     f'{name}: {reasons}')
 
     def test_audit_flag_with_results_outside_the_supported_set(self):
-        artifact = json.dumps({'suite': 'queue', 'frames': 3}).encode()
+        artifact = self.receipt_bytes()
         results = [self.result(artifact_bytes=artifact),
                    self.result(test_id='res://tests/unit/absent_suite.gd', artifact='none.json')]
         with tempfile.TemporaryDirectory() as folder:
             ledger, bundle, artifacts = self.make_bundle(
                 folder, results=results, audit_complete=True,
-                ledger_decisions={'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'applicable',
+                ledger_decisions={'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported',
                                                             'port_test_ids': [IDENTITY]},
-                                  'fortress:src/idle.rs': {'status': 'covered', 'applicability': 'applicable',
+                                  'fortress:src/idle.rs': {'status': 'covered', 'applicability': 'supported',
                                                            'port_test_ids': ['res://tests/unit/test_session.gd']}})
             verified, reasons, _ = self.verify(ledger, bundle, artifacts)
             self.assertFalse(verified)
@@ -159,7 +342,7 @@ class CoverageVerifierTests(unittest.TestCase):
 
     def test_artifact_digest_drift_fails(self):
         with tempfile.TemporaryDirectory() as folder:
-            real = json.dumps({'suite': 'queue', 'frames': 3}).encode()
+            real = self.receipt_bytes()
             results = [self.result(artifact_bytes=real, artifact_sha256=hashlib.sha256(b'other').hexdigest())]
             ledger, bundle, artifacts = self.make_bundle(folder, results=results)
             verified, reasons, _ = self.verify(ledger, bundle, artifacts)
@@ -188,14 +371,14 @@ class CoverageVerifierTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             ledger, bundle, artifacts = self.make_bundle(
                 folder, ledger_decisions={'fortress:src/queue.rs': {'status': 'covered',
-                                                                    'applicability': 'applicable',
+                                                                    'applicability': 'supported',
                                                                     'port_test_ids': []}})
             verified, reasons, _ = self.verify(ledger, bundle, artifacts)
             self.assertFalse(verified)
             self.assertTrue(any('without applicable port-test identities' in line for line in reasons), reasons)
 
     def test_main_exit_codes(self):
-        artifact = json.dumps({'suite': 'queue', 'frames': 3}).encode()
+        artifact = self.receipt_bytes()
         with tempfile.TemporaryDirectory() as folder:
             ledger, bundle, artifacts = self.make_bundle(
                 folder, results=[self.result(artifact_bytes=artifact)])

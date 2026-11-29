@@ -560,6 +560,13 @@
       "review": null,
       "status": "pending"
     },
+    "fortress:docs/specs/README.md": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
     "fortress:docs/specs/api-contracts.md": {
       "applicability": "unknown",
       "port_test_ids": [],
@@ -582,6 +589,20 @@
       "status": "pending"
     },
     "fortress:docs/specs/formal-spec.md": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
+    "fortress:docs/specs/spec-divergences.md": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
+    "fortress:docs/specs/verification-manifest.toml": {
       "applicability": "unknown",
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
@@ -847,6 +868,55 @@
       "review": null,
       "status": "pending"
     },
+    "fortress:scripts/verification/check-kani-coverage.py": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
+    "fortress:scripts/verification/check-kani-coverage.sh": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
+    "fortress:scripts/verification/check-kani-violation-cost.sh": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
+    "fortress:scripts/verification/lean-varint-pilot/.gitignore": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
+    "fortress:scripts/verification/lean-varint-pilot/Audit.lean": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
+    "fortress:scripts/verification/lean-varint-pilot/Contracts.lean": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
+    "fortress:scripts/verification/lean-varint-pilot/MANIFEST.sha256": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
     "fortress:scripts/verification/lean-varint-pilot/README.md": {
       "applicability": "unknown",
       "port_test_ids": [],
@@ -854,7 +924,63 @@
       "review": null,
       "status": "pending"
     },
+    "fortress:scripts/verification/lean-varint-pilot/run.sh": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
+    "fortress:scripts/verification/lean-varint-pilot/smoke/Cargo.lock": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
     "fortress:scripts/verification/lean-varint-pilot/smoke/Cargo.toml": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
+    "fortress:scripts/verification/lean-varint-pilot/smoke/src/lib.rs": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
+    "fortress:scripts/verification/model-impact.py": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
+    "fortress:scripts/verification/verify-all.sh": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
+    "fortress:scripts/verification/verify-kani.sh": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
+    "fortress:scripts/verification/verify-sync-handshake-traces.py": {
+      "applicability": "unknown",
+      "port_test_ids": [],
+      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "review": null,
+      "status": "pending"
+    },
+    "fortress:scripts/verification/verify-tla.sh": {
       "applicability": "unknown",
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
@@ -1669,50 +1795,78 @@
     "fortress:src/network/wire_golden_legacy_0_9.rs": {
       "applicability": "unknown",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "Legacy recorded packets from tag v0.9.0 are classification and rejection controls. Retain their original bytes, source provenance, and the rejection-before-mutation obligation in the scoped codec audit.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
+        "reviewer": "Codex scoped source inspection",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
       "status": "pending"
     },
     "fortress:src/network/wire_golden_v1.rs": {
       "applicability": "unknown",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "Immutable released protocol-v1 fixtures exercise historical version rejection in the current Rust codec. Retain their bytes and the version-before-feature-dispatch rule. GDScript uses independent wire goldens.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
+        "reviewer": "Codex scoped source inspection",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
       "status": "pending"
     },
     "fortress:src/network/wire_golden_v2.rs": {
       "applicability": "unknown",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "Immutable released protocol-v2 fixtures exercise historical version rejection in the current Rust codec. Retain their bytes and the version-before-feature-dispatch rule. GDScript uses independent wire goldens.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
+        "reviewer": "Codex scoped source inspection",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
       "status": "pending"
     },
     "fortress:src/network/wire_golden_v3.rs": {
       "applicability": "unknown",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "Immutable released protocol-v3 fixtures exercise historical version rejection in the current Rust codec. Retain their bytes and the version-before-feature-dispatch rule. GDScript uses independent wire goldens.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
+        "reviewer": "Codex scoped source inspection",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
       "status": "pending"
     },
     "fortress:src/network/wire_golden_v4.rs": {
       "applicability": "unknown",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "Immutable released protocol-v4 fixtures exercise historical version rejection in the current Rust codec. Retain their bytes and the version-before-feature-dispatch rule. GDScript uses independent wire goldens.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
+        "reviewer": "Codex scoped source inspection",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
       "status": "pending"
     },
     "fortress:src/network/wire_golden_v5.rs": {
       "applicability": "unknown",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "Immutable released protocol-v5 fixtures exercise historical version rejection in the current Rust codec. Retain their bytes and the version-before-feature-dispatch rule. GDScript uses independent wire goldens.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
+        "reviewer": "Codex scoped source inspection",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
       "status": "pending"
     },
     "fortress:src/network/wire_golden_v6.rs": {
       "applicability": "unknown",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "Active Rust protocol-v6 goldens pin every message kind and disabled hot-join rejection. The native backend uses this codec. GDScript uses independent fixtures for exact bytes and rejection; whole-family qualification remains pending.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
+        "reviewer": "Codex scoped source inspection",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
       "status": "pending"
     },
     "fortress:src/prelude.rs": {
@@ -2220,8 +2374,12 @@
     "fortress:tests/network/wire_golden_legacy_0_9.rs": {
       "applicability": "unknown",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "The unversioned v0.9.0 SyncRequest fixture preserves the original handshake datagram across source and integration tests. Preserve it as negative evidence for the current decoder.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
+        "reviewer": "Codex scoped source inspection",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
       "status": "pending"
     },
     "fortress:tests/replay-fixture/Cargo.toml": {
@@ -3598,7 +3756,8 @@
       },
       {
         "families": [
-          "documentation-code-candidate"
+          "documentation-code-candidate",
+          "rust-tests"
         ],
         "id": "fortress:.agents/skills/async-rust/SKILL.md",
         "markers": [
@@ -6598,8 +6757,26 @@
       },
       {
         "families": [
+          "formal-model-support"
+        ],
+        "id": "fortress:docs/specs/README.md",
+        "markers": [],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/4",
+          "review": "provisional-source-family-routing",
+          "task": "V5"
+        },
+        "path": "docs/specs/README.md",
+        "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "b51645e6973643d6d070dc66d6bfaa6a9b884cfee94fb8d6b64d4e54ef3852d2"
+      },
+      {
+        "families": [
           "allocation-contract-candidate",
           "documentation-code-candidate",
+          "formal-model-support",
           "wire-golden-or-reference-fixture"
         ],
         "id": "fortress:docs/specs/api-contracts.md",
@@ -6704,6 +6881,7 @@
       },
       {
         "families": [
+          "formal-model-support",
           "wire-golden-or-reference-fixture"
         ],
         "id": "fortress:docs/specs/consensus-posture.md",
@@ -6723,6 +6901,7 @@
         "families": [
           "allocation-contract-candidate",
           "documentation-code-candidate",
+          "formal-model-support",
           "property",
           "rust-tests",
           "wire-golden-or-reference-fixture"
@@ -6795,6 +6974,7 @@
       {
         "families": [
           "documentation-code-candidate",
+          "formal-model-support",
           "wire-golden-or-reference-fixture"
         ],
         "id": "fortress:docs/specs/formal-spec.md",
@@ -6930,6 +7110,44 @@
         "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
         "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
         "source_sha256": "e3120652e7516d00f0f080e5a1b209e5f056164c1f35a4a8c58cb91b2ba08d5c"
+      },
+      {
+        "families": [
+          "formal-model-support"
+        ],
+        "id": "fortress:docs/specs/spec-divergences.md",
+        "markers": [
+          ["configuration_candidate", 117, "| `DEFAULT_MAX_PREDICTION`     | 8          | 8                | \u2705 Aligned |"],
+          ["configuration_candidate", 118, "| `DEFAULT_DISCONNECT_TIMEOUT` | 2000ms     | 2000ms           | \u2705 Aligned |"],
+          ["configuration_candidate", 119, "| `DEFAULT_FPS`                | 60         | 60               | \u2705 Aligned |"]
+        ],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/4",
+          "review": "provisional-source-family-routing",
+          "task": "V5"
+        },
+        "path": "docs/specs/spec-divergences.md",
+        "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "38138d3b94a7ae932115ffc2401af8aaacfac52be4ec42c2dbe73317001aa4d0"
+      },
+      {
+        "families": [
+          "formal-model-support"
+        ],
+        "id": "fortress:docs/specs/verification-manifest.toml",
+        "markers": [],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/4",
+          "review": "provisional-source-family-routing",
+          "task": "V5"
+        },
+        "path": "docs/specs/verification-manifest.toml",
+        "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "7036630260ef26bf25a7ce4b8ebd74f22378c63ed6ed135f7a601638b37220f5"
       },
       {
         "families": [
@@ -8095,7 +8313,129 @@
       },
       {
         "families": [
-          "documentation-code-candidate"
+          "formal-model-support"
+        ],
+        "id": "fortress:scripts/verification/check-kani-coverage.py",
+        "markers": [],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/4",
+          "review": "provisional-source-family-routing",
+          "task": "V5"
+        },
+        "path": "scripts/verification/check-kani-coverage.py",
+        "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "946ccc948895f41ed75f93d4ccda6edec5561eb0981cb1c558f3d96ae55866e2"
+      },
+      {
+        "families": [
+          "formal-model-support"
+        ],
+        "id": "fortress:scripts/verification/check-kani-coverage.sh",
+        "markers": [],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/4",
+          "review": "provisional-source-family-routing",
+          "task": "V5"
+        },
+        "path": "scripts/verification/check-kani-coverage.sh",
+        "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "0983e896d70300c537eb6b26cbfec515084e416aebdca9459b6247503264c6ee"
+      },
+      {
+        "families": [
+          "formal-model-support"
+        ],
+        "id": "fortress:scripts/verification/check-kani-violation-cost.sh",
+        "markers": [],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/4",
+          "review": "provisional-source-family-routing",
+          "task": "V5"
+        },
+        "path": "scripts/verification/check-kani-violation-cost.sh",
+        "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "94d0beee54fc447e1b25a92949b4088e7586feeaa19bd39deebfd8d9af5ade58"
+      },
+      {
+        "families": [
+          "formal-model-support"
+        ],
+        "id": "fortress:scripts/verification/lean-varint-pilot/.gitignore",
+        "markers": [],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/4",
+          "review": "provisional-source-family-routing",
+          "task": "V5"
+        },
+        "path": "scripts/verification/lean-varint-pilot/.gitignore",
+        "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "c3949e59b5371e026885e8baf97bf45c9e7c388c859f3b2ba1eed2c6d03320da"
+      },
+      {
+        "families": [
+          "formal-model-or-trace",
+          "formal-model-support"
+        ],
+        "id": "fortress:scripts/verification/lean-varint-pilot/Audit.lean",
+        "markers": [],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/4",
+          "review": "provisional-source-family-routing",
+          "task": "V5"
+        },
+        "path": "scripts/verification/lean-varint-pilot/Audit.lean",
+        "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "32bce9227a786046b4506a403e48b0c620f83640e0e1912c844078ce06554f44"
+      },
+      {
+        "families": [
+          "formal-model-or-trace",
+          "formal-model-support"
+        ],
+        "id": "fortress:scripts/verification/lean-varint-pilot/Contracts.lean",
+        "markers": [],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/4",
+          "review": "provisional-source-family-routing",
+          "task": "V5"
+        },
+        "path": "scripts/verification/lean-varint-pilot/Contracts.lean",
+        "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "0067bf5f406e66bf8d58bcac288c9204dcbd8fc2704cb68e9e50f1fc0ff7b5c4"
+      },
+      {
+        "families": [
+          "formal-model-support"
+        ],
+        "id": "fortress:scripts/verification/lean-varint-pilot/MANIFEST.sha256",
+        "markers": [],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/4",
+          "review": "provisional-source-family-routing",
+          "task": "V5"
+        },
+        "path": "scripts/verification/lean-varint-pilot/MANIFEST.sha256",
+        "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "51ba3ba585b86609fe2db759ed7806740454eb57fa44c79e54397bdedc7f6551"
+      },
+      {
+        "families": [
+          "documentation-code-candidate",
+          "formal-model-support"
         ],
         "id": "fortress:scripts/verification/lean-varint-pilot/README.md",
         "markers": [
@@ -8115,7 +8455,42 @@
       },
       {
         "families": [
-          "feature-and-build-configuration"
+          "formal-model-support"
+        ],
+        "id": "fortress:scripts/verification/lean-varint-pilot/run.sh",
+        "markers": [],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/4",
+          "review": "provisional-source-family-routing",
+          "task": "V5"
+        },
+        "path": "scripts/verification/lean-varint-pilot/run.sh",
+        "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "927ea3e030811adc2f145d80e651b4b16c8dc2c178deb9532b3369533578f32d"
+      },
+      {
+        "families": [
+          "formal-model-support"
+        ],
+        "id": "fortress:scripts/verification/lean-varint-pilot/smoke/Cargo.lock",
+        "markers": [],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/4",
+          "review": "provisional-source-family-routing",
+          "task": "V5"
+        },
+        "path": "scripts/verification/lean-varint-pilot/smoke/Cargo.lock",
+        "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "9b68c594efb9abb3ddbd2fafe9ab1861bc3c88cda7c946dbf7fc47d33ed367d7"
+      },
+      {
+        "families": [
+          "feature-and-build-configuration",
+          "formal-model-support"
         ],
         "id": "fortress:scripts/verification/lean-varint-pilot/smoke/Cargo.toml",
         "markers": [],
@@ -8129,6 +8504,115 @@
         "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
         "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
         "source_sha256": "8e6a5ad726d397b34033b45c2308b68d4d5ca11acf9b2cb5a7058f794d4c5a26"
+      },
+      {
+        "families": [
+          "formal-model-support"
+        ],
+        "id": "fortress:scripts/verification/lean-varint-pilot/smoke/src/lib.rs",
+        "markers": [
+          ["public_api_candidate", 11, "pub fn encoded_len_of(value: u64) -> usize {"],
+          ["rust_function_candidate", 11, "pub fn encoded_len_of(value: u64) -> usize {"],
+          ["public_api_candidate", 15, "pub fn encode_into(value: u64, buf: &mut [u8]) -> usize {"],
+          ["rust_function_candidate", 15, "pub fn encode_into(value: u64, buf: &mut [u8]) -> usize {"],
+          ["public_api_candidate", 19, "pub fn decode_from(buf: &[u8], offset: usize) -> Result<(u64, usize), varint::VarintError> {"],
+          ["rust_function_candidate", 19, "pub fn decode_from(buf: &[u8], offset: usize) -> Result<(u64, usize), varint::VarintError> {"]
+        ],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/29",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/6",
+          "review": "provisional-source-family-routing",
+          "task": "C5"
+        },
+        "path": "scripts/verification/lean-varint-pilot/smoke/src/lib.rs",
+        "protected_behavior": "Expert session API, configuration, requests, events and lifecycle errors",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "ed83d98f2c76842c6ade5560c4e8354e1be85959672c3c0234f017345d85f391"
+      },
+      {
+        "families": [
+          "formal-model-support"
+        ],
+        "id": "fortress:scripts/verification/model-impact.py",
+        "markers": [],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/4",
+          "review": "provisional-source-family-routing",
+          "task": "V5"
+        },
+        "path": "scripts/verification/model-impact.py",
+        "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "f4849c2a0a1e4cd5e184a3733af57c977039509e29f676589a3feb44bdfcb1f7"
+      },
+      {
+        "families": [
+          "formal-model-support"
+        ],
+        "id": "fortress:scripts/verification/verify-all.sh",
+        "markers": [],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/4",
+          "review": "provisional-source-family-routing",
+          "task": "V5"
+        },
+        "path": "scripts/verification/verify-all.sh",
+        "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "596644d5f4b16fbee6a77a086698523e26f8e9a59fa89048465f0e9b7b9ba946"
+      },
+      {
+        "families": [
+          "formal-model-support"
+        ],
+        "id": "fortress:scripts/verification/verify-kani.sh",
+        "markers": [],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/4",
+          "review": "provisional-source-family-routing",
+          "task": "V5"
+        },
+        "path": "scripts/verification/verify-kani.sh",
+        "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "39afb1d8af8ddfd924e86dc28193ef85ca62bed325ae340d6ef3fe7d33957acc"
+      },
+      {
+        "families": [
+          "formal-model-support"
+        ],
+        "id": "fortress:scripts/verification/verify-sync-handshake-traces.py",
+        "markers": [],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/31",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/7",
+          "review": "provisional-source-family-routing",
+          "task": "P2"
+        },
+        "path": "scripts/verification/verify-sync-handshake-traces.py",
+        "protected_behavior": "Handshake state transitions, duplicate handling and timeout boundaries",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "ec1717a654e926026c6c3d77d5c9ed8608ba801a0ec4d164152d7d2a33400dfc"
+      },
+      {
+        "families": [
+          "formal-model-support"
+        ],
+        "id": "fortress:scripts/verification/verify-tla.sh",
+        "markers": [],
+        "ownership": {
+          "issue": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20",
+          "milestone_epic": "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/4",
+          "review": "provisional-source-family-routing",
+          "task": "V5"
+        },
+        "path": "scripts/verification/verify-tla.sh",
+        "protected_behavior": "Reusable formal/property invariants and counterexample preservation",
+        "source_revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
+        "source_sha256": "e8e07e56f9b925a4125fc68c32cad20021584e3d2990f1b496d8dbfdb0176d8f"
       },
       {
         "families": [
@@ -26609,7 +27093,8 @@
       },
       {
         "families": [
-          "integration-test-or-support"
+          "integration-test-or-support",
+          "rust-tests"
         ],
         "id": "fortress:tests/tokio_session.rs",
         "markers": [

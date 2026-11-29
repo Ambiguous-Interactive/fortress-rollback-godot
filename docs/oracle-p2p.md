@@ -6,9 +6,11 @@ Run the source and Godot multiplayer gate with either pinned editor:
 python3 scripts/oracle/p2p_launch.py --godot godot --offline
 ```
 
-To reproduce the ordinary grouped lane's P2P launcher on a supported editor,
-pass `--mesh-only main --case-jobs 2`. The launcher compares case traces in two
-workers, keeps receipt order and runs the shared process controls after the workers finish.
+To reproduce the ordinary grouped lane's P2P cases, pass
+`--mesh-only main --case-jobs 2` to `p2p_launch.py`. For the wrap and lifecycle
+lane, pass `--wrap-part 2 --include-lifecycle --case-jobs 2` to `p2p_wrap_launch.py`.
+Both launchers keep receipt order and run the shared process controls after the
+workers finish.
 Use `--case-jobs 1` for serial execution.
 
 This P3/P4 development harness executes the pinned upstream
@@ -527,6 +529,8 @@ failure report. Add `--minimize` to reduce the schedule and verify the reduced
 diagnostic twice. The receipt records the original artifact hash, both trace
 hashes and the minimized report when requested. A changed diagnostic, a process
 failure or a clean comparison when a disagreement is required fails the command.
+An indexed diagnostic must still identify the original failing operation or
+packet producer.
 
 ```sh
 python3 scripts/oracle/p2p_launch.py --offline --godot "$editor" \
@@ -538,6 +542,25 @@ jq '.cases[0] | {outcome, diagnostic, minimized}' "$minimized_out/receipt.json"
 A reproduced disagreement is recorded as `outcome: reproduced`. The receipt
 qualifies the reproduction and keeps that outcome distinct from `matched`.
 The new schedule is saved as `artifact-minimized-scenario.json`.
+
+Use `--minimize-topology` in place of `--minimize` to try removing endpoints
+or individual local slots before removing operations. Both passes share the
+same probe budget. The report maps retained original slots, endpoints and
+operations to the minimized schedule.
+
+The reducer supports implicit single-slot rosters and explicit multi-local
+layouts with at least two endpoints. It preserves per-endpoint starting
+delays and any endpoint named by the lifecycle divergence policy.
+It drops removed slots' submissions and preserves polls on surviving endpoints.
+It drops deliveries on removed routes or from removed operations. Before
+Godot runs, the pinned Rust observer must reproduce each retained delivery's
+original producer, projected send position, route and message kind. A slot removal
+can change when its endpoint sends, so a valid numeric delivery ID alone is
+insufficient. The minimized diagnostic must survive both fresh replay pairs.
+
+The ordinary corpus exercises a three-endpoint schedule, a multi-local
+schedule and a rejected projection. The rejected projection keeps the
+comparison diagnostic but shifts the delivery to another original producer.
 
 ## Seeded rotating faults
 

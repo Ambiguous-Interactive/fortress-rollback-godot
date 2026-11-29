@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
@@ -16,9 +16,12 @@ DEFAULT_LEDGER = REPO / "docs/reference/parity-ledger.json"
 ISSUE_BASE = "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/"
 STATES = {"pending", "covered", "deferred", "not-applicable", "intentional-divergence"}
 RUN_MARKER = "FORTRESS_TEST_RESULT "
+RUST_TEST = r"(?:\w+::)*test\b(?=\s*[()\],])"
+RUST_TEST_ATTRIBUTE = re.compile(rf"#\[\s*(?:{RUST_TEST}|cfg_attr\s*\([^\]\n]*?,\s*{RUST_TEST})")
+FORMAL_MODEL_SUFFIXES = {".tla", ".smt2", ".lean"}
 MARKERS = {
     "public_api_candidate": re.compile(r"^\s*pub(?:\([^)]*\))?\s+(?:async\s+|unsafe\s+|const\s+)*(?:fn|struct|enum|trait|type|const|static|use|mod)\b"),
-    "test_attribute": re.compile(r"#\[(?:test|(?:\w+::)*test|kani::proof)\b"),
+    "test_attribute": re.compile(RUST_TEST_ATTRIBUTE.pattern + r"|#\[\s*kani::proof\b"),
     "property_or_fuzz_candidate": re.compile(r"\b(?:proptest!|quickcheck!|fuzz_target!|loom::model|kani::any)"),
     "configuration_candidate": re.compile(r"#\[cfg(?:_attr)?\b|\b(?:impl\s+Default|fn\s+default|DEFAULT_[A-Z_]+)\b"),
     "doc_fence": re.compile(r"^\s*(?:///|//!|\*)?\s*```"),
@@ -26,7 +29,7 @@ MARKERS = {
     "formal_obligation_candidate": re.compile(r"^(?:INVARIANTS?\b|PROPERTIES?\b|SPECIFICATION\b)|\b(?:assert!|kani::assert|solver\.assert)"),
     "rust_function_candidate": re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|unsafe\s+|const\s+)*fn\s+\w+"),
 }
-TEXT_SUFFIXES = {".rs", ".md", ".toml", ".tla", ".cfg", ".smt2", ".txt", ".ndjson"}
+TEXT_SUFFIXES = {".rs", ".md", ".toml", ".cfg", ".txt", ".ndjson"} | FORMAL_MODEL_SUFFIXES
 
 
 def digest(data: bytes) -> str:
@@ -64,6 +67,8 @@ def owner(path: str) -> tuple[str, int, str]:
     for tokens, task, issue, behavior in rules:
         if any(token in name for token in tokens):
             return task, issue, behavior
+    if Path(path).suffix in FORMAL_MODEL_SUFFIXES:
+        return "V5", 20, "Reusable formal/property invariants and counterexample preservation"
     return "B2", 13, "Unknown: semantic behavior and applicability require source audit"
 
 
@@ -75,9 +80,15 @@ def families(path: str, text: str) -> list[str]:
                 "proptest-regressions/": "regression-corpus", "loom-tests/": "loom",
                 "specs/": "formal-model-or-trace", "benches/": "benchmark", "examples/": "example"}
     result.extend(value for prefix, value in prefixes.items() if path.startswith(prefix))
+    if path.startswith(("docs/specs/", "scripts/verification/")):
+        result.append("formal-model-support")
+    if Path(path).suffix in FORMAL_MODEL_SUFFIXES:
+        result.append("formal-model-or-trace")
+    if RUST_TEST_ATTRIBUTE.search(text):
+        result.append("rust-tests")
     if path.endswith("Cargo.toml"):
         result.append("feature-and-build-configuration")
-    for token, label in [("#[test]", "rust-tests"), ("kani::", "kani"), ("proptest", "property"),
+    for token, label in [("kani::", "kani"), ("proptest", "property"),
                          ("z3::", "smt"), ("```", "documentation-code-candidate"),
                          ("golden", "wire-golden-or-reference-fixture")]:
         if token in text or token in path:
@@ -87,19 +98,27 @@ def families(path: str, text: str) -> list[str]:
     return sorted(set(result))
 
 
-def scan(root: Path, pin: dict) -> dict:
-    if not root.is_dir():
-        raise ValueError(f"Missing extracted pinned source: {root}")
-    files, records, features = {}, [], {}
+def source_contents(root: Path):
     # No filename allowlist: newly introduced source languages and hidden assets
     # remain visible as drift, even before a classifier knows their semantics.
     for file in sorted(root.rglob("*")):
         if file.is_symlink():
             raise ValueError(f"Symlink not supported in source inventory: {file}")
-        if not file.is_file():
-            continue
-        path = file.relative_to(root).as_posix()
-        data = file.read_bytes()
+        if file.is_file():
+            yield file.relative_to(root).as_posix(), file.read_bytes()
+
+
+def scan(root: Path, pin: dict) -> dict:
+    if not root.is_dir():
+        raise ValueError(f"Missing extracted pinned source: {root}")
+    return scan_contents(source_contents(root), pin)
+
+
+def scan_contents(entries, pin: dict) -> dict:
+    """Classify an ordered stream of source-relative paths and file bytes."""
+    files, records, features = {}, [], {}
+    for path, data in entries:
+        file = PurePosixPath(path)
         files[path] = digest(data)
         text = data.decode("utf-8") if file.suffix in TEXT_SUFFIXES else ""
         labels = families(path, text)
@@ -146,13 +165,13 @@ IDENTITY_PATTERN = re.compile(r"^(?:res://(?P<suite>\S+?)(?:::(?P<case>\S+))?|(?
 
 
 def identity_error(identity) -> str | None:
-    """Reject a mapped port test identity that names no executable port test.
+    """Check test identity syntax and its repository file.
 
-    A mapping must name an existing repository suite (``res://tests/...gd`` with
-    an optional ``::case``) or an existing repository Python script. Anything
-    else is a forged identity and fails even without executed evidence.
+    A Godot mapping uses ``res://tests/...gd`` with an optional ``::case``.
+    A Python mapping names a repository script. Case registration and execution
+    evidence are checked separately.
     """
-    if not isinstance(identity, str) or not (match := IDENTITY_PATTERN.match(identity)):
+    if not isinstance(identity, str) or not (match := IDENTITY_PATTERN.fullmatch(identity)):
         return f"unparseable port test identity: {identity!r}"
     relative = match.group("suite") or match.group("script")
     target = (REPO / relative).resolve()
@@ -160,6 +179,8 @@ def identity_error(identity) -> str | None:
         return f"port test identity escapes the repository: {identity}"
     if not target.is_file():
         return f"port test identity names a missing repository file: {identity}"
+    if match.group("suite") and (target.suffix != ".gd" or not target.is_relative_to(REPO / "tests")):
+        return f"port test identity does not name a repository test suite: {identity}"
     return None
 
 
@@ -275,7 +296,7 @@ def binding_errors(ledger: dict, bundles: list, commit: str, pins_digest: str) -
             if problem := identity_error(test_id):
                 errors.append(f"{name}: {problem}")
                 continue
-            match = IDENTITY_PATTERN.match(test_id)
+            match = IDENTITY_PATTERN.fullmatch(test_id)
             if match.group("script"):
                 errors.append(f"{name}: {test_id} has no implemented receipt binding; a runner bundle cannot bind script identities yet")
                 continue
@@ -284,6 +305,32 @@ def binding_errors(ledger: dict, bundles: list, commit: str, pins_digest: str) -
                 errors.append(f"{name}: {test_id} was not executed and passed in any provided bundle")
             elif case is None and not any(key[0] == suite for key in satisfied):
                 errors.append(f"{name}: {test_id} was not executed and passed in any provided bundle")
+    return errors
+
+
+def release_decision_errors(identity: str, item, source_revision: str) -> list[str]:
+    """Check a release decision independently of the available receipts."""
+    if not isinstance(item, dict) or item.get("status") not in STATES:
+        return [f"Invalid status: {identity}"]
+    errors = []
+    status, applicability = item["status"], item.get("applicability")
+    if status == "pending" or applicability == "unknown":
+        errors.append(f"Unreviewed behavior blocks release: {identity}")
+    if status == "deferred" or (applicability == "supported" and status != "covered"):
+        errors.append(f"Uncovered supported or deferred behavior blocks release: {identity}")
+    required_applicability = {"covered": "supported", "not-applicable": "excluded", "intentional-divergence": "divergent"}
+    if status in required_applicability and applicability != required_applicability[status]:
+        errors.append(f"Status and applicability disagree: {identity}")
+    rationale = item.get("rationale")
+    if not isinstance(rationale, str) or not rationale.strip():
+        errors.append(f"Missing applicability rationale: {identity}")
+    review = item.get("review")
+    if (not isinstance(review, dict) or review.get("revision") != source_revision
+            or any(not isinstance(review.get(key), str) or not review[key].strip() for key in ("reviewer", "evidence"))):
+        errors.append(f"Missing reviewed applicability evidence for the pinned revision: {identity}")
+    tests = item.get("port_test_ids")
+    if status == "covered" and (not isinstance(tests, list) or not tests or any(identity_error(test) for test in tests)):
+        errors.append(f"Supported behavior lacks mapped port tests: {identity}")
     return errors
 
 
@@ -316,16 +363,7 @@ def validate(ledger: dict, inventory: dict, release: bool = False) -> list[str]:
         if not isinstance(tests, list) or any(not isinstance(t, str) or not t.strip() for t in tests):
             errors.append(f"Invalid port test IDs: {identity}")
         if release:
-            status = item["status"]
-            review = item.get("review")
-            if status == "pending" or item.get("applicability") == "unknown":
-                errors.append(f"Unreviewed behavior blocks release: {identity}")
-            if not isinstance(review, dict) or not all(review.get(k) for k in ("reviewer", "evidence", "revision")):
-                errors.append(f"Missing reviewed applicability evidence: {identity}")
-            if status == "covered" and (item.get("applicability") != "supported" or not tests):
-                errors.append(f"Supported behavior lacks mapped port tests: {identity}")
-            if status == "deferred" or (item.get("applicability") == "supported" and status != "covered"):
-                errors.append(f"Uncovered supported or deferred behavior blocks release: {identity}")
+            errors.extend(release_decision_errors(identity, item, inventory["source"]["revision"]))
     if release and ledger.get("semantic_audit_complete") is not True:
         errors.append("Incomplete semantic audit blocks release; lexical discovery cannot prove behavior coverage")
     return errors

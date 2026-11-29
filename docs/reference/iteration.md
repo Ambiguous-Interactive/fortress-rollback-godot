@@ -186,6 +186,33 @@ receipts. A cold 4.3 wave included first-use Cargo build and test work.
 The table uses its warm repeat. The hosted verdict and cost observation
 continues under [#451](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/451).
 
+### November 29 wrap and lifecycle case workers
+
+Lane 2 uses two case workers for P2P wrap and lifecycle replays beside
+drop-history. One serial and one two-worker run per pin used the same checkout
+and four CPUs per lane. Source setup includes archive verification, tool
+checks and Cargo build and tests. Wrap fixture loading and lifecycle schedule
+construction took 0.021–0.034 and 6.4–6.8 seconds per run, respectively.
+
+Times paired in one column are for serial and two-worker runs, respectively.
+
+| Godot | Source setup | Serial wrap replays | Serial lifecycle replays | Shared controls | All case replays | Lane elapsed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4.3 | 18.1 / 23.6 s | 59.1 s | 120.3 s | 60.0 / 53.2 s | 179.4 / 92.5 s | 280.3 / 192.3 s |
+| 4.7.2 | 47.2 / 15.0 s | 55.8 s | 114.1 s | 55.9 / 61.2 s | 169.9 / 87.7 s | 301.0 / 182.2 s |
+
+Both 4.3 runs used warm Cargo builds. The 4.7.2 serial run compiled the oracle
+and its tests. Its two-worker run used a warm build. The case replay column
+isolates worker time for that pin.
+
+Both layouts produced identical case records and scenario and trace digests
+across 23 cases, 38,288 operations, 31,334 packets, 197 case controls and
+210 process controls. On each pin the per-case artifacts included
+byte-identical logs for both fresh Rust and Godot repeats. With injected
+disagreements in two cases, both layouts reported the first case in corpus
+order and saved the same minimized report.
+[Lifecycle measurement issue](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/587)
+
 ## Reproducing an experiment
 
 Compare CI layouts at the same revision. Across local revisions, match the edits, engine, host capacity, cases and results. Keep cold and warm
