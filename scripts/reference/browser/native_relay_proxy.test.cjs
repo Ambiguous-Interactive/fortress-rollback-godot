@@ -362,3 +362,24 @@ test('incomplete coverage and a different carrier copy cannot prove a missing or
   delete page.streams.raw.input;
   assert.equal(inspect([received]).first_unobserved, 'relay_decode', 'a complete unfocused capture uses its aggregate count');
 });
+
+test('focused sync uses complete aggregate coverage and a valid cutoff', () => {
+  const sender = 'ab'.repeat(16);
+  const recipient = 'cd'.repeat(16);
+  const room = 'ef'.repeat(16);
+  const stamp = { sender, recipient, lane: 'addressed', epoch: 3, seq: '42', kind: 0, family: 'sync',
+    envelope_bytes: 103, envelope_sha256: 'digest', write: [1], raw: [] };
+  const event = { ...stamp, room, ordinal: 1, inlet_ms: 1, outlet_ms: 2, carrier_sha256: 'sync-carrier' };
+  const proxy = { sockets: [{ events: [event] }], refused: 0 };
+  for (const [omitted, cutoff, at, events, complete] of [[0, 12, 10, [], true], [1, 12, 10, [], false],
+    [0, 9, 10, [], false], [0, '12', 10, [], false], [0, -1, -2, [], false], [0, 12, undefined, [], false],
+    [0, 12, 10, 'malformed', false], [0, 12, 10, undefined, false], [0, 12, 10, [{}], false], [0, 12, 10, [null], false],
+    [0, 12, 10, [{ ...stamp, ordinal: 9, at_ms: 8, carrier_ordinal: 9 }], true]]) {
+    const page = { local: recipient, room, carrier_capture_started_ms: 3, capture_at_ms: cutoff,
+      streams: { raw: { sync: { count: omitted + (Array.isArray(events) ? events.length : 0), omitted, events }, input: { omitted: 1, evicted_through_ms: { [sender]: null } } } },
+      carriers: { omitted: 0, skipped: 0, events: [{ ordinal: 1, at_ms: at, carrier_sha256: 'sync-carrier' }] } };
+    const [row] = joinRelayReceive({ rows: [stamp] }, proxy, [page], room).rows;
+    assert.equal(row.first_unobserved, complete ? 'relay_decode' : null, 'sync decoder boundary');
+    assert.equal(row.coverage_gap, complete ? null : 'decoder_capture', 'sync coverage gap');
+  }
+});

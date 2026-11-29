@@ -201,12 +201,21 @@ function proxyCaptureIncomplete(sockets, refused) {
 function decoderCaptureIncomplete(page, family, sender, messages) {
   if (page.omitted || page.skipped) return true;
   const omitted = page.raw_omitted[family];
+  if (!Number.isSafeInteger(omitted) || omitted < 0) return true;
   const evictions = page.raw_evicted_through_ms[family];
   if (page.capture_at_ms === undefined) return Object.keys(page.raw_evicted_through_ms).length !== 0 || omitted !== 0;
-  if (!Number.isFinite(page.capture_at_ms) || !Object.hasOwn(evictions ?? {}, sender)) return true;
+  if (!Number.isFinite(page.capture_at_ms) || page.capture_at_ms < 0
+    || messages.some(({ at_ms }) => !Number.isFinite(at_ms) || at_ms < 0 || at_ms > page.capture_at_ms)) return true;
+  if (family === 'sync') return evictions !== undefined || omitted !== 0;
+  if (!Object.hasOwn(evictions ?? {}, sender)) return true;
   const evicted = evictions[sender];
-  if (evicted !== null && !Number.isFinite(evicted)) return true;
-  return messages.some(({ at_ms }) => !Number.isFinite(at_ms) || at_ms > page.capture_at_ms || (evicted !== null && evicted >= at_ms));
+  return evicted !== null && (!Number.isFinite(evicted) || messages.some(({ at_ms }) => evicted >= at_ms));
+}
+
+function validSyncRecord(packet) {
+  return Number.isSafeInteger(packet?.ordinal) && Number.isFinite(packet.at_ms)
+    && (packet.kind === 0 || packet.kind === 1) && typeof packet.sender === 'string' && typeof packet.recipient === 'string'
+    && Number.isSafeInteger(packet.envelope_bytes) && typeof packet.envelope_sha256 === 'string';
 }
 
 function joinRelayReceive(joined, proxy, pages, room) {
@@ -217,14 +226,18 @@ function joinRelayReceive(joined, proxy, pages, room) {
     if (page.room !== room) continue;
     const { events, ...coverage } = page.carriers;
     const raw = Object.entries(page.streams.raw);
-    pageStreams[page.local] = { ...coverage, started_ms: page.carrier_capture_started_ms, capture_at_ms: page.capture_at_ms,
-      raw_omitted: Object.fromEntries(raw.map(([family, stream]) => [family, stream.omitted])),
+    const raw_omitted = {};
+    const decoded = new Map();
+    for (const [family, stream] of raw) {
+      if (!Array.isArray(stream.events)) continue;
+      if (family === 'sync' && (!Number.isSafeInteger(stream.count) || stream.count - stream.events.length !== stream.omitted
+        || !stream.events.every(validSyncRecord))) continue;
+      raw_omitted[family] = stream.omitted;
+      for (const packet of stream.events) if (packet?.carrier_ordinal !== undefined) decoded.set(packet.carrier_ordinal, packet);
+    }
+    pageStreams[page.local] = { ...coverage, started_ms: page.carrier_capture_started_ms, capture_at_ms: page.capture_at_ms, raw_omitted,
       raw_evicted_through_ms: Object.fromEntries(raw.filter(([, stream]) => stream.evicted_through_ms !== undefined)
         .map(([family, stream]) => [family, stream.evicted_through_ms])) };
-    const decoded = new Map();
-    for (const stream of Object.values(page.streams.raw)) {
-      for (const packet of stream.events ?? []) if (packet.carrier_ordinal !== undefined) decoded.set(packet.carrier_ordinal, packet);
-    }
     for (const event of events) {
       const id = `${page.local}/${event.carrier_sha256}`;
       if (!carriers.has(id)) carriers.set(id, []);

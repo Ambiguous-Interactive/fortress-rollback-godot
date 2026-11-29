@@ -16,6 +16,12 @@ verified Rust observer and compare the generated payload before
 refreshing the fingerprint. The schedule-hint test checks the fingerprint
 and case inventory.
 
+CodeRabbit found that a focused sync stream has an aggregate omission
+count and no sender watermark. The focused sync control failed with
+`actual null`, expected `relay_decode`. The fix checks the page cutoff
+and zero omissions for sync. The combined proxy and hold suite reported
+`17 tests`, `17 passed`, and `0 failed`.
+
 The inventory guide now describes per-behavior decisions within a mixed
 source family. The previous schema limitation is obsolete for those
 decisions. The full family audit and natural browser expiry investigations

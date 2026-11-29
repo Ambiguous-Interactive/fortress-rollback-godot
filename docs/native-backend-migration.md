@@ -218,11 +218,12 @@ the original stream, including fragmented WebSocket messages and ping frames.
 The `coverage_gap` field identifies an omitted archive, an unavailable page,
 invalid proxy framing, or a TLS write after the browser read began.
 `first_unobserved` identifies a stage at the measured cutoff.
-For a focused decoder check, the page receipt preserves the sample cutoff
-and the raw ring's latest eviction time for the selected sender and packet
-family. The join can name the decoder when every matching page event falls
-within the sample and the sender had no raw eviction at or after those events.
-Missing direction coverage leaves the decoder stage unresolved.
+For a focused decoder check, the page receipt preserves the sample cutoff.
+Input and quality packets require the selected sender's raw eviction
+watermark. The join can name the decoder when every matching page event
+falls within the sample and the sender had no raw eviction at or after those
+events. Sync packets require a valid cutoff and zero aggregate raw omissions.
+Incomplete coverage leaves the decoder stage unresolved.
 Use the proxy and page timestamps within their respective clock domains.
 
 Add `--trace-chromium-socket` to an instrumented Chromium relay cell to
