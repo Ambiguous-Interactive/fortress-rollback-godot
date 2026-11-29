@@ -115,7 +115,8 @@ def verify_control(binary, engine, project, output, control, source_revision):
                                              unmutated, source_revision, observer, project=project)
     origins = packet_origins(expected, retained)
     deliveries = {str(position): origins[op['packet']] for position, op in zip(retained, reduced['operations'], strict=True) if op['kind'] == 'deliver'}
-    outgoing = [origins[packet] for packet in expected['records'][last - 1]['outgoing']]
+    diagnostic_index = retained.index(minimized['original_diagnostic_operation'])
+    outgoing = [origins[packet] for packet in expected['records'][diagnostic_index]['outgoing']]
     return dict(boundary=control.boundary, path=path, patch=patch.name, patch_sha256=artifact.digest(patch),
                 original_sha256=original_hash, mutated_sha256=mutated_hash, delivery_origins=deliveries,
                 diagnostic_outgoing_origins=outgoing, unmutated=matched, minimized_unmutated=matched_minimized, mutant=reproduced)
