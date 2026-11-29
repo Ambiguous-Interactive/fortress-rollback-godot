@@ -260,11 +260,15 @@ bundle against the parity ledger: a `covered` + `supported` decision counts
 only when every `port_test_ids` entry names a result that passed and
 completed at the ledger's pinned source revision, on the bundle's declared
 engine gate, with its cited artifact present in the evidence directory and
-byte-identical to its recorded digest. The bundle's `run_id` is the canonical
+byte-identical to its recorded digest. Pass `--godot` for the executable on the
+declared engine gate. The runner lists the declared suites and cases. Python
+receipt binding remains pending. The bundle's `run_id` is the canonical
 digest of its results array and `ledger_sha256` pins the exact ledger bytes,
 so tampered results and bundles certified against an older ledger fail. With
-`semantic_audit_complete` set, each discovered family requires a compatible
-applicability decision reviewed against the pinned revision. Pending and
+`semantic_audit_complete` set, the verifier rebuilds the inventory from the
+cached Fortress archive and checks its digest against the checkout's pins.
+Each discovered family requires a compatible applicability decision reviewed
+against the pinned revision. Pending and
 deferred decisions block certification, and the verified set must equal the
 declared supported set. A scoped check requires at least one supported claim.
 Forged identities, flipped flags,

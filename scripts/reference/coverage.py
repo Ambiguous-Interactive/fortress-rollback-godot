@@ -10,10 +10,10 @@ engine gate, with an integer seed, and with its named artifact present under
 the given evidence directory and byte-identical to its recorded digest. A
 status flag or a nonempty `port_test_ids` list alone is never coverage: forged
 identities, stale revisions, partial completions and missing artifacts fail
-for their specific reasons. `semantic_audit_complete` is held to the strict
-shape: with the flag set, each inventory family requires a decision reviewed
-against the pinned revision. Verified results must cover exactly the supported
-test set.
+for their specific reasons. With `semantic_audit_complete` set, regenerate the
+source inventory from the digest-verified Fortress archive. Each discovered
+family requires a decision reviewed against the pinned revision. Verified
+results must cover exactly the supported test set.
 
 Result bundle (schema 1) — produced by the engineer running the port suite:
 
@@ -34,27 +34,34 @@ the canonical results array, so editing any result without recomputing the
 identity fails. The digest is unkeyed — recomputing it is not authentication,
 and the bundle's provenance rests on the operator producing it from a real
 execution. Each test identity carries exactly one result entry — a second
-entry (the stale success JSON a failed rerun leaves behind) is a named
-conflicting-results failure — `seed` must be an integer, and every supported
-mapping's identity must name an executable repository test
-(`inventory.identity_error`). A missing evidence directory is a tooling
-error, never a verdict.
+entry (the stale success JSON a failed rerun leaves behind) is a named conflicting-results
+failure. The seed must be an integer. Godot mappings must name a repository
+test suite or case listed by the checkout's runner on the declared engine.
+Python receipt binding remains pending. A missing evidence directory is a
+tooling error.
 
 Usage:
     python3 scripts/reference/coverage.py --ledger docs/reference/parity-ledger.json \
-        --bundle BUNDLE.json --artifacts EVIDENCE_DIR
+        --bundle BUNDLE.json --artifacts EVIDENCE_DIR --godot GODOT
 
 Exit codes: 0 every declared coverage claim verified, 1 verification failed
 (reasons listed), 2 tooling/input failure.
 """
 import argparse
 import hashlib
+import io
 import json
 from pathlib import Path
 import sys
+import tarfile
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from inventory import identity_error, release_decision_errors
+import fetch
+from inventory import IDENTITY_PATTERN, REPO, identity_error, release_decision_errors, scan
+
+sys.path.insert(0, str(REPO / 'scripts'))
+from run_godot_tests import case_inventory, capture, discover
 
 
 def digest_bytes(data):
@@ -94,7 +101,61 @@ def supported_decisions(ledger):
     return supported, malformed
 
 
-def verify(ledger_path, bundle_path, artifacts_dir):
+def pinned_inventory(cache):
+    """Classify the exact verified archive bytes for the checkout's Fortress pin."""
+    pin = fetch.load_manifest()['sources']['fortress']
+    archive = cache / 'downloads' / 'fortress.tar.gz'
+    archive_bytes = archive.read_bytes()
+    expected = pin['archive']
+    if hashlib.new(expected['algorithm'], archive_bytes).hexdigest() != expected['digest']:
+        raise ValueError('Fortress source archive digest differs from the checkout pin')
+    scratch = REPO / '.cache' / 'scratch'
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as temporary, tarfile.open(fileobj=io.BytesIO(archive_bytes)) as source:
+        members = source.getmembers()
+        if not members or any(member.name.split('/')[0] != pin['root'] for member in members):
+            raise ValueError('Fortress source archive root differs from the checkout pin')
+        source.extractall(temporary, filter='data')
+        return scan(Path(temporary) / pin['root'], pin)
+
+
+def registered_suite_cases(suites, godot, expected_version):
+    """Read case identities from the same engine gate and the project's test runner."""
+    version = capture([str(godot), '--version'], 30)
+    if version.get('exit') != 0 or 'failure' in version or version['stdout'].strip() != expected_version:
+        raise ValueError('Godot case-listing engine differs from the bundle engine gate')
+    command = [str(godot), '--headless', '--path', str(REPO), '--script', 'res://tests/runner/run_tests.gd', '--']
+    return case_inventory(command, suites, 60)
+
+
+def mapping_errors(supported, godot, gate_engine):
+    identities = {identity for _, ids in supported for identity in ids}
+    if not identities:
+        return {}
+    known_suites = {suite for category in ('unit', 'determinism', 'integration') for suite in discover(category)}
+    errors, targets = {}, {}
+    for identity in sorted(identities):
+        if problem := identity_error(identity):
+            errors[identity] = problem
+            continue
+        match = IDENTITY_PATTERN.fullmatch(identity)
+        if match.group('script'):
+            errors[identity] = f'{identity} has no implemented receipt binding for Python tests'
+            continue
+        suite = 'res://' + match.group('suite')
+        if suite not in known_suites:
+            errors[identity] = f'{identity} does not name a repository test suite'
+            continue
+        targets[identity] = (suite, match.group('case'))
+    if targets:
+        listed = registered_suite_cases(sorted({suite for suite, _ in targets.values()}), godot, gate_engine)
+        for identity, (suite, case) in targets.items():
+            if suite not in listed or (case is not None and case not in listed[suite]):
+                errors[identity] = f'{identity} is absent from the repository test suite case listing'
+    return errors
+
+
+def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot='godot'):
     """Check one bundle against one ledger; return (verified, reasons, verified count)."""
     ledger_bytes = Path(ledger_path).read_bytes()
     if not Path(artifacts_dir).is_dir():
@@ -134,12 +195,11 @@ def verify(ledger_path, bundle_path, artifacts_dir):
     supported, malformed = supported_decisions(ledger)
     for key in malformed:
         reasons.append(f'coverage decision without applicable port-test identities: {key}')
+    invalid_mappings = mapping_errors(supported, godot, gate_engine)
     verified = set()
     for key, identities in supported:
         for identity in identities:
-            if problem := identity_error(identity):
-                # A supported behavior mapped to a name no executable repository
-                # test carries is forged coverage before any execution matters.
+            if problem := invalid_mappings.get(identity):
                 reasons.append(f'{key}: {problem}')
                 continue
             entries = results.get(identity)
@@ -192,11 +252,13 @@ def verify(ledger_path, bundle_path, artifacts_dir):
         for identity in sorted(set(results) - claimed):
             reasons.append(f'audit-complete flag set with results outside the supported set: {identity}')
         decisions = ledger.get('decisions', {})
-        records = ledger.get('inventory', {}).get('records')
-        if not records or set(decisions) != {record['id'] for record in records}:
+        canonical = pinned_inventory(cache)
+        if ledger.get('inventory') != canonical:
+            reasons.append('Ledger differs from the pinned inventory regenerated from the verified archive')
+        if set(decisions) != {record['id'] for record in canonical['records']}:
             reasons.append('Decision identities differ from discovered source families')
         for identity, decision in decisions.items():
-            reasons.extend(release_decision_errors(identity, decision, revision))
+            reasons.extend(release_decision_errors(identity, decision, canonical['source']['revision']))
         if all(isinstance(decision, dict) and decision.get('status') == 'pending' for decision in decisions.values()):
             reasons.append('audit-complete flag set with an entirely pending ledger')
     elif unverified_keys:
@@ -217,13 +279,15 @@ def main_with_args(argv):
     parser.add_argument('--ledger', required=True, help='parity-ledger.json')
     parser.add_argument('--bundle', required=True, help='the executed result bundle (schema 1)')
     parser.add_argument('--artifacts', required=True, help='directory holding the cited artifacts')
+    parser.add_argument('--cache', type=Path, default=fetch.CACHE, help='reference cache containing the pinned Fortress archive')
+    parser.add_argument('--godot', default='godot', help='Godot executable matching the bundle engine gate')
     args = parser.parse_args(argv)
     total = 0
     try:
-        verified, reasons, verified_count = verify(args.ledger, args.bundle, args.artifacts)
+        verified, reasons, verified_count = verify(args.ledger, args.bundle, args.artifacts, cache=args.cache, godot=args.godot)
         supported, _ = supported_decisions(load_json(args.ledger))
         total = sum(len(identities) for _, identities in supported)
-    except (ValueError, OSError, json.JSONDecodeError, KeyError, TypeError, AttributeError) as failure:
+    except (ValueError, OSError, KeyError, TypeError, AttributeError, tarfile.TarError) as failure:
         print(f'coverage tooling failed: {failure}', file=sys.stderr)
         return 2
     print(summarize(verified, reasons, total, verified_count))

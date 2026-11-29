@@ -157,13 +157,13 @@ IDENTITY_PATTERN = re.compile(r"^(?:res://(?P<suite>\S+?)(?:::(?P<case>\S+))?|(?
 
 
 def identity_error(identity) -> str | None:
-    """Reject a mapped port test identity that names no executable port test.
+    """Check test identity syntax and its repository file.
 
-    A mapping must name an existing repository suite (``res://tests/...gd`` with
-    an optional ``::case``) or an existing repository Python script. Anything
-    else is a forged identity and fails even without executed evidence.
+    A Godot mapping uses ``res://tests/...gd`` with an optional ``::case``.
+    A Python mapping names a repository script. Case registration and execution
+    evidence are checked separately.
     """
-    if not isinstance(identity, str) or not (match := IDENTITY_PATTERN.match(identity)):
+    if not isinstance(identity, str) or not (match := IDENTITY_PATTERN.fullmatch(identity)):
         return f"unparseable port test identity: {identity!r}"
     relative = match.group("suite") or match.group("script")
     target = (REPO / relative).resolve()
@@ -171,6 +171,8 @@ def identity_error(identity) -> str | None:
         return f"port test identity escapes the repository: {identity}"
     if not target.is_file():
         return f"port test identity names a missing repository file: {identity}"
+    if match.group("suite") and (target.suffix != ".gd" or not target.is_relative_to(REPO / "tests")):
+        return f"port test identity does not name a repository test suite: {identity}"
     return None
 
 
@@ -286,7 +288,7 @@ def binding_errors(ledger: dict, bundles: list, commit: str, pins_digest: str) -
             if problem := identity_error(test_id):
                 errors.append(f"{name}: {problem}")
                 continue
-            match = IDENTITY_PATTERN.match(test_id)
+            match = IDENTITY_PATTERN.fullmatch(test_id)
             if match.group("script"):
                 errors.append(f"{name}: {test_id} has no implemented receipt binding; a runner bundle cannot bind script identities yet")
                 continue

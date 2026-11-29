@@ -7,9 +7,11 @@ behaviors, stale source revisions and ledger drift — for its specific reason.
 """
 import hashlib
 import json
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import coverage
 
@@ -19,12 +21,35 @@ IDENTITY = 'res://tests/unit/test_input_endpoint.gd'
 
 
 class CoverageVerifierTests(unittest.TestCase):
-    def make_ledger(self, folder, decisions=None, audit_complete=False):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.cache = Path(work.name)
+        downloads = self.cache / 'downloads'
+        downloads.mkdir()
+        pinned_root = self.cache / 'fortress-test-pin'
+        (pinned_root / 'src').mkdir(parents=True)
+        (pinned_root / 'src' / 'queue.rs').write_text('pub fn queue() {}\n')
+        (pinned_root / 'src' / 'idle.rs').write_text('pub fn idle() {}\n')
+        archive = downloads / 'fortress.tar.gz'
+        with tarfile.open(archive, 'w:gz') as bundle:
+            bundle.add(pinned_root, arcname=pinned_root.name)
+        pin = {'repository': 'https://github.com/example/fortress', 'revision': REVISION, 'root': pinned_root.name,
+               'archive': {'algorithm': 'sha256', 'digest': hashlib.sha256(archive.read_bytes()).hexdigest()}}
+        self.pinned = coverage.scan(pinned_root, pin)
+        manifest = patch.object(coverage.fetch, 'load_manifest', return_value={'sources': {'fortress': pin}})
+        cases = patch.object(coverage, 'registered_suite_cases', side_effect=lambda suites, *_: {
+            suite: ['loss_ack'] for suite in suites})
+        manifest.start()
+        cases.start()
+        self.addCleanup(manifest.stop)
+        self.addCleanup(cases.stop)
+
+    def make_ledger(self, folder, decisions=None, audit_complete=False, drop_source=False):
         ledger = {
             'schema_version': 1,
             'semantic_audit_complete': audit_complete,
-            'inventory': {'source': {'repository': 'https://github.com/example/fortress',
-                                     'revision': REVISION}},
+            'inventory': self.pinned,
             'decisions': decisions if decisions is not None else {
                 'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported',
                                           'port_test_ids': [IDENTITY]},
@@ -32,15 +57,19 @@ class CoverageVerifierTests(unittest.TestCase):
                                          'port_test_ids': []},
             },
         }
-        ledger['inventory']['records'] = [{'id': identity} for identity in ledger['decisions']]
+        if drop_source:
+            ledger['inventory'] = {
+                **self.pinned, 'files': {'src/queue.rs': self.pinned['files']['src/queue.rs']},
+                'records': [record for record in self.pinned['records'] if record['path'] == 'src/queue.rs'],
+            }
         path = Path(folder) / 'ledger.json'
         path.write_text(json.dumps(ledger), encoding='utf-8')
         return path
 
     def make_bundle(self, folder, results=None, revision=REVISION, ledger_digest=None,
-                    run_id=None, audit_complete=False, ledger_decisions=None):
+                    run_id=None, audit_complete=False, ledger_decisions=None, drop_source=False):
         """Ledger + bundle + artifact store; the honest corpus by default."""
-        ledger = self.make_ledger(folder, audit_complete=audit_complete, decisions=ledger_decisions)
+        ledger = self.make_ledger(folder, audit_complete=audit_complete, decisions=ledger_decisions, drop_source=drop_source)
         if results is None:
             results = [self.result()]
         bundle = {
@@ -72,7 +101,7 @@ class CoverageVerifierTests(unittest.TestCase):
         return entry
 
     def verify(self, ledger, bundle, artifacts):
-        return coverage.verify(ledger, bundle, artifacts)
+        return coverage.verify(ledger, bundle, artifacts, cache=self.cache)
 
     def test_honest_bundle_verifies(self):
         artifact = json.dumps({'suite': 'queue', 'frames': 3}).encode()
@@ -103,6 +132,36 @@ class CoverageVerifierTests(unittest.TestCase):
             verified, reasons, _ = self.verify(ledger, bundle, artifacts)
             self.assertFalse(verified)
             self.assertIn('Missing reviewed applicability evidence for the pinned revision: fortress:src/idle.rs', reasons)
+
+    def test_audit_complete_cannot_remove_a_source_and_its_decision(self):
+        artifact = json.dumps({'suite': 'queue', 'frames': 3}).encode()
+        review = {'reviewer': 'reviewer', 'evidence': 'audit.md', 'revision': REVISION}
+        decisions = {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported',
+                      'port_test_ids': [IDENTITY], 'rationale': 'Keep queue ordering.', 'review': review}}
+        with tempfile.TemporaryDirectory() as folder:
+            ledger, bundle, artifacts = self.make_bundle(
+                folder, results=[self.result(artifact_bytes=artifact)], audit_complete=True, ledger_decisions=decisions, drop_source=True)
+            verified, reasons, _ = self.verify(ledger, bundle, artifacts)
+            self.assertFalse(verified)
+            self.assertTrue(any('differs from the pinned inventory' in reason for reason in reasons), reasons)
+            self.assertIn('Decision identities differ from discovered source families', reasons)
+
+    def test_release_inventory_refuses_unverified_archive_bytes(self):
+        archive = self.cache / 'downloads' / 'fortress.tar.gz'
+        archive.write_bytes(archive.read_bytes() + b'changed')
+        with self.assertRaisesRegex(ValueError, 'archive digest differs from the checkout pin'):
+            coverage.pinned_inventory(self.cache)
+
+    def test_matching_bundle_cannot_certify_a_nonexistent_case_or_non_test_file(self):
+        artifact = json.dumps({'suite': 'queue', 'frames': 3}).encode()
+        for identity in (IDENTITY + '::nonexistent', 'res://docs/reference/README.md'):
+            with self.subTest(identity=identity), tempfile.TemporaryDirectory() as folder:
+                decisions = {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported', 'port_test_ids': [identity]}}
+                ledger, bundle, artifacts = self.make_bundle(
+                    folder, results=[self.result(artifact_bytes=artifact, test_id=identity)], ledger_decisions=decisions)
+                verified, reasons, _ = self.verify(ledger, bundle, artifacts)
+                self.assertFalse(verified)
+                self.assertTrue(any('repository test suite' in reason for reason in reasons), reasons)
 
     def test_empty_pending_ledger_has_no_coverage_verdict(self):
         with tempfile.TemporaryDirectory() as folder:
