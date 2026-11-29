@@ -33,12 +33,14 @@ class FleetTests(unittest.TestCase):
             cache = Path(directory)
             ordinary = cache / 'results/p2p-oracle/receipt.json'
             fleet = cache / 'results/p2p-fleet/receipt.json'
+            pressure = cache / 'results/p2p-wide-pressure/receipt.json'
             explicit = cache / 'explicit/receipt.json'
-            for path in (ordinary, fleet, explicit):
+            for path in (ordinary, fleet, pressure, explicit):
                 path.parent.mkdir(parents=True)
                 path.write_text('{"passed": true}', encoding='utf-8')
             cases = [
                 (['--fleet=yes'], fleet, ordinary),
+                (['--wide-pressure=yes'], pressure, ordinary),
                 (['--fleet', '--seed', '1', '--output', str(explicit.parent)], explicit, fleet),
             ]
             for args, selected, untouched in cases:

@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import handshake_launch
 import p2p_launch
 import p2p_lifecycle_corpus
+import p2p_wide_pressure
 import p2p_wrap
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,6 +34,7 @@ def p2p_scope():
         'handshake': list(handshake_launch.scenarios()),
         'p2p': p2p_launch.case_names() + list(p2p_lifecycle_corpus.NAMES),
         'p2p-wrap': list(p2p_wrap.NAMES),
+        'p2p-pressure': [p2p_wide_pressure.NAME, f'{p2p_wide_pressure.NAME}_unlimited'],
     }
 
 

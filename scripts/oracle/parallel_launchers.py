@@ -36,6 +36,7 @@ from run import rust_environment, setup_rust  # noqa: E402
 # the main p2p launcher builds and runs everything else beside it.
 LAUNCHERS = {
     'p2p': 'p2p_launch.py',
+    'p2p-pressure': 'p2p_launch.py',
     'p2p-wrap': 'p2p_wrap_launch.py',
     'drop-history': 'drop_history_launch.py',
     'replay': 'replay_launch.py',
@@ -48,7 +49,7 @@ LAUNCHERS = {
 # The longest rotating-fault cases share the replay lane, which has room beside its wrap fixtures.
 QUALIFICATION_LANES = (
     {'p2p': ('--mesh-only', 'main', '--case-jobs', '2'), 'p2p-wrap': ('--wrap-part', '1')},
-    {'drop-history': (), 'p2p-wrap': ('--wrap-part', '2', '--include-lifecycle', '--case-jobs', '2')},
+    {'p2p-pressure': (), 'drop-history': (), 'p2p-wrap': ('--wrap-part', '2', '--include-lifecycle', '--case-jobs', '2')},
     {'p2p': ('--mesh-only', 'long'), 'replay': (), 'p2p-wrap': ('--wrap-part', '3')},
     {'oracle': (), 'handshake': (), 'queue': (), 'sync-floor': (), 'p2p-wrap': ('--wrap-part', '4')},
 )
@@ -151,6 +152,8 @@ def prefetch_oracle_crates(cargo, environment, manifest, version, log_path):
 
 def launcher_command(name, script, godot, output, skip_formal=False):
     command = [sys.executable, str(script), '--godot', godot, '--output', str(output)]
+    if name == 'p2p-pressure':
+        command.append('--wide-pressure')
     if skip_formal and name == 'handshake':
         # The qualify tier owns the differential trace; the nightly workflow owns
         # the Java model evidence, so the launcher records formal_skipped instead.

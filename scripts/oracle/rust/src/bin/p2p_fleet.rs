@@ -13,9 +13,12 @@ mod common {
 #[path = "../../../../../.cache/reference/fortress-rollback-25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/simulation/harness/schedule.rs"]
 #[allow(unused_imports, unexpected_cfgs)]
 mod schedule;
+#[path = "p2p_fleet/wide_pressure.rs"]
+mod wide_pressure;
 use p2p::SentPacket;
 use schedule::{Schedule, ScheduleEvent, SimConfig};
-use sim_net::{BandwidthPolicy, SimBandwidthState, SimNet, SimPayloadMetadata, SimSocket, MAX_BANDWIDTH_BYTES};
+use sim_net::{BandwidthPolicy, LinkPolicy, SimBandwidthState, SimNet, SimPayloadMetadata, SimSocket, MAX_BANDWIDTH_BYTES};
+use wide_pressure::{Pressure, WideRequest};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -49,7 +52,7 @@ fn source_schedule(value: Value) -> Result<Schedule, String> {
     Ok(observed)
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct BandwidthProfile {
     from: usize,
@@ -70,48 +73,67 @@ struct Payload {
     metadata: SimPayloadMetadata,
 }
 
+struct VisitPlan<'a> {
+    players: usize,
+    steps: u32,
+    step_us: u64,
+    link_seed: u64,
+    links: &'a [(usize, usize, LinkPolicy)],
+    events: &'a [(u32, ScheduleEvent)],
+}
+
+#[derive(Clone, Default)]
+struct LocalInput {
+    frame: u32,
+    staged: Option<u32>,
+}
+
 struct Fleet<'a> {
-    schedule: &'a Schedule,
+    plan: VisitPlan<'a>,
     now: Arc<AtomicU64>,
     mesh: SimNet<Payload>,
-    addresses: [SocketAddr; PLAYERS],
-    sockets: [SimSocket<Payload>; PLAYERS],
+    addresses: Vec<SocketAddr>,
+    sockets: Vec<SimSocket<Payload>>,
     visit: usize,
     due: VecDeque<usize>,
     visited: bool,
     next_event: usize,
     decisions: Vec<Value>,
-    next_input: [Option<u32>; PLAYERS],
+    local_inputs: Vec<LocalInput>,
     bandwidth: Option<BandwidthProfile>,
     queue_at_heal: Option<SimBandwidthState>,
+    wide: Option<Pressure>,
 }
 
 impl<'a> Fleet<'a> {
-    fn new(schedule: &'a Schedule, bandwidth: Option<BandwidthProfile>) -> Self {
+    fn new(plan: VisitPlan<'a>, bandwidth: Option<BandwidthProfile>, wide: Option<WideRequest>) -> Self {
         let now = Arc::new(AtomicU64::new(0));
         let time = now.clone();
         let origin = web_time::Instant::now();
-        let mesh = SimNet::new_size_aware(schedule.link_seed, Arc::new(move || {
+        let mesh = SimNet::new_size_aware(plan.link_seed, Arc::new(move || {
             origin + Duration::from_micros(time.load(Ordering::Relaxed))
         }), |payload: &Payload| payload.metadata);
-        let addresses = std::array::from_fn(|peer| ([127, 0, 0, 1], 20_001 + peer as u16).into());
-        let sockets = std::array::from_fn(|peer| mesh.attach(addresses[peer]));
-        for (from, to, policy) in &schedule.initial_links {
+        let count = plan.players;
+        let addresses: Vec<SocketAddr> = (0..count).map(|peer| ([127, 0, 0, 1], 20_001 + peer as u16).into()).collect();
+        let sockets = addresses.iter().map(|address| mesh.attach(*address)).collect();
+        for (from, to, policy) in plan.links {
             let mut policy = policy.clone();
             if let Some(profile) = bandwidth.filter(|profile| (profile.from, profile.to) == (*from, *to)) {
                 policy.bandwidth = Some(profile.policy);
             }
             mesh.set_link(addresses[*from], addresses[*to], policy);
         }
-        Self { schedule, now, mesh, addresses, sockets, visit: 0, due: VecDeque::new(),
-               visited: false, next_event: 0, decisions: Vec::new(), next_input: [None; PLAYERS], bandwidth, queue_at_heal: None }
+        Self { plan, now, mesh, addresses, sockets, visit: 0, due: VecDeque::new(),
+               visited: false, next_event: 0, decisions: Vec::new(), local_inputs: vec![LocalInput::default(); count], bandwidth, queue_at_heal: None,
+               wide: wide.map(Pressure::new) }
     }
 
     fn next(&mut self, records: &[Value], packets: &[Value], sent: &[SentPacket]) -> Result<Option<Value>, String> {
         if let Some(record) = records.last() {
             let peer = index(&record["peer"])?;
             if record["frame_after"] != record["frame_before"] {
-                self.next_input[peer] = None;
+                let frame = index(&record["frame_after"])?;
+                self.local_inputs[peer] = LocalInput { frame: frame as u32, staged: None };
             }
             for outgoing in record["outgoing"].as_array().ok_or("fleet outgoing inventory")? {
                 let id = index(outgoing)?;
@@ -122,17 +144,26 @@ impl<'a> Fleet<'a> {
                     is_input: packet["semantic"]["kind"] == "input",
                 };
                 self.sockets[*from].send_payload(self.addresses[*to], Payload { id, metadata });
+                if let Some(wide) = &mut self.wide {
+                    wide.observe_send(&self.mesh, &self.addresses, record, id, *from, *to, metadata.encoded_len)?;
+                }
             }
         }
-        let step = (self.visit / PLAYERS) as u32;
-        if step == self.schedule.config.steps {
+        let players = self.plan.players;
+        let step = (self.visit / players) as u32;
+        if step == self.plan.steps {
             return Ok(None);
         }
-        let peer = self.visit % PLAYERS;
-        let now = u64::from(step) * self.schedule.config.step_dt_ms * 1000;
+        let peer = self.visit % players;
+        let now = u64::from(step) * self.plan.step_us;
         self.now.store(now, Ordering::Relaxed);
         if !self.visited {
-            while let Some((at, event)) = self.schedule.events.get(self.next_event) {
+            if peer == 0 {
+                if let Some(wide) = &mut self.wide {
+                    wide.at_step(&self.mesh, &self.addresses, step, records.len(), now);
+                }
+            }
+            while let Some((at, event)) = self.plan.events.get(self.next_event) {
                 if *at != step {
                     break;
                 }
@@ -163,9 +194,15 @@ impl<'a> Fleet<'a> {
         }
         self.visit += 1;
         self.visited = false;
-        // Keep the fleet's first submission for this frame across rejected attempts.
-        let input = self.next_input[peer].get_or_insert(step * 31 + peer as u32 * 7 + 1);
-        let bytes = input.to_le_bytes().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let local = &mut self.local_inputs[peer];
+        let bytes = if self.wide.is_some() {
+            // A stalled mesh must submit the same game inputs as an unlimited one.
+            wide_pressure::sample_bytes(local.frame, peer)
+        } else {
+            // Keep the upstream fleet's first visit-derived sample through rejected attempts.
+            let input = local.staged.get_or_insert(step * 31 + peer as u32 * 7 + 1);
+            input.to_le_bytes().iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+        };
         Ok(Some(json!({"kind":"step", "peer":peer, "now_us":now, "bytes":bytes})))
     }
 }
@@ -181,6 +218,12 @@ fn run() -> Result<Value, String> {
         return Err("fleet schedule bounds".into());
     }
     let raw: Value = serde_json::from_str(&input).map_err(|error| error.to_string())?;
+    if raw.get("wide_pressure").is_some() {
+        let request: WideRequest = serde_json::from_str(&input).map_err(|error| error.to_string())?;
+        let plan = request.plan()?;
+        let scenario = request.scenario();
+        return execute_fleet(plan, None, scenario, Some(request));
+    }
     let (raw, bandwidth) = if raw.get("bandwidth").is_some() {
         let input: ShapedSchedule = serde_json::from_value(raw).map_err(|error| error.to_string())?;
         let profile = input.bandwidth;
@@ -196,11 +239,19 @@ fn run() -> Result<Value, String> {
         (raw, None)
     };
     let schedule = source_schedule(raw)?;
-    let mut fleet = Fleet::new(&schedule, bandwidth);
     let scenario = json!({"format":1, "players":PLAYERS, "input_delay":schedule.config.input_delay,
         "max_prediction":schedule.config.max_prediction, "operations":[],
         "lifecycle":{"quality_us":100000000,"keepalive_us":100000000,"notify_us":500000,"timeout_us":2000000,
                      "checksum_interval":schedule.config.desync_interval,"divergent_peer":-1}});
+    let plan = VisitPlan {
+        players: PLAYERS, steps: schedule.config.steps, step_us: schedule.config.step_dt_ms * 1_000,
+        link_seed: schedule.link_seed, links: &schedule.initial_links, events: &schedule.events,
+    };
+    execute_fleet(plan, bandwidth, scenario, None)
+}
+
+fn execute_fleet(plan: VisitPlan<'_>, bandwidth: Option<BandwidthProfile>, scenario: Value, wide: Option<WideRequest>) -> Result<Value, String> {
+    let mut fleet = Fleet::new(plan, bandwidth, wide);
     let trace = p2p::plan(scenario, &mut |records, packets, sent| fleet.next(records, packets, sent))?;
     let stats = fleet.mesh.stats();
     let mut result = json!({"trace":trace, "events":fleet.decisions, "network":{
@@ -212,6 +263,9 @@ fn run() -> Result<Value, String> {
         let link = (fleet.addresses[profile.from], fleet.addresses[profile.to]);
         result["bandwidth"] = json!({"profile": profile, "link": fleet.mesh.link_stats()[&link],
             "queue_at_heal": fleet.queue_at_heal, "queue_at_end": fleet.mesh.bandwidth_states()[&link]});
+    }
+    if let Some(wide) = fleet.wide {
+        result["wide_pressure"] = wide.receipt(&fleet.mesh, &fleet.addresses);
     }
     Ok(result)
 }
