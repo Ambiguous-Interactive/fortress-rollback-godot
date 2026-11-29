@@ -256,6 +256,9 @@ def process_controls(binary, engine, scenarios, directory, *, source_revision=RE
             (directory / ('control-' + label + '.json')).write_text(payload + '\n')
             reject(command, directory / ('control-' + label + '.log'), environment, payload, 'p2p validation: ' + diagnostic, 2)
             result.append('trace_' + label)
+        if case == 'checksums_diverge_wrapped':
+            from p2p_wrapped_controls import qualify_wrapped
+            result.extend(qualify_wrapped(binary, engine, scenario, directory, expected, actual, source_revision=source_revision))
     if 'control_boundaries' in scenarios:
         from p2p_lifecycle import CORPUS_REQUIREMENTS
         short = deepcopy(scenarios['control_boundaries']); short['operations'] = short['operations'][:1]
