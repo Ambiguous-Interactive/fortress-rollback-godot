@@ -1,0 +1,16 @@
+# Retrospective for P2P recovery after queue wrap
+
+| Finding | Evidence | Action |
+| --- | --- | --- |
+| Shared-slot lifecycle records need endpoint identities. | The original Rust and Godot adapters reject the combined profile. A single poll now gives endpoint 0 exactly three remote metric records, for endpoints 1, 2 and 3. | Attribute lifecycle records to endpoints. Read Rust metrics through a registered slot on each remote. |
+| Receipt confirmation can precede canonical replay. | The healed links report frame 134 immediately before the LOADs at operations 4364 and 4366. The applied canonical frontier was still frame 130 at both endpoints before these steps. | Record both frontiers and require a canonical callback before giving repair credit. |
+| A generic parser rejection gives weak clock evidence. | A schedule starting at 1 and 2 microseconds completes 38 operations. Moving only the first timestamp to 3 now makes both standalone observers report `protocol clock regressed`. | Keep the exact diagnostic in the standalone control. |
+| Changing a launcher can invalidate all schedule hints. | The refreshed fingerprint covers 89 live-validated recipes. All 88 prior recipes reproduce unchanged. | Refresh the bundle when launcher routing changes, and keep the inventory test. |
+
+The [oracle guidance](../skills/testing/references/oracle-validation.md) now
+covers endpoint attribution and the distinction between receipt and applied
+history. The [P2P oracle guide](../../docs/oracle-p2p.md) replaces the
+single-local lifecycle restriction and records the new reproduction command.
+The [roadmap](../../PLAN.md) points to the remaining fault and model coverage.
+
+Outcome is `findings-acted`.

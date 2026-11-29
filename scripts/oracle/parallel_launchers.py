@@ -44,12 +44,12 @@ LAUNCHERS = {
     'sync-floor': 'sync_floor_launch.py',
 }
 
-# Each lane runs one disjoint share of the wrap fixtures beside its other launchers.
+# The longest rotating-fault cases share the replay lane, which has room beside its wrap fixtures.
 QUALIFICATION_LANES = (
-    ('p2p',),
-    ('drop-history',),
-    ('replay',),
-    ('oracle', 'handshake', 'queue', 'sync-floor'),
+    {'p2p': ('--mesh-only', 'main'), 'p2p-wrap': ('--wrap-part', '1')},
+    {'drop-history': (), 'p2p-wrap': ('--wrap-part', '2', '--include-lifecycle')},
+    {'p2p': ('--mesh-only', 'long'), 'replay': (), 'p2p-wrap': ('--wrap-part', '3')},
+    {'oracle': (), 'handshake': (), 'queue': (), 'sync-floor': (), 'p2p-wrap': ('--wrap-part', '4')},
 )
 
 TAIL_LINES = 200
@@ -99,12 +99,8 @@ def run_wave(args, jobs, launchers):
                                        skip_formal=args.skip_formal)
                 for name, script in launchers.items()}
     if args.lane:
-        commands['p2p-wrap'] += ['--wrap-part', str(args.lane)]
-        if 'p2p' in commands:
-            commands['p2p'].append('--mesh-only')
-        # The lifecycle cases and their process controls took 66s on the pilot's 4.7.2 pin.
-        if args.lane == 2:
-            commands['p2p-wrap'].append('--include-lifecycle')
+        for name, options in QUALIFICATION_LANES[args.lane - 1].items():
+            commands[name].extend(options)
     print(f'Running {len(launchers)} oracle launchers with {jobs} parallel subprocesses.', flush=True)
     results = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
@@ -214,15 +210,14 @@ def main() -> int:
     parser.add_argument('--skip-formal', action='store_true',
                         help='pass --formal off to the handshake launcher; the nightly workflow owns the model evidence')
     parser.add_argument('--lane', type=int, choices=range(1, len(QUALIFICATION_LANES) + 1),
-                        help='run this qualification lane and its disjoint wrap fixture partition')
+                        help='run this qualification lane and its P2P case partitions')
     args = parser.parse_args()
     launchers = LAUNCHERS
     if args.lane:
         args.suffix = '-'.join(filter(None, (args.suffix, f'lane-{args.lane}')))
-        inventory = [name for lane in QUALIFICATION_LANES for name in lane] + ['p2p-wrap']
-        if sorted(inventory) != sorted(LAUNCHERS):
-            raise ValueError('qualification lanes must cover every oracle launcher exactly once')
-        launchers = {name: LAUNCHERS[name] for name in (*QUALIFICATION_LANES[args.lane - 1], 'p2p-wrap')}
+        if {name for lane in QUALIFICATION_LANES for name in lane} != set(LAUNCHERS):
+            raise ValueError('qualification lanes must cover every oracle launcher')
+        launchers = {name: LAUNCHERS[name] for name in QUALIFICATION_LANES[args.lane - 1]}
     jobs = max(1, min(args.jobs, len(launchers)))
     # Every main() run is a fresh wave: a leftover abort from a caught
     # interruption must not refuse the next run in the same process.

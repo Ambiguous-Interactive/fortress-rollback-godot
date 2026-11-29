@@ -12,12 +12,8 @@ static func options(scenario: Dictionary) -> L.Options:
 		result.disconnect_notify_us = scenario.lifecycle.notify_us
 		result.disconnect_timeout_us = scenario.lifecycle.timeout_us
 	elif scenario.has("layout"):
-		# An explicit layout cannot carry the lifecycle section that would pin these
-		# intervals, so the fixture applies the oracle binary's own omitted-lifecycle
-		# defaults (quality/keepalive 100 s, notify 50 s, timeout 100 s — the same
-		# inert shape the solo profiles' explicit values pin). None fires under the
-		# corpus's microsecond clocks; enabling the service lets the upstream-default
-		# desync interval stay compared.
+		# Match the oracle defaults for layouts without explicit lifecycle settings.
+		# The short layout schedules use this service for checksum comparison.
 		result.quality_report_interval_us = 100000000
 		result.keepalive_interval_us = 100000000
 		result.disconnect_notify_us = 50000000
@@ -43,11 +39,11 @@ static func semantic(message: T.Message) -> Dictionary:
 			return {"kind": "checksum_report", "frame": message.frame, "checksum": message.checksum.hex_encode()}
 	return {}
 
-static func metrics(peer: RefCounted, player: int, players: int, now_us: int) -> Dictionary:
+static func metrics(peer: RefCounted, endpoint: int, endpoint_count: int, now_us: int) -> Dictionary:
 	var network: Dictionary = peer.network_status()
 	var result: Array[Dictionary] = []
-	for remote: int in range(players):
-		if remote == player:
+	for remote: int in range(endpoint_count):
+		if remote == endpoint:
 			continue
 		var item: Dictionary = {"peer": remote, "error": "NotSynchronized"}
 		# Source public stats rejects subsecond elapsed time; preserve its API availability.

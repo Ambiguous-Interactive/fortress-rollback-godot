@@ -886,7 +886,7 @@ class P2PContractTests(unittest.TestCase):
 
     # Value: protects=the explicit endpoint-layout grammar shared by both engines and the shrinker;
     # fails_when=a slot-less machine, a zero slot, a machine-count or slot-total drift, a float size,
-    # a delay raise or lifecycle settings under a layout, or an alias passes; why_new=#363 layout slice; seam=none
+    # a delay raise or an out-of-range divergent endpoint passes; why_new=combined layout/lifecycle profile; seam=none
     def test_layout_scenario_rules(self):
         step = {'kind': 'step', 'peer': 0, 'now_us': 0, 'bytes': '00000000'}
         original = {'format': 1, 'players': 4, 'input_delay': 0, 'max_prediction': 4, 'layout': [2, 2],
@@ -894,6 +894,9 @@ class P2PContractTests(unittest.TestCase):
         validate_scenario(original)
         validate_scenario(dict(original, layout=[2, 2, 2], players=6, operations=[step, dict(step, now_us=1)]))
         validate_scenario(dict(original, layout=[2, 1, 1]))
+        lifecycle = {'quality_us': 100000, 'keepalive_us': 100000, 'notify_us': 500000,
+                     'timeout_us': 5000000, 'checksum_interval': 0, 'divergent_peer': 1}
+        validate_scenario(dict(original, lifecycle=lifecycle))
         for mutate in (lambda x: x.update(layout=[4]), lambda x: x.update(layout=[3, 2]),
                        lambda x: x.update(layout=[2, 2, 2]), lambda x: x.update(layout=[0, 4]),
                        lambda x: x.update(layout=[2, 1]), lambda x: x.update(layout=[2.0, 2]),
@@ -901,8 +904,7 @@ class P2PContractTests(unittest.TestCase):
                        lambda x: x.update(layout=[[2], 2]), lambda x: x.update(layout=[True, 3]),
                        lambda x: x.update(layout=True), lambda x: x.update(layout=[2, 2, 2, 2, 2, 2, 2, 2, 2]),
                        lambda x: x.update(layout=[]), lambda x: x['operations'].append({'kind': 'delay', 'peer': 0, 'delay': 1}),
-                       lambda x: x.update(lifecycle={'quality_us': 100000, 'keepalive_us': 100000, 'notify_us': 500000,
-                                                     'timeout_us': 5000000, 'checksum_interval': 0, 'divergent_peer': -1})):
+                       lambda x: x.update(lifecycle=dict(lifecycle, divergent_peer=2))):
             mutant = deepcopy(original); mutate(mutant)
             with self.assertRaises(ValueError):
                 validate_scenario(mutant)

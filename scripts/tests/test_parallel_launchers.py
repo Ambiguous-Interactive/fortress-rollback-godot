@@ -120,9 +120,11 @@ class ParallelLauncherRunnerTests(unittest.TestCase):
             self.assertEqual(wrap[wrap.index('--wrap-part') + 1], str(lane))
             self.assertEqual('--include-lifecycle' in wrap, lane == 2)
             mesh = self.results / f'p2p-lane-{lane}' / 'argv.txt'
-            self.assertEqual(mesh.exists(), lane == 1)
+            mesh_parts = {1: 'main', 3: 'long'}
+            self.assertEqual(mesh.exists(), lane in mesh_parts)
             if mesh.exists():
-                self.assertIn('--mesh-only', mesh.read_text().splitlines())
+                mesh_options = mesh.read_text().splitlines()
+                self.assertEqual(mesh_options[mesh_options.index('--mesh-only') + 1:], [mesh_parts[lane]])
 
     def test_failing_launcher_fails_run_and_later_launchers_still_join(self):
         table = {'alpha': str(write_script(self.root, 'alpha.py', PASS_SCRIPT)),

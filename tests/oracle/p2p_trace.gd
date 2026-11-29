@@ -50,6 +50,9 @@ func _initialize() -> void:
 	if not _integer_tokens(text) or parser.parse(text) != OK or not _valid(parser.data):
 		_fail("invalid scenario")
 		return
+	if not _monotonic_time(parser.data.operations):
+		_fail("protocol clock regressed")
+		return
 	var scenario: Dictionary = _canonical(parser.data)
 	if not _start(scenario):
 		return
@@ -100,10 +103,8 @@ func _start(scenario: Dictionary, packet_bound: int = 65536) -> bool:
 		local.config.max_prediction = scenario.max_prediction
 		local.config.queue_capacity = config.queue_capacity
 		local.config.neutral_input = config.neutral_input.duplicate()
-		# An explicit layout cannot carry the lifecycle section that would pin the
-		# interval, so it runs the pinned upstream's own default (On, every 60
-		# frames); solo scenarios without a lifecycle section keep detection off
-		# exactly as their explicit checksum_interval: 0 configures upstream.
+		# Layouts without lifecycle settings use the upstream default of 60 frames.
+		# Solo scenarios without those settings keep checksum comparison disabled.
 		local.config.desync_interval = scenario.get("lifecycle", {}).get("checksum_interval", 60 if scenario.has("layout") else 0)
 		config.checksums_enabled = local.config.desync_interval > 0
 		local.config.roster.clear()
@@ -459,8 +460,7 @@ func _valid(value: Variant) -> bool:
 		for delay: Variant in value.delays:
 			lead = maxi(lead, int(delay))
 	# Explicit endpoint layout: machine counts, per-machine slot coverage and the shared
-	# slot total. An omitted field stays one local slot per endpoint. Lifecycle timers
-	# stay a single-local slice, exactly like the shared Python grammar.
+	# slot total. An omitted field stays one local slot per endpoint.
 	if value.has("layout"):
 		if not value.layout is Array or value.layout.size() < 2 or value.layout.size() > int(value.players):
 			return false
@@ -470,8 +470,6 @@ func _valid(value: Variant) -> bool:
 				return false
 			covered += int(size)
 		if covered != int(value.players):
-			return false
-		if value.has("lifecycle"):
 			return false
 	if value.has("queue_capacity"):
 		if not _integer(value.queue_capacity, 2, 2 * (Config.MAX_WINDOW + 2) + 2):
@@ -489,14 +487,14 @@ func _valid(value: Variant) -> bool:
 				return false
 		if not _integer(settings.notify_us, 1, 9999999) or not _integer(settings.timeout_us, int(settings.notify_us) + 1, 10000000):
 			return false
-		if not _integer(settings.checksum_interval, 0, 60) or not _integer(settings.divergent_peer, -1, int(value.players) - 1):
+		var endpoint_count: int = value.layout.size() if value.has("layout") else int(value.players)
+		if not _integer(settings.checksum_interval, 0, 60) or not _integer(settings.divergent_peer, -1, endpoint_count - 1):
 			return false
 	# The operation bound stays a denial-of-service guard, not a corpus limit: the
 	# eight-peer default-ring wrap flood needs 16324 measured operations, so the
 	# deliberate #379 raise mirrors the Python and Rust validators exactly.
 	if not value.operations is Array or value.operations.is_empty() or value.operations.size() > 20000:
 		return false
-	var previous: int = 0
 	var stepped: Dictionary = {}
 	var addressed: int = -1
 	for op: Variant in value.operations:
@@ -519,9 +517,8 @@ func _valid(value: Variant) -> bool:
 			if int(op.delay) > (capacity - 2 * window - 2) / 2 and int(op.delay) <= capacity - 1 - window:
 				return false
 			continue
-		if not _integer(op.now_us, previous, 10000000):
+		if not _integer(op.now_us, 0, 10000000):
 			return false
-		previous = int(op.now_us)
 		if op.kind == "step" and _integer(op.peer, 0, int(value.players) - 1):
 			stepped[int(op.peer)] = true
 		addressed = int(op.peer) if op.kind != "deliver" and _integer(op.peer, 0, int(value.players) - 1) else -1
@@ -530,6 +527,17 @@ func _valid(value: Variant) -> bool:
 				return false
 		elif not _integer(op.peer, 0, int(value.players) - 1) or (op.kind == "step" and not Game.Reference.valid_hex(op.bytes, 2 * width)):
 			return false
+	return true
+
+
+func _monotonic_time(operations: Array) -> bool:
+	var previous: int = 0
+	for op: Dictionary in operations:
+		if op.kind != "delay":
+			var now: int = int(op.now_us)
+			if now < previous:
+				return false
+			previous = now
 	return true
 
 

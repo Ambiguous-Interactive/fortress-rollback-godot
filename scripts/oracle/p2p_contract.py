@@ -110,9 +110,6 @@ def validate_scenario(value):
             raise ValueError('layout machine inventory')
         if any(type(size) is not int or size < 1 for size in sizes) or sum(sizes) != value['players']:
             raise ValueError('layout slot inventory')
-        if 'lifecycle' in value:
-            # Per-endpoint metric attribution across machines sharing addresses is a separate slice.
-            raise ValueError('lifecycle with explicit layout')
     # Per-machine construction delays: each endpoint starts its own slots on its own schedule,
     # exactly like pinned upstream's per-endpoint with_input_delay. The list owns one value
     # per machine; every element stays inside the compared band and every production bound.
@@ -136,7 +133,7 @@ def validate_scenario(value):
         if max(value['delays']) > godot_max_delay(value['max_prediction'], capacity):
             raise ValueError('delay profile above the peer bound')
     if 'lifecycle' in value:
-        lifecycle.settings(value['lifecycle'], value['players'])
+        lifecycle.settings(value['lifecycle'], len(slots_of(value)))
     # The bound stays a denial-of-service guard, not a corpus limit: the eight-peer
     # default-ring wrap flood needs 16324 measured operations (129 confirmed
     # boundaries at the full mesh's two packets per peer pair per round), so the
@@ -167,7 +164,10 @@ def validate_scenario(value):
             if not comparable_delay(op['delay'], value['max_prediction'], value.get('queue_capacity', 128)):
                 raise ValueError('delay change outside comparable profile')
             continue
-        integer(op['now_us'], previous, 10000000, 'time'); previous = op['now_us']
+        integer(op['now_us'], 0, 10000000, 'time')
+        if op['now_us'] < previous:
+            raise ValueError('protocol clock regressed')
+        previous = op['now_us']
         if kind == 'deliver':
             integer(op['packet'], 0, 100000, 'packet')
         elif kind in {'step', 'poll'}:
@@ -271,8 +271,7 @@ def validate(value, scenario, source=False, *, source_revision=REVISION):
     slot_starts = scenario_delays(scenario)
     for index, outgoing in enumerate(value['packets']):
         packet(outgoing, scenario['players'], source, layout_slots, width, wire=wire)
-        # An explicit layout cannot carry the lifecycle section that would pin the
-        # desync interval, so the engines' upstream-default checksum reports
+        # Layouts without a lifecycle section retain the default checksum reports
         # (`DesyncDetection::On { interval: 60 }`) stay part of the compared traffic;
         # every other lifecycle packet still needs the explicit profile that configures it.
         allowed = {'input', 'input_ack'} | ({'checksum_report'} if 'layout' in scenario else set())
@@ -339,8 +338,8 @@ def validate(value, scenario, source=False, *, source_revision=REVISION):
             integer(record['pre_confirmed'], -1, 10000, 'pre confirmed')
             if bytes.fromhex(record['pre_state']) != states[peer]:
                 raise ValueError('lifecycle pre state')
-            lifecycle.events(record['events'], scenario['players'])
-            lifecycle.metrics(record['metrics'], peer, scenario['players'])
+            lifecycle.events(record['events'], machines)
+            lifecycle.metrics(record['metrics'], peer, machines)
         elif type(record['events']) is not list or record['events']:
             raise ValueError('unmodeled event')
         if not source:

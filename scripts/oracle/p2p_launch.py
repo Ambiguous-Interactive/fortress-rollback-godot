@@ -20,6 +20,7 @@ import p2p_lifecycle_corpus
 import p2p_lifecycle
 import p2p_lifecycle_controls
 import p2p_mixed
+import p2p_partition_wrap
 import p2p_flight_bound
 import p2p_recovery
 import p2p_capacity
@@ -153,6 +154,18 @@ def case_names():
     return list(case_builders(None))
 
 
+LONG_MESH_CASES = ('mesh_8_mixed_fault_wrap', p2p_mixed.WIDE_CASE)
+
+
+def mesh_partition(part):
+    names = case_names()
+    if part == 'main':
+        return [name for name in names if name not in LONG_MESH_CASES]
+    if part == 'long':
+        return [name for name in names if name in LONG_MESH_CASES]
+    return names
+
+
 # Lane 2 also runs the lifecycle corpus. The measured wrap cases leave room
 # beside replay in lane 3 and the shorter launchers in lane 4.
 WRAP_PARTITIONS = (
@@ -179,8 +192,8 @@ def corpus(binary, selected=None, wrap_only=False, wrap_part=None, *, group=None
         return cases
     if hints is None:
         hints = p2p_schedule.schedule_hints()
-    names = case_names() if group != 'lifecycle' else []
-    if group != 'mesh':
+    names = [] if group == 'lifecycle' else mesh_partition(group)
+    if group in (None, 'lifecycle'):
         names.extend(p2p_lifecycle_corpus.NAMES)
     for name in names:
         if selected is not None and selected != name:
@@ -595,7 +608,8 @@ def main(wrap_only=False):
         group.add_argument('--wrap-part', type=int, choices=range(1, 5))
         parser.add_argument('--include-lifecycle', action='store_true', help='also run all lifecycle schedules with the same verified oracle')
     else:
-        group.add_argument('--mesh-only', action='store_true', help='run the ordinary mesh corpus and its process controls')
+        group.add_argument('--mesh-only', nargs='?', const='mesh', choices=('mesh', 'main', 'long'),
+                           help='run the full ordinary mesh corpus or one hosted partition')
     parser.add_argument('--output', type=Path, default=CACHE / 'results/p2p-oracle')
     args = parser.parse_args()
     if wrap_only and args.include_lifecycle and args.wrap_part is None:
@@ -636,8 +650,8 @@ def run(args, wrap_only):
     require_unchanged('upstream source inventory', upstream_hashes, upstream_inventory(trees['fortress']))
     require_unchanged('Godot executable', engine_identity, executable_identity(engine))
     wrap_part = getattr(args, 'wrap_part', None)
-    mesh_only = not wrap_only and args.mesh_only
-    cases = corpus(binary, args.case, wrap_only=wrap_only, wrap_part=wrap_part, group='mesh' if mesh_only else None, source_revision=source_revision)
+    mesh_part = None if wrap_only else args.mesh_only
+    cases = corpus(binary, args.case, wrap_only=wrap_only, wrap_part=wrap_part, group=mesh_part, source_revision=source_revision)
     if wrap_only and args.include_lifecycle:
         cases.update(corpus(binary, group='lifecycle', source_revision=source_revision))
     if args.case:
@@ -681,6 +695,11 @@ def run(args, wrap_only):
         path = args.output / (name + '-actual.json'); path.write_text(json.dumps(actuals[0], indent=2) + '\n')
         controls = negative_controls(actuals[0], expected, scenario, source_revision=source_revision)
         lifecycle_evidence = p2p_lifecycle.corpus_evidence(name, expected, controls) if 'lifecycle' in scenario else {}
+        if name == p2p_partition_wrap.NAME:
+            lifecycle_evidence = {'source': p2p_partition_wrap.evidence(expected, scenario),
+                                  'godot': p2p_partition_wrap.evidence(actuals[0], scenario),
+                                  'control_diagnostics': p2p_partition_wrap.controls(actuals[0], scenario)}
+            controls.extend(lifecycle_evidence['control_diagnostics'])
         recovery_evidence = {}
         if name == p2p_recovery.NAME:
             recovery_evidence = {'source': p2p_recovery.evidence(expected, scenario), 'godot': p2p_recovery.evidence(actuals[0], scenario)}
@@ -721,7 +740,7 @@ def run(args, wrap_only):
             'capacity_evidence': capacity_evidence, 'prediction_evidence': prediction_evidence,
             'wrap_evidence': wrap_evidence, 'fresh_process_repeat_equal': True})
         print(name + ': actual input/ACK packets, ordered callbacks and confirmation match twice', flush=True)
-    if not wrap_only and args.case is None:
+    if not wrap_only and args.case is None and mesh_part != 'long':
         p2p_prediction.require_complete_profiles((profile['window'], profile['input_width'])
                                                 for item in evidence
                                                 if item['name'] not in (*p2p_prediction.LOW_PROFILES, p2p_prediction.WINDOW_ONE_RECOVERY)
@@ -747,7 +766,7 @@ def run(args, wrap_only):
         'engine_identity': engine_identity, 'engine_path': str(engine),
         'binary_identity': binary_identity, 'execution_identities_unchanged': True,
         'cargo': cargo_version.strip(), 'rustc': rust_version.strip(), 'default_features': False, 'features': [],
-        'mesh_only': mesh_only, 'includes_lifecycle_partition': wrap_only and args.include_lifecycle,
+        'mesh_only': mesh_part is not None, 'mesh_part': mesh_part, 'includes_lifecycle_partition': wrap_only and args.include_lifecycle,
         'wrap_part': wrap_part, 'process_controls': process_evidence, 'cases': evidence}, indent=2) + '\n')
 
 
