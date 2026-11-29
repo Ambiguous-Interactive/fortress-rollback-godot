@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'reference'))
 from fetch import ROOT, CACHE, digest, load_manifest, sources
-from receipt_arguments import OwnedReceiptParser
+from receipt_arguments import OwnedReceiptParser, preview_arguments
 from run import setup_rust, rust_environment
 from launch import execute, git_identity, require_unchanged
 from engine_path import resolve_engine
@@ -533,7 +533,9 @@ def main(wrap_only=False):
         parser.add_argument('--minimize', action='store_true', help='reduce a reproduced --expect-divergence')
         group.add_argument('--mesh-only', nargs='?', const='mesh', choices=('mesh', 'main', 'long'),
                            help='run the full ordinary mesh corpus or one hosted partition')
-    parser.add_argument('--output', type=Path, default=CACHE / 'results/p2p-oracle')
+    fleet_selected = not wrap_only and preview_arguments(sys.argv[1:], ('--fleet',)).fleet is not None
+    output_name = 'p2p-fleet' if fleet_selected else 'p2p-oracle'
+    parser.add_argument('--output', type=Path, default=CACHE / 'results' / output_name)
     args = parser.parse_args()
     artifact = None if wrap_only or args.scenario is None else args.scenario.resolve(strict=True)
     if artifact is not None:
@@ -559,8 +561,6 @@ def main(wrap_only=False):
 def run(args, wrap_only, artifact=None):
     args.output.mkdir(parents=True, exist_ok=True)
     receipt = args.output / 'receipt.json'; receipt.unlink(missing_ok=True)
-    fleet_receipt = args.output / p2p_fleet.RECEIPT
-    fleet_receipt.unlink(missing_ok=True)
     if artifact is not None:
         artifact_scenario, artifact_digest = p2p_artifact.read_scenario(artifact)
     identity = git_identity()
@@ -614,7 +614,8 @@ def run(args, wrap_only, artifact=None):
             str(cargo_manifest), '--features', 'fleet-oracle', '--bin', 'p2p_fleet'],
             args.output / 'fleet-build.log', timeout=600, environment=build_environment)
         fleet_identity = executable_identity(fleet_binary)
-        evidence.append(p2p_fleet.qualify(binary, fleet_binary, engine, trees['fortress'], source_revision, args.output))
+        fleet_evidence = p2p_fleet.qualify(binary, fleet_binary, engine, trees['fortress'], source_revision, args.output)
+        evidence.append(dict(fleet_evidence, planner_identity=fleet_identity, planner_features=['fleet-oracle']))
     if artifact is not None:
         evidence.append(p2p_artifact.replay(binary, engine, artifact_scenario, args.output,
                                            args.expect_divergence, args.minimize, source_revision=source_revision))
@@ -712,7 +713,6 @@ def run(args, wrap_only, artifact=None):
         require_unchanged('scenario artifact', artifact_digest, digest(artifact))
     if include_fleet:
         require_unchanged('fleet planner executable', fleet_identity, executable_identity(fleet_binary))
-        p2p_fleet.publish(fleet_receipt, evidence[0])
     receipt.write_text(json.dumps({'format': 1, 'complete': True, 'passed': True,
         'upstream_revision': source_revision, 'upstream_archive_sha256': manifest['sources']['fortress']['archive']['digest'],
         'manifest_sha256': digest(ROOT / 'docs/reference/pins.json'), 'upstream_source_sha256': upstream_hashes,
@@ -726,6 +726,8 @@ def run(args, wrap_only, artifact=None):
         'cargo': cargo_version.strip(), 'rustc': rust_version.strip(), 'default_features': False, 'features': [],
         'mesh_only': mesh_part is not None, 'mesh_part': mesh_part, 'includes_lifecycle_partition': wrap_only and args.include_lifecycle,
         'wrap_part': wrap_part, 'process_controls': process_evidence, 'cases': evidence}, indent=2) + '\n')
+    if include_fleet:
+        p2p_fleet.report(evidence[0])
 
 
 if __name__ == '__main__':

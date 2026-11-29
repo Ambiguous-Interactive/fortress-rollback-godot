@@ -33,8 +33,7 @@ fn source_schedule(value: Value) -> Result<Schedule, String> {
     for (index, event) in events.iter().enumerate() {
         match &event[1] {
             Value::String(kind) if kind == "HealAll" => {}
-            Value::Object(body) if body.len() == 1
-                && body.keys().any(|kind| matches!(kind.as_str(), "SetLink" | "Block" | "Hold")) => {}
+            Value::Object(body) if body.len() == 1 && body.contains_key("Block") => {}
             _ => return Err(format!("fleet event {index}: unsupported {}", event[1])),
         }
         serde_json::from_value::<(u32, ScheduleEvent)>(event.clone())
@@ -106,12 +105,8 @@ impl<'a> Fleet<'a> {
                     break;
                 }
                 match event {
-                    ScheduleEvent::SetLink { from, to, policy } =>
-                        self.mesh.set_link(self.addresses[*from], self.addresses[*to], policy.clone()),
                     ScheduleEvent::Block { from, to, blocked } =>
                         self.mesh.set_blocked(self.addresses[*from], self.addresses[*to], *blocked),
-                    ScheduleEvent::Hold { from, to, holding } =>
-                        self.mesh.set_holding(self.addresses[*from], self.addresses[*to], *holding),
                     ScheduleEvent::HealAll => self.mesh.heal_all(),
                     _ => return Err(format!("fleet event {}: unsupported {event:?}", self.next_event)),
                 }

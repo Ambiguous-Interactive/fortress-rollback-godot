@@ -1,12 +1,16 @@
 """Keep the upstream fixture and single-decision control reproducible."""
 
+from contextlib import redirect_stderr
 from copy import deepcopy
+import io
 import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import p2p_launch
 from p2p_launch import p2p_fleet
 
 
@@ -24,6 +28,28 @@ class FleetTests(unittest.TestCase):
             [350, 'HealAll'],
         ])
 
+    def test_invalid_fleet_arguments_invalidate_only_the_selected_owned_receipt(self):
+        with TemporaryDirectory() as directory:
+            cache = Path(directory)
+            ordinary = cache / 'results/p2p-oracle/receipt.json'
+            fleet = cache / 'results/p2p-fleet/receipt.json'
+            explicit = cache / 'explicit/receipt.json'
+            for path in (ordinary, fleet, explicit):
+                path.parent.mkdir(parents=True)
+                path.write_text('{"passed": true}', encoding='utf-8')
+            cases = [
+                (['--fleet=yes'], fleet, ordinary),
+                (['--fleet', '--seed', '1', '--output', str(explicit.parent)], explicit, fleet),
+            ]
+            for args, selected, untouched in cases:
+                previous = untouched.read_bytes()
+                with patch.object(p2p_launch, 'CACHE', cache), patch.object(sys, 'argv', ['p2p_launch.py', '--godot', 'godot', *args]):
+                    with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                        p2p_launch.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertEqual(json.loads(selected.read_text(encoding='utf-8')), {'passed': False, 'failure': 'invalid_arguments'})
+                self.assertEqual(untouched.read_bytes(), previous)
+
     def test_control_changes_one_delivery_and_refuses_an_earlier_difference(self):
         operations = [
             {'kind': 'step', 'peer': 0, 'now_us': 0, 'bytes': '01000000'},
@@ -31,15 +57,16 @@ class FleetTests(unittest.TestCase):
             {'kind': 'poll', 'peer': 1, 'now_us': 16000},
         ]
         records = [
-            {'peer': 0, 'index': 0, 'outgoing': [0], 'confirmed_frame': -1, 'requests': []},
-            {'peer': 1, 'index': 1, 'outgoing': [1], 'confirmed_frame': 1, 'requests': []},
+            {'peer': 0, 'index': 0, 'outgoing': [0, 1], 'confirmed_frame': -1, 'requests': []},
+            {'peer': 1, 'index': 1, 'outgoing': [2], 'confirmed_frame': 1, 'requests': []},
             {'peer': 1, 'index': 2, 'outgoing': [], 'confirmed_frame': 1, 'requests': []},
         ]
-        packets = [{'from': 0, 'to': 1, 'semantic': {'kind': 'input'}},
-                   {'from': 1, 'to': 0, 'semantic': {'kind': 'input_ack'}}]
+        packets = [{'id': 0, 'from': 0, 'to': 1, 'semantic': {'kind': 'input'}},
+                   {'id': 1, 'from': 0, 'to': 1, 'semantic': {'kind': 'input_ack', 'ack_frame': 0}},
+                   {'id': 2, 'from': 1, 'to': 0, 'semantic': {'kind': 'input_ack', 'ack_frame': 1}}]
         trace = {'scenario': {'operations': operations}, 'packets': packets, 'records': records}
         replacement = {'kind': 'poll', 'peer': 1, 'now_us': 16000}
-        mutated = {'scenario': {'operations': [operations[0], replacement]}, 'packets': packets[:1],
+        mutated = {'scenario': {'operations': [operations[0], replacement]}, 'packets': packets[:2],
                    'records': [records[0], dict(records[1], confirmed_frame=-1, outgoing=[])]}
 
         with TemporaryDirectory() as directory, patch.object(p2p_fleet, 'validate') as validate:
@@ -53,11 +80,14 @@ class FleetTests(unittest.TestCase):
             self.assertEqual(observe.call_count, 2)
             self.assertEqual(validate.call_count, 2)
 
-            earlier = deepcopy(mutated)
-            earlier['records'][0]['confirmed_frame'] = 0
-            with patch.object(p2p_fleet, 'observe_godot', return_value=earlier), self.assertRaisesRegex(
-                    ValueError, 'fleet control first divergence 0, expected 1'):
-                p2p_fleet.delivery_control('fleet', 'godot', trace, trace, 1, output)
+            earlier_record = deepcopy(mutated)
+            earlier_record['records'][0]['confirmed_frame'] = 0
+            earlier_ack = deepcopy(mutated)
+            earlier_ack['packets'][1]['semantic']['ack_frame'] = 1
+            for earlier in (earlier_record, earlier_ack):
+                with patch.object(p2p_fleet, 'observe_godot', return_value=earlier), self.assertRaisesRegex(
+                        ValueError, 'fleet control first divergence 0, expected 1'):
+                    p2p_fleet.delivery_control('fleet', 'godot', trace, trace, 1, output)
 
 
 if __name__ == '__main__':

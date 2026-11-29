@@ -14,7 +14,7 @@ with the pinned upstream function and requires equality before executing it.
 The receipt identifies the source file and SHA-256, the revision, and the
 retained schedule digest. [Pinned fleet test](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/simulation/fleet.rs#L30-L48)
 
-The planner applies `SetLink`, `Block`, `Hold` and `HealAll` through the
+The planner applies `Block` and `HealAll` through the
 pinned upstream `SimNet`. It keeps the original step clock at 16,000 µs
 and uses the fleet's original forward endpoint order and loopback identities
 at ports 20001 and 20002. Due packet IDs come from the modeled fabric in
@@ -23,15 +23,20 @@ zero-based source index. The source-step numbers refer to visits in the
 upstream schedule. Translated operation numbers include individual packet
 deliveries and are also zero-based.
 
-The differential starts after the ordinary oracle's real handshake. It
-runs the P2P oracle game and the source's four-byte input formula. A
-sample authored for a frame stays fixed while a stalled attempt retries
-that frame. Checksum traffic retains the source's 30-frame cadence.
-Quality reports and idle keepalives stay outside this gameplay window.
+The differential starts after the ordinary oracle's real handshake and runs
+the P2P oracle game. The native fleet authors a four-byte sample from the
+outer clock step on each attempt. The translated case uses that formula for
+the first attempt at each frame and retains the sample through stalled
+retries. Checksum traffic retains the source's 30-frame cadence. Quality
+reports and idle keepalives stay outside this gameplay window.
+
 The pinned fabric makes delivery decisions for the translated game packet
-stream. The scenario records each due message as an individual delivery
-operation. The native fleet test separately checks its own handshake,
-polling and game.
+stream. The native fleet receives each due batch in one poll at the peer
+visit. The translated oracle services each due message as a delivery
+operation at that visit's clock, in the same dequeue order. The native
+fleet test separately checks its own handshake, polling and game. An exact
+comparison of native whole-visit requests would need a batch boundary in
+both observers.
 
 ## Evidence
 
@@ -51,6 +56,7 @@ same peer and time produces the first difference at operation 1339.
 The confirmed frontier and acknowledgement differ.
 
 The launcher keeps the original schedule, translated scenario, runtime logs,
-confirmed rows, negative-control scenario and first differing records in its
-output directory. The translation receipt binds these artifacts to the
-selected source and records the network counts and recovery boundaries.
+confirmed rows, negative-control scenario and first differing records in
+`.cache/reference/results/p2p-fleet/` by default. The fleet entry in
+`receipt.json` binds these artifacts to the source, planner executable and
+engine. It also records the network counts and recovery boundaries.

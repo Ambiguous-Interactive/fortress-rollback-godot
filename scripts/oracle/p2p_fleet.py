@@ -13,7 +13,6 @@ from source_wire import decode_trace
 
 
 NAME = 'fleet_two_peer_smoke_seed_3'
-RECEIPT = f'{NAME}-translation-receipt.json'
 FIXTURE = Path(__file__).parent / 'fixtures/fleet/pr-smoke-two-peer-seed-3.json'
 SOURCE = 'tests/simulation/fleet.rs'
 SOURCE_SHA256 = '96532f138450d6495a1fa1fdefe32647cfacaf1f735456d6f042f2f778ccb0fe'
@@ -109,6 +108,11 @@ def recovery(plan, schedule):
             'confirmation_after': reopened['confirmed_frame'], 'loaded_frame': reopened['requests'][0]['frame']}
 
 
+def operation_observation(trace, index):
+    record = trace['records'][index]
+    return record, [trace['packets'][packet_id] for packet_id in record['outgoing']]
+
+
 def delivery_control(name, engine, expected, actual, recovery_operation, output):
     """Replace the first recovered delivery with a poll at the same recipient and time."""
     prefix = deepcopy(expected['scenario'])
@@ -119,20 +123,21 @@ def delivery_control(name, engine, expected, actual, recovery_operation, output)
     prefix['operations'][-1] = replacement
     submitted = output / f'{name}-control-scenario.json'
     scenario_sha256 = write_json(submitted, prefix)
-    unmodified = normalize(actual)['records'][:recovery_operation + 1]
+    unmodified = normalize(actual)
     observations = []
     for repeat in (1, 2):
         observed = observe_godot(engine, submitted, output / f'{name}-control-godot-{repeat}.log')
         validate(observed, prefix)
-        mutated = normalize(observed)['records']
-        first = next((index for index, (before, after) in enumerate(zip(unmodified, mutated, strict=True)) if before != after), None)
+        mutated = normalize(observed)
+        first = next((index for index in range(recovery_operation + 1)
+                      if operation_observation(unmodified, index) != operation_observation(mutated, index)), None)
         if first != recovery_operation:
             raise ValueError(f'fleet control first divergence {first}, expected {recovery_operation}')
         observations.append(observed)
     if observations[0] != observations[1]:
         raise ValueError('fleet delivery control repeat mismatch')
     after = normalize(observations[0])['records'][-1]
-    before = unmodified[-1]
+    before = unmodified['records'][recovery_operation]
     fields = [key for key in before if before[key] != after[key]]
     sent = [expected['packets'][packet_id] for packet_id in before['outgoing']]
     if (after['confirmed_frame'] >= before['confirmed_frame'] or after['outgoing'] or len(sent) != 1
@@ -215,8 +220,7 @@ def qualify(binary, planner, engine, source_tree, source_revision, output):
                'control': control, 'unsupported_event': unsupported_event, 'fresh_process_repeat_equal': True}
 
 
-def publish(path, receipt):
-    write_json(path, receipt)
+def report(receipt):
     print(f'{NAME}: {receipt["confirmed_rows"]} confirmed rows and ordered requests match twice; '
           f'{receipt["recovery"]["blocked_inputs"]} input sends blocked before recovery; '
           f'delivery control diverges at operation {receipt["control"]["operation"]}', flush=True)
