@@ -41,6 +41,30 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual("pending", self.ledger["decisions"][record["id"]]["status"])
         self.assertEqual("B2", record["ownership"]["task"])
 
+    def test_conditional_tests_and_formal_tooling_keep_coverage_owners(self):
+        sources = {
+            "src/async_queue.rs": ('#[tokio::test(flavor = "current_thread")]\nasync fn queue() {}\n', "rust-tests"),
+            "src/optional_queue.rs": ('#[cfg_attr(feature = "verify", test)]\nfn queue() {}\n', "rust-tests"),
+            "docs/specs/verification-manifest.toml": ("", "formal-model-support"),
+            "scripts/verification/check-model.py": ("", "formal-model-support"),
+            "models/Queue.smt2": ("(check-sat)\n", "formal-model-or-trace"),
+        }
+        for path, (source, _) in sources.items():
+            self.write(path, source)
+        scanned = inventory.scan(self.root, PIN)
+        records = {entry["path"]: entry for entry in scanned["records"]}
+        decisions = inventory.new_ledger(scanned)["decisions"]
+        for path, (_, expected) in sources.items():
+            with self.subTest(path=path):
+                self.assertIn(path, records.keys())
+                record = records[path]
+                self.assertIn(expected, record["families"])
+                if expected == "rust-tests":
+                    self.assertIn("test_attribute", {marker[0] for marker in record["markers"]})
+                else:
+                    self.assertEqual("V5", record["ownership"]["task"])
+                self.assertEqual("pending", decisions[record["id"]]["status"])
+
     def test_added_deleted_renamed_and_hidden_files_fail_drift_check(self):
         for mutation in ("added", "deleted", "renamed", "hidden"):
             with self.subTest(mutation=mutation):

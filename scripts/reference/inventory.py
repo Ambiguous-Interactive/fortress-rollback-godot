@@ -16,9 +16,12 @@ DEFAULT_LEDGER = REPO / "docs/reference/parity-ledger.json"
 ISSUE_BASE = "https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/"
 STATES = {"pending", "covered", "deferred", "not-applicable", "intentional-divergence"}
 RUN_MARKER = "FORTRESS_TEST_RESULT "
+RUST_TEST = r"(?:\w+::)*test\b(?=\s*[()\],])"
+RUST_TEST_ATTRIBUTE = re.compile(rf"#\[\s*(?:{RUST_TEST}|cfg_attr\s*\([^\]\n]*?,\s*{RUST_TEST})")
+FORMAL_MODEL_SUFFIXES = {".tla", ".smt2", ".lean"}
 MARKERS = {
     "public_api_candidate": re.compile(r"^\s*pub(?:\([^)]*\))?\s+(?:async\s+|unsafe\s+|const\s+)*(?:fn|struct|enum|trait|type|const|static|use|mod)\b"),
-    "test_attribute": re.compile(r"#\[(?:test|(?:\w+::)*test|kani::proof)\b"),
+    "test_attribute": re.compile(RUST_TEST_ATTRIBUTE.pattern + r"|#\[\s*kani::proof\b"),
     "property_or_fuzz_candidate": re.compile(r"\b(?:proptest!|quickcheck!|fuzz_target!|loom::model|kani::any)"),
     "configuration_candidate": re.compile(r"#\[cfg(?:_attr)?\b|\b(?:impl\s+Default|fn\s+default|DEFAULT_[A-Z_]+)\b"),
     "doc_fence": re.compile(r"^\s*(?:///|//!|\*)?\s*```"),
@@ -26,7 +29,7 @@ MARKERS = {
     "formal_obligation_candidate": re.compile(r"^(?:INVARIANTS?\b|PROPERTIES?\b|SPECIFICATION\b)|\b(?:assert!|kani::assert|solver\.assert)"),
     "rust_function_candidate": re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|unsafe\s+|const\s+)*fn\s+\w+"),
 }
-TEXT_SUFFIXES = {".rs", ".md", ".toml", ".tla", ".cfg", ".smt2", ".txt", ".ndjson"}
+TEXT_SUFFIXES = {".rs", ".md", ".toml", ".cfg", ".txt", ".ndjson"} | FORMAL_MODEL_SUFFIXES
 
 
 def digest(data: bytes) -> str:
@@ -64,6 +67,8 @@ def owner(path: str) -> tuple[str, int, str]:
     for tokens, task, issue, behavior in rules:
         if any(token in name for token in tokens):
             return task, issue, behavior
+    if Path(path).suffix in FORMAL_MODEL_SUFFIXES:
+        return "V5", 20, "Reusable formal/property invariants and counterexample preservation"
     return "B2", 13, "Unknown: semantic behavior and applicability require source audit"
 
 
@@ -75,9 +80,15 @@ def families(path: str, text: str) -> list[str]:
                 "proptest-regressions/": "regression-corpus", "loom-tests/": "loom",
                 "specs/": "formal-model-or-trace", "benches/": "benchmark", "examples/": "example"}
     result.extend(value for prefix, value in prefixes.items() if path.startswith(prefix))
+    if path.startswith(("docs/specs/", "scripts/verification/")):
+        result.append("formal-model-support")
+    if Path(path).suffix in FORMAL_MODEL_SUFFIXES:
+        result.append("formal-model-or-trace")
+    if RUST_TEST_ATTRIBUTE.search(text):
+        result.append("rust-tests")
     if path.endswith("Cargo.toml"):
         result.append("feature-and-build-configuration")
-    for token, label in [("#[test]", "rust-tests"), ("kani::", "kani"), ("proptest", "property"),
+    for token, label in [("kani::", "kani"), ("proptest", "property"),
                          ("z3::", "smt"), ("```", "documentation-code-candidate"),
                          ("golden", "wire-golden-or-reference-fixture")]:
         if token in text or token in path:

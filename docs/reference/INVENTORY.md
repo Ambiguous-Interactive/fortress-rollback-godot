@@ -5,11 +5,13 @@ baseline**, advancing [B2 / issue 13](https://github.com/Ambiguous-Interactive/f
 It is not a completed semantic applicability audit or evidence of port coverage.
 The pinned Fortress revision is `25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`.
 
-The snapshot contains 741 upstream files, including hidden files, and 383 classified
+The snapshot contains 741 upstream files, including hidden files, and 401 classified
 source/documentation/verification families. Each file has a SHA-256 hash. Classified
 records additionally bind their source revision, source identity, provisional
 protected behavior, owning task/epic, and lexical discovery markers. Cargo feature
 maps are extracted from every Cargo manifest without evaluating feature gates.
+Formal model support includes the verification manifest and tool scripts, and
+formal model files include TLA+, SMT-LIB and Lean source.
 
 ## Reproduction and drift checks
 
@@ -29,9 +31,10 @@ only; semantic coverage certification is not implemented`. Every decision is
 pending. Release approval requires semantic decisions and results from actual
 port suites. The [coverage verifier](README.md#coverage-certification) from
 [#55](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/55)
-checks the result bundle that the
+checks the result bundle against the ledger's supported claims and requires
+pinned-revision applicability decisions for an audit marked complete. The
 [release qualification task](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/44)
-will produce.
+will produce these bundles.
 
 `--root`, `--pins`, and `--ledger` allow isolated verification. `--write` creates a
 new ledger only and refuses overwriting an existing file. For a reviewed baseline
@@ -55,8 +58,10 @@ source-family records identified as `fortress:<archive-relative-path>`; source
 identity is independent of line numbers. `markers` are `[kind, line, source text]`
 lexical candidates. Markers discover public declarations, all Rust function names,
 test attributes, property/fuzz macros, cfg/default candidates, documentation fences,
-allocation references and formal declarations. They do not resolve module paths,
-macro expansions, visibility, nested cfg inheritance or assertion semantics.
+allocation references and formal declarations. Rust test candidates include
+namespaced test attributes and same-line `cfg_attr` test candidates. Resolving
+module paths, macro expansion, visibility, nested cfg inheritance and assertion
+semantics requires a source audit.
 Hashes preserve the entire file even when lexical extraction misses a construct.
 Documentation fences may contain non-Rust code or intentionally failing examples.
 No marker is counted as a passing test or individually reviewed contract.
