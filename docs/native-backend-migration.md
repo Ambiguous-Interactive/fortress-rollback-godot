@@ -223,7 +223,7 @@ Input and quality packets require the selected sender's raw eviction
 watermark. The join can name the decoder when every matching page event
 falls within the sample and the sender had no raw eviction at or after those
 events. Sync packets require a valid cutoff and zero aggregate raw omissions.
-Incomplete coverage leaves the decoder stage unresolved.
+A carrier or raw decoder record after the cutoff leaves the decoder stage unresolved.
 Use the proxy and page timestamps within their respective clock domains.
 
 Add `--trace-chromium-socket` to an instrumented Chromium relay cell to

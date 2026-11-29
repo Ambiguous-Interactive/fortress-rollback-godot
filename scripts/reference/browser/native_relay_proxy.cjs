@@ -198,14 +198,17 @@ function proxyCaptureIncomplete(sockets, refused) {
   return !sockets.length || refused > 0 || sockets.some(socket => socket.error || socket.omitted || socket.skipped || socket.rejected);
 }
 
+function withinCapture(at, cutoff) {
+  return Number.isFinite(at) && Number.isFinite(cutoff) && at >= 0 && at <= cutoff;
+}
+
 function decoderCaptureIncomplete(page, family, sender, messages) {
   if (page.omitted || page.skipped) return true;
   const omitted = page.raw_omitted[family];
   if (!Number.isSafeInteger(omitted) || omitted < 0) return true;
   const evictions = page.raw_evicted_through_ms[family];
   if (page.capture_at_ms === undefined) return Object.keys(page.raw_evicted_through_ms).length !== 0 || omitted !== 0;
-  if (!Number.isFinite(page.capture_at_ms) || page.capture_at_ms < 0
-    || messages.some(({ at_ms }) => !Number.isFinite(at_ms) || at_ms < 0 || at_ms > page.capture_at_ms)) return true;
+  if (messages.some(({ at_ms }) => !withinCapture(at_ms, page.capture_at_ms))) return true;
   if (family === 'sync') return evictions !== undefined || omitted !== 0;
   if (!Object.hasOwn(evictions ?? {}, sender)) return true;
   const evicted = evictions[sender];
@@ -226,10 +229,11 @@ function joinRelayReceive(joined, proxy, pages, room) {
     if (page.room !== room) continue;
     const { events, ...coverage } = page.carriers;
     const raw = Object.entries(page.streams.raw);
+    const cutoff = page.capture_at_ms;
     const raw_omitted = {};
     const decoded = new Map();
     for (const [family, stream] of raw) {
-      if (!Array.isArray(stream.events)) continue;
+      if (!Array.isArray(stream.events) || (cutoff !== undefined && stream.events.some(packet => !withinCapture(packet?.at_ms, cutoff)))) continue;
       if (family === 'sync' && (!Number.isSafeInteger(stream.count) || stream.count - stream.events.length !== stream.omitted
         || !stream.events.every(validSyncRecord))) continue;
       raw_omitted[family] = stream.omitted;
@@ -241,7 +245,8 @@ function joinRelayReceive(joined, proxy, pages, room) {
     for (const event of events) {
       const id = `${page.local}/${event.carrier_sha256}`;
       if (!carriers.has(id)) carriers.set(id, []);
-      carriers.get(id).push({ ...event, decoded: decoded.get(event.ordinal) });
+      const rawPacket = cutoff === undefined || withinCapture(event.at_ms, cutoff) ? decoded.get(event.ordinal) : undefined;
+      carriers.get(id).push({ ...event, decoded: rawPacket });
     }
   }
   const byStamp = new Map();

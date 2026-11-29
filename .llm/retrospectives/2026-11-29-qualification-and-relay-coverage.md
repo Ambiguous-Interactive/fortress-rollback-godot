@@ -19,7 +19,9 @@ and case inventory.
 CodeRabbit found that a focused sync stream has an aggregate omission
 count and no sender watermark. The focused sync control failed with
 `actual null`, expected `relay_decode`. The fix checks the page cutoff
-and zero omissions for sync. The combined proxy and hold suite reported
+and zero omissions for sync. A second control reproduced a raw decoder
+record accepted past the page cutoff. Both decoder and carrier timestamps
+now respect that cutoff. The combined proxy and hold suite reported
 `17 tests`, `17 passed`, and `0 failed`.
 
 The inventory guide now describes per-behavior decisions within a mixed

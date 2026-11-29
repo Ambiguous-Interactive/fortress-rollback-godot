@@ -361,6 +361,21 @@ test('incomplete coverage and a different carrier copy cannot prove a missing or
   assert.equal(inspect([received]).coverage_gap, 'decoder_capture', 'a sibling watermark still requires the page sample cutoff');
   delete page.streams.raw.input;
   assert.equal(inspect([received]).first_unobserved, 'relay_decode', 'a complete unfocused capture uses its aggregate count');
+  page.capture_at_ms = 12;
+  page.streams.raw.quality.evicted_through_ms = { [sender]: null };
+  const decoder = { ...stamp, carrier_ordinal: 1, at_ms: 13 };
+  page.streams.raw.quality.events = [decoder];
+  const afterCutoff = inspect([received]);
+  assert.equal(afterCutoff.message[0].decoded, false, 'a future decoder event cannot prove receipt');
+  assert.equal(afterCutoff.coverage_gap, 'decoder_capture');
+  decoder.at_ms = 12;
+  const atCutoff = inspect([received]);
+  assert.equal(atCutoff.message[0].decoded, true, 'a decoder event at the cutoff remains visible');
+  assert.equal(atCutoff.coverage_gap, null);
+  page.carriers.events[0].at_ms = 13;
+  const futureMessage = inspect([received]);
+  assert.equal(futureMessage.message[0].decoded, false, 'a future browser event cannot prove receipt');
+  assert.equal(futureMessage.coverage_gap, 'decoder_capture');
 });
 
 test('focused sync uses complete aggregate coverage and a valid cutoff', () => {
