@@ -1,0 +1,140 @@
+"""Qualify first-divergence reduction against individual production peer faults."""
+
+from dataclasses import dataclass
+from difflib import unified_diff
+import json
+from pathlib import Path
+from shutil import copy2, copytree
+from tempfile import TemporaryDirectory
+
+import p2p_artifact as artifact
+from p2p_shrink import packet_origins
+
+
+def step(time, peer=0):
+    return dict(kind='step', peer=peer, now_us=time, bytes='15000000')
+
+
+def deliver(time, packet):
+    return dict(kind='deliver', now_us=time, packet=packet)
+
+
+def poll(time):
+    return dict(kind='poll', peer=1, now_us=time)
+
+
+@dataclass(frozen=True)
+class Control:
+    boundary: str
+    path: str
+    original: str
+    mutant: str
+    operations: tuple
+    diagnostic: str
+
+
+CONTROLS = {
+    'queue': Control(
+        'Input queue repeat-last prediction',
+        'core/input_queue.gd',
+        '_prediction_bytes = _last_actual.duplicate()',
+        '_prediction_bytes = _neutral.duplicate()',
+        (step(2), deliver(3, 0), step(4, 1), step(5, 1)),
+        'requests mismatch',
+    ),
+    'off-by-one': Control(
+        'Session forward admission at the prediction limit',
+        'core/session.gd',
+        'return ahead < _config.max_prediction_frames',
+        'return ahead <= _config.max_prediction_frames',
+        (step(2), step(3), step(4)),
+        'error mismatch',
+    ),
+    'duplicate-ack': Control(
+        'Input endpoint standalone ACK admission',
+        'protocol/input_endpoint.gd',
+        '\t\t_ack(plan, message.ack_frame)\n\t\t_trace(plan, "receive_ack",',
+        '\t\tvar is_duplicate: bool = message.ack_frame == plan.state.last_acked_frame and message.ack_frame >= 0\n'
+        '\t\t_ack(plan, message.ack_frame + int(is_duplicate))\n\t\t_trace(plan, "receive_ack",',
+        (step(2), deliver(3, 0), deliver(4, 1), step(5), deliver(200006, 1)),
+        'outgoing mismatch',
+    ),
+    'confirmed-prefix': Control(
+        'Session callback input projection during resimulation',
+        'core/session.gd',
+        'input_bytes.append(input.bytes)',
+        'var corrected_remote: bool = step.y < _current and input.status == Queue.Status.CONFIRMED and not _config.local_players.has(player)\n'
+        '\t\t\tinput_bytes.append(_config.neutral_input if corrected_remote else input.bytes)',
+        (step(2), step(3, 1), deliver(4, 0), step(5, 1)),
+        'submitted confirmed prefix frame 0 slot 0',
+    ),
+}
+
+
+def verify_control(binary, engine, project, output, control, source_revision):
+    observer = project / 'tests/oracle/p2p_trace.gd'
+    options = dict(source_revision=source_revision, observer=observer, project=project)
+    path = 'addons/fortress_rollback/' + control.path
+    target = project / path
+    original = target.read_text(encoding='utf-8')
+    if original.count(control.original) != 1:
+        raise ValueError(f'mutation boundary changed: {control.boundary}')
+    mutant = original.replace(control.original, control.mutant)
+    patch = output / 'mutation.diff'
+    patch.write_text(''.join(unified_diff(original.splitlines(keepends=True), mutant.splitlines(keepends=True),
+                                         fromfile='a/' + path, tofile='b/' + path)), encoding='utf-8')
+    original_hash = artifact.digest(target)
+
+    # Idle polls bracket the smallest intended witness and must disappear.
+    last = len(control.operations)
+    operations = [poll(1), *control.operations, poll(control.operations[-1]['now_us'] + 1)]
+    scenario = dict(format=1, players=2, input_delay=0, max_prediction=2, operations=operations)
+    unmutated = output / 'unmutated'
+    unmutated.mkdir(exist_ok=True)
+    matched = artifact.replay(binary, engine, scenario, unmutated, None, False, **options)
+    target.write_text(mutant, encoding='utf-8')
+    try:
+        mutated_hash = artifact.digest(target)
+        failure = f'operation {last}: {control.diagnostic}'
+        reproduced = artifact.replay(binary, engine, scenario, output, failure, True, **options)
+    finally:
+        target.write_text(original, encoding='utf-8')
+    if reproduced['source_sha256'] != matched['source_sha256'] or reproduced['actual_sha256'] == matched['actual_sha256']:
+        raise ValueError(f'mutation did not isolate Godot observation: {control.boundary}')
+
+    minimized = reproduced['minimized']
+    retained = minimized['retained_operations']
+    if (retained != list(range(1, last + 1)) or minimized['original_diagnostic_operation'] != last
+            or minimized['minimized_failure'] != f'operation {last - 1}: {control.diagnostic}'):
+        raise ValueError(f'mutation reduction changed its witness: {control.boundary}')
+
+    submitted = output / 'artifact-minimized-scenario.json'
+    reduced, _ = artifact.read_scenario(submitted)
+    expected = json.loads((output / 'artifact-minimized-source.json').read_text(encoding='utf-8'))
+    matched_minimized = artifact.replay_godot('minimized-unmutated', engine, submitted, reduced, expected, None,
+                                             unmutated, source_revision, observer, project=project)
+    origins = packet_origins(expected, retained)
+    deliveries = {str(position): origins[op['packet']] for position, op in zip(retained, reduced['operations'], strict=True) if op['kind'] == 'deliver'}
+    outgoing = [origins[packet] for packet in expected['records'][last - 1]['outgoing']]
+    return dict(boundary=control.boundary, path=path, patch=patch.name, patch_sha256=artifact.digest(patch),
+                original_sha256=original_hash, mutated_sha256=mutated_hash, delivery_origins=deliveries,
+                diagnostic_outgoing_origins=outgoing, unmutated=matched, minimized_unmutated=matched_minimized, mutant=reproduced)
+
+
+def qualify(binary, engine, output, *, source_revision):
+    output = output / 'control-peer-mutations'
+    output.mkdir(exist_ok=True)
+    scratch = artifact.ROOT / '.cache/scratch'
+    scratch.mkdir(parents=True, exist_ok=True)
+    results = {}
+    with TemporaryDirectory(prefix='p2p-mutations-', dir=scratch) as directory:
+        project = Path(directory)
+        copy2(artifact.ROOT / 'project.godot', project)
+        for relative in ('addons/fortress_rollback', 'tests/oracle'):
+            copytree(artifact.ROOT / relative, project / relative)
+        for name, control in CONTROLS.items():
+            case_output = output / name
+            case_output.mkdir(exist_ok=True)
+            results[name] = verify_control(binary, engine, project, case_output, control, source_revision)
+            print(f'{name}: {results[name]["mutant"]["minimized"]["minimized_failure"]}', flush=True)
+    return results

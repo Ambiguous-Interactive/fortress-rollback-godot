@@ -43,7 +43,7 @@ class ArtifactReplayTests(unittest.TestCase):
         def execute(_binary, _log, contents):
             return json.dumps(trace(json.loads(contents))), ''
 
-        def observe(_engine, path, _log, _observer):
+        def observe(_engine, path, _log, _observer, *, project):
             return [operation['now_us'] for operation in json.loads(path.read_text())['operations']]
 
         def compare(times, *_):
@@ -68,6 +68,58 @@ class ArtifactReplayTests(unittest.TestCase):
                              'operation 2: confirmed_frame mismatch', Path(temporary), source_revision=REVISION)
         self.assertEqual(reduced['minimized_failure'], 'operation 2: confirmed_frame mismatch')
         self.assertEqual(reduced['statistics']['final_operations'], 3)
+
+    # Value: a value probe must change both submissions of a stalled sample without retargeting its delivery.
+    def test_reduce_staged_value_and_reject_retargeted_delivery_before_godot(self):
+        wide = '0000000000000000000000000000000000000000000000000000000000000081'
+        zero = '00' * 32
+        smaller = '00' * 31 + '01'
+        scenario = dict(format=1, players=2, input_delay=2, input_width=32, max_prediction=4, operations=[
+            dict(kind='step', peer=0, now_us=1, bytes=wide), dict(kind='step', peer=0, now_us=2, bytes=wide),
+            dict(kind='deliver', packet=0, now_us=3),
+        ])
+        packet = {'from': 0, 'to': 1, 'semantic': {'kind': 'input'}}
+        godot_values = []
+
+        def trace(value):
+            steps = [op for op in value['operations'] if op['kind'] == 'step']
+            retarget = len(steps) == 2 and all(op['bytes'] == zero for op in steps)
+            records = [dict(frame_before=4, outgoing=[0] if index == int(retarget) else [])
+                       for index in range(len(value['operations']))]
+            return dict(records=records, packets=[packet])
+
+        def execute(_binary, _log, contents):
+            return json.dumps(trace(json.loads(contents))), ''
+
+        def observe(_engine, path, _log, _observer, *, project):
+            operations = json.loads(path.read_text())['operations']
+            godot_values.append(tuple(op['bytes'] for op in operations if op['kind'] == 'step'))
+            return len(operations)
+
+        def compare(count, *_):
+            return 'operation 2: confirmed_frame mismatch' if count == 3 else None
+
+        def replay_source(_binary, _path, value, directory, name, **_options):
+            (directory / f'{name}-source.json').write_text(json.dumps(trace(value)))
+            return trace(value)
+
+        with (TemporaryDirectory() as temporary,
+              patch('p2p_artifact.execute', side_effect=execute),
+              patch('p2p_artifact.validate'),
+              patch('p2p_artifact.observe_godot', side_effect=observe),
+              patch('p2p_artifact.comparison_diagnostic', side_effect=compare),
+              patch('p2p_artifact.replay_source', side_effect=replay_source),
+              patch('p2p_artifact.replay_godot', return_value={})):
+            output = Path(temporary)
+            result = shrink('staged', Path('p2p'), Path('godot'), scenario, trace(scenario),
+                            'operation 2: confirmed_frame mismatch', output, source_revision=REVISION)
+            reduced = json.loads((output / 'staged-minimized-scenario.json').read_text())
+        self.assertEqual([op['bytes'] for op in reduced['operations'][:2]], [smaller, smaller])
+        self.assertEqual(result['minimized_failure'], 'operation 2: confirmed_frame mismatch')
+        self.assertEqual(reduced['input_delay'], 2)
+        self.assertEqual(reduced['operations'][2], scenario['operations'][2])
+        self.assertNotIn((zero, zero), godot_values)
+        self.assertTrue(all(len(set(values)) <= 1 for values in godot_values))
 
     # Value: a valid re-ranked packet ID must not silently switch to an earlier producer.
     def test_shrink_replays_only_deliveries_from_the_original_producer(self):
@@ -94,7 +146,7 @@ class ArtifactReplayTests(unittest.TestCase):
                 def execute_source(_command, _log, contents):
                     return json.dumps(trace(json.loads(contents), phase == 'probe')), ''
 
-                def observe(_engine, path, _log, _observer):
+                def observe(_engine, path, _log, _observer, *, project):
                     times = {op['now_us'] for op in json.loads(path.read_text())['operations']}
                     godot_probes.append(times)
                     return times
