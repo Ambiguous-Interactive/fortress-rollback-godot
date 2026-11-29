@@ -1,6 +1,7 @@
 """Require exact source final receipts, correction callbacks and decoded history."""
 import copy
-import json
+
+from source_wire import decode_trace
 
 
 def source_observation(messages, rows, records, corrections, *, receipts=None):
@@ -32,7 +33,7 @@ def withheld_receipt_controls(binary, output, execute, expected, *, recovery):
             lines = log.read_text().splitlines()
             if len(lines) != 2 or lines[-1] != 'Error: "source final original input unavailable: peer=0 frame=256"':
                 raise ValueError('wrong source final-receipt rejection')
-            actual = json.loads(lines[0])
+            actual = decode_trace(lines[0])
             row_counts = [len(peer['frames']) for peer in actual['peers']]
             compare(row_counts, [256, 255], 'asymmetric.withheld.exported_rows')
             compare(actual, expected(True, neutral, source_recovery=recovery, omit_final=True), 'asymmetric.withheld')

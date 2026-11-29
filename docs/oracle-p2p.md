@@ -6,6 +6,11 @@ Run the source and Godot multiplayer gate with either pinned editor:
 python3 scripts/oracle/p2p_launch.py --godot godot --offline
 ```
 
+To reproduce the ordinary grouped lane's P2P launcher on a supported editor,
+pass `--mesh-only main --case-jobs 2`. The launcher compares case traces in two
+workers, keeps receipt order and runs the shared process controls after the workers finish.
+Use `--case-jobs 1` for serial execution.
+
 This P3/P4 development harness executes the pinned upstream
 `P2PSession` and the shipped `FortressPeerSession`. It is separate from the
 sync-test oracle and the P2 handshake oracle. Rust remains a development tool;
@@ -306,9 +311,12 @@ then removes remaining operations one at a time. Each accepted reduction must
 reproduce the original diagnostic after operation or packet renumbering.
 Deliveries stay anchored to the operation that produced
 their packet: removing a producer also removes its dependent deliveries, and
-every surviving reference is re-ranked against the shortened schedule. A
-rejected schedule is never probed twice, and the loop stops at a bounded
-execution budget. The minimized scenario is confirmed under the full gates —
+every surviving reference is re-ranked against the shortened schedule. Check its
+producer operation, send ordinal, route and packet kind against the actual
+source trace before probing Godot and during repeated confirmation. The reducer
+counts each schedule and retained origin mapping against one bounded probe budget.
+It does not retry a rejected pair.
+The minimized scenario is confirmed under the full gates —
 twice per side in fresh processes with raw compression validation — before the
 failure raises. The case's output directory keeps the minimized scenario,
 the raw validation, per-repeat observations and a report with both diagnostics

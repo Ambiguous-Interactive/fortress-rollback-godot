@@ -1,7 +1,14 @@
 """Full-roster replay acceptance must survive accidental corpus reductions."""
+from contextlib import ExitStack
 import copy
+import json
+from pathlib import Path
 import re
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
 
 import replay_launch as replay
 
@@ -182,6 +189,104 @@ class ReplayAcceptanceTest(unittest.TestCase):
         cases = replay.corpus() if cases is None else cases
         return {'rust': {'format': 1, 'cases': [replay.expected(case, True) for case in cases]},
                 'godot': replay.godot_expected(cases)}
+
+
+class ReplayReceiptTest(unittest.TestCase):
+    # Value: protects=published replay receipts identify the executable used;
+    # fails_when=same-byte file replacement survives a run; why_new=digest equality misses file replacements; seam=launcher
+    def test_changed_executable_retires_success(self):
+        self.run_with_runtime_control()
+        for runtime, label in (('godot', 'Godot executable'), ('rust', 'Rust oracle executable')):
+            with self.subTest(runtime=runtime):
+                self.run_with_runtime_control(runtime, 'replacement', f'evidence identity changed: {label}; rerun')
+
+    # Value: protects=receipts reject ambiguous runtime evidence; fails_when=last duplicate result field wins;
+    # why_new=decoded exact comparison cannot see a dropped conflicting field; seam=launcher
+    def test_conflicting_runtime_fields_retire_success(self):
+        self.run_with_runtime_control()
+        for runtime in ('rust', 'godot'):
+            with self.subTest(runtime=runtime):
+                self.run_with_runtime_control(runtime, 'duplicate', 'duplicate trace field: format')
+
+    def run_with_runtime_control(self, runtime=None, fault=None, diagnostic=None):
+        cases = replay.corpus()[:2]
+        observed = ReplayAcceptanceTest.observed(cases)
+        inventory = {'Cargo.lock': 'test-lock'}
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            root = Path(directory)
+            output = root / 'out'
+            output.mkdir()
+            receipt = output / 'replay.json'
+            receipt.write_text('{"passed":true,"stale":true}')
+            engine = root / 'godot'
+            binary = root / 'target/debug/replay'
+            binary.parent.mkdir(parents=True)
+            for tool in (engine, binary):
+                tool.write_text(f'{tool.name} fixture\n')
+                tool.chmod(0o755)
+            archive = root / 'pinned.zip'
+            with ZipFile(archive, 'w') as package:
+                package.write(engine, engine.name)
+            manifest = {
+                'godot': {'minimum': '4.3', 'current_stable': '4.7.2'},
+                'sources': {'fortress': {'revision': replay.RECOVERY_REVISION, 'archive': {'digest': 'test-source'}}},
+                'artifacts': {'Godot_v4.3-stable_linux.x86_64.zip': {}},
+                'rust': {'version': 'test'},
+            }
+            mock_values = dict(corpus=cases, load_manifest=manifest, sources={'fortress': root},
+                               fingerprints=inventory, setup_rust=(root / 'cargo', {}),
+                               fetch=archive, prepare_source_build=root / 'Cargo.toml',
+                               source_build_environment={}, upstream_inventory=inventory,
+                               rejection_controls=[], controls=[], expert_controls=[], acceptance_evidence=[],
+                               terminal_acceptance_evidence=[], width_acceptance_evidence=[])
+            stack.enter_context(patch.object(replay, 'CACHE', root))
+            for name, value in mock_values.items():
+                stack.enter_context(patch.object(replay, name, return_value=value))
+            stack.enter_context(patch.object(replay.platform, 'machine', return_value='x86_64'))
+            for name in ('replay_width.controls', 'replay_recording.observe', 'replay_remote.observe'):
+                stack.enter_context(patch(name, return_value=[]))
+            executions = []
+            injected = []
+
+            def execute(command, log, *unused, **options):
+                tool = Path(command[0])
+                if tool not in (engine, binary):
+                    return '', ''
+                current = 'godot' if tool == engine else 'rust'
+                executions.append(current)
+                raw = json.dumps(observed[current])
+                if current == runtime and not injected:
+                    injected.append(fault)
+                    if fault == 'replacement':
+                        replacement = root / 'replacement'
+                        replacement.write_bytes(tool.read_bytes())
+                        replacement.chmod(0o755)
+                        self.assertNotEqual(tool.stat().st_ino, replacement.stat().st_ino)
+                        replacement.replace(tool)
+                    else:
+                        raw = r'{"\u0066ormat":999,' + raw[1:]
+                prefix = 'FORTRESS_REPLAY_RESULT ' if current == 'godot' else ''
+                return prefix + raw, ''
+
+            stack.enter_context(patch.object(replay, 'execute', side_effect=execute))
+            args = SimpleNamespace(output=output, godot=str(engine), offline=True)
+            if diagnostic is None:
+                replay.run(args)
+                result = json.loads(receipt.read_text())
+                self.assertTrue(result['passed'])
+                self.assertNotIn('stale', result)
+                self.assertEqual(result['observations'], observed)
+                for tool, key in ((engine, 'engine_sha256'), (binary, 'binary_sha256')):
+                    self.assertEqual(result[key], replay.digest(tool))
+                for name, key in (('cases.json', 'cases_sha256'), ('files.json', 'files_sha256')):
+                    self.assertEqual(result[key], replay.digest(output / name))
+            else:
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    replay.run(args)
+                self.assertFalse(receipt.exists())
+            self.assertEqual(injected, [fault] if fault else [])
+            if fault != 'duplicate':
+                self.assertEqual(executions, ['rust', 'godot'] * 2)
 
 
 if __name__ == '__main__':

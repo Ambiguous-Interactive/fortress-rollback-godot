@@ -44,7 +44,7 @@ LAUNCHERS = {
     'queue_launch.py': ('receipt.json', ('sources', 'observation_source'),
                         ("'engine_path': str(engine)", "execute([str(engine), '--version']")),
     'replay_launch.py': ('replay.json', ('sources', 'verified_engine'),
-                         ('engine_path=str(engine)', 'digest(engine) != engine_hash')),
+                         ('engine_path=str(engine)', 'verified_engine(engine, manifest, args.offline)')),
     'handshake_launch.py': ('receipt.json', ('sources', 'ensure_jar'),
                             ("'engine_path': str(engine)", "execute([str(engine), '--version']")),
     'p2p_launch.py': ('receipt.json', ('sources',),
@@ -230,7 +230,7 @@ class ResolvedPathUseTest(unittest.TestCase):
                 source = (ORACLE / name).read_text(encoding='utf-8')
                 for expression in expressions:
                     self.assertIn(expression, source)
-                if name in ('launch.py', 'handshake_launch.py', 'queue_launch.py'):
+                if name in ('launch.py', 'handshake_launch.py', 'queue_launch.py', 'replay_launch.py'):
                     self.assertRegex(source, ENGINE_HASH_EXPRESSION)
 
 

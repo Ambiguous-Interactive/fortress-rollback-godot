@@ -1,12 +1,12 @@
 """Execute serialized post-wrap corruption through actual remote-recording decode and playback."""
 import copy
 import hashlib
-import json
 import struct
 import tempfile
 from pathlib import Path
 
 from replay_launch import REVISION, compare
+from source_wire import decode_trace
 
 
 FRAME = 129
@@ -91,7 +91,7 @@ def observe(engine, root, output, execute, healthy, terminal=False, pressure=Fal
         lines = [line.removeprefix('FORTRESS_REPLAY_ENGINE ') for line in stdout.splitlines() if line.startswith('FORTRESS_REPLAY_ENGINE ')]
         if len(lines) != 1 or any(marker in stdout + stderr for marker in ('SCRIPT ERROR:', 'ERROR:', 'Parse Error:')):
             raise ValueError('invalid serialized control engine observation')
-        info = json.loads(lines[0])
+        info = decode_trace(lines[0])
         engine_metadata = '%d.%d.%d.%s %s' % (info['major'], info['minor'], info['patch'], info['status'], info['hash'])
         for fault in (('terminal',) if terminal else ('input', 'checksum', 'status')):
             injection = '''\t\tvar encoded: PackedByteArray = recording.to_bytes()
@@ -133,7 +133,7 @@ def observe(engine, root, output, execute, healthy, terminal=False, pressure=Fal
             lines = [line.removeprefix('FORTRESS_REPLAY_RESULT ') for line in stdout.splitlines() if line.startswith('FORTRESS_REPLAY_RESULT ')]
             if len(lines) != 1 or any(marker in stdout + stderr for marker in ('SCRIPT ERROR:', 'ERROR:', 'Parse Error:')):
                 raise ValueError('invalid serialized corruption control completion')
-            actual = json.loads(lines[0])
+            actual = decode_trace(lines[0])
             validate(actual, healthy, fault, engine_metadata)
             try:
                 compare({key: value for key, value in actual.items() if key != 'serialized_control'}, healthy, 'asymmetric.godot')

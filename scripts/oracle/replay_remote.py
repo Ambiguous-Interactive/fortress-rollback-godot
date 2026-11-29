@@ -1,10 +1,10 @@
 """Source-bound remote recording with real late corrections and an unchanged-input control."""
 import copy
-import json
 import tempfile
 from pathlib import Path
 
 from replay_launch import advance, compare, expected as playback_expected, state_bytes
+from source_wire import decode_trace
 
 
 def sample(slot, frame, neutral=False):
@@ -170,7 +170,7 @@ def delivery_control(engine, root, output, execute):
         lines = [line.removeprefix('FORTRESS_REPLAY_RESULT ') for line in stdout.splitlines() if line.startswith('FORTRESS_REPLAY_RESULT ')]
         if len(lines) != 1 or any(marker in stdout + stderr for marker in ('SCRIPT ERROR:', 'ERROR:', 'Parse Error:')):
             raise ValueError('invalid duplicate-delivery control completion')
-        actual = json.loads(lines[0])
+        actual = decode_trace(lines[0])
         wanted = expected(False, True)
         for delivery in wanted['deliveries']:
             delivery['rows'] = 6
@@ -203,7 +203,7 @@ def observe(binary, engine, root, output, execute, *, recovery=False):
                     stdout = lines[0]
                 elif stderr.strip():
                     raise ValueError('unexpected remote source stderr')
-                result[runtime] = json.loads(stdout)
+                result[runtime] = decode_trace(stdout)
                 validate(result[runtime], runtime == 'rust', neutral, long, recovery=recovery)
             rounds.append(result)
         compare(rounds[0], rounds[1], 'remote.repeat')

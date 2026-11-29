@@ -2,6 +2,8 @@
 import copy
 import json
 
+from source_wire import decode_trace
+
 
 def controls(binary, engine, output, execute):
     from replay_launch import ROOT, compare, encoded, expected, state_bytes, advance, width_case
@@ -17,7 +19,7 @@ def controls(binary, engine, output, execute):
         lines = [line.removeprefix('FORTRESS_REPLAY_RESULT ') for line in stdout.splitlines() if line.startswith('FORTRESS_REPLAY_RESULT ')]
         if len(lines) != 1 or any(marker in stdout + stderr for marker in ('SCRIPT ERROR:', 'ERROR:', 'Parse Error:')):
             raise ValueError('width control: missing completion or engine error')
-        return json.loads(lines[0])
+        return decode_trace(lines[0])
 
     wanted = dict(format=1, cases=[expected(case, False, expert, version) for version in (5, 4, 6) for expert in (False, True)])
     compare(observe(bundle, 'green'), wanted, 'width.green')
