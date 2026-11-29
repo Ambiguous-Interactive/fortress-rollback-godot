@@ -783,8 +783,28 @@ after release. Each cut direction holds six flights. The first changed rows
 land at operations 4336 and 4337 and cause LOADs of frames 132 and 133.
 The runtime may report input confirmation on delivery before its next
 simulation step replays the corrected rows. The receipt records both
-frontiers. The witness rejects a missing resume, a shifted LOAD target and
-confirmation while the original row is still withheld.
+frontiers. The witness rejects a missing resume, a shifted LOAD target,
+equal noncanonical SAVE and LOAD bytes, and confirmation while the original
+row is still withheld.
+
+The companion `partition_heal_wrap_2` through `partition_heal_wrap_7` cases use
+the same four-round cut and six-round recovery gate. Endpoint numbers are
+zero-based. Endpoint delays apply to all local slots on that endpoint.
+
+| Players | Slots by endpoint | Delays by endpoint | Link cut in both directions |
+| --- | --- | --- | --- |
+| 2 | 1, 1 | 2, 0 | 0 and 1 |
+| 3 | 2, 1 | 0, 2 | 0 and 1 |
+| 4 | 2, 1, 1 | 1, 2, 0 | 0 and 2 |
+| 5 | 2, 2, 1 | 0, 1, 2 | 1 and 2 |
+| 6 | 2, 2, 1, 1 | 2, 0, 1, 0 | 0 and 3 |
+| 7 | 2, 2, 2, 1 | 0, 2, 1, 0 | 0 and 2 |
+
+The receipt records the actual held packet IDs and the first full recovery round
+where every endpoint confirms the affected prefix from canonical callbacks.
+Each healthy direction must carry input in each of the four cut rounds. The
+two-endpoint cases have no healthy directions during the cut.
+[#579](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/579)
 
 Source observations call public `network_stats()` and `frames_ahead()`.
 `network_stats()` returns `NotSynchronized` before one whole elapsed second.

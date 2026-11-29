@@ -1,22 +1,35 @@
-"""An eight-slot bidirectional cut after all endpoints wrap their input queues."""
+"""Bidirectional cuts after all endpoints wrap their input queues."""
 from collections import Counter
 from copy import deepcopy
 
 from contract import advance_game_state, initial_game_state
 from p2p_contract import fold_input, scenario_delays, slots_of
 
-NAME = 'partition_heal_wrap_couch'
+PROFILES = {
+    'partition_heal_wrap_couch': ((3, 2, 2, 1), (2, 0, 1, 0), (1, 2)),
+    'partition_heal_wrap_2': ((1, 1), (2, 0), (0, 1)),
+    'partition_heal_wrap_3': ((2, 1), (0, 2), (0, 1)),
+    'partition_heal_wrap_4': ((2, 1, 1), (1, 2, 0), (0, 2)),
+    'partition_heal_wrap_5': ((2, 2, 1), (0, 1, 2), (1, 2)),
+    'partition_heal_wrap_6': ((2, 2, 1, 1), (2, 0, 1, 0), (0, 3)),
+    'partition_heal_wrap_7': ((2, 2, 2, 1), (0, 2, 1, 0), (0, 2)),
+}
 FIRST = 132
 CUT_ROUNDS = 4
 RECOVERY_ROUNDS = 6
 TOTAL = FIRST + CUT_ROUNDS + RECOVERY_ROUNDS
 CUT_US = 100_000
 RELEASE_US = 820_000
-LINKS = {(1, 2), (2, 1)}
 
 
-def profile():
-    return {'format': 1, 'players': 8, 'layout': [3, 2, 2, 1], 'delays': [2, 0, 1, 0],
+def cut_links(name):
+    first, second = PROFILES[name][2]
+    return ((first, second), (second, first))
+
+
+def profile(name):
+    layout, delays, _ = PROFILES[name]
+    return {'format': 1, 'players': sum(layout), 'layout': list(layout), 'delays': list(delays),
             'input_delay': 0, 'max_prediction': 8,
             'lifecycle': {'quality_us': 100000000, 'keepalive_us': 100000000, 'notify_us': 500000,
                           'timeout_us': 5000000, 'checksum_interval': 0, 'divergent_peer': -1}}
@@ -26,9 +39,10 @@ def row(frame, slot):
     return ((frame + 1) * (slot + 1) * 17).to_bytes(4, 'little').hex()
 
 
-def build(binary, observe):
+def build(name, binary, observe):
     """Withhold real emissions on the cut and drain every other link."""
-    scenario = {**profile(), 'operations': []}
+    scenario = {**profile(name), 'operations': []}
+    links = cut_links(name)
     operations = scenario['operations']
     cursor = 0
     held = []
@@ -47,7 +61,7 @@ def build(binary, observe):
                 return
             start = len(operations)
             for packet in packets[cursor:]:
-                if cut and (packet['from'], packet['to']) in LINKS:
+                if cut and (packet['from'], packet['to']) in links:
                     held.append(packet['id'])
                 else:
                     append('deliver', packet=packet['id'])
@@ -75,10 +89,11 @@ def build(binary, observe):
     return scenario
 
 
-def evidence(trace, scenario):
+def evidence(name, trace, scenario):
     """Check each endpoint against original inputs and exact packet receipts."""
-    if {key: value for key, value in scenario.items() if key != 'operations'} != profile():
+    if {key: value for key, value in scenario.items() if key != 'operations'} != profile(name):
         raise ValueError('wrapped partition profile')
+    links = cut_links(name)
     players = scenario['players']
     machines = slots_of(scenario)
     endpoints = len(machines)
@@ -96,15 +111,17 @@ def evidence(trace, scenario):
     saved = [{} for _ in machines]
     emitted = set()
     delivered = {}
-    held = {link: [] for link in sorted(LINKS)}
+    held = {link: [] for link in links}
     released = {}
     healed = {target: {'sender': sender, 'frame': FIRST + scenario['delays'][sender]}
-              for sender, target in sorted(LINKS)}
+              for sender, target in links}
     signals = {'network_interrupted': {}, 'network_resumed': {}}
     healthy = set()
     requests = Counter()
     prefix = None
     steps = 0
+    affected_last = FIRST + CUT_ROUNDS - 1 + max(delays)
+    recovery_round = None
 
     for op, record in zip(scenario['operations'], trace['records'], strict=True):
         index, endpoint = record['index'], record['peer']
@@ -127,7 +144,7 @@ def evidence(trace, scenario):
             packet = trace['packets'][packet_id]
             sender = packet['from']
             link = (sender, endpoint)
-            if packet_id in delivered or packet_id not in emitted or packet['to'] != endpoint or (cutting and link in LINKS):
+            if packet_id in delivered or packet_id not in emitted or packet['to'] != endpoint or (cutting and link in links):
                 raise ValueError(f'operation {index}: wrapped partition flight delivery')
             delivered[packet_id] = now
             body = packet['semantic']
@@ -145,14 +162,14 @@ def evidence(trace, scenario):
                     had = max(had, frame)
                 for slot in slots:
                     received[endpoint][slot] = had
-                if (link in LINKS and packet_id in held[link] and endpoint not in released
+                if (link in links and packet_id in held[link] and endpoint not in released
                         and previous < healed[endpoint]['frame'] <= had):
                     released[endpoint] = index
         for packet_id in record['outgoing']:
             packet = trace['packets'][packet_id]
             link = (packet['from'], packet['to'])
             emitted.add(packet_id)
-            if cutting and link in LINKS:
+            if cutting and link in links:
                 held[link].append(packet_id)
 
         frontier = record['confirmed_frame']
@@ -167,7 +184,7 @@ def evidence(trace, scenario):
             if kind == 'wait_recommendation':
                 continue
             link = (event['peer'], endpoint)
-            if kind not in signals or link not in LINKS or link in signals[kind]:
+            if kind not in signals or link not in links or link in signals[kind]:
                 raise ValueError(f'operation {index}: wrapped partition unexpected lifecycle event')
             if kind == 'network_interrupted' and not cutting:
                 raise ValueError(f'operation {index}: wrapped partition interruption outside cut')
@@ -181,7 +198,7 @@ def evidence(trace, scenario):
             kind, frame = callback['kind'], callback['frame']
             requests[kind] += 1
             if kind == 'save':
-                saved[endpoint][frame] = callback['state_bytes']
+                saved[endpoint][frame] = (index, callback['state_bytes'])
             elif kind == 'advance':
                 row_state = (callback['state_bytes'], [entry['bytes'] for entry in callback['inputs']])
                 if frame <= checked[endpoint] and row_state != (canonical[frame + 1], originals[frame]):
@@ -189,13 +206,17 @@ def evidence(trace, scenario):
                 applied[endpoint][frame] = row_state
             elif endpoint in released and 'load' not in healed[endpoint]:
                 repair = healed[endpoint]
-                if frame != repair['frame'] or saved[endpoint].get(frame) != callback['state_bytes']:
+                saved_boundary = saved[endpoint].get(frame)
+                if frame != repair['frame'] or saved_boundary is None or saved_boundary[1] != callback['state_bytes']:
                     raise ValueError(f'operation {index}: wrapped partition wrong recovery target')
+                if callback['state_bytes'] != canonical[frame]:
+                    raise ValueError(f'operation {index}: wrapped partition noncanonical LOAD boundary')
                 replay = callbacks[offset + 1:offset + 2]
                 if (not replay or (replay[0]['kind'], replay[0]['frame'], replay[0]['state_bytes']) != ('advance', frame, canonical[frame + 1])
                         or [entry['bytes'] for entry in replay[0]['inputs']] != originals[frame]):
                     raise ValueError(f'operation {index}: wrapped partition recovery did not replay original row')
-                repair.update(load=index, reported_before_load=record['pre_confirmed'], canonical_before_load=checked[endpoint])
+                repair.update(save=saved_boundary[0], load=index, reported_before_load=record['pre_confirmed'],
+                              canonical_before_load=checked[endpoint])
 
         # A delivery can report new input confirmation while the game still
         # holds predictions. Verify that history on the next successful step.
@@ -204,10 +225,12 @@ def evidence(trace, scenario):
                 if applied[endpoint].get(frame) != (canonical[frame + 1], originals[frame]):
                     raise ValueError(f'operation {index}: wrapped partition canonical frame {frame}')
             checked[endpoint] = frontier
+        if op['kind'] == 'step' and steps % players == 0 and recovery_round is None and min(checked) >= affected_last:
+            recovery_round = steps // players - FIRST - CUT_ROUNDS
 
-    if steps != TOTAL * players or min(checked) < FIRST + CUT_ROUNDS - 1 + max(scenario['delays']):
+    if steps != TOTAL * players or recovery_round is None or not 1 <= recovery_round <= RECOVERY_ROUNDS:
         raise ValueError('wrapped partition missed confirmation deadline')
-    healthy_links = {(sender, target) for sender in range(endpoints) for target in range(endpoints) if sender != target} - LINKS
+    healthy_links = {(sender, target) for sender in range(endpoints) for target in range(endpoints) if sender != target} - set(links)
     if emitted != set(delivered) or healthy != {(frame, link) for frame in range(FIRST, FIRST + CUT_ROUNDS) for link in healthy_links}:
         raise ValueError('wrapped partition incomplete healthy traffic or release')
     for link, packets in held.items():
@@ -225,40 +248,48 @@ def evidence(trace, scenario):
         target = link[1]
         if target not in released or 'load' not in healed[target]:
             raise ValueError(f'wrapped partition missing repair at endpoint {target}')
-        healed[target].update(release=released[target], held=len(packets), notify_silence_us=silence, outage_us=outage,
+        healed[target].update(release=released[target], held=len(packets), held_packet_ids=packets, notify_silence_us=silence, outage_us=outage,
                               interrupt=signals['network_interrupted'][link], resume=signals['network_resumed'][link])
     return {'prefix': prefix, 'confirmed': checked, 'reported_frontiers': confirmed,
+            'affected_last': affected_last, 'recovery_round': recovery_round,
             'repairs': healed, 'requests': dict(requests), 'packets': len(delivered),
             'healthy_link_rounds': len(healthy)}
 
 
-def controls(trace, scenario):
-    marks = evidence(trace, scenario)
+def controls(name, trace, scenario):
+    marks = evidence(name, trace, scenario)
     endpoint, repair = min(marks['repairs'].items())
     resume, load = repair['resume'], repair['load']
     event_index = next(i for i, event in enumerate(trace['records'][resume]['events']) if event['kind'] == 'network_resumed')
     index = next(r['index'] for r in trace['records'] if r['peer'] == endpoint
                  and CUT_US <= scenario['operations'][r['index']]['now_us'] < RELEASE_US
                  and r['frame_before'] > repair['frame'])
+    def corrupt_boundary(mutant):
+        for position, kind in ((repair['save'], 'save'), (load, 'load')):
+            callback = next(q for q in mutant['records'][position]['requests'] if q['kind'] == kind and q['frame'] == repair['frame'])
+            state = callback['state_bytes']
+            callback['state_bytes'] = state[:-2] + f'{int(state[-2:], 16) ^ 1:02x}'
+
     mutants = {
         'wrapped_partition_resume_removed': (f"wrapped partition missing interruption or resume for {(repair['sender'], endpoint)}",
                                              lambda t: t['records'][resume]['events'].pop(event_index)),
         'wrapped_partition_wrong_load': (f'operation {load}: wrapped partition wrong recovery target',
                                          lambda t: next(q for q in t['records'][load]['requests'] if q['kind'] == 'load')
                                          .update(frame=repair['frame'] - 1)),
+        'wrapped_partition_corrupt_load_boundary': (f'operation {load}: wrapped partition noncanonical LOAD boundary', corrupt_boundary),
         'wrapped_partition_early_confirmation': (f'operation {index}: wrapped partition confirmation exceeds receipt',
                                                  lambda t: t['records'][index].update(confirmed_frame=repair['frame'])),
     }
     failures = {}
-    for name, (diagnostic, mutate) in mutants.items():
+    for control, (diagnostic, mutate) in mutants.items():
         mutant = deepcopy(trace)
         mutate(mutant)
         try:
-            evidence(mutant, scenario)
+            evidence(name, mutant, scenario)
         except ValueError as error:
             if str(error) != diagnostic:
-                raise ValueError(f'{name}: unexpected rejection: {error}') from error
-            failures[name] = str(error)
+                raise ValueError(f'{control}: unexpected rejection: {error}') from error
+            failures[control] = str(error)
         else:
-            raise ValueError(f'{name}: control survived')
+            raise ValueError(f'{control}: control survived')
     return failures

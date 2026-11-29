@@ -695,10 +695,10 @@ def run(args, wrap_only):
         path = args.output / (name + '-actual.json'); path.write_text(json.dumps(actuals[0], indent=2) + '\n')
         controls = negative_controls(actuals[0], expected, scenario, source_revision=source_revision)
         lifecycle_evidence = p2p_lifecycle.corpus_evidence(name, expected, controls) if 'lifecycle' in scenario else {}
-        if name == p2p_partition_wrap.NAME:
-            lifecycle_evidence = {'source': p2p_partition_wrap.evidence(expected, scenario),
-                                  'godot': p2p_partition_wrap.evidence(actuals[0], scenario),
-                                  'control_diagnostics': p2p_partition_wrap.controls(actuals[0], scenario)}
+        if name in p2p_partition_wrap.PROFILES:
+            lifecycle_evidence = {'source': p2p_partition_wrap.evidence(name, expected, scenario),
+                                  'godot': p2p_partition_wrap.evidence(name, actuals[0], scenario),
+                                  'control_diagnostics': p2p_partition_wrap.controls(name, actuals[0], scenario)}
             controls.extend(lifecycle_evidence['control_diagnostics'])
         recovery_evidence = {}
         if name == p2p_recovery.NAME:
