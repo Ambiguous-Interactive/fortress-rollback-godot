@@ -757,8 +757,10 @@ class NativeCliInstallTests(unittest.TestCase):
             ({'install_failures': 100}, 3, False),
             ({'wrapper_failure': archive.replace('2.0.30', '2.0.31')}, 1, False),
             ({'wrapper_error': 'EACCES'}, 1, False),
+            ({'wrapper_error': 'E404-local'}, 1, False),
             ({'second_wrapper_error': 'npm error code ETARGET'}, 1, False),
             ({'second_wrapper_error': 'npm error 404 Not Found - GET https://registry.example/unrelated.tgz - absent'}, 1, False),
+            ({'wrapper_failure': archive + ' - GET https://registry.example/unrelated.tgz'}, 1, False),
             ({'wrapper_started': True}, 1, False),
         )
         for overrides, expected_installs, success in cases:

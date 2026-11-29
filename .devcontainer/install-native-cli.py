@@ -173,6 +173,7 @@ class InstallEvidence:
         self.missing_spec = False
         self.wrapper_archive_missing = False
         self.other_archive_missing = False
+        self.wrapper_error_ambiguous = False
         self.incomplete = False
         self.recent = deque(maxlen=JOURNAL_TAIL_LINES)
 
@@ -188,7 +189,7 @@ class InstallEvidence:
     def pending_publication(self):
         if self.incomplete or self.other_error or not self.publication_codes:
             return None
-        if (self.wrapper_archive_missing and not self.other_archive_missing
+        if (self.wrapper_archive_missing and not (self.other_archive_missing or self.wrapper_error_ambiguous)
                 and self.publication_codes == {'E404'} and not (self.postinstall_started or self.postinstall_completed)):
             return 'selected wrapper archive during install'
         if self.missing_spec:
@@ -210,11 +211,13 @@ class InstallEvidence:
         errors = set(NPM_ERROR.findall(diagnostic))
         self.publication_codes.update(errors & PUBLICATION_ERRORS)
         self.other_error |= bool(errors - PUBLICATION_ERRORS)
+        if errors and not (complete and NPM_ERROR.fullmatch(diagnostic)):
+            self.wrapper_error_ambiguous = True
         self.missing_spec |= any(match.removesuffix('.') in self.publication_specs
                                  for match in PACKAGE_VERSION.findall(diagnostic))
         archive_failure = ARCHIVE_NOT_FOUND.fullmatch(line) if complete else None
         if archive_failure:
-            if archive_failure[1] == self.wrapper_archive:
+            if line.count(' - GET ') == 1 and archive_failure[1] == self.wrapper_archive:
                 self.wrapper_archive_missing = True
                 return WRAPPER_ARCHIVE_MISSING
             self.other_archive_missing = True
