@@ -328,11 +328,13 @@ later input-family carrier, sequence 3134, arrived between 2,251.115 and
 3133, arrived between 2,251.120 and 1,361.538 ms before expiry. The complete
 page capture had no WebSocket message for any of the 15 exact later carriers
 with strictly negative intervals. Ordering remains unresolved for the other
-20 exact carriers. The archive predates direct same-page wall samples, so
+20 exact carriers. Each classified carrier remained at least 451 ms before
+expiry at the selected error bound. The archive predates direct same-page wall samples, so
 its bounds are conditional on the stated elapsed-clock limit. The live
 qualification still needs that direct calibration on a natural expiry.
-The causal bounds enclosed the direct wall-clock intervals in two deliberate
-Godot 4.7.2 Firefox controls, using each control's exact quality anchor.
+The causal bounds enclosed each matched carrier's direct wall-clock interval
+in two deliberate Godot 4.7.2 Firefox controls. The comparisons verified
+172 and 179 exact carriers, using each control's exact quality anchor.
 [Release-to-history expiry](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/529)
 [Gecko clock qualification](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/542)
 
