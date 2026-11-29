@@ -96,7 +96,8 @@ func required_storage_bytes() -> int:
 
 ## Exact canonical payload ceiling; bounded object metadata is reserved separately.
 func diagnostic_trace_payload_bytes() -> int:
-	return diagnostic_trace_frames * (max_snapshot_bytes + 16 + player_count * input_width)
+	var comparison_bytes: int = 2 * max_snapshot_bytes if diagnostic_trace_frames > 0 and sync_test and check_distance > 0 else 0
+	return diagnostic_trace_frames * (max_snapshot_bytes + 16 + player_count * input_width) + comparison_bytes
 
 
 func diagnostic_trace_storage_bytes() -> int:

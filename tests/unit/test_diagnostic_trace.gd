@@ -10,6 +10,44 @@ const Reader = preload("res://addons/fortress_rollback/core/diagnostic_trace_rea
 const Fixture = preload("res://tests/unit/test_driver.gd")
 
 
+class SyncRestoreGame:
+	extends Fixture.Game
+
+	var restore_delta: int = 0
+
+	func save_state(frame: int, writer: RefCounted) -> Driver.SaveResult:
+		var saved: Driver.SaveResult = super.save_state(frame, writer)
+		saved.checksum = _checksum_bytes()
+		return saved
+
+	func load_state(frame: int, reader: RefCounted) -> bool:
+		if not super.load_state(frame, reader):
+			return false
+		value += restore_delta
+		return true
+
+
+class EmptySnapshotGame:
+	extends RefCounted
+
+	var driver: WeakRef
+	var restored_rows: Array[Dictionary] = []
+
+	func save_state(_frame: int, _writer: RefCounted) -> Driver.SaveResult:
+		var checksum: PackedByteArray = PackedByteArray()
+		checksum.resize(16)
+		return Driver.SaveResult.new(true, checksum)
+
+	func load_state(_frame: int, reader: RefCounted) -> bool:
+		return reader.is_complete()
+
+	func simulate_frame(frame: int, _inputs: Types.FrameInputs) -> bool:
+		if frame == 1:
+			var report: Dictionary = driver.get_ref().diagnostic_trace()
+			restored_rows.append(report.frames[0])
+		return true
+
+
 func cases() -> PackedStringArray:
 	return PackedStringArray(["owned_window", "disabled_equality", "bounds", "failed_callback", "local_divergence", "rollback_window", "driver_export"])
 
@@ -24,8 +62,11 @@ func run_case(name: String, context: RefCounted) -> void:
 		_driver_export(context)
 	elif name == "bounds":
 		_bounds(context)
+	elif name == "local_divergence":
+		_local_divergence(context)
 	elif name == "rollback_window":
 		_rollback_window(context)
+		_empty_rollback_window(context)
 	else:
 		_run(context, name)
 	context.finish()
@@ -61,14 +102,6 @@ func _run(context: RefCounted, name: String) -> void:
 		context.equal(driver.step(frame, fixture._samples(frame)).code, expected_code, "trace preserves callback outcome")
 		context.equal(game.value, reference.value, "trace preserves canonical simulation")
 		context.equal(game.trace, reference.trace, "trace never adds game callbacks")
-	if name == "local_divergence":
-		# Corrupt the source comparison baseline without changing the saved local game bytes.
-		session._originals[7].bytes[0] ^= 1
-		context.equal(driver.step(9, fixture._samples(9)).code, Types.Code.DESYNC, "canonical sync-test mismatch detected")
-		var divergence: Dictionary = session.call("diagnostic_trace")
-		context.equal(divergence.first_divergence.frame, 7, "local mismatch frame frozen")
-		context.equal(divergence.first_divergence.source, "sync_test_snapshot", "canonical mismatch distinct from peer checksum")
-		return
 	var report: Dictionary = session.call("diagnostic_trace")
 	if name == "disabled_equality":
 		context.equal(report, {}, "disabled captures no evidence")
@@ -101,6 +134,55 @@ func _run(context: RefCounted, name: String) -> void:
 		context.equal(driver.step(9, fixture._samples(9)).code, Types.Code.CALLBACK_FAILED, "failed callback terminates")
 		var failed: Dictionary = session.call("diagnostic_trace")
 		context.equal(failed.frames[-1].inputs.is_empty(), true, "failed ADVANCE never claims applied input")
+
+
+# Value: protects=canonical comparison evidence under a checksum collision; fails_when=only the checksum or retained row is captured;
+# why_new=the normal diagnostic window stores only the latest state; seam=none
+func _local_divergence(context: RefCounted) -> void:
+	var fixture: RefCounted = Fixture.new()
+	for limit: int in [1, 4]:
+		var config: Config = _config(true)
+		config.diagnostic_trace_frames = limit
+		for omit: bool in [false, true]:
+			var session: Session = Session.new()
+			context.equal(session.configure(config), Types.Code.OK, "configure sync test with bounded diagnostics")
+			var game: SyncRestoreGame = SyncRestoreGame.new()
+			var driver: Driver = Driver.new(session, game)
+			for frame: int in range(3):
+				context.equal(driver.step(frame, fixture._samples(frame)).code, Types.Code.OK, "save original states before the first rewind")
+			game.restore_delta = 1 if omit else 0
+			context.equal(driver.step(3, fixture._samples(3)).code, Types.Code.OK, "resimulate an original input prefix")
+			var previous_trace: PackedStringArray = game.trace.duplicate()
+			var result: Driver.StepResult = driver.step(4, fixture._samples(4))
+			var report: Dictionary = driver.diagnostic_trace()
+			var divergence: Dictionary = report.first_divergence
+			if not omit:
+				context.equal(result.code, Types.Code.OK, "a complete restore passes the same canonical checks")
+				context.equal(divergence, {}, "healthy control has no divergence evidence")
+				continue
+
+			context.equal(result.code, Types.Code.DESYNC, "the wrong restore value causes a real sync-test failure")
+			context.equal(result.failure_frame, 2, "the earliest resaved boundary fails")
+			context.equal(game.trace, previous_trace, "detection executes no extra callbacks")
+			context.equal(divergence.frame, 2, "the first comparison boundary is frozen")
+			context.equal(divergence.source, "sync_test_snapshot", "local comparison has its own source")
+			context.equal(divergence.local_checksum, divergence.remote_checksum, "constant checksum collides")
+			var original: PackedByteArray = game.snapshots[2]
+			var changed: PackedByteArray = original.duplicate()
+			changed.encode_s64(0, original.decode_s64(0) + 9)
+			context.equal(game.snapshots[3], changed, "one altered LOAD changes the next saved canonical state")
+			context.equal(divergence.get("original_state"), original.hex_encode(), "first-save bytes survive the rewritten history")
+			context.equal(divergence.get("resimulated_state"), changed.hex_encode(), "resimulated bytes survive the trace window")
+			context.equal(divergence.snapshot_available, limit == 4, "rolling-row availability is independent of the comparison")
+			context.equal(report.max_payload_bytes, limit * (8 + 16 + 2) + 16, "budget reserves both maximum-sized snapshots")
+			context.equal(report.retained_payload_bytes, report.max_payload_bytes, "full rolling window and exact snapshot pair consume the payload budget")
+			context.equal(JSON.stringify(report).to_utf8_buffer().size() <= report.max_export_bytes, true, "comparison export stays in budget")
+			if limit == 4:
+				var prefix: Dictionary = report.frames[1]
+				context.equal(prefix.frame, 1, "prefix starts at the loaded boundary")
+				context.equal(prefix.inputs[1].bytes.hex_decode(), fixture._samples(1)[1].bytes, "original input to the differing save is retained")
+			divergence.original_state = "edited"
+			context.equal(driver.diagnostic_trace().first_divergence.get("original_state"), original.hex_encode(), "caller cannot mutate the pair")
 
 
 ## A rollback that rewinds past the trace window must not blind the trace. The window follows the
@@ -146,6 +228,30 @@ func _rollback_window(context: RefCounted) -> void:
 	context.equal(divergence.source, "sync_test_snapshot", "canonical mismatch source")
 	context.equal(divergence.snapshot_available, true, "divergence boundary kept its canonical state")
 	context.equal(divergence, _divergence_evidence(_config(true)), "divergence evidence matches a session whose window covers the rollback")
+
+
+# Value: protects=empty canonical LOAD beyond trace window; fails_when=empty is treated as missing;
+# why_new=populated snapshot fixtures cannot distinguish those states; seam=none
+func _empty_rollback_window(context: RefCounted) -> void:
+	var config: Config = _config(true)
+	config.max_prediction_frames = 3
+	config.check_distance = 3
+	config.history_slots = 4
+	config.diagnostic_trace_frames = 2
+	var session: Session = Session.new()
+	context.equal(session.configure(config), Types.Code.OK, "configure short trace with a longer rewind")
+	var game: EmptySnapshotGame = EmptySnapshotGame.new()
+	var driver: Driver = Driver.new(session, game)
+	game.driver = weakref(driver)
+	var fixture: RefCounted = Fixture.new()
+	for frame: int in range(5):
+		context.equal(driver.step(frame, fixture._samples(frame)).code, Types.Code.OK, "empty snapshots save and load")
+	context.equal(game.restored_rows.size(), 2, "frame one runs before and after rewind")
+	var row: Dictionary = game.restored_rows[-1]
+	context.equal(row.frame, 1, "rewind records the returned boundary")
+	context.equal(row.state, "", "state payload is empty")
+	context.equal(row.state_available, true, "a completed empty LOAD has a snapshot")
+	context.equal(row.checksum, "00".repeat(16), "restored checksum survives the rewind")
 
 
 ## The frozen divergence of a session that diverges after the same frames.

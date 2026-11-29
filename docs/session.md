@@ -242,6 +242,8 @@ Run `make test-godot` and `make oracle-probes GODOT=/absolute/path/to/godot`.
 Unit experiments also cover 2–8 players, tiny rings, 40-frame repeated recovery,
 integer PRNG and pending-event state, deliberate omissions, constant checksum
 collisions, asymmetric delayed input, lockstep, callbacks, reentry and stale views.
+Opt-in [canonical diagnostics](peer-lifecycle.md#opt-in-canonical-divergence-evidence)
+include the first failed comparison, both snapshots and the retained input history.
 
 The current sync-test event drain is empty, matching upstream. External-input
 mode has no network events. Status reports terminal reason plus failure frame

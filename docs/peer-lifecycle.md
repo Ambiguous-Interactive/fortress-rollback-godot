@@ -562,18 +562,25 @@ input application.
 The first detected peer mismatch freezes the window with its frame, peer index,
 both checksum domains and `source = "peer_checksum"`. A local sync-test canonical
 snapshot mismatch also freezes it, with `source = "sync_test_snapshot"` and peer
-index -1; its remote checksum field is the original local comparison checksum.
+index -1. Its remote checksum field contains the first-save checksum.
+`original_state` and `resimulated_state` hold the exact compared bytes in hex,
+even when the frame has left the window. An empty string represents a valid empty
+snapshot. A null `resimulated_state` means the comparison snapshot was unavailable.
 Canonical mismatch detection can catch equal checksums. This local evidence
 survives termination, event saturation and event drains, and every report belongs
-to its caller. It is not an exchanged remote snapshot or a complete replay file.
-The first reported mismatch need not be the earliest divergent simulation tick.
+to its caller. The first reported mismatch identifies the saved boundary that
+failed comparison.
 
-Choose history long enough for the checksum interval and delivery delay. When
-the mismatch boundary has already left the window, `snapshot_available = false`
-explicitly identifies the missing evidence. A late mismatch never expands history.
-The exact canonical payload ceiling is
-`frames * (max_snapshot_bytes + 16 + player_count * input_width)` bytes, exposed as
-`max_payload_bytes`; `retained_payload_bytes` reports actual ownership. The explicit
+Choose history long enough for the checksum interval and delivery delay.
+For sync-test, a window of at least `check_distance + 1` rows when within the
+128-row limit preserves the last resimulation's input prefix and forward row.
+`snapshot_available` reports whether the frame window holds the mismatch
+boundary. A late mismatch never expands the window.
+The canonical row payload ceiling is
+`frames * (max_snapshot_bytes + 16 + player_count * input_width)` bytes.
+Opt-in sync-test with positive check distance reserves two more snapshots.
+`max_payload_bytes` includes this reservation and `retained_payload_bytes`
+reports the bytes held by the rows and comparison. The explicit
 session storage budget also reserves bounded record metadata and application
 metadata. This is a payload reservation, not an engine heap-size guarantee.
 Compact trace JSON is bounded by `max_export_bytes` (hex doubles payload bytes, with
