@@ -6,9 +6,11 @@ Run the source and Godot multiplayer gate with either pinned editor:
 python3 scripts/oracle/p2p_launch.py --godot godot --offline
 ```
 
-To reproduce the ordinary grouped lane's P2P launcher on a supported editor,
-pass `--mesh-only main --case-jobs 2`. The launcher compares case traces in two
-workers, keeps receipt order and runs the shared process controls after the workers finish.
+To reproduce the ordinary grouped lane's P2P cases, pass
+`--mesh-only main --case-jobs 2` to `p2p_launch.py`. For the wrap and lifecycle
+lane, pass `--wrap-part 2 --include-lifecycle --case-jobs 2` to `p2p_wrap_launch.py`.
+Both launchers keep receipt order and run the shared process controls after the
+workers finish.
 Use `--case-jobs 1` for serial execution.
 
 This P3/P4 development harness executes the pinned upstream

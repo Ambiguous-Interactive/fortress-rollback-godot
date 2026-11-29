@@ -119,6 +119,9 @@ class ParallelLauncherRunnerTests(unittest.TestCase):
             wrap = (self.results / f'p2p-wrap-lane-{lane}' / 'argv.txt').read_text().splitlines()
             self.assertEqual(wrap[wrap.index('--wrap-part') + 1], str(lane))
             self.assertEqual('--include-lifecycle' in wrap, lane == 2)
+            self.assertEqual('--case-jobs' in wrap, lane == 2)
+            if lane == 2:
+                self.assertEqual(wrap[wrap.index('--case-jobs') + 1], '2')
             mesh = self.results / f'p2p-lane-{lane}' / 'argv.txt'
             mesh_parts = {1: 'main', 3: 'long'}
             self.assertEqual(mesh.exists(), lane in mesh_parts)
