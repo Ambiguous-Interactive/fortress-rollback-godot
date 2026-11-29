@@ -8,6 +8,7 @@
 | Matching SAVE and LOAD bytes can share an error. | Changing the same byte in both callbacks left the ordered replay intact. The eight-player control now rejects it at operation 4364 with `wrapped partition noncanonical LOAD boundary`. | Compare the retained boundary against the independently rebuilt game state. |
 | Exact object checks after parsing can miss contradictory duplicate fields. | The focused floor and P2P parser tests initially reported `ValueError not raised` for two values of the same field. Both pass with the strict trace decoder. | Use the same duplicate-key rejection for source and Godot trace evidence. |
 | Rollback-only counts miss matching late releases. | Each engine observed 400 schedules, 409 LOADs, 160 one-slot matches and seven two-slot matches. The full emitted traces have the same SHA-256, `debce692aa9b6c84c459b7b5b18bad63b48db04c818d865499f99d2053a0233b`. | Record release groups that advance without LOAD alongside executed LOADs. |
+| A diagnostic change can leave a second launcher control stale. | Grouped qualification run `46214184318` rejected the lifecycle `pre_state` control at the new operation-specific prefix. The ordinary focused comparison and unit gate passed before the queue run. | Run an actual lifecycle case alongside the ordinary comparison after changing diagnostic prefixes. Keep each control tied to its intended operation. |
 
 The [oracle evidence guidance](../skills/testing/references/oracle-validation.md)
 now records the exact byte, independent snapshot and healthy-route checks.

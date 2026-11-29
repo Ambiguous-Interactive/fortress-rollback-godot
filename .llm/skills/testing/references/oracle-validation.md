@@ -55,6 +55,9 @@ that retains the final state while violating an intermediate frame.
 Use a confirmed replay for byte mutators. Report the first changed byte with
 either a stale or a valid recomputed checksum. Keep the diagnostic class stable
 during reduction and compare the complete detail on repeated execution.
+After changing a comparator diagnostic, run an ordinary case and a lifecycle
+case through their standalone launcher controls. Their mutation tables assert
+different error prefixes.
 Check a reported confirmation at delivery as well as after callbacks. Track
 the contiguous original inputs at each receiving endpoint independently and
 inject a false frontier while a row is still withheld.

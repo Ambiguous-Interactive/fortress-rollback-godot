@@ -35,7 +35,8 @@ def mutations_for(actual, expected):
         raise ValueError('lifecycle mutations need an embedded scenario')
     mutations = {
         'metric_bool': (lambda x: x['records'][0]['metrics'].update(frames_ahead=False), 'frames ahead: invalid integer'),
-        'pre_state': (lambda x: x['records'][0].update(pre_state='00' * len(bytes.fromhex(x['records'][0]['pre_state']))), 'lifecycle pre state')}
+        'pre_state': (lambda x: x['records'][0].update(pre_state='00' * len(bytes.fromhex(x['records'][0]['pre_state']))),
+                      'operation 0: lifecycle pre state [detail:')}
     for index, packet in enumerate(actual['packets']):
         if packet['semantic']['kind'] == 'quality_report':
             diagnostic = f'packet {index}: semantic mismatch'
