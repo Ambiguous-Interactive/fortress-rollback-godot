@@ -330,7 +330,17 @@ Eight-player relay receipts include warmup checkpoints from each browser.
 A checkpoint records exact sampled quality-report bytes at browser receipt,
 SDK delivery, and native enqueue on the same page clock. Its recipient,
 observation interval, queue samples, and cutoff remain available if the final
-renderer read times out. A missing observation can reflect sampling, eviction,
+renderer read times out. A focused failure receipt records the reporting page's sample cutoff in
+`relayExpiryTraffic.page_stage_coverage.capture_at_ms`. Its
+`evicted_through_ms` values identify the latest discarded observation on
+that direction in the raw, SDK and native stages. A null value means all
+recorded observations for that stage are retained. An absent value leaves
+retention unknown. The receipt marks `page_coverage` partial when a stage
+lost observations, its retention is unknown, or the sample cutoff does
+not strictly follow expiry. Retained observations still support positive
+matches in a partial capture.
+
+A missing observation can reflect sampling, eviction,
 or the end of observation. Identical repeated bytes can obscure per-packet
 latency. Native enqueue represents accepted input to the native socket queue.
 For the first two UUIDs in the sorted frozen roster, the second page also

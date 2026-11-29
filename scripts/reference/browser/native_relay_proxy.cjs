@@ -292,10 +292,17 @@ function relayExpiryTraffic(expiries, joined, pages, receive) {
       const anchor_candidates = anchor?.write ?? [];
       const anchor_write = anchor_candidates.length === 1 ? anchor_candidates[0] : null;
       const stages = ['raw', 'sdk', 'native'];
-      const marks = stages.map(stage => page?.streams?.[stage]?.[family]?.events);
-      const byOrdinal = Object.fromEntries(stages.map((stage, index) => [stage,
-        new Map((Array.isArray(marks[index]) ? marks[index] : []).map(event => [event?.ordinal, event]))]));
-      const page_coverage = page ? (marks.every(Array.isArray) ? 'retained' : 'partial') : matchedPages.length ? 'ambiguous' : 'unavailable';
+      const streams = stages.map(stage => page?.streams?.[stage]?.[family]);
+      const byOrdinal = Object.fromEntries(stages.map((stage, index) => {
+        const events = streams[index]?.events;
+        return [stage, new Map((Array.isArray(events) ? events : []).map(event => [event?.ordinal, event]))];
+      }));
+      const capture_at_ms = page?.capture_at_ms;
+      const eviction = streams.map(stream => stream?.evicted_through_ms?.[sender]);
+      const retained = Number.isFinite(capture_at_ms) && capture_at_ms > page_ms
+        && streams.every((stream, index) => Array.isArray(stream?.events) && eviction[index] === null);
+      const page_coverage = page ? (retained ? 'retained' : 'partial') : matchedPages.length ? 'ambiguous' : 'unavailable';
+      const page_stage_coverage = page && { capture_at_ms, evicted_through_ms: Object.fromEntries(stages.map((stage, index) => [stage, eviction[index]])) };
       const following_writes = anchor_write === null ? [] : link.flatMap(row => {
         const write = row.write.filter(ordinal => ordinal > anchor_write);
         if (row === anchor || !write.length) return [];
@@ -310,7 +317,7 @@ function relayExpiryTraffic(expiries, joined, pages, receive) {
       following_writes.sort((a, b) => a.write[0] - b.write[0]);
       const { lane, epoch, seq, envelope_sha256 } = packet;
       return { room, sender, recipient, family, page_ms, controller_ms, lane, epoch, seq, envelope_sha256, anchor_candidates, anchor_write,
-        page_coverage, following_writes };
+        page_coverage, page_stage_coverage: page_stage_coverage ?? undefined, following_writes };
     });
   });
 }
