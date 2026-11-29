@@ -260,11 +260,31 @@ bundle against the parity ledger: a `covered` + `supported` decision counts
 only when every `port_test_ids` entry names a result that passed and
 completed at the ledger's pinned source revision, on the bundle's declared
 engine gate, with its cited artifact present in the evidence directory and
-byte-identical to its recorded digest. The artifact must be a passing native
-launcher receipt for the checkout commit and pins. Its completed records
-must contain the mapped suite or case at the declared engine and seed.
-Pass `--godot` for the executable on the declared engine gate. The runner lists the declared suites and cases. Python
-receipt binding remains pending. The bundle's `run_id` is the canonical
+byte-identical to its recorded digest. The artifact must be a passing launcher
+receipt for the checkout commit and pins. For native Godot tests, the receipt
+must include the mapped suite or case at the declared engine and seed. Pass
+`--godot` for the executable that lists native cases on that engine gate.
+
+A Python unittest mapping names a tracked test file or an exact
+`path/to/test_file.py::TestClass.test_method`. The receipt records the whole
+file's discovered cases and their verdicts from one bounded fresh interpreter.
+The verifier lists the cases again using the same Python interpreter bytes.
+A case mapping requires that case to pass. A file mapping requires every case
+to pass. Python unittest receipts establish interpreter execution independently
+of Godot. For `scripts/oracle/spectator_runtime.py::check`, the spectator
+launcher receipt must include both production observations, all comparison
+groups and the controls on the declared Godot engine. The verifier checks the
+full source inventory, the pinned editor, the model and the raw Rust and Godot
+observations in the model launcher's `runtime/` directory. Model-only execution cannot verify that
+mapping. Use seed 0 for both Python receipt types.
+
+```sh
+python3 scripts/reference/python_coverage.py scripts/oracle/test_spectator_runtime.py --output "$evidence/unit"
+python3 scripts/oracle/spectator_launch.py --godot "$editor" --output "$evidence/model"
+```
+
+Use the model's output directory as the bundle's artifact directory. Keep
+`receipt.json` beside `runtime/` and copy `python-unittest.json` beside them. The bundle's `run_id` is the canonical
 digest of its results array and `ledger_sha256` pins the exact ledger bytes,
 so tampered results and bundles certified against an older ledger fail. With
 `semantic_audit_complete` set, the verifier rebuilds the inventory from the

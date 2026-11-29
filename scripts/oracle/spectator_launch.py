@@ -18,9 +18,11 @@ sys.path.insert(0, str(ROOT / 'scripts/reference'))
 from fetch import CACHE, digest, parse_manifest, sources  # noqa: E402
 from launch import git_identity, require_unchanged  # noqa: E402
 from receipt_arguments import OwnedReceiptParser  # noqa: E402
+from python_coverage import SPECTATOR_KIND  # noqa: E402
 from source_build import upstream_inventory  # noqa: E402
 from source_wire import wire_version  # noqa: E402
 from spectator_model import CONFIG, SPEC, check  # noqa: E402
+from spectator_coverage import source_inventory  # noqa: E402
 from tlc_artifact import ARTIFACT, ensure_jar  # noqa: E402
 
 
@@ -39,19 +41,12 @@ def run(args):
     receipt = args.output / 'receipt.json'
     receipt.unlink(missing_ok=True)
     identity = git_identity()
-    files = [*(ROOT / 'scripts/oracle').glob('*.py'), ROOT / 'tests/oracle/spectator_trace.gd',
-             *(ROOT / 'addons/fortress_rollback/core').glob('*.gd'),
-             *(ROOT / 'scripts/reference').glob('*.py'),
-             *(ROOT / 'scripts/oracle/rust').rglob('*.rs'),
-             ROOT / 'scripts/oracle/rust/Cargo.toml', ROOT / 'scripts/oracle/rust/Cargo.lock']
-    source_hashes = {str(p.relative_to(ROOT)): digest(p) for p in sorted(files)}
-    manifest_path = ROOT / 'docs/reference/pins.json'
-    manifest_bytes = manifest_path.read_bytes()
+    manifest_bytes = (ROOT / 'docs/reference/pins.json').read_bytes()
     manifest = parse_manifest(manifest_bytes)
-    files.append(manifest_path)
-    source_hashes['docs/reference/pins.json'] = hashlib.sha256(manifest_bytes).hexdigest()
     artifact = manifest['artifacts'][ARTIFACT]
     jar_source, jar_digest = ROOT / artifact['repository_path'], artifact['digest']
+    source_hashes = source_inventory(ROOT, artifact['repository_path'])
+    require_unchanged('pin manifest', hashlib.sha256(manifest_bytes).hexdigest(), source_hashes['docs/reference/pins.json'])
     revision = manifest['sources']['fortress']['revision']
     wire_version(revision)
     upstream = sources(manifest)['fortress']
@@ -59,8 +54,6 @@ def run(args):
     model_hashes = {path: digest(path) for path in model_paths}
     upstream_hashes = upstream_inventory(upstream) if args.godot else None
     ensure_jar(args.tlc_jar, jar_source, jar_digest)
-    files.append(jar_source)
-    source_hashes[str(jar_source.relative_to(ROOT))] = jar_digest
     formal = check(args.output, args.tlc_jar.resolve(), upstream=upstream)
     runtime = None
     if args.godot:
@@ -73,7 +66,7 @@ def run(args):
             raise ValueError('pinned spectator model changed during runtime projection')
     ensure_jar(args.tlc_jar, jar_source, jar_digest)
     require_unchanged('TLC artifact', jar_digest, formal['TLC_sha256'])
-    result = {'format': 1, 'complete': True, 'passed': True,
+    result = {'format': 1, 'kind': SPECTATOR_KIND, 'complete': True, 'passed': True,
               'upstream_revision': revision,
               'manifest_sha256': source_hashes['docs/reference/pins.json'],
               'commit': identity['commit'],
@@ -87,7 +80,7 @@ def run(args):
     require_unchanged('SpectatorSession model inventory', model_hashes, {path: digest(path) for path in model_paths})
     if upstream_hashes is not None:
         require_unchanged('upstream Rust source inventory', upstream_hashes, upstream_inventory(upstream))
-    require_unchanged('local source inventory', source_hashes, {str(p.relative_to(ROOT)): digest(p) for p in sorted(files)})
+    require_unchanged('local source inventory', source_hashes, source_inventory(ROOT, artifact['repository_path']))
     require_unchanged('repository identity', identity, git_identity())
     receipt.write_text(json.dumps(result, indent=2) + '\n')
     print(f"Spectator model parity: pinned {revision[:12]} {SPEC} verifies; unsafe mutant rejected")
