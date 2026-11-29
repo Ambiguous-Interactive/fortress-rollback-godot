@@ -2,7 +2,7 @@
 import unittest
 
 from p2p_contract import validate_scenario
-from p2p_shrink import DEFAULT_BUDGET, candidate, divergence_op, minimize, producer_op, rewrite, schedule_signature, with_cascades
+from p2p_shrink import DEFAULT_BUDGET, candidate, divergence_op, failure_key, minimize, producer_op, rewrite, schedule_signature, with_cascades
 
 
 def stub_counts(scenario):
@@ -95,6 +95,18 @@ class MinimizeTests(unittest.TestCase):
         best, diagnostic, _ = minimize(scenario, stub_counts(scenario), 'operation 2: confirmed_frame mismatch', probe)
         self.assertEqual([op['now_us'] for op in best['operations']], [2, 3, 4])
         self.assertEqual(diagnostic, 'operation 1: confirmed_frame mismatch')
+
+    # Value: protects=state detail can change without changing the failure gate; fails_when=context prevents reduction or unrelated payload is stripped;
+    # why_new=older diagnostics lacked structured state context; seam=none
+    def test_failure_key_strips_only_known_state_context(self):
+        for name in ('canonical callback state', 'lifecycle pre state', 'canonical post-operation state'):
+            with self.subTest(gate=name):
+                original = f'operation 8: {name} [detail: frame 4, 11 != 22]'
+                reduced = f'operation 2: {name} [detail: frame 1, 21 != 22]'
+                self.assertEqual(failure_key(original), failure_key(reduced))
+                self.assertNotEqual(failure_key(original), failure_key('operation 8: confirmed_frame mismatch'))
+        self.assertNotEqual(failure_key('packet 8: semantic mismatch [detail: a]'),
+                            failure_key('packet 2: semantic mismatch [detail: b]'))
 
     # Value: protects=memo injectivity; fails_when=distinct delay values or bytes share a memo slot and a never-probed candidate is skipped;
     # why_new=the shipped corpus raises repeated delay changes on one peer; seam=p2p_shrink.schedule_signature

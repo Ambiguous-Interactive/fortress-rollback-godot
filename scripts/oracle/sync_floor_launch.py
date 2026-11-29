@@ -24,7 +24,7 @@ from engine_path import resolve_engine
 from fetch import retain_verified_tree
 from receipt_arguments import OwnedReceiptParser
 from source_build import manifest_for_source, source_build_environment, upstream_inventory
-from source_wire import RECOVERY_REVISION, REVIEWED_REVISION
+from source_wire import RECOVERY_REVISION, REVIEWED_REVISION, decode_trace
 from sync_floor_contract import compare, first_acceptance_divergence
 from sync_floor_corpus import bundle, validate_bundle
 
@@ -243,7 +243,7 @@ def parse_godot(stdout, stderr):
     if any(marker in stdout + stderr for marker in ('SCRIPT ERROR:', 'ERROR:', 'Parse Error:')):
         raise ValueError('sync floor: Godot engine error')
     prefix = 'FORTRESS_SYNC_FLOOR_RESULT '
-    values = [json.loads(line[len(prefix):]) for line in stdout.splitlines() if line.startswith(prefix)]
+    values = [decode_trace(line[len(prefix):]) for line in stdout.splitlines() if line.startswith(prefix)]
     if len(values) != 1:
         raise ValueError('missing or duplicate floor completion')
     return values[0]

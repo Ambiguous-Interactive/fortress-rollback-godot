@@ -1,15 +1,14 @@
 extends SceneTree
 
-# Executes the canonical global-floor schedule through the shipped session for the
-# sync-floor oracle. Requests are consumed in order and never choose game callbacks;
-# floor and retained-row observations read the session's public floor and each
-# queue's own confirmed reads.
+# Executes external-input schedules through the shipped session and records actual callbacks.
+# Floor observations also inspect each queue's retained rows.
 const Session = preload("res://addons/fortress_rollback/core/session.gd")
 const Config = preload("res://addons/fortress_rollback/core/config.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 const SnapshotStatus = preload("res://addons/fortress_rollback/core/snapshot_status.gd")
 const PREFIX: String = "FORTRESS_SYNC_FLOOR_RESULT "
+const MAX_BUNDLE_CASES: int = 400
 const RECOVERY_REVISION: String = "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
 const REVIEWED_REVISION: String = "d124c89080004d96971a629bb0427056ee1805e3"
 const KIND_FIELDS: Dictionary = {
@@ -18,6 +17,7 @@ const KIND_FIELDS: Dictionary = {
 	"delay": ["player", "value"],
 	"observe": [],
 	"advance": [],
+	"advance_status": [],
 }
 
 
@@ -70,7 +70,6 @@ class Game:
 
 var _session: RefCounted
 var _game: RefCounted
-var _operations: Array = []
 var _error: String = ""
 
 
@@ -80,8 +79,8 @@ func _initialize() -> void:
 	if args.size() == 4 and args[0] == "--source-revision":
 		revision = args[1]
 		args = args.slice(2)
-	if args.size() != 2 or args[0] != "--artifact":
-		_error = "expected [--source-revision SHA] --artifact PATH"
+	if args.size() != 2 or args[0] not in ["--artifact", "--bundle"]:
+		_error = "expected [--source-revision SHA] --artifact PATH or --bundle PATH"
 		_fail(_error)
 		return
 	if revision not in [REVIEWED_REVISION, RECOVERY_REVISION]:
@@ -97,19 +96,50 @@ func _initialize() -> void:
 		_error = "artifact is not a JSON object"
 		_fail(_error)
 		return
-	_execute(parser.data, revision)
+	var result: Dictionary = {}
+	if args[0] == "--bundle":
+		result = _bundle(parser.data, revision)
+	else:
+		result = _execute(parser.data, revision)
 	if _error.is_empty():
-		print(PREFIX + JSON.stringify({"format": 1, "operations": _operations}))
+		print(PREFIX + JSON.stringify(result))
 		quit(0)
 	else:
 		_fail(_error)
 
 
-func _execute(source: Dictionary, revision: String) -> void:
+func _bundle(bundle: Dictionary, revision: String) -> Dictionary:
+	if bundle.size() != 2 or bundle.get("format") != 1 or not bundle.get("cases") is Array:
+		_error = "invalid bundle envelope"
+		return {}
+	var cases: Array = bundle["cases"]
+	if cases.is_empty() or cases.size() > MAX_BUNDLE_CASES:
+		_error = "invalid bundle case count"
+		return {}
+	var results: Array[Dictionary] = []
+	var seen: Dictionary = {}
+	for entry: Variant in cases:
+		if not entry is Dictionary or entry.size() != 2 or not entry.get("name") is String or not entry.get("scenario") is Dictionary:
+			_error = "invalid bundle case"
+			return {}
+		var name: String = entry["name"]
+		if name.is_empty() or seen.has(name):
+			_error = "empty or duplicate bundle case name"
+			return {}
+		seen[name] = true
+		var trace: Dictionary = _execute(entry["scenario"], revision)
+		if not _error.is_empty():
+			_error = "%s: %s" % [name, _error]
+			return {}
+		results.append({"name": name, "trace": trace})
+	return {"format": 1, "cases": results}
+
+
+func _execute(source: Dictionary, revision: String) -> Dictionary:
 	var problem: String = _artifact_problem(source, revision)
 	if not problem.is_empty():
 		_error = problem
-		return
+		return {}
 	var operations: Array = source["operations"]
 	var configuration: RefCounted = Config.new()
 	configuration.player_count = 3
@@ -127,12 +157,14 @@ func _execute(source: Dictionary, revision: String) -> void:
 	_session = Session.new()
 	if _session.configure(configuration) != Types.Code.OK:
 		_error = "session configuration rejected"
-		return
+		return {}
 	_game = Game.new()
+	var records: Array[Dictionary] = []
 	for index: int in range(operations.size()):
-		_operations.append(_operation(operations[index], index))
+		records.append(_operation(operations[index], index))
 		if not _error.is_empty():
-			return
+			return {}
+	return {"format": 1, "operations": records}
 
 
 func _artifact_problem(source: Dictionary, revision: String) -> String:
@@ -215,7 +247,10 @@ func _operation(source: Dictionary, index: int) -> Dictionary:
 			record["last_added"] = _session._queues[0]._last_added if record["ok"] else null
 		"observe":
 			record.merge(_observe())
-		"advance":
+		"advance", "advance_status":
+			var has_status: bool = source["kind"] == "advance_status"
+			if has_status:
+				record["pending_before"] = _session.status().pending_rollback_frame
 			var executed: RefCounted = _session.begin_advance()
 			var requests: Array = []
 			if executed.code == Types.Code.READY:
@@ -223,7 +258,12 @@ func _operation(source: Dictionary, index: int) -> Dictionary:
 				if not failure.is_empty():
 					_error = "operation %d: %s" % [index, failure]
 			record["advanced"] = executed.code == Types.Code.READY and _error.is_empty()
-			record["confirmed_frame"] = _session.status().confirmed_frame
+			var status: Types.Status = _session.status()
+			record["confirmed_frame"] = status.confirmed_frame
+			if has_status:
+				record["advance_code"] = Types.Code.find_key(executed.code)
+				record["current_frame"] = status.current_frame
+				record["pending_after"] = status.pending_rollback_frame
 			record["requests"] = requests
 		_:
 			_error = "operation %d: unknown kind" % index

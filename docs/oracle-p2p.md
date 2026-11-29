@@ -246,6 +246,15 @@ prefix. A temporal mutation swaps the first two confirmed samples, recomputes
 consistent callback states and checksums, and preserves every final peer state.
 It must still fail at operation zero's confirmed prefix.
 
+The `mesh_2_delay_0` process controls require different speculative bytes
+after each peer advances frame zero. Both peers must replay frame zero to
+the same canonical bytes once it is confirmed. The standalone comparator
+accepts that trace and rejects changes to callback order and input status.
+A changed confirmed callback byte must report the operation, peer, request frame, byte
+offset and both byte values with either a stale or a recomputed checksum.
+A separate unit control forces a checksum collision and still requires byte
+comparison.
+
 Both programs run twice in fresh processes. Standalone scenario validation
 rejects empty work, unknown fields, wrong input widths and malformed numeric
 values. Python validates embedded scenarios and every nested trace field before
@@ -298,9 +307,11 @@ every surviving reference is re-ranked against the shortened schedule. A
 rejected schedule is never probed twice, and the loop stops at a bounded
 execution budget. The minimized scenario is confirmed under the full gates —
 twice per side in fresh processes with raw compression validation — before the
-failure raises. The case's output directory keeps the minimized scenario, both
-confirmed traces, the raw validation, per-repeat logs and a report with the
-original and minimized first-divergence messages plus shrink statistics.
+failure raises. The case's output directory keeps the minimized scenario,
+the raw validation, per-repeat observations and a report with both diagnostics
+and shrink statistics. If Godot completes with malformed observer output,
+the report binds the raw logs. Both repeats must emit the same bytes and
+parser diagnostic.
 
 The two confirmation runs must reproduce the reduced diagnostic exactly.
 This check is conservative for diagnostics that include packet contents.
@@ -404,6 +415,7 @@ and wraps the 128-row queue.
 
 | Players | Slots per endpoint | Construction delays | Directed links |
 | ---: | --- | --- | ---: |
+| 2 | `[1,1]` | `[2,0]` | 2 |
 | 3 | `[2,1]` | `[2,0]` | 2 |
 | 4 | `[2,1,1]` | `[2,0,1]` | 6 |
 | 5 | `[2,2,1]` | `[2,0,1]` | 6 |
@@ -439,6 +451,7 @@ The [wrapped checksum case](#lifecycle-observations) covers lost mismatch events
 
 | Players and input width | Operations | Packets | Requests (Godot / Rust) | Largest packet row | Largest source compressed flight | Verified rows per endpoint |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 2 and 32 bytes | 918 | 612 | 930 / 932 | 32 bytes | 133 bytes | 151, 152 |
 | 3 and 32 bytes | 1,070 | 612 | 930 / 932 | 64 bytes | 262 bytes | 151, 152 |
 | 4 and 32 bytes | 2,447 | 1,836 | 1,544 / 1,547 | 64 bytes | 263 bytes | 150, 151, 150 |
 | 5 and 32 bytes | 2,599 | 1,836 | 1,544 / 1,547 | 64 bytes | 263 bytes | 150, 151, 150 |
@@ -488,19 +501,51 @@ jq '.cases[] | {name, operations, packets, godot_requests: .recovery_evidence.go
 sha256sum "$out/receipt.json"
 ```
 
-The launcher saves the submitted schedule, both runtimes' traces, and a bounded
-shrink report on differential failure. Replay the exact submitted schedule with
-these commands. To replay the minimized failure, set `scenario` to
-`$out/$case-minimized-scenario.json` when that artifact exists.
+The launcher saves the submitted schedule, both runtime traces and a bounded
+shrink report on differential failure. Replay a saved schedule with the same
+pinned source build and two fresh processes per runtime. Use a separate output
+directory to keep the original artifact available for another replay.
 
 ```sh
-scenario="${scenario:-$out/$case-scenario.json}"
-revision="$(jq -r '.sources.fortress.revision' docs/reference/pins.json)"
-.cache/reference/target/debug/p2p < "$scenario" > "$out/reproduced-source.json"
-"$editor" --headless --path . --script res://tests/oracle/p2p_trace.gd -- --scenario "$(realpath "$scenario")" > "$out/reproduced-godot.log"
-sed -n 's/^FORTRESS_P2P_RESULT //p' "$out/reproduced-godot.log" |
-  python3 scripts/oracle/p2p_validate.py --scenario "$scenario" --source-revision "$revision" --expected "$out/reproduced-source.json"
+python3 scripts/oracle/p2p_launch.py --offline --godot "$editor" \
+  --scenario "$out/$case-scenario.json" --output "$replay_out"
 ```
+
+To reproduce a known disagreement, pass the exact first diagnostic from the
+failure report. Add `--minimize` to reduce the schedule and verify the reduced
+diagnostic twice. The receipt records the original artifact hash, both trace
+hashes and the minimized report when requested. A changed diagnostic, a process
+failure or a clean comparison when a disagreement is required fails the command.
+
+```sh
+python3 scripts/oracle/p2p_launch.py --offline --godot "$editor" \
+  --scenario "$out/$case-scenario.json" --expect-divergence "$diagnostic" \
+  --minimize --output "$minimized_out"
+jq '.cases[0] | {outcome, diagnostic, minimized}' "$minimized_out/receipt.json"
+```
+
+A reproduced disagreement is recorded as `outcome: reproduced`. The receipt
+qualifies the reproduction and keeps that outcome distinct from `matched`.
+The new schedule is saved as `artifact-minimized-scenario.json`.
+
+## Seeded rotating faults
+
+Generate a new rotating-loss schedule from a decimal unsigned 64-bit seed and
+a player count from two through eight. The seed determines input bytes and the
+order of the affected directed links. The schedule retains real packet IDs,
+two rounds of withholding, release in reverse order and a duplicate delivery.
+Every directed link is exercised, and affected rows must be confirmed within
+six complete rounds after release.
+
+```sh
+python3 scripts/oracle/p2p_launch.py --offline --godot "$editor" \
+  --seed 7 --players 4 --output "$seed_out"
+jq '.cases[0] | {generation, scenario_sha256, source_sha256, actual_sha256}' "$seed_out/receipt.json"
+```
+
+The launch writes the seed alongside the runtime receipts and saves the full
+schedule as `mesh_4_mixed_fault_wrap-scenario.json` in this example. Use
+`--scenario` to replay those exact operations later.
 
 ## Non-power-of-two queue capacity
 
@@ -773,8 +818,31 @@ after release. Each cut direction holds six flights. The first changed rows
 land at operations 4336 and 4337 and cause LOADs of frames 132 and 133.
 The runtime may report input confirmation on delivery before its next
 simulation step replays the corrected rows. The receipt records both
-frontiers. The witness rejects a missing resume, a shifted LOAD target and
-confirmation while the original row is still withheld.
+frontiers. The witness rejects a missing resume, a shifted LOAD target,
+equal noncanonical SAVE and LOAD bytes, and confirmation while the original
+row is still withheld.
+
+The companion `partition_heal_wrap_2` through `partition_heal_wrap_7` cases use
+the same four-round cut and six-round recovery gate. Endpoint numbers are
+zero-based. Endpoint delays apply to all local slots on that endpoint.
+The last affected frame uses the larger delay of the two cut senders.
+
+| Players | Slots by endpoint | Delays by endpoint | Link cut in both directions |
+| --- | --- | --- | --- |
+| 2 | 1, 1 | 2, 0 | 0 and 1 |
+| 3 | 2, 1 | 0, 2 | 0 and 1 |
+| 4 | 2, 1, 1 | 1, 2, 0 | 0 and 2 |
+| 5 | 2, 2, 1 | 0, 1, 2 | 1 and 2 |
+| 6 | 2, 2, 1, 1 | 2, 0, 1, 0 | 0 and 3 |
+| 7 | 2, 2, 2, 1 | 0, 2, 1, 0 | 0 and 2 |
+
+The receipt records the actual held packet IDs and the first full recovery round
+where every endpoint confirms the affected prefix from canonical callbacks.
+Each healthy direction must deliver its newly stamped row in every cut round.
+A four-player control repeats an older row on a healthy link and delays the
+missing new row to the next round. The witness must report the missed round.
+The two-endpoint cases have no healthy directions during the cut.
+[#579](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/579)
 
 Source observations call public `network_stats()` and `frames_ahead()`.
 `network_stats()` returns `NotSynchronized` before one whole elapsed second.

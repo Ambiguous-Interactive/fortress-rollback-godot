@@ -52,16 +52,26 @@ Compare intermediate canonical prefixes against original submitted histories.
 A final checksum or accumulator sum can match after reordered inputs; replaying
 an oracle's own requests can preserve the same mistake. Keep a temporal mutation
 that retains the final state while violating an intermediate frame.
+Use a confirmed replay for byte mutators. Report the first changed byte with
+either a stale or a valid recomputed checksum. Keep the diagnostic class stable
+during reduction and compare the complete detail on repeated execution.
+After changing a comparator diagnostic, run an ordinary case and a lifecycle
+case through their standalone launcher controls. Their mutation tables assert
+different error prefixes.
 Check a reported confirmation at delivery as well as after callbacks. Track
 the contiguous original inputs at each receiving endpoint independently and
 inject a false frontier while a row is still withheld.
 For delayed endpoints, account for agreed startup padding when the first
-stamped sample arrives. Reconcile unaffected flights and reject input emissions
-outside the audited schedule. Bind the lost original row to both the dropped
+stamped sample arrives. Require the current stamped row on healthy routes
+during every cut round. A stale resend can leave the route's frontier frozen.
+Derive the recovery target from the affected senders' delays. Reconcile
+unaffected flights, reject emissions outside the schedule and bind the lost
+original row to both the dropped
 flight and its exact release. After that release, require a LOAD matching the
 saved boundary followed by an ADVANCE that replays the corrected frame and
-matches independent canonical bytes. Move the LOAD after that ADVANCE in a
-control so unchanged final state cannot stand in for an ordered repair.
+matches independent canonical bytes. Corrupt the retained SAVE and its LOAD
+together to test the independent boundary comparison. Move the LOAD after that
+ADVANCE in a control to test request order even when the final state matches.
 In shared-slot layouts, join lifecycle events and metrics by endpoint.
 Read handle-based source statistics through one registered remote slot per
 endpoint. Record the input receipt frontier and canonical applied frontier

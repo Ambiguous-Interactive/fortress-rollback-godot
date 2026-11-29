@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Exhaust the bounded two-slot delivery schedules through the Godot session."""
+from collections import Counter
+from copy import deepcopy
+from itertools import product
+import json
+from pathlib import Path
+
+from launch import CACHE, ROOT, digest, execute, git_identity, load_manifest, require_unchanged
+from contract import checksum
+from engine_path import resolve_engine
+from receipt_arguments import OwnedReceiptParser
+from sync_floor_corpus import INPUT_DELAY, INPUT_WIDTH, MAX_PREDICTION, PLAYERS, QUEUE_CAPACITY, simulate, state_bytes
+from sync_floor_launch import parse_godot
+
+
+OBSERVER = 'tests/oracle/sync_floor_trace.gd'
+FRAMES = MAX_PREDICTION + 1
+ADVANCE = 'advance_status'
+INITIAL_STATE = state_bytes(0, 8173, 0, 0)
+
+
+def schedules(revision):
+    prefixes = list(product((0, 1), repeat=2))
+    for first, second, left, right in product(range(FRAMES), range(FRAMES), prefixes, prefixes):
+        name = f'release-{first}-{second}-bits-{left[0]}{left[1]}-{right[0]}{right[1]}'
+        original = [(1 + frame % 2, left[frame] if frame < 2 else 0, right[frame] if frame < 2 else 0) for frame in range(FRAMES)]
+        operations = []
+        for frame in range(FRAMES):
+            operations.append(dict(kind='submit', player=0, frame=frame, bytes=f'{original[frame][0]:02x}'))
+            if frame == MAX_PREDICTION and MAX_PREDICTION in (first, second):
+                operations.append(dict(kind=ADVANCE))
+            for player, release in enumerate((first, second), 1):
+                if frame >= release:
+                    for incoming in range(0 if frame == release else frame, frame + 1):
+                        operations.append(dict(kind='receive', player=player, frame=incoming, bytes=f'{original[incoming][player]:02x}'))
+            operations.append(dict(kind=ADVANCE))
+        yield name, dict(format=1, upstream_revision=revision, players=PLAYERS, max_prediction=MAX_PREDICTION,
+                         queue_capacity=QUEUE_CAPACITY, input_width=INPUT_WIDTH, input_delay=INPUT_DELAY, operations=operations), original
+
+
+def prefix_states(rows):
+    states = [INITIAL_STATE]
+    for row in rows:
+        states.append(simulate(states[-1], row))
+    return states
+
+
+def callback(kind, frame, state, inputs=()):
+    return dict(kind=kind, frame=frame, state_bytes=state.hex(), checksum=checksum(state), inputs=list(inputs))
+
+
+def expected_trace(scenario, original):
+    actual = [[] for _ in range(PLAYERS)]
+    applied = []
+    records, states = [], set()
+    canonical = prefix_states(original)
+    for index, operation in enumerate(scenario['operations']):
+        kind = operation['kind']
+        record = dict(index=index, **operation)
+        records.append(record)
+        if kind != ADVANCE:
+            samples = actual[operation['player']]
+            if operation['frame'] != len(samples):
+                raise ValueError('noncontiguous authored delivery')
+            samples.append(int(operation['bytes'], 16))
+            record['accepted'] = True
+            if kind == 'submit':
+                record['scheduled'] = operation['frame']
+            continue
+
+        cursor = len(applied)
+        frontier = min(map(len, actual)) - 1
+        oldest = next((frame for frame, row in enumerate(applied)
+                       if any(frame < len(samples) and samples[frame] != row[player] for player, samples in enumerate(actual))), -1)
+        # Every unconfirmed slot has received no rows. Released slots stay current.
+        blocked = cursor == MAX_PREDICTION and frontier == -1
+        requests = []
+        if not blocked:
+            start = oldest if oldest >= 0 else cursor
+            state = prefix_states(applied[:start])[-1]
+            if oldest >= 0:
+                requests.append(callback('load', start, state))
+            del applied[start:]
+            for frame in range(start, cursor + 1):
+                if frame != oldest:
+                    requests.append(callback('save', frame, state))
+                known = [frame < len(samples) for samples in actual]
+                row = tuple(samples[frame] if known[player] else 0 for player, samples in enumerate(actual))
+                inputs = [dict(player=player, bytes=f'{value:02x}', status='confirmed' if known[player] else 'predicted')
+                          for player, value in enumerate(row)]
+                state = simulate(state, row)
+                applied.append(row)
+                requests.append(callback('advance', frame, state, inputs))
+                if frame <= frontier and state != canonical[frame + 1]:
+                    raise ValueError(f'canonical prefix diverges at frame {frame}')
+
+        record.update(advanced=not blocked, advance_code='PREDICTION_STALL' if blocked else 'READY',
+                      confirmed_frame=frontier, current_frame=len(applied), pending_before=oldest, pending_after=-1, requests=requests)
+        states.add((tuple(map(tuple, actual)), tuple(applied)))
+    if applied != original:
+        raise ValueError('schedule ended without the uninterrupted input prefix')
+    return dict(format=1, operations=records), states
+
+
+def check_trace(trace, expected, name):
+    if not isinstance(trace, dict) or set(trace) != {'format', 'operations'} or type(trace['format']) is not int or trace['format'] != 1:
+        raise ValueError(f'{name}: invalid trace envelope')
+    records = trace['operations']
+    if not isinstance(records, list) or len(records) != len(expected['operations']):
+        raise ValueError(f'{name}: missing or extra operations')
+    for index, (observed, wanted) in enumerate(zip(records, expected['operations'], strict=True)):
+        if not isinstance(observed, dict) or set(observed) != set(wanted):
+            raise ValueError(f'{name}: operation {index}: wrong fields')
+        for field in wanted:
+            if json.dumps(observed[field], sort_keys=True) != json.dumps(wanted[field], sort_keys=True):
+                raise ValueError(f'{name}: operation {index}: {field} expected {wanted[field]!r}, observed {observed[field]!r}')
+
+
+def controls(trace, name):
+    records = trace['operations']
+    stalled = next(row for row in records if row.get('advance_code') == 'PREDICTION_STALL')
+    corrected = next(row for row in records if row.get('pending_before', -1) >= 0)
+    speculative = next(row for row in records if row.get('advanced') and row['confirmed_frame'] == -1)
+    outcomes = {}
+    for control, row, field, mutate in (
+        ('advanced_while_full', stalled, 'advance_code', lambda row: row.update(advance_code='READY')),
+        ('early_confirmation', speculative, 'confirmed_frame', lambda row: row.update(confirmed_frame=0)),
+        ('wrong_load', corrected, 'requests', lambda row: row['requests'][0].update(frame=row['pending_before'] + 1)),
+        ('missing_callback', corrected, 'requests', lambda row: row['requests'].pop(1)),
+        ('wrong_predicted_byte', speculative, 'requests', lambda row: row['requests'][-1]['inputs'][1].update(bytes='01')),
+    ):
+        mutant = deepcopy(trace)
+        index = row['index']
+        mutate(mutant['operations'][index])
+        try:
+            check_trace(mutant, trace, name)
+        except ValueError as error:
+            prefix = f'{name}: operation {index}: {field} expected '
+            if not str(error).startswith(prefix):
+                raise
+            outcomes[control] = {'operation': index, 'field': field}
+        else:
+            raise ValueError(f'{name}: accepted {control}')
+    return outcomes
+
+
+def matching_release_sizes(operations):
+    cursor = 0
+    late_slots = set()
+    for row in operations:
+        if row['kind'] == 'receive' and row['frame'] < cursor:
+            late_slots.add(row['player'])
+        elif row['kind'] == ADVANCE:
+            if late_slots and row['advanced'] and all(request['kind'] != 'load' for request in row['requests']):
+                yield len(late_slots)
+            late_slots.clear()
+            cursor = row['current_frame']
+
+
+def source_hashes():
+    files = [ROOT / OBSERVER, ROOT / 'docs/reference/pins.json',
+             *(ROOT / 'addons/fortress_rollback/core').glob('*.gd'),
+             *(ROOT / 'scripts/oracle').glob('*.py'), *(ROOT / 'scripts/reference').glob('*.py')]
+    return {str(path.relative_to(ROOT)): digest(path) for path in sorted(files)}
+
+
+def run(args):
+    receipt = args.output / 'receipt.json'
+    receipt.unlink(missing_ok=True)
+    identity = git_identity()
+    sources = source_hashes()
+    revision = load_manifest()['sources']['fortress']['revision']
+    engine = resolve_engine(args.godot)
+    engine_hash = digest(engine)
+    authored = list(schedules(revision))
+    artifact = args.output / 'schedules.json'
+    artifact.write_text(json.dumps(dict(format=1, cases=[dict(name=name, scenario=scenario) for name, scenario, _ in authored])) + '\n')
+    artifact_hash = digest(artifact)
+    command = [str(engine), '--headless', '--path', str(ROOT), '--script', f'res://{OBSERVER}', '--',
+               '--source-revision', revision, '--bundle', str(artifact.resolve())]
+    observed = []
+    for repeat in (1, 2):
+        stdout, stderr = execute(command, args.output / f'godot-{repeat}.log')
+        result = parse_godot(stdout, stderr)
+        if (not isinstance(result, dict) or set(result) != {'format', 'cases'} or type(result['format']) is not int or result['format'] != 1
+                or not isinstance(result['cases'], list) or len(result['cases']) != len(authored)):
+            raise ValueError(f'repeat {repeat}: invalid prediction bundle result')
+        observed.append(result['cases'])
+
+    states = set()
+    matches = Counter()
+    attempts = stalls = loads = 0
+    outcomes = None
+    for (name, scenario, original), first, second in zip(authored, *observed, strict=True):
+        expected, reached = expected_trace(scenario, original)
+        for repeat, entry in enumerate((first, second), 1):
+            if not isinstance(entry, dict) or set(entry) != {'name', 'trace'} or entry['name'] != name:
+                raise ValueError(f'repeat {repeat}: missing or reordered case {name}')
+            check_trace(entry['trace'], expected, name)
+        trace = first['trace']
+        states.update(reached)
+        advances = [row for row in trace['operations'] if row['kind'] == ADVANCE]
+        attempts += len(advances)
+        stalls += sum(row['advance_code'] == 'PREDICTION_STALL' for row in advances)
+        loads += sum(request['kind'] == 'load' for row in advances for request in row['requests'])
+        matches.update(matching_release_sizes(trace['operations']))
+        if name == 'release-4-4-bits-10-01':
+            outcomes = controls(trace, name)
+    counts = dict(cases=len(authored), advance_attempts=attempts, stalls=stalls, loads=loads, distinct_advance_states=len(states),
+                  matching_single_slot_releases=matches[1], matching_two_slot_releases=matches[2])
+    if tuple(counts.values()) != (400, 2144, 144, 409, 109, 160, 7) or not outcomes:
+        raise ValueError(f'incomplete prediction coverage: {counts}')
+    path = args.output / 'godot-traces.json'
+    path.write_text(json.dumps(dict(format=1, cases=observed[0]), sort_keys=True) + '\n')
+    version, _ = execute([str(engine), '--version'], args.output / 'engine-version.log')
+    require_unchanged('prediction schedules', artifact_hash, digest(artifact))
+    require_unchanged('prediction sources', sources, source_hashes())
+    require_unchanged('prediction engine', engine_hash, digest(engine))
+    require_unchanged('repository identity', identity, git_identity())
+    receipt.write_text(json.dumps({'format': 1, 'passed': True, 'complete': True, **identity, **counts,
+                                   'upstream_revision': revision, 'engine': version.strip(), 'engine_sha256': engine_hash,
+                                   'fresh_processes': 2, 'source_sha256': sources, 'schedules_sha256': artifact_hash,
+                                   'traces_sha256': digest(path), 'controls': outcomes}, indent=2) + '\n')
+    print(f'prediction exploration: {counts}, {len(outcomes)} controls passed', flush=True)
+
+
+def main():
+    parser = OwnedReceiptParser(description=__doc__, receipt='receipt.json')
+    parser.add_argument('--godot', required=True)
+    parser.add_argument('--output', type=Path, default=CACHE / 'results/prediction-exhaustive')
+    args = parser.parse_args()
+    with parser.claim_output(args.output):
+        run(args)
+
+
+if __name__ == '__main__':
+    main()
