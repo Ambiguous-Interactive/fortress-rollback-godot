@@ -83,7 +83,7 @@ def wrapped_schedules(revision, input_delay=INPUT_DELAY):
     reads = {0: (0,), QUEUE_CAPACITY: (0, QUEUE_CAPACITY), retry_frame: (retry_frame - QUEUE_CAPACITY, retry_frame)}
     if input_delay:
         reused = retry_frame - QUEUE_CAPACITY
-        reads.update({input_delay: (0,), reused: (reused,)})
+        reads.update({input_delay: tuple(range(input_delay)), reused: (reused,)})
     for first, second, left, right in product(range(FRAMES), range(FRAMES), (False, True), (False, True)):
         name = f'wrapped-{first}-{second}-match-{int(left)}{int(right)}'
         local_samples = [1 + frame % 2 for frame in range(retry_frame + 3)]
@@ -267,10 +267,12 @@ def delayed_controls(trace):
     operations = trace['operations']
     first_submit = next(row for row in operations if row['kind'] == 'submit')
     first_advance = next(row for row in operations if row['kind'] == ADVANCE)
+    padding = next(row for row in operations if row['kind'] == CONFIRMED and row['player'] == 1 and row['frame'] == WRAPPED_INPUT_DELAY - 1)
     return (
         ('scheduled_without_delay', first_submit, 'scheduled', lambda row: row.update(scheduled=row['frame'])),
         ('sample_replaces_neutral_prefill', first_advance, 'requests',
          lambda row: row['requests'][-1]['inputs'][0].update(bytes=first_submit['bytes'])),
+        ('missing_remote_padding', padding, 'bytes', lambda row: row.update(bytes=None)),
         *wrapped_controls(trace),
     )
 
@@ -387,7 +389,7 @@ def run(args):
     delayed = run_profile(engine, revision, args.output, list(wrapped_schedules(revision, WRAPPED_INPUT_DELAY)), {
         'wrapped-4-4-match-00': delayed_controls,
     }, prefix='delayed-')
-    require_coverage('delayed', delayed, (100, 1936, 36, 176, 57, 60, 4, 4, 384), 5)
+    require_coverage('delayed', delayed, (100, 1936, 36, 176, 57, 60, 4, 4, 384), 6)
     version, _ = execute([str(engine), '--version'], args.output / 'engine-version.log')
     require_unchanged('prediction sources', sources, source_hashes())
     require_unchanged('prediction engine', engine_hash, executable_fingerprint(engine))

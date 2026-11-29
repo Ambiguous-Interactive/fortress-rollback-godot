@@ -12,7 +12,7 @@ on that revision. The open PR list was empty.
 
 Both pins produced byte-identical delayed traces. The two zero-delay
 traces match the previous baseline byte for byte.
-The five delayed controls cover the scheduled frame, neutral prefill,
+The six delayed controls cover the scheduled frame, local and remote prefill,
 the reused snapshot slot and both evicted input tags.
 
 The oracle guide now lists the tested delay-two scope. Its previous

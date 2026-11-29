@@ -251,11 +251,11 @@ Local samples submitted for frame N are scheduled at frame N+2. The
 first stamped receipt at frame two fills each remote queue's preceding
 rows with neutral input. The early repair loads frame three. Later
 corrections load frame thirteen in the same five-slot snapshot history.
-The witness reads both old input tags before overwrite and checks their
-replacement after ring reuse. It checks all canonical request bytes and input statuses. This profile
-observes 1,936 advance attempts, 57 projected states, 36 stalls and 176
-LOADs. Five controls check the scheduled frame, neutral prefill, stale
-snapshot and both evicted input tags.
+The witness reads each neutral row after prefill and both old tags before
+overwrite. It checks the replacements after ring reuse and compares every
+canonical request byte and input status. The profile observes 1,936 advance
+attempts, 57 projected states, 36 stalls and 176 LOADs. Six controls check the
+scheduled frame, local and remote prefill, stale snapshot and both evicted tags.
 
 Nightly runs each profile twice in fresh processes on each Godot pin and
 compares every observation with the independent expected trace. The output

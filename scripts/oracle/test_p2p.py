@@ -412,6 +412,8 @@ class P2PContractTests(unittest.TestCase):
         normalized_mutant = normalize(mutant)['packets'][0]['semantic']['frames']
         self.assertNotEqual(normalized_mutant, normalized_actual)
         self.assertNotEqual(normalized_mutant[0][-2:], normalized_actual[0][-2:])
+        normalized_actual[0] = '00' * 32
+        self.assertEqual(actual['packets'][0]['semantic']['frames'], [row])
 
     # Value: protects=the builder's and evidence gate's width guards; fails_when=a
     # hostile build width escapes the builder guard, or an evidence call accepts a
