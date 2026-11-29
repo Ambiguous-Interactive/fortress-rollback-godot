@@ -6,7 +6,7 @@ from itertools import product
 import json
 from pathlib import Path
 
-from launch import CACHE, ROOT, digest, execute, git_identity, load_manifest, require_unchanged
+from launch import CACHE, ROOT, digest, executable_fingerprint, execute, git_identity, load_manifest, require_unchanged
 from contract import checksum
 from engine_path import resolve_engine
 from receipt_arguments import OwnedReceiptParser
@@ -18,6 +18,15 @@ OBSERVER = 'tests/oracle/sync_floor_trace.gd'
 FRAMES = MAX_PREDICTION + 1
 ADVANCE = 'advance_status'
 INITIAL_STATE = state_bytes(0, 8173, 0, 0)
+
+
+def scenario(revision, operations):
+    return dict(format=1, upstream_revision=revision, players=PLAYERS, max_prediction=MAX_PREDICTION,
+                queue_capacity=QUEUE_CAPACITY, input_width=INPUT_WIDTH, input_delay=INPUT_DELAY, operations=operations)
+
+
+def receive(player, frame, original):
+    return dict(kind='receive', player=player, frame=frame, bytes=f'{original[frame][player]:02x}')
 
 
 def schedules(revision):
@@ -33,10 +42,35 @@ def schedules(revision):
             for player, release in enumerate((first, second), 1):
                 if frame >= release:
                     for incoming in range(0 if frame == release else frame, frame + 1):
-                        operations.append(dict(kind='receive', player=player, frame=incoming, bytes=f'{original[incoming][player]:02x}'))
+                        operations.append(receive(player, incoming, original))
             operations.append(dict(kind=ADVANCE))
-        yield name, dict(format=1, upstream_revision=revision, players=PLAYERS, max_prediction=MAX_PREDICTION,
-                         queue_capacity=QUEUE_CAPACITY, input_width=INPUT_WIDTH, input_delay=INPUT_DELAY, operations=operations), original
+        yield name, scenario(revision, operations), original
+
+
+def warm_schedules(revision):
+    """Begin with distinct confirmed nonzero rows, then withhold either remote suffix."""
+    initial = (17, 29)
+    releases = range(1, FRAMES + 1)
+    for first, second, left, right in product(releases, releases, (False, True), (False, True)):
+        name = f'warm-{first}-{second}-match-{int(left)}{int(right)}'
+        remaining = (initial[0] if left else 0, initial[1] if right else 0)
+        original = [(1 + frame % 2, *(initial if frame == 0 else remaining)) for frame in range(FRAMES)]
+        operations = []
+        for frame in range(FRAMES):
+            operations.append(dict(kind='submit', player=0, frame=frame, bytes=f'{original[frame][0]:02x}'))
+            for player, release in enumerate((first, second), 1):
+                if frame == 0 or frame > release:
+                    operations.append(receive(player, frame, original))
+                elif frame == release:
+                    operations.extend(receive(player, row, original) for row in range(1, frame + 1))
+            operations.append(dict(kind=ADVANCE))
+        if FRAMES in (first, second):
+            # Both a pure stall and a repair-only batch can leave the last sample staged.
+            for player, release in enumerate((first, second), 1):
+                if release == FRAMES:
+                    operations.extend(receive(player, row, original) for row in range(1, FRAMES))
+            operations.append(dict(kind=ADVANCE))
+        yield name, scenario(revision, operations), original
 
 
 def prefix_states(rows):
@@ -73,20 +107,20 @@ def expected_trace(scenario, original):
         frontier = min(map(len, actual)) - 1
         oldest = next((frame for frame, row in enumerate(applied)
                        if any(frame < len(samples) and samples[frame] != row[player] for player, samples in enumerate(actual))), -1)
-        # Every unconfirmed slot has received no rows. Released slots stay current.
-        blocked = cursor == MAX_PREDICTION and frontier == -1
+        blocked = cursor - max(0, frontier) >= MAX_PREDICTION
         requests = []
-        if not blocked:
+        if oldest >= 0 or not blocked:
             start = oldest if oldest >= 0 else cursor
             state = prefix_states(applied[:start])[-1]
             if oldest >= 0:
                 requests.append(callback('load', start, state))
             del applied[start:]
-            for frame in range(start, cursor + 1):
+            stop = cursor if blocked else cursor + 1
+            for frame in range(start, stop):
                 if frame != oldest:
                     requests.append(callback('save', frame, state))
                 known = [frame < len(samples) for samples in actual]
-                row = tuple(samples[frame] if known[player] else 0 for player, samples in enumerate(actual))
+                row = tuple(samples[frame] if known[player] else (samples[-1] if samples else 0) for player, samples in enumerate(actual))
                 inputs = [dict(player=player, bytes=f'{value:02x}', status='confirmed' if known[player] else 'predicted')
                           for player, value in enumerate(row)]
                 state = simulate(state, row)
@@ -95,7 +129,8 @@ def expected_trace(scenario, original):
                 if frame <= frontier and state != canonical[frame + 1]:
                     raise ValueError(f'canonical prefix diverges at frame {frame}')
 
-        record.update(advanced=not blocked, advance_code='PREDICTION_STALL' if blocked else 'READY',
+        completion = ('PREDICTION_STALL' if blocked else 'OK') if requests else None
+        record.update(advanced=not blocked, advance_code='READY' if requests else 'PREDICTION_STALL', completion_code=completion,
                       confirmed_frame=frontier, current_frame=len(applied), pending_before=oldest, pending_after=-1, requests=requests)
         states.add((tuple(map(tuple, actual)), tuple(applied)))
     if applied != original:
@@ -117,19 +152,34 @@ def check_trace(trace, expected, name):
                 raise ValueError(f'{name}: operation {index}: {field} expected {wanted[field]!r}, observed {observed[field]!r}')
 
 
-def controls(trace, name):
+def cold_controls(trace):
     records = trace['operations']
     stalled = next(row for row in records if row.get('advance_code') == 'PREDICTION_STALL')
     corrected = next(row for row in records if row.get('pending_before', -1) >= 0)
     speculative = next(row for row in records if row.get('advanced') and row['confirmed_frame'] == -1)
-    outcomes = {}
-    for control, row, field, mutate in (
+    return (
         ('advanced_while_full', stalled, 'advance_code', lambda row: row.update(advance_code='READY')),
         ('early_confirmation', speculative, 'confirmed_frame', lambda row: row.update(confirmed_frame=0)),
         ('wrong_load', corrected, 'requests', lambda row: row['requests'][0].update(frame=row['pending_before'] + 1)),
         ('missing_callback', corrected, 'requests', lambda row: row['requests'].pop(1)),
         ('wrong_predicted_byte', speculative, 'requests', lambda row: row['requests'][-1]['inputs'][1].update(bytes='01')),
-    ):
+    )
+
+
+def warm_controls(trace):
+    # This schedule corrects the first remote's prediction at the stall boundary
+    # while the second remote still withholds its suffix.
+    prediction = next(row for row in trace['operations'] if row.get('current_frame') == 2)
+    repair = next(row for row in trace['operations'] if row.get('advance_code') == 'READY' and not row['advanced'])
+    return (
+        ('neutralized_warm_prediction', prediction, 'requests', lambda row: row['requests'][-1]['inputs'][1].update(bytes='00')),
+        ('advance_during_repair_only', repair, 'advanced', lambda row: row.update(advanced=True)),
+    )
+
+
+def controls(trace, name, mutations):
+    outcomes = {}
+    for control, row, field, mutate in mutations:
         mutant = deepcopy(trace)
         index = row['index']
         mutate(mutant['operations'][index])
@@ -172,8 +222,8 @@ def run(args):
     sources = source_hashes()
     revision = load_manifest()['sources']['fortress']['revision']
     engine = resolve_engine(args.godot)
-    engine_hash = digest(engine)
-    authored = list(schedules(revision))
+    engine_hash = executable_fingerprint(engine)
+    authored = [*schedules(revision), *warm_schedules(revision)]
     artifact = args.output / 'schedules.json'
     artifact.write_text(json.dumps(dict(format=1, cases=[dict(name=name, scenario=scenario) for name, scenario, _ in authored])) + '\n')
     artifact_hash = digest(artifact)
@@ -191,7 +241,8 @@ def run(args):
     states = set()
     matches = Counter()
     attempts = stalls = loads = 0
-    outcomes = None
+    repair_only = warm_predictions = 0
+    outcomes = {}
     for (name, scenario, original), first, second in zip(authored, *observed, strict=True):
         expected, reached = expected_trace(scenario, original)
         for repeat, entry in enumerate((first, second), 1):
@@ -202,24 +253,32 @@ def run(args):
         states.update(reached)
         advances = [row for row in trace['operations'] if row['kind'] == ADVANCE]
         attempts += len(advances)
-        stalls += sum(row['advance_code'] == 'PREDICTION_STALL' for row in advances)
+        stalls += sum(not row['advanced'] for row in advances)
+        repair_only += sum(not row['advanced'] and bool(row['requests']) for row in advances)
+        warm_predictions += sum(
+            any(sample['status'] == 'predicted' and sample['bytes'] != '00' for sample in request['inputs'])
+            for row in advances for request in row['requests'])
         loads += sum(request['kind'] == 'load' for row in advances for request in row['requests'])
         matches.update(matching_release_sizes(trace['operations']))
         if name == 'release-4-4-bits-10-01':
-            outcomes = controls(trace, name)
+            outcomes.update(controls(trace, name, cold_controls(trace)))
+        if name == 'warm-4-5-match-00':
+            outcomes.update(controls(trace, name, warm_controls(trace)))
     counts = dict(cases=len(authored), advance_attempts=attempts, stalls=stalls, loads=loads, distinct_advance_states=len(states),
-                  matching_single_slot_releases=matches[1], matching_two_slot_releases=matches[2])
-    if tuple(counts.values()) != (400, 2144, 144, 409, 109, 160, 7) or not outcomes:
+                  matching_single_slot_releases=matches[1], matching_two_slot_releases=matches[2],
+                  repair_only_attempts=repair_only, warm_prediction_callbacks=warm_predictions)
+    if tuple(counts.values()) != (500, 2680, 180, 485, 146, 220, 11, 4, 284) or len(outcomes) != 7:
         raise ValueError(f'incomplete prediction coverage: {counts}')
     path = args.output / 'godot-traces.json'
     path.write_text(json.dumps(dict(format=1, cases=observed[0]), sort_keys=True) + '\n')
     version, _ = execute([str(engine), '--version'], args.output / 'engine-version.log')
     require_unchanged('prediction schedules', artifact_hash, digest(artifact))
     require_unchanged('prediction sources', sources, source_hashes())
-    require_unchanged('prediction engine', engine_hash, digest(engine))
+    require_unchanged('prediction engine', engine_hash, executable_fingerprint(engine))
     require_unchanged('repository identity', identity, git_identity())
     receipt.write_text(json.dumps({'format': 1, 'passed': True, 'complete': True, **identity, **counts,
-                                   'upstream_revision': revision, 'engine': version.strip(), 'engine_sha256': engine_hash,
+                                   'upstream_revision': revision, 'engine': version.strip(), 'engine_sha256': engine_hash['sha256'],
+                                   'engine_identity': engine_hash,
                                    'fresh_processes': 2, 'source_sha256': sources, 'schedules_sha256': artifact_hash,
                                    'traces_sha256': digest(path), 'controls': outcomes}, indent=2) + '\n')
     print(f'prediction exploration: {counts}, {len(outcomes)} controls passed', flush=True)

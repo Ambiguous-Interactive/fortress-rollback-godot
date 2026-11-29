@@ -8,7 +8,7 @@ const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 const SnapshotStatus = preload("res://addons/fortress_rollback/core/snapshot_status.gd")
 const PREFIX: String = "FORTRESS_SYNC_FLOOR_RESULT "
-const MAX_BUNDLE_CASES: int = 400
+const MAX_BUNDLE_CASES: int = 500
 const RECOVERY_REVISION: String = "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
 const REVIEWED_REVISION: String = "d124c89080004d96971a629bb0427056ee1805e3"
 const KIND_FIELDS: Dictionary = {
@@ -249,16 +249,20 @@ func _operation(source: Dictionary, index: int) -> Dictionary:
 			record.merge(_observe())
 		"advance", "advance_status":
 			var has_status: bool = source["kind"] == "advance_status"
+			var current: int = -1
 			if has_status:
-				record["pending_before"] = _session.status().pending_rollback_frame
+				var before: Types.Status = _session.status()
+				current = before.current_frame
+				record["pending_before"] = before.pending_rollback_frame
+				record["completion_code"] = null
 			var executed: RefCounted = _session.begin_advance()
 			var requests: Array = []
 			if executed.code == Types.Code.READY:
-				var failure: String = _consume(executed.batch, requests)
+				var failure: String = _consume(executed.batch, requests, record)
 				if not failure.is_empty():
 					_error = "operation %d: %s" % [index, failure]
-			record["advanced"] = executed.code == Types.Code.READY and _error.is_empty()
 			var status: Types.Status = _session.status()
+			record["advanced"] = executed.code == Types.Code.READY and _error.is_empty() and (not has_status or status.current_frame > current)
 			record["confirmed_frame"] = status.confirmed_frame
 			if has_status:
 				record["advance_code"] = Types.Code.find_key(executed.code)
@@ -291,19 +295,21 @@ func _observe() -> Dictionary:
 	return {"floor": floor_value, "players": players}
 
 
-func _consume(batch: RefCounted, requests: Array) -> String:
+func _consume(batch: RefCounted, requests: Array, record: Dictionary) -> String:
 	var request: RefCounted = batch.next_request()
 	while request != null:
 		if requests.size() >= 4000:
 			return "unbounded request batch"
-		var failure: String = _request(request, requests)
+		var failure: String = _request(request, requests, record)
 		if not failure.is_empty():
 			return failure
 		request = batch.next_request()
+		if request != null and record.get("completion_code") == "PREDICTION_STALL":
+			return "prediction stall completed before the final request"
 	return ""
 
 
-func _request(request: RefCounted, requests: Array) -> String:
+func _request(request: RefCounted, requests: Array, record: Dictionary) -> String:
 	var kind: String = ""
 	var inputs: Array = []
 	var checksum: PackedByteArray = PackedByteArray()
@@ -346,7 +352,10 @@ func _request(request: RefCounted, requests: Array) -> String:
 		_:
 			failure = "unknown request kind"
 	var completion: RefCounted = _session.complete_request(request.batch_id, request.request_id, failure.is_empty(), checksum)
-	if not failure.is_empty() or completion.code != Types.Code.OK:
+	if record.has("completion_code"):
+		record["completion_code"] = Types.Code.find_key(completion.code)
+	var repaired_without_advance: bool = record.has("completion_code") and request.kind == Types.Kind.ADVANCE and completion.code == Types.Code.PREDICTION_STALL
+	if not failure.is_empty() or (completion.code != Types.Code.OK and not repaired_without_advance):
 		return "%s (completion %s)" % [failure, Types.Code.find_key(completion.code)]
 	requests.append({"kind": kind, "frame": request.frame, "state_bytes": _game.bytes().hex_encode(), "checksum": _game.checksum(), "inputs": inputs})
 	return ""

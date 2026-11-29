@@ -181,23 +181,32 @@ the same check on both engine pins.
 python3 scripts/oracle/prediction_exhaustive.py --godot "$editor" --output "$out"
 ```
 
-Both remote slots release independently on turns zero through four. Each slot
-releases its withheld inputs in frame order and then delivers one actual row per
-turn. All four binary prefixes of length two are covered per slot. Later remote
-rows are zero. The local slot alternates between one and two. These bounds give
-400 schedules of five completed frames each. When a slot waits until turn four,
-the staged local sample must stall once before that turn's remote rows arrive.
+In 400 schedules, both remote slots begin with no received input and release
+independently on turns zero through four. Each slot releases its withheld rows
+in frame order, then delivers one actual row per turn. The first two rows cover
+every binary prefix per slot. Later rows are zero. A slot that waits until turn
+four forces a stall before that turn's remote rows arrive.
 
-The witness checks the actual advance result, receipt frontier, earliest
+In 100 more schedules, both remote slots confirm a distinct nonzero input at
+frame zero. Each withholds its suffix until turns one through five, then either
+repeats its frame-zero value or changes to zero. A turn-five release arrives
+after the first attempt to advance frame four. If one slot releases changed
+input during that attempt and the other still withholds its rows, the session
+repairs the old frames and reports `PREDICTION_STALL` at batch completion.
+The retry uses the same staged local sample. Each schedule completes five
+frames while the local slot alternates between one and two.
+
+The witness checks advance admission, batch completion, receipt frontier, earliest
 rollback target, ordered SAVE/LOAD/ADVANCE callbacks and canonical game bytes.
 An independent uninterrupted history supplies the confirmed prefixes. The
 bounded state count projects each advance attempt onto the received and applied
-input histories. It reaches 109 distinct states across 2,144 attempts, with
-144 stalls and 409 LOADs. A matching late release advances without LOAD in
-160 single-slot cases and seven two-slot cases. The latest release sustains
-exactly four speculative frames and then confirms the entire sequence.
-Five controls change the stall code, confirmation frontier, LOAD target,
-callback inventory or predicted byte. Each must fail on its changed operation.
+input histories. It reaches 146 distinct states across 2,680 attempts, with
+176 stalls without callbacks, four stalled attempts that repair history, and
+485 LOADs. The callbacks include 284 advances with nonzero predicted input.
+A matching late release advances without LOAD in 220 single-slot cases and 11
+two-slot cases. Seven controls cover the stall code, confirmation frontier,
+LOAD target, callback inventory, cold and warm prediction bytes, and a false
+advance claim after repair. Each fails on its changed operation.
 
 Nightly runs two fresh processes on each Godot pin and compares each
 observation with the same independent expected trace. The output contains
