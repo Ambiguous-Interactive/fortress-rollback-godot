@@ -1,13 +1,27 @@
 """Independent handshake harness rejects corrupt, partial and ambiguous evidence."""
 import unittest
 from copy import deepcopy
-from handshake_contract import compare, packet, version, wide, project, raw_negative_controls
-from handshake_launch import scenarios
+from handshake_contract import compare, packet, version, wide, project, raw_negative_controls, strict_match
+from handshake_launch import parse_godot, scenarios
 from handshake_formal import validate_begin
 from source_wire import RECOVERY_REVISION, REVIEWED_REVISION
 
 
 class HandshakeContractTests(unittest.TestCase):
+    def test_godot_result_rejects_conflicting_fields(self):
+        prefix = 'FORTRESS_HANDSHAKE_RESULT '
+        self.assertEqual(parse_godot(prefix + '{"format":1,"records":[]}', ''), {'format': 1, 'records': []})
+        with self.assertRaisesRegex(ValueError, 'duplicate trace field: token'):
+            parse_godot(prefix + '{"format":1,"records":[{"token":"first","token":"second"}]}', '')
+
+    def test_source_repeat_rejects_equal_numeric_alias(self):
+        original = self.raw_fixture()
+        for value in (True, 1.0):
+            mutated = dict(original, format=value)
+            self.assertEqual(mutated, original)
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'upstream repeat.format: wrong type'):
+                strict_match(mutated, original, 'upstream repeat')
+
     # Value: protects=strict cross-language evidence; fails_when=bool/float substitute integers; why_new=JSON equality aliases numbers; seam=none
     def test_wide_integer_types(self):
         for value in (True, 1.0, -1, 1 << 64):

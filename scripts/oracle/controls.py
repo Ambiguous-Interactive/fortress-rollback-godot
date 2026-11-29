@@ -4,7 +4,7 @@ import json
 import subprocess
 
 from contract import checksum, initial_game_state
-from source_wire import RECOVERY_REVISION, REVIEWED_REVISION
+from source_wire import RECOVERY_REVISION, REVIEWED_REVISION, decode_trace
 
 
 def mutate_load_state(trace):
@@ -15,23 +15,15 @@ def mutate_load_state(trace):
     request.update(state_bytes=data.hex(), checksum=checksum(data))
 
 
-def validate_load_failure(stdout, before_load):
+def validate_game_failure(stdout, diagnostic=None, request_count=None):
     prefix = 'FORTRESS_ORACLE_GAME_RESULT '
-    records = [json.loads(line[len(prefix):]) for line in stdout.splitlines() if line.startswith(prefix)]
-    if len(records) != 1 or type(records[0].get('request_count')) is not int or records[0]['request_count'] != before_load:
-        raise ValueError('load control failed outside the selected load boundary')
-    errors = records[0].get('errors')
-    if not isinstance(errors, list) or not any(isinstance(error, str) and 'state mismatch' in error for error in errors):
-        raise ValueError('load control failed without canonical snapshot comparison')
-
-
-def validate_game_failure(stdout, diagnostic, request_count=None):
-    prefix = 'FORTRESS_ORACLE_GAME_RESULT '
-    records = [json.loads(line[len(prefix):]) for line in stdout.splitlines() if line.startswith(prefix)]
+    records = [decode_trace(line[len(prefix):]) for line in stdout.splitlines() if line.startswith(prefix)]
     if len(records) != 1 or records[0].get('passed') is not False or records[0].get('complete') is not True:
         raise ValueError('game control lacks checked failure completion')
     errors = records[0].get('errors')
-    if not isinstance(errors, list) or not any(isinstance(error, str) and diagnostic in error for error in errors):
+    if not isinstance(errors, list) or not errors or any(type(error) is not str for error in errors):
+        raise ValueError('game control lacks errors')
+    if diagnostic is not None and not any(diagnostic in error for error in errors):
         raise ValueError('game control failed without its intended diagnostic')
     if request_count is not None and (type(records[0].get('request_count')) is not int or records[0]['request_count'] != request_count):
         raise ValueError('game control failed outside its intended boundary')
@@ -68,6 +60,16 @@ def negative_controls(binary, engine_command, scenario, trace, directory, enviro
                json.dumps(value), 'oracle:', 2)
     advance_operation = next(op for op in trace['operations'] if any(req['kind'] == 'load' for req in op['requests']))
     load_index = advance_operation['index']
+    before_load = sum(len(op['requests']) for op in trace['operations'][:load_index])
+    before_load += next(i for i, request in enumerate(advance_operation['requests']) if request['kind'] == 'load')
+    count = sum(len(op['requests']) for op in trace['operations'])
+    expected = {
+        'state': ('state mismatch', count),
+        'checksum': ('checksum mismatch', count),
+        'empty_operations': ('scenario: empty or oversized operations', 0),
+        'foreign_revision': ('trace: revision differs from scenario', 0),
+        'load_state': ('state mismatch', before_load),
+    }
     initial = initial_game_state(scenario['players'], scenario['format'])
     game_mutations = {
         'foreign_revision': lambda x: x.update(upstream_revision=other_revision),
@@ -90,15 +92,5 @@ def negative_controls(binary, engine_command, scenario, trace, directory, enviro
         result = reject(engine_command + ['--', '--trace', str(path.resolve())],
                directory / f'control-game-{name}.log', environment,
                expected_prefix='"passed":false', expected_exit=1)
-        if name in ('state', 'checksum'):
-            count = sum(len(op['requests']) for op in trace['operations'])
-            validate_game_failure(result.stdout, 'state mismatch' if name == 'state' else 'checksum mismatch', count)
-        elif name == 'empty_operations':
-            validate_game_failure(result.stdout, 'scenario: empty or oversized operations', 0)
-        elif name == 'foreign_revision':
-            validate_game_failure(result.stdout, 'trace: revision differs from scenario', 0)
-        if name == 'load_state':
-            before_load = sum(len(op['requests']) for op in trace['operations'][:load_index])
-            before_load += next(i for i, request in enumerate(advance_operation['requests']) if request['kind'] == 'load')
-            validate_load_failure(result.stdout, before_load)
+        validate_game_failure(result.stdout, *expected.get(name, ()))
     return list(scenario_mutations) + list(game_mutations)

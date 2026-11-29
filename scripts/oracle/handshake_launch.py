@@ -7,8 +7,8 @@ import subprocess
 from copy import deepcopy
 import sys
 
-from handshake_contract import compare, project, negative_controls, raw_negative_controls
-from launch import ROOT, execute, git_identity, require_unchanged
+from handshake_contract import compare, project, negative_controls, raw_negative_controls, strict_match
+from launch import ROOT, execute, executable_fingerprint, git_identity, require_unchanged
 from handshake_formal import check as check_formal
 from tlc_artifact import ARTIFACT, ensure_jar
 from fetch import digest, parse_manifest, sources
@@ -53,7 +53,37 @@ def parse_godot(stdout, stderr):
     rows = [line[len(prefix):] for line in stdout.splitlines() if line.startswith(prefix)]
     if len(rows) != 1:
         raise ValueError('missing/duplicate Godot completion')
-    return json.loads(rows[0])
+    return decode_trace(rows[0])
+
+
+def duplicate_identity_control(actual, expected, output):
+    accepted = set()
+    sent = []
+    for index, record in enumerate(actual['records']):
+        for position, transition in enumerate(record['transitions']):
+            token = transition['token']
+            if transition['action'] == 'send_request' and transition['disposition'] == 'fresh':
+                sent.append(token)
+            if transition['action'] != 'handle_reply':
+                continue
+            if transition['disposition'] == 'accepted':
+                accepted.add(token)
+            if transition['disposition'] == 'duplicate':
+                if token not in accepted or not (outstanding := [value for value in sent if value not in accepted]):
+                    raise ValueError('duplicate control requires an accepted echo and another outstanding token')
+                mutated = deepcopy(actual)
+                mutated['records'][index]['transitions'][position]['token'] = outstanding[0]
+                path = output / 'control-duplicate-reply-token.json'
+                path.write_text(json.dumps(mutated, indent=2) + '\n', encoding='utf-8')
+                label = f'operation {index}.transitions[{position}].token'
+                try:
+                    compare(mutated, expected)
+                except ValueError as error:
+                    if not str(error).startswith(label + ': expected '):
+                        raise ValueError('duplicate identity control failed outside its changed token') from error
+                    return {'record': index, 'diagnostic': str(error), 'mutated_trace_sha256': digest(path)}
+                raise ValueError('duplicate identity control survived')
+    raise ValueError('duplicate identity control requires an observed duplicate')
 
 
 
@@ -93,6 +123,7 @@ def run(args):
     receipt.unlink(missing_ok=True)
     identity = git_identity()
     engine = resolve_engine(args.godot)
+    engine_fingerprint = executable_fingerprint(engine)
     formal_on = args.formal == 'on'
     files = [* (ROOT / 'addons/fortress_rollback/protocol').glob('*.gd'), ROOT / 'tests/oracle/handshake_trace.gd',
              *Path(__file__).parent.glob('*.py'), ROOT / 'scripts/oracle/rust/src/bin/handshake.rs',
@@ -127,7 +158,9 @@ def run(args):
     execute([str(cargo), '+' + manifest['rust']['version'], 'build', '--locked', '--offline', '--manifest-path',
              str(cargo_manifest), '--bin', 'handshake', '--features', 'handshake-oracle'], args.output / 'build.log', timeout=600, environment=environment)
     binary = CACHE / 'target/debug/handshake'
+    binary_fingerprint = executable_fingerprint(binary)
     evidence = []; formal = None
+    duplicate_control = None
     for name, scenario in scenarios(source_revision=source_revision).items():
         submitted = args.output / f'{name}-scenario.json'; submitted.write_text(json.dumps(scenario, indent=2) + '\n')
         outputs = []
@@ -136,8 +169,7 @@ def run(args):
             if stderr.strip():
                 raise ValueError('upstream unexpected stderr')
             outputs.append(decode_trace(stdout))
-        if outputs[0] != outputs[1]:
-            raise ValueError('upstream fresh process divergence')
+        strict_match(outputs[1], outputs[0], 'upstream fresh process divergence')
         fixture, expected = project(outputs[0], scenario, source_revision=source_revision)
         raw_path = args.output / f'{name}-upstream.json'; raw_path.write_text(json.dumps(outputs[0], indent=2) + '\n')
         fixture_path = args.output / f'{name}-godot.json'; fixture_path.write_text(json.dumps(fixture, indent=2) + '\n')
@@ -149,6 +181,8 @@ def run(args):
         if actuals[0] != actuals[1]:
             raise ValueError('Godot fresh process divergence')
         actual_path = args.output / f'{name}-actual.json'; actual_path.write_text(json.dumps(actuals[0], indent=2) + '\n')
+        if name == 'model_matching':
+            duplicate_control = duplicate_identity_control(actuals[0], expected, args.output)
         if name == 'model_matching' and formal_on:
             formal = check_formal(actuals[0], args.output, args.tlc_jar.resolve(), upstream=trees['fortress'], jar_digest=jar_digest)
             mutant = deepcopy(actuals[0])
@@ -175,6 +209,8 @@ def run(args):
     require_unchanged('upstream source inventory', upstream_hashes, upstream_inventory(trees['fortress']))
     require_unchanged('Cargo adapter inventory', adapter_hashes, upstream_inventory(cargo_manifest.parent))
     require_unchanged('repository identity', identity, git_identity())
+    require_unchanged('Rust oracle executable', binary_fingerprint, executable_fingerprint(binary))
+    require_unchanged('Godot executable', engine_fingerprint, executable_fingerprint(engine))
     receipt.write_text(json.dumps({'format': 1, 'complete': True, 'passed': True,
         'upstream_revision': manifest['sources']['fortress']['revision'],
         'upstream_archive_sha256': manifest['sources']['fortress']['archive']['digest'], 'upstream_source_sha256': upstream_hashes,
@@ -183,8 +219,9 @@ def run(args):
         'working_tree_dirty': identity['working_tree_dirty'],
         'engine': engine_version.strip(), 'cargo': cargo_version.strip(), 'rustc': rust_version.strip(),
         'features': ['handshake-oracle', 'fortress-rollback/trace-validation'], 'default_features': False,
-        'formal': formal, 'formal_skipped': not formal_on, 'malformed_controls': malformed, 'binary_sha256': digest(binary),
-        'engine_sha256': digest(engine), 'engine_path': str(engine), 'source_sha256': source_hashes, 'cases': evidence}, indent=2) + '\n')
+        'formal': formal, 'formal_skipped': not formal_on, 'malformed_controls': malformed, 'duplicate_token_control': duplicate_control,
+        'binary_sha256': binary_fingerprint['sha256'],
+        'engine_sha256': engine_fingerprint['sha256'], 'engine_path': str(engine), 'source_sha256': source_hashes, 'cases': evidence}, indent=2) + '\n')
 
 
 if __name__ == '__main__':

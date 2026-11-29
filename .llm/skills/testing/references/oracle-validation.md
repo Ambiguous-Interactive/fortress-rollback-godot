@@ -85,6 +85,11 @@ Validate original numeric tokens when parsing erases integer versus float syntax
 Check the complete integer grammar, including leading zeros, and preserve unsigned
 field policy before negative zero normalizes. Reject duplicate decoded object keys,
 including escaped equivalent spellings, before parsing overwrites their values.
+Use the same strict decoder for Rust and Godot results. Test executable provenance
+by having a Godot wrapper replace itself after its version probe while continuing
+to run the same editor. All cases can pass even though the receipt's executable
+hash is wrong. Capture the hash before execution and check it again before
+publishing success.
 
 Godot JSON parsers expose numeric fields as floats. After validating integrality
 and bounds, reconstruct scenario records with explicit integers before emitting
@@ -93,6 +98,9 @@ differently; never weaken the Python integer schema to compensate. The productio
 session oracle's canonical scenario conversion protects this boundary.
 
 Mutations must fail at the intended diagnostic and consumed-record position; unrelated failures do not count.
+To check duplicate handshake identity, replace the repeated reply's token with
+another outstanding token and keep its disposition. Require the first mismatch
+at the changed token field. An invalid token would test shape instead.
 Measure delivery counts at successful operations, rather than emitting the expected inventory.
 Longer workloads can cross periodic protocol boundaries despite unchanged input cadence;
 derive the full control-message schedule from source instead of repeating short-run totals.

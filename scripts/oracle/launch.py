@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare pinned upstream requests with the production Godot session and independent game."""
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ sys.path.insert(0, str(ROOT / 'scripts/reference'))
 import owned_process  # noqa: E402
 from contract import REVISION, fields, integer, validate_scenario, validate_trace  # noqa: E402
 from source_build import prepare_source_build, source_build_environment, upstream_inventory  # noqa: E402
+from source_wire import decode_trace  # noqa: E402
 from corpus import scenarios, validate_history  # noqa: E402
 from controls import negative_controls  # noqa: E402
 from session_compare import compare_result, negative_controls as session_negative_controls  # noqa: E402
@@ -35,6 +37,20 @@ def require_unchanged(label, original, current):
     """Reject a run whose evidence inputs changed between capture and publication."""
     if original != current:
         raise ValueError('evidence identity changed: ' + label + '; rerun')
+
+
+def executable_fingerprint(path):
+    """Compare the bytes and file identity across an oracle run."""
+    def identity(status):
+        return status.st_dev, status.st_ino, status.st_ctime_ns, status.st_mode
+
+    with path.open('rb') as executable:
+        original = identity(os.fstat(executable.fileno()))
+        sha256 = hashlib.file_digest(executable, 'sha256').hexdigest()
+        label = f'executable while hashing ({path})'
+        require_unchanged(label, original, identity(os.fstat(executable.fileno())))
+        require_unchanged(label, original, identity(path.stat()))
+    return {'sha256': sha256, 'file': original}
 
 
 def execute(command, log, input_text=None, timeout=120, *, environment=None):
@@ -64,7 +80,7 @@ def execute(command, log, input_text=None, timeout=120, *, environment=None):
 def oracle_result(stdout, stderr, scenario, *, source_revision=REVISION):
     if stderr.strip():
         raise ValueError('oracle emitted unexpected stderr')
-    return validate_trace(json.loads(stdout), scenario, source_revision=source_revision)
+    return validate_trace(decode_trace(stdout), scenario, source_revision=source_revision)
 
 
 def game_result(stdout, stderr, trace):
@@ -74,7 +90,7 @@ def game_result(stdout, stderr, trace):
     records = [line[len(prefix):] for line in stdout.splitlines() if line.startswith(prefix)]
     if len(records) != 1:
         raise ValueError('game missing or duplicate completion')
-    value = json.loads(records[0])
+    value = decode_trace(records[0])
     fields(value, 'format complete passed count request_count request_counts records engine_version errors', 'game result')
     integer(value['format'], 1, 1, 'game result format')
     if value.get('complete') is not True or value.get('passed') is not True:
@@ -181,6 +197,7 @@ def run(args):
                              ROOT / 'scripts/reference/owned_process.py', ROOT / 'scripts/oracle/rust/Cargo.toml', ROOT / 'scripts/oracle/rust/Cargo.lock'])
     source_hashes = {str(path.relative_to(ROOT)): digest(path) for path in source_paths}
     engine = resolve_engine(args.godot)
+    engine_fingerprint = executable_fingerprint(engine)
     manifest = load_manifest()
     trees = sources(manifest, args.offline)
     source_revision = manifest['sources']['fortress']['revision']
@@ -189,13 +206,16 @@ def run(args):
     adapter_hashes = upstream_inventory(cargo_manifest.parent)
     upstream_hashes = upstream_inventory(trees['fortress'])
     cargo, _ = setup_rust(manifest, args.offline)
-    version, _ = execute([str(cargo), '+' + manifest['rust']['version'], '--version'], args.output / 'cargo-version.log')
-    command = [str(cargo), '+' + manifest['rust']['version'], 'build', '--locked', '--bin', 'fortress-development-oracle',
+    toolchain = '+' + manifest['rust']['version']
+    version, _ = execute([str(cargo), toolchain, '--version'], args.output / 'cargo-version.log')
+    rustc_version, _ = execute([str(cargo.with_name('rustc')), toolchain, '--version'], args.output / 'rustc-version.log')
+    command = [str(cargo), toolchain, 'build', '--locked', '--bin', 'fortress-development-oracle',
                '--manifest-path', str(cargo_manifest)]
     if args.offline:
         command.append('--offline')
     execute(command, args.output / 'build.log', timeout=600, environment=environment)
     binary = CACHE / 'target/debug/fortress-development-oracle'
+    binary_fingerprint = executable_fingerprint(binary)
     engine_version, _ = execute([str(engine), '--version'], args.output / 'engine-version.log')
     cases = []
     control_cases = {}
@@ -216,13 +236,15 @@ def run(args):
     require_unchanged('upstream source inventory', upstream_hashes, upstream_inventory(trees['fortress']))
     require_unchanged('Cargo adapter inventory', adapter_hashes, upstream_inventory(cargo_manifest.parent))
     require_unchanged('repository identity', identity, git_identity())
+    require_unchanged('Rust oracle executable', binary_fingerprint, executable_fingerprint(binary))
+    require_unchanged('Godot executable', engine_fingerprint, executable_fingerprint(engine))
     report = {'format': 1, 'passed': True, 'commit': identity['commit'],
         'working_tree_dirty': identity['working_tree_dirty'],
         'upstream_revision': source_revision, 'upstream_archive_sha256': manifest['sources']['fortress']['archive']['digest'],
         'upstream_source_sha256': upstream_hashes, 'upstream_lock_sha256': upstream_hashes['Cargo.lock'],
         'oracle_lock_sha256': digest(ROOT / 'scripts/oracle/rust/Cargo.lock'),
-        'manifest_sha256': digest(ROOT / 'docs/reference/pins.json'), 'cargo': version.strip(),
-        'binary_sha256': digest(binary), 'engine': engine_version.strip(), 'engine_sha256': digest(engine),
+        'manifest_sha256': source_hashes['docs/reference/pins.json'], 'cargo': version.strip(), 'rustc': rustc_version.strip(),
+        'binary_sha256': binary_fingerprint['sha256'], 'engine': engine_version.strip(), 'engine_sha256': engine_fingerprint['sha256'],
         'engine_path': str(engine),
         'platform': platform.platform(), 'features': [], 'default_features': False, 'cases': cases, 'negative_controls': controls['1'], 'versioned_negative_controls': controls,
         'source_sha256': source_hashes,

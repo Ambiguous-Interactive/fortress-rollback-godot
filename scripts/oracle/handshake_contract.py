@@ -117,37 +117,26 @@ def compare(actual, expected):
     if actual['format'] != 1 or actual['complete'] is not True or len(actual['records']) != len(expected):
         raise ValueError('Godot partial completion')
     for index, (record, wanted) in enumerate(zip(actual['records'], expected)):
-        fields(record, 'code transitions events packets', 'Godot operation')
-        integer(record['code'], 0, 9, 'Godot code')
-        transitions = []
-        for row in record['transitions']:
-            fields(row, 'action token disposition state remaining outstanding_request_count remote_connection timeout_sent mismatch elapsed_ms', 'Godot transition')
-            normalized = {key: row[key] for key in ('action', 'token', 'disposition', 'state', 'remaining',
-                          'outstanding_request_count', 'remote_connection', 'timeout_sent', 'elapsed_ms')}
-            normalized['mismatch'] = row['mismatch']
-            transitions.append(normalized)
-        events = deepcopy(record['events'])
-        normalized = {'code': record['code'], 'transitions': transitions, 'events': events, 'packets': record['packets']}
-        strict_shape(normalized, wanted, f'operation {index}')
-        if normalized != wanted:
-            raise ValueError(f'handshake mismatch operation {index}: {normalized!r} != {wanted!r}')
+        strict_match(record, wanted, f'operation {index}')
     return True
 
 
-def strict_shape(value, expected, label):
-    """Type and inventory validation precedes comparison (bool and integral float are not ints)."""
+def strict_match(value, expected, label):
+    """Identify the first differing field without treating numeric aliases as equal."""
     if type(value) is not type(expected):
         raise ValueError(f'{label}: wrong type')
     if isinstance(expected, dict):
         if set(value) != set(expected):
             raise ValueError(f'{label}: unknown/missing fields')
         for key in expected:
-            strict_shape(value[key], expected[key], f'{label}.{key}')
+            strict_match(value[key], expected[key], f'{label}.{key}')
     elif isinstance(expected, list):
         if len(value) != len(expected):
             raise ValueError(f'{label}: missing/extra records')
         for index, (item, wanted) in enumerate(zip(value, expected)):
-            strict_shape(item, wanted, f'{label}[{index}]')
+            strict_match(item, wanted, f'{label}[{index}]')
+    elif value != expected:
+        raise ValueError(f'{label}: expected {expected!r}, observed {value!r}')
 
 
 def negative_controls(actual, expected):
@@ -162,7 +151,7 @@ def negative_controls(actual, expected):
         else:
             raise ValueError(f'{name}: mutation survived')
     mutant = deepcopy(actual); mutant['records'].pop(); reject('partial', mutant, 'partial completion')
-    mutant = deepcopy(actual); mutant['records'][0]['extra'] = 1; reject('unknown_field', mutant, 'Godot operation')
+    mutant = deepcopy(actual); mutant['records'][0]['extra'] = 1; reject('unknown_field', mutant, 'operation 0: unknown/missing fields')
     for value, name in ((True, 'bool_remaining'), (2.0, 'float_remaining'), (1, 'decrement_remaining')):
         mutant = deepcopy(actual); mutant['records'][0]['transitions'][0]['remaining'] = value
         reject(name, mutant, 'operation 0')

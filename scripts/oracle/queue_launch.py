@@ -9,14 +9,14 @@ import hashlib
 import shutil
 import tempfile
 
-from launch import ROOT, CACHE, execute, digest, load_manifest, sources, setup_rust, git_identity, require_unchanged
+from launch import ROOT, CACHE, execute, digest, executable_fingerprint, load_manifest, sources, setup_rust, git_identity, require_unchanged
 from engine_path import resolve_engine
 from fetch import retain_verified_tree
 from receipt_arguments import OwnedReceiptParser
 from queue_contract import compare, validate_bundle
 from queue_corpus import bundle
 from source_build import manifest_for_source, source_build_environment, upstream_inventory
-from source_wire import RECOVERY_REVISION, REVIEWED_REVISION
+from source_wire import RECOVERY_REVISION, REVIEWED_REVISION, decode_trace
 
 ORACLE = ROOT / 'scripts/oracle/rust'
 
@@ -78,7 +78,7 @@ def parse_godot(stdout, stderr):
     if any(marker in stdout + stderr for marker in ('SCRIPT ERROR:', 'ERROR:', 'Parse Error:')):
         raise ValueError('Godot queue engine error')
     prefix = 'FORTRESS_QUEUE_RESULT '
-    values = [json.loads(line[len(prefix):]) for line in stdout.splitlines() if line.startswith(prefix)]
+    values = [decode_trace(line[len(prefix):]) for line in stdout.splitlines() if line.startswith(prefix)]
     if len(values) != 1:
         raise ValueError('missing or duplicate queue completion')
     return values[0]
@@ -95,7 +95,7 @@ def startup_divergence(binary, game_command, output, revision):
     stdout, stderr = execute([str(binary)], output / 'startup-rust.log', fixture.read_text())
     if stderr.strip():
         raise ValueError('startup oracle emitted unexpected stderr')
-    rust = json.loads(stdout)
+    rust = decode_trace(stdout)
     stdout, stderr = execute(game_command + [str(fixture.resolve()), '--source-revision', revision], output / 'startup-godot.log')
     godot = parse_godot(stdout, stderr)
     # Validate both complete traces before checking the specifically reviewed difference.
@@ -131,11 +131,12 @@ def run(args):
     source_paths = sorted(list((ROOT / 'addons/fortress_rollback/core').glob('*.gd')) + list((ROOT / 'scripts/oracle').glob('queue_*.py'))
                           + [ROOT / 'scripts/reference/engine_path.py', ROOT / 'scripts/oracle/rust/src/bin/queue.rs',
                              ROOT / 'tests/oracle/queue_trace.gd', ROOT / 'scripts/reference/receipt_arguments.py', ROOT / 'scripts/reference/local_ownership.py',
-                             ROOT / 'scripts/oracle/source_build.py', ROOT / 'scripts/oracle/source_wire.py',
+                             ROOT / 'scripts/oracle/launch.py', ROOT / 'scripts/oracle/source_build.py', ROOT / 'scripts/oracle/source_wire.py',
                              ROOT / 'docs/reference/pins.json', ORACLE / 'Cargo.toml', ORACLE / 'Cargo.lock',
                              ORACLE / 'src/source_revision.rs'])
     source_hashes = {str(path.relative_to(ROOT)): digest(path) for path in source_paths}
     engine = resolve_engine(args.godot)
+    engine_fingerprint = executable_fingerprint(engine)
     manifest = load_manifest()
     trees = sources(manifest, args.offline)
     pin = manifest['sources']['fortress']
@@ -167,7 +168,7 @@ def run(args):
         stdout, stderr = execute([str(binary)], args.output / f'rust-{repetition}.log', fixture.read_text())
         if stderr.strip():
             raise ValueError('queue oracle emitted unexpected stderr')
-        rust_runs.append(json.loads(stdout))
+        rust_runs.append(decode_trace(stdout))
         stdout, stderr = execute(game_command + [str(fixture.resolve()), '--source-revision', revision], args.output / f'godot-{repetition}.log')
         godot_runs.append(parse_godot(stdout, stderr))
         compare(rust_runs[-1], godot_runs[-1], names, counts, source_revision=revision)
@@ -210,10 +211,11 @@ def run(args):
     require_unchanged('queue Cargo adapter', observation['adapter_sha256'], upstream_inventory(observed_manifest.parent))
     require_unchanged('queue executable', binary_hash, digest(binary))
     require_unchanged('repository identity', identity, git_identity())
+    require_unchanged('Godot executable', engine_fingerprint, executable_fingerprint(engine))
     result = {'format': 1, 'passed': True, 'upstream_revision': revision,
               'commit': identity['commit'],
               'working_tree_dirty': identity['working_tree_dirty'],
-              'engine': version.strip(), 'engine_sha256': digest(engine), 'engine_path': str(engine),
+              'engine': version.strip(), 'engine_sha256': engine_fingerprint['sha256'], 'engine_path': str(engine),
               'platform': platform.platform(),
               'cases': len(names), 'operations': sum(counts), 'repeat_equal': True, 'controls': controls, 'reviewed_divergence': divergence,
               'observation': observation, 'upstream_archive': pin['archive'], 'upstream_source_sha256': source_hashes_before,

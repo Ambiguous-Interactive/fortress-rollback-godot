@@ -28,16 +28,29 @@ def game_result():
 
 
 class LauncherTests(unittest.TestCase):
+    def test_oracle_result_rejects_conflicting_fields(self):
+        valid = json.dumps(trace())
+        self.assertEqual(launch.oracle_result(valid, '', scenario()), trace())
+        with self.assertRaisesRegex(ValueError, 'duplicate trace field: format'):
+            launch.oracle_result('{"format": 999, ' + valid[1:], '', scenario())
+
+    def test_game_control_rejects_duplicate_count(self):
+        prefix = 'FORTRESS_ORACLE_GAME_RESULT '
+        valid = '{"passed":false,"complete":true,"request_count":6,"errors":["state mismatch"]}'
+        controls.validate_game_failure(prefix + valid, 'state mismatch', 6)
+        with self.assertRaisesRegex(ValueError, 'duplicate trace field: request_count'):
+            controls.validate_game_failure(prefix + '{"request_count":0,' + valid[1:], 'state mismatch', 6)
+
     def test_load_control_rejects_unrelated_and_later_failures(self):
         prefix = 'FORTRESS_ORACLE_GAME_RESULT '
-        actual = {'request_count': 6, 'errors': ['operation 17: request 6: state mismatch']}
-        controls.validate_load_failure(prefix + json.dumps(actual), 6)
+        actual = {'passed': False, 'complete': True, 'request_count': 6, 'errors': ['operation 17: request 6: state mismatch']}
+        controls.validate_game_failure(prefix + json.dumps(actual), 'state mismatch', 6)
         for value in ({'request_count': 0, 'errors': ['cannot read trace']},
                       {'request_count': 7, 'errors': ['operation 17: request 7: state mismatch']},
                       {'request_count': 6, 'errors': ['checksum mismatch']},
                       {'request_count': 6.0, 'errors': ['state mismatch']}):
             with self.subTest(value=value), self.assertRaises(ValueError):
-                controls.validate_load_failure(prefix + json.dumps(value), 6)
+                controls.validate_game_failure(prefix + json.dumps(dict(actual, **value)), 'state mismatch', 6)
 
     def test_load_mutant_changes_only_semantic_load(self):
         for kinds in (('load', 'save'), ('save', 'load')):
@@ -214,6 +227,40 @@ class SourceIdentityTests(unittest.TestCase):
         launch.require_unchanged('local source inventory', {'a': 1}, {'a': 1})
         with self.assertRaisesRegex(ValueError, 'evidence identity changed: local source inventory'):
             launch.require_unchanged('local source inventory', {'a': 1}, {'a': 2})
+
+    def test_replaced_executable_is_rejected_when_original_bytes_are_restored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            engine = Path(directory) / 'godot'
+            original = b'#!/bin/sh\n'
+            engine.write_bytes(original)
+            engine.chmod(0o755)
+            initial = launch.executable_fingerprint(engine)
+            engine.write_bytes(b'#!/bin/sh\nexit 1\n')
+            restored = engine.with_suffix('.restored')
+            restored.write_bytes(original)
+            restored.chmod(0o755)
+            restored.replace(engine)
+            final = launch.executable_fingerprint(engine)
+            self.assertEqual(initial['sha256'], final['sha256'])
+            with self.assertRaisesRegex(ValueError, 'evidence identity changed: Godot executable'):
+                launch.require_unchanged('Godot executable', initial, final)
+
+    def test_executable_fingerprint_checks_that_hashed_file_still_owns_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            engine = Path(directory) / 'godot'
+            replacement = engine.with_suffix('.replacement')
+            for path in (engine, replacement):
+                path.write_bytes(b'#!/bin/sh\n')
+                path.chmod(0o755)
+            file_digest = launch.hashlib.file_digest
+
+            def replace_during_hash(stream, algorithm):
+                replacement.replace(engine)
+                return file_digest(stream, algorithm)
+
+            with patch.object(launch.hashlib, 'file_digest', side_effect=replace_during_hash):
+                with self.assertRaisesRegex(ValueError, 'evidence identity changed: executable while hashing'):
+                    launch.executable_fingerprint(engine)
 
 
 if __name__ == '__main__':
