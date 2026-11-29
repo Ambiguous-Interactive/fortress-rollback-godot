@@ -266,15 +266,15 @@ engines is `eb252f79f0b194068fb35fb98b7c4c7e9b2789ce984759688f6ddf69dbc11178`.
 
 The Python comparator now copies the record and packet fields it projects.
 Both implementations validated and compared the same saved Rust and Godot
-traces. The table shows median process CPU time from three alternating pairs
+traces. The table shows median process CPU time from five alternating pairs
 on Linux ARM64, with trace decoding outside the measurement.
 
 | Godot | Profile | Full copy | Selective copy |
 | --- | --- | ---: | ---: |
-| 4.3 | Shaped | 3.057 s | 1.137 s |
-| 4.3 | Unlimited | 3.423 s | 0.979 s |
-| 4.7.2 | Shaped | 2.953 s | 0.959 s |
-| 4.7.2 | Unlimited | 3.641 s | 1.024 s |
+| 4.3 | Shaped | 3.292 s | 0.988 s |
+| 4.3 | Unlimited | 3.693 s | 0.981 s |
+| 4.7.2 | Shaped | 3.017 s | 1.057 s |
+| 4.7.2 | Unlimited | 3.605 s | 1.008 s |
 
 The comparisons preserved the saved scenario, replay and confirmed-history
 digests on both pins. The omitted-delivery control first changed confirmation

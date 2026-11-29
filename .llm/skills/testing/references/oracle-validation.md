@@ -127,6 +127,8 @@ Before accepting a mutation's named rejection, validate its exact changed value 
 an incorrect count or wrong type can reach the same error path as the intended fault.
 Distinguish a fabricated missing-history inventory from physical eviction. Advance real queues,
 verify the old frame tag is overwritten, and require the retained journal's exact original bytes.
+For a modulo slot, pair the old tag with its capacity-offset replacement.
+Check that the old tag was previously present. Missing startup input before delay prefill is a separate observation.
 For injected packet loss, retain emission identities and reconcile emitted minus discarded packets with actual receipts.
 A later equal payload cannot prove the first emission was lost. Reject a clean trace relabeled as loss and a restored discarded receipt.
 Require prerequisite receipts before the decisions they enable in every compared runtime; a retry received only after COMMIT cannot prove recovery.
