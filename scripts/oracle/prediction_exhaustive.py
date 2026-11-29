@@ -80,6 +80,10 @@ def wrapped_schedules(revision, input_delay=INPUT_DELAY):
     cut = QUEUE_CAPACITY + 2 + input_delay
     retry_frame = cut + MAX_PREDICTION - 1
     first_held = input_delay + 1
+    reads = {0: (0,), QUEUE_CAPACITY: (0, QUEUE_CAPACITY), retry_frame: (retry_frame - QUEUE_CAPACITY, retry_frame)}
+    if input_delay:
+        reused = retry_frame - QUEUE_CAPACITY
+        reads.update({input_delay: (0,), reused: (reused,)})
     for first, second, left, right in product(range(FRAMES), range(FRAMES), (False, True), (False, True)):
         name = f'wrapped-{first}-{second}-match-{int(left)}{int(right)}'
         local_samples = [1 + frame % 2 for frame in range(retry_frame + 3)]
@@ -114,10 +118,8 @@ def wrapped_schedules(revision, input_delay=INPUT_DELAY):
                 operations.extend(delayed)
                 operations.append(dict(kind=ADVANCE))
 
-            if frame in (0, QUEUE_CAPACITY, retry_frame):
-                # A modulo slot must stop answering for its old frame when reused.
-                operations.extend(dict(kind=CONFIRMED, player=player, frame=tag)
-                                  for player, tag in product(range(PLAYERS), sorted({max(0, frame - QUEUE_CAPACITY), frame})))
+            operations.extend(dict(kind=CONFIRMED, player=player, frame=tag)
+                              for player, tag in product(range(PLAYERS), reads.get(frame, ())))
         yield name, scenario(revision, operations, input_delay), original
 
 

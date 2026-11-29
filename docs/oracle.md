@@ -251,8 +251,8 @@ Local samples submitted for frame N are scheduled at frame N+2. The
 first stamped receipt at frame two fills each remote queue's preceding
 rows with neutral input. The early repair loads frame three. Later
 corrections load frame thirteen in the same five-slot snapshot history.
-The witness validates the old and new input tags at ring reuse, along
-with all canonical request bytes and input statuses. This profile
+The witness reads both old input tags before overwrite and checks their
+replacement after ring reuse. It checks all canonical request bytes and input statuses. This profile
 observes 1,936 advance attempts, 57 projected states, 36 stalls and 176
 LOADs. Five controls check the scheduled frame, neutral prefill, stale
 snapshot and both evicted input tags.
