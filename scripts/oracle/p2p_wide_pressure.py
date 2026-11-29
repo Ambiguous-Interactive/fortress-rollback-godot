@@ -276,8 +276,14 @@ def qualify(binary, planner, engine, source_revision, output):
             actual_control = decode_trace((output / f'{name}-control-godot.json').read_text(encoding='utf-8'))
             compare(actual_control, source_control, control_input, source_revision=source_revision)
             evidence['control'] = dict(control, diagnostic=f"operation {control['operation']}: confirmed_frame mismatch")
-        elif len(rows) <= len(shaped_rows) or rows[:len(shaped_rows)] != shaped_rows:
-            raise ValueError('wide pressure unlimited control must confirm the same prefix and additional rows')
+        else:
+            heal = plan['wide_pressure']['heal']['operation']
+            recipient = profile['bandwidth']['to']
+            frontier = next(record['confirmed_frame'] for record in reversed(plan['trace']['records'][:heal]) if record['peer'] == recipient)
+            evidence['confirmation_before_heal'] = frontier
+            if (len(rows) < len(shaped_rows) or rows[:len(shaped_rows)] != shaped_rows
+                    or frontier <= cases[NAME]['recovery']['confirmation_before_heal']):
+                raise ValueError('wide pressure unlimited control must lead at heal and confirm the same prefix')
     return cases
 
 

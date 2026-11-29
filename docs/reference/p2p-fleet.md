@@ -89,7 +89,7 @@ python3 scripts/oracle/p2p_launch.py --wide-pressure --offline --godot "$editor"
 ```
 
 Run the command on Godot 4.3 and 4.7.2. Grouped qualification runs it in oracle
-lane 2 on each pin. The [pressure schedule](../../scripts/oracle/fixtures/fleet/eight-peer-wide-pressure.json)
+lane 3 on each pin. The [pressure schedule](../../scripts/oracle/fixtures/fleet/eight-peer-wide-pressure.json)
 visits each endpoint every 16 ms with delays of 0, 1, or 2 frames. The byte
 queue applies to peer 0 → peer 1 at visit 132, after every endpoint confirms
 past the 128-row history ring. At visit 144 the selected link starts healing.
@@ -99,8 +99,8 @@ within six visits (96 ms of protocol time).
 
 Every source frame and player has a fixed 64-byte sample. Both runtimes
 compare applied bytes with the independently rebuilt confirmed history. The
-unlimited control uses the same samples and confirms the same prefix plus
-additional rows within 156 visits. The omission control replaces the first
+unlimited control uses the same samples and is ahead when healing begins.
+The two runs confirm the same prefix. The omission control replaces the first
 post-heal delivery that raises the target's confirmation with a poll at the
 same endpoint and clock. The first difference must occur at that operation
 and change both confirmation and acknowledgement.
@@ -108,4 +108,4 @@ and change both confirmation and acknowledgement.
 The launcher saves the shaped, unlimited, and omission schedules, their
 fresh runtime logs, canonical rows, packet lineage, and `receipt.json` under
 `.cache/reference/results/p2p-wide-pressure/`. The matrix artifact includes
-the same files under `p2p-pressure-<version>-lane-2/`.
+the same files under `p2p-pressure-<version>-lane-3/`.
