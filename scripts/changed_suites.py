@@ -26,7 +26,7 @@ REVIEWED_READERS = {
     "examples/online/diagnostic_scene.gd": "7659c077fa390489ca7134ac5ec96146ca305362c4c657433976b1d408b0ff8f",
     "examples/online/native_socket_transport.gd": "7935d2cca3bcfed6f7a29ef6ae1de4699847b0841e85acc5cf5e582a8924621c",
     "examples/online/replay_scene.gd": "c19e23dc7a92e4228538e21a1247c98a4e62ff957acdc6a4b8f7786733298866",
-    "tests/oracle/p2p_trace.gd": "14708476496e4b004f145dc51cab6c7eab47443ff62452fed4c4689e760229f0",
+    "tests/oracle/p2p_trace.gd": "57f5d51b2cc75777adc69148f5f4dda3ada8ad73b181eae6a354559bae915260",
     "tests/oracle/replay_session_trace.gd": "8cbabef01cca3cfa627555b73420a26884fe74451b0bb491f29b3c2854ad4955",
     "tests/runner/abort_supervisor.gd": "e22b3f8b74b9e31d61f0af1cb824be7f2a847f8252c913e0cd004373b0744113",
     "tests/runner/run_tests.gd": "2ee26d3f3f890bf0c30a4b05c0127971af0120a51f85181c76a91ac6152ae674",

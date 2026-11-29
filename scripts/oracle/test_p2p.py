@@ -257,12 +257,11 @@ class P2PContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unsupported upstream wire revision'):
             validate(trace, scenario, True, source_revision='a' * 40)
 
-    # Value: protects=the layout checksum seam; fails_when=a layout trace loses its
-    # upstream-default desync reports, or a quality/keepalive packet or a solo-mesh
-    # checksum sneaks past the no-lifecycle packet gate; why_new=the couch wrap
-    # flood crosses frame 60 without a lifecycle section; seam=p2p_contract.validate
+    # Value: protects=the checksum profile; fails_when=the trace rejects enabled reports or
+    # accepts packets disabled by the profile; why_new=layouts can override the default
+    # checksum interval through lifecycle settings; seam=p2p_contract.validate
     def test_layout_checksum_packet_gate(self):
-        def trace(layout, kind, body):
+        def trace(layout, kind, body, interval):
             players = sum(layout) if layout else 2
             scenario = {'format': 1, 'players': players, 'input_delay': 0, 'max_prediction': 4,
                         'operations': [{'kind': 'poll', 'peer': 0, 'now_us': 1}]}
@@ -272,6 +271,10 @@ class P2PContractTests(unittest.TestCase):
             record = {'index': 0, 'peer': 0, 'frame_before': 0, 'frame_after': 0, 'confirmed_frame': -1,
                       'error': None, 'requests': [], 'events': [], 'extension_events': [], 'outgoing': [0],
                       'state': state}
+            if interval is not None:
+                scenario['lifecycle'] = dict(timeout_fixture()[2]['lifecycle'], checksum_interval=interval)
+                record.update(pre_confirmed=-1, pre_state=state,
+                              metrics={'frames_ahead': 0, 'peers': [{'peer': 1, 'error': 'NotSynchronized'}]})
             value = {'format': 1, 'complete': True, 'upstream_revision': REVISION,
                      'scenario': scenario, 'records': [record],
                      'packets': [{'id': 0, 'from': 0, 'to': 1, 'semantic': dict(kind=kind, **body)}]}
@@ -280,16 +283,20 @@ class P2PContractTests(unittest.TestCase):
         quality_report = {'frame_advantage': 0, 'ping': '0' * 32}
         quality_reply = {'pong': '0' * 32}
         goodbye = {'reason': 255}
-        cases = [([1, 1], 'checksum_report', checksum_report, None),
-                 ([2, 2], 'checksum_report', checksum_report, None),
-                 ([1, 1], 'quality_report', quality_report, 'lifecycle packet outside explicit profile'),
-                 ([1, 1], 'quality_reply', quality_reply, 'lifecycle packet outside explicit profile'),
-                 ([1, 1], 'keep_alive', {}, 'lifecycle packet outside explicit profile'),
-                 ([1, 1], 'goodbye', goodbye, 'lifecycle packet outside explicit profile'),
-                 (None, 'checksum_report', checksum_report, 'lifecycle packet outside explicit profile')]
-        for layout, kind, body, failure in cases:
-            with self.subTest(layout=layout, kind=kind):
-                scenario, value = trace(layout, kind, body)
+        disabled = 'lifecycle packet outside explicit profile'
+        cases = [([1, 1], 'checksum_report', checksum_report, None, None),
+                 ([2, 2], 'checksum_report', checksum_report, None, None),
+                 ([2, 2], 'checksum_report', checksum_report, 2, None),
+                 ([2, 2], 'checksum_report', checksum_report, 0, disabled),
+                 (None, 'checksum_report', checksum_report, 0, disabled),
+                 ([1, 1], 'quality_report', quality_report, None, disabled),
+                 ([1, 1], 'quality_reply', quality_reply, None, disabled),
+                 ([1, 1], 'keep_alive', {}, None, disabled),
+                 ([1, 1], 'goodbye', goodbye, None, disabled),
+                 (None, 'checksum_report', checksum_report, None, disabled)]
+        for layout, kind, body, interval, failure in cases:
+            with self.subTest(layout=layout, kind=kind, interval=interval):
+                scenario, value = trace(layout, kind, body, interval)
                 if failure is None:
                     validate(value, scenario, False)
                 else:
@@ -886,7 +893,7 @@ class P2PContractTests(unittest.TestCase):
 
     # Value: protects=the explicit endpoint-layout grammar shared by both engines and the shrinker;
     # fails_when=a slot-less machine, a zero slot, a machine-count or slot-total drift, a float size,
-    # a delay raise or lifecycle settings under a layout, or an alias passes; why_new=#363 layout slice; seam=none
+    # a delay raise or an out-of-range divergent endpoint passes; why_new=combined layout/lifecycle profile; seam=none
     def test_layout_scenario_rules(self):
         step = {'kind': 'step', 'peer': 0, 'now_us': 0, 'bytes': '00000000'}
         original = {'format': 1, 'players': 4, 'input_delay': 0, 'max_prediction': 4, 'layout': [2, 2],
@@ -894,6 +901,9 @@ class P2PContractTests(unittest.TestCase):
         validate_scenario(original)
         validate_scenario(dict(original, layout=[2, 2, 2], players=6, operations=[step, dict(step, now_us=1)]))
         validate_scenario(dict(original, layout=[2, 1, 1]))
+        lifecycle = {'quality_us': 100000, 'keepalive_us': 100000, 'notify_us': 500000,
+                     'timeout_us': 5000000, 'checksum_interval': 0, 'divergent_peer': 1}
+        validate_scenario(dict(original, lifecycle=lifecycle))
         for mutate in (lambda x: x.update(layout=[4]), lambda x: x.update(layout=[3, 2]),
                        lambda x: x.update(layout=[2, 2, 2]), lambda x: x.update(layout=[0, 4]),
                        lambda x: x.update(layout=[2, 1]), lambda x: x.update(layout=[2.0, 2]),
@@ -901,8 +911,7 @@ class P2PContractTests(unittest.TestCase):
                        lambda x: x.update(layout=[[2], 2]), lambda x: x.update(layout=[True, 3]),
                        lambda x: x.update(layout=True), lambda x: x.update(layout=[2, 2, 2, 2, 2, 2, 2, 2, 2]),
                        lambda x: x.update(layout=[]), lambda x: x['operations'].append({'kind': 'delay', 'peer': 0, 'delay': 1}),
-                       lambda x: x.update(lifecycle={'quality_us': 100000, 'keepalive_us': 100000, 'notify_us': 500000,
-                                                     'timeout_us': 5000000, 'checksum_interval': 0, 'divergent_peer': -1})):
+                       lambda x: x.update(lifecycle=dict(lifecycle, divergent_peer=2))):
             mutant = deepcopy(original); mutate(mutant)
             with self.assertRaises(ValueError):
                 validate_scenario(mutant)

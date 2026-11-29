@@ -113,9 +113,10 @@ Because the pinned engine polls remote clients before its missing-input gate,
 the driver also polls once after a refused step, so timer service stays inside
 the refused operation's record on both sides.
 Runtime delay raises are rejected under an explicit layout because production
-`set_input_delay` is UNSUPPORTED with several local players, and lifecycle
-timers stay a single-local slice because per-endpoint metric attribution across
-machines that share an address is separate acceptance work.
+`set_input_delay` is UNSUPPORTED with several local players. Lifecycle events
+and metric records use endpoint indices, including the divergent endpoint
+specified by a scenario. The Rust adapter reads each remote endpoint's stats
+through its first registered slot. Godot reads the same endpoint's address.
 
 A source delivery queues a real message, then calls `poll_remote_clients()`.
 That API both receives messages and services endpoint timers. Its Godot boundary
@@ -256,6 +257,33 @@ malformed Rust/Godot input, omitted completion records, unknown events, altered
 confirmation, plausible JSON followed by nonzero exit, and corrupted compressed
 bytes through the actual upstream decoder. Controls require their intended
 diagnostic and exit code rather than accepting unrelated engine parse errors.
+
+### Time and delivery acceptance
+
+On each Godot pin, grouped qualification at `5e7d4186` ran 105 P2P cases
+twice per runtime against Fortress `25e8020d`. The lane receipts cover
+127,623 operations, 108,076 source packets, 1,210 case controls and 274
+process controls per pin. Their recorded execution identities stayed unchanged.
+All 315 schedule and trace digests matched across the pins.
+[Grouped qualification](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46203260375)
+
+Run a focused comparison and inspect the receipt and clock rejection on each
+editor pin. The control changes only the first operation's time so the
+first two timestamps decrease from 3 to 2 microseconds.
+
+```sh
+python3 scripts/oracle/p2p_launch.py --offline --godot "$editor" --case mesh_2_delay_0 --output "$out"
+jq -c '[.complete, .passed, .cases[0].operations, .cases[0].packets,
+  (.process_controls | index("malformed_backward_time") != null)]' "$out/receipt.json"
+sha256sum "$out/receipt.json"
+```
+
+The original schedule compares 38 operations and 24 packets. Both standalone
+programs exit with status 2 and report `protocol clock regressed`.
+The other process controls reject
+truncation, changed confirmation and events, foreign source revisions and a
+complete stream followed by exit 7. The rotating-fault witness rejects a LOAD
+moved after the corrected advance.
 
 
 ## First-divergence shrinking
@@ -575,12 +603,11 @@ layout axis through the same flood: two couch machines each own two local
 slots, so every confirmed row folds two local samples per machine and the
 withheld burst releases both machines' shared-address flights through one deep
 LOAD heal (137 confirmed boundaries per machine, seven silent stalls each,
-four heal rows). An explicit layout cannot carry the lifecycle section that would
-pin the engine timers, so the case runs the oracle's omitted-lifecycle
-defaults instead — inert quality/keepalive/notify/timeout timers, the same
-shape the solo profiles' explicit values pin — while the genuine upstream
-default `DesyncDetection::On { interval: 60 }` stays in force, so its reports
-stay part of the compared packet traffic past frame 60.
+four heal rows). This fixture uses the default lifecycle settings. The
+quality, keepalive, notify and timeout timers stay inert. The upstream default
+`DesyncDetection::On { interval: 60 }` keeps checksum reports in the packet
+comparison past frame 60. If a scenario explicitly sets `checksum_interval`
+to zero, the validator rejects a checksum report.
 `mesh_4_wrap_flood_split_2x1x1` holds the three-machine split: one machine
 owns two local slots beside two solo machines, so records and evidence address
 three machines while four slots step (2213 operations, 1646 packets; 134
@@ -721,6 +748,33 @@ rotation, and requires no further resume through the tail; the named evidence
 requires the interruptions, the resumes and the recovery LOADs. Controls
 mutate the notify payload, remove a resume event and retarget an
 attributed event peer into a self-interruption.
+
+The `partition_heal_wrap_couch` case distributes eight players across four
+endpoints with local slot counts `[3,2,2,1]` and delays `[2,0,1,0]`.
+It confirms original rows through the 128-row queue wrap before holding
+traffic on one bidirectional link. Other links continue to deliver. The
+witness requires both interrupted endpoints to attribute the event to the
+remote endpoint and resume before the deadline. Released rows must trigger
+a LOAD of the earliest corrected frame. Every endpoint must confirm the
+affected prefix within six rounds of release. The receipt records both
+directions' input arrivals, interruptions, resumes, repairs and verified
+canonical rows.
+[#576](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/576)
+
+```sh
+python3 scripts/oracle/p2p_launch.py --offline --godot "$editor" --case partition_heal_wrap_couch --output "$out"
+jq '.cases[0] | {operations, packets, lifecycle_evidence}' "$out/receipt.json"
+sha256sum "$out/receipt.json"
+```
+
+The schedule compares 4,552 operations and 3,416 packet deliveries. The four
+endpoints confirm frame 129 before the cut and frame 139 within six rounds
+after release. Each cut direction holds six flights. The first changed rows
+land at operations 4336 and 4337 and cause LOADs of frames 132 and 133.
+The runtime may report input confirmation on delivery before its next
+simulation step replays the corrected rows. The receipt records both
+frontiers. The witness rejects a missing resume, a shifted LOAD target and
+confirmation while the original row is still withheld.
 
 Source observations call public `network_stats()` and `frames_ahead()`.
 `network_stats()` returns `NotSynchronized` before one whole elapsed second.

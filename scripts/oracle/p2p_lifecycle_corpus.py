@@ -1,10 +1,11 @@
 """Lifecycle schedules are built from actual public source packet inventories."""
 from p2p_contract import validate_scenario
 from p2p_lifecycle import WRAPPED_CHECKSUM_FRAME
+import p2p_partition_wrap
 
 NAMES = ('control_boundaries', 'quality_echo_resume', 'quality_rtt_advantage', 'disconnect_boundary',
          'partition_one_way', 'partition_heal', 'partition_heal_mesh', 'partition_heal_mesh8', 'partition_fairness',
-         'checksums_match', 'checksums_repair', 'checksums_diverge', 'checksums_diverge_wrapped', 'pacing_skew')
+         'checksums_match', 'checksums_repair', 'checksums_diverge', 'checksums_diverge_wrapped', 'pacing_skew', p2p_partition_wrap.NAME)
 
 
 def corpus(binary, observe, selected=None):
@@ -12,6 +13,10 @@ def corpus(binary, observe, selected=None):
 
 
 def build(binary, observe, name):
+    if name == p2p_partition_wrap.NAME:
+        scenario = p2p_partition_wrap.build(binary, observe)
+        validate_scenario(scenario)
+        return scenario
     settings = {'quality_us': 200000, 'keepalive_us': 100000, 'notify_us': 500000,
                 'timeout_us': 5000000, 'checksum_interval': 0, 'divergent_peer': -1}
     if name.startswith('checksums'):

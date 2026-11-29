@@ -126,10 +126,8 @@ def build(binary, observe, players, capacity, rounds, window=WINDOW, delays=None
         # index an empty or overfull machine list.
         raise ValueError('wrap witness profile layout')
     if layout is None:
-        # Only solo meshes carry the explicit lifecycle section: the shared grammar
-        # refuses lifecycle with an explicit layout, and the engines' omitted-section
-        # defaults (quality/keepalive 100 s, disconnect timeout 100 s, notify 50 s)
-        # are the same inert no-timer-fires shape these values pin.
+        # Solo fixtures omit checksum reports. Existing layout fixtures exercise
+        # the upstream default 60-frame report cadence, with timers kept inert.
         scenario['lifecycle'] = {'quality_us': 100000000, 'keepalive_us': 100000000, 'notify_us': 5000000,
                                  'timeout_us': 10000000, 'checksum_interval': 0, 'divergent_peer': -1}
     if capacity != 128:

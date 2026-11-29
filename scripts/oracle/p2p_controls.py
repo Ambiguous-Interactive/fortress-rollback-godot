@@ -178,6 +178,9 @@ def process_controls(binary, engine, scenario, expected, actual, directory, *, s
     environment = rust_environment()
     mutants = {'empty': {}, 'empty_operations': dict(scenario, operations=[]), 'unknown': dict(scenario, extra=True)}
     value = deepcopy(scenario); value['operations'][0]['now_us'] = True; mutants['bool_time'] = value
+    value = deepcopy(scenario)
+    value['operations'][0]['now_us'] = value['operations'][1]['now_us'] + 1
+    mutants['backward_time'] = value
     value = deepcopy(scenario); value['operations'][0]['bytes'] = ''; mutants['empty_input'] = value
     for field in ('format', 'players', 'input_delay', 'max_prediction'):
         for alias_name, alias in [('float', float(scenario[field])), ('null', None)]:
@@ -226,12 +229,19 @@ def process_controls(binary, engine, scenario, expected, actual, directory, *, s
     controls = []
     for name, value in mutants.items():
         payload = value if type(value) is str else json.dumps(value)
-        source_diagnostic = 'p2p oracle: low prediction profile' if name.startswith('low_prediction_') else 'p2p oracle:'
+        source_diagnostic = 'p2p oracle:'
+        godot_diagnostic = 'FORTRESS_P2P_ERROR invalid scenario'
+        if name == 'backward_time':
+            source_diagnostic += ' protocol clock regressed'
+            godot_diagnostic = 'FORTRESS_P2P_ERROR protocol clock regressed'
+        elif name.startswith('low_prediction_'):
+            source_diagnostic += ' low prediction profile'
         reject([str(binary)], directory / f'control-rust-{name}.log', environment, payload, source_diagnostic, 2)
-        path = directory / f'control-{name}.json'; path.write_text(payload + '\n')
+        path = directory / f'control-{name}.json'
+        path.write_text(payload + '\n')
         reject([str(engine.resolve()), '--headless', '--path', str(Path(__file__).resolve().parents[2]), '--script',
             'res://tests/oracle/p2p_trace.gd', '--', '--scenario', str(path.resolve())], directory / f'control-godot-{name}.log',
-            environment, expected_prefix='FORTRESS_P2P_ERROR invalid scenario', expected_exit=2)
+            environment, expected_prefix=godot_diagnostic, expected_exit=2)
         controls.append('malformed_' + name)
     controls.extend(profile_audit_controls(binary, directory, source_revision=source_revision))
     controls.extend(wire_controls(binary, engine, directory, source_revision=source_revision))

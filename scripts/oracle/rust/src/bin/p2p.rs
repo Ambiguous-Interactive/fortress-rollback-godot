@@ -291,12 +291,11 @@ fn run_width<const N:usize>(original:Value,scenario:Scenario,profile_audit:bool)
  if !(2..=262).contains(&capacity){return Err("scenario bounds".into());}
  if let Some(l)=&scenario.lifecycle {if l.quality_us<1000||l.keepalive_us<1000||l.notify_us==0||l.notify_us>=l.timeout_us||l.timeout_us>10000000
   ||l.quality_us>100000000||l.keepalive_us>100000000||l.checksum_interval>60||l.divergent_peer< -1
-  ||l.divergent_peer>=scenario.players as i32{return Err("lifecycle bounds".into());}}
+  ||l.divergent_peer>=scenario.layout.as_ref().map_or(scenario.players, Vec::len) as i32{return Err("lifecycle bounds".into());}}
  // Validate layout sizes before expanding slot vectors, so a hostile total cannot
  // allocate or overflow the sum first; each size within [1, players] bounds the sum
  // by players * players, far below usize range.
  if let Some(sizes)=&scenario.layout {if sizes.is_empty()||sizes.len()<2||sizes.iter().any(|size|*size==0||*size>scenario.players)||sizes.iter().sum::<usize>()!=scenario.players
-  ||scenario.lifecycle.is_some()
   ||scenario.operations.iter().any(|op|matches!(op,Operation::Delay{..})){return Err("layout bounds".into());}}
  let slots_of=slots_of(scenario.players,&scenario.layout);let owner=owner_of(&slots_of);let machines=slots_of.len();
   // Per-machine construction delays: every endpoint starts its own local slots on its own
@@ -313,7 +312,8 @@ fn run_width<const N:usize>(original:Value,scenario:Scenario,profile_audit:bool)
     // Godot's agreed config owns the pre-input delay, so only changes after the peer's first step compare.
     if *peer>=scenario.players||!stepped[*peer]||addressed!=Some(*peer)
     ||!comparable_delay(*delay,scenario.max_prediction,capacity){return Err("delay bounds".into());}(*peer,previous)}};
-  if peer>=scenario.players||time<previous||time>10000000{return Err("operation bounds".into());}previous=time;
+  if peer>=scenario.players||time>10000000{return Err("operation bounds".into());}
+  if time<previous{return Err("protocol clock regressed".into());}previous=time;
   if let Operation::Step{peer,..}=op{stepped[*peer]=true;}
   // The shared source clock equals Godot's per-peer clock only after an operation addressed to that peer.
   addressed=match op {Operation::Deliver{..}=>None,_=>Some(peer)};
@@ -377,8 +377,8 @@ fn run_width<const N:usize>(original:Value,scenario:Scenario,profile_audit:bool)
    "confirmed_frame":sessions[peer].confirmed_frame().as_i32(),"error":error,"requests":requests,"events":events,"outgoing":outgoing,
    "state":hex(&games[peer].bytes())});
   if scenario.lifecycle.is_some(){record["pre_state"]=json!(pre_state);record["pre_confirmed"]=json!(pre_confirmed);
-   let stats=(0..scenario.players).filter(|r|*r!=peer).map(|remote|{
-   match sessions[peer].network_stats(PlayerHandle::new(remote)) {Ok(s)=>json!({"peer":remote,"error":null,"ping":s.ping as u64,
+   let stats=slots_of.iter().enumerate().filter(|(remote,_)|*remote!=peer).map(|(remote,slots)|{
+   match sessions[peer].network_stats(PlayerHandle::new(slots[0])) {Ok(s)=>json!({"peer":remote,"error":null,"ping":s.ping as u64,
     "local_frames_behind":s.local_frames_behind,"remote_frames_behind":s.remote_frames_behind}),Err(e)=>json!({"peer":remote,"error":format!("{e:?}")})}
   }).collect::<Vec<_>>();record["metrics"]=json!({"frames_ahead":sessions[peer].frames_ahead(),"peers":stats});}
   records.push(record);

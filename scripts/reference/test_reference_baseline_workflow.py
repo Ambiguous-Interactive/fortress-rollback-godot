@@ -159,19 +159,24 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
         prepare = shared_leg_commands(text, "matrix.part != 'suites' && matrix.part != 'oracle-4'")
         self.assertIn("prepare_editor(load_manifest(), os.environ['VERSION'])", prepare)
 
-    def test_oracle_lanes_cover_every_comparison_and_wrap_case_once(self):
+    def test_oracle_lanes_cover_every_comparison_and_p2p_case_once(self):
         sys.path.insert(0, str(RUNNER.parent))
         self.addCleanup(sys.path.remove, str(RUNNER.parent))
         import parallel_launchers
         import p2p_launch
         lanes = parallel_launchers.QUALIFICATION_LANES
-        names = [name for lane in lanes for name in lane]
-        self.assertCountEqual(names, ['p2p', 'drop-history', 'replay', 'oracle', 'handshake', 'queue', 'sync-floor'])
-        self.assertCountEqual([parallel_launchers.LAUNCHERS[name] for name in names],
+        one_shot = [name for lane in lanes for name in lane if name not in ('p2p', 'p2p-wrap')]
+        self.assertCountEqual(one_shot, ['drop-history', 'replay', 'oracle', 'handshake', 'queue', 'sync-floor'])
+        self.assertCountEqual([parallel_launchers.LAUNCHERS[name] for name in (*one_shot, 'p2p')],
                               [*RUNNER_LAUNCHERS, 'sync_floor_launch.py'])
         self.assertEqual(parallel_launchers.LAUNCHERS['p2p-wrap'], 'p2p_wrap_launch.py')
-        wrap = [case for part in range(1, len(lanes) + 1) for case in p2p_launch.wrap_partition(part)]
+        mesh = [case for lane in lanes if 'p2p' in lane for case in p2p_launch.mesh_partition(lane['p2p'][1])]
+        self.assertCountEqual(mesh, p2p_launch.case_names())
+        self.assertCountEqual(p2p_launch.mesh_partition('long'),
+                              ['mesh_8_mixed_fault_wrap', 'mesh_8_mixed_fault_wrap_width_64'])
+        wrap = [case for lane in lanes for case in p2p_launch.wrap_partition(int(lane['p2p-wrap'][1]))]
         self.assertCountEqual(wrap, p2p_launch.p2p_wrap.NAMES)
+        self.assertEqual(sum('--include-lifecycle' in lane['p2p-wrap'] for lane in lanes), 1)
 
     def test_relay_witnesses_share_the_producer_artifact_and_cover_all_cells(self):
         import qualification_transport as transport

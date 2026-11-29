@@ -103,12 +103,14 @@ def metrics(value, peer, players):
 
 def terminal_notifications(actual, scenario):
     """Validate every excluded local close against the final real desync policy."""
+    from p2p_contract import slots_of
+    machines = len(slots_of(scenario))
     for index, record in enumerate(actual['records']):
         extensions = [e for e in record['extension_events'] if e['kind'] == 'disconnected']
         goodbyes = [actual['packets'][i] for i in record['outgoing']
                     if actual['packets'][i]['semantic']['kind'] == 'goodbye']
         desync = any(e['kind'] == 'desync_detected' for e in record['events'])
-        remotes = [peer for peer in range(scenario['players']) if peer != record['peer']]
+        remotes = [peer for peer in range(machines) if peer != record['peer']]
         if index == len(actual['records']) - 1 and desync:
             required = [{'kind': 'disconnected', 'peer': peer, 'reason': 255} for peer in remotes]
             if extensions != required:
