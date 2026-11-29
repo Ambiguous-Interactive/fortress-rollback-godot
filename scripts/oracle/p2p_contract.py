@@ -269,13 +269,13 @@ def validate(value, scenario, source=False, *, source_revision=REVISION):
     owner = [machine for machine, slots in enumerate(layout_slots) for _ in slots]
     width = scenario_width(scenario)
     slot_starts = scenario_delays(scenario)
+    # Layouts keep the upstream default interval unless a lifecycle profile overrides it.
+    checksum_interval = scenario.get('lifecycle', {}).get('checksum_interval', 60 if 'layout' in scenario else 0)
     for index, outgoing in enumerate(value['packets']):
         packet(outgoing, scenario['players'], source, layout_slots, width, wire=wire)
-        # Layouts without a lifecycle section retain the default checksum reports
-        # (`DesyncDetection::On { interval: 60 }`) stay part of the compared traffic;
-        # every other lifecycle packet still needs the explicit profile that configures it.
-        allowed = {'input', 'input_ack'} | ({'checksum_report'} if 'layout' in scenario else set())
-        if 'lifecycle' not in scenario and outgoing['semantic']['kind'] not in allowed:
+        kind = outgoing['semantic']['kind']
+        if ((kind == 'checksum_report' and checksum_interval == 0)
+                or ('lifecycle' not in scenario and kind not in ('input', 'input_ack', 'checksum_report'))):
             raise ValueError('lifecycle packet outside explicit profile')
         if outgoing['id'] != index:
             raise ValueError('packet position')

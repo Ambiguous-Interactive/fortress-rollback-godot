@@ -237,7 +237,8 @@ def process_controls(binary, engine, scenario, expected, actual, directory, *, s
         elif name.startswith('low_prediction_'):
             source_diagnostic += ' low prediction profile'
         reject([str(binary)], directory / f'control-rust-{name}.log', environment, payload, source_diagnostic, 2)
-        path = directory / f'control-{name}.json'; path.write_text(payload + '\n')
+        path = directory / f'control-{name}.json'
+        path.write_text(payload + '\n')
         reject([str(engine.resolve()), '--headless', '--path', str(Path(__file__).resolve().parents[2]), '--script',
             'res://tests/oracle/p2p_trace.gd', '--', '--scenario', str(path.resolve())], directory / f'control-godot-{name}.log',
             environment, expected_prefix=godot_diagnostic, expected_exit=2)

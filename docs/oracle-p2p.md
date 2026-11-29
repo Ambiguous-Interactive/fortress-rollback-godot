@@ -606,7 +606,8 @@ LOAD heal (137 confirmed boundaries per machine, seven silent stalls each,
 four heal rows). This fixture uses the default lifecycle settings. The
 quality, keepalive, notify and timeout timers stay inert. The upstream default
 `DesyncDetection::On { interval: 60 }` keeps checksum reports in the packet
-comparison past frame 60.
+comparison past frame 60. If a scenario explicitly sets `checksum_interval`
+to zero, the validator rejects a checksum report.
 `mesh_4_wrap_flood_split_2x1x1` holds the three-machine split: one machine
 owns two local slots beside two solo machines, so records and evidence address
 three machines while four slots step (2213 operations, 1646 packets; 134
