@@ -164,7 +164,7 @@ EXPECTED['res://tests/unit/test_replay_diagnostics.gd'].update({'stepped_boundar
 EXPECTED['res://tests/unit/test_spectator_model.gd'] = {
     'bounded_delivery_model', 'loss_and_conflict_model', 'transcript_mutation_control', 'caller_bounded_catchup_model'}
 EXPECTED['res://tests/unit/test_frame_inputs.gd'] = {'copy', 'validation', 'driver_parity', 'status', 'status_driver', 'malformed_statuses'}
-EXPECTED['res://tests/unit/test_input_queue.gd'] = {'delay', 'prediction', 'ring', 'validation', 'ownership', 'reclaim', 'reclaim_delay'}
+EXPECTED['res://tests/unit/test_input_queue.gd'] = {'delay', 'insertion', 'prediction', 'ring', 'validation', 'ownership', 'reclaim', 'reclaim_delay'}
 EXPECTED['res://tests/unit/test_spectator_status.gd'] = {'rows', 'wire_status', 'host_drop', 'playback_observation'}
 EXPECTED['res://tests/unit/test_spectator_history.gd'] = {'authenticated_history', 'history_controls'}
 EXPECTED['res://tests/unit/test_replay_drop.gd'] = {

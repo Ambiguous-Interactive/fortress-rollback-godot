@@ -71,8 +71,9 @@ rationale, port test IDs and review evidence. Allowed statuses are `pending`,
 `covered`, `deferred`, `not-applicable` and `intentional-divergence`. Every generated
 decision is `pending` with `unknown` applicability and no mapped port test IDs.
 The checked-in ledger includes executable scopes for ordinary queue and
-prediction-strategy behavior. The queue family decisions remain `pending`
-with `unknown` applicability.
+prediction-strategy behavior. The raised-frontier P2P case and spectator model
+witnesses are linked in four pending family decisions. These family decisions
+and both queue family decisions have `unknown` applicability.
 Owning tasks are conservative routing suggestions, explicitly provisional; unknown
 sources stay assigned to B2 instead of disappearing. Known-failure, legacy-wire,
 regression and witness artifacts remain pending evidence, including Loom/Kani/SMT
