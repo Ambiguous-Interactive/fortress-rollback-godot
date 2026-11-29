@@ -230,6 +230,7 @@ test('an unchanged addressed carrier distinguishes forwarding from decoding', as
   const sender = Buffer.alloc(16, 17);
   const recipient = Buffer.alloc(16, 34);
   const room = Buffer.alloc(16, 51);
+  const sibling = Buffer.alloc(16, 68);
   const carrier = deliveryWire(sender, recipient, room);
   const envelope = decodeRelayDelivery(carrier).envelope;
   const hex = bytes => bytes.toString('hex');
@@ -239,7 +240,7 @@ test('an unchanged addressed carrier distinguishes forwarding from decoding', as
   globalThis.crypto ??= webcrypto;
   const proxy = createRelayProxyTrace();
   const browser = createRelayWireTrace('', 512, 45000, decodeRelayDelivery, true);
-  browser.bind(hex(room), hex(recipient), [hex(sender), hex(recipient)]);
+  browser.bind(hex(room), hex(recipient), [hex(sender), hex(recipient), hex(sibling)]);
   const upstream = new PassThrough();
   const socketWrites = [];
   const socket = new Writable({ write(chunk, _encoding, callback) { socketWrites.push(chunk); callback(); } });
@@ -247,9 +248,10 @@ test('an unchanged addressed carrier distinguishes forwarding from decoding', as
   const inlet = Promise.withResolvers();
   const resume = Promise.withResolvers();
   traceProxyWrites(upstream, socket, proxy.open(), () => { inlet.resolve(); return resume.promise; });
-  const trace = async () => {
+  const direction = `${hex(sender)}/${hex(recipient)}`;
+  const trace = async (links = []) => {
     const carrier_capture_started_ms = performance.now();
-    const page = { ...await browser.freeze(), carrier_capture_started_ms };
+    const page = { ...await browser.freeze(links), carrier_capture_started_ms };
     return joinRelayReceive({ rows: [stamp] }, proxy.snapshot(), [page], hex(room)).rows[0];
   };
   const sent = once(socket, 'finish');
@@ -266,8 +268,12 @@ test('an unchanged addressed carrier distinguishes forwarding from decoding', as
   const stalled = await trace();
   assert.equal(stalled.first_unobserved, 'relay_decode');
   assert.equal(stalled.message.length, 1);
+  browser.record('raw', deliveryWire(sibling, recipient, room));
+  const focused = await trace([direction]);
+  assert.equal(focused.first_unobserved, 'relay_decode', 'other directions are omitted from the focused receipt');
+  assert.equal((await trace([`${hex(sibling)}/${hex(recipient)}`])).coverage_gap, 'decoder_capture');
   browser.record('raw', message, null, carrierOrdinal);
-  assert.equal((await trace()).first_unobserved, null);
+  assert.equal((await trace([direction])).first_unobserved, null);
 });
 
 test('trace rejects nonminimal framing and binary messages after Close', () => {
@@ -318,7 +324,7 @@ test('incomplete coverage and a different carrier copy cannot prove a missing or
   const first = { ...stamp, room, ordinal: 1, inlet_ms: 1, outlet_ms: 2, carrier_sha256: 'one' };
   const other = { ...first, ordinal: 2, outlet_ms: null, carrier_sha256: 'two' };
   const page = { local: recipient, room, carrier_capture_started_ms: 3, streams: { raw: { quality: { omitted: 0 } } },
-    carriers: { omitted: 0, skipped: 0, events: [{ ordinal: 1, carrier_sha256: 'two' }] } };
+    carriers: { omitted: 0, skipped: 0, events: [{ ordinal: 1, at_ms: 10, carrier_sha256: 'two' }] } };
   const inspect = (events, pages = [page], socket = {}) =>
     joinRelayReceive({ rows: [stamp] }, { sockets: [{ ...socket, events }], refused: 0 }, pages, room).rows[0];
   const unrelated = inspect([first, other]);
@@ -337,4 +343,22 @@ test('incomplete coverage and a different carrier copy cannot prove a missing or
   page.streams.raw.quality.events = [];
   page.streams.raw.quality.omitted = 1;
   assert.equal(inspect([received]).coverage_gap, 'decoder_capture');
+  page.capture_at_ms = 12;
+  for (const [evicted, verdict] of [[null, 'relay_decode'], [9, 'relay_decode'], [10, null], [11, null], [undefined, null]]) {
+    page.streams.raw.quality.evicted_through_ms = { [sender]: evicted };
+    const result = inspect([received]);
+    assert.equal(result.first_unobserved, verdict, `decoder eviction watermark ${evicted}`);
+    assert.equal(result.coverage_gap, verdict ? null : 'decoder_capture');
+  }
+  page.streams.raw.quality.evicted_through_ms = { [sender]: null };
+  page.capture_at_ms = 9;
+  assert.equal(inspect([received]).coverage_gap, 'decoder_capture');
+  page.streams.raw.quality.omitted = 0;
+  delete page.capture_at_ms;
+  assert.equal(inspect([received]).coverage_gap, 'decoder_capture', 'a directional watermark requires its focused sample cutoff');
+  delete page.streams.raw.quality.evicted_through_ms;
+  page.streams.raw.input = { omitted: 0, evicted_through_ms: { [sender]: null } };
+  assert.equal(inspect([received]).coverage_gap, 'decoder_capture', 'a sibling watermark still requires the page sample cutoff');
+  delete page.streams.raw.input;
+  assert.equal(inspect([received]).first_unobserved, 'relay_decode', 'a complete unfocused capture uses its aggregate count');
 });

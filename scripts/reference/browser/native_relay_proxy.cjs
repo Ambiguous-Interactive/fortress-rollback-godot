@@ -198,6 +198,17 @@ function proxyCaptureIncomplete(sockets, refused) {
   return !sockets.length || refused > 0 || sockets.some(socket => socket.error || socket.omitted || socket.skipped || socket.rejected);
 }
 
+function decoderCaptureIncomplete(page, family, sender, messages) {
+  if (page.omitted || page.skipped) return true;
+  const omitted = page.raw_omitted[family];
+  const evictions = page.raw_evicted_through_ms[family];
+  if (page.capture_at_ms === undefined) return Object.keys(page.raw_evicted_through_ms).length !== 0 || omitted !== 0;
+  if (!Number.isFinite(page.capture_at_ms) || !Object.hasOwn(evictions ?? {}, sender)) return true;
+  const evicted = evictions[sender];
+  if (evicted !== null && !Number.isFinite(evicted)) return true;
+  return messages.some(({ at_ms }) => !Number.isFinite(at_ms) || at_ms > page.capture_at_ms || (evicted !== null && evicted >= at_ms));
+}
+
 function joinRelayReceive(joined, proxy, pages, room) {
   const carriers = new Map();
   const pageStreams = {};
@@ -205,8 +216,11 @@ function joinRelayReceive(joined, proxy, pages, room) {
     if (!page?.carriers) continue;
     if (page.room !== room) continue;
     const { events, ...coverage } = page.carriers;
-    pageStreams[page.local] = { ...coverage, started_ms: page.carrier_capture_started_ms,
-      raw_omitted: Object.fromEntries(Object.entries(page.streams.raw).map(([family, stream]) => [family, stream.omitted])) };
+    const raw = Object.entries(page.streams.raw);
+    pageStreams[page.local] = { ...coverage, started_ms: page.carrier_capture_started_ms, capture_at_ms: page.capture_at_ms,
+      raw_omitted: Object.fromEntries(raw.map(([family, stream]) => [family, stream.omitted])),
+      raw_evicted_through_ms: Object.fromEntries(raw.filter(([, stream]) => stream.evicted_through_ms !== undefined)
+        .map(([family, stream]) => [family, stream.evicted_through_ms])) };
     const decoded = new Map();
     for (const stream of Object.values(page.streams.raw)) {
       for (const packet of stream.events ?? []) if (packet.carrier_ordinal !== undefined) decoded.set(packet.carrier_ordinal, packet);
@@ -252,7 +266,7 @@ function joinRelayReceive(joined, proxy, pages, room) {
       else first_unobserved = 'browser_message';
     } else if (!message.some(event => event.decoded)) {
       if (proxyIncomplete) coverage_gap = 'proxy_capture';
-      else if (browserCoverage.omitted || browserCoverage.skipped || browserCoverage.raw_omitted[row.family]) coverage_gap = 'decoder_capture';
+      else if (decoderCaptureIncomplete(browserCoverage, row.family, sender, message)) coverage_gap = 'decoder_capture';
       else first_unobserved = 'relay_decode';
     }
     return { sender, recipient, epoch, seq, kind, envelope_sha256, envelope_bytes, proxy: proxyMatches,
