@@ -6,6 +6,7 @@ stale success JSON, partial completions, missing artifacts, unknown supported
 behaviors, stale source revisions and ledger drift — for its specific reason.
 """
 import hashlib
+import io
 import json
 import subprocess
 import tarfile
@@ -15,6 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import coverage
+from inventory import scan
 
 
 REVISION = 'c' * 40
@@ -38,7 +40,7 @@ class CoverageVerifierTests(unittest.TestCase):
             bundle.add(pinned_root, arcname=pinned_root.name)
         pin = {'repository': 'https://github.com/example/fortress', 'revision': REVISION, 'root': pinned_root.name,
                'archive': {'algorithm': 'sha256', 'digest': hashlib.sha256(archive.read_bytes()).hexdigest()}}
-        self.pinned = coverage.scan(pinned_root, pin)
+        self.pinned = scan(pinned_root, pin)
         manifest = patch.object(coverage.fetch, 'load_manifest', return_value={'sources': {'fortress': pin}})
         cases = patch.object(coverage, 'registered_suite_cases', side_effect=lambda suites, *_: {
             suite: ['loss_ack', 'ownership'] for suite in suites})
@@ -166,6 +168,25 @@ class CoverageVerifierTests(unittest.TestCase):
         archive.write_bytes(archive.read_bytes() + b'changed')
         with self.assertRaisesRegex(ValueError, 'archive digest differs from the checkout pin'):
             coverage.pinned_inventory(self.cache)
+
+    def test_pinned_inventory_reads_archive_without_extractall(self):
+        def early_python_extractall(_archive, _destination):
+            self.fail('release inventory must support a tarfile without extraction filters')
+
+        with patch.object(tarfile.TarFile, 'extractall', early_python_extractall):
+            self.assertEqual(coverage.pinned_inventory(self.cache), self.pinned)
+
+    def test_inventory_archive_refuses_non_file_entries(self):
+        contents = io.BytesIO()
+        with tarfile.open(fileobj=contents, mode='w') as archive:
+            member = tarfile.TarInfo('pinned/src/alias.rs')
+            member.type = tarfile.SYMTYPE
+            member.linkname = 'source.rs'
+            archive.addfile(member)
+        contents.seek(0)
+        with tarfile.open(fileobj=contents) as archive:
+            with self.assertRaisesRegex(ValueError, 'Unsupported or duplicate Fortress source archive member'):
+                list(coverage.archive_contents(archive, 'pinned'))
 
     def test_matching_bundle_cannot_certify_a_nonexistent_case_or_non_test_file(self):
         artifact = self.receipt_bytes()

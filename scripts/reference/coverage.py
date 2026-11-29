@@ -54,16 +54,15 @@ import argparse
 import hashlib
 import io
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 import tarfile
-import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fetch
 from inventory import (
-    IDENTITY_PATTERN, REPO, executed_suite_cases, identity_error, release_decision_errors, result_bundle_errors, scan,
+    IDENTITY_PATTERN, REPO, executed_suite_cases, identity_error, release_decision_errors, result_bundle_errors, scan_contents,
 )
 
 sys.path.insert(0, str(REPO / 'scripts'))
@@ -115,14 +114,27 @@ def pinned_inventory(cache):
     expected = pin['archive']
     if hashlib.new(expected['algorithm'], archive_bytes).hexdigest() != expected['digest']:
         raise ValueError('Fortress source archive digest differs from the checkout pin')
-    scratch = REPO / '.cache' / 'scratch'
-    scratch.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=scratch) as temporary, tarfile.open(fileobj=io.BytesIO(archive_bytes)) as source:
-        members = source.getmembers()
-        if not members or any(member.name.split('/')[0] != pin['root'] for member in members):
-            raise ValueError('Fortress source archive root differs from the checkout pin')
-        source.extractall(temporary, filter='data')
-        return scan(Path(temporary) / pin['root'], pin)
+    with tarfile.open(fileobj=io.BytesIO(archive_bytes)) as source:
+        return scan_contents(archive_contents(source, pin['root']), pin)
+
+
+def archive_contents(source, root):
+    entries = {}
+    for member in source:
+        parts = member.name.split('/')
+        if parts[0] != root or any(part in ('', '.', '..') for part in parts):
+            raise ValueError('Fortress source archive member is outside the pinned root')
+        if member.isdir():
+            continue
+        path = PurePosixPath(*parts[1:])
+        if not member.isfile() or len(parts) < 2 or path in entries:
+            raise ValueError(f'Unsupported or duplicate Fortress source archive member: {member.name}')
+        entries[path] = member
+    if not entries:
+        raise ValueError('Fortress source archive contains no files')
+    for path, member in sorted(entries.items()):
+        with source.extractfile(member) as stream:
+            yield path.as_posix(), stream.read()
 
 
 def registered_suite_cases(suites, godot, expected_version):

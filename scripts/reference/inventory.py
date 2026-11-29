@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
@@ -98,19 +98,27 @@ def families(path: str, text: str) -> list[str]:
     return sorted(set(result))
 
 
-def scan(root: Path, pin: dict) -> dict:
-    if not root.is_dir():
-        raise ValueError(f"Missing extracted pinned source: {root}")
-    files, records, features = {}, [], {}
+def source_contents(root: Path):
     # No filename allowlist: newly introduced source languages and hidden assets
     # remain visible as drift, even before a classifier knows their semantics.
     for file in sorted(root.rglob("*")):
         if file.is_symlink():
             raise ValueError(f"Symlink not supported in source inventory: {file}")
-        if not file.is_file():
-            continue
-        path = file.relative_to(root).as_posix()
-        data = file.read_bytes()
+        if file.is_file():
+            yield file.relative_to(root).as_posix(), file.read_bytes()
+
+
+def scan(root: Path, pin: dict) -> dict:
+    if not root.is_dir():
+        raise ValueError(f"Missing extracted pinned source: {root}")
+    return scan_contents(source_contents(root), pin)
+
+
+def scan_contents(entries, pin: dict) -> dict:
+    """Classify an ordered stream of source-relative paths and file bytes."""
+    files, records, features = {}, [], {}
+    for path, data in entries:
+        file = PurePosixPath(path)
         files[path] = digest(data)
         text = data.decode("utf-8") if file.suffix in TEXT_SUFFIXES else ""
         labels = families(path, text)
