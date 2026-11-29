@@ -9,6 +9,13 @@ that revision. The open PR list was empty.
 | Aggregate omissions can hide complete evidence for a focused relay direction. | A headed Firefox control produced 58 exact carriers before expiry. The unchanged receipt classified all 58 as `decoder_capture` before the change and as `relay_decode` afterward. | Require a valid focused cutoff and the exact sender's raw eviction watermark. The proxy tests cover timestamps, missing scope metadata, and unmatched carriers. [Relay migration evidence](../../docs/native-backend-migration.md) |
 | Python equality can conflate altered scalar types in archive evidence. | Changing a recorded line number to `true` or `1.0` passed the initial scope verifier. A colliding top-level alias could also contribute to the verified tally. | Compare the regenerated inventory as typed JSON values and restrict scope claims to verified source identities. The coverage controls also reject a receipt missing an executed ownership case. [Inventory contract](../../docs/reference/INVENTORY.md) |
 
+The complete oracle suite exposed a stale schedule-hint fingerprint after
+the launcher changed. The old fingerprint covered the full module,
+including worker orchestration. Replay the prior hints through the
+verified Rust observer and compare the generated payload before
+refreshing the fingerprint. The schedule-hint test checks the fingerprint
+and case inventory.
+
 The inventory guide now describes per-behavior decisions within a mixed
 source family. The previous schema limitation is obsolete for those
 decisions. The full family audit and natural browser expiry investigations

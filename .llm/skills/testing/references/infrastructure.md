@@ -168,6 +168,10 @@ When two cases share an acceptance check, finish each case's independent
 planner, wire checks and replay in its own output namespace. Compare their
 canonical evidence before publishing the common receipt. Verify exact
 artifact inventories and digests in serial and concurrent modes.
+For changes to a hashed P2P generation input, run the schedule-hint test
+before pushing. For orchestration-only changes, replay the prior hints
+against the pinned source and verify every generated schedule matches
+before refreshing their fingerprint.
 Concurrent native launchers must use distinct `--results` paths: a focused review
 can overwrite the default `latest.json` receipt from a full-suite run.
 Keep a subagent's verification turn active until its child processes finish.
