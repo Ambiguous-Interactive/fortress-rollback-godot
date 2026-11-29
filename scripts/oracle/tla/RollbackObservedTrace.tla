@@ -1,13 +1,14 @@
 ---------------------- MODULE RollbackObservedTrace ----------------------
 EXTENDS Rollback, RollbackObservedRows
 
-VARIABLE traceIndex
+VARIABLES traceIndex, resumeAt
 
-traceVars == <<vars, traceIndex>>
+traceVars == <<vars, traceIndex, resumeAt>>
 
 TraceInit ==
     /\ Init
     /\ traceIndex = 0
+    /\ resumeAt = NULL_FRAME
 
 \* The base model has no transition that records a speculative value.
 ObservePrediction(row) ==
@@ -24,7 +25,7 @@ ObservedAdvance(row) ==
     /\ \A player \in Players:
         /\ playerInputs[player][row.frame] = row.values[player]
         /\ inputConfirmed[player][row.frame] = row.confirmed[player]
-    /\ IF inRollback THEN ResimulateFrame ELSE AdvanceFrame
+    /\ IF inRollback THEN currentFrame < resumeAt /\ ResimulateFrame ELSE AdvanceFrame
 
 ObservedAction(row) ==
     CASE row.kind = "submit" -> AddLocalInput(row.player, row.frame, row.value)
@@ -38,6 +39,7 @@ ObservedAction(row) ==
       [] row.kind = "start" -> StartRollback /\ rollbackTarget' = row.frame
       [] row.kind = "load" -> LoadState /\ currentFrame' = row.frame
       [] row.kind = "advance" -> ObservedAdvance(row)
+      [] row.kind = "resume" -> currentFrame = resumeAt /\ CompleteRollback
       [] row.kind = "confirmed" -> UpdateConfirmedFrame /\ lastConfirmedFrame' = row.frame
       [] OTHER -> FALSE
 
@@ -47,5 +49,6 @@ TraceNext ==
     ELSE LET row == Rows[traceIndex + 1]
          IN /\ ObservedAction(row)
             /\ currentFrame' = row.cursor
+            /\ resumeAt' = IF row.kind = "start" THEN currentFrame ELSE IF inRollback' THEN resumeAt ELSE NULL_FRAME
             /\ traceIndex' = traceIndex + 1
 =============================================================================

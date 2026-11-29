@@ -147,10 +147,10 @@ fail at that exact load's canonical state comparison.
 The Rollback model check withholds one player's inputs for four frames, then
 releases the original rows. The shipped external-input session must load
 frame zero, resimulate all four corrected rows, advance frame four and
-confirm through frame four. The observer records 20 operations and the
-ordered callback inputs, frames and states. On each pinned Godot version, two
-fresh processes must agree. An independent uninterrupted history must
-produce the same final canonical bytes.
+confirm through frame four. A second schedule starts from a confirmed
+frame zero and withholds two different remote suffixes in sequence.
+It must load frame one to repair one frame, then load frame three to
+repair three frames and confirm through frame six.
 
 ```sh
 python3 scripts/oracle/rollback_formal.py --offline --godot "$editor"
@@ -163,17 +163,28 @@ byte from each speculative callback and leaves its confirmed flag clear.
 The LOAD request selects both the observed start target and the load action.
 The model has no save action during rollback. Historical SAVE callbacks
 must refer to an existing modeled frame and leave the model unchanged.
-Python checks all callback bytes and checksums against the independent game
-and validates the complete resimulation sequence.
+Python checks the complete observed request and status sequences, including
+canonical bytes and checksums, against the independent prediction and game
+model. Two fresh Godot processes must pass for each schedule. Confirmed
+callback bytes must also agree with uninterrupted original inputs.
 
-The projection uses three players, binary input values, frames zero through
-five and a four-frame prediction window. TLC checks the upstream safety
-invariant and consumes all 43 transitions across 44 distinct states.
-Changing the LOAD target to frame one blocks transition 33 after 32 valid
-transitions. The bounded trace uses a terminal stuttering step and assumes
-no fairness. This projection omits transport, input delay, capacity pressure,
-sparse saving and the game's snapshot bytes from the TLA+ state. Nightly runs
-the same check on both engine pins.
+The adapter records the cursor before LOAD and permits resimulation only
+below that cursor. Exact-window recovery completes inside `ResimulateFrame`.
+Shallower recovery invokes `CompleteRollback` at the recorded cursor before
+the next fresh callback.
+
+| Schedule | Accepted transitions / distinct states | Rejected transitions |
+| --- | --- | --- |
+| Exact window | 43 / 44 | Wrong LOAD target at 33 |
+| Confirmed prefix | 58 / 59 | Wrong start target at 17, early completion at 19 |
+
+The projection uses three players, binary input values, a four-frame prediction
+window and cursor bounds of five and seven. TLC checks the upstream safety
+invariant on both traces. The state counts come from those traces. Each trace
+uses a terminal stuttering step and assumes no fairness. The TLA+ state omits
+transport, input delay, capacity pressure, sparse saving and game snapshot
+bytes. Nightly runs the same check on both engine pins. The format 2 receipt
+records both cases and their control logs.
 
 ## Bounded runtime prediction exploration
 
