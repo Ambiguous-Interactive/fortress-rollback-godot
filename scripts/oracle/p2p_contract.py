@@ -374,8 +374,6 @@ def validate(value, scenario, source=False, *, source_revision=REVISION):
             integer(request['frame'], 0, 10000, 'request frame')
             observed = hex_bytes(request['state_bytes'], 4 * (scenario['players'] + 3), 'request state')
             hex_bytes(request['checksum'], 16, 'checksum')
-            if request['checksum'] != checksum(observed):
-                raise ValueError('request checksum')
             if type(request['inputs']) is not list:
                 raise ValueError('inputs')
             frame = request['frame']
@@ -408,6 +406,8 @@ def validate(value, scenario, source=False, *, source_revision=REVISION):
             else:
                 raise ValueError('request kind')
             require_state(observed, states[peer], index, 'canonical callback state', f"peer {peer} {request['kind']} frame {frame}")
+            if request['checksum'] != checksum(observed):
+                raise ValueError(f'operation {index}: request checksum')
         observed = hex_bytes(record['state'], 4 * (scenario['players'] + 3), 'state')
         require_state(observed, states[peer], index, 'canonical post-operation state', f"peer {peer} frame {record['frame_after']}")
         if record['frame_after'] != int.from_bytes(states[peer][:4], 'little'):

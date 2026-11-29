@@ -51,23 +51,26 @@ def comparator_controls(actual, validator, directory, environment):
     """Exercise speculative disagreement and localize independent and differential failures."""
     records = actual['records']
     speculative = [q for r in records[:2] for q in r['requests'] if q['kind'] == 'advance' and q['frame'] == 0]
-    repaired = [(r['peer'], q['state_bytes']) for r in records if r['confirmed_frame'] >= 0
+    repaired = [(r, q) for r in records if r['confirmed_frame'] >= 0
                 for q in r['requests'] if q['kind'] == 'advance' and q['frame'] == 0]
     if ([r['peer'] for r in records[:2]] != [0, 1] or [r['confirmed_frame'] for r in records[:2]] != [-1, -1]
             or len(speculative) != 2 or speculative[0]['state_bytes'] == speculative[1]['state_bytes']
-            or [peer for peer, _ in repaired] != [0, 1] or repaired[0][1] != repaired[1][1]):
+            or [r['peer'] for r, _ in repaired] != [0, 1] or repaired[0][1]['state_bytes'] != repaired[1][1]['state_bytes']):
         raise ValueError('comparison control did not observe speculative disagreement and confirmed repair')
     stdout, stderr = execute(validator, directory / 'control-speculative-then-repaired.log', json.dumps(actual))
     if stderr or json.loads(stdout) != {'complete': True, 'records': len(records), 'packets': len(actual['packets'])}:
         raise ValueError('speculative comparison control completion')
     corrupted = deepcopy(actual)
-    request = next(q for q in corrupted['records'][0]['requests'] if q['kind'] == 'advance')
+    index = repaired[0][0]['index']
+    request = next(q for q in corrupted['records'][index]['requests'] if q['kind'] == 'advance' and q['frame'] == 0)
     raw = bytearray.fromhex(request['state_bytes'])
     previous = raw[4]
     raw[4] ^= 1
-    request.update(state_bytes=raw.hex(), checksum=checksum(raw))
-    reject(validator, directory / 'control-canonical-byte.log', environment, json.dumps(corrupted),
-           f'operation 0: canonical callback state [detail: peer 0 advance frame 0, byte 4, expected {previous:02x}, actual {raw[4]:02x}]', 2)
+    request['state_bytes'] = raw.hex()
+    diagnostic = f'operation {index}: canonical callback state [detail: peer 0 advance frame 0, byte 4, expected {previous:02x}, actual {raw[4]:02x}]'
+    reject(validator, directory / 'control-canonical-byte-unchanged-checksum.log', environment, json.dumps(corrupted), diagnostic, 2)
+    request['checksum'] = checksum(raw)
+    reject(validator, directory / 'control-canonical-byte.log', environment, json.dumps(corrupted), diagnostic, 2)
     changed_status = deepcopy(actual)
     request = next(q for q in changed_status['records'][0]['requests'] if q['kind'] == 'advance')
     request['inputs'][0]['status'] = 'predicted'
@@ -75,7 +78,8 @@ def comparator_controls(actual, validator, directory, environment):
     swapped = deepcopy(actual)
     swapped['records'][0]['requests'].reverse()
     reject(validator, directory / 'control-callback-order.log', environment, json.dumps(swapped), 'save boundary', 2)
-    return ['speculative_peers_agree_after_repair', 'canonical_byte_with_valid_checksum', 'predicted_status', 'callback_order']
+    return ['speculative_peers_agree_after_repair', 'canonical_byte_with_unchanged_checksum', 'canonical_byte_with_valid_checksum',
+            'predicted_status', 'callback_order']
 
 def profile_audit_controls(binary, directory, *, source_revision=REVISION):
     """Excluded low-window meshes remain available in source-only mode."""

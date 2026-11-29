@@ -250,9 +250,10 @@ The `mesh_2_delay_0` process controls require different speculative bytes
 after each peer advances frame zero. Both peers must replay frame zero to
 the same canonical bytes once it is confirmed. The standalone comparator
 accepts that trace and rejects changes to callback order and input status.
-A changed callback byte with its checksum recomputed must report the
-operation, peer, request frame, byte offset and both byte values. A separate
-unit control forces a checksum collision and still requires byte comparison.
+A changed confirmed callback byte must report the operation, peer, request frame, byte
+offset and both byte values with either a stale or a recomputed checksum.
+A separate unit control forces a checksum collision and still requires byte
+comparison.
 
 Both programs run twice in fresh processes. Standalone scenario validation
 rejects empty work, unknown fields, wrong input widths and malformed numeric
@@ -803,6 +804,7 @@ row is still withheld.
 The companion `partition_heal_wrap_2` through `partition_heal_wrap_7` cases use
 the same four-round cut and six-round recovery gate. Endpoint numbers are
 zero-based. Endpoint delays apply to all local slots on that endpoint.
+The last affected frame uses the larger delay of the two cut senders.
 
 | Players | Slots by endpoint | Delays by endpoint | Link cut in both directions |
 | --- | --- | --- | --- |
@@ -815,8 +817,10 @@ zero-based. Endpoint delays apply to all local slots on that endpoint.
 
 The receipt records the actual held packet IDs and the first full recovery round
 where every endpoint confirms the affected prefix from canonical callbacks.
-Each healthy direction must carry input in each of the four cut rounds. The
-two-endpoint cases have no healthy directions during the cut.
+Each healthy direction must deliver its newly stamped row in every cut round.
+A four-player control repeats an older row on a healthy link and delays the
+missing new row to the next round. The witness must report the missed round.
+The two-endpoint cases have no healthy directions during the cut.
 [#579](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/579)
 
 Source observations call public `network_stats()` and `frames_ahead()`.

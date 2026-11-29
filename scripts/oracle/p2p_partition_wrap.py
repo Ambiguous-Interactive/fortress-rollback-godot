@@ -120,7 +120,7 @@ def evidence(name, trace, scenario):
     requests = Counter()
     prefix = None
     steps = 0
-    affected_last = FIRST + CUT_ROUNDS - 1 + max(delays)
+    affected_last = FIRST + CUT_ROUNDS - 1 + max(scenario['delays'][sender] for sender, _ in links)
     recovery_round = None
 
     for op, record in zip(scenario['operations'], trace['records'], strict=True):
@@ -150,8 +150,6 @@ def evidence(name, trace, scenario):
             body = packet['semantic']
             if body['kind'] == 'input':
                 slots = machines[sender]
-                if cutting:
-                    healthy.add((steps // players - 1, link))
                 had = received[endpoint][slots[0]]
                 previous = had
                 for frame, values in enumerate(body['frames'], body['start_frame']):
@@ -162,6 +160,10 @@ def evidence(name, trace, scenario):
                     had = max(had, frame)
                 for slot in slots:
                     received[endpoint][slot] = had
+                if cutting:
+                    round_ = steps // players - 1
+                    if previous < round_ + delays[slots[0]] <= had:
+                        healthy.add((round_, link))
                 if (link in links and packet_id in held[link] and endpoint not in released
                         and previous < healed[endpoint]['frame'] <= had):
                     released[endpoint] = index
@@ -231,8 +233,12 @@ def evidence(name, trace, scenario):
     if steps != TOTAL * players or recovery_round is None or not 1 <= recovery_round <= RECOVERY_ROUNDS:
         raise ValueError('wrapped partition missed confirmation deadline')
     healthy_links = {(sender, target) for sender in range(endpoints) for target in range(endpoints) if sender != target} - set(links)
-    if emitted != set(delivered) or healthy != {(frame, link) for frame in range(FIRST, FIRST + CUT_ROUNDS) for link in healthy_links}:
-        raise ValueError('wrapped partition incomplete healthy traffic or release')
+    expected_healthy = {(frame, link) for frame in range(FIRST, FIRST + CUT_ROUNDS) for link in healthy_links}
+    if missing := expected_healthy - healthy:
+        frame, link = min(missing)
+        raise ValueError(f'wrapped partition missing fresh input in round {frame} on {link}')
+    if emitted != set(delivered) or healthy - expected_healthy:
+        raise ValueError('wrapped partition unexpected healthy traffic or incomplete release')
     for link, packets in held.items():
         if not packets or any(not RELEASE_US <= delivered[packet] < RELEASE_US + 80_000 for packet in packets):
             raise ValueError('wrapped partition release boundary')
@@ -280,6 +286,22 @@ def controls(name, trace, scenario):
         'wrapped_partition_early_confirmation': (f'operation {index}: wrapped partition confirmation exceeds receipt',
                                                  lambda t: t['records'][index].update(confirmed_frame=repair['frame'])),
     }
+    if name == 'partition_heal_wrap_4':
+        link = (1, 0)
+        flights = [(op['now_us'], op['packet']) for op in scenario['operations'] if op['kind'] == 'deliver'
+                   and (trace['packets'][op['packet']]['from'], trace['packets'][op['packet']]['to']) == link
+                   and trace['packets'][op['packet']]['semantic']['kind'] == 'input']
+        previous = max((now, packet) for now, packet in flights if now < CUT_US)[1]
+        first, second, *_ = (packet for now, packet in flights if CUT_US <= now < RELEASE_US)
+
+        def stale_healthy_flight(mutant):
+            prior, delayed, following = [mutant['packets'][packet]['semantic'] for packet in (previous, first, second)]
+            if delayed['start_frame'] + len(delayed['frames']) != following['start_frame']:
+                raise ValueError('healthy route control requires adjacent flights')
+            following.update(start_frame=delayed['start_frame'], frames=delayed['frames'] + following['frames'])
+            delayed.update(start_frame=prior['start_frame'], frames=prior['frames'])
+
+        mutants['wrapped_partition_healthy_flight_stale'] = (f'wrapped partition missing fresh input in round {FIRST} on {link}', stale_healthy_flight)
     failures = {}
     for control, (diagnostic, mutate) in mutants.items():
         mutant = deepcopy(trace)
