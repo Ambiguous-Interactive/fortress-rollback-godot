@@ -188,6 +188,20 @@ class CoverageVerifierTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Unsupported or duplicate Fortress source archive member'):
                 list(coverage.archive_contents(archive, 'pinned'))
 
+    def test_inventory_archive_refuses_file_directory_conflicts(self):
+        for name, entry_type in (('pinned/src', tarfile.DIRTYPE), ('pinned/src/queue.rs', tarfile.REGTYPE)):
+            with self.subTest(name=name, entry_type=entry_type):
+                contents = io.BytesIO()
+                with tarfile.open(fileobj=contents, mode='w') as archive:
+                    archive.addfile(tarfile.TarInfo('pinned/src'), io.BytesIO())
+                    member = tarfile.TarInfo(name)
+                    member.type = entry_type
+                    archive.addfile(member, io.BytesIO())
+                contents.seek(0)
+                with tarfile.open(fileobj=contents) as archive:
+                    with self.assertRaisesRegex(ValueError, 'duplicate Fortress source archive member|has a file parent'):
+                        list(coverage.archive_contents(archive, 'pinned'))
+
     def test_matching_bundle_cannot_certify_a_nonexistent_case_or_non_test_file(self):
         artifact = self.receipt_bytes()
         for identity in (SUITE + '::nonexistent', 'res://docs/reference/README.md'):

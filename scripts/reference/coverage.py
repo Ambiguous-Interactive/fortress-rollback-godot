@@ -124,15 +124,17 @@ def archive_contents(source, root):
         parts = member.name.split('/')
         if parts[0] != root or any(part in ('', '.', '..') for part in parts):
             raise ValueError('Fortress source archive member is outside the pinned root')
-        if member.isdir():
-            continue
         path = PurePosixPath(*parts[1:])
-        if not member.isfile() or len(parts) < 2 or path in entries:
+        if path in entries or not (member.isdir() or (member.isfile() and len(parts) > 1)):
             raise ValueError(f'Unsupported or duplicate Fortress source archive member: {member.name}')
         entries[path] = member
-    if not entries:
+    if not any(member.isfile() for member in entries.values()):
         raise ValueError('Fortress source archive contains no files')
     for path, member in sorted(entries.items()):
+        if any(parent in entries and entries[parent].isfile() for parent in path.parents):
+            raise ValueError(f'Fortress source archive member has a file parent: {member.name}')
+        if member.isdir():
+            continue
         with source.extractfile(member) as stream:
             yield path.as_posix(), stream.read()
 
