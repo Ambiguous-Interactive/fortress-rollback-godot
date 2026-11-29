@@ -54,7 +54,8 @@ elif args[:2] == ['cache', 'add']:
     counter.write_text(str(attempt))
     if attempt <= scenario.get('archive_failures', 0):
         print('npm error code ' + scenario.get('archive_error', 'E404'), file=sys.stderr)
-        print('npm error 404 native tarball unavailable - GET https://registry.example/' + scenario.get('archive_path', 'native.tgz') + ' - Not found', file=sys.stderr)
+        detail = scenario.get('archive_detail', 'GET https://registry.example/' + scenario.get('archive_path', 'native.tgz') + ' - Not found')
+        print('npm error 404 native tarball unavailable - ' + detail, file=sys.stderr)
         sys.exit(1)
     (root / 'archive_ready').touch()
 elif args[:1] == ['install']:
@@ -66,7 +67,8 @@ elif args[:1] == ['install']:
             if scenario.get('wrapper_started'):
                 print('npm info run ' + package + '@' + version + ' postinstall /some/path node ./postinstall.mjs', file=sys.stderr)
             print('npm error code ' + scenario.get('wrapper_error', 'E404'), file=sys.stderr)
-            print('npm error 404 Not Found - GET ' + scenario['wrapper_failure'] + ' - archive unavailable', file=sys.stderr)
+            detail = scenario.get('wrapper_detail', 'GET ' + scenario['wrapper_failure'] + ' - archive unavailable')
+            print('npm error 404 Not Found - ' + detail, file=sys.stderr)
             if scenario.get('second_wrapper_error'):
                 ending = '' if scenario.get('unterminated') else '\\n'
                 print(scenario['second_wrapper_error'], end=ending, file=sys.stderr)
@@ -564,7 +566,11 @@ class NativeCliInstallTests(unittest.TestCase):
                 self.assertFalse(any(call[0] == 'install' for call in calls))
 
     def test_unrelated_archive_404_and_invalid_archive_metadata_do_not_retry(self):
-        for scenario in ({'archive_failures': 1, 'archive_path': 'unrelated.tgz'}, {'tarball': 'invalid'}):
+        for scenario in (
+                {'archive_failures': 1, 'archive_path': 'unrelated.tgz'},
+                {'archive_failures': 1, 'archive_detail': 'POST https://registry.example/audit - GET https://registry.example/native.tgz'},
+                {'tarball': 'invalid'},
+        ):
             with self.subTest(scenario=scenario):
                 result, calls = self.invoke(**scenario)
                 self.assertNotEqual(result.returncode, 0)
@@ -758,6 +764,7 @@ class NativeCliInstallTests(unittest.TestCase):
         cases = (
             ({}, 2, True),
             ({'wrapper_failure': archive}, 2, True),
+            ({'wrapper_detail': 'POST https://registry.example/audit - GET ' + redacted}, 1, False),
             ({'install_failures': 100}, 3, False),
             ({'wrapper_failure': redacted.replace('2.0.30', '2.0.31')}, 1, False),
             ({'wrapper_failure': redacted.replace('PRIVATE-TOKEN', 'WRONG-TOKEN')}, 1, False),

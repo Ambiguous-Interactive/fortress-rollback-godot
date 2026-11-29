@@ -28,7 +28,7 @@ NPM_ERROR = re.compile(r'npm (?:ERR!|error) code ([A-Z0-9_]+)')
 ERROR_CODE_PREFIX = re.compile(r'^npm (?:ERR!|error) code\b')
 # The request delimiter identifies competing archive diagnostics with malformed requests.
 ARCHIVE_ERROR_PREFIX = re.compile(r'^npm (?:ERR!|error) 404 .*? - ')
-ARCHIVE_NOT_FOUND = re.compile(r'^npm (?:ERR!|error) 404 .*? - GET (https?://\S+)(?:[ \t]+- .*)?[ \t]*$', re.MULTILINE)
+ARCHIVE_GET = re.compile(r'GET (https?://\S+)(?:[ \t]+- .*)?[ \t]*')
 PACKAGE_VERSION = re.compile(r'(?<![A-Za-z0-9_@/.+-])(@[a-z0-9._-]+/[a-z0-9._-]+@[0-9A-Za-z.+_-]+)(?![A-Za-z0-9_@/.+-])')
 PUBLICATION_ERRORS = {'ETARGET', 'E404'}
 SAFE_NPM_ERRORS = PUBLICATION_ERRORS | {'E401', 'EACCES'}
@@ -76,6 +76,15 @@ def redact_query_strings(text):
     and timeout diagnostics never print one.
     """
     return QUERY_CREDENTIALS.sub(r'\1?<redacted>', text)
+
+
+def archive_get_url(line):
+    """Read the request after the first delimiter, before any response text."""
+    prefix, separator, request = line.partition(' - ')
+    if not separator or not ARCHIVE_ERROR_PREFIX.fullmatch(prefix + separator) or ' - GET ' in request:
+        return None
+    match = ARCHIVE_GET.fullmatch(request)
+    return match[1] if match else None
 
 
 def journal_path(package):
@@ -223,8 +232,7 @@ class InstallEvidence:
             self.wrapper_evidence_ambiguous = True
         self.missing_spec |= any(match.removesuffix('.') in self.publication_specs
                                  for match in PACKAGE_VERSION.findall(diagnostic))
-        archive_failure = ARCHIVE_NOT_FOUND.fullmatch(line) if complete else None
-        if archive_failure and line.count(' - GET ') == 1 and archive_failure[1] in self.wrapper_archive_urls:
+        if complete and archive_get_url(line) in self.wrapper_archive_urls:
             self.wrapper_archive_missing = True
             return WRAPPER_ARCHIVE_MISSING
         if ARCHIVE_ERROR_PREFIX.match(line):
@@ -478,7 +486,7 @@ class Installer:
                 codes = set(NPM_ERROR.findall(combined))
                 missing = publication is True
                 if archive is not None:
-                    missing = archive in ARCHIVE_NOT_FOUND.findall(raw)
+                    missing = any(archive == archive_get_url(line) for line in raw.splitlines())
                 if missing and codes and codes <= PUBLICATION_ERRORS:
                     raise PublicationPending(phase)
             if merged and self._journaled:
