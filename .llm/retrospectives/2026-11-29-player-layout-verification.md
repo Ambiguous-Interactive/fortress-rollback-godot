@@ -1,0 +1,27 @@
+# Retrospective for player layout verification
+
+The work started at `02becf09`. The
+[session evidence](../../progress/session-297-rollback-verification.md) records
+the pinned tools, commands, diagnostics and qualification observations.
+
+| Finding | Evidence | Action |
+| --- | --- | --- |
+| A roster reduction can make a retained slot send from an earlier operation. | The rejected `[1, 2, 1]` projection keeps a valid numeric delivery ID. The unchecked Godot trace still reports `operation 3: confirmed_frame mismatch`. The pinned source guard reports `operation 3: projected delivery packet origin changed`. | Project emissions in original order and compare the mapped origin before starting Godot. |
+| Identical diagnostic text can refer to a different operation after a reduction or fresh replay. | The roster regression expected `(0, 1, 2)` and received `(1, 2)`. The operation-only regression accepted `operation 1` in place of `operation 2`. A fresh-source fixture reassigned a diagnostic packet to a different producer. | Compare indexed diagnostics through the retained operation map in both reduction passes and before final confirmation. |
+| A coverage extension can reorder an existing test. | Fresh review found that the exact-window fixture moved a remote receive before local submit. After restoring the sequence, the original 43 transitions and wrong-LOAD control at transition 33 still pass. The added recovery fixture consumes 58 transitions, with early resume rejected at 19. | Verify the original authored operations when extending a deterministic case generator. |
+| A second launch can rebuild a shared oracle while the first comparison is running. | The warmup stopped with `evidence identity changed: Rust oracle executable`. Its concurrent launcher ran from the same checkout. The sequential pair kept both the case and trace inventories. | Serialize Cargo-backed comparison waves by canonical target path. |
+
+The [transport tooling note](../knowledge/transport-tooling.md) now includes
+projected send order and indexed diagnostics. Testing used original-step and
+raw runtime evidence because syntax alone cannot preserve a game delivery's
+provenance. Related prior work uses semantic reconstruction to reduce valid
+programs. We applied its dependency-checking principle to roster projection.
+[DRReduce preprint](https://arxiv.org/abs/2605.19412v1)
+
+The [workspace hygiene skill](../skills/workspace-hygiene/SKILL.md) now
+includes overlapping waves from the same checkout.
+
+The plan now points to #588 for input-value reduction. The remaining audit and
+model work stays tracked by #13 and #20.
+
+Outcome is `findings-acted`.
