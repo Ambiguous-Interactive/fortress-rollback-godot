@@ -821,7 +821,7 @@ func _consistent() -> bool:
 			var original: History.Inspection = _originals[frame]
 			if saved.code != History.Code.OK or saved.bytes != original.bytes or (_config.checksums_enabled and saved.checksum != original.checksum):
 				_failure_frame = frame
-				_trace.freeze(frame, -1, saved.checksum, original.checksum, "sync_test_snapshot")
+				_trace.freeze_sync_test(frame, saved, original)
 				return false
 	return true
 

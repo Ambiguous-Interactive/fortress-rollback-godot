@@ -109,6 +109,13 @@ Measure delivery counts at successful operations, rather than emitting the expec
 Compare each operation's emitted packet contents along with its packet IDs.
 Longer workloads can cross periodic protocol boundaries despite unchanged input cadence;
 derive the full control-message schedule from source instead of repeating short-run totals.
+For a directed byte queue, check every packet at its recipient's visit. Use the
+fabric's departure time for queued flights, including reservations that survive
+healing. Keep fixed samples by game frame so stalled and unlimited runs share
+their canonical prefix.
+If the raw codec subprocess has a tighter input bound, pass complete packets
+with their delivery order and outgoing ownership. Validate callbacks separately
+and keep the full trace for replay.
 Before accepting a mutation's named rejection, validate its exact changed value and type alongside unchanged state;
 an incorrect count or wrong type can reach the same error path as the intended fault.
 Distinguish a fabricated missing-history inventory from physical eviction. Advance real queues,

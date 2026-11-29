@@ -8,9 +8,8 @@ declared supported behavior is backed by a passing, complete result that
 executed at the ledger's pinned source revision, on the bundle's declared
 engine gate, with an integer seed, and with its named artifact present under
 the given evidence directory and byte-identical to its recorded digest. The
-artifact must contain a native launcher receipt for the candidate commit and
-checkout pins. Its completed shards must record the mapped case and match the
-declared engine and seed. A status flag or a nonempty `port_test_ids` list alone
+artifact must contain a launcher receipt for the candidate commit and
+checkout pins. Its completed work must include the mapped case. A status flag or a nonempty `port_test_ids` list alone
 is never coverage: forged
 identities, stale revisions, partial completions and missing artifacts fail
 for their specific reasons. With `semantic_audit_complete` set, regenerate the
@@ -40,8 +39,10 @@ execution. Each test identity carries exactly one result entry — a second
 entry (the stale success JSON a failed rerun leaves behind) is a named conflicting-results
 failure. The seed must be an integer. Godot mappings must name a repository
 test suite or case listed by the checkout's runner on the declared engine.
-Python receipt binding remains pending. A missing evidence directory is a
-tooling error.
+Python mappings name a completed unittest file, an exact passed unittest
+case, or a supported integration witness. Python unit tests are independent
+of Godot. They use seed 0, as does the deterministic spectator model witness
+that runs on the declared engine. A missing evidence directory is a tooling error.
 
 Usage:
     python3 scripts/reference/coverage.py --ledger docs/reference/parity-ledger.json \
@@ -51,6 +52,7 @@ Exit codes: 0 every declared coverage claim verified, 1 verification failed
 (reasons listed), 2 tooling/input failure.
 """
 import argparse
+from functools import cache as memoize
 import hashlib
 import io
 import json
@@ -61,6 +63,7 @@ import tarfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fetch
+import python_coverage
 from inventory import (
     IDENTITY_PATTERN, REPO, executed_suite_cases, identity_error, release_decision_errors, result_bundle_errors, scan_contents,
 )
@@ -73,8 +76,20 @@ def digest_bytes(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def parse_json(contents):
+    def unique_object(pairs):
+        value = {}
+        for key, entry in pairs:
+            if key in value:
+                raise ValueError(f'duplicate JSON key: {key}')
+            value[key] = entry
+        return value
+
+    return json.loads(contents, object_pairs_hook=unique_object)
+
+
 def load_json(path):
-    return json.loads(Path(path).read_text(encoding='utf-8'))
+    return parse_json(Path(path).read_bytes())
 
 
 def canonical_results_digest(results):
@@ -160,7 +175,8 @@ def mapping_errors(supported, godot, gate_engine):
             continue
         match = IDENTITY_PATTERN.fullmatch(identity)
         if match.group('script'):
-            errors[identity] = f'{identity} has no implemented receipt binding for Python tests'
+            if not python_coverage.mapping_supported(match.group('script'), match.group('qualname')):
+                errors[identity] = f'{identity} has no implemented receipt binding for this Python mapping'
             continue
         suite = 'res://' + match.group('suite')
         if suite not in known_suites:
@@ -175,18 +191,22 @@ def mapping_errors(supported, godot, gate_engine):
     return errors
 
 
-def receipt_errors(artifact_bytes, origin, identity, commit, pins_digest, engine, seed):
+def receipt_errors(artifact_bytes, origin, identity, commit, pins_digest, engine, seed, *, registered, spectator):
     try:
-        receipt = json.loads(artifact_bytes)
-    except ValueError:
-        return [f'{origin}: artifact is not a native launcher receipt']
+        receipt = parse_json(artifact_bytes)
+    except ValueError as error:
+        return [f'{origin}: artifact is not an unambiguous launcher receipt: {error}']
+    match = IDENTITY_PATTERN.fullmatch(identity)
+    if script := match.group('script'):
+        error = python_coverage.receipt_error(receipt, script, match.group('qualname'), REPO, commit, pins_digest,
+                                              seed=seed, registered=registered, spectator=spectator)
+        return [f'{origin}: {error}'] if error else []
     errors = result_bundle_errors(receipt, origin, commit, pins_digest)
     if errors:
         return errors
     if receipt['engine'] != engine or receipt['seed'] != str(seed):
         return [f'{origin}: native receipt engine or seed differs from the declared result']
     executed, errors = executed_suite_cases(receipt, origin)
-    match = IDENTITY_PATTERN.fullmatch(identity)
     suite, case = 'res://' + match.group('suite'), match.group('case')
     if not any(executed_suite == suite and (case is None or case == executed_case) for executed_suite, executed_case in executed):
         errors.append(f'{origin}: {identity} was not executed and passed in the native receipt')
@@ -209,11 +229,14 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
     if bundle.get('ledger_sha256') != digest_bytes(ledger_bytes):
         reasons.append('bundle certifies a different parity ledger '
                        f'(expected {digest_bytes(ledger_bytes)}, got {bundle.get("ledger_sha256")})')
-    ledger = json.loads(ledger_bytes)
+    ledger = parse_json(ledger_bytes)
     source = (ledger.get('inventory') or {}).get('source') or {}
     revision = source.get('revision') if isinstance(source, dict) else None
     if not revision:
         raise ValueError('parity ledger does not record a pinned source revision')
+    manifest = fetch.load_manifest()
+    if revision != manifest['sources']['fortress']['revision']:
+        reasons.append('parity ledger source revision differs from the checkout pin manifest')
     if bundle.get('source_revision') != revision:
         reasons.append(f'bundle executed at {bundle.get("source_revision")!r}, '
                        f'ledger pins {revision!r}')
@@ -234,6 +257,9 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
     for key in malformed:
         reasons.append(f'coverage decision without applicable port-test identities: {key}')
     invalid_mappings = mapping_errors(supported, godot, gate_engine)
+    registered = memoize(python_coverage.registered_cases)
+
+    spectator_results = {}
     verified = set()
     candidate = None
     for key, identities in supported:
@@ -286,7 +312,20 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
             if candidate is None:
                 commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, encoding='utf-8').strip()
                 candidate = commit, digest_bytes(fetch.MANIFEST.read_bytes())
-            receipt_failures = receipt_errors(artifact_bytes, f'{key}: {name}', identity, *candidate, gate_engine, entry['seed'])
+            def spectator(receipt):
+                if actual not in spectator_results:
+                    original_path = sys.path[:]
+                    sys.path.insert(0, str(REPO / 'scripts/oracle'))
+                    try:
+                        from spectator_coverage import receipt_error
+                        spectator_results[actual] = receipt_error(receipt, REPO, manifest, pinned_inventory(cache)['files'],
+                                                                  godot, gate_engine, cache, Path(artifacts_dir).resolve() / 'runtime')
+                    finally:
+                        sys.path[:] = original_path
+                return spectator_results[actual]
+
+            receipt_failures = receipt_errors(artifact_bytes, f'{key}: {name}', identity, *candidate, gate_engine, entry['seed'],
+                                              registered=registered, spectator=spectator)
             if receipt_failures:
                 reasons.extend(receipt_failures)
                 continue

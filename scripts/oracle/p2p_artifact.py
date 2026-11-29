@@ -56,7 +56,12 @@ def replay_source(binary, submitted, scenario, output, name, *, source_revision,
         results.append(value)
     if results[0] != results[1]:
         raise ValueError('source process repeat mismatch')
-    verified, stderr = execute([str(binary), '--validate-trace'], output / f'{name}-raw-validate.log', json.dumps(results[0]))
+    # The raw codec verifier needs the complete packets and their producer and
+    # delivery order. Callback bytes and metrics were checked above and would
+    # push a full eight-peer trace past the raw verifier's stdin limit.
+    trace = results[0]
+    raw_input = dict(trace, records=[{'outgoing': record['outgoing']} for record in trace['records']])
+    verified, stderr = execute([str(binary), '--validate-trace'], output / f'{name}-raw-validate.log', json.dumps(raw_input, separators=(',', ':')))
     validation = decode_trace(verified)
     if (stderr.strip() or type(validation) is not dict or set(validation) != {'complete', 'packets'}
             or validation['complete'] is not True or type(validation['packets']) is not int

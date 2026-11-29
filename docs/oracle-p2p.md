@@ -23,6 +23,7 @@ exclusions and the reproducible zero-unexplained-divergence report live in
 
 Run the [pinned upstream fleet schedule](reference/p2p-fleet.md) with
 `--fleet` to compare its translated loss and recovery on either pinned editor.
+Use `--wide-pressure` for the [eight-endpoint byte queue witness](reference/p2p-fleet.md#eight-independent-peers-with-64-byte-inputs).
 
 ## Raw source revision
 

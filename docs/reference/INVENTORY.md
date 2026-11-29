@@ -27,9 +27,9 @@ python3 scripts/reference/inventory.py --release
 
 The discovery check must pass against the pinned extraction. The `--release`
 check currently exits 1 and reports `Source-family schema is discovery evidence
-only; semantic coverage certification is not implemented`. Every decision is
-pending. Release approval requires semantic decisions and results from actual
-port suites. The [coverage verifier](README.md#coverage-certification) from
+only; semantic coverage certification is not implemented`. Release approval requires semantic decisions and results from actual
+port suites. Scoped mappings can now bind native Godot receipts, Python
+unittest verdicts and the Godot-backed spectator model receipt. The [coverage verifier](README.md#coverage-certification) from
 [#55](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/55)
 checks the result bundle against the ledger's supported claims and requires
 pinned-revision applicability decisions for an audit marked complete. The

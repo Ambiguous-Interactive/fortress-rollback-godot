@@ -1,0 +1,17 @@
+{
+  "step_us": 16000,
+  "steps": 156,
+  "start_step": 132,
+  "heal_step": 144,
+  "recovery_steps": 6,
+  "delays": [2, 0, 1, 2, 1, 0, 2, 0],
+  "bandwidth": {
+    "from": 0,
+    "to": 1,
+    "policy": {
+      "rate_bytes_per_second": 4000,
+      "burst_bytes": 900,
+      "queue_capacity_bytes": 704
+    }
+  }
+}

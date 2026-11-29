@@ -375,12 +375,12 @@ def rejection_controls(binary, engine, cases, output):
     return [name for name, *_ in controls]
 
 
-def verified_engine(engine, manifest, offline):
+def verified_engine(engine, manifest, offline, *, cache=CACHE):
     fingerprint = executable_fingerprint(engine)
     arch = {'aarch64': 'arm64', 'x86_64': 'x86_64'}[platform.machine()]
     for version in (manifest['godot']['minimum'], manifest['godot']['current_stable']):
         name = f'Godot_v{version}-stable_linux.{arch}.zip'
-        archive = fetch(manifest['artifacts'][name], name, offline)
+        archive = fetch(manifest['artifacts'][name], name, offline, cache=cache)
         with zipfile.ZipFile(archive) as package:
             files = [entry for entry in package.infolist() if not entry.is_dir()]
             if len(files) != 1:

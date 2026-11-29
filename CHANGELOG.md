@@ -34,6 +34,8 @@
 
 ### Fixed
 
+- Fix opt-in sync-test diagnostics to retain both compared snapshots, including when their checksums match. [Diagnostic guide](docs/peer-lifecycle.md#opt-in-canonical-divergence-evidence)
+
 - Fix a checksum report arriving one step early when staging local input raises confirmation.
 
 - Keep a window-one peer at its current frame when a late input requires repair and the new local sample is what would admit advancement. The next step can reuse the retained sample.

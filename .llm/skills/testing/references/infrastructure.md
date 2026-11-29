@@ -106,6 +106,10 @@ Allow only metadata paired with existing inputs, then freeze the complete
 post-import inventory through export and execution.
 Verify supplied pinned executables against bytes extracted from the verified
 archive; a version string and unchanged execution hash do not prove provenance.
+When an executable identity helper changes its return shape, exercise each production caller through
+receipt publication. Compare the full fingerprint across tool probes and use its digest in the receipt.
+List a coverage receipt's expected cases independently. Replay formal observations against the persisted
+projection, configuration and log before crediting the reported outcome.
 
 For distributable archives, compare against an explicit required runtime inventory.
 A clean import can succeed after an entire optional subsystem was omitted. Delete

@@ -1,11 +1,47 @@
 """Offline controls for the production spectator-to-pinned-model projection."""
+from contextlib import ExitStack
 from copy import deepcopy
+import hashlib
+from pathlib import Path
+import platform
+import subprocess
+import tempfile
 import unittest
+from unittest.mock import patch
+import zipfile
 
 import spectator_runtime as runtime
 
 
 class SpectatorRuntimeTests(unittest.TestCase):
+    def test_runtime_receipt_preserves_the_verified_engine_digest(self):
+        contents = b'fixture Godot bytes'
+        with tempfile.TemporaryDirectory() as folder, ExitStack() as mocks:
+            root = Path(folder)
+            engine = root / 'godot'
+            engine.write_bytes(contents)
+            archive = root / 'godot.zip'
+            with zipfile.ZipFile(archive, 'w') as package:
+                package.writestr('godot', contents)
+            source = root / 'src/sessions/p2p_spectator_session.rs'
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b'fixture spectator source')
+            arch = {'aarch64': 'arm64', 'x86_64': 'x86_64'}[platform.machine()]
+            manifest = {'godot': {'minimum': '4.3', 'current_stable': '4.7.2'},
+                        'artifacts': {f'Godot_v4.3-stable_linux.{arch}.zip': {}}}
+            mocks.enter_context(patch('replay_launch.fetch', return_value=archive))
+            mocks.enter_context(patch.object(runtime.subprocess, 'check_output', return_value='4.3.stable.official'))
+            mocks.enter_context(patch.object(runtime.subprocess, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, 'FORTRESS_SPECTATOR_TRACE []', '')))
+            mocks.enter_context(patch.object(runtime, 'validate_bundle', return_value=[
+                {'capacity': 2, 'speed': 2, 'preplay': False}]))
+            mocks.enter_context(patch.object(runtime, 'run_trace', return_value={}))
+            for witness in ('spectator_startup.check_rust', 'spectator_startup.check_delay',
+                            'spectator_roster.check', 'spectator_status.check', 'spectator_reordered.check'):
+                mocks.enter_context(patch(witness, return_value={}))
+            result = runtime.check(engine, root / 'output', root / 'model.jar', root, manifest=manifest, upstream=root)
+            self.assertEqual(result['engine_sha256'], hashlib.sha256(contents).hexdigest())
+
     @staticmethod
     def trace():
         return {'capacity': 2, 'preplay': True, 'speed': 2, 'observations': [

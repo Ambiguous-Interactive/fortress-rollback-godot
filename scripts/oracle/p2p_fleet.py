@@ -1,6 +1,7 @@
 """Qualify the two-player, network-only smoke seed 3 from the pinned Fortress fleet."""
 
 from copy import deepcopy
+from functools import partial
 import json
 from pathlib import Path
 
@@ -177,7 +178,7 @@ def reject_unsupported_event(planner, schedule, output):
     raise ValueError('fleet planner accepted an unsupported event')
 
 
-def qualify_plan(binary, planner, engine, planner_input, schedule, source_revision, output, name):
+def qualify_plan(binary, planner, engine, planner_input, confirmed_rows, source_revision, output, name):
     difference_path = output / f'{name}-first-divergence.json'
     plans = []
     for repeat in (1, 2):
@@ -207,8 +208,8 @@ def qualify_plan(binary, planner, engine, planner_input, schedule, source_revisi
         observed.append(actual)
     if observed[0] != observed[1]:
         raise ValueError('fleet Godot repeat mismatch')
-    rows = canonical_confirmed_rows(replayed, schedule)
-    if canonical_confirmed_rows(observed[0], schedule) != rows:
+    rows = confirmed_rows(replayed)
+    if confirmed_rows(observed[0]) != rows:
         raise ValueError('fleet canonical confirmed rows disagree')
     actual_sha256 = write_json(output / f'{name}-godot.json', observed[0])
     confirmed_sha256 = write_json(output / f'{name}-confirmed.json', rows)
@@ -248,7 +249,8 @@ def qualify(binary, planner, engine, source_tree, source_revision, output):
     source_schedule_sha256 = write_json(output / f'{NAME}-upstream-schedule.json', source_schedule)
     if source_schedule_sha256 != FIXTURE_SHA256:
         raise ValueError('fleet retained schedule bytes changed')
-    plan, actual, evidence = qualify_plan(binary, planner, engine, source_text, source_schedule, source_revision, output, NAME)
+    confirmed_rows = partial(canonical_confirmed_rows, schedule=source_schedule)
+    plan, actual, evidence = qualify_plan(binary, planner, engine, source_text, confirmed_rows, source_revision, output, NAME)
     observed_recovery = recovery(plan, source_schedule)
     control = delivery_control(NAME, engine, plan['trace'], actual, observed_recovery['recovery_delivery_operation'], output)
 
@@ -256,7 +258,7 @@ def qualify(binary, planner, engine, source_tree, source_revision, output):
     shaped_input = {'schedule': source_schedule, 'bandwidth': profile}
     shaped_path = output / f'{BANDWIDTH_NAME}-planner-input.json'
     shaped_input_sha256 = write_json(shaped_path, shaped_input)
-    shaped_plan, _, shaped = qualify_plan(binary, planner, engine, shaped_path.read_text(encoding='utf-8'), source_schedule,
+    shaped_plan, _, shaped = qualify_plan(binary, planner, engine, shaped_path.read_text(encoding='utf-8'), confirmed_rows,
                                           source_revision, output, BANDWIDTH_NAME)
     shaped.update(bandwidth_recovery(shaped_plan, profile), planner_input_sha256=shaped_input_sha256,
                   profile_sha256=digest(BANDWIDTH_FIXTURE), recovery=recovery(shaped_plan, source_schedule))

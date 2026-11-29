@@ -14,6 +14,7 @@ import subprocess
 
 from spectator_model import SPEC
 from fetch import digest
+from launch import executable_fingerprint
 from replay_launch import verified_engine
 
 VARIABLES = ('sessionState', 'currentFrame', 'lastRecvFrame', 'inputBuffer', 'inputFrames',
@@ -120,6 +121,19 @@ def validate_bundle(value):
     return value
 
 
+TRACE_CONFIG = 'INIT Init\nNEXT Next\nINVARIANT Safety\n'
+
+
+def projected_module(trace, aligned=False, hide_startup=False):
+    projected = module(trace, aligned)
+    if hide_startup:
+        anchor = 'framesBehind |-> 1, inCatchupMode |-> FALSE'
+        if anchor not in projected:
+            raise ValueError('missing startup backlog control anchor')
+        projected = projected.replace(anchor, 'framesBehind |-> 0, inCatchupMode |-> FALSE', 1)
+    return projected
+
+
 def run_trace(trace, output, jar, label, expect_ok=True, deadlock_cursor=None, aligned=False, hide_startup=False, *, upstream):
     directory = output / label
     directory.mkdir(parents=True, exist_ok=True)
@@ -130,20 +144,15 @@ def run_trace(trace, output, jar, label, expect_ok=True, deadlock_cursor=None, a
         model = repair_model(model)
     source.write_text(model)
     generated = directory / 'SpectatorRuntime.tla'
-    projected = module(trace, aligned)
-    if hide_startup:
-        anchor = 'framesBehind |-> 1, inCatchupMode |-> FALSE'
-        if anchor not in projected:
-            raise ValueError('missing startup backlog control anchor')
-        projected = projected.replace(anchor, 'framesBehind |-> 0, inCatchupMode |-> FALSE', 1)
-    generated.write_text(projected)
+    generated.write_text(projected_module(trace, aligned, hide_startup))
     config = directory / 'SpectatorRuntime.cfg'
-    config.write_text('INIT Init\nNEXT Next\nINVARIANT Safety\n')
+    config.write_text(TRACE_CONFIG)
     command = ['java', '-XX:+UseParallelGC', '-jar', str(jar), '-config', str(config.resolve()), '-workers', '1',
                '-metadir', str((directory / 'states').resolve()), str(generated.resolve())]
     result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', timeout=60)
     log = result.stdout + result.stderr
-    (directory / 'tlc.log').write_text(log)
+    log_path = directory / 'tlc.log'
+    log_path.write_text(log)
     if expect_ok:
         if result.returncode or 'No error has been found' not in log:
             raise ValueError(f'{label}: runtime spectator trace rejected; inspect tlc.log')
@@ -154,7 +163,8 @@ def run_trace(trace, output, jar, label, expect_ok=True, deadlock_cursor=None, a
         cursors = re.findall(r'^cursor = (\d+)$', log, re.MULTILINE)
         if not cursors or int(cursors[-1]) != deadlock_cursor:
             raise ValueError(f'{label}: rejection occurred at an unexpected transition')
-    return {'passed': True, 'returncode': result.returncode, 'trace_sha256': digest(generated), 'model_sha256': digest(source)}
+    return {'passed': True, 'returncode': result.returncode, 'trace_sha256': digest(generated), 'model_sha256': digest(source),
+            'config_sha256': digest(config), 'log_sha256': digest(log_path)}
 
 
 
@@ -174,7 +184,7 @@ def illegal_advance(trace):
 def check(engine, output, jar, root, *, manifest, upstream):
     output.mkdir(parents=True, exist_ok=True)
     command = [str(engine), '--headless', '--path', str(root), '--script', 'res://tests/oracle/spectator_trace.gd']
-    engine_pin, engine_hash = verified_engine(Path(engine), manifest, False)
+    engine_pin, engine_fingerprint = verified_engine(Path(engine), manifest, False)
     version = subprocess.check_output([str(engine), '--version'], text=True, encoding='utf-8', timeout=20).strip()
     if not version.startswith(engine_pin + '.stable'):
         raise ValueError('unsupported spectator engine profile')
@@ -226,11 +236,11 @@ def check(engine, output, jar, root, *, manifest, upstream):
             negative.update(observation_index=target, deadlock_cursor=deadlock_cursor)
             item['illegal_advance'] = negative
         evidence.append(item)
-    if digest(Path(engine)) != engine_hash:
+    if executable_fingerprint(Path(engine)) != engine_fingerprint:
         raise ValueError('spectator engine changed during observation')
     return {'complete': True, 'traces': evidence, 'rust': rust, 'delayed': delayed, 'roster': roster, 'statuses': statuses, 'reordered': reordered, 'repetitions': 2,
             'engine_version': version,
-            'engine_sha256': engine_hash, 'observations_sha256': digest(output / 'observed.json'),
+            'engine_sha256': engine_fingerprint['sha256'], 'observations_sha256': digest(output / 'observed.json'),
             'pinned_runtime_sha256': digest(upstream / 'src/sessions/p2p_spectator_session.rs'),
             'limitations': ['Preplay backlog diverges from the pinned model at its NULL frame sentinel; see issue #203.',
                             'The runtime-aligned model changes two NULL-frame backlog predicates and checks one-request microsteps.',

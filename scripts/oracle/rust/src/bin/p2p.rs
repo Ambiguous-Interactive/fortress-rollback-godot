@@ -282,8 +282,12 @@ type Planner<'a> = dyn FnMut(&[Value], &[Value], &[SentPacket]) -> Result<Option
 
 #[cfg(feature = "fleet-oracle")]
 pub(super) fn plan(original: Value, planner: &mut Planner<'_>) -> Result<Value, String> {
-    let scenario = serde_json::from_value(original.clone()).map_err(|error| error.to_string())?;
-    run_width::<4>(original, scenario, false, Some(planner))
+    let scenario: Scenario = serde_json::from_value(original.clone()).map_err(|error| error.to_string())?;
+    match scenario.input_width.unwrap_or(4) {
+        4 => run_width::<4>(original, scenario, false, Some(planner)),
+        64 => run_width::<64>(original, scenario, false, Some(planner)),
+        _ => Err("fleet width bounds".into()),
+    }
 }
 
 fn run_width<const N:usize>(mut original:Value,scenario:Scenario,profile_audit:bool,mut planner:Option<&mut Planner<'_>>)->Result<Value,String>{

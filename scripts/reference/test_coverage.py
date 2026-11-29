@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -129,6 +130,140 @@ class CoverageVerifierTests(unittest.TestCase):
             self.assertTrue(verified, reasons)
             self.assertEqual(reasons, [])
             self.assertEqual(count, 1)
+
+    def test_duplicate_keys_cannot_change_a_receipt_verdict(self):
+        artifact = self.receipt_bytes().replace(b'"passed": true', b'"passed": false, "passed": true', 1)
+        with tempfile.TemporaryDirectory() as folder:
+            ledger, bundle, artifacts = self.make_bundle(folder, results=[self.result(artifact_bytes=artifact)])
+            (artifacts / 'run-queue.json').write_bytes(artifact)
+            verified, reasons, _ = self.verify(ledger, bundle, artifacts)
+            self.assertFalse(verified)
+            self.assertTrue(any('duplicate JSON key: passed' in reason for reason in reasons), reasons)
+
+    def test_python_unit_suite_and_case_require_the_reported_verdict(self):
+        script = 'scripts/oracle/test_spectator_runtime.py'
+        case = 'SpectatorRuntimeTests.test_complete_bundle_inventory'
+        skipped = 'SpectatorRuntimeTests.test_malformed_observations_rejected'
+        source_digest = hashlib.sha256((coverage.REPO / script).read_bytes()).hexdigest()
+        discovery = coverage.python_coverage.registered_cases(script, coverage.REPO)
+        passed = dict.fromkeys(discovery, 'passed')
+        receipt = {'format': 1, 'kind': 'python-unittest', 'passed': True, 'complete': True,
+                   'commit': self.commit, 'working_tree_dirty': False, 'pin_manifest_sha256': self.pins_digest,
+                   'python_version': coverage.python_coverage.python_version(),
+                   'python_sha256': hashlib.sha256(Path(sys.executable).read_bytes()).hexdigest(),
+                   'script': script, 'source_sha256': source_digest, 'seed': 0,
+                   'inventory': discovery, 'verdicts': {**passed, skipped: 'skipped'}}
+        for identity, changes, diagnostic in (
+            (script + '::' + case, {}, None),
+            (script + '::' + skipped, {}, 'was not passed in the Python receipt'),
+            (script, {}, 'did not pass every discovered case'),
+            (script, {'verdicts': passed}, None),
+            (script + '::' + case, {'inventory': [case, case]}, 'Python test inventory is incomplete'),
+            (script, {'inventory': [case], 'verdicts': {case: 'passed'}}, 'inventory differs from registered unittest cases'),
+            (script + '::invented', {'inventory': ['invented'], 'verdicts': {'invented': 'passed'}}, 'inventory differs from registered'),
+            (script + '::' + case, {'source_sha256': 'a' * 64}, 'Python receipt source digest differs'),
+        ):
+            with self.subTest(identity=identity, changes=changes), tempfile.TemporaryDirectory() as folder:
+                artifact = json.dumps(dict(receipt, **changes)).encode()
+                decisions = {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported',
+                                                       'port_test_ids': [identity]}}
+                result = self.result(test_id=identity, suite=script, artifact_bytes=artifact, seed=0)
+                ledger, bundle, artifacts = self.make_bundle(folder, results=[result], ledger_decisions=decisions)
+                (artifacts / result['artifact']).write_bytes(artifact)
+                verified, reasons, count = self.verify(ledger, bundle, artifacts)
+                if diagnostic is None:
+                    self.assertEqual((True, [], 1), (verified, reasons, count))
+                else:
+                    self.assertFalse(verified)
+                    self.assertTrue(any(diagnostic in reason for reason in reasons), reasons)
+
+    def test_spectator_model_receipt_requires_the_actual_runtime_comparisons(self):
+        with patch.object(sys, 'path', [str(coverage.REPO / 'scripts/oracle'), *sys.path]):
+            import spectator_coverage as spectator
+        engine = '4.3.stable.official.77dcf97d8'
+        manifest = {'sources': {'fortress': {'revision': REVISION}},
+                    'artifacts': {spectator.ARTIFACT: {'repository_path': 'test-tlc.jar', 'digest': 'a' * 64}}}
+        pinned = {spectator.SPEC.as_posix(): 'b' * 64, spectator.CONFIG.as_posix(): 'c' * 64, spectator.SPECTATOR_SOURCE: 'd' * 64}
+        sources = {'test-tlc.jar': 'a' * 64}
+        accepted = {'passed': True, 'returncode': 0, 'model_sha256': 'b' * 64, 'trace_sha256': 'e' * 64,
+                    'config_sha256': 'f' * 64, 'log_sha256': '6' * 64}
+        rejected = dict(accepted, returncode=1)
+        traces = [{'capacity': capacity, 'speed': speed, 'aligned': accepted, **(
+            {'preplay_divergence': dict(rejected, difference={}), 'hidden_startup': rejected, 'full_ring': {}} if preplay else
+            {'positive': accepted, 'illegal_advance': dict(rejected, observation_index=3, deadlock_cursor=5)} if speed == 1 else {}
+        )} for preplay in (True, False) for capacity in (2, 3) for speed in (1, 2)]
+        runtime = {'complete': True, 'repetitions': 2, 'engine_version': engine, 'engine_sha256': 'e' * 64,
+                   'pinned_runtime_sha256': 'd' * 64, 'traces': traces,
+                   **{key: {'complete': True, 'repetitions': 2} for key in spectator.OBSERVERS}}
+        receipt = {'upstream_revision': REVISION, 'source_sha256': sources, 'runtime': runtime,
+                   'formal': {'complete': True, 'java_version': 'verified Java',
+                              'spec': spectator.SPEC.as_posix(), 'config': spectator.CONFIG.as_posix(), 'required_invariants': spectator.REQUIRED_INVARIANTS,
+                              'spec_sha256': 'b' * 64, 'config_sha256': 'c' * 64, 'TLC_sha256': 'a' * 64, 'mutant_sha256': '4' * 64,
+                              'pinned': {}, 'mutant': {}}}
+
+        missing_trace_digest = {name: value for name, value in accepted.items() if name != 'trace_sha256'}
+        for changes, diagnostic in (
+            ({'upstream_revision': 'e' * 40}, 'upstream revision differs'),
+            ({'source_sha256': {}}, 'source inventory differs'),
+            ({'formal': {'complete': True}}, 'formal model differs from the pin'),
+            ({'runtime': None}, 'did not complete the Godot runtime projection'),
+            ({'runtime': dict(runtime, repetitions=2.0)}, 'did not complete the Godot runtime projection'),
+            ({'runtime': dict(runtime, engine_version='4.7.2.stable.official')}, 'Godot version differs'),
+            ({'runtime': dict(runtime, roster={'complete': False})}, 'incomplete runtime comparisons'),
+            ({'runtime': dict(runtime, traces=traces[:-1])}, 'incomplete runtime trace inventory'),
+            ({'runtime': dict(runtime, traces=[dict(traces[0], speed=True)] + traces[1:])}, 'incomplete runtime trace inventory'),
+            ({'runtime': dict(runtime, traces=[dict(traces[0], hidden_startup=None)] + traces[1:])}, 'lacks the completed hidden_startup check'),
+            ({'runtime': dict(runtime, traces=[dict(traces[0], aligned=missing_trace_digest)] + traces[1:])}, 'lacks the completed aligned check'),
+            ({'runtime': runtime}, 'incomplete Godot and Rust observations'),
+        ):
+            with self.subTest(changes=changes), patch.object(spectator, 'source_inventory', return_value=sources):
+                failure = spectator.receipt_error(dict(receipt, **changes), coverage.REPO, manifest, pinned, 'godot', engine, self.cache, self.cache / 'missing-runtime')
+                self.assertIn(diagnostic, failure)
+
+    def test_scoped_coverage_rejects_a_ledger_and_result_for_the_same_stale_pin(self):
+        artifact = self.receipt_bytes()
+        with tempfile.TemporaryDirectory() as folder:
+            ledger, bundle, artifacts = self.make_bundle(folder, results=[self.result(artifact_bytes=artifact)])
+            old_pin = {'revision': 'e' * 40}
+            with patch.object(coverage.fetch, 'load_manifest', return_value={'sources': {'fortress': old_pin}}):
+                verified, reasons, _ = self.verify(ledger, bundle, artifacts)
+            self.assertFalse(verified)
+            self.assertIn('parity ledger source revision differs from the checkout pin manifest', reasons)
+
+    def test_spectator_engine_replacement_with_same_bytes_fails_qualification(self):
+        with patch.object(sys, 'path', [str(coverage.REPO / 'scripts/oracle'), *sys.path]):
+            import spectator_coverage as spectator
+            from launch import executable_fingerprint
+
+        engine = self.cache / 'godot'
+        engine.write_bytes(b'same Godot bytes')
+        engine.chmod(0o700)
+
+        def replace_after_probe(*_args, **_kwargs):
+            replacement = engine.with_suffix('.replacement')
+            replacement.write_bytes(engine.read_bytes())
+            replacement.replace(engine)
+            return '4.3.stable.official'
+
+        with (patch.object(spectator, 'verified_engine', return_value=('4.3', executable_fingerprint(engine))),
+              patch.object(spectator.subprocess, 'check_output', side_effect=replace_after_probe),
+              self.assertRaisesRegex(ValueError, 'verifier engine changed')):
+            spectator.validated_engine(engine, {}, self.cache)
+
+    def test_python_worker_runs_actual_registered_cases(self):
+        scratch = coverage.REPO / '.cache/scratch'
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as folder:
+            observation = Path(folder) / 'observed.json'
+            module = coverage.REPO / 'scripts/reference/python_coverage.py'
+            command = [sys.executable, '-B', str(module), '--worker', 'scripts/oracle/test_spectator_runtime.py', str(observation)]
+            result = subprocess.run(command, cwd=coverage.REPO, capture_output=True, text=True, encoding='utf-8', timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(observation.read_text())
+            name = 'SpectatorRuntimeTests.test_complete_bundle_inventory'
+            self.assertIn(name, report['inventory'])
+            self.assertEqual(report['verdicts'][name], 'passed')
+            self.assertEqual(set(report['inventory']), set(report['verdicts']))
 
     def test_reviewed_release_decisions_bind_to_the_pinned_revision(self):
         artifact = self.receipt_bytes()

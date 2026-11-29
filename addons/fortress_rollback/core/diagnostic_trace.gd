@@ -1,6 +1,8 @@
 class_name FortressDiagnosticTrace
 extends RefCounted
 
+const History = preload("res://addons/fortress_rollback/core/snapshot_history.gd")
+
 ## Opt-in local evidence only. Never participates in checksums, packets or simulation.
 var _limit: int = 0
 var _max_payload: int = 0
@@ -72,25 +74,19 @@ func advance(frame: int, inputs: RefCounted) -> void:
 ## The frontier follows the simulation back, so the window keeps recording the frames that
 ## follow a rollback instead of rejecting the whole divergence region.
 ## The restored bytes keep the boundary restorable, so the re-opened window stays usable.
-func load_frame(frame: int, bytes: PackedByteArray = PackedByteArray(), checksum: PackedByteArray = PackedByteArray()) -> void:
+func load_frame(frame: int, bytes: PackedByteArray, checksum: PackedByteArray) -> void:
 	if _limit == 0 or not _failure.is_empty():
 		return
 	for retained: int in _rows.keys():
 		if retained > frame:
 			_rows.erase(retained)
 	_frontier = mini(_frontier, frame)
-	if not _rows.has(frame):
-		_rows[frame] = {"state": PackedByteArray(), "state_available": false, "checksum": PackedByteArray(), "inputs": []}
-	_rows[frame].inputs = []
-	if not bytes.is_empty():
-		_rows[frame].state = bytes.duplicate()
-		_rows[frame].checksum = checksum.duplicate()
-		_rows[frame].state_available = true
+	save(frame, bytes, checksum)
 
 
-func freeze(frame: int, peer_index: int, local: PackedByteArray, remote: PackedByteArray, source: String = "peer_checksum") -> void:
+func freeze(frame: int, peer_index: int, local: PackedByteArray, remote: PackedByteArray, source: String = "peer_checksum") -> bool:
 	if _limit == 0 or not _failure.is_empty():
-		return
+		return false
 	_failure = {
 		"frame": frame,
 		"peer_index": peer_index,
@@ -99,6 +95,14 @@ func freeze(frame: int, peer_index: int, local: PackedByteArray, remote: PackedB
 		"remote_checksum": remote.hex_encode(),
 		"snapshot_available": _rows.has(frame) and _rows[frame].state_available
 	}
+	return true
+
+
+func freeze_sync_test(frame: int, saved: History.Inspection, original: History.Inspection) -> void:
+	if not freeze(frame, -1, saved.checksum, original.checksum, "sync_test_snapshot"):
+		return
+	_failure["original_state"] = original.bytes
+	_failure["resimulated_state"] = saved.bytes if saved.code == History.Code.OK else null
 
 
 func report() -> Dictionary:
@@ -116,6 +120,15 @@ func report() -> Dictionary:
 			inputs.append({"player": input.player, "bytes": input.bytes.hex_encode(), "status": input.status})
 			retained_payload += input.bytes.size()
 		frames.append({"frame": frame, "state": row.state.hex_encode(), "state_available": row.state_available, "checksum": row.checksum.hex_encode(), "inputs": inputs})
+	var divergence: Dictionary = _failure.duplicate()
+	if divergence.has("original_state"):
+		var original: PackedByteArray = divergence.original_state
+		divergence.original_state = original.hex_encode()
+		retained_payload += original.size()
+		if divergence.resimulated_state != null:
+			var resimulated: PackedByteArray = divergence.resimulated_state
+			divergence.resimulated_state = resimulated.hex_encode()
+			retained_payload += resimulated.size()
 	return {
 		"schema": "fortress-canonical-trace-v1",
 		"seed": _seed,
@@ -125,7 +138,7 @@ func report() -> Dictionary:
 		"max_payload_bytes": _max_payload,
 		"max_export_bytes": 2 * _max_payload + _limit * 1280 + 8192,
 		"retained_payload_bytes": retained_payload,
-		"first_divergence": _failure.duplicate(true),
+		"first_divergence": divergence,
 		"frames": frames
 	}
 

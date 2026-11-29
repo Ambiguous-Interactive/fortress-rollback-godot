@@ -89,8 +89,9 @@ def _run(jar, spec, config, output, label, expect_ok):
                '-workers', 'auto', '-deadlock', '-metadir', str((output / (label + '-states')).resolve()), str(spec)]
     result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', timeout=300)
     log = result.stdout + result.stderr
-    (output / f'{label}.log').write_text(log)
-    return _read_outcome(result.returncode, log, label, expect_ok)
+    log_path = output / f'{label}.log'
+    log_path.write_text(log)
+    return {**_read_outcome(result.returncode, log, label, expect_ok), 'log_sha256': digest(log_path)}
 
 
 def check(output, jar, *, upstream):

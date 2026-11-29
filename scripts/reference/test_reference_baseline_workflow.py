@@ -166,9 +166,10 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
         import p2p_launch
         lanes = parallel_launchers.QUALIFICATION_LANES
         one_shot = [name for lane in lanes for name in lane if name not in ('p2p', 'p2p-wrap')]
-        self.assertCountEqual(one_shot, ['drop-history', 'replay', 'oracle', 'handshake', 'queue', 'sync-floor'])
+        self.assertCountEqual(one_shot, ['p2p-pressure', 'drop-history', 'replay', 'oracle', 'handshake', 'queue', 'sync-floor'])
         self.assertCountEqual([parallel_launchers.LAUNCHERS[name] for name in (*one_shot, 'p2p')],
-                              [*RUNNER_LAUNCHERS, 'sync_floor_launch.py'])
+                              [*RUNNER_LAUNCHERS, 'sync_floor_launch.py', 'p2p_launch.py'])
+        self.assertEqual(parallel_launchers.LAUNCHERS['p2p-pressure'], 'p2p_launch.py')
         self.assertEqual(parallel_launchers.LAUNCHERS['p2p-wrap'], 'p2p_wrap_launch.py')
         mesh = [case for lane in lanes if 'p2p' in lane for case in p2p_launch.mesh_partition(lane['p2p'][1])]
         self.assertCountEqual(mesh, p2p_launch.case_names())
