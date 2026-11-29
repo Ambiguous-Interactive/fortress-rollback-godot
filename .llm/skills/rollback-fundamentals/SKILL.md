@@ -117,6 +117,10 @@ after complete consumption. The thin driver uses the same engine. Sync-test
 distance zero emits no saves/loads; positive distance rewinds only when current
 is strictly greater than distance. Check canonical bytes as well as checksums
 to catch missing PRNG/pending-event state even with checksum collisions.
+Keep both comparison snapshots in the opt-in report. A short trace window may
+already have evicted the original row when resimulation detects the mismatch.
+Track availability separately from size so a validated empty LOAD still
+retains its bytes and checksum when a rewind reopens the window.
 
 Keep a separate driver callback guard until each callback returns. Termination
 may clear the active batch, but must not reopen configuration, input submission,
