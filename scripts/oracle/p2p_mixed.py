@@ -8,6 +8,7 @@ from p2p_contract import fold_input, scenario_delays, slots_of
 
 WIDE_CASE = 'mesh_8_mixed_fault_wrap_width_64'
 PROFILES = {
+    'mesh_2_mixed_fault_wrap': ((1, 1), (2, 0), 32),
     'mesh_3_mixed_fault_wrap': ((2, 1), (2, 0), 32),
     'mesh_4_mixed_fault_wrap': ((2, 1, 1), (2, 0, 1), 32),
     'mesh_5_mixed_fault_wrap': ((2, 2, 1), (2, 0, 1), 32),

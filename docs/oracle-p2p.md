@@ -412,6 +412,7 @@ and wraps the 128-row queue.
 
 | Players | Slots per endpoint | Construction delays | Directed links |
 | ---: | --- | --- | ---: |
+| 2 | `[1,1]` | `[2,0]` | 2 |
 | 3 | `[2,1]` | `[2,0]` | 2 |
 | 4 | `[2,1,1]` | `[2,0,1]` | 6 |
 | 5 | `[2,2,1]` | `[2,0,1]` | 6 |
@@ -447,6 +448,7 @@ The [wrapped checksum case](#lifecycle-observations) covers lost mismatch events
 
 | Players and input width | Operations | Packets | Requests (Godot / Rust) | Largest packet row | Largest source compressed flight | Verified rows per endpoint |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 2 and 32 bytes | 918 | 612 | 930 / 932 | 32 bytes | 133 bytes | 151, 152 |
 | 3 and 32 bytes | 1,070 | 612 | 930 / 932 | 64 bytes | 262 bytes | 151, 152 |
 | 4 and 32 bytes | 2,447 | 1,836 | 1,544 / 1,547 | 64 bytes | 263 bytes | 150, 151, 150 |
 | 5 and 32 bytes | 2,599 | 1,836 | 1,544 / 1,547 | 64 bytes | 263 bytes | 150, 151, 150 |
