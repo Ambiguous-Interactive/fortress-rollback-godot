@@ -304,6 +304,11 @@ directory. The installer uses npm's background scripts so npm emits complete
 lifecycle records even when script output has no newline. The journal omits
 URLs, script commands, and script output. A successful global install removes it.
 
+If npm reports HTTP 404 for the exact archive advertised by the selected
+wrapper, the installer identifies that archive in the journal using a fixed
+message. An unambiguous E404 before postinstall retries the same selected
+version within the existing publication budget.
+
 ### Browser witnessing capability (#385)
 
 The container carries the runtime libraries for the pinned real-browser
