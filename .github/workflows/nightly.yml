@@ -11,6 +11,11 @@ on:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
+    inputs:
+      webkit_recording:
+        description: Run only x86_64 WebKit recording and its controls
+        type: boolean
+        default: false
 
 # A dispatch during a scheduled run queues behind it instead of racing the
 # shared relay-server build caches or overlapping the 180-minute witnesses.
@@ -24,6 +29,7 @@ permissions:
 jobs:
   ownership:
     name: Nightly Firefox snapshot ownership ${{ matrix.version }}${{ matrix.suffix }}
+    if: ${{ !inputs.webkit_recording }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -97,15 +103,15 @@ jobs:
           if-no-files-found: error
 
   signalfish:
-    name: Nightly SignalFish ${{ matrix.pair == 'firefox' && 'Firefox' || 'Chromium–Firefox' }} WebRTC ${{ matrix.version }} ${{ matrix.part }}
+    name: Nightly SignalFish ${{ matrix.pair }} WebRTC ${{ matrix.version }} ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
         version: ["4.3", "4.7.2"]
-        part: [direct, mixed]
-        pair: [firefox, chromium-firefox]
+        part: ${{ fromJSON(inputs.webkit_recording && '["recording"]' || '["direct", "mixed"]') }}
+        pair: ${{ fromJSON(inputs.webkit_recording && '["webkit"]' || '["firefox", "chromium-firefox"]') }}
     env:
       BROWSER_PAIR: ${{ matrix.pair }}
     steps:
@@ -159,10 +165,17 @@ jobs:
           cp scripts/reference/browser/package*.json .cache/reference/browser/
           npm ci --ignore-scripts --prefix .cache/reference/browser
           bash scripts/reference/retry_apt_fetch.sh .cache/reference/browser/node_modules/.bin/playwright install-deps chromium
-          bash scripts/reference/retry_apt_fetch.sh .cache/reference/browser/node_modules/.bin/playwright install-deps firefox
+          if [[ "$BROWSER_PAIR" == webkit ]]; then
+            webkit=.cache/reference/browser/node_modules/playwright-webkit/cli.js
+            bash scripts/reference/retry_apt_fetch.sh node "$webkit" install-deps webkit
+            node "$webkit" install webkit
+          else
+            bash scripts/reference/retry_apt_fetch.sh .cache/reference/browser/node_modules/.bin/playwright install-deps firefox
+          fi
           sudo apt-get update
           packages=(xvfb xdotool)
-          if [[ "$BROWSER_PAIR" == chromium-firefox ]]; then packages+=(coturn); fi
+          if [[ "$BROWSER_PAIR" != firefox ]]; then packages+=(coturn); fi
+          if [[ "$BROWSER_PAIR" == webkit ]]; then packages+=(x11-utils); fi
           sudo bash scripts/reference/retry_apt_fetch.sh apt-get install -y "${packages[@]}"
       - name: Build the pinned local SignalFish server
         env:
@@ -180,6 +193,7 @@ jobs:
             --source "$SERVER_SOURCE" \
             --output .cache/reference/results/signalfish-server-build
       - name: Verify real browser WebRTC on the pinned engine
+        if: matrix.pair != 'webkit'
         # Firefox endpoints need a visible window for WebGL; Chromium rooms stay headless.
         env:
           SERVER_SOURCE: ${{ steps.pinned.outputs.source }}
@@ -203,6 +217,39 @@ jobs:
             --server-source "$SERVER_SOURCE" \
             --build-receipt .cache/reference/results/signalfish-server-build/build-receipt.json \
             --output .cache/reference/results/signalfish-webrtc
+      - name: Verify stock WebKit rendering and recording controls
+        if: matrix.pair == 'webkit'
+        shell: bash
+        env:
+          SERVER_SOURCE: ${{ steps.pinned.outputs.source }}
+          GODOT_VERSION: ${{ matrix.version }}
+        run: |
+          test "$(uname -m)" = x86_64
+          test "$(lsb_release -rs)" = 24.04
+          results=.cache/reference/results
+          {
+            uname -a
+            lscpu
+            lsb_release -a
+            dpkg-query -W libgtk-4-1 libegl-mesa0 libgl1-mesa-dri xvfb
+          } | tee "$results/recording-host.txt"
+
+          status=0
+          for variant in webkit-pinned webkit-default chromium-pinned; do
+            mkdir -p "$results/$variant"
+            printf '%s\n' '{"passed":false,"failure":"display_or_probe_startup"}' > "$results/$variant/signalfish-webrtc.json"
+            xvfb-run -a -s '-screen 0 1920x1080x24' bash -euxo pipefail -c '
+              xdpyinfo | awk "/dimensions:|depth of root window:/"
+              python3 scripts/reference/signalfish_webrtc_probe.py \
+                --version "$GODOT_VERSION" --label recording-asymmetric \
+                --browser-pair "${1%-*}" --render-profile "${1##*-}" \
+                --server .cache/reference/results/signalfish-server-build/target/debug/signal-fish-server \
+                --server-source "$SERVER_SOURCE" \
+                --build-receipt .cache/reference/results/signalfish-server-build/build-receipt.json \
+                --output ".cache/reference/results/$1"
+            ' bash "$variant" 2>&1 | tee "$results/$variant.log" || status=1
+          done
+          exit "$status"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
@@ -215,6 +262,7 @@ jobs:
 
   models:
     name: Nightly model checks ${{ matrix.version }}
+    if: ${{ !inputs.webkit_recording }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
