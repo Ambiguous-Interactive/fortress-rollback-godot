@@ -8,7 +8,7 @@ metadata:
 # GDScript Style
 
 Boring, typed, reviewable GDScript. The reference formatter is `gdformat`
-(gdtoolkit); if a formatting debate starts, the formatter wins.
+(gdtoolkit). The root `gdformatrc` sets the formatter's 180-column limit.
 
 ## Typing
 

@@ -1,243 +1,261 @@
-extends "res://signalfish_spectator_live.gd"
+extends "res://spectator_browser_player.gd"
 
-var physical_departure_frame: int = -1
-var resumed_frame: int = -1
-var host_left_observed: bool = false
+const Transport = preload("res://addons/fortress_rollback/transport/signalfish_relay_types.gd")
+const Stream = preload("res://addons/fortress_rollback/core/spectator_stream.gd")
+const Host = preload("res://addons/fortress_rollback/transport/signalfish_spectator_host.gd")
+const Envelope = preload("res://addons/fortress_rollback/transport/signalfish_relay_envelope.gd")
+const REMOTE_LAG: int = 3
+
+
+# Refuse the first packet for each lane. Both retries use the real socket.
+class RefusingHost:
+	extends SDK
+	var refused: Dictionary = {}
+	var retried: Dictionary = {}
+
+	func send_game_data_binary(bytes: PackedByteArray) -> Error:
+		var lane: String = ""
+		if bytes.size() > Envelope.HEADER_BYTES and bytes.slice(0, 4) == PackedByteArray(Envelope.MAGIC):
+			lane = "seated"
+		elif bytes.size() >= Stream.HEADER_BYTES and bytes.slice(0, 4) == "FRGS".to_ascii_buffer() and bytes[5] == Stream.ROW:
+			lane = "spectator"
+		if lane.is_empty() or retried.has(lane):
+			return super.send_game_data_binary(bytes)
+		if not refused.has(lane):
+			refused[lane] = bytes.duplicate()
+			return ERR_BUSY
+		if bytes != refused[lane]:
+			return ERR_INVALID_DATA
+		var code: Error = super.send_game_data_binary(bytes)
+		if code == OK:
+			retried[lane] = bytes.duplicate()
+		return code
+
+	func verified_retries() -> bool:
+		return refused.size() == 2 and refused == retried and refused.spectator.decode_u32(60) == 0
+
+
+var host_client: RefusingHost = RefusingHost.new()
+var publication: Host
+var viewer_uuid: String = ""
+var departure_started: bool = false
+var viewer_left_frame: int = -1
+var host_resumed_frame: int = -1
 
 
 func _run() -> void:
-	var args: PackedStringArray = OS.get_cmdline_user_args()
-	runtime = JSON.parse_string(FileAccess.get_file_as_string(args[0]))
-	for index: int in 2:
-		var client: SDK = SDK.new()
-		clients.append(client)
-		var config: SDKConfig = SDKConfig.new()
-		config.app_id = "fortress-live-relay"
-		config.protocol_version = 3
-		config.game_data_format = "message_pack"
-		config.decode_msgpack_payloads = false
-		config.auto_poll = false
-		modes.append(config)
-		client.spectator_disconnected.connect(func(id: String, _reason: int, _spectators: Array) -> void:
-			if id == viewer_uuid and index == 0:
-				departure_observed = true
-				physical_departure_frame = -1 if host_session == null else host_session.status().current_frame
-		)
-		client.player_left.connect(func(id: String) -> void:
-			if index == 1 and departure_started and id == admission.host:
-				host_left_observed = true
-		)
-		client.protocol_info.connect(func(info: RefCounted) -> void: protocol[index] = info)
-		client.lobby_state_changed.connect(func(_state: int, _players: PackedStringArray, all_ready: bool) -> void: ready[index] = all_ready)
-		for signal_name: String in ["protocol_error", "server_error", "authentication_error", "connection_failed", "disconnected", "room_join_failed"]:
-			client.connect(signal_name, func(_a: Variant = null, _b: Variant = null) -> void: _error(signal_name, index))
-		if client.configure(config) != OK or client.connect_to_server(runtime.endpoint) != OK:
-			_fail("browser host SDK setup")
-			return
-	if not await _wait(func() -> bool: return protocol.size() == 2 and clients.all(func(c: SDK) -> bool: return c.is_authenticated()), "host login"):
+	if not await _connect_seat(host_client) or not await _join():
 		return
-	var room: SDK.JoinRoomParams = SDK.JoinRoomParams.new()
-	room.game_name = "fortress-spectator-browser"
-	room.player_name = "host"
-	room.max_players = 2
-	room.supports_authority = false
-	clients[0].join_room(room)
-	if not await _wait(func() -> bool: return not clients[0].get_room_code().is_empty(), "host room"):
+	client.spectator_disconnected.connect(_viewer_left)
+	JavaScriptBridge.eval("window.fortressHostedRoom=" + JSON.stringify(client.get_room_code()))
+	if not await _attach():
 		return
-	room = SDK.JoinRoomParams.new()
-	room.game_name = "fortress-spectator-browser"
-	room.player_name = "remote"
-	room.room_code = clients[0].get_room_code()
-	clients[1].join_room(room)
-	if not await _wait(func() -> bool: return clients[0].get_players().size() == 2, "seated room"):
-		return
-	var response: Dictionary = await _http("/room", runtime.host_token, {"code": room.room_code, "game": room.game_name})
+	var response: Dictionary = await _http("/room", {"code": client.get_room_code(), "game": GAME_NAME})
 	if response.status != 200:
-		_fail("room provisioning")
+		_fail("browser room provisioning")
 		return
-	var deadline: int = Time.get_ticks_usec() + 15000000
-	while viewer_uuid.is_empty() and Time.get_ticks_usec() < deadline:
-		response = await _http("/viewer", runtime.host_token)
-		if response.status == 200:
-			viewer_uuid = response.body.viewer
-		else:
-			await create_timer(0.1).timeout
-	if viewer_uuid.is_empty():
-		_fail("browser viewer registration")
+	print("FORTRESS_SPECTATOR_STAGE waiting_for_viewer")
+	response = await _until("/viewer")
+	if response.status != 200:
 		return
-	clients[0].set_ready()
-	clients[1].set_ready()
-	if not await _wait(func() -> bool: return ready.get(0, false), "seated readiness"):
+	viewer_uuid = response.body.viewer
+	print("FORTRESS_SPECTATOR_STAGE viewer_registered")
+	if client.set_ready() != OK:
+		_fail("browser host readiness")
 		return
-	clients[0].start_game()
-	if not await _wait(func() -> bool: return clients[0].get_session_state() == Host.FINALIZED, "host finalized"):
+	if not await _wait(func() -> bool: return lobby_ready, "both seats ready"):
 		return
-	host_session = Session.new()
-	host_game = Game.new()
-	if host_session.configure(_config(false)) != S.Code.OK:
-		_fail("host config")
+	if client.start_game() != OK:
+		_fail("browser start game")
 		return
-	host_driver = Driver.new(host_session, host_game)
-	var digest: PackedByteArray = Stream.configuration_digest_with_state(_config(true), "1701", "live-spectator-v1", host_game.canonical_bytes())
-	admission = {
+	if not await _begin() or not await _provision():
+		return
+	var host_departure: bool = runtime.browser_fault == "host-departure"
+	var viewer_departure: bool = runtime.browser_fault == "viewer-departure"
+	var boundary: int = DEPARTURE_FRAME if host_departure else FRAMES
+	for frame: int in boundary:
+		if viewer_departure and frame == DEPARTURE_FRAME:
+			JavaScriptBridge.eval("window.fortressHostAwaitingViewerDeparture=true")
+			if not await _wait(func() -> bool: return viewer_left_frame >= 0, "viewer socket departure"):
+				return
+			if publication.poll(_now()).code != Transport.Code.WRONG_STATE:
+				_fail("departed viewer publication still active")
+				return
+		if not await _wait(_advance_game, "host gameplay"):
+			return
+		_allow_remote(maxi(0, game.frame - REMOTE_LAG))
+		await get_tree().process_frame
+	_allow_remote(boundary)
+	if not await _wait(func() -> bool: return _recover() and peer.status().confirmed_frame == boundary - 1, "host final confirmation"):
+		return
+	if (
+		not _verify_history(boundary)
+		or not await _wait(func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressRemoteConfirmed === true"), "remote history confirmation")
+	):
+		return
+	var receipt: Dictionary = _receipt(boundary)
+	receipt["host_rollbacks"] = peer.statistics().rollback_count
+	if host_departure:
+		if not await _depart(receipt):
+			return
+	elif viewer_departure:
+		receipt["viewer_departure_observed"] = viewer_left_frame >= 0
+		receipt["host_frame_at_departure"] = viewer_left_frame
+		receipt["host_resumed_frame"] = host_resumed_frame
+		receipt["publication_stopped"] = publication.status().code == Transport.Code.WRONG_STATE
+	elif publication.finish_host().code != Transport.Code.OK:
+		_fail("browser host finish")
+		return
+	response = await _until("/done", not host_departure and not viewer_departure)
+	if response.status != 200:
+		return
+	if (
+		not host_departure
+		and not await _wait(func() -> bool: return not client.get_spectators().any(func(info: RefCounted) -> bool: return info.id == viewer_uuid), "viewer socket teardown")
+	):
+		return
+	if not errors.is_empty() or (not host_departure and client.get_players().size() != 2) or not host_client.verified_retries():
+		_fail("browser final host audit")
+		return
+	receipt["exact_first_row_retry"] = true
+	receipt["exact_first_seated_retry"] = true
+	_emit(receipt)
+
+
+func _provision() -> bool:
+	var playback: Config = config.owned_copy()
+	playback.spectator = true
+	playback.local_players = PackedInt32Array()
+	playback.max_prediction_frames = 0
+	playback.history_slots = 1
+	playback.storage_budget_bytes = playback.required_storage_bytes()
+	var initial: PackedByteArray = game.canonical_bytes()
+	var digest: PackedByteArray = Stream.configuration_digest_with_state(playback, "1701", "live-spectator-v1", initial)
+	var admission: Dictionary = {
 		"viewer": viewer_uuid,
-		"host": clients[0].get_player_id(),
-		"room": clients[0].get_room_id(),
+		"host": client.get_player_id(),
+		"room": client.get_room_id(),
 		"identity": runtime.identity,
 		"key": runtime.key,
 		"digest": digest.hex_encode(),
-		"initial_state": host_game.canonical_bytes().hex_encode(),
+		"initial_state": initial.hex_encode(),
 		"players": 2,
 		"width": 1,
 		"neutral": "00",
 		"seed": "1701",
 		"rules": "live-spectator-v1"
 	}
-	if runtime.get("browser_fault") == "initial-state":
-		admission.initial_state = "ff".repeat(24)
-	elif runtime.get("browser_fault") == "room-identity":
-		admission.room = "foreign-room"
-	response = await _http("/admit", runtime.host_token, admission)
+	match runtime.browser_fault:
+		"initial-state":
+			admission.initial_state = "ff".repeat(24)
+		"room-identity":
+			admission.room = "foreign-room"
+	var response: Dictionary = await _http("/admit", admission)
 	if response.status != 200:
 		_fail("browser admission")
-		return
+		return false
 	publication = Host.new()
 	var options: Host.Options = Host.Options.new()
 	options.max_packet_bytes = 1024
+	# Read the peer's actual confirmed history inside the harness.
 	if (
-		publication.configure(
-			clients[0], modes[0], protocol[0], host_session, viewer_uuid, String(runtime.identity).hex_decode(), String(runtime.key).hex_decode(), digest, options
-		)
+		publication.configure(client, mode, protocol, peer._core, viewer_uuid, String(runtime.identity).hex_decode(), String(runtime.key).hex_decode(), digest, options)
 		!= Transport.Code.OK
 	):
 		_fail("browser publication configuration")
-		return
-	var accepted: bool = false
-	deadline = Time.get_ticks_usec() + 15000000
-	while not accepted and Time.get_ticks_usec() < deadline:
-		publication.poll(_now())
-		response = await _http("/take", runtime.host_token)
-		if response.body.has("packet"):
-			accepted = publication.receive_accept(response.body.viewer, String(response.body.packet).hex_decode()).code == Transport.Code.OK
-		await process_frame
-	if not accepted:
-		_fail("browser authenticated ACCEPT")
-		return
-	for frame: int in FRAMES:
-		if frame == 20 and runtime.get("browser_fault") == "host-departure":
-			await _depart_selected_host()
-			return
-		if frame == 20 and runtime.get("browser_fault") == "viewer-departure":
-			if not await _wait(func() -> bool: return departure_observed, "paused exported viewer departure"):
-				return
-			resumed_frame = host_session.status().current_frame
-			if publication.poll(_now()).code != Transport.Code.WRONG_STATE:
-				_fail("departed browser publication still active")
-				return
-		if frame >= 3:
-			host_session.receive_input(1, frame - 3, _input(frame - 3, 1))
-		var inputs: Array[Driver.LocalInput] = [Driver.LocalInput.new(0, frame, _input(frame, 0))]
-		if host_driver.step(_now(), inputs).code != S.Code.OK:
-			_fail("browser host step")
-			return
-		publication.poll(_now())
-		await process_frame
-	for frame: int in range(FRAMES - 3, FRAMES):
-		host_session.receive_input(1, frame, _input(frame, 1))
-	if host_driver.recover(_now()).code != S.Code.OK or host_game.canonical_bytes() != _expected(FRAMES):
-		_fail("browser host canonical repair")
-		return
-	var departed: bool = runtime.get("browser_fault") == "viewer-departure"
-	if departed and publication.poll(_now()).code != Transport.Code.WRONG_STATE:
-		_fail("browser viewer departure kept publication live")
-		return
-	if not departed and publication.finish_host().code != Transport.Code.OK:
-		_fail("browser host finish")
-		return
-	deadline = Time.get_ticks_usec() + 15000000
-	var done: bool = false
-	while not done and Time.get_ticks_usec() < deadline:
-		if not departed:
-			publication.poll(_now())
-		response = await _http("/done", runtime.host_token)
-		done = response.status == 200
-		await process_frame
+		return false
+	response = await _until("/take", true, "packet")
 	if (
-		done
-		and not await _wait(
-			func() -> bool: return not clients[0].get_spectators().any(func(info: RefCounted) -> bool: return info.id == viewer_uuid), "exported viewer socket teardown"
-		)
+		response.status == 200
+		and response.body.has("packet")
+		and (publication.receive_accept(response.body.viewer, String(response.body.packet).hex_decode()).code == Transport.Code.OK)
 	):
-		return
-	if not done or not errors.is_empty() or clients[0].get_players().size() != 2 or host_session.status().confirmed_frame != FRAMES - 1:
-		_fail("browser final host audit")
-		return
-	completed = true
-	print(
-		"FORTRESS_BROWSER_HOST_RESULT ",
-		JSON.stringify(
-			{
-				"passed": true,
-				"frames": FRAMES,
-				"host_rollbacks": host_session.statistics().rollback_count,
-				"seated_players": clients[0].get_players().size(),
-				"confirmed": host_session.status().confirmed_frame,
-				"viewer_departure_observed": departure_observed,
-				"host_frame_at_departure": physical_departure_frame,
-				"host_resumed_frame": resumed_frame,
-				"publication_stopped": departed and publication.status().code == Transport.Code.WRONG_STATE
-			}
-		)
-	)
-	_cleanup()
-	quit(0)
+		return true
+	_fail("browser authenticated ACCEPT")
+	return false
 
 
-func _depart_selected_host() -> void:
-	for frame: int in range(17, 20):
-		host_session.receive_input(1, frame, _input(frame, 1))
-	if host_driver.recover(_now()).code != S.Code.OK or host_game.canonical_bytes() != _expected(20):
-		_fail("departing host original canonical repair")
-		return
-	var response: Dictionary = {}
-	var deadline: int = _now() + 15000000
-	while _now() < deadline and errors.is_empty():
-		publication.poll(_now())
-		response = await _http("/paused", runtime.host_token)
-		if response.status == 200:
-			break
-		await process_frame
-	if response.get("status") != 200 or response.body.frame < 8 or response.body.buffered_rows < 2:
+func _advance_game() -> bool:
+	if not _service():
+		return false
+	var before: int = game.frame
+	var code: int = _step()
+	if code == S.Code.OK and viewer_left_frame >= 0 and host_resumed_frame < 0:
+		host_resumed_frame = before
+	if code not in [S.Code.OK, S.Code.PREDICTION_STALL, S.Code.NETWORK_BACKPRESSURE]:
+		_error("host step %d on frame %d" % [code, game.frame])
+	if viewer_left_frame < 0 and not _publish():
+		return false
+	return code == S.Code.OK
+
+
+func _publish() -> bool:
+	var result: Transport.Result = publication.poll(_now())
+	if result.code not in [Transport.Code.OK, Transport.Code.BACKPRESSURE]:
+		_error("spectator publication %d" % result.code)
+		return false
+	return true
+
+
+func _depart(receipt: Dictionary) -> bool:
+	var paused: Dictionary = await _until("/paused", true)
+	if paused.status != 200 or paused.body.frame < 8 or paused.body.buffered_rows < 2:
 		_fail("host departure lacks exported buffered pause")
-		return
-	var paused_boundary: int = response.body.frame
-	departure = "host"
+		return false
 	departure_started = true
-	clients[0].close()
-	if not await _wait(func() -> bool: return host_left_observed, "remote seated host departure"):
-		return
+	client.close()
 	var stopped: bool = publication.poll(_now()).code == Transport.Code.WRONG_STATE
-	if clients[0].get_connection_state() == Relay.CONNECTED or not stopped:
-		_fail("selected host socket or publication stayed active")
-		return
-	deadline = _now() + 15000000
-	while _now() < deadline and errors.is_empty():
-		response = await _http("/done", runtime.host_token)
-		if response.status == 200:
+	if not stopped:
+		_fail("selected host publication stayed active")
+		return false
+	receipt["departure"] = "host"
+	receipt["publication_stopped"] = stopped
+	receipt["viewer_paused_frame"] = paused.body.frame
+	return true
+
+
+func _viewer_left(uuid: String, _reason: int, _spectators: Array) -> void:
+	if uuid == viewer_uuid and viewer_left_frame < 0:
+		viewer_left_frame = game.frame
+
+
+func _allow_remote(boundary: int) -> void:
+	JavaScriptBridge.eval("window.fortressRemoteAllowance=" + str(boundary))
+
+
+func _until(path: String, publish: bool = false, required_field: String = "") -> Dictionary:
+	var deadline: int = _now() + 15000000
+	var last_status: int = 0
+	while _now() < deadline and errors.is_empty() and not completed:
+		if publish and viewer_left_frame < 0 and not _publish():
 			break
-		await process_frame
-	for _drain: int in 3:
-		await process_frame
-	if response.status != 200 or not errors.is_empty() or host_game.canonical_bytes() != _expected(20):
-		_fail("selected host departure final audit")
-		return
-	completed = true
-	print("FORTRESS_BROWSER_HOST_RESULT ", JSON.stringify({
-		"passed": true, "departure": "host", "frames": host_game.frame,
-		"host_rollbacks": host_session.statistics().rollback_count,
-		"confirmed": host_session.status().confirmed_frame, "socket_closed": clients[0].get_connection_state() != Relay.CONNECTED,
-		"remote_host_departure_observed": host_left_observed, "publication_stopped": stopped,
-		"viewer_paused_frame": paused_boundary
-	}))
-	_cleanup()
-	quit(0)
+		var response: Dictionary = await _http(path)
+		last_status = int(response.status)
+		if response.status == 200 and (required_field.is_empty() or response.body.has(required_field)):
+			return response
+		if response.status != 200 and response.status != 202:
+			break
+		await get_tree().create_timer(0.04).timeout
+	_fail("browser host provisioning %s (last status %d)" % [path, last_status])
+	return {"status": 0}
+
+
+func _http(path: String, body: Dictionary = {}) -> Dictionary:
+	var response: Array[Dictionary] = []
+	var complete: JavaScriptObject = JavaScriptBridge.create_callback(func(arguments: Array) -> void: response.append(JSON.parse_string(arguments[0])))
+	var window: JavaScriptObject = JavaScriptBridge.get_interface("window")
+	window.fortressSpectatorRequest(path, "" if body.is_empty() else JSON.stringify(body), complete)
+	while response.is_empty() and not completed:
+		await get_tree().process_frame
+	return {"status": 0} if completed else response[0]
+
+
+func _error(reason: String) -> void:
+	if not (departure_started and reason == "disconnected"):
+		super._error(reason)
+
+
+func _emit(result: Dictionary) -> void:
+	if publication != null:
+		publication.detach()
+	super._emit(result)

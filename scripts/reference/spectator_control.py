@@ -59,11 +59,12 @@ class Control:
         self.rejected = 0
         self.server = DeadlineServer(('127.0.0.1', 0), self.handler())
         self.server.timeout = 1
+        self.origin = f'http://127.0.0.1:{self.server.server_port}'
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
     def start(self):
         self.thread.start()
-        return 'http://127.0.0.1:' + str(self.server.server_port)
+        return self.origin
 
     def close(self):
         self.server.shutdown()

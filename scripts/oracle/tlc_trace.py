@@ -26,6 +26,15 @@ def run_tlc(command, directory, log, *, timeout=60):
         raise ValueError(f'TLC output is not valid UTF-8, see {log}') from error
 
 
+def run_model(directory, jar, module):
+    log = directory / 'tlc.log'
+    with TemporaryDirectory(dir=directory.resolve()) as temporary:
+        command = ['java', '-XX:+UseParallelGC', f'-Djava.io.tmpdir={temporary}', '-cp', str(jar), 'tlc2.TLC',
+                   '-workers', '1', '-seed', '0', '-fp', '0', '-noGenerateSpecTE', '-metadir', temporary, module]
+        returncode, output = run_tlc(command, directory, log)
+    return returncode, output
+
+
 def check_trace(directory, jar, upstream_model, adapter, rows, config, *, consumed, blocked=False):
     directory.mkdir(exist_ok=True)
     for module in (adapter, upstream_model):
@@ -36,19 +45,23 @@ def check_trace(directory, jar, upstream_model, adapter, rows, config, *, consum
     configuration = directory / adapter.with_suffix('.cfg').name
     configuration.write_text(config)
     log = directory / 'tlc.log'
-    with TemporaryDirectory(dir=directory.resolve()) as temporary:
-        command = ['java', '-XX:+UseParallelGC', f'-Djava.io.tmpdir={temporary}', '-cp', str(jar), 'tlc2.TLC',
-                   '-workers', '1', '-seed', '0', '-fp', '0', '-noGenerateSpecTE', '-metadir', temporary, adapter.stem]
-        returncode, output = run_tlc(command, directory, log)
+    returncode, output = run_model(directory, jar, adapter.stem)
     if blocked:
         indices = [int(value) for value in re.findall(r'^/\\ traceIndex = (\d+)$', output, re.MULTILINE)]
         if returncode != 11 or 'Error: Deadlock reached.' not in output or indices != list(range(consumed + 1)):
             raise ValueError(f'model trace did not reject transition {consumed + 1}, see {log}')
     elif returncode != 0 or 'Model checking completed. No error has been found.' not in output:
         raise ValueError(f'observed trace failed TLC, see {log}')
-    states = re.findall(r'(\d+) states generated, (\d+) distinct states found, (\d+) states left on queue\.', output)
-    if len(states) != 1 or tuple(map(int, states[0][1:])) != (consumed + 1, 0):
-        raise ValueError(f'incomplete TLC state counts, see {log}')
-    return {'distinct_states': consumed + 1, 'consumed_transitions': consumed, 'generated_states': int(states[0][0]),
+    generated, distinct = complete_state_counts(output, log)
+    if distinct != consumed + 1:
+        raise ValueError(f'incomplete TLC trace, see {log}')
+    return {'distinct_states': distinct, 'consumed_transitions': consumed, 'generated_states': generated,
             'exit_code': returncode, 'rows_sha256': digest(row_module), 'config_sha256': digest(configuration),
             'log_sha256': digest(log)}
+
+
+def complete_state_counts(output, log):
+    states = re.findall(r'(\d+) states generated, (\d+) distinct states found, (\d+) states left on queue\.', output)
+    if len(states) != 1 or int(states[0][2]) != 0:
+        raise ValueError(f'incomplete TLC state counts, see {log}')
+    return tuple(map(int, states[0][:2]))

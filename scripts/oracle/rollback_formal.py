@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
+import rollback_delay
 from launch import CACHE, ROOT, digest, executable_fingerprint, execute, git_identity, load_manifest, require_unchanged, sources
 from engine_path import resolve_engine
 from receipt_arguments import OwnedReceiptParser
@@ -64,7 +65,8 @@ def project(trace):
                     values.append(value)
                     actual = item['status'] == 'confirmed'
                     confirmed.append(actual)
-                    if not actual:
+                    # Resimulation reuses the prediction already recorded on the first pass.
+                    if not actual and frame >= resume_at:
                         rows.append(dict(kind='predict', frame=frame, player=item['player'] + 1, value=value, cursor=cursor))
                 cursor += 1
             rows.append(dict(kind=action, frame=frame, cursor=cursor, values=values, confirmed=confirmed))
@@ -88,7 +90,7 @@ def render_rows(rows):
 
 def check(rows, directory, jar, upstream, frames, *, failure_at=None):
     config = (f'INIT TraceInit\nNEXT TraceNext\nCONSTANTS NUM_PLAYERS = {PLAYERS}\nMAX_PREDICTION = {MAX_PREDICTION}\n'
-              f'MAX_FRAME = {frames}\nNULL_FRAME = 999\nINVARIANT SafetyInvariant\n')
+              f'MAX_FRAME = {frames}\nNULL_FRAME = 999\nINVARIANTS SafetyInvariant TypeInvariant\n')
     consumed = len(rows) if failure_at is None else failure_at
     result = check_trace(directory, jar, upstream, MODEL, ('RollbackObservedRows.tla', render_rows(rows)), config,
                          consumed=consumed, blocked=failure_at is not None)
@@ -162,7 +164,7 @@ def run(args):
     jar = args.tlc_jar.resolve()
     ensure_jar(jar, ROOT / artifact['repository_path'], artifact['digest'])
     engine = resolve_engine(args.godot)
-    paths = sorted([MODEL, ROOT / OBSERVER, ROOT / 'docs/reference/pins.json',
+    paths = sorted([MODEL, rollback_delay.MODEL, rollback_delay.ADAPTER, ROOT / OBSERVER, ROOT / 'docs/reference/pins.json',
                     *(ROOT / 'addons/fortress_rollback/core').glob('*.gd'),
                     *(ROOT / 'scripts/oracle').glob('*.py'), *(ROOT / 'scripts/reference').glob('*.py')])
     source_hashes = {str(path.relative_to(ROOT)): digest(path) for path in paths}
@@ -170,6 +172,15 @@ def run(args):
     tool_hashes = {'engine_sha256': engine_identity['sha256'], 'tlc_sha256': digest(jar), 'upstream_model_sha256': digest(upstream)}
     cases = {name: run_case(name, authored, original, repairs, args.output / name, engine, jar, upstream)
              for name, authored, original, repairs in schedules(revision)}
+    delayed, evidence = rollback_delay.run_case(revision, args.output / rollback_delay.NAME, engine, jar)
+    projected, deferred = rollback_delay.pinned_projection(delayed)
+    rows, repairs = project(projected)
+    evidence['pinned_projection'] = check(rows, args.output / rollback_delay.NAME / 'pinned', jar, upstream, rollback_delay.FRAMES)
+    evidence['pinned_projection']['deferred_inputs'] = deferred
+    if repairs != [(rollback_delay.EARLY_LOAD, 1), (rollback_delay.WRAPPED_LOAD, MAX_PREDICTION - 1)]:
+        raise ValueError(f'{rollback_delay.NAME}: unexpected projected recovery {repairs}')
+    evidence['repairs'] = [{'load': load, 'depth': depth} for load, depth in repairs]
+    cases[rollback_delay.NAME] = evidence
     version, _ = execute([str(engine), '--version'], args.output / 'engine-version.log')
     java, java_stderr = execute(['java', '-version'], args.output / 'java-version.log')
     require_unchanged('rollback model sources', source_hashes, {str(path.relative_to(ROOT)): digest(path) for path in paths})
@@ -177,7 +188,7 @@ def run(args):
                       {'engine_sha256': digest(engine), 'tlc_sha256': digest(jar), 'upstream_model_sha256': digest(upstream)})
     require_unchanged('rollback engine identity', engine_identity, executable_fingerprint(engine))
     require_unchanged('repository', identity, git_identity())
-    receipt.write_text(json.dumps({'format': 2, 'passed': True, 'complete': True, **identity, **tool_hashes,
+    receipt.write_text(json.dumps({'format': 3, 'passed': True, 'complete': True, **identity, **tool_hashes,
                                    'upstream_revision': revision, 'source_sha256': source_hashes,
                                    'engine': version.strip(), 'java': (java + java_stderr).strip(),
                                    'fresh_processes_per_case': 2, 'cases': cases}, indent=2) + '\n')

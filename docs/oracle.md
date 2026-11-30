@@ -183,8 +183,65 @@ window and cursor bounds of five and seven. TLC checks the upstream safety
 invariant on both traces. The state counts come from those traces. Each trace
 uses a terminal stuttering step and assumes no fairness. The TLA+ state omits
 transport, input delay, capacity pressure, sparse saving and game snapshot
-bytes. Nightly runs the same check on both engine pins. The format 2 receipt
-records both cases and their control logs.
+bytes. Nightly runs the same checks on both engine pins. The format 3 receipt
+records these two cases, the delay-two case below and their control logs.
+
+### Delay-two scheduling and ring reuse
+
+[`DelayScheduling.tla`](../scripts/oracle/tla/DelayScheduling.tla) models one
+local slot and two remote slots. Submitting at cursor N stages one sample
+for frame N+2. Retrying that sample while N remains current returns the same
+scheduled stamp. A different sample is refused and leaves the stage intact.
+Remote receipts arrive in stamped order and can lead the cursor by two frames.
+The first sample in each slot fills frames zero and one with neutral bytes.
+The model predicts from each slot's latest actual, caps forward execution
+using the minimum receipt frontier, and repairs from the earliest mismatched
+applied frame. Repair alone preserves the local stage.
+
+TLC explores all permitted operation interleavings with cursor 0 through 7,
+receipt stamps 2 through 9, prediction window four, and one alternating byte
+(1 or 2) per slot and stamp. Neutral padding uses 0. The free transition
+relation also admits identical and conflicting retries. The check generates
+8,809 states and exhausts 2,572 distinct states. The invariant checks the
+submitted-to-scheduled mapping, startup padding, receipt lead, prediction
+limit, rollback target bounds and the local bytes in every applied row.
+
+The same launcher checks a longer observed path on Godot 4.3 and 4.7.2.
+It receives remote frame two while the cursor is zero, repairs frame three,
+then stalls at cursor sixteen with confirmation through twelve. Both the
+accepted retry and the refused substitution are observed. The left slot's
+late rows require a LOAD at thirteen while the right slot still blocks forward
+execution. Matching receipts from the right slot release the stall. The last
+advance moves the cursor to nineteen and confirms through frame eighteen.
+
+| Delay-two check | Observation |
+| --- | --- |
+| Exact scheduling trace | 76 transitions, 77 distinct states |
+| Changed scheduled stamp | Rejected transition 1 |
+| Substituted accepted retry | Rejected transition 57 |
+| Pinned rollback projection | 136 transitions, 137 distinct states |
+
+The pinned model only accepts local rows at its cursor and remote rows at or
+behind it. The projection holds scheduled values and future receipts until
+those actions permit the stamp, including the final local row at cursor
+nineteen. The receipt records one deferred input, the local sample stamped
+for frame twenty, beyond the final cursor. The projection installs neutral
+padding by the same rule, projects retries as stutters and compares the
+confirmed prefix installed so far. The pinned actions check SAVE, LOAD, fresh advance, resimulation and
+completion. The adapter retains an already recorded prediction during this
+witness's resimulation. TLC checks the pin's type and safety invariants.
+
+The runtime trace checks the capacity-nine input ring's replaced tags and
+canonical bytes. Frames three and thirteen address the same slot in the
+five-slot snapshot ring. Python independently checks each observed input
+byte, status, snapshot byte and checksum against the deterministic game and
+its uninterrupted confirmed history. Each engine runs twice in fresh
+processes. The `delay-two/godot-trace.json` files can also be compared with
+`cmp` across engine outputs. TLC tracks abstract histories up to its frame
+bound. The runtime witness checks physical ring reuse, serialization and
+checksums. The bounds cover fixed delay, sequential receipts
+and no capacity pressure. Transport, delay changes, sparse saving, other
+retry policies and fairness are outside the model.
 
 ## Bounded runtime prediction exploration
 

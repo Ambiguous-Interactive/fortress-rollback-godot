@@ -214,6 +214,8 @@ def run(args):
             url = control.start()
             runtime = {'endpoint': f'ws://127.0.0.1:{port}/v3/ws', 'control': url, 'host_token': control.host_token,
                        'viewer_token': control.viewer_token, 'identity': secrets.token_hex(32), 'key': secrets.token_hex(32), 'browser_fault': args.browser_fault}
+            if args.browser_viewer:
+                runtime['session'] = secrets.token_hex(16)
             runtime_path = project / 'runtime.json'
             runtime_path.write_text(json.dumps(runtime))
             runtime_path.chmod(0o600)
@@ -234,7 +236,7 @@ def run(args):
                     wait_ready(server, port)
                     if args.browser_viewer:
                         result = spectator_browser.execute(
-                            engine, project, runtime_path, export_server.url, browser_environment, args.output, control, args.browser_fault, args.acceptance_delay_ms)
+                            runtime_path, export_server.url, browser_environment, args.output, control, args.browser_fault, args.acceptance_delay_ms)
                         if args.browser_fault not in ['initial-state', 'room-identity'] and (control.received < 1 or control.done is None):
                             raise ValueError('browser authenticated acceptance or completion missing')
                     else:
@@ -278,16 +280,17 @@ def run(args):
             spectator_browser.validate_no_acceptance(control)
         if before != inventory(sources) or frozen != inventory(executed) or source_inventory(args.server_source) != server_before:
             raise ValueError('live witness inputs changed before publication')
+        logs = ['server.log', 'browser-import.log', 'browser-export.log', 'browser.log'] if args.browser_viewer else ['server.log', 'native.log']
         receipt.write_text(json.dumps({'passed': True, 'schema_version': 1, 'result': result, 'sources': before,
+                                      'logs': {name: digest(args.output / name) for name in logs},
                                       'executed': frozen, 'server_source': server_before, 'sdk_revision': sdk['revision'], 'server_revision': server_pin['revision'],
                                       'engine_version': engine_version, 'python_version': sys.version, 'negative_control': args.late_signal, 'departure': args.departure,
                                       'browser_viewer': args.browser_viewer, 'browser_fault': args.browser_fault, 'template_artifacts': template_artifacts,
                                       'control_accepts': control.received, 'control_rejections': control.rejected,
                                       'limitations': ['Loopback test admission uses per-run bearer capabilities, not a production identity provider.',
-                                                      'Seated remote inputs use an injected deterministic schedule; spectator bytes use real sockets.',
-                                                      ('Exported Chromium viewer with native host/seated fixture; exported host and remaining matrix remain unqualified.'
+                                                      ('Exported Chromium seats and viewer use separate browser contexts and SDK sockets.'
                                                        if args.browser_viewer else
-                                                       'Native single-process host/viewer; exported browsers and remaining lifecycle matrix remain unqualified.')
+                                                       'Native single-process host/viewer with injected seated remote inputs.')
                                                       ]}, indent=2) + '\n')
         print(json.dumps({'passed': True, 'receipt': str(receipt), 'result': result}))
 

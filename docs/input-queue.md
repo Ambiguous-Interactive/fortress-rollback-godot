@@ -146,8 +146,26 @@ The ordinary differential corpus provides independent pinned Rust observations
 in `delay-0` through `delay-3`, `initial-skipped`, `capacity-setter-atomic`,
 and `wrap-width-1`, `wrap-width-4`, `wrap-width-8` and `wrap-width-32`.
 Coverage certification uses the exact Godot cases in the table. Freeze, membership
-and retained-floor recovery, prediction-episode lifecycle, and formal obligations
-remain under the parent applicability audit.
+recovery, prediction-episode lifecycle, and formal obligations remain under the
+parent applicability audit.
+
+## Pinned rollback-floor applicability
+
+The same pinned queue family has three source scopes for reclaiming a full ring.
+The source takes a floor supplied by the sync layer. A queue's own last received
+frame and first prediction error cannot authorize reclaiming a later frame.
+
+| Scope | Pinned source | Godot cases and observations |
+| --- | --- | --- |
+| Reclaim at the supplied floor | [`add_input_reclaiming_before`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L1532), [`add_input_by_frame`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L1577) | `reclaim` checks lookup immediately after an eviction below the floor, preserves the exact floor when overwritten, and refuses to evict a newer row. The session's `global_floor` case checks corrected callbacks from fast and lagging remote queues against original input history. |
+| Atomic delay reclaim | [`set_frame_delay_reclaiming_before`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L380), [`set_frame_delay_with_reclaim_floor`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L388) | `reclaim_delay` refuses a two-row gap when only one row fits under the floor and preserves the prior delay, retained input and prediction. When both rows fit, each gets the latest accepted bytes and the next sample uses the raised delay. |
+| Retained lookup | [`confirmed_input`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L550), [`retained_input_range`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L600), [`retained_confirmed_input`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L626) | `reclaim` checks both retained interval endpoints with a contiguous side slot and reads the floor bytes during prediction. `reclaim_delay` checks both endpoints with a noncontiguous side slot and verifies its older tag remains readable only through raw lookup. |
+
+The pinned differential corpus exercises the same operations in the
+`reclaim-asymmetric-wrap-*` and `reclaim-delay-atomic-*` cases. The
+[session-engine differential](#session-engine-global-floor-differential)
+checks floor selection and actual recovery separately. The source scopes cover
+these operations without a freeze or a coordinated backfill.
 
 ## Prediction strategy applicability
 
@@ -273,8 +291,9 @@ The original queue SHA-256 at `d124c890` is
 `537ae9aab97af4cdfb7b0d84b738f56879ee387136c073b40eba1ff476f4a776`;
 the wrapper SHA-256 is
 `7336f7bc2d46909f805354c47273eda5665d482f02820f69dbdd702789e87673`.
-Reproduce with `make queue-probes GODOT=/path/to/godot`. This evidence covers
-queue storage operations; it does not close upstream P2P recovery issue #61.
+Reproduce with `make queue-probes GODOT=/path/to/godot`. The
+[global-floor issue](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/61)
+records the queue, session and P2P recovery evidence for its closure.
 
 ### Session-engine global-floor differential
 

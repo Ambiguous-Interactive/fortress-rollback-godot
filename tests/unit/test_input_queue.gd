@@ -195,8 +195,13 @@ func _reclaim(context: RefCounted) -> void:
 		queue.add_input(0, PackedByteArray([1]))
 		queue.add_input(1, PackedByteArray([1]))
 		queue.input(capacity)
-		for frame: int in range(2, capacity + 2):
+		for frame: int in range(2, capacity + 1):
 			context.equal(queue.add_input_with_reclaim_floor(frame, PackedByteArray([frame]), 1).code, Queue.Code.OK, "global floor append")
+		context.equal(queue.confirmed_input(0).code, Queue.Code.NO_CONFIRMED_INPUT, "below-floor eviction is not kept in the side slot")
+		context.equal(queue.retained_frame_range(), PackedInt64Array([1, capacity]), "range starts at the ring after below-floor eviction")
+		var next_frame: int = capacity + 1
+		context.equal(queue.add_input_with_reclaim_floor(next_frame, PackedByteArray([next_frame]), 1).code, Queue.Code.OK, "append evicts the exact floor")
+		context.equal(queue.retained_frame_range(), PackedInt64Array([1, next_frame]), "range includes the contiguous side slot")
 		context.equal(queue.first_incorrect_frame(), 2, "local mismatch later than global floor")
 		context.equal(queue.input(1).code, Queue.Code.PREDICTION_MISMATCH, "floor does not bypass mismatch")
 		context.bytes_equal(queue.retained_confirmed_input(1).bytes, PackedByteArray([1]), 1, "global floor retained")
@@ -224,7 +229,7 @@ func _reclaim_delay(context: RefCounted) -> void:
 	var queue: RefCounted = Queue.new()
 	queue.configure(3, PackedByteArray([0]))
 	for frame: int in range(3):
-		queue.add_input(frame, PackedByteArray([7]))
+		queue.add_input(frame, PackedByteArray([5 + frame]))
 	queue.input(4)
 	context.equal(queue.set_frame_delay_with_reclaim_floor(2, 0), Queue.Code.CAPACITY, "failed gap is atomic")
 	context.equal(queue.frame_delay(), 0, "failed gap preserves delay")
@@ -234,6 +239,8 @@ func _reclaim_delay(context: RefCounted) -> void:
 	context.equal(queue.set_frame_delay_with_reclaim_floor(2, 1), Queue.Code.OK, "safe gap reclaims")
 	context.equal(queue.input(1).status, Queue.Status.CONFIRMED, "floor is actual during episode")
 	context.equal(queue.frame_delay(), 2, "successful gap sets delay")
+	for frame: int in range(3, 5):
+		context.bytes_equal(queue.retained_confirmed_input(frame).bytes, PackedByteArray([7]), frame, "delay gap keeps the most recent accepted bytes")
 	context.equal(queue.add_input_with_reclaim_floor(3, PackedByteArray([7]), 1).code, Queue.Code.CAPACITY, "protected tail after delay")
 	context.equal(queue.add_input_with_reclaim_floor(3, PackedByteArray([7]), 2).frame, 5, "retry newer global floor")
 	context.equal(queue.retained_confirmed_input(1).code, Queue.Code.BEFORE_RETAINED, "replaced old floor")
@@ -250,6 +257,7 @@ func _reclaim_delay(context: RefCounted) -> void:
 	context.equal(queue.add_input_with_reclaim_floor(4, PackedByteArray([8]), 5).code, Queue.Code.OK, "advance floor beyond oldest")
 	context.equal(queue.confirmed_input(2).code, Queue.Code.OK, "noncontiguous side is physically present")
 	context.equal(queue.retained_confirmed_input(2).code, Queue.Code.BEFORE_RETAINED, "noncontiguous side is not recovery")
+	context.equal(queue.retained_frame_range(), PackedInt64Array([4, 6]), "range excludes the noncontiguous side slot")
 	queue.reset_prediction()
 	context.equal(queue.input(2).status, Queue.Status.CONFIRMED, "raw Rust input can inspect noncontiguous side")
 	var wide: PackedByteArray = PackedByteArray()

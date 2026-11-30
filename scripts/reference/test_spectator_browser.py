@@ -11,40 +11,43 @@ import os
 import tempfile
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 
 from spectator_control import Control
 
-from spectator_browser import validate, validate_fault, validate_departure, validate_host_departure
+from spectator_browser import validate, validate_fault, validate_departure, validate_host_departure, validate_seats
 
 
 class SpectatorBrowserExecutionDiagnosticsTests(unittest.TestCase):
-    # Value: protects=failed exported cells name their retained log evidence in the step
-    # output; fails_when=a rejection hides the browser or native tail behind an artifact
-    # download; why_new=intermittent request failures must be diagnosable from CI logs; seam=none
-    def test_execute_rejections_carry_bounded_log_tails(self):
+    def test_execute_rejections_carry_bounded_browser_log_tail(self):
         import spectator_browser
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder)
-            (output / 'browser.log').write_text('{"errors":["browser request failed"]}', encoding='utf-8')
-            (output / 'native.log').write_text('FORTRESS_BROWSER_HOST_RESULT {"passed": true}', encoding='utf-8')
-            with mock.patch.object(spectator_browser, '_execute', side_effect=ValueError('exported spectator failed')):
-                with self.assertRaisesRegex(ValueError, r'exported spectator failed; browser.log tail.*request failed.*native.log tail.*passed') as raised:
-                    spectator_browser.execute('engine', 'project', {}, 'url', {}, output, None)
-            self.assertLessEqual(len(str(raised.exception)), 4300, 'the diagnostic stays bounded')
-            # Escaped representations are bounded after formatting, keep their
-            # ends, and a failure marker at the end of an escape-heavy log survives.
-            (output / 'browser.log').write_text('\n' * 4096 + 'net::ERR_ABORTED on /admission', encoding='utf-8')
-            (output / 'native.log').write_text('\t' * 4096, encoding='utf-8')
-            with mock.patch.object(spectator_browser, '_execute', side_effect=ValueError('exported spectator failed')):
-                with self.assertRaises(ValueError) as escaped:
-                    spectator_browser.execute('engine', 'project', {}, 'url', {}, output, None)
-            self.assertLessEqual(len(str(escaped.exception)), 4300, 'escaped tail representations stay bounded')
-            self.assertIn('net::ERR_ABORTED on /admission', str(escaped.exception), 'the final failure line survives escaping')
-            # A missing log must not mask the original rejection cause.
-            (output / 'native.log').unlink()
-            with mock.patch.object(spectator_browser, '_execute', side_effect=ValueError('native browser-host witness failed')):
-                with self.assertRaisesRegex(ValueError, 'native browser-host witness failed'):
-                    spectator_browser.execute('engine', 'project', {}, 'url', {}, output, None)
+            log = output / 'browser.log'
+            runtime = output / 'runtime.json'
+            url = 'http://127.0.0.1:12345'
+            environment = {'PATH': '/bin'}
+            control = object()
+            cases = [
+                ('{"errors":["browser request failed"]}', {}, r'browser.log tail.*request failed'),
+                ('\n' * 4096 + 'net::ERR_ABORTED on /admission', {'fault': 'viewer-departure', 'acceptance_delay_ms': 1500},
+                 'net::ERR_ABORTED on /admission'),
+                ('viewer failure', {'fault': 'viewer-departure'}, 'viewer failure'),
+                ('held response failure', {'acceptance_delay_ms': 1500}, 'held response failure'),
+                (None, {}, r"exported spectator failed; browser.log tail: ''"),
+            ]
+            for content, options, diagnostic in cases:
+                with self.subTest(options=options, has_log=content is not None):
+                    if content is None:
+                        log.unlink()
+                    else:
+                        log.write_text(content, encoding='utf-8')
+                    args = (runtime, url, environment, output, control)
+                    with mock.patch.object(spectator_browser, '_execute', side_effect=ValueError('exported spectator failed')) as execute:
+                        with self.assertRaisesRegex(ValueError, diagnostic) as raised:
+                            spectator_browser.execute(*args, **options)
+                    execute.assert_called_once_with(*args, options.get('fault'), options.get('acceptance_delay_ms'))
+                    self.assertLessEqual(len(str(raised.exception)), 2160)
 
 
 class SpectatorBrowserTests(unittest.TestCase):
@@ -389,28 +392,33 @@ assert.equal(errors.length,3,'deliberate close must not invent a request failure
 
     def test_fault_requires_no_acceptance_completion_or_playback(self):
         browser = {'browser': 'Chromium', 'version': '156.0', 'errors': [],
-                   'result': {'passed': False, 'reason': 'browser original-state or membership binding', 'errors': []},
+                   'result': {'passed': False, 'reason': 'browser initial-state binding', 'errors': []},
                    'state': {'compared': 0, 'frame': 0, 'simulations': 0, 'accept_pending': False, 'accept_delivered': False}}
         control = Control()
-        validate_fault(1, browser, True, control)
+        validate_fault(1, browser, True, control, 'initial-state')
+        with self.assertRaisesRegex(ValueError, 'intended rejection'):
+            validate_fault(1, browser, True, control, 'room-identity')
+        wrong_cause = {**browser, 'result': {**browser['result'], 'reason': 'browser admission metadata binding'}}
+        with self.assertRaisesRegex(ValueError, 'intended rejection'):
+            validate_fault(1, wrong_cause, True, control, 'initial-state')
         with self.assertRaises(ValueError):
-            validate_fault(1, browser, True, control, 'late browser teardown failure')
+            validate_fault(1, browser, True, control, 'initial-state', 'late browser teardown failure')
         for changes in [{'accepted_once': True}, {'received': 1}, {'done': {}}, {'done': {'complete': True}}]:
             with self.subTest(control=changes), self.assertRaises(ValueError):
                 mutated = Control()
                 for key, value in changes.items():
                     setattr(mutated, key, value)
-                validate_fault(1, browser, True, mutated)
+                validate_fault(1, browser, True, mutated, 'initial-state')
         for field, value in browser['state'].items():
             for bad in [None, True if type(value) is int else 1, 1 if type(value) is int else True, float(value)]:
                 with self.subTest(field=field, value=bad), self.assertRaises(ValueError):
-                    validate_fault(1, {**browser, 'state': {**browser['state'], field: bad}}, True, control)
+                    validate_fault(1, {**browser, 'state': {**browser['state'], field: bad}}, True, control, 'initial-state')
         for changes in [{'state': None}, {'state': {}}, {'errors': ['late failure']}, {'result': {}}]:
             with self.subTest(changes=changes), self.assertRaises(ValueError):
-                validate_fault(1, {**browser, **changes}, True, control)
+                validate_fault(1, {**browser, **changes}, True, control, 'initial-state')
         for code, alive in [(0, True), (1, False)]:
             with self.subTest(code=code, alive=alive), self.assertRaises(ValueError):
-                validate_fault(code, browser, alive, control)
+                validate_fault(code, browser, alive, control, 'initial-state')
 
     def healthy(self):
         host = {'passed': True, 'frames': 48, 'seated_players': 2, 'confirmed': 47, 'host_rollbacks': 46}
@@ -418,6 +426,28 @@ assert.equal(errors.length,3,'deliberate close must not invent a request failure
                    {'passed': True, 'frames': 48, 'compared': 48, 'viewer_seated': False, 'paused_turns': 12,
                     'paused_rows': 8, 'viewer_binary_receives': 51, 'catchup_steps': 4}}
         return host, browser
+
+    def test_paired_seats_require_verified_rows_admitted_traffic_and_distinct_slots(self):
+        for fault, frames in [(None, 48), ('host-departure', 20)]:
+            result = {'passed': True, 'frames': frames, 'confirmed': frames - 1,
+                      'seated_players': 2, 'seated_rows': frames, 'seated_relay_receives': frames + 5}
+            seats = {'host': {**result, 'slot': 1, 'exact_first_row_retry': True, 'exact_first_seated_retry': True}, 'remote': {**result, 'slot': 0}, 'socketsClosed': True}
+            validate_seats(seats, fault)
+            for role in ['host', 'remote']:
+                for field, bad in [('seated_rows', None), ('seated_rows', frames - 1), ('seated_relay_receives', 0),
+                                   ('seated_relay_receives', True), ('slot', True), ('slot', 2), ('confirmed', frames)]:
+                    candidate = deepcopy(seats)
+                    candidate[role][field] = bad
+                    with self.subTest(role=role, field=field, bad=bad), self.assertRaises(ValueError):
+                        validate_seats(candidate, fault)
+            with self.assertRaisesRegex(ValueError, 'distinct agreed slots'):
+                validate_seats({**seats, 'remote': seats['host']}, fault)
+            for evidence in [None, 1, False]:
+                for retry in ['exact_first_row_retry', 'exact_first_seated_retry']:
+                    with self.assertRaisesRegex(ValueError, 'exact spectator or seated retry'):
+                        validate_seats({**seats, 'host': {**seats['host'], retry: evidence}}, fault)
+                with self.assertRaisesRegex(ValueError, 'socket teardown'):
+                    validate_seats({**seats, 'socketsClosed': evidence}, fault)
 
     def test_each_required_observation_rejects_absence_and_numeric_lookalikes(self):
         host, browser = self.healthy()
@@ -446,7 +476,7 @@ assert.equal(errors.length,3,'deliberate close must not invent a request failure
 
     def test_departure_requires_physical_pause_and_host_continuation(self):
         host = {'passed': True, 'frames': 48, 'seated_players': 2, 'confirmed': 47, 'host_rollbacks': 46,
-                'viewer_departure_observed': True, 'publication_stopped': True, 'host_frame_at_departure': 16, 'host_resumed_frame': 20}
+                'viewer_departure_observed': True, 'publication_stopped': True, 'host_frame_at_departure': 20, 'host_resumed_frame': 20}
         browser = {'browser': 'Chromium', 'version': '156.0', 'errors': [], 'departureClosed': True, 'result': {
             'passed': True, 'departure': 'viewer', 'socket_departed': True, 'playback_stopped': True, 'viewer_seated': False,
             'frame': 8, 'compared': 8, 'buffered_rows': 3, 'simulations_before': 8, 'simulations_after': 8}}
@@ -461,6 +491,9 @@ assert.equal(errors.length,3,'deliberate close must not invent a request failure
                     target[field] = bad
                     with self.subTest(section=section, field=field, bad=bad), self.assertRaises(ValueError):
                         validate_departure(first, second)
+        for field in ['host_frame_at_departure', 'host_resumed_frame']:
+            with self.assertRaisesRegex(ValueError, field):
+                validate_departure({**host, field: 19}, browser)
         for changes in [{'frame': 20}, {'compared': 7}, {'buffered_rows': 1}, {'simulations_after': 9}]:
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 validate_departure(host, {**browser, 'result': {**browser['result'], **changes}})
@@ -507,8 +540,21 @@ class SpectatorDisposalAbortTests(unittest.TestCase):
     HOST = {'passed': True, 'departure': 'host', 'frames': 20, 'confirmed': 19, 'host_rollbacks': 18,
             'socket_closed': True, 'remote_host_departure_observed': True, 'publication_stopped': True,
             'viewer_paused_frame': 8}
-    REJECTED = {'passed': False, 'reason': 'browser original-state or membership binding', 'errors': []}
+    REJECTED = {'passed': False, 'reason': 'browser initial-state binding', 'errors': []}
     STATE = {'accept_delivered': False, 'accept_pending': False, 'compared': 0, 'frame': 0, 'simulations': 0}
+
+    def control(self):
+        return SimpleNamespace(allowed_origin='http://127.0.0.1:42856', origin=self.CONTROL,
+                               accepted_once=False, received=0, done=None)
+
+    def test_disposal_identifies_the_control_destination(self):
+        from spectator_browser import classify_browser_output
+        control = Control(allowed_origin='http://127.0.0.1:42856')
+        self.addCleanup(control.server.server_close)
+        for origin, accepted in [(control.origin, True), (control.allowed_origin, False)]:
+            request = {**self.ARTIFACT, 'origin': origin}
+            _, failure = classify_browser_output(1, '', json.dumps(self.browser(requestFailures=[request])), control)
+            self.assertEqual(failure is None, accepted)
 
     def browser(self, **changes):
         # A deep copy keeps a nested mutation in one report from leaking into
@@ -521,27 +567,39 @@ class SpectatorDisposalAbortTests(unittest.TestCase):
     def test_exact_artifact_is_acknowledged_and_retained_as_evidence(self):
         from spectator_browser import acknowledge_disposal_abort, classify_browser_output
         report = self.browser()
-        classified, failure = classify_browser_output(1, '', json.dumps(report), Control(allowed_origin=self.CONTROL))
+        classified, failure = classify_browser_output(1, '', json.dumps(report), self.control())
         self.assertIsNone(failure, 'the acknowledged disposal abort does not reject exit code 1')
         self.assertEqual(classified['errors'], [], 'the acknowledged abort must not fail the gate')
         self.assertEqual(classified['requestFailures'], [], 'the acknowledged abort moves out of the fatal list')
         self.assertEqual(classified['acknowledged_disposal_abort'], self.ARTIFACT, 'the observation stays visible in the receipt')
         validate_host_departure(self.HOST, classified)
-        healthy, failure = classify_browser_output(0, '', json.dumps({'browser': 'Chromium', 'errors': [], 'result': self.PASSED}), Control(allowed_origin=self.CONTROL))
+        healthy, failure = classify_browser_output(0, '', json.dumps({'browser': 'Chromium', 'errors': [], 'result': self.PASSED}), self.control())
         self.assertIsNone(failure, 'healthy exit stays accepted')
         self.assertNotIn('acknowledged_disposal_abort', healthy, 'healthy reports gain no acknowledgment')
 
     def test_execution_path_rejections(self):
         from spectator_browser import classify_browser_output
         failure = 'exported spectator failed; inspect browser.log'
-        self.assertEqual(classify_browser_output(1, 'node printed an error', '{"errors":[]}', Control(allowed_origin=self.CONTROL)), (None, failure), 'stderr stays fatal')
-        self.assertEqual(classify_browser_output(1, '', 'not json', Control(allowed_origin=self.CONTROL)), (None, failure), 'malformed output stays fatal')
+        self.assertEqual(classify_browser_output(1, 'node printed an error', '{"errors":[]}', self.control()), (None, failure), 'stderr stays fatal')
+        self.assertEqual(classify_browser_output(1, '', 'not json', self.control()), (None, failure), 'malformed output stays fatal')
         for returncode in [1, 3]:
             report = self.browser()
             report['result'].update(passed=False, reason='browser playback step')
-            classified, rejection = classify_browser_output(returncode, '', json.dumps(report), Control(allowed_origin=self.CONTROL))
+            classified, rejection = classify_browser_output(returncode, '', json.dumps(report), self.control())
             self.assertEqual(rejection, failure, f'exit {returncode} without acknowledgment stays rejected')
             self.assertEqual(classified['errors'], ['browser request failed'], f'exit {returncode} keeps its error')
+
+    def test_prepopulated_acknowledgment_cannot_authorize_a_nonzero_exit(self):
+        from spectator_browser import classify_browser_output
+        forged = self.browser(errors=[], requestFailures=[], acknowledged_disposal_abort={})
+        for code in (1, 2, -9):
+            with self.subTest(code=code):
+                report, failure = classify_browser_output(code, '', json.dumps(forged), self.control())
+                self.assertIsNotNone(failure)
+                self.assertNotIn('acknowledged_disposal_abort', report)
+        for code in (2, -9):
+            _, failure = classify_browser_output(code, '', json.dumps(self.browser()), self.control())
+            self.assertIsNotNone(failure, 'the exact artifact can only account for exit code 1')
 
     def test_mutations_stay_fatal(self):
         from spectator_browser import acknowledge_disposal_abort, classify_browser_output
@@ -561,7 +619,7 @@ class SpectatorDisposalAbortTests(unittest.TestCase):
             with self.subTest(name=name):
                 report = self.browser()
                 mutate(report)
-                classified, rejection = classify_browser_output(1, '', json.dumps(report), Control(allowed_origin=self.CONTROL))
+                classified, rejection = classify_browser_output(1, '', json.dumps(report), self.control())
                 self.assertEqual(rejection, 'exported spectator failed; inspect browser.log', name + ' must stay fatal')
                 self.assertNotIn('acknowledged_disposal_abort', classified, name + ' stays unacknowledged')
                 self.assertTrue(classified['errors'], name + ' keeps its fatal error')
@@ -572,10 +630,10 @@ class SpectatorDisposalAbortTests(unittest.TestCase):
         from spectator_browser import acknowledge_disposal_abort, validate_fault
         artifact = {**self.ARTIFACT, 'path': '/viewer'}
         report = self.browser(**{'requestFailures': [artifact], 'result': dict(self.REJECTED), 'state': dict(self.STATE)})
-        acknowledged = acknowledge_disposal_abort(report, Control(allowed_origin=self.CONTROL))
+        acknowledged = acknowledge_disposal_abort(report, self.control())
         self.assertEqual(acknowledged['errors'], [], 'the intended rejection keeps no transport error')
         self.assertEqual(acknowledged['acknowledged_disposal_abort'], artifact, 'the observation stays visible')
-        validate_fault(1, acknowledged, True, Control(allowed_origin=self.CONTROL), '')
+        validate_fault(1, acknowledged, True, self.control(), 'initial-state')
 
     def test_rejection_paired_abort_mutations_stay_fatal(self):
         from spectator_browser import acknowledge_disposal_abort, validate_fault
@@ -591,11 +649,11 @@ class SpectatorDisposalAbortTests(unittest.TestCase):
             with self.subTest(name=name):
                 report = self.browser(**{'requestFailures': [dict(artifact)], 'result': dict(self.REJECTED)})
                 mutate(report)
-                self.assertIsNone(acknowledge_disposal_abort(report, Control(allowed_origin=self.CONTROL)).get('acknowledged_disposal_abort'),
+                self.assertIsNone(acknowledge_disposal_abort(report, self.control()).get('acknowledged_disposal_abort'),
                                   name + ' must stay unacknowledged')
                 report['errors'] = []
                 with self.assertRaises(ValueError, msg=name + ' fails the admission gate'):
-                    validate_fault(1, report, True, Control(allowed_origin=self.CONTROL), '')
+                    validate_fault(1, report, True, self.control(), 'initial-state')
 
 
 if __name__ == '__main__':
