@@ -304,12 +304,15 @@ time to fill. The [upstream allocator contract review](../reference/pin-reviews/
 records why the Rust allocation tests need separate Godot evidence.
 
 ```sh
-for version in 4.3 4.7.2; do
-  engine=".cache/reference/editors/$version/Godot_v$version-stable_linux.arm64"
-  for repetition in 1 2; do
-    "$engine" --headless --path . --script scripts/benchmark_session_memory.gd
+(
+  set -eu
+  for version in 4.3 4.7.2; do
+    engine=".cache/reference/editors/$version/Godot_v$version-stable_linux.arm64"
+    for repetition in 1 2; do
+      "$engine" --headless --path . --script scripts/benchmark_session_memory.gd
+    done
   done
-done
+)
 ```
 
 Each process runs three fresh sessions per workload and player count. It reuses
@@ -329,12 +332,12 @@ lifetime and includes startup. The report captures both peak readings before
 the control. These counters are available in debug builds. [Godot OS reference](https://docs.godotengine.org/en/4.4/classes/class_os.html)
 
 The control grows a held byte array by 1 MiB, touches it, then frees it.
-Both the growth and release must be visible in the live byte counter. Copying
-the script to a scratch directory and replacing
-`control.resize(MEMORY_CONTROL_BYTES)` with `control.resize(0)`
-makes the same command exit 1 on both engines with
-`Godot static memory counter missed the retained buffer`. Reporting frame
-256 as 257 also exits 1 on both engines with
+Both the growth and release must be visible in the live byte counter. For a
+negative control, copy the script to a scratch directory and replace
+`control.resize(MEMORY_CONTROL_BYTES)` with `control.resize(0)`. Pass the
+scratch script path to `--script`. Both editors exit 1 with
+`Godot static memory counter missed the retained buffer`. A separate scratch
+copy that passes frame 256 as 257 to the sampler exits 1 on both engines with
 `memory workload steady/2/1 did not reach its expected checksum and sample count`.
 
 Both fresh-process repetitions on each pinned engine reported the expected
