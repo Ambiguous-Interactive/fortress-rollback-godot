@@ -145,15 +145,15 @@ mismatch replies, every configuration field, explicit time boundaries, timeout
 recovery, wrong transport/header/session/era identities, all queue/token limits,
 and mutation of configuration, options, tokens and returned status.
 
-The source audit checks the current Fortress pin. The pin's handshake timeout
-is optional and defaults to disabled. When configured, the timeout reports
-once and leaves synchronization active. A sticky incompatibility suppresses
-both the timeout and retry. Queuing either kind of handshake packet updates
-the send clock. The injected microsecond clock, wider tokens and bounded
-publication queues belong to the Godot endpoint. The
+Pinned Rust sessions default to a 20-second synchronization timeout.
+Set `SyncConfig.sync_timeout` to `None` to disable the timeout. A poll strictly
+after the configured interval reports it once and leaves synchronization
+active. A sticky incompatibility suppresses both the timeout and retry.
+Queuing either kind of handshake packet updates the send clock. The
 [development differential](oracle-handshake.md) records the matching
-transition scope and the fields specific to each format.
+transition scope and each format's fields.
 
+[Session builder default](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L243-L259),
 [Running and synchronization timers](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L1665-L1702),
 [packet queue clock](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2439-L2483),
 [request and reply processing](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2640-L2804),
