@@ -30,8 +30,6 @@ const SAMPLES: int = 15
 const WINDOW: int = 8
 const QUEUE_CAPACITY: int = 128
 const STORAGE_BUDGET_BYTES: int = 16 * 1024 * 1024
-const MEMORY_SAMPLES: int = 3
-const MEMORY_CONTROL_BYTES: int = 1024 * 1024
 const PLAYER_COUNTS: Array[int] = [2, 4, 8]
 const LOCAL: Array[int] = [7]
 const HASH_OFFSET: int = 1469598103934665
@@ -119,40 +117,7 @@ class DriverGame:
 		return true
 
 
-class LiveMemory:
-	extends RefCounted
-
-	var count: int = 0
-	var first_bytes: int = 0
-	var last_bytes: int = 0
-	var minimum_bytes: int = 0
-	var maximum_bytes: int = 0
-
-	func sample(frame: int) -> void:
-		if frame < QUEUE_CAPACITY:
-			return
-		last_bytes = OS.get_static_memory_usage()
-		if count == 0:
-			first_bytes = last_bytes
-			minimum_bytes = last_bytes
-		count += 1
-		minimum_bytes = mini(minimum_bytes, last_bytes)
-		maximum_bytes = maxi(maximum_bytes, last_bytes)
-
-	func report() -> Dictionary:
-		return {
-			"samples": count,
-			"first_bytes": first_bytes,
-			"last_bytes": last_bytes,
-			"min_bytes": minimum_bytes,
-			"max_bytes": maximum_bytes,
-		}
-
-
 func _initialize() -> void:
-	if "--memory" in OS.get_cmdline_user_args():
-		quit(0 if _report_memory() else 1)
-		return
 	var payload: PackedByteArray = PackedByteArray()
 	payload.resize(STATE_BYTES)
 	payload.fill(9)
@@ -342,7 +307,7 @@ func _codec(players: int) -> Dictionary:
 	return _summary(samples, checksum, FRAMES)
 
 
-func _steady_run(players: int, memory: LiveMemory = null) -> Dictionary:
+func _steady_run(players: int) -> Dictionary:
 	var session: RefCounted = _session(players)
 	var state: PackedByteArray = PackedByteArray()
 	state.resize(STATE_BYTES)
@@ -359,8 +324,6 @@ func _steady_run(players: int, memory: LiveMemory = null) -> Dictionary:
 				return {}
 		checksum = _advance(session, state, checksum)
 		frame = session.status().current_frame
-		if memory != null:
-			memory.sample(frame)
 	if session.status().current_frame != FRAMES:
 		_fail("the steady run did not reach the last frame")
 		return {}
@@ -368,7 +331,7 @@ func _steady_run(players: int, memory: LiveMemory = null) -> Dictionary:
 	return {"usec": usec, "checksum": checksum}
 
 
-func _rollback_run(players: int, memory: LiveMemory = null) -> Dictionary:
+func _rollback_run(players: int) -> Dictionary:
 	var session: RefCounted = _session(players)
 	var state: PackedByteArray = PackedByteArray()
 	state.resize(STATE_BYTES)
@@ -391,9 +354,6 @@ func _rollback_run(players: int, memory: LiveMemory = null) -> Dictionary:
 						return {}
 				delivered += 1
 		checksum = _advance(session, state, checksum)
-		if memory != null:
-			var completed_frame: int = session.status().current_frame
-			memory.sample(completed_frame)
 	if session.status().current_frame != FRAMES:
 		_fail("the rollback run did not reach the last frame")
 		return {}
@@ -405,53 +365,6 @@ func _rollback_run(players: int, memory: LiveMemory = null) -> Dictionary:
 		return {}
 	var usec: int = Time.get_ticks_usec() - start
 	return {"usec": usec, "checksum": checksum}
-
-
-func _report_memory() -> bool:
-	var rows: Array[Dictionary] = []
-	var peak_before: int = OS.get_static_memory_peak_usage()
-	for players: int in PLAYER_COUNTS:
-		for workload: String in ["steady", "rollback"]:
-			for repetition: int in range(MEMORY_SAMPLES):
-				var memory: LiveMemory = LiveMemory.new()
-				var run: Dictionary = _steady_run(players, memory) if workload == "steady" else _rollback_run(players, memory)
-				if run.get("checksum", -1) != BASELINE[workload][players] or memory.count != FRAMES - QUEUE_CAPACITY + 1:
-					push_error("memory workload %s/%d/%d did not reach its expected checksum and sample count" % [workload, players, repetition + 1])
-					return false
-				rows.append({"players": players, "workload": workload, "run": repetition + 1, "live": memory.report(), "checksum": run.checksum})
-	var peak_after: int = OS.get_static_memory_peak_usage()
-	var control: PackedByteArray = PackedByteArray()
-	var before: int = OS.get_static_memory_usage()
-	if control.resize(MEMORY_CONTROL_BYTES) != OK:
-		push_error("failed to allocate the memory control")
-		return false
-	control.fill(255)
-	var held: int = OS.get_static_memory_usage()
-	control.clear()
-	var released: int = OS.get_static_memory_usage()
-	if held - before < MEMORY_CONTROL_BYTES or held - released < MEMORY_CONTROL_BYTES:
-		push_error("Godot static memory counter missed the retained buffer: before=%d held=%d released=%d" % [before, held, released])
-		return false
-	var report: Dictionary = {
-		"engine": Engine.get_version_info().string,
-		"os": OS.get_name(),
-		"os_version": OS.get_version(),
-		"logical_cpus": OS.get_processor_count(),
-		"frames": FRAMES,
-		"first_sample_frame": QUEUE_CAPACITY,
-		"input_bytes": 1,
-		"snapshot_bytes": STATE_BYTES,
-		"window": WINDOW,
-		"queue_capacity": QUEUE_CAPACITY,
-		"history_slots": WINDOW + 1,
-		"storage_budget_bytes": STORAGE_BUDGET_BYTES,
-		"process_peak_before_bytes": peak_before,
-		"process_peak_after_bytes": peak_after,
-		"control": {"buffer_bytes": MEMORY_CONTROL_BYTES, "growth_bytes": held - before, "release_bytes": held - released},
-		"reports": rows,
-	}
-	print(JSON.stringify(report))
-	return true
 
 
 func _snapshot_read(payload: PackedByteArray) -> Dictionary:
