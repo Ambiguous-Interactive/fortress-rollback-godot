@@ -199,8 +199,8 @@ and delay two; and loss, reorder/duplicate, prediction stall/recovery and retry
 cases for 2, 4 and 8 peers. Loss drops the first input and ACK flight. Retry
 checks exactly 200000 microseconds versus 200001, then drops ACKs and checks the
 next exact interval and interval-plus-one. Duplicate packets do not manufacture
-new input progress. Ten two-peer scenarios exercise windows two through eight
-and 128. Window 128 runs with 4-, 32- and 64-byte inputs.
+new input progress. Thirteen two-peer scenarios exercise windows two through
+nine, 64, 127 and 128. Window 128 runs with 4-, 32- and 64-byte inputs.
 For each window and width, the receipt names the last admissible speculative advance,
 the first blocked call and its first staged input packet, and a blocked
 retry that sends nothing. The receipt links the remote frame-zero sample

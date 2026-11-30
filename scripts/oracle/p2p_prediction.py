@@ -11,7 +11,8 @@ LOW_PROFILES = {
     for players, window, delay in ((2, 0, 0), (2, 0, 2), (2, 1, 0), *((count, 1, 2) for count in range(2, 9)))
 }
 
-PROFILES = tuple((window, 4) for window in (*range(2, 9), 128)) + ((128, 32), (128, 64))
+LONG_PROFILES = ((9, 4), (64, 4), (127, 4), (128, 4), (128, 32), (128, 64))
+PROFILES = tuple((window, 4) for window in range(2, 9)) + LONG_PROFILES
 WINDOW_ONE_RECOVERY = 'mesh_2_window_1_delay_0_recovery'
 
 

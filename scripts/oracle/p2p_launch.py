@@ -114,13 +114,13 @@ def case_builders(binary, observe=source):
     # Eight admissions, two blocked attempts, then enough receipt turns to confirm the whole speculative prefix.
     builders['mesh_2_window_8_stall'] = p2p_prediction.StallCase(
         8, partial(build_case, binary, 2, 0, 'stall', window=8, opening_steps=10, rounds=7, observe=observe))
-    for width in (4, 32, 64):
+    for window, width in p2p_prediction.LONG_PROFILES:
         suffix = '' if width == 4 else f'_width_{width}'
         # Bound each undrained decoded flight to 1024 bytes for the wider rows.
         flight_batch = min(128, 1024 // width)
-        builders[f'mesh_2_window_128{suffix}_stall'] = p2p_prediction.StallCase(
-            128, partial(build_case, binary, 2, 0, 'stall', window=128, width=width, capacity=258,
-                         opening_steps=130, rounds=2, catch_up_steps=125, flight_batch=flight_batch,
+        builders[f'mesh_2_window_{window}{suffix}_stall'] = p2p_prediction.StallCase(
+            window, partial(build_case, binary, 2, 0, 'stall', window=window, width=width, capacity=2 * window + 2,
+                         opening_steps=window + 2, rounds=2, catch_up_steps=window - 3, flight_batch=flight_batch,
                          lifecycle={'quality_us': 100000000, 'keepalive_us': 100000000, 'notify_us': 5000000,
                                     'timeout_us': 10000000, 'checksum_interval': 0, 'divergent_peer': -1}, observe=observe), width=width)
     # Explicit multi-local endpoint layouts: couch co-op machines owning several local slots.

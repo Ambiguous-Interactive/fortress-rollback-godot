@@ -27,9 +27,10 @@ class ScheduleHintTests(unittest.TestCase):
         from p2p_prediction import StallCase, require_complete_profiles
 
         profiles = sorted((builder.window, builder.width) for builder in case_builders(None).values() if isinstance(builder, StallCase))
-        self.assertEqual(profiles, [(window, 4) for window in range(2, 9)] + [(128, 4), (128, 32), (128, 64)])
+        self.assertEqual(profiles, [(window, 4) for window in (*range(2, 10), 64, 127, 128)] + [(128, 32), (128, 64)])
         require_complete_profiles(reversed(profiles))
-        for incomplete in ([], profiles[:-1], [*profiles, profiles[0]], [*profiles[1:], profiles[-1]]):
+        without_midpoint = [profile for profile in profiles if profile != (64, 4)]
+        for incomplete in ([], profiles[:-1], without_midpoint, [*profiles, profiles[0]], [*profiles[1:], profiles[-1]]):
             with self.subTest(profiles=incomplete), self.assertRaisesRegex(ValueError, 'prediction witness inventory'):
                 require_complete_profiles(incomplete)
 
