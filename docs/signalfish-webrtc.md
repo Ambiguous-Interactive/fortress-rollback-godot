@@ -266,6 +266,17 @@ verified history. The withheld room shows the last common confirmed
 boundary. Browser errors, history, relay and teardown checks still apply.
 Use the same profile with `--browser-pair chromium` for the Chromium control.
 
+Run the three recording profiles on hosted Ubuntu 24.04 x86_64 for both
+Godot pins with a focused Nightly Axes dispatch.
+
+```sh
+gh workflow run nightly.yml --ref main -f webkit_recording=true
+```
+
+Each engine artifact includes native CPU, GTK, Mesa and Xvfb details, the
+display geometry and depth, and separate logs and receipts for rendered
+WebKit, draw-disabled WebKit, and rendered Chromium.
+
 Playwright Core 1.65.1 selects WebKit revision 2388 for this lane. On Ubuntu
 24.04.3 ARM64, the stock Godot 4.3 and 4.7.2 animated exports changed their
 compositor pixels from red to blue with zero WebGL errors. Godot 4.8 RC 1
@@ -282,6 +293,12 @@ the decoded replay with the original inputs. The withheld room stopped at
 frame 151 and showed the last common boundary at 144. Every endpoint closed three data
 channels, two peer connections and its one WebSocket. The receipt rejects
 any browser errors and retains the original asymmetric negative controls.
+
+Both Godot pins also passed the three rooms with rendered and draw-disabled
+WebKit on native Ubuntu 24.04 x86_64. The hosted jobs used AMD EPYC 9V45 CPUs,
+WebKitGTK 2.55.0, GTK 4.14.5, Mesa 25.2.8 and Xvfb 21.1.12 at
+1920×1080×24. They recorded the same frame cutoffs and compositor checks.
+[Hosted WebKit receipts](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46471341109)
 
 The same official 4.3 and 4.7.2 exports logged a framebuffer self-blit on
 Playwright WebKit revisions 2287, 2359 and 2370. The
