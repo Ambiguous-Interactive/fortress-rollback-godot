@@ -72,6 +72,11 @@ class BrowserCloseFailure extends AggregateError {
   }
 }
 
+function formatFailure(error,limit=null) {
+  const diagnostic=redact(inspect(error,{customInspect:false,getters:false,depth:8,maxStringLength:limit}));
+  return limit===null ? diagnostic : diagnostic.slice(0,limit);
+}
+
 function reportFailure(error) {
   process.exitCode=1;
   try {
@@ -79,7 +84,7 @@ function reportFailure(error) {
       if(!error.operations.length) return;
       error=error.operations.length===1 ? error.operations[0] : new AggregateError(error.operations,'browser operations failed');
     }
-    console.error(redact(inspect(error,{customInspect:false,getters:false,depth:8,maxStringLength:null})));
+    console.error(formatFailure(error));
   }
   catch {console.error('Browser probe failed; diagnostic unavailable.');}
 }
@@ -330,6 +335,7 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
       cleanupFailed=true;
       closeFailure=cleanupError;
       const diagnostic={failure:describeFailure(cleanupError),exit_before_close:exitBeforeClose};
+      try {diagnostic.detail=formatFailure(cleanupError,2048);} catch {}
       process.stderr.write('FORTRESS_SPECTATOR_CLOSE_ERROR '+JSON.stringify(diagnostic)+'\n');
     }
     // Flush pending rejection handlers before retiring the owner.
