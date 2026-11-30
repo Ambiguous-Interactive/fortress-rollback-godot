@@ -57,6 +57,10 @@ chromium.launch=async options=>{
       await page.route('**/accept',route=>{
         const task=(async()=>{
         if(!canAct())return;
+        const replay=heldMs===delay && await page.evaluate(()=>window.fortressSpectatorRuntime?.replacement==='host'
+          && window.fortressSpectatorAcceptAcknowledged===true);
+        if(!canAct())return;
+        if(replay){await route.continue();return;}
         requests++;
         baselineFrame=await page.evaluate(()=>window.fortressSpectatorFrame);
         if(!canAct())return;

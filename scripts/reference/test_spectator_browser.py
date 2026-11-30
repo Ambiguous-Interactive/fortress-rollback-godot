@@ -53,7 +53,7 @@ class SpectatorBrowserExecutionDiagnosticsTests(unittest.TestCase):
 class SpectatorBrowserTests(unittest.TestCase):
     def test_acceptance_delay_requires_a_scenario_that_reaches_acceptance(self):
         import signalfish_spectator_live as launcher
-        for fault in [None, 'viewer-departure', 'host-departure', 'initial-state', 'room-identity']:
+        for fault in [None, 'viewer-departure', 'host-departure', 'viewer-replacement', 'host-replacement', 'initial-state', 'room-identity']:
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as folder:
                 arguments = ['spectator', '--godot', 'unused', '--server', 'unused', '--server-source', 'unused',
                              '--build-receipt', 'unused', '--output', folder, '--browser-viewer', '--acceptance-delay-ms', '1500']
