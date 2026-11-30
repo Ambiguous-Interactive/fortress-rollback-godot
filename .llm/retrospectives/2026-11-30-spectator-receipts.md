@@ -1,4 +1,4 @@
-# Retrospective for terminal spectator receipts
+# Retrospective for spectator and WebKit qualification
 
 The session started from main `30e838f3`. Gate 46353131567 and Devcontainer
 Verify 46353131458 both concluded `success`. The repository had zero open
@@ -19,5 +19,20 @@ The regression suite uses `PYTHONPATH=scripts/reference:scripts python3 -m unitt
 test_spectator_failure_receipt test_spectator_browser test_signalfish_spectator_live`.
 It reported `Ran 25 tests` and `OK`. The browser controls also drove real
 Chromium and the pinned local SignalFish server.
+
+The fresh-room witness first stalled while the host waited for an observation
+written only in the independent viewer context. The controller now sees the
+viewer observation before acknowledging it in the host context. The isolated
+run on both Godot pins then recorded `prefix=42`, `equality_accepted=0`, and
+`fresh_prefix=48`. The original room and fresh restart both closed their
+seated and viewer sockets.
+
+The WebKit versions from builds 2370 and 2388 both identify as WebKitGTK 2.55.0.
+The [bare framebuffer control](../../docs/reference/webkit-animated-blit.html)
+recorded 19 errors on 2370 and zero on 2388 when only the built browser changed.
+The [rendering guide](../../docs/signalfish-webrtc.md) records the stock template
+hashes and replaces the earlier implicit-swap instructions. To qualify the
+scope, the asymmetric rooms also required updated compositor pixels,
+canonical input history and clean teardown on both Godot pins.
 
 Outcome is `findings-acted`.

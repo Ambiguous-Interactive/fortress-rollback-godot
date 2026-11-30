@@ -4,6 +4,7 @@ from struct import pack
 from types import SimpleNamespace
 import unittest
 
+from spectator_browser import BrowserFailure, validate_lifecycle
 from spectator_lifecycle import validate_boundaries
 
 
@@ -67,3 +68,16 @@ class LifecycleTest(unittest.TestCase):
                 target[path[-1]] = changed
                 with self.assertRaisesRegex(ValueError, message):
                     validate_boundaries(*altered)
+
+    # Value: protects=the first failed room verdict; fails_when=an absent restart hides expiry failure;
+    # why_new=the normal validator receives a single report; seam=lifecycle browser bundle.
+    def test_phase_survives_partial_lifecycle_observer_bundle(self):
+        passed = {'browser': 'Chromium', 'version': 'test', 'errors': [], 'result': {'passed': True}}
+        failed = {'runnerFailurePhase': 'restart-identity', 'runnerFailureMessage': 'observer deadline'}
+        for rooms, phase in [
+            ({'expired': failed}, 'expired/restart-identity'),
+            ({'expired': passed, 'restarted': failed}, 'restarted/restart-identity'),
+        ]:
+            with self.subTest(phase=phase), self.assertRaisesRegex(BrowserFailure, 'observer deadline') as raised:
+                validate_lifecycle(1, 'observer traceback', rooms, None, None)
+            self.assertEqual(raised.exception.phase, phase)
