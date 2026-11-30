@@ -192,7 +192,7 @@ def validate_trace_build(receipt, revision, frozen):
 def publish_room_receipt(receipt, logs, evidence, files, export, started_identities, outcome):
     existing_logs = {name: receipt.parent / name for name in logs if (receipt.parent / name).is_file()}
     report = {**evidence, **outcome, 'logs': inventory(existing_logs)}
-    pending = receipt.with_suffix('.json.next')
+    pending = export.parent / receipt.name
     try:
         pending.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
         identities = {}
@@ -220,6 +220,8 @@ def main():
     parser.add_argument('--omit-second-replacement', action='store_true', help='negative control for the overlapping recovery cell')
     parser.add_argument('--trace-relay-wire', action='store_true', help='capture bounded browser, SDK and native inbox packet receipts in relay cells')
     parser.add_argument('--relay-trace-server', type=Path, help='build receipt for the optional instrumented local relay server')
+    parser.add_argument('--hold-browser-close', choices=('chromium', 'firefox'),
+                        help='negative control that holds one process past close in a completed traced relay cell')
     parser.add_argument('--release-delay', choices=('delivery', 'continuation'), help='delay one boundary in a Firefox relay:8 room')
     retention = parser.add_mutually_exclusive_group()
     retention.add_argument('--trace-chromium-socket', action='store_const', dest='receive_trace', const='--trace-chromium-socket',
@@ -259,6 +261,7 @@ def main():
         parser.error(f'--version must be one of {", ".join(versions)}')
     environment = os.environ.copy()
     environment['FORTRESS_NATIVE_SOURCE_REVISION'] = source_revision
+    environment.pop('FORTRESS_NATIVE_CLOSE_HOLD', None)
     browser_pair = tuple(args.browser_pair.split('-'))
     tools = {name: f'FORTRESS_{name.upper()}_EXECUTABLE' for name in browser_pair}
     if 'firefox' in browser_pair:
@@ -272,6 +275,10 @@ def main():
     trace_wire = args.trace_relay_wire or args.relay_trace_server is not None
     if trace_wire and any(not cell.startswith('relay:') for cell in cells):
         parser.error('relay tracing requires explicit relay cells')
+    if args.hold_browser_close:
+        if not args.receive_trace or len(cells) != 1 or not trace_wire or args.hold_browser_close not in browser_pair:
+            parser.error('--hold-browser-close requires one traced relay cell, a receive observer and the selected browser')
+        environment['FORTRESS_NATIVE_CLOSE_HOLD'] = args.hold_browser_close
     if args.receive_trace == '--trace-chromium-socket' and (not args.relay_trace_server or browser_pair != ('chromium',)):
         parser.error('--trace-chromium-socket requires --relay-trace-server and --browser-pair chromium')
     if args.receive_trace == '--trace-chromium-frames' and (not args.relay_trace_server or args.browser_pair not in ('chromium', 'chromium-firefox')):
@@ -338,6 +345,8 @@ def main():
         raise ValueError('export template archive differs from the pinned digest')
     with tempfile.TemporaryDirectory(prefix='native-online-', dir=output) as directory:
         root = Path(directory)
+        cleanup_receipt = root / 'room-cleanup.json'
+        environment['FORTRESS_NATIVE_CLEANUP_RECEIPT'] = str(cleanup_receipt)
         for kind in ('CONFIG', 'CACHE', 'DATA'):
             environment['XDG_' + kind + '_HOME'] = str(root / kind.lower())
         certificate, key = root / 'localhost.crt', root / 'localhost.key'
@@ -354,6 +363,8 @@ def main():
                     'source_revision': source_revision, 'wire_version': wire, 'native_profile': native_profile,
                     'attempted_cells': attempted_cells, 'cpu_affinity': sorted(affinity(0)) if affinity else None, 'inputs': frozen, 'staged': staged,
                     'export': inventory({'export': export}, identities=started_identities)}
+        if args.hold_browser_close:
+            evidence['browser_close_hold'] = args.hold_browser_close
         try:
             if not host_capacity.acquire_when_free('native-online-witness', 600):
                 raise ValueError('development host stayed busy')
@@ -376,11 +387,19 @@ def main():
                     room_error.add_note(f'Could not release the native browser host: {release_error}')
             if args.omit_second_replacement:
                 raise ValueError('overlapping recovery passed with the second replacement omitted')
+            if args.hold_browser_close:
+                raise ValueError('traced room passed with the browser close held')
             if args.release_delay and any(room.get('releaseDelay') != args.release_delay for room in results):
                 raise ValueError('missing release delay control evidence')
         except Exception as error:
+            outcome = {'passed': False}
+            if cleanup_receipt.is_file():
+                try:
+                    outcome['cleanup_room'] = json.loads(cleanup_receipt.read_text(encoding='utf-8'))
+                except (OSError, ValueError) as cleanup_error:
+                    error.add_note(f'Could not read native browser cleanup evidence: {cleanup_error}')
             try:
-                publish_room_receipt(receipt, logs, evidence, files, export, started_identities, {'passed': False})
+                publish_room_receipt(receipt, logs, evidence, files, export, started_identities, outcome)
             except (OSError, ValueError) as receipt_error:
                 error.add_note(f'Could not publish native browser failure receipt: {receipt_error}')
             raise

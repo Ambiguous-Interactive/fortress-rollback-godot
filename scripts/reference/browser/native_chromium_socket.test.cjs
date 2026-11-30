@@ -201,7 +201,8 @@ test('raw capture read is bounded and identifies unfinished or oversized logs', 
   }
 });
 
-test('capture cleanup failure preserves the matched socket observation', async t => {
+// Value: protects=TLS evidence requires verified browser close; fails_when=a valid-looking NetLog is trusted after a timeout; seam=owned capture file.
+test('NetLog requires process close and survives capture-directory cleanup failure', async t => {
   const fs = require('node:fs/promises');
   const { tmpdir } = require('node:os');
   const { join } = require('node:path');
@@ -213,12 +214,16 @@ test('capture cleanup failure preserves the matched socket observation', async t
     t.mock.method(fs, 'rm', async () => { throw new Error('controlled cleanup failure'); });
     delete require.cache[source];
     const { createChromiumCapture } = require(source);
-    const capture = await createChromiumCapture(join(directory, 'web'));
-    const path = capture.args[0].slice('--log-net-log='.length);
-    await fs.writeFile(path, JSON.stringify({ constants, events: [connection(7), incoming(7, 70, Buffer.concat([handshake, frame]))] }));
-    const result = await capture.finish(host, receive, [recipient]);
-    assert.equal(result.rows[0].status, 'observed');
-    assert.equal(result.cleanup_failed, true);
+    const contents = JSON.stringify({ constants, events: [connection(7), incoming(7, 70, Buffer.concat([handshake, frame]))] });
+    for (const [closed, expected] of [[false, 'unavailable'], [true, 'observed']]) {
+      const capture = await createChromiumCapture(join(directory, 'web'));
+      const path = capture.args[0].slice('--log-net-log='.length);
+      await fs.writeFile(path, contents);
+      const result = await capture.finish(closed, host, receive, [recipient]);
+      assert.equal(result.rows[0].status, expected);
+      assert.equal(result.reason, closed ? undefined : 'browser_close_unverified');
+      assert.equal(result.cleanup_failed, true);
+    }
   } finally {
     require.cache[source] = original;
     await remove(directory, { recursive: true, force: true });
@@ -355,7 +360,7 @@ test('Chromium TLS and assembled renderer receipts distinguish an occupied nativ
       const input = { ...receive, sockets: [proxySocket], rows: digests.map((carrier_sha256, index) => ({ ...row, seq: String(index + 42),
         proxy: [{ ...carrierMatch, ordinal: index + 3, carrier_sha256, inlet_ms: inlets[index] }] })) };
       assert.ok(reporter.native_expiry, reporter.checkpoint_error);
-      const seen = await capture.finish(endpoint, input, [recipient], [calibration], [reporter.native_expiry], [snapshot]);
+      const seen = await capture.finish(true, endpoint, input, [recipient], [calibration], [reporter.native_expiry], [snapshot]);
       assert.equal(seen.status, 'recorded');
       assert.equal(seen.expiries[0].status, 'bounded');
       assert.deepEqual(seen.rows.map(row => row.observation?.expiry_timing?.order), ['before', 'unresolved', 'after']);
