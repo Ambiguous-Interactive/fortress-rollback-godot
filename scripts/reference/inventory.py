@@ -275,7 +275,7 @@ def checkout_commit():
         return subprocess.check_output(["git", *args], cwd=REPO, encoding="utf-8", timeout=30).strip()
 
     commit = git_output("rev-parse", "HEAD")
-    if git_output("status", "--porcelain"):
+    if git_output("status", "--porcelain", "--untracked-files=normal"):
         raise ValueError("a clean checkout is required to verify executed coverage")
     return commit
 
@@ -484,7 +484,9 @@ def main() -> int:
     parser.add_argument("--godot", default="godot", help="Editor matching the result gate for whole-suite mappings")
     args = parser.parse_args()
     try:
-        pin = json.loads(args.pins.read_text())["sources"]["fortress"]
+        commit = checkout_commit() if args.results and not args.write else None
+        pins_bytes = args.pins.read_bytes()
+        pin = json.loads(pins_bytes)["sources"]["fortress"]
         root = args.root or REPO / ".cache/reference" / pin["root"]
         inventory = scan(root, pin)
         if args.write:
@@ -496,8 +498,7 @@ def main() -> int:
             ledger = json.loads(args.ledger.read_text())
             errors = validate(ledger, inventory, args.release)
             if args.results:
-                commit = checkout_commit()
-                pins_digest = hashlib.sha256(args.pins.read_bytes()).hexdigest()
+                pins_digest = hashlib.sha256(pins_bytes).hexdigest()
                 bundles = []
                 for path in args.results:
                     try:

@@ -39,10 +39,10 @@ class CoverageVerifierTests(unittest.TestCase):
         archive = downloads / 'fortress.tar.gz'
         with tarfile.open(archive, 'w:gz') as bundle:
             bundle.add(pinned_root, arcname=pinned_root.name)
-        pin = {'repository': 'https://github.com/example/fortress', 'revision': REVISION, 'root': pinned_root.name,
-               'archive': {'algorithm': 'sha256', 'digest': hashlib.sha256(archive.read_bytes()).hexdigest()}}
-        self.pinned = scan(pinned_root, pin)
-        manifest = patch.object(coverage.fetch, 'load_manifest', return_value={'sources': {'fortress': pin}})
+        self.pin = {'repository': 'https://github.com/example/fortress', 'revision': REVISION, 'root': pinned_root.name,
+                    'archive': {'algorithm': 'sha256', 'digest': hashlib.sha256(archive.read_bytes()).hexdigest()}}
+        self.pinned = scan(pinned_root, self.pin)
+        manifest = patch.object(coverage.fetch, 'parse_manifest', return_value={'sources': {'fortress': self.pin}})
         cases = patch.object(coverage, 'registered_suite_cases', side_effect=lambda suites, *_: {
             suite: ['loss_ack', 'ownership'] for suite in suites})
         checkout = patch.object(coverage, 'checkout_commit', return_value=self.commit)
@@ -60,6 +60,13 @@ class CoverageVerifierTests(unittest.TestCase):
             with patch.object(coverage, 'checkout_commit', side_effect=[self.commit, ValueError('clean checkout required')]):
                 with self.assertRaisesRegex(ValueError, 'clean checkout required'):
                     self.verify(ledger, bundle, artifacts)
+
+    def test_checkout_identity_is_captured_before_reading_the_manifest(self):
+        with (patch.object(coverage, 'checkout_commit', side_effect=ValueError('clean checkout required')),
+              patch.object(coverage.fetch, 'parse_manifest') as parse):
+            with self.assertRaisesRegex(ValueError, 'clean checkout required'):
+                self.verify(None, None, None)
+            parse.assert_not_called()
 
     @classmethod
     def setUpClass(cls):
@@ -304,7 +311,7 @@ class CoverageVerifierTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             ledger, bundle, artifacts = self.make_bundle(folder, results=[self.result(artifact_bytes=artifact)])
             old_pin = {'revision': 'e' * 40}
-            with patch.object(coverage.fetch, 'load_manifest', return_value={'sources': {'fortress': old_pin}}):
+            with patch.object(coverage.fetch, 'parse_manifest', return_value={'sources': {'fortress': old_pin}}):
                 verified, reasons, _ = self.verify(ledger, bundle, artifacts)
             self.assertFalse(verified)
             self.assertIn('parity ledger source revision differs from the checkout pin manifest', reasons)
@@ -381,14 +388,14 @@ class CoverageVerifierTests(unittest.TestCase):
         archive = self.cache / 'downloads' / 'fortress.tar.gz'
         archive.write_bytes(archive.read_bytes() + b'changed')
         with self.assertRaisesRegex(ValueError, 'archive digest differs from the checkout pin'):
-            coverage.pinned_inventory(self.cache)
+            coverage.pinned_inventory(self.cache, self.pin)
 
     def test_pinned_inventory_reads_archive_without_extractall(self):
         def early_python_extractall(_archive, _destination):
             self.fail('release inventory must support a tarfile without extraction filters')
 
         with patch.object(tarfile.TarFile, 'extractall', early_python_extractall):
-            self.assertEqual(coverage.pinned_inventory(self.cache), self.pinned)
+            self.assertEqual(coverage.pinned_inventory(self.cache, self.pin), self.pinned)
 
     def test_inventory_archive_refuses_non_file_entries(self):
         contents = io.BytesIO()

@@ -6,7 +6,7 @@ coverage, prediction reentry, spectator host loss and one SDK drift observation.
 
 | Finding | Evidence | Action |
 | --- | --- | --- |
-| A passing filtered run could certify an entire native suite. | The new regression failed with `True != False`. Real ownership-only receipts on both Godot pins verified the exact case and previously relied on a verifier that accepted any case for a whole suite. | Use the same engine's independent case listing. Require every named suite case in the cited receipt and a clean checkout of the receipt's commit. |
+| A passing filtered run could certify an entire native suite. | The new regression failed with `True != False`. Real ownership-only receipts on both Godot pins verified the exact case and failed the suite claim after the repair. | Use the same engine's independent case listing. Require every suite case in the cited receipt. Bind checkout identity before opening pins and use one manifest snapshot for validation and receipt digests. |
 | An empty set of supported claims could yield a release success. | A completed two-family audit with both families excluded and no test evidence reproduced `True is not false`. | Require explicit release mode, a completed audit and at least one supported claim backed by execution. |
 | Adding one queue scenario exposed a positional control. | Inserting the prediction case after the reclaim cases moved the malformed floor control to a case without a reclaim operation. | Select mutation targets by name. Both editor runs compared 712 cases and rejected six malformed controls per runtime. |
 | A whole-turn log hid the internal phase of a spectator disconnect. | Fresh review found that reading Rust events only after advance would accept a disconnect moved from poll into advance. The initial trace also combined pre-advance counters with post-advance state. | Keep poll and advance events separate and sample counters after the same operation. |
@@ -21,7 +21,7 @@ have separate files to keep lifecycle evidence out of the shared trace parser.
 
 The focused verifier command
 `PYTHONPATH=scripts/reference python3 -m unittest test_coverage test_inventory`
-reported `Ran 44 tests` and `OK` after its review fixes.
+reported `Ran 45 tests` and `OK` after its review fixes.
 The queue command
 `python3 scripts/oracle/queue_launch.py --offline --godot "$editor" --output "$output"`
 reported `712 cases, 8370 operations` and

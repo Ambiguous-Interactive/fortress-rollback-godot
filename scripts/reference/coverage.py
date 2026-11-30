@@ -126,9 +126,8 @@ def supported_decisions(decisions, scopes, scoped_inventory):
     return supported, malformed
 
 
-def pinned_inventory(cache):
+def pinned_inventory(cache, pin):
     """Classify the exact verified archive bytes for the checkout's Fortress pin."""
-    pin = fetch.load_manifest()['sources']['fortress']
     archive = cache / 'downloads' / 'fortress.tar.gz'
     archive_bytes = archive.read_bytes()
     expected = pin['archive']
@@ -215,6 +214,11 @@ def receipt_errors(artifact_bytes, origin, identity, commit, pins_digest, engine
 
 def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot='godot', release=False):
     """Check one bundle against one ledger; return (verified, reasons, verified count)."""
+    commit = checkout_commit()
+    manifest_bytes = fetch.MANIFEST.read_bytes()
+    manifest = fetch.parse_manifest(manifest_bytes)
+    pin = manifest['sources']['fortress']
+    pins_digest = digest_bytes(manifest_bytes)
     ledger_bytes = Path(ledger_path).read_bytes()
     if not Path(artifacts_dir).is_dir():
         raise ValueError(f'evidence directory is missing or not a directory: {artifacts_dir}')
@@ -234,8 +238,7 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
     revision = source.get('revision') if isinstance(source, dict) else None
     if not revision:
         raise ValueError('parity ledger does not record a pinned source revision')
-    manifest = fetch.load_manifest()
-    if revision != manifest['sources']['fortress']['revision']:
+    if revision != pin['revision']:
         reasons.append('parity ledger source revision differs from the checkout pin manifest')
     if bundle.get('source_revision') != revision:
         reasons.append(f'bundle executed at {bundle.get("source_revision")!r}, '
@@ -257,7 +260,7 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
     audit_complete = ledger.get('semantic_audit_complete') is True
     if release and not audit_complete:
         return False, reasons + ['incomplete semantic audit blocks release coverage certification'], 0
-    archive_inventory = memoize(lambda: pinned_inventory(cache))
+    archive_inventory = memoize(lambda: pinned_inventory(cache, pin))
     scopes, scope_errors = scoped_decisions(ledger, ledger['inventory'], release=audit_complete)
     reasons.extend(scope_errors)
     scoped_inventory = archive_inventory() if scopes or scope_errors else None
@@ -269,8 +272,6 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
         reasons.append(f'coverage decision without applicable port-test identities: {key}')
     if not supported and not malformed:
         reasons.append('ledger has no supported coverage claims')
-    commit = checkout_commit() if supported else None
-    pins_digest = digest_bytes(fetch.MANIFEST.read_bytes()) if commit else None
     native_cases, invalid_mappings = resolve_mappings(supported, godot, gate_engine)
     registered = memoize(python_coverage.registered_cases)
 
@@ -357,7 +358,7 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
             reasons.append('audit-complete flag set with an entirely pending ledger')
     elif unverified_keys:
         reasons.append('unverified supported decisions: ' + ', '.join(unverified_keys))
-    if commit is not None and checkout_commit() != commit:
+    if checkout_commit() != commit:
         raise ValueError('the checkout changed during coverage verification')
     return not reasons, reasons, len(verified)
 
