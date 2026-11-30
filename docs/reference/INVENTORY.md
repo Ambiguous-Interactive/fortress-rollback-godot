@@ -22,13 +22,11 @@ reads the extracted cache without executing upstream code or modifying it:
 python3 scripts/reference/fetch.py
 python3 scripts/reference/inventory.py
 python3 -m unittest discover -s scripts/reference -p test_inventory.py -v
-python3 scripts/reference/inventory.py --release
 ```
 
-The discovery check must pass against the pinned extraction. The `--release`
-check currently exits 1 and reports `Source-family schema is discovery evidence
-only; semantic coverage certification is not implemented`. Release approval requires semantic decisions and results from actual
-port suites. Scoped mappings can now bind native Godot receipts, Python
+The discovery check must pass against the pinned extraction. Release coverage
+uses `coverage.py --release` with an audited ledger and results from actual
+port suites. Scoped mappings can bind native Godot receipts, Python
 unittest verdicts and the Godot-backed spectator model receipt. The [coverage verifier](README.md#coverage-certification) from
 [#55](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/55)
 checks the result bundle against the ledger's supported claims and requires
@@ -103,10 +101,14 @@ lookup to exact queue cases. The reclamation decision also binds the
 `res://tests/unit/test_rollback.gd::global_floor` session case, which checks
 recovery while one remote queue advances ahead of another.
 
+The [pinned prediction reentry audit](../input-queue.md#pinned-prediction-reentry-applicability)
+binds the skipped reentry and matching final arrival regression to an exact
+Godot queue case and a pinned Rust differential schedule.
+
 The [strategy audit](../input-queue.md#prediction-strategy-applicability)
 records executable repeat-last coverage and reviewed applicability for blank
 prediction, custom strategies and Rust trait behavior. Both family decisions
-remain pending. Freeze, membership recovery, prediction-episode
+remain pending. Freeze, membership recovery, the rest of the prediction
 lifecycle and formal obligations belong to the wider audit.
 
 ## Scoped wire fixture audit

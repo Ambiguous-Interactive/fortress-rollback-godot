@@ -18,6 +18,12 @@ Tool probes must check process exit status before accepting version text or a
 completion marker. Test both empty failures and plausible output followed by
 nonzero exit. A completed result stream must account for every selected test,
 including expected-panic cases; reject partial output even if listed tests pass.
+A whole-suite coverage claim must account for every case in the engine's
+independent listing. Use a real passing filtered run as the negative control.
+Select a corpus mutation's target by its case name so inserting a case cannot
+move the mutation to a different behavior.
+When a turn polls and then advances a simulation, record the events from each
+operation separately. Sample frame, frontier and lifecycle from the same phase.
 Executable Python test modules keep `unittest.main()` after every test class.
 Verify a newly added class by direct selection as well as discovery; import-only runs can hide an early entry point.
 
@@ -118,8 +124,8 @@ Verify supplied pinned executables against bytes extracted from the verified
 archive; a version string and unchanged execution hash do not prove provenance.
 When an executable identity helper changes its return shape, exercise each production caller through
 receipt publication. Compare the full fingerprint across tool probes and use its digest in the receipt.
-List a coverage receipt's expected cases independently. Replay formal observations against the persisted
-projection, configuration and log before crediting the reported outcome.
+Replay formal observations against the persisted projection, configuration and
+log before crediting the reported outcome.
 
 For distributable archives, compare against an explicit required runtime inventory.
 A clean import can succeed after an entire optional subsystem was omitted. Delete

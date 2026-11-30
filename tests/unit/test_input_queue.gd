@@ -6,7 +6,7 @@ const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["delay", "insertion", "prediction", "ring", "validation", "ownership", "reclaim", "reclaim_delay"])
+	return PackedStringArray(["delay", "insertion", "prediction", "prediction_reentry", "ring", "validation", "ownership", "reclaim", "reclaim_delay"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -17,6 +17,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_insertion(context)
 		"prediction":
 			_prediction(context)
+		"prediction_reentry":
+			_prediction_reentry(context)
 		"ring":
 			_ring(context)
 		"validation":
@@ -84,6 +86,31 @@ func _prediction(context: RefCounted) -> void:
 	context.bytes_equal(queue.input(4).bytes, PackedByteArray([7]), 4, "reset refreshes base")
 	queue.add_input(4, PackedByteArray([7]))
 	context.equal(queue.input(4).status, Queue.Status.CONFIRMED, "matching last requested ends episode")
+
+
+# Value: protects=prediction reentry; fails_when=a final match clears the earlier mismatch; why_new=existing mismatch ends with a differing arrival; seam=none
+func _prediction_reentry(context: RefCounted) -> void:
+	var queue: RefCounted = Queue.new()
+	var repeated: PackedByteArray = PackedByteArray([10])
+	queue.configure(8, PackedByteArray([0]))
+	for frame: int in range(3):
+		queue.add_input(frame, repeated)
+	for frame: int in range(3, 7):
+		context.bytes_equal(queue.input(frame).bytes, repeated, frame, "initial frozen prediction")
+	queue.reset_prediction()
+	var reentry: RefCounted = queue.input(6)
+	context.equal(reentry.status, Queue.Status.PREDICTED, "reentry skips earlier missing frames")
+	context.bytes_equal(reentry.bytes, repeated, 6, "reentry uses last actual bytes")
+	var arrivals: PackedByteArray = PackedByteArray([10, 42, 10, 10])
+	for index: int in range(arrivals.size()):
+		var frame: int = 3 + index
+		context.equal(queue.add_input(frame, PackedByteArray([arrivals[index]])).frame, frame, "missing row accepted in order")
+	context.equal(queue.first_incorrect_frame(), 4, "matching final arrival preserves earlier mismatch")
+	context.equal(queue.input(6).code, Queue.Code.PREDICTION_MISMATCH, "matching final arrival still needs rollback")
+	context.bytes_equal(queue.confirmed_input(4).bytes, PackedByteArray([42]), 4, "actual correction remains available")
+	queue.reset_prediction()
+	context.equal(queue.first_incorrect_frame(), -1, "reset clears the repaired episode")
+	context.bytes_equal(queue.input(4).bytes, PackedByteArray([42]), 4, "resimulation reads corrected bytes")
 
 
 func _ring(context: RefCounted) -> void:

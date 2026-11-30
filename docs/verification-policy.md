@@ -207,8 +207,9 @@ known-allocation positive control; flat memory alone is insufficient.
 ## Release checklist
 
 - Every supported API/behavior has a mapped passing port test or reviewed
-  applicability decision; experimental features are labeled and excluded from
-  supported claims explicitly.
+  applicability decision. Run [the coverage verifier](reference/README.md#coverage-certification)
+  with `--release` on each required engine bundle. Label experimental features
+  and record their exclusion from supported claims.
 - Applicable differential, independent, property, fault, model and platform
   gates ran at the release commit with no unexplained divergence.
 - Runner/comparator/model negative controls fail on their intended defects;
@@ -262,9 +263,16 @@ completed case before an uncaught script error. The launcher marks that case
 fresh-process results with seed `9223372036854775807`. The Python fixture
 commands above use no simulation seed.
 
-Run the [release coverage check](reference/INVENTORY.md#reproduction-and-drift-checks)
-against the pinned source inventory. The current `--release` check exits 1
-while applicability decisions are pending. The coverage verifier checks
-reviewed mappings against registered cases and their executed native test
-receipts. The full applicability audit and binding for other verification
-tools remain tracked by [B2](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13).
+The CLI fixture below builds its own scoped bundle and checks exit 1 with
+`incomplete semantic audit blocks release coverage certification` when it
+passes that bundle to `coverage.py --release`.
+
+```sh
+PYTHONPATH=scripts/reference python3 -m unittest test_coverage.CoverageVerifierTests.test_main_exit_codes
+```
+
+To [verify release coverage](reference/README.md#coverage-certification), supply
+an audited ledger, a bundle from actual test executions, and its launcher
+artifacts for each engine. [B2](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13)
+tracks the full applicability audit. [Issue #608](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/608)
+tracks producing the bundles.

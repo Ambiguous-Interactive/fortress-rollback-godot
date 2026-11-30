@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 #[path = "../source_revision.rs"]
 mod source_revision;
+#[path = "../spectator/host_loss.rs"]
+mod host_loss;
 use fortress_rollback::{Config, FortressRequest, InputStatus, Message, NonBlockingSocket,
     PlayerType, ProtocolConfig, SessionBuilder, SpectatorConfig, SyncConfig};
 use serde_json::{json, Value};
@@ -29,8 +31,11 @@ fn transfer(queues: &[Arc<Mutex<Queue>>]) {
 }
 fn builder(seed: u64, players: usize) -> SessionBuilder<Profile> {
     let origin = web_time::Instant::now();
+    builder_with_clock(seed, players, Arc::new(move || origin))
+}
+fn builder_with_clock(seed: u64, players: usize, clock: Arc<dyn Fn() -> web_time::Instant + Send + Sync>) -> SessionBuilder<Profile> {
     SessionBuilder::new().with_num_players(players).unwrap().with_max_prediction_window(0)
-        .with_protocol_config(ProtocolConfig { clock: Some(Arc::new(move || origin)), protocol_rng_seed: Some(seed),
+        .with_protocol_config(ProtocolConfig { clock: Some(clock), protocol_rng_seed: Some(seed),
             quality_report_interval: Duration::from_secs(100), ..Default::default() })
         .with_sync_config(SyncConfig { num_sync_packets: 1, keepalive_interval: Duration::from_secs(100), ..Default::default() })
 }
@@ -149,6 +154,9 @@ fn main() {
     let result = (|| -> Result<Value, String> {
         let revision = source_revision::compiled()?;
         let mut traces = Vec::new();
+        if std::env::args().any(|argument| argument == "--host-loss") {
+            return Ok(json!({"format": 1, "upstream_revision": revision, "traces": [host_loss::run()?]}));
+        }
         let reordered = std::env::args().any(|argument| argument == "--reordered");
         let statuses = std::env::args().any(|argument| argument == "--statuses");
         let roster = reordered || statuses || std::env::args().any(|argument| argument == "--roster");

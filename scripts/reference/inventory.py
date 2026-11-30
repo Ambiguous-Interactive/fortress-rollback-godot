@@ -266,7 +266,43 @@ def executed_suite_cases(bundle, origin: str) -> tuple[dict, list[str]]:
     return executed, errors
 
 
-def binding_errors(ledger: dict, bundles: list, commit: str, pins_digest: str) -> list[str]:
+def missing_native_cases(executed, suite, required):
+    return sorted(case for case in required if (suite, case) not in executed)
+
+
+def checkout_commit():
+    def git_output(*args):
+        return subprocess.check_output(["git", *args], cwd=REPO, encoding="utf-8", timeout=30).strip()
+
+    commit = git_output("rev-parse", "HEAD")
+    if git_output("status", "--porcelain", "--untracked-files=normal"):
+        raise ValueError("a clean checkout is required to verify executed coverage")
+    return commit
+
+
+def editor_version(godot):
+    scripts = str(REPO / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    from run_godot_tests import capture
+
+    version = capture([str(godot), "--version"], 30)
+    if version.get("exit") != 0 or "failure" in version or not version["stdout"].strip():
+        raise ValueError("could not read the Godot case-listing engine version")
+    return version["stdout"].strip()
+
+
+def registered_suite_cases(suites, godot, expected_version):
+    """Read case identities from the same engine gate and the project's test runner."""
+    if editor_version(godot) != expected_version:
+        raise ValueError("Godot case-listing engine differs from the bundle engine gate")
+    from run_godot_tests import case_inventory
+
+    command = [str(godot), "--headless", "--path", str(REPO), "--script", "res://tests/runner/run_tests.gd", "--"]
+    return case_inventory(command, suites, 60)
+
+
+def binding_errors(ledger: dict, bundles: list, commit: str, pins_digest: str, *, godot="godot") -> list[str]:
     """Fail every mapping without executed passing evidence at this candidate commit.
 
     A result bundle is one launcher receipt file (``format: 1``) from
@@ -277,8 +313,10 @@ def binding_errors(ledger: dict, bundles: list, commit: str, pins_digest: str) -
     that launcher at the candidate commit on a clean tree and passing the
     resulting JSON file here with ``--results``.
     """
-    errors = []
-    satisfied: dict = {}
+    scopes, errors = scoped_decisions(ledger, ledger["inventory"])
+    executed_receipts = []
+    listed = {}
+    version = None
     for origin, bundle in enumerate(bundles):
         bundle_errors = result_bundle_errors(bundle, f"results[{origin}]", commit, pins_digest)
         errors += bundle_errors
@@ -287,9 +325,9 @@ def binding_errors(ledger: dict, bundles: list, commit: str, pins_digest: str) -
         # never the reason a mapping appears executed.
         if not bundle_errors and type(bundle) is dict and type(bundle.get("runs")) is list:
             executed, marker_errors = executed_suite_cases(bundle, f"results[{origin}]")
-            satisfied.update(executed)
+            executed_receipts.append((bundle["engine"], executed))
             errors += marker_errors
-    for name, item in ledger.get("decisions", {}).items():
+    for name, item in (ledger.get("decisions", {}) | scopes).items():
         if not isinstance(item, dict):
             continue
         for test_id in item.get("port_test_ids") or []:
@@ -301,9 +339,22 @@ def binding_errors(ledger: dict, bundles: list, commit: str, pins_digest: str) -
                 errors.append(f"{name}: {test_id} has no implemented receipt binding; a runner bundle cannot bind script identities yet")
                 continue
             suite, case = "res://" + match.group("suite"), match.group("case")
-            if case is not None and (suite, case) not in satisfied:
-                errors.append(f"{name}: {test_id} was not executed and passed in any provided bundle")
-            elif case is None and not any(key[0] == suite for key in satisfied):
+            for engine, executed in executed_receipts:
+                if case is not None:
+                    required = [case]
+                else:
+                    if not any(executed_suite == suite for executed_suite, _ in executed):
+                        continue
+                    if version is None:
+                        version = editor_version(godot)
+                    if engine != version:
+                        continue
+                    if suite not in listed:
+                        listed[suite] = registered_suite_cases([suite], godot, engine).get(suite, [])
+                    required = listed[suite]
+                if required and not missing_native_cases(executed, suite, required):
+                    break
+            else:
                 errors.append(f"{name}: {test_id} was not executed and passed in any provided bundle")
     return errors
 
@@ -380,7 +431,7 @@ def inventory_matches(recorded, expected) -> bool:
 def validate(ledger: dict, inventory: dict, release: bool = False) -> list[str]:
     errors = identity_errors(ledger)
     if release:
-        errors.append("Source-family schema is discovery evidence only; semantic coverage certification is not implemented")
+        errors.append("Source inventory is discovery evidence only; use coverage.py --release to certify executed coverage")
     if ledger.get("schema_version") != 1:
         errors.append("Unsupported parity ledger schema")
     if not inventory_matches(ledger.get("inventory"), inventory):
@@ -427,12 +478,15 @@ def main() -> int:
     parser.add_argument("--pins", type=Path, default=REPO / "docs/reference/pins.json")
     parser.add_argument("--ledger", type=Path, default=DEFAULT_LEDGER)
     parser.add_argument("--write", action="store_true", help="Create initial ledger only; refuses overwrite")
-    parser.add_argument("--release", action="store_true", help="Require semantic audit and reviewed coverage")
+    parser.add_argument("--release", action="store_true", help="Legacy option; use coverage.py --release to certify executed coverage")
     parser.add_argument("--results", type=Path, action="append",
                         help="Launcher result bundle (format 1) binding mapped port tests to executed passing evidence")
+    parser.add_argument("--godot", default="godot", help="Editor matching the result gate for whole-suite mappings")
     args = parser.parse_args()
     try:
-        pin = json.loads(args.pins.read_text())["sources"]["fortress"]
+        commit = checkout_commit() if args.results and not args.write else None
+        pins_bytes = args.pins.read_bytes()
+        pin = json.loads(pins_bytes)["sources"]["fortress"]
         root = args.root or REPO / ".cache/reference" / pin["root"]
         inventory = scan(root, pin)
         if args.write:
@@ -444,15 +498,16 @@ def main() -> int:
             ledger = json.loads(args.ledger.read_text())
             errors = validate(ledger, inventory, args.release)
             if args.results:
-                commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, encoding="utf-8").strip()
-                pins_digest = hashlib.sha256(args.pins.read_bytes()).hexdigest()
+                pins_digest = hashlib.sha256(pins_bytes).hexdigest()
                 bundles = []
                 for path in args.results:
                     try:
                         bundles.append(json.loads(path.read_text(encoding="utf-8")))
                     except (OSError, ValueError) as error:
                         errors.append(f"results[{path}]: unreadable result bundle: {error}")
-                errors += binding_errors(ledger, bundles, commit, pins_digest)
+                errors += binding_errors(ledger, bundles, commit, pins_digest, godot=args.godot)
+                if checkout_commit() != commit:
+                    raise ValueError("the checkout changed during coverage verification")
             if errors:
                 for error in errors[:20]:
                     print(error, file=sys.stderr)
@@ -461,7 +516,7 @@ def main() -> int:
                 return 1
         print(f"Inventory verified: {len(inventory['files'])} files; {len(inventory['records'])} source families; revision {pin['revision']}")
         return 0
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         print(f"Inventory failed: {exc}", file=sys.stderr)
         return 1
 

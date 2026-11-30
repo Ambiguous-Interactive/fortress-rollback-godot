@@ -61,7 +61,7 @@ def negative_controls(observed, expected):
     return evidence
 
 
-def check_rust(traces, output, *, manifest, upstream, delayed=False, roster=False, statuses=False, reordered=False):
+def check_rust(traces, output, *, manifest, upstream, delayed=False, roster=False, statuses=False, reordered=False, host_loss=False):
     revision = manifest['sources']['fortress']['revision']
     adapter = prepare_source_build(ROOT / 'scripts/oracle/rust/Cargo.toml', upstream, revision, CACHE)
     environment = source_build_environment(adapter, upstream, revision)
@@ -72,9 +72,13 @@ def check_rust(traces, output, *, manifest, upstream, delayed=False, roster=Fals
              '--manifest-path', str(adapter), '--target-dir', str(target)], output / 'rust-build.log', timeout=600, environment=environment)
     binary = target / 'debug/spectator'
     fingerprint = digest(binary)
-    expected = expected_rust(traces)
+    if host_loss:
+        from spectator_host_loss import expected_rust as expected_host_loss
+        expected, arguments = expected_host_loss(), ['--host-loss']
+    else:
+        expected = expected_rust(traces)
+        arguments = ['--reordered'] if reordered else (['--statuses'] if statuses else (['--roster'] if roster else (['--delayed'] if delayed else [])))
     observations = []
-    arguments = ['--reordered'] if reordered else (['--statuses'] if statuses else (['--roster'] if roster else (['--delayed'] if delayed else [])))
     for repetition in range(2):
         stdout, stderr = execute([str(binary), *arguments], output / f'rust-{repetition}.log', timeout=60)
         if stderr.strip():
@@ -89,7 +93,9 @@ def check_rust(traces, output, *, manifest, upstream, delayed=False, roster=Fals
         raise ValueError('pinned spectator oracle changed during observation')
     require_unchanged('spectator Cargo adapter inventory', adapter_hashes, upstream_inventory(adapter.parent))
     (output / 'rust-observed.json').write_text(json.dumps(observations[0], indent=2) + '\n')
-    if reordered:
+    if host_loss:
+        negative = []
+    elif reordered:
         from spectator_reordered import controls
         negative = controls(observations[0], expected)
     elif statuses:

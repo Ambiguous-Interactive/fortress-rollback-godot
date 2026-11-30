@@ -174,13 +174,14 @@ python3 scripts/reference/drift.py --source fortress \
     --advance --decisions "$decisions"
 ```
 
-Advance with no decision file when the report has zero flagged paths. Commit
-the advancement report with the manifest so Gate can rebuild the comparison
-and verify the decisions against both archives. Maintainers review the cited
-evidence. The grouped Reference Baseline runs full oracle requalification
-before merge. Extract both trees and run the tool under the same umask to
-match file modes. The operator comparison uses the supplied archive bytes.
-Gate fetches the manifest archives and verifies the recorded digests.
+An advancement requires drift between the extracted archives. If the report
+records drift with zero flagged paths, advance without a decision file.
+Commit the advancement report with the manifest so Gate can rebuild the
+comparison and verify the decisions against both archives. Maintainers review
+the cited evidence. The grouped Reference Baseline runs full oracle
+requalification before merge. Extract both trees and run the tool under the
+same umask to match file modes. Gate fetches the manifest archives and verifies
+the recorded digests.
 
 The P2P, handshake, spectator, sync-test, queue, sync-floor, and replay launchers use
 the Fortress source selected in the manifest. The Cargo dependency must resolve
@@ -198,6 +199,43 @@ Then run
 `python3 scripts/oracle/p2p_schedule.py --binary .cache/reference/target/debug/p2p`
 and include the generated bundle. `make test-oracle` checks the fingerprint
 and the full mesh and lifecycle inventory.
+
+### SignalFish SDK archive review
+
+Keep the SDK pin at `a634bf7ee3c19fd81eb66eec56e089f963670d86` after reviewing
+`95efd25218583768737735d7a7831b92ff81a290` on 2026-11-30. The upstream commit
+changes three files in its CI workflow, export script, and test suite. Its
+archive rules export only `addons/`. Both archives contain the same 31 files
+under `addons/signal_fish`, with identical bytes and modes. The drift report
+has zero changed, added, deleted, renamed, or flagged paths.
+[Upstream commit](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/commit/95efd25218583768737735d7a7831b92ff81a290) ·
+[Archive rules](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/blob/95efd25218583768737735d7a7831b92ff81a290/.gitattributes) ·
+[SDK drift stream](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/388)
+
+Use the review's [pinned manifest](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/blob/19df2118e2a96163b0bc928dd1f9e7146af3f272/docs/reference/pins.json)
+in an isolated checkout to reproduce the comparison. Run the report into a
+fresh directory.
+
+```sh
+python3 scripts/reference/drift_report.py --stage --source sdk \
+    --latest sdk=95efd25218583768737735d7a7831b92ff81a290 \
+    --output .cache/scratch/sdk-drift-review
+```
+
+The report digest is `88a1c19162a2fccca916a31c8d0bf6c4fe3b9f5da48bd5e40a5b6d3ebc6ea92f`.
+The reviewed archive SHA-256 is `33187cf315acc5b301cb91255308ba8c31b5297c4c296e07b2aaf24f3d20b93f`.
+The candidate archive SHA-256 is `7bef371fb179b3b2df1f0fc84e77305579c2bb074ee10f3cddef7049668dcf81`.
+Its download and root are
+[`95efd252`](https://codeload.github.com/Ambiguous-Interactive/signal-fish-client-godot/tar.gz/95efd25218583768737735d7a7831b92ff81a290)
+and `signal-fish-client-godot-95efd25218583768737735d7a7831b92ff81a290`.
+The SDK probe passed with both archives on Linux arm64 with Godot 4.3 and
+4.7.2. For each editor the probe executed identical addon files and matched
+all 76, 152, and 304 confirmed player-frame comparisons in the injected
+2-, 4-, and 8-player relay cases. To repeat the candidate probe, set its SDK
+revision, archive URL, SHA-256, and root in the manifest of an isolated
+checkout with a fresh cache. Run
+`python3 scripts/reference/signalfish_probe.py --godot "$editor" --output "$output"`
+for each editor and save each result to a separate directory.
 
 ### Weekly reporting
 
@@ -263,8 +301,10 @@ only when every `port_test_ids` entry names a result that passed and
 completed at the ledger's pinned source revision, on the bundle's declared
 engine gate, with its cited artifact present in the evidence directory and
 byte-identical to its recorded digest. The artifact must be a passing launcher
-receipt for the checkout commit and pins. For native Godot tests, the receipt
-must include the mapped suite or case at the declared engine and seed. Pass
+receipt for the checkout commit and pins. Verify it from a clean checkout of
+the recorded commit. For native Godot tests, the receipt
+must include the mapped case or every case independently listed for the mapped
+suite at the declared engine and seed. Pass
 `--godot` for the executable that lists native cases on that engine gate.
 
 A Python unittest mapping names a tracked test file or an exact
@@ -291,8 +331,10 @@ Use the model's output directory as the bundle's artifact directory. Keep
 the receipt, observations, models, configurations and logs in their original
 locations. Copy `python-unittest.json` beside `receipt.json`. The bundle's `run_id` is the canonical
 digest of its results array and `ledger_sha256` pins the exact ledger bytes,
-so tampered results and bundles certified against an older ledger fail. With
-`semantic_audit_complete` set, the verifier rebuilds the inventory from the
+so altered results and bundles certified against an older ledger fail.
+Use `coverage.py --release` with the usual bundle, artifacts and editor
+arguments for a release verdict. It requires `semantic_audit_complete` to be
+true. When that field is true, the verifier rebuilds the inventory from the
 cached Fortress archive and checks its digest against the checkout's pins.
 Each discovered family requires a compatible applicability decision reviewed
 against the pinned revision. Pending and

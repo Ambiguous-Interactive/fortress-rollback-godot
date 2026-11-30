@@ -3,6 +3,8 @@ import hashlib
 import re
 import subprocess
 
+import spectator_host_loss
+
 from engine_path import resolve_engine
 from fetch import digest
 from launch import executable_fingerprint
@@ -21,6 +23,7 @@ OBSERVERS = {
     'roster': validate_roster,
     'statuses': lambda trace: compare(trace, expected_status()),
     'reordered': lambda trace: compare(trace, expected_reordered()),
+    'host_loss': spectator_host_loss.validate_godot,
 }
 SPECTATOR_SOURCE = 'src/sessions/p2p_spectator_session.rs'
 
@@ -60,7 +63,19 @@ def comparison_error(runtime, revision, observations):
             actual = observation(directory / 'observed.json', godot)
             pinned = observation(directory / 'rust-observed.json', rust)
             validate(actual)
-            compare(pinned, expected_rust(actual))
+            if label == 'host_loss':
+                compare(pinned, spectator_host_loss.expected_rust())
+                controls = godot['controls']
+                if type(controls) is not dict or controls.keys() != spectator_host_loss.CONTROLS.keys():
+                    raise ValueError('incomplete host-loss control inventory')
+                for name, diagnostic in spectator_host_loss.CONTROLS.items():
+                    evidence = controls[name]
+                    if evidence['diagnostic'] != diagnostic:
+                        raise ValueError(f'wrong recorded {name} diagnostic')
+                    mutant = decode_trace(bound_file(directory / f'{name}.json', evidence['observations_sha256']))
+                    spectator_host_loss.reject_control(name, mutant)
+            else:
+                compare(pinned, expected_rust(actual))
         except (OSError, ValueError, TypeError, KeyError) as error:
             return f'spectator receipt observation mismatch in {label or "playback"}: {error}'
         if type(rust.get('workloads')) is not int or rust['workloads'] != len(actual):

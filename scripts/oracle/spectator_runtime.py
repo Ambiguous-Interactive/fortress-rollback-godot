@@ -211,6 +211,8 @@ def check(engine, output, jar, root, *, manifest, upstream):
     statuses = check_status(engine, output / 'statuses', observe_rust)
     from spectator_reordered import check as check_reordered
     reordered = check_reordered(engine, output / 'reordered', observe_rust)
+    from spectator_host_loss import check as check_host_loss
+    host_loss = check_host_loss(engine, output / 'host_loss', observe_rust)
     evidence = []
     for trace in traces[0]:
         label = ('preplay-' if trace['preplay'] else 'started-') + str(trace['capacity']) + '-speed-' + str(trace['speed'])
@@ -238,7 +240,8 @@ def check(engine, output, jar, root, *, manifest, upstream):
         evidence.append(item)
     if executable_fingerprint(Path(engine)) != engine_fingerprint:
         raise ValueError('spectator engine changed during observation')
-    return {'complete': True, 'traces': evidence, 'rust': rust, 'delayed': delayed, 'roster': roster, 'statuses': statuses, 'reordered': reordered, 'repetitions': 2,
+    return {'complete': True, 'traces': evidence, 'rust': rust, 'delayed': delayed, 'roster': roster, 'statuses': statuses,
+            'reordered': reordered, 'host_loss': host_loss, 'repetitions': 2,
             'engine_version': version,
             'engine_sha256': engine_fingerprint['sha256'], 'observations_sha256': digest(output / 'observed.json'),
             'pinned_runtime_sha256': digest(upstream / 'src/sessions/p2p_spectator_session.rs'),
