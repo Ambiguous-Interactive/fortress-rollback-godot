@@ -215,8 +215,31 @@ owned UDP TURN listener while a rollback correction is pending. Chromium
 selects the same local TURN service in all three rooms. SignalFish stays
 connected through the interruption. The launcher records selected candidate
 pairs, channel events, refusal and session expiry in
-`signalfish-webrtc-ice.json`. The command exits 1 if a session expires before
-its selected peer connection reports ICE `failed`.
+`signalfish-webrtc-ice.json`. The endpoint's last valid receive and the two
+poll timestamps bracket its strict disconnect deadline. The caller retains
+an exact batch through each refused enqueue, including packets appended
+before a retry. The receipt records each distinct refused batch and its next
+acceptance or terminal ownership. Qualification requires ICE `failed`, lost
+channel readiness, and adapter refusal in that order before expiry. The command
+exits 1 for unqualified outcomes and retains each peer's observed sequence.
+
+The run at `6f0deabc` used Chromium 156.0.8078.4. The healthy controls
+compared 38 original canonical states per peer. Both channel-only controls
+reported adapter backpressure, with the first channel closure while ICE
+was still connected. The route-cut rooms expired with pending correction
+frame 7 and signaling open. All four peers remained ICE `connected`, with
+all three channels open and no adapter refusal at expiry.
+
+| Godot | Route-cut expiry after release, peer 0 / peer 1 |
+| --- | ---: |
+| 4.3 | 2,020,206 / 2,020,506 µs |
+| 4.7.2 | 2,002,636 / 2,018,604 µs |
+
+Both editor legs printed `session_expired_before_ice_failed`. The receipt
+`.cache/scratch/session310-ice-delivery/signalfish-webrtc-ice.json` has
+SHA-256 `d47f3aca553023616462c484a4543af0778d9736a24a0c98e8cdfdba74dceb98`.
+Issue #612 remains open for the observed ICE failure sequence.
+
 Late delivery across SDK generation changes has a separate acceptance gate.
 
 On a Chromium pair the launcher overlaps independent labels while their live

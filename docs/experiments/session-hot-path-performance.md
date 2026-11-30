@@ -1,10 +1,13 @@
 # Session hot path measurement
 
-This is one measured production improvement toward [issue 43](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/43).
-It publishes the steady-frame, snapshot, snapshot-read, rollback and codec
-costs of the production session, and it records the two changes those
-measurements selected. It does not close that issue's allocation-count,
-sustained-memory and release-matrix gates.
+This report records the native and browser baselines for
+[issue 24](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/24)
+and the copy optimizations selected by the earlier comparisons for
+[issue 43](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/43).
+It covers steady-frame and rollback costs, snapshot save and load, request
+and event storage, transport, and codec work. The
+[input queue study](input-queue-performance.md) records the separate
+queue and representation comparisons.
 
 `FortressSnapshotWriter.write_bytes()` copied the caller's bytes into the
 writer's buffer one interpreted step per byte, and the writer reserved its whole
@@ -357,12 +360,11 @@ not expose an exact CPU model.
 | 4.3 | 1,048,592 B each | 0 B | 1,580 B | 0 B | 36,687,830 / 36,687,830 B |
 | 4.7.2 | 1,048,608 B each | 0 B | 1,380 B | 0 B | 46,180,003 / 46,180,003 B |
 
-These runs provide bounded-memory evidence at frame boundaries for two
-native debug workloads. The live counter can miss allocations freed within
-a frame and does not count allocation calls or measure process RSS. The
-payload budget covers the session's reserved storage. Issue 24 still tracks
-measurements at other state sizes and prediction-window limits, request and
-event storage, client and transport costs, and browser coverage beyond the timing cases below.
+These runs provide bounded-memory evidence at frame boundaries for the
+standard native debug workloads. The live counter can miss allocations
+freed within a frame. The payload budget covers the session's reserved
+storage. The expanded matrix below includes the wider profiles, request
+and event inventory, and live transport.
 
 ## Chromium release timing
 
@@ -422,8 +424,186 @@ The local receipt is
 `.cache/scratch/session309-web-benchmark-verified/session-web-benchmark.json`
 with SHA-256 `2d203c8fd80dbbcb7c3b37352e4d89515f4161f6c42a2b3f28c8f5225e1cac52`.
 
-These results establish timing for one headless Chromium build. WebAssembly
-heap usage, live Godot bytes, and allocation frequency need browser
-instrumentation. The retained-buffer control qualifies the native debug
-counter. Firefox and WebKit timing, wider snapshots and prediction windows,
-and transport costs remain open in issue 24.
+These results establish the first headless Chromium timing baseline. The
+expanded runs below cover wider configurations and observe Wasm capacity.
+
+## Native and Web workload matrix
+
+The same workload runs on both Godot pins and in their stock single-threaded
+Web release exports. Each profile measures 2, 4, and 8 players for 400 frames.
+Every process warms each row once and saves 15 timed samples. The 15 samples
+put both p95 and p99 at the maximum. Compare repeats within one environment
+before interpreting a delta. The largest-window case must rewind 127 frames.
+Inputs are generated from the frame and player numbers. The workload needs
+no random seed.
+
+| Profile | Input bytes per player | Snapshot bytes | Prediction window | Workloads |
+| --- | ---: | ---: | ---: | --- |
+| Standard | 1 | 4,096 | 8 | Steady, rollback |
+| Confirmed | 4 | 64 | 0 | Steady |
+| Wide | 32 | 32,768 | 128 | Steady, rollback |
+
+The [independent projection](../../scripts/reference/test_session_benchmark.py)
+folds original input bytes and statuses in applied order. It accounts for
+neutral input before the first remote sample, repeat-last prediction, and
+each retained replay. Each native and Web sample must match those checksums.
+The deleted-frame and wrong-input exports remain failing controls.
+
+The Wasm observer reads the stock engine's single linear memory after
+startup and after each completed workload run. Its independent memory
+control grows from 65,536 to 131,072 bytes. The host rejects incomplete,
+unaligned, or decreasing observations. The report gives addressable
+linear-memory capacity and its growth at workload boundaries. Native
+debug memory readings give live Godot-managed bytes. Allocation call
+counts and process RSS are outside both measurements.
+
+```sh
+python3 scripts/reference/session_benchmark.py --offline --browser chromium --output "$chromium_results"
+xvfb-run -a python3 scripts/reference/session_benchmark.py --offline --browser firefox --output "$firefox_results"
+xvfb-run -a python3 scripts/reference/session_benchmark.py --offline --browser webkit --output "$webkit_results"
+```
+
+Use fresh output paths. Headed browsers use Xvfb. For WebKit, install the
+locked Playwright package and matching browser bundle as in the
+[WebKit transport witness](../signalfish-webrtc.md). Use
+`--browser-packages` for a separate locked package directory.
+
+The native memory benchmark runs the same profiles with
+`-- --all-profiles` after the script argument. It samples after the input
+ring can fill and records request-plan high-water separately from timing.
+The zero-window steady case holds one request. The standard and wide steady
+cases hold two. Full-window correction holds 16 and 256 requests
+respectively, including the load and current frame.
+
+The native event benchmark times the public drain on a synchronized
+two-player peer session. Its three cases start empty, hold an interruption
+and resume at the two-event cap, or attempt another interruption at the cap.
+The last case must return both original events plus one reserved terminal
+event. Each drain verifies the exact event order and unchanged canonical
+state. Each subsequent drain must be empty.
+
+```sh
+"$editor" --headless --path . --script scripts/benchmark_peer_events.gd
+"$editor" --headless --path . --script scripts/benchmark_session_memory.gd -- --all-profiles
+```
+
+### Expanded timing and capacity results
+
+Both pinned editors ran on Ubuntu 24.04 ARM64 with 16 logical Apple CPUs.
+Chromium was 156.0.8078.4, Firefox was 157.0, and WebKit was 27.2
+(WebKitGTK 2.55.0). The runs at `734afb9d` printed this result for
+both editor pins.
+
+```text
+2 native and 2 Web runs, 15 workloads × 15 samples; controls rejected
+```
+
+These are the two fresh-process results for the wide eight-player rollback
+case. Each cell gives p50 / p95 / p99 in microseconds per 400-frame run.
+Receipts retain the per-sample times, minimum, maximum and checksum for
+every workload.
+
+| Environment | Godot 4.3 run 1 | Godot 4.3 run 2 | Godot 4.7.2 run 1 | Godot 4.7.2 run 2 |
+| --- | ---: | ---: | ---: | ---: |
+| Native, from the Chromium invocation | 123320 / 135357 / 135357 | 123969 / 128325 / 128325 | 59596 / 60775 / 60775 | 59570 / 60770 / 60770 |
+| Chromium | 109500 / 124901 / 124901 | 128799 / 130500 / 130500 | 75600 / 76900 / 76900 | 75300 / 76200 / 76200 |
+| Firefox | 139000 / 148000 / 148000 | 146000 / 173000 / 173000 | 79000 / 86000 / 86000 | 82000 / 86000 / 86000 |
+| WebKit | 90000 / 97000 / 97000 | 91000 / 112000 / 112000 | 69000 / 75000 / 75000 | 67000 / 73000 / 73000 |
+
+Each Web process reported all 241 capacity observations. Every browser
+started and ended at 40,304,640 bytes on 4.3 and 48,365,568 bytes on 4.7.2.
+The one-page control grew on every process. The control instantiates a
+separate module through the same observer before each game page loads.
+The results show a flat capacity at the sampled boundaries.
+
+| Run directory under `.cache/scratch/` | `session-web-benchmark.json` SHA-256 |
+| --- | --- |
+| `session310-benchmark-reviewed/chromium` | `420c45bac6d9a154730901a759bba788fe7281d63985d6e44d6400eef4900b3f` |
+| `session310-benchmark-reviewed/firefox` | `097bd8e43d12834713b73e10fc0e8313c855910f6432f9bc306612a4dcab48b0` |
+| `session310-benchmark-reviewed/webkit` | `1a4ead0abe60d88e6b93b43e977ee7db57e148779591a1d2d5cb1695d89e5da9` |
+
+### Native memory, requests, and events
+
+At `734afb9d`, both fresh memory processes per editor verified 45
+workloads each. Each standard and confirmed workload supplied 273
+consecutive frame observations and each wide workload supplied 271.
+The request-plan peaks matched the expected 1, 2, 16, and 256 requests.
+The 1 MiB control grew and released the following live bytes. Both
+processes on each editor reported the same values.
+
+| Godot | Observed control growth and release | Process peak before / after workloads | Standard live spread | Confirmed live spread | Wide live spread | Wide last minus first |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4.3 | 1,048,592 B | 36,978,548 / 36,978,548 B | 1,580 B | 0 B | 9,932 B | 0–672 B |
+| 4.7.2 | 1,048,608 B | 46,465,897 / 46,465,897 B | 1,380 B | 0 B | 9,404 B | 0–896 B |
+
+Two fresh event processes per editor used fixture seed 1. Each workload
+warmed once and timed 101 fresh peer drains. The empty, full, and
+overflow cases returned zero, two, and three events respectively. The
+timing includes the public drain's confirmation work for a running peer
+and the owned event copies. All values are p50 / p95 / p99 microseconds.
+
+| Godot | Empty, runs 1 and 2 | Full, runs 1 and 2 | Overflow, runs 1 and 2 |
+| --- | ---: | ---: | ---: |
+| 4.3 | 14 / 17 / 17 and 13 / 17 / 18 | 16 / 20 / 21 and 16 / 20 / 20 | 22 / 26 / 32 and 20 / 24 / 25 |
+| 4.7.2 | 9 / 12 / 12 and 9 / 11 / 12 | 11 / 14 / 19 and 12 / 14 / 14 | 16 / 20 / 23 and 17 / 20 / 21 |
+
+For the event control, insert `local.drain_events()` before the timer in
+a scratch copy of the event script. Run the same headless command with
+that copy. Both editors exited 1 at `owned event kinds and order` and
+reported an empty result for the full queue.
+
+### Live gameplay costs
+
+The [clean Chromium transport witness](../signalfish-webrtc.md) has an
+optional performance profile. Build the pinned server using that guide,
+then run the following command with a fresh output directory.
+
+```sh
+python3 scripts/reference/signalfish_webrtc_probe.py --offline --performance --label clean \
+  --server "$server" --server-source "$server_source" \
+  --build-receipt "$build_receipt" --output "$performance_results"
+```
+
+Both editor pins qualify 2-, 4-, and 8-player rooms before publishing
+measurements. Each peer warms up for eight frames, then records 32 frames.
+The workload uses one input byte per player, an eight-frame prediction
+window, nine snapshot slots, and snapshots of 12, 20, or 36 bytes for the
+respective room sizes.
+The peer-step remainder covers the session and protocol work after
+deducting game callbacks. The client measurement covers the bodies of
+those callbacks. The direct adapter measurement covers outbox drain,
+enqueue and poll, including receive-side protocol work. The separate
+receipt wait measures the paced delay before stepping.
+
+Chromium records the actual payload widths and timestamps per unreliable
+channel. The host reconciles the interval and counts with the channel
+observations. Rates count the payload bytes seen by WebRTC per page. The
+following numbers pool the 256 measured frames from each eight-player room.
+Cells show p50 / p95 / p99 in microseconds.
+
+| Engine | Peer-step remainder | Client callbacks | Direct adapter work | Receipt waits | Sent bytes/s per page | Receive bytes/s per page | Peak send buffer |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4.3 | 1588 / 4746 / 7870 | 76 / 339 / 1670 | 11195 / 25004 / 32802 | 0 / 63935 / 78020 | 20354–20739 | 20055–20242 | 214 B |
+| 4.7.2 | 1595 / 8375 / 10585 | 75 / 1030 / 3565 | 15255 / 37890 / 45360 | 38750 / 97915 / 153330 | 15337–15882 | 15135–15406 | 333 B |
+
+The launcher at `53670e5d` printed `4.3 clean passed in 20s` and
+`4.7.2 clean passed in 21s`. Each editor measured 448 peer-frames and
+verified 532 canonical prefixes against original inputs across the three
+rooms. The 4.3 and 4.7.2 eight-player rooms waited for receipts on 115
+and 151 peer-frames respectively. Each accepted step succeeded.
+The receipt is
+`.cache/scratch/session310-webrtc-performance-d/signalfish-webrtc.json`
+with SHA-256 `15b02154435bb8d8b3de91813a44322e0271f780f977ea906d5d05a232c2fd22`.
+The fresh repeat printed `4.3 clean passed in 14s` and
+`4.7.2 clean passed in 17s` and verified the same number of prefixes.
+Across both runs, each link recorded 63–68 accepted sends and 60–68 trusted
+receives. In the 4.3 eight-player room, waits fell from 115 to 32 peer-frames
+and the send rate increased from 20,354–20,739 to 38,913–39,260 B/s per page.
+The repeat is
+`.cache/scratch/session310-webrtc-performance-e/signalfish-webrtc.json`
+with SHA-256 `85a4b3258aa4c738c5ad7e30e7a4f8f209fba1d90f16a8680c2cf1638fe5ff89`.
+
+The [modeled fleet pressure workload](../reference/p2p-fleet.md#eight-independent-peers-with-64-byte-inputs)
+provides the separate bandwidth-limited stall and retention comparison.
+It reaches the same 154-row canonical prefix with or without the shaped
+link. The live receipt waits and modeled pressure cover different workloads.

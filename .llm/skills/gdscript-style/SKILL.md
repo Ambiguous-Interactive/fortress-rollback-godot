@@ -15,6 +15,9 @@ Boring, typed, reviewable GDScript. The reference formatter is `gdformat`
 - **Static typing everywhere**: parameter types, return types, typed arrays
   (`Array[int]`), typed dictionaries where available. `Variant` needs a
   comment explaining why.
+- Initialize a typed array explicitly before assigning an optional branch.
+  Godot 4.3 can treat an empty literal in a conditional expression as an
+  untyped array, then reject the assignment at runtime.
 - Prefer `class_name` for anything reused; keep one class per file and name
   the file after the class (`session_events.gd` holds `class_name
   SessionEvents`).
