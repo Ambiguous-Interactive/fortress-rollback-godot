@@ -140,7 +140,7 @@ server. These lifecycle changes still require their own review and acceptance.
 The complete SDK diff spans 40 files. The server diff spans 529 files, including
 48 under `src`, plus protocol/build/dependency changes and vendored RTC code.
 An unreviewed whole-source upgrade would include much more than spectator routing.
-The next implementation must:
+The native experiment left these requirements for the following implementation:
 
 - Resolve or explicitly adjudicate the candidate server audit failure upstream.
 - Review server spectator routing, baseline-before-publication ordering, protocol
@@ -213,12 +213,12 @@ stopped publisher. Viewer departure additionally requires the seated host to
 repair its original inputs and advance through canonical boundary 21.
 These cells and the final-drain controls run on both pinned native engines in CI.
 
-This fixture is development tooling, not a production identity provider. Both
-SDK roles run in one native process; seated remote input uses an injected
-schedule, while spectator data and acceptance use real sockets. The exported
-browser witness, replacement and remaining loss matrix, production admission
-service and full upstream semantic acceptance remain in #131 and #47.
-[Issue #245](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/245) specifies the next exported-browser witness.
+Both SDK roles run in one native process. Seated remote input uses an injected
+schedule, and spectator data and admission use real sockets with a development
+identity fixture. The [exported Chromium room](#exported-chromium-spectator-room)
+drives both seats and the viewer in their own browser contexts. The remaining
+loss and restart matrix, production admission service and upstream semantic
+acceptance stay in #131 and #47.
 
 ## Browser admission control boundary
 
