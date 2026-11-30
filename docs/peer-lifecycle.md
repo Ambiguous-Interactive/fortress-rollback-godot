@@ -145,6 +145,30 @@ Deadline equality expires a pending attempt before processing buffered barrier
 messages, including a valid COMMIT. A commit accepted before the deadline stays
 irreversible and can still be acknowledged again after the deadline.
 
+The production peer test `pending_drop_holds_gossip_confirmation` holds an
+original surviving input packet while an actual Goodbye starts the drop. It
+delivers the packet before the certificate. Confirmation stays at frame 4,
+the existing confirmed row keeps its bytes and statuses, and the peer cannot
+export frame 5. The real certificate then freezes at cut 8 and confirmation
+reaches frame 6. The `missing_actual_rows` case separately requires the
+follower's higher receipt to raise the cut from 7 to 8.
+
+Run both cases with either pinned editor:
+
+```sh
+python3 scripts/run_godot_tests.py --godot "$editor" \
+  --suite res://tests/unit/test_peer_drop_history.gd --seed 1701
+```
+
+On Godot 4.3 and 4.7.2 the suite reported `"passed": true` with nine cases
+in each fresh process. Removing the pending ceiling from `_confirmation_code`
+reported `new surviving receipt gossip cannot advance pending confirmation`
+with expected 4 and actual 6 on both editors. Changing the outer survivor
+receipt fold in `_drive_proposer` from `maxi` to `mini` reported
+`the cut includes the highest target receipt` with expected 8 and actual 7.
+That control also changed frame 8 from confirmed original bytes to disconnected
+frozen bytes.
+
 The survivors then certify the value they freeze on. Every survivor answers
 the proposal with its protected frontier and exact retained actual intervals.
 The proposer selects the receipt-raised frame, reads the departed slots' values

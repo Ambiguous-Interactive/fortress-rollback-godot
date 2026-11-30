@@ -22,6 +22,7 @@ func cases() -> PackedStringArray:
 			"unequal_exposed_frontiers",
 			"missing_actual_rows",
 			"pending_repair_raised_cut",
+			"pending_drop_holds_gossip_confirmation",
 			"matching_frozen_backfill",
 			"conflicting_frozen_backfill",
 			"last_survivor_receipts",
@@ -33,6 +34,8 @@ func run_case(name: String, context: RefCounted) -> void:
 	_backfill_active = false
 	if name == "last_survivor_receipts":
 		_last_survivor_receipts(context)
+	elif name == "pending_drop_holds_gossip_confirmation":
+		_pending_drop_holds_gossip_confirmation(context)
 	elif name in ["matching_frozen_backfill", "conflicting_frozen_backfill"]:
 		_frozen_backfill(context, name == "conflicting_frozen_backfill")
 	elif name in ["unequal_exposed_frontiers", "missing_actual_rows", "pending_repair_raised_cut"]:
@@ -40,6 +43,53 @@ func run_case(name: String, context: RefCounted) -> void:
 	else:
 		_rejected_freeze(context, name.begins_with("certified"))
 	context.finish()
+
+
+# Value: protects=the pending drop holds public confirmation; fails_when=new receipt gossip exposes an uncommitted row;
+# why_new=the existing held-match case observes simulation advancement only; seam=none
+func _pending_drop_holds_gossip_confirmation(context: RefCounted) -> void:
+	_hold_a_inputs = false
+	_drop_target_after = -1
+	var mesh: Dictionary = _build(context, L.Disconnect.CONTINUE)
+	_play(context, mesh, 6, true)
+	_leave(context, mesh, 2)
+	mesh.now += 1000
+	for survivor: int in [0, 1]:
+		context.equal(mesh.peers[survivor].step(mesh.now, _inputs(mesh, survivor)).code, Types.Code.OK, "simulate frame six before receipt delivery")
+	var held: Array[Dictionary] = []
+	for packet: Dictionary in _drain(mesh):
+		var decoded: T.Result = Codec.decode(packet.bytes, _limits(mesh.count))
+		if packet.from == 1 and packet.to == 0 and decoded.code == T.Code.OK and decoded.message.kind == T.Kind.INPUT:
+			held.append(packet)
+		else:
+			_deliver(context, mesh, [packet])
+	context.equal(held.size(), 1, "hold one original input carrier from the surviving peer")
+	var proposer: Peer = mesh.peers[0]
+	var exposed: int = proposer.status().confirmed_frame
+	context.equal(exposed, 4, "the withheld carrier bounds confirmation to frame four")
+	context.equal(proposer.status().current_frame, 7, "frame six has already simulated")
+	var before: Types.FrameInputs = proposer.confirmed_inputs(exposed)
+	context.equal(before != null, true, "the existing confirmed row is available before the barrier")
+	context.equal(mesh.peers[2].close(mesh.now, 7), I.Code.OK, "start the barrier with a real goodbye")
+	_deliver(context, mesh, _drain(mesh), true)
+	var pending_seen: bool = false
+	for event: Dictionary in proposer.drain_events():
+		pending_seen = pending_seen or event.kind == "peer_drop_pending"
+	context.equal(pending_seen, true, "the proposer publishes a pending drop before the held input arrives")
+	_deliver(context, mesh, held)
+	context.equal(proposer.status().confirmed_frame, exposed, "new surviving receipt gossip cannot advance pending confirmation")
+	context.equal(proposer.confirmed_inputs(exposed + 1) == null, true, "the pending barrier exports no new confirmed row")
+	context.equal(mesh.cuts.is_empty(), true, "the packet cannot commit a departure")
+	var pending_row: Types.FrameInputs = proposer.confirmed_inputs(exposed)
+	context.equal(pending_row != null, true, "the pending barrier keeps the existing row available")
+	if pending_row != null and before != null:
+		for player: int in range(3):
+			context.equal(pending_row.read(player).bytes, before.read(player).bytes, "the pending barrier preserves each confirmed sample")
+			context.equal(pending_row.read(player).status, before.read(player).status, "the pending barrier preserves each confirmed status")
+	for turn: int in range(8):
+		_deliver(context, mesh, _without_peer(_drain(mesh), 2))
+	context.equal(mesh.cuts, {0: 8, 1: 8}, "the real certificate raises the cut through every retained target input")
+	context.equal(proposer.status().confirmed_frame, 6, "the same receipts advance confirmation after the certificate commits")
 
 
 # Value: protects=the final survivor preserves accepted target history; fails_when=the shortcut freezes below actual receipts;
