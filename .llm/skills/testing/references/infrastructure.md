@@ -48,7 +48,10 @@ gossip needed to distinguish throughput from confirmation stalls. Local passes
 do not supersede CI failures for the same source candidate. A failed rerun
 must never leave a stale success receipt beside logs from its replacement.
 Publish the terminal verdict atomically after retiring owned processes and
-services. Keep completed room observations and captured identities in failed
+services. When publishing to a new directory, use an atomic no-replace
+operation. Plain rename can replace an empty destination created between
+the existence check and the rename. Record every observed invocation used
+as evidence. Label commands rebuilt from inputs as reproduction commands. Keep completed room observations and captured identities in failed
 receipts with their original verification limits. Snapshot export identities
 before removal, including when verification after export fails. Carry cleanup
 errors separately from the originating failure. When a browser close error
