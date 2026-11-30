@@ -15,6 +15,7 @@ import owned_process  # noqa: E402
 from fetch import CACHE, ROOT, digest, fetch, prepare_zip
 from godot_smoke import run
 from signalfish_probe import inventory
+from spectator_lifecycle import LIFECYCLE, validate_boundaries
 from browser.webrtc_import import freeze_after_import
 
 FILES = ['spectator_browser_scene.gd', 'spectator_browser_host.gd', 'spectator_browser_player.gd',
@@ -238,10 +239,11 @@ def page_failure(report, fault):
     return None
 
 
-def execute(runtime, url, environment, output, control, fault=None, acceptance_delay_ms=None):
+def execute(runtime, url, environment, output, control, fault=None, acceptance_delay_ms=None, *, restart_control=None):
     """Include the bounded browser log tail in a failed qualification step."""
+    restart = {} if restart_control is None else {'restart_control': restart_control}
     try:
-        return _execute(runtime, url, environment, output, control, fault, acceptance_delay_ms)
+        return _execute(runtime, url, environment, output, control, fault, acceptance_delay_ms, **restart)
     except ValueError as failure:
         # Escaping doubles newlines, so clipping the front of the representation
         # could discard the failure line at the end of a log: keep the tail.
@@ -275,7 +277,7 @@ def classify_browser_report(returncode, stderr, candidate, control):
     return candidate, None
 
 
-def _execute(runtime, url, environment, output, control, fault=None, acceptance_delay_ms=None):
+def _execute(runtime, url, environment, output, control, fault=None, acceptance_delay_ms=None, *, restart_control=None):
     controller = ROOT / "scripts/reference/browser/spectator.cjs"
     environment = {**environment, "FORTRESS_ACCEPT_DELAY_MS": str(acceptance_delay_ms or 0)}
     if acceptance_delay_ms is not None:
@@ -284,19 +286,21 @@ def _execute(runtime, url, environment, output, control, fault=None, acceptance_
     try:
         returncode, browser_output, stderr = owned_process.run_split(
             [environment['FORTRESS_NODE_EXECUTABLE'], str(controller), url, str(runtime)],
-            environment, browser_log, 80)
+            environment, browser_log, 160 if fault == LIFECYCLE else 80)
     except subprocess.TimeoutExpired:
         raise ValueError('exported spectator browser process deadline') from None
     browser_log.write_text(browser_output + stderr)
     report = parse_browser_report(browser_output)
     cleanup, previous_status = observer_cleanup(stderr)
     validate_observer_report(report, browser_output, stderr, cleanup)
+    # The close error forces exit 1 even when the pre-close verdict qualified.
+    status, diagnostics = (previous_status, '') if cleanup else (returncode, stderr)
     try:
+        result = validate_browser_execution(status, diagnostics, report, control, fault, restart_control)
+    except BrowserFailure as failure:
         if cleanup:
-            # The close error forces exit 1 even when the pre-close verdict qualified.
-            result = validate_browser_execution(previous_status, '', report, control, fault)
-        else:
-            result = validate_browser_execution(returncode, stderr, report, control, fault)
+            raise BrowserFailure(str(failure), failure.phase, cleanup) from failure
+        raise
     except ValueError as failure:
         reason = page_failure(report, fault)
         if reason or cleanup:
@@ -307,7 +311,9 @@ def _execute(runtime, url, environment, output, control, fault=None, acceptance_
     return result
 
 
-def validate_browser_execution(returncode, stderr, candidate, control, fault):
+def validate_browser_execution(returncode, stderr, candidate, control, fault, restart_control=None):
+    if fault == LIFECYCLE:
+        return validate_lifecycle(returncode, stderr, candidate, control, restart_control)
     browser, failure = classify_browser_report(returncode, stderr, candidate, control)
     if fault in ['initial-state', 'room-identity']:
         if browser is None:
@@ -335,6 +341,39 @@ def validate_browser_execution(returncode, stderr, candidate, control, fault):
     if fault in REPLACEMENTS:
         validate_replacement(browser, seats, control, fault.removesuffix('-replacement'))
     return {'host': host, 'remote': seats['remote'], 'viewer': browser, 'seated_sockets_closed': seats['socketsClosed']}
+
+
+def validate_lifecycle(returncode, stderr, rooms, control, restart_control):
+    acknowledged = False
+    for label, inspection in [('expired', control), ('restarted', restart_control)]:
+        report = rooms.get(label)
+        if not isinstance(report, dict):
+            raise BrowserFailure('missing exported spectator lifecycle verdict', label)
+        try:
+            validate_observer_report(report, '', '', None)
+        except BrowserFailure as failure:
+            phase = f'{label}/{failure.phase}' if failure.phase else label
+            raise BrowserFailure(str(failure), phase) from failure
+        report.pop('acknowledged_disposal_abort', None)
+        if returncode == 1 and report.get('errors') and inspection is not None:
+            acknowledge_disposal_abort(report, inspection)
+            acknowledged |= 'acknowledged_disposal_abort' in report
+        if (report.get('browser') != 'Chromium' or type(report.get('version')) is not str or not report['version']
+                or report.get('errors') != []):
+            reason = page_failure(report, LIFECYCLE)
+            raise BrowserFailure(reason or 'invalid exported spectator lifecycle verdict', label)
+        if not isinstance(report.get('result'), dict) or report['result'].get('passed') is not True:
+            reason = page_failure(report, LIFECYCLE)
+            raise BrowserFailure(reason or 'exported spectator lifecycle page did not pass', label)
+    if stderr or set(rooms) != {'expired', 'restarted'} or (returncode != 0 and (returncode != 1 or not acknowledged)):
+        raise ValueError('exported spectator lifecycle failed; inspect browser.log')
+    expired, restarted = rooms['expired'], rooms['restarted']
+    expired_seats, fresh_seats = expired.get('seats'), restarted.get('seats')
+    validate_seats(expired_seats, LIFECYCLE)
+    validate_seats(fresh_seats, None)
+    validate(fresh_seats['host'], restarted)
+    validate_boundaries(expired, restarted, expired_seats, fresh_seats, control, restart_control)
+    return rooms
 
 
 def validate_replacement(browser, seats, control, role):

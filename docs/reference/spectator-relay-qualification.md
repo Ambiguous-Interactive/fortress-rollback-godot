@@ -347,6 +347,31 @@ Both seats keep confirmation 47 and verify 48 original rows. All three
 sockets close. The merge-group qualification runs these controls and the
 healthy room on both engine pins.
 
+Add `--browser-fault lifecycle` with `--browser-viewer` to exercise two
+successive rooms on the same owned SignalFish server. The first host confirms
+48 original rows and publishes authenticated END. The witness withholds
+only row 44 while the later rows travel over the real relay. After draining
+the available prefix, the viewer verifies 42 original canonical states.
+An extra driver step stalls with no change to state or simulation count.
+
+The remote seat sends the exact held row through its SDK socket. The viewer
+rejects its sender and verifies that liveness did not change. The selected
+host then sends those same bytes. The viewer verifies the live receive queue
+contains that row and polls exactly at the original host deadline. The
+preceding poll at deadline minus one microsecond still succeeds. Expiry
+discards the queued row, leaves playback unchanged and makes no completion
+request. The test injects monotonic protocol time at the boundary and uses
+the live SDK to establish actual packet arrival and attribution.
+
+The second room starts only after the first browser and all three sockets
+close. Independent admission issues fresh room, player, viewer and stream
+identities. The new selected host sends the exact retired row before any
+new gameplay. The new viewer records the envelope rejection, unchanged
+liveness and unchanged initial state. It then verifies all 48 fresh
+canonical states. The receipt binds the one row digest across both rooms.
+The same merge-group lane runs the healthy control and lifecycle case on
+both pinned editors.
+
 The Chromium qualification covers two seated players and one viewer on both
 engine pins.
 The [browser matrix](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/39)

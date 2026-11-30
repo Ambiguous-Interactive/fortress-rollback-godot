@@ -205,7 +205,7 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
         self.assertCountEqual(transport.SPECTATORS['admission'],
                               ['initial-state', 'room-identity', 'viewer-departure', 'host-departure', 'viewer-replacement', 'host-replacement'])
         self.assertCountEqual(transport.SPECTATORS['spectator-late'],
-                              ['healthy', 'delayed-accept', 'spectator_join_failed', 'spectator_left', 'spectator_disconnected'])
+                              ['healthy', 'delayed-accept', 'spectator_join_failed', 'spectator_left', 'spectator_disconnected', 'lifecycle'])
         self.assertTrue(set(transport.SPECTATORS) <= set(transport.PARTS))
         self.assertIn('online', transport.PARTS)
         self.assertIn('native', transport.PARTS)
@@ -213,7 +213,7 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
     def test_editor_lanes_launch_from_the_command_entry_point(self):
         import qualification_transport as transport
         manifest = transport.load_manifest()
-        cases = [('4.3', 'admission', 'signalfish_spectator_live.py', 6), ('4.7.2', 'spectator-late', 'signalfish_spectator_live.py', 5),
+        cases = [('4.3', 'admission', 'signalfish_spectator_live.py', 6), ('4.7.2', 'spectator-late', 'signalfish_spectator_live.py', 6),
                  ('4.7.2', 'native', 'signalfish_native_probes.py', 1)]
         for version, part, launcher, count in cases:
             with (self.subTest(part=part), tempfile.TemporaryDirectory() as temporary,
@@ -234,7 +234,7 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
                     if part == 'spectator-late':
                         output = Path(command[command.index('--output') + 1]).name
                         cell = output.removeprefix(f'spectator-browser-{version}-')
-                        if cell in ['healthy', 'delayed-accept']:
+                        if cell in ['healthy', 'delayed-accept', 'lifecycle']:
                             observed = []
                             for index, argument in enumerate(command):
                                 option = argument.split('=', 1)[0]
@@ -260,7 +260,8 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
                 self.assertCountEqual(signals, expected)
                 if part == 'spectator-late':
                     self.assertEqual(positive_flags, {'healthy': ['--browser-viewer'],
-                                                      'delayed-accept': ['--browser-viewer', '--browser-fault', 'viewer-departure', '--acceptance-delay-ms', '1500']})
+                                                      'delayed-accept': ['--browser-viewer', '--browser-fault', 'viewer-departure', '--acceptance-delay-ms', '1500'],
+                                                      'lifecycle': ['--browser-viewer', '--browser-fault', 'lifecycle']})
                 if part == 'admission':
                     self.assertCountEqual(replacement_flags, ['viewer-replacement', 'host-replacement'])
 

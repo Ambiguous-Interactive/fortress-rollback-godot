@@ -104,12 +104,12 @@ def main():
     parser.add_argument('--browser-viewer', action='store_true')
     parser.add_argument('--acceptance-delay-ms', type=int)
     parser.add_argument('--browser-fault', choices=[*spectator_browser.ADMISSION_FAILURES, 'viewer-departure', 'host-departure',
-                                                     *spectator_browser.REPLACEMENTS])
+                                                     *spectator_browser.REPLACEMENTS, spectator_browser.LIFECYCLE])
     args = parser.parse_args()
     if args.acceptance_delay_ms is not None and (not args.browser_viewer or not 1 <= args.acceptance_delay_ms <= 5000):
         parser.error('--acceptance-delay-ms requires browser viewing and a hold from 1 through 5000 ms')
-    if args.acceptance_delay_ms is not None and args.browser_fault in ['initial-state', 'room-identity']:
-        parser.error('--acceptance-delay-ms cannot be combined with admission rejection faults')
+    if args.acceptance_delay_ms is not None and args.browser_fault in [*spectator_browser.ADMISSION_FAILURES, spectator_browser.LIFECYCLE]:
+        parser.error('--acceptance-delay-ms cannot be combined with admission rejection or lifecycle faults')
     if args.browser_viewer and args.departure:
         parser.error('--departure is a native control; use --browser-fault for an exported departure')
     if args.late_signal and args.browser_fault:
@@ -223,6 +223,7 @@ def witness(args, evidence, cleanup_failures, scratch):
     if args.browser_viewer:
         sources.update({name: ROOT / 'scripts/reference' / name for name in spectator_browser.FILES})
         sources['browser_launcher'] = ROOT / 'scripts/reference/spectator_browser.py'
+        sources['browser_lifecycle'] = ROOT / 'scripts/reference/spectator_lifecycle.py'
         sources['browser_controller'] = ROOT / 'scripts/reference/browser/spectator.cjs'
         if args.acceptance_delay_ms is not None:
             sources['acceptance_controller'] = ROOT / 'scripts/reference/browser/spectator_acceptance.cjs'
@@ -321,6 +322,15 @@ def witness(args, evidence, cleanup_failures, scratch):
             runtime['session'] = secrets.token_hex(16)
             if args.late_signal:
                 runtime['late_signal'] = args.late_signal
+        restart_control = None
+        if args.browser_fault == spectator_browser.LIFECYCLE:
+            restart_control = Control(allowed_origin=export_server.url)
+            resources.callback(retire, cleanup_failures, 'restart_control', restart_control.close)
+            runtime['restart'] = {
+                'endpoint': runtime['endpoint'], 'control': restart_control.start(), 'host_token': restart_control.host_token,
+                'viewer_token': restart_control.viewer_token, 'identity': secrets.token_hex(32), 'key': secrets.token_hex(32),
+                'session': secrets.token_hex(16), 'browser_fault': None,
+            }
         runtime_path = project / 'runtime.json'
         runtime_path.write_text(json.dumps(runtime))
         runtime_path.chmod(0o600)
@@ -346,8 +356,8 @@ def witness(args, evidence, cleanup_failures, scratch):
         if args.browser_viewer:
             result = spectator_browser.execute(
                 runtime_path, export_server.url, browser_environment, args.output, control,
-                args.browser_fault or args.late_signal, args.acceptance_delay_ms)
-            if (not args.late_signal and args.browser_fault not in ['initial-state', 'room-identity']
+                args.browser_fault or args.late_signal, args.acceptance_delay_ms, restart_control=restart_control)
+            if (not args.late_signal and args.browser_fault not in [*spectator_browser.ADMISSION_FAILURES, spectator_browser.LIFECYCLE]
                     and (control.received < 1 or control.done is None)):
                 raise ValueError('browser authenticated acceptance or completion missing')
         else:

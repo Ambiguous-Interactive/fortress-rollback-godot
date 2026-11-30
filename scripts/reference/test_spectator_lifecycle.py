@@ -1,0 +1,69 @@
+"""Regression controls for the exported spectator lifecycle receipt."""
+import copy
+from struct import pack
+from types import SimpleNamespace
+import unittest
+
+from spectator_lifecycle import validate_boundaries
+
+
+def uuid(value):
+    return f'00000000-0000-0000-0000-{value:012d}'
+
+
+def observations():
+    digest = '12' * 32
+    old = {'room': uuid(1), 'host': uuid(2), 'viewer': uuid(3), 'identity': 'ab' * 32, 'key': 'ac' * 32}
+    fresh = {'room': uuid(5), 'host': uuid(6), 'viewer': uuid(7), 'identity': 'ad' * 32, 'key': 'ae' * 32}
+    first, second = (SimpleNamespace(admission=admission, received=1, done=done)
+                     for admission, done in [(old, None), (fresh, {'complete': True})])
+    expired = {
+        'donePostCount': 0, 'viewerSocketClosed': True, 'result': {
+            'passed': True, 'room': old['room'], 'viewer': old['viewer'], 'selected_host': old['host'], 'viewer_seated': False,
+            'frames': 42, 'compared': 42, 'tail_pending': 5, 'stalled': 3, 'simulations': 42, 'state': pack('<qqq', 42, 3989, 3997).hex(),
+            'before_timeout_us': 1, 'expiry_code': 12, 'expiry_peer_code': 23, 'accepted_at_expiry': 0, 'deadline_us': 10_000_025,
+            'tail_gap': {'end_frame': 48, 'missing_frame': 44, 'input_closed': False, 'liveness_time_us': 25},
+            'foreign': {'sender': uuid(4), 'sha256': digest, 'receive_code': 5, 'queued': 0, 'liveness_us': 25},
+            'late': {'sender': old['host'], 'sha256': digest, 'receive_code': 0, 'queued': 1, 'liveness_us': 25},
+        }
+    }
+    restarted = {
+        'viewerSocketClosed': True, 'result': {
+            'room': fresh['room'], 'viewer': fresh['viewer'], 'state': pack('<qqq', 48, 5400, 5208).hex(), 'stale_wire': {
+                'sender': fresh['host'], 'sha256': digest, 'receive_code': 4, 'queued': 0, 'before_playback': True,
+                'frame': 0, 'state': '00' * 24, 'liveness_before_us': 60, 'liveness_us': 60,
+            }
+        }
+    }
+    seats = {'host': {'tail_frame': 44, 'tail_sha256': digest, 'host_rollbacks': 47}, 'remote': {'player_uuid': uuid(4)}}
+    fresh_seats = {'host': {}, 'remote': {'player_uuid': uuid(8)}}
+    return expired, restarted, seats, fresh_seats, first, second
+
+
+class LifecycleTest(unittest.TestCase):
+    # Value: protects=gap, strict expiry, and fresh-lifetime evidence; fails_when=any can be forged or omitted; why_new=other rooms never expire at a queued tail; seam=receipt
+    def test_receipt_requires_each_observed_boundary(self):
+        valid = observations()
+        validate_boundaries(*valid)
+        for room, path, changed, message in [
+            (0, ['donePostCount'], 1, 'no completion before expiry'),
+            (0, ['result', 'simulations'], 43, 'stalled canonical state'),
+            (0, ['result', 'tail_gap', 'missing_frame'], 43, 'authenticated END and gap'),
+            (0, ['result', 'tail_gap', 'input_closed'], True, 'authenticated END and gap'),
+            (0, ['result', 'foreign', 'receive_code'], 0, 'foreign bytes'),
+            (0, ['result', 'foreign', 'liveness_us'], 26, 'unchanged liveness'),
+            (0, ['result', 'late', 'queued'], 0, 'queued at expiry'),
+            (0, ['result', 'late', 'sha256'], '34' * 32, 'queued at expiry'),
+            (0, ['result', 'accepted_at_expiry'], 1, 'exact expiry'),
+            (1, ['result', 'stale_wire', 'receive_code'], 0, 'retired bytes rejected'),
+            (1, ['result', 'stale_wire', 'liveness_us'], 61, 'retired row refreshed'),
+            (3, ['remote', 'player_uuid'], uuid(3), 'independently authorized lifetime'),
+        ]:
+            with self.subTest(path=path, changed=changed):
+                altered = copy.deepcopy(valid)
+                target = altered[room]
+                for key in path[:-1]:
+                    target = target[key]
+                target[path[-1]] = changed
+                with self.assertRaisesRegex(ValueError, message):
+                    validate_boundaries(*altered)

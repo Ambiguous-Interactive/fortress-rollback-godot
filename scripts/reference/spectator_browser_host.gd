@@ -5,6 +5,7 @@ const Stream = preload("res://addons/fortress_rollback/core/spectator_stream.gd"
 const Host = preload("res://addons/fortress_rollback/transport/signalfish_spectator_host.gd")
 const Envelope = preload("res://addons/fortress_rollback/transport/signalfish_relay_envelope.gd")
 const REMOTE_LAG: int = 3
+const GAP_FRAME: int = 44
 
 
 # Refuse the first packet for each lane. Both retries use the real socket.
@@ -12,6 +13,8 @@ class RefusingHost:
 	extends SDK
 	var refused: Dictionary = {}
 	var retried: Dictionary = {}
+	var hold_tail: bool = false
+	var held_tail: PackedByteArray
 
 	func send_game_data_binary(bytes: PackedByteArray) -> Error:
 		var lane: String = ""
@@ -19,6 +22,10 @@ class RefusingHost:
 			lane = "seated"
 		elif bytes.size() >= Stream.HEADER_BYTES and bytes.slice(0, 4) == "FRGS".to_ascii_buffer() and bytes[5] == Stream.ROW:
 			lane = "spectator"
+			if hold_tail and bytes.decode_u32(60) == GAP_FRAME:
+				held_tail = bytes.duplicate()
+				_show_held_tail()
+				return OK
 		if lane.is_empty() or retried.has(lane):
 			return super.send_game_data_binary(bytes)
 		if not refused.has(lane):
@@ -30,6 +37,12 @@ class RefusingHost:
 		if code == OK:
 			retried[lane] = bytes.duplicate()
 		return code
+	func _show_held_tail() -> void:
+		JavaScriptBridge.eval("window.fortressHeldTailRow=" + JSON.stringify(held_tail.hex_encode()))
+
+	func send_witness_row(packet: PackedByteArray) -> Error:
+		return super.send_game_data_binary(packet)
+
 
 	func verified_retries() -> bool:
 		return refused.size() == 2 and refused == retried and refused.spectator.decode_u32(60) == 0
@@ -71,6 +84,11 @@ func _run() -> void:
 		return
 	if not await _begin() or not await _provision():
 		return
+	var stale_row: String = runtime.get("stale_row", "")
+	if not stale_row.is_empty() and not await _reject_retired_row(stale_row.hex_decode()):
+		return
+	var lifecycle: bool = runtime.browser_fault == "lifecycle"
+	host_client.hold_tail = lifecycle
 	var host_departure: bool = runtime.browser_fault == "host-departure"
 	var viewer_departure: bool = runtime.browser_fault == "viewer-departure"
 	var boundary: int = DEPARTURE_FRAME if host_departure else FRAMES
@@ -110,7 +128,10 @@ func _run() -> void:
 		_fail("browser host finish")
 		return
 	var late_signal: String = runtime.get("late_signal", "")
-	if late_signal.is_empty():
+	if lifecycle:
+		if not await _exercise_tail(receipt):
+			return
+	elif late_signal.is_empty():
 		response = await _until("/done", not host_departure and not viewer_departure)
 		if response.status != 200:
 			return
@@ -200,6 +221,32 @@ func _advance_game() -> bool:
 	if viewer_left_frame < 0 and not _publish():
 		return false
 	return code == S.Code.OK
+
+
+func _reject_retired_row(packet: PackedByteArray) -> bool:
+	if host_client.send_witness_row(packet) != OK:
+		_fail("browser new host stale wire send")
+		return false
+	return await _wait(
+		func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressStaleRowRejected===true"),
+		"new viewer stale wire rejection"
+	)
+
+
+func _exercise_tail(receipt: Dictionary) -> bool:
+	var ready: Callable = func() -> bool:
+		return _service() and _publish() and JavaScriptBridge.eval("window.fortressReleaseTailRow===true")
+	if not await _wait(ready, "lost tail late-carrier release"):
+		return false
+	if host_client.held_tail.is_empty() or host_client.send_witness_row(host_client.held_tail) != OK:
+		_fail("browser host withheld row send")
+		return false
+	receipt["tail_sha256"] = Game.sha256(host_client.held_tail).hex_encode()
+	receipt["tail_frame"] = host_client.held_tail.decode_u32(60)
+	return await _wait(
+		func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressGapViewerAudited===true"),
+		"late carrier viewer audit"
+	)
 
 
 func _service_final_drain() -> bool:
