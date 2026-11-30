@@ -85,15 +85,18 @@ def pinned_projection(trace):
                 buffered[player].update((f, '00') for f in range(DELAY))
             if frame > projected[player]:
                 buffered[player][frame] = record['bytes']
+        if kind == ADVANCE:
+            # Report the installed prefix before admitting values at the next cursor.
+            rows.append(dict(record, confirmed_frame=min(projected)))
+            cursor = record['current_frame']
         for player, samples in enumerate(buffered):
             for frame in sorted(f for f in samples if f <= cursor):
                 rows.append(dict(kind='submit' if player == 0 else 'receive', player=player, frame=frame, bytes=samples.pop(frame)))
                 projected[player] = frame
-        if kind == ADVANCE:
-            # Report only the confirmed prefix currently installed in the pin.
-            rows.append(dict(record, confirmed_frame=min(projected)))
-            cursor = record['current_frame']
-    return dict(format=trace['format'], operations=rows)
+    deferred = [dict(player=player, frame=frame, bytes=value) for player, samples in enumerate(buffered) for frame, value in sorted(samples.items())]
+    if [(sample['player'], sample['frame']) for sample in deferred] != [(0, FRAMES + DELAY - 1)]:
+        raise ValueError(f'{NAME}: unexpected deferred inputs at cursor {cursor}: {deferred}')
+    return dict(format=trace['format'], operations=rows), deferred
 
 
 def tla(value):

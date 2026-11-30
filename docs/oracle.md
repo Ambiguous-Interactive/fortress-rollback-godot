@@ -219,13 +219,15 @@ advance moves the cursor to nineteen and confirms through frame eighteen.
 | Exact scheduling trace | 76 transitions, 77 distinct states |
 | Changed scheduled stamp | Rejected transition 1 |
 | Substituted accepted retry | Rejected transition 57 |
-| Pinned rollback projection | 135 transitions, 136 distinct states |
+| Pinned rollback projection | 136 transitions, 137 distinct states |
 
 The pinned model only accepts local rows at its cursor and remote rows at or
 behind it. The projection holds scheduled values and future receipts until
-those actions permit the stamp. It installs neutral padding by the same rule,
-projects retries as stutters and compares the confirmed prefix installed so
-far. The pinned actions check SAVE, LOAD, fresh advance, resimulation and
+those actions permit the stamp, including the final local row at cursor
+nineteen. The receipt records one deferred input, the local sample stamped
+for frame twenty, beyond the final cursor. The projection installs neutral
+padding by the same rule, projects retries as stutters and compares the
+confirmed prefix installed so far. The pinned actions check SAVE, LOAD, fresh advance, resimulation and
 completion. The adapter retains an already recorded prediction during this
 witness's resimulation. TLC checks the pin's type and safety invariants.
 

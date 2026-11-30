@@ -173,8 +173,10 @@ def run(args):
     cases = {name: run_case(name, authored, original, repairs, args.output / name, engine, jar, upstream)
              for name, authored, original, repairs in schedules(revision)}
     delayed, evidence = rollback_delay.run_case(revision, args.output / rollback_delay.NAME, engine, jar)
-    rows, repairs = project(rollback_delay.pinned_projection(delayed))
+    projected, deferred = rollback_delay.pinned_projection(delayed)
+    rows, repairs = project(projected)
     evidence['pinned_projection'] = check(rows, args.output / rollback_delay.NAME / 'pinned', jar, upstream, rollback_delay.FRAMES)
+    evidence['pinned_projection']['deferred_inputs'] = deferred
     if repairs != [(rollback_delay.EARLY_LOAD, 1), (rollback_delay.WRAPPED_LOAD, MAX_PREDICTION - 1)]:
         raise ValueError(f'{rollback_delay.NAME}: unexpected projected recovery {repairs}')
     evidence['repairs'] = [{'load': load, 'depth': depth} for load, depth in repairs]
