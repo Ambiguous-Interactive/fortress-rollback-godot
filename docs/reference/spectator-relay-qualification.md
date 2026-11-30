@@ -318,14 +318,18 @@ to open a fourth Chromium context after the observed departure. The pinned
 SDK must assign a fresh identity in the same room while the original surviving
 sockets stay live. The new participant replays the original room or viewer
 registration. The application control returns HTTP 409 `occupied`.
-The original exact ACCEPT returns HTTP 403 `wrong_lifetime`.
+The host capability attempts to admit the actual replacement UUID. HTTP 400
+`invalid_admission` refuses the change, and the original viewer capability reads
+back the same selected admission. The original exact ACCEPT returns HTTP 403
+`wrong_lifetime`.
 The host replacement also checks that `/take` returns an empty result.
 
 A replacement host sends the original buffered row to the surviving viewer.
 For a viewer replacement, the original host sends the same observed row to the
 replacement socket. The receiving SDK reports the expected sender and original
-bytes. The original playback remains terminated after replay. Both original seats
-retain their canonical input checks and the replacement socket closes. The receipt
+bytes. The original viewer proves playback remains terminated while the
+replacement socket is still live. The surviving seat also verifies its original
+confirmation before the controller closes the replacement socket. The receipt
 records the adopted SDK room identity, both participant identities and the row hash.
 
 Pass `--late-signal SIGNAL` with `--browser-viewer` to inject one SDK callback

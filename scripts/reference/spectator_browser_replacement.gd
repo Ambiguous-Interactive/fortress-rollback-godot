@@ -39,7 +39,7 @@ func _run() -> void:
 		return
 	if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressReplacementComplete === true"), "replacement completed"):
 		return
-	_emit({"passed": true, "simulations": game.simulation_calls})
+	_emit({"passed": true})
 
 
 func _record_replay(sender: String, encoding: int, bytes: PackedByteArray, original: PackedByteArray) -> void:

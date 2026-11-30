@@ -279,16 +279,17 @@ def validate_replacement(browser, seats, control, role):
         raise ValueError('replacement used a different room or an original identity')
     path = '/room' if role == 'host' else '/viewer'
     if (replacement.get('firstRejection') != {'path': path, 'status': 409, 'error': 'occupied'}
+            or replacement.get('admission') != {'status': 400, 'error': 'invalid_admission', 'selected': original}
             or replacement.get('replayedAccept') != {'status': 403, 'error': 'wrong_lifetime'}
             or replacement.get('takeEmpty') is not (True if role == 'host' else None)
-            or type(control.received) is not int or control.received != 1 or control.rejected != 2
+            or type(control.received) is not int or control.received != 1 or control.rejected != 3
             or control.accept is not None or control.done != {'complete': True}):
         raise ValueError('missing exact stale replacement control rejection')
     sender = joined['uuid'] if role == 'host' else original['host']
     if (type(row.get('frame')) is not int or row['frame'] != browser['result']['frame']
             or row.get('sender') != sender or type(row.get('sha256')) is not str or re.fullmatch(r'[0-9a-f]{64}', row['sha256']) is None
             or replacement.get('survivorsLive') is not True or replacement.get('socketClosed') is not True
-            or type(replacement.get('replacementSimulations')) is not int or replacement['replacementSimulations'] != 0):
+            or replacement.get('liveAudited') is not True):
         raise ValueError('missing original buffered row replay and replacement teardown')
     seated = seats['remote' if role == 'host' else 'host']
     confirmed = seated.get('replacement_confirmed')

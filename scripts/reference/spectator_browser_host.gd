@@ -255,13 +255,27 @@ func _hold_for_replacement() -> bool:
 	if client.send_game_data_binary(bytes) != OK:
 		_fail("original host SDK row send")
 		return false
-	if not await _wait(func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressReplacementComplete === true"), "replacement viewer completed"):
+	if not await _wait(_live_replacement_viewer, "replacement viewer observed"):
 		return false
 	if peer.status().confirmed_frame != confirmed or game.canonical_bytes() != canonical or publication.status().code != Transport.Code.WRONG_STATE:
 		_fail("replacement viewer changed the original seated history")
 		return false
-	JavaScriptBridge.eval("window.fortressSeatedReplacementConfirmed=" + str(confirmed))
-	return true
+	JavaScriptBridge.eval("window.fortressSeatedReplacementConfirmed=%d;window.fortressReplacementAudited=true" % confirmed)
+	return await _wait(func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressReplacementComplete === true"), "replacement viewer completed")
+
+
+func _live_replacement_viewer() -> bool:
+	if not _service():
+		return false
+	var replacement_uuid: String = String(JavaScriptBridge.eval("window.fortressReplacementAudit || ''"))
+	if replacement_uuid.is_empty() or replacement_uuid == viewer_uuid:
+		return false
+	var active: bool = false
+	for spectator: RefCounted in client.get_spectators():
+		if spectator.id == viewer_uuid:
+			return false
+		active = active or spectator.id == replacement_uuid
+	return active
 
 
 func _viewer_left(uuid: String, _reason: int, _spectators: Array) -> void:

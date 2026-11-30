@@ -75,26 +75,28 @@ class SpectatorBrowserTests(unittest.TestCase):
             with self.subTest(role=role):
                 host = role == 'host'
                 control = SimpleNamespace(admission=original, room={'code': 'original'}, viewer={'viewer': original['viewer']},
-                                          received=1, rejected=2, accept=None, done={'complete': True})
+                                          received=1, rejected=3, accept=None, done={'complete': True})
                 seats = {'remote': {'replacement_confirmed': 19, 'replacement_uuid': ids[3]}} if host else {'host': {'replacement_confirmed': 16}}
                 observed = {'role': role, 'original': original,
                             'joined': {'room': ids[0], 'uuid': ids[3], 'code': 'original', 'seated': host},
                             'row': {'frame': 8, 'sender': ids[3] if host else ids[1], 'sha256': '03' * 32},
-                            'survivorsLive': True, 'socketClosed': True, 'replacementSimulations': 0,
+                            'survivorsLive': True, 'socketClosed': True, 'liveAudited': True,
                             **({'takeEmpty': True} if host else {}),
                             'firstRejection': {'path': '/room' if host else '/viewer', 'status': 409, 'error': 'occupied'},
+                            'admission': {'status': 400, 'error': 'invalid_admission', 'selected': original},
                             'replayedAccept': {'status': 403, 'error': 'wrong_lifetime'}}
                 good = {'replacement': observed, 'result': {'frame': 8}}
                 validate_replacement(good, seats, control, role)
                 for group, key, value in [('joined', 'uuid', original[role]), ('joined', 'room', 'foreign'),
                                           ('firstRejection', 'error', 'unauthorized'), ('replayedAccept', 'status', 200),
+                                          ('admission', 'status', 200), ('admission', 'selected', {'host': ids[3]}),
                                           ('row', 'sender', original['viewer']), ('row', 'frame', 7), ('row', 'sha256', 'missing')]:
                     with self.subTest(observation=key):
                         changed = deepcopy(good)
                         changed['replacement'][group][key] = value
                         with self.assertRaises(ValueError):
                             validate_replacement(changed, seats, control, role)
-                for key in ['survivorsLive', 'socketClosed']:
+                for key in ['survivorsLive', 'socketClosed', 'liveAudited']:
                     with self.subTest(observation=key):
                         changed = deepcopy(good)
                         changed['replacement'][key] = False

@@ -417,6 +417,9 @@ func _depart_buffered_viewer() -> void:
 		if relay.poll(_now()).code != T.Code.WRONG_STATE or not _playback_is_stopped(stopped, frame, before, simulations):
 			_fail("replacement changed the original terminal playback")
 			return
+		JavaScriptBridge.eval("window.fortressReplacementAudited=true")
+		if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressReplacementComplete === true")):
+			return
 	completed = true
 	JavaScriptBridge.eval("window.fortressSpectatorResult=" + JSON.stringify({
 		"passed": true, "departure": "host" if lost_host else "viewer", "socket_departed": socket_departed,
@@ -448,4 +451,4 @@ func _hold_for_replacement(frame: int) -> bool:
 	JavaScriptBridge.eval(
 		"window.fortressReplacementState=" + JSON.stringify({"room": admission.room, "host": admission.host, "viewer": viewer_uuid, "row": replay_row.hex_encode(), "frame": frame})
 	)
-	return await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressReplacementComplete === true"))
+	return await _wait(func() -> bool: return JavaScriptBridge.eval("typeof window.fortressReplacementAudit === 'string'"))
