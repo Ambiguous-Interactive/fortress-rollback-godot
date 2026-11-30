@@ -55,6 +55,7 @@ var local_index: int = 0
 var membership_frozen: bool = false
 var tearing_down: bool = false
 var mixed_enabled: bool = false
+var restore_pair: bool = false
 var frame_count: int = 40
 var recording_pressure: bool = false
 var asymmetric: Asymmetric = Asymmetric.new()
@@ -94,6 +95,7 @@ func _ready() -> void:
 	process_missing = JavaScriptBridge.eval("window.fortressDropProcessMissing || false")
 	second_departure = JavaScriptBridge.eval("window.fortressDropSecond || false")
 	mixed_enabled = JavaScriptBridge.eval("window.fortressMixed || false")
+	restore_pair = JavaScriptBridge.eval("window.fortressRestorePair || false")
 	endpoint = JavaScriptBridge.eval("window.fortressEndpoint")
 	player_count = int(JavaScriptBridge.eval("window.fortressPlayers"))
 	local_index = int(JavaScriptBridge.eval("window.fortressLocal"))
@@ -106,7 +108,7 @@ func _run() -> void:
 	var ok: bool = await Setup.new().run(self, player_count)
 	if not clients.is_empty():
 		local_uuid = clients[0].get_player_id()
-	if not asymmetric.mode.is_empty():
+	if restore_pair or not asymmetric.mode.is_empty():
 		JavaScriptBridge.eval("document.body.dataset.fortressUuid = " + JSON.stringify(local_uuid))
 	if ok: ok = await _play(player_count)
 	if ok and _rendered != null:
@@ -142,6 +144,8 @@ func _run() -> void:
 		if not await _wait_cleanup("window.fortressTeardownReady || false"):
 			ok = false
 			errors.append("teardown_barrier")
+	if ok and restore_pair:
+		ok = mixed.check_restoration_identity(self)
 	if not records.is_empty() and not asymmetric.mode.is_empty():
 		# The healthy endpoint may admit another relay input while waiting for teardown.
 		records[0]["mixed"] = mixed.report()
@@ -186,6 +190,8 @@ func _play(count: int) -> bool:
 	JavaScriptBridge.eval("window.fortressFaultActive = true")
 	for frame: int in frame_count:
 		if frame < asymmetric.cursor: continue
+		if restore_pair and frame == 16 and not await mixed.wait_for_restoration(self):
+			return false
 		if asymmetric.is_phase(frame):
 			if not await asymmetric.run(self, frame): return false
 			if asymmetric.mode == "withheld":
@@ -237,9 +243,10 @@ func _play(count: int) -> bool:
 	if mixed_enabled:
 		recording = await Recording.new().run(self, count)
 		if recording.is_empty() or not _healthy(true): return false
+	if restore_pair and not mixed.check_restoration_identity(self): return false
 	var row: Dictionary = {"players": count, "frames_submitted": frame_count, "minimum_confirmed": minimum_confirmed, "canonical_comparisons": comparisons,
 		"direct": _transport_totals(), "rollback_loads": games[0].loads, "active_comparisons": active_comparisons,
-		"mixed": mixed.report() if mixed_enabled and asymmetric.mode.is_empty() else {}}
+		"mixed": mixed.report(self) if mixed_enabled and asymmetric.mode.is_empty() else {}}
 	if mixed_enabled:
 		row["recording"] = recording
 	if not asymmetric.mode.is_empty():

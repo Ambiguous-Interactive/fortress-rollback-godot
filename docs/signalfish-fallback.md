@@ -187,13 +187,16 @@ python3 scripts/reference/signalfish_webrtc_probe.py \
   --output .cache/reference/results/signalfish-webrtc
 ```
 
-A separate physical-outage room closes the exact destination's actual unreliable
-channel at source frame four. Godot removes that link and closes its companion
-channels. Both ends keep relay service through final confirmation; healthy links
-continue direct service. The same original-input, rollback, overlap, queue and
-teardown gates apply. No replacement channel is created during this workload.
+The physical-outage rooms close the selected destination's actual unreliable
+channel at source frame four. With SDK pair recovery disabled, both ends stay on
+relay through final confirmation. With recovery enabled, both ends receive
+addressed original game inputs over relay while the old channel is closed.
+They then exchange original game inputs on a new reciprocal direct channel
+with fresh ICE credentials. Healthy links keep their original direct channels.
+The generation, frozen roster, rollback identity and confirmed history persist
+through the switch. Run the two cases with `--label mixed-close --label mixed-restore`.
 
-The `mixed`, `mixed-default` and `mixed-close` rooms also export each endpoint's
+The `mixed`, `mixed-default`, `mixed-close` and `mixed-restore` rooms also export each endpoint's
 40-frame recording. Final receipt service uses recovery without submitting another
 local input or advancing gameplay. The witness captures the final boundary, decodes
 each endpoint's own bytes and replays all original confirmed inputs and statuses.
@@ -206,9 +209,8 @@ This short-match recording check does not establish input-ring reuse, sustained
 relay send refusal or unchanged-source recording parity. Those remain in
 [recording acceptance](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/256).
 
-This scoped witness does not establish ICE restoration, relay congestion,
-SDK-driven channel replacement, relay-to-mesh server replans, browser
-suspension or server restart. These remain
+In-place ICE restart, sustained relay congestion, relay-to-mesh server replans
+and browser lifecycle qualification remain
 [S4 follow-up work](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38)
 and [live recovery acceptance](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75).
 Firefox, WebKit, mixed browsers and sustained release workloads remain in S5.

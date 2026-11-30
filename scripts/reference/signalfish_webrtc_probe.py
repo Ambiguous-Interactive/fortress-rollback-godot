@@ -37,7 +37,7 @@ from signalfish_live_probe import (build_cargo, extract, native_inventory, sourc
 from signalfish_probe import inventory
 from run import capture
 from web_templates import web_template_archive
-from wire import validate_original_input
+from wire import decode_relay_carrier, validate_original_input
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import host_capacity  # noqa: E402
@@ -47,7 +47,7 @@ HOST_WAIT_SECONDS = 900.0
 # Overlapped labels print completion lines from wave threads; one lock keeps
 # each line whole on the shared stderr stream.
 PRINT_LOCK = threading.Lock()
-LABELS = ('clean', 'faults', 'corrupt', 'default', 'mixed', 'mixed-default', 'mixed-disabled', 'mixed-close', 'peer-drop', 'peer-drop-corrupt', 'peer-drop-close',
+LABELS = ('clean', 'faults', 'corrupt', 'default', 'mixed', 'mixed-default', 'mixed-disabled', 'mixed-close', 'mixed-restore', 'peer-drop', 'peer-drop-corrupt', 'peer-drop-close',
           'peer-drop-answer', 'peer-drop-relay', 'peer-drop-missing', 'peer-drop-missing-lost', 'peer-drop-donor-process', 'peer-drop-commit',
           'peer-drop-second', 'peer-drop-overlap', 'peer-drop-second-after-ack', 'peer-drop-second-last-turn',
           'peer-drop-rollback', 'peer-drop-foreign',
@@ -58,12 +58,14 @@ LABELS = ('clean', 'faults', 'corrupt', 'default', 'mixed', 'mixed-default', 'mi
 def validate_engine(engine, expected):
     if digest(engine) != expected:
         raise ValueError("supplied engine differs from pinned editor archive")
-def validate_browser(result, faults, mixed=False, default_budgets=False, physical_close=False, expected_engine=None):
+def validate_browser(result, faults, mixed=False, default_budgets=False, physical_close=False, expected_engine=None, restore_pair=False):
     if (not isinstance(result, dict) or result.get('passed') is not True or result.get('browser') not in ('chromium/chromium', 'firefox/firefox', 'chromium/firefox')
             or type(result.get('browser_instances')) is not int or result['browser_instances'] != 2
             or result.get('faults') is not faults or result.get('corrupt') is not False or result.get('errors') != []
             or result.get('physicalClose', False) is not physical_close or result.get('mixed', False) is not mixed or result.get('mixedDefault', False) is not default_budgets):
         raise ValueError('browser WebRTC witness failed or incomplete')
+    if result.get('restorePair', False) is not restore_pair:
+        raise ValueError('physical restoration witness label differs')
     records = result.get('records')
     if not isinstance(records, list) or len(records) != 3:
         raise ValueError('WebRTC player-count inventory incomplete')
@@ -71,6 +73,8 @@ def validate_browser(result, faults, mixed=False, default_budgets=False, physica
         if type(record.get('players')) is not int or record['players'] != count or len(record.get('peers', [])) != count:
             raise ValueError('WebRTC peer inventory incomplete')
         for index, peer in enumerate(record['peers']):
+            affected = restore_pair and any(channel.get('physicalCloseFrame') is not None for channel in peer.get('rtc', {}).get('channels', []))
+            link_count = count - 1 + int(affected)
             witness = peer.get('result', {})
             rows = witness.get('records')
             if (witness.get('passed') is not True or type(witness.get('binary_receives')) is not int
@@ -92,21 +96,21 @@ def validate_browser(result, faults, mixed=False, default_budgets=False, physica
                 raise ValueError('direct packet delivery unobserved')
             rtc = peer.get('rtc', {})
             teardown = rtc.get('teardown', {})
-            if (type(teardown.get('channels')) is not int or teardown['channels'] != 3 * (count - 1)
+            if (type(teardown.get('channels')) is not int or teardown['channels'] != 3 * link_count
                     or type(teardown.get('connections_created')) is not int or teardown['connections_created'] < count - 1
                     or type(teardown.get('connections')) is not int or teardown['connections'] != teardown['connections_created']):
                 raise ValueError('actual browser data channels or ICE connections survived teardown')
             channels = rtc.get('channels')
-            if not isinstance(channels, list) or len(channels) != 3 * (count - 1):
+            if not isinstance(channels, list) or len(channels) != 3 * link_count:
                 raise ValueError('actual browser data-channel inventory incomplete')
             for channel in channels:
                 if (not isinstance(channel, dict) or type(channel.get('id')) is not int or channel['id'] not in (1, 2, 3)
                         or any(type(channel.get(key)) is not int or channel[key] < 0 for key in ('sent', 'received'))):
                     raise ValueError('browser channel identity or packet counts invalid')
-            if any(sum(channel['id'] == channel_id for channel in channels) != count - 1 for channel_id in (1, 2, 3)):
+            if any(sum(channel['id'] == channel_id for channel in channels) != link_count for channel_id in (1, 2, 3)):
                 raise ValueError('browser default channel IDs incomplete')
             used = [channel for channel in channels if channel.get('sent', 0) > 0 or channel.get('received', 0) > 0]
-            if len(used) != count - 1:
+            if len(used) != link_count:
                 raise ValueError('a direct peer channel was not exercised')
             for channel in used:
                 if (channel.get('id') != 3 or channel.get('ordered') is not False or channel.get('negotiated') is not True
@@ -119,7 +123,7 @@ def validate_browser(result, faults, mixed=False, default_budgets=False, physica
                 if type(rtc.get(key)) is not int or (rtc[key] < 1 if faults else rtc[key] != 0):
                     raise ValueError('data-channel fault controls unobserved')
             if mixed:
-                validate_mixed_peer(row, rtc, index, count, default_budgets, physical_close)
+                validate_mixed_peer(row, rtc, index, count, default_budgets, physical_close, restore_pair)
                 validate_recording(row.get('recording'), count, expected_engine)
                 if row['mixed']['accepted_binary'] > witness['binary_receives']:
                     raise ValueError('addressed receipts exceed physical binary receipts')
@@ -128,14 +132,16 @@ def validate_browser(result, faults, mixed=False, default_budgets=False, physica
         if mixed and sum(peer['result']['records'][0]['mixed']['accepted_binary'] for peer in record['peers']) < 2:
             raise ValueError('addressed relay packets and overlapping delivery missing')
         if mixed: validate_overlap(record['peers'])
-        if physical_close: validate_physical_close(record['peers'])
+        if physical_close: validate_physical_close(record['peers'], restore_pair)
+        if restore_pair: validate_restored_pair(record['peers'])
     return result
 
-def validate_mixed_peer(row, rtc, index, count, default_budgets, physical_close):
+def validate_mixed_peer(row, rtc, index, count, default_budgets, physical_close, restore_pair):
     state = row.get('mixed', {})
     closed = [channel for channel in rtc['channels'] if channel.get('physicalCloseFrame') is not None] if physical_close else []
     work_budget = 8 if default_budgets else 32
-    for key, expected in [('route_budget', 8), ('send_budget', work_budget), ('receive_budget', work_budget), ('caller_pending', 0), ('relay_peers', len(closed))]:
+    expected_routes = 0 if restore_pair else len(closed)
+    for key, expected in [('route_budget', 8), ('send_budget', work_budget), ('receive_budget', work_budget), ('caller_pending', 0), ('relay_peers', expected_routes)]:
         if type(state.get(key)) is not int or state[key] != expected:
             raise ValueError('mixed transport budget or final ownership invalid')
     for key in ('maximum_pending', 'maximum_relay_pending', 'maximum_relay_received'):
@@ -175,15 +181,15 @@ def validate_mixed_peer(row, rtc, index, count, default_budgets, physical_close)
         if type(channel.get('restoredSent')) is not int or channel['restoredSent'] < 1:
             raise ValueError('physical direct sends after restoration missing')
 
-def validate_physical_close(peers):
+def validate_physical_close(peers, restore_pair=False):
     overlap = peers[0]['result']['records'][0]['mixed']['overlap']
     recipient = next(index for index, peer in enumerate(peers) if peer['result']['records'][0]['mixed']['uuid'] == overlap['recipient'])
     for index, peer in enumerate(peers):
         state, rtc = peer['result']['records'][0]['mixed'], peer['rtc']
         affected = index in (0, recipient)
         closed = [channel for channel in rtc['channels'] if channel.get('physicalCloseFrame') is not None]
-        if len(closed) != int(affected) or state.get('switched') is not affected or state.get('restored') is not False:
-            raise ValueError('physical outage must retain exactly the closed pair on relay')
+        if len(closed) != int(affected) or state.get('switched') is not affected or state.get('restored') is not (affected and restore_pair):
+            raise ValueError('physical outage did not have the expected relay and restoration outcome')
         for channel in rtc['channels']:
             initiated = channel.get('closeInitiatedFrame')
             if channel in closed:
@@ -200,15 +206,107 @@ def validate_physical_close(peers):
                     raise ValueError('closed pair does not match the correlated original input')
             elif initiated is not None:
                 raise ValueError('unexpected physical close initiator')
-            elif channel['id'] == 3 and (type(channel.get('mixedSent')) is not int or channel['mixedSent'] < 1):
-                raise ValueError('healthy links lost physical direct service during outage')
+            elif channel['id'] == 3 and not (restore_pair and affected and channel is rtc['channels'][-1]):
+                if type(channel.get('mixedSent')) is not int or channel['mixedSent'] < 1:
+                    raise ValueError('healthy links lost physical direct service during outage')
         if affected and (type(rtc.get('binarySent')) is not int or rtc['binarySent'] < 2
                          or state['accepted_binary'] < 2):
             raise ValueError('closed pair did not continue bidirectional physical relay traffic')
 
-def validate_payloads(values):
+def ordered_packets(events, max_bytes=1024):
+    if not isinstance(events, list) or len(events) > 256:
+        raise ValueError('restoration packet inventory exceeds its capture limit')
+    packets = {}
+    previous = 0
+    for observation in events:
+        if not isinstance(observation, list) or len(observation) != 2 or type(observation[0]) is not int or observation[0] <= previous:
+            raise ValueError('restoration packet order invalid')
+        previous, payload = observation
+        validate_payloads([payload], max_bytes)
+        packets[previous] = bytes.fromhex(payload)
+    return packets
+
+
+def reciprocal_ice(left, right):
+    return bool(left.get('local') and left.get('remote') and left['local'] == right.get('remote') and left['remote'] == right.get('local'))
+
+
+def validate_restored_pair(peers):
+    states = [peer['result']['records'][0]['mixed'] for peer in peers]
+    identities = [state['uuid'] for state in states]
+    recipient = identities.index(states[0]['overlap']['recipient'])
+    room = states[0]['restoration_room']
+    if (not room.get('generation') or not room.get('room_id') or room.get('roster') != sorted(identities)
+            or room.get('session') != bytes([len(peers)] * 16).hex()):
+        raise ValueError('frozen restoration room identity differs')
+
+    def original(payload, source, description, first_frame=3):
+        sender = identities[source]
+        validate_original_input(payload, len(peers), sender, room['roster'].index(sender), source, 40, (first_frame, 40), description)
+
+    replacements = []
+    for index, (peer, state) in enumerate(zip(peers, states)):
+        observed = state['restoration_room']
+        if (type(observed.get('revision')) is not int or observed['revision'] < 1 or state.get('restored_room') != observed
+                or any(observed.get(field) != room[field] for field in ('generation', 'session', 'room_id', 'roster'))):
+            raise ValueError('peer restoration room identity differs')
+        inputs = ordered_packets(peer['rtc'].get('restorationRelay'), 1200)
+        if index not in (0, recipient):
+            if inputs:
+                raise ValueError('healthy direct peer received relay gameplay')
+            continue
+        remote = recipient if index == 0 else 0
+        channels = peer['rtc']['channels']
+        old = next(channel for channel in channels if channel.get('physicalCloseFrame') is not None)
+        replacement = channels[-1]
+        prior, new = old['input'], replacement['input']
+        closed_at, opened_at = prior.get('close'), new.get('open')
+        if (type(closed_at) is not int or type(opened_at) is not int or not 0 < closed_at < opened_at
+                or not prior['local'] or not prior['remote'] or not new['local'] or not new['remote']
+                or new['local'] == prior['local'] or new['remote'] == prior['remote'] or replacement.get('physicalCloseFrame') is not None):
+            raise ValueError('replacement direct channel does not follow the physical close with fresh ICE credentials')
+        relay_during_outage = False
+        for order, carrier in inputs.items():
+            sender, payload, _, _ = decode_relay_carrier(carrier)
+            envelope = bytes.fromhex(payload)
+            if (sender != identities[remote].replace('-', '') or envelope[:5] != b'FSR1\x01' or envelope[5:21].hex() != room['session']
+                    or envelope[21:37].hex() != sender or envelope[37:53].hex() != identities[index].replace('-', '')
+                    or int.from_bytes(envelope[53:57], 'little') != len(envelope) - 57):
+                raise ValueError('restoration relay packet arrived outside the affected pair')
+            original(envelope[57:], remote, 'restoration relay')
+            relay_during_outage |= closed_at < order < opened_at
+        if not relay_during_outage:
+            raise ValueError('affected pair did not receive addressed relay gameplay during the physical outage')
+        for channel in channels:
+            if channel['id'] != 3 or channel is old or channel is replacement:
+                continue
+            healthy = channel['input']
+            partners = [source for source, other in enumerate(peers) if source != index
+                        for link in other['rtc']['channels'] if link['id'] == 3 and reciprocal_ice(healthy, link['input'])]
+            if len(partners) != 1 or partners[0] == remote:
+                raise ValueError('healthy direct channel lacks its original reciprocal peer')
+            for direction, source in (('sent', index), ('received', partners[0])):
+                gameplay = [payload for order, payload in ordered_packets(healthy[direction]).items() if closed_at < order < opened_at]
+                if not gameplay:
+                    raise ValueError('healthy channel did not carry gameplay during the physical outage')
+                for payload in gameplay:
+                    original(payload, source, 'healthy direct', first_frame=0)
+        observations = []
+        for direction in ('sent', 'received'):
+            observations.append({payload for order, payload in ordered_packets(new[direction]).items() if order > opened_at})
+        replacements.append((index, new, *observations))
+    for (source, sender, sent, _), (_, receiver, _, received) in (replacements, list(reversed(replacements))):
+        if not reciprocal_ice(sender, receiver):
+            raise ValueError('replacement channels are not reciprocal')
+        if not (shared := sent.intersection(received)):
+            raise ValueError('replacement direct game input did not cross the physical pair')
+        for payload in shared:
+            original(payload, source, 'restored direct')
+
+
+def validate_payloads(values, max_bytes=1024):
     if (not isinstance(values, list) or len(values) > 128 or any(not isinstance(value, str)
-            or not 2 <= len(value) <= 2048 or len(value) % 2 or not re.fullmatch('[0-9a-f]+', value) for value in values)):
+            or not 2 <= len(value) <= max_bytes * 2 or len(value) % 2 or not re.fullmatch('[0-9a-f]+', value) for value in values)):
         raise ValueError('bounded physical packet inventory invalid')
 
 def validate_overlap(peers):
@@ -401,7 +499,8 @@ def main():
         for suffix in ('version', 'import', 'clock-test', 'export', 'clean', 'faults', 'corrupt', 'clean-events',
                        'faults-events', 'corrupt-events', 'default', 'default-events', 'mixed', 'mixed-events',
                        'recording-pressure', 'recording-pressure-events', 'recording-asymmetric', 'recording-asymmetric-events',
-                       'mixed-default', 'mixed-default-events', 'mixed-disabled', 'mixed-disabled-events', 'mixed-close', 'mixed-close-events',
+                       'mixed-default', 'mixed-default-events', 'mixed-disabled', 'mixed-disabled-events',
+                       'mixed-close', 'mixed-close-events', 'mixed-restore', 'mixed-restore-events',
                        'peer-drop', 'peer-drop-events', 'peer-drop-corrupt', 'peer-drop-corrupt-events',
                        'peer-drop-close', 'peer-drop-close-events', 'peer-drop-answer', 'peer-drop-answer-events', 'peer-drop-relay', 'peer-drop-relay-events',
                        'peer-drop-missing', 'peer-drop-missing-events', 'peer-drop-missing-lost', 'peer-drop-missing-lost-events',
@@ -715,7 +814,9 @@ def main():
                                 result = validate_restore_control(json.loads(output), label)
                             else:
                                 result = validate_browser(json.loads(output), faults, mixed=label.startswith('mixed'),
-                                                          default_budgets=label == 'mixed-default', physical_close=label == 'mixed-close', expected_engine=recording_engine)
+                                                          default_budgets=label == 'mixed-default',
+                                                          physical_close=label in ('mixed-close', 'mixed-restore'), expected_engine=recording_engine,
+                                                          restore_pair=label == 'mixed-restore')
                         with PRINT_LOCK:
                             print(f'{version} {label} passed in {time.monotonic() - started:.0f}s', file=sys.stderr, flush=True)
                         control = label if label in ('corrupt', 'default', 'mixed-disabled', 'peer-drop-corrupt',

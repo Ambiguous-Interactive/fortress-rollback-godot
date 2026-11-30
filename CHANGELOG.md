@@ -38,6 +38,8 @@
 
 ### Fixed
 
+- Fix direct link recovery in the online GDScript example. Matches can continue over relay while a closed WebRTC link returns to direct play. [Recovery guide](docs/signalfish-fallback.md#evidence-and-remaining-work)
+
 - Distinguish incomplete browser trace capture from a missing relay observation when diagnosing an expiry. [Native browser diagnostics](docs/native-backend-migration.md)
 
 - Retry the selected development CLI release when npm reports HTTP 404 for its exact archive. [Installer diagnostics](.devcontainer/README.md#native-cli-install-timeouts)

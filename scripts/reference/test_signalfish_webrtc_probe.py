@@ -456,7 +456,7 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
         overlap = ast.dump(waves[0].args[1])
         self.assertEqual(overlap, ast.dump(ast.parse("pair == ('chromium', 'chromium')", mode='eval').body),
                          'only the exact all-chromium pair may overlap; headed pairs must stay serial')
-        expected_rooms = {'clean': 3, 'faults': 3, 'mixed': 3, 'mixed-default': 3, 'mixed-close': 3,
+        expected_rooms = {'clean': 3, 'faults': 3, 'mixed': 3, 'mixed-default': 3, 'mixed-close': 3, 'mixed-restore': 3,
                           'corrupt': 1, 'default': 1, 'mixed-disabled': 1, 'recording-pressure': 1, 'recording-asymmetric': 3,
                           'peer-drop': 1, 'peer-drop-corrupt': 1, 'peer-drop-close': 1,
                           'peer-drop-answer': 1, 'peer-drop-relay': 1, 'peer-drop-missing': 1,
@@ -507,7 +507,7 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
             self.assertLessEqual(peak, webrtc_runner.MAX_CONCURRENT_PLAYERS)
 
     def test_direct_label_lists_bind_the_runner_tables(self):
-        expected = sorted(set(webrtc_runner.ROOM_COUNTS) - {'mixed', 'mixed-default', 'mixed-close', 'recording-pressure', 'recording-asymmetric'})
+        expected = sorted(set(webrtc_runner.ROOM_COUNTS) - {'mixed', 'mixed-default', 'mixed-close', 'mixed-restore', 'recording-pressure', 'recording-asymmetric'})
         import qualification_transport
         self.assertCountEqual([label for labels in qualification_transport.TRANSPORT.values() for label in labels], webrtc_runner.ROOM_COUNTS)
         text = (ROOT / '.github/workflows/nightly.yml').read_text()
@@ -525,7 +525,7 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
 
     def test_direct_job_counts_documented_in_jobs_md_match_runner_tables(self):
         direct = [label for label in probe.LABELS
-                  if label not in ('mixed', 'mixed-default', 'mixed-close', 'recording-pressure', 'recording-asymmetric')]
+                  if label not in ('mixed', 'mixed-default', 'mixed-close', 'mixed-restore', 'recording-pressure', 'recording-asymmetric')]
         rooms = sum(webrtc_runner.room_count(label) for label in direct)
         waves = webrtc_runner.label_waves(direct, overlap=True)
         peer_drop = [label for label in direct if label.startswith('peer-drop')]
@@ -558,8 +558,8 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
                                   ['peer-drop-room-continue', 'peer-drop-process'],
                                   ['peer-drop-process-missing', 'peer-drop-room-after-drop'],
                                   ['peer-drop-room-before-drop']])
-        mixed = webrtc_runner.label_waves(['mixed', 'mixed-default', 'mixed-close', 'recording-pressure', 'recording-asymmetric'], overlap=True)
-        self.assertEqual(mixed, [['mixed'], ['mixed-default'], ['mixed-close'], ['recording-pressure', 'recording-asymmetric']])
+        mixed = webrtc_runner.label_waves(['mixed', 'mixed-default', 'mixed-close', 'mixed-restore', 'recording-pressure', 'recording-asymmetric'], overlap=True)
+        self.assertEqual(mixed, [['mixed'], ['mixed-default'], ['mixed-close'], ['mixed-restore'], ['recording-pressure', 'recording-asymmetric']])
         for plan in (direct, mixed, serial):
             for wave in plan:
                 self.assertLessEqual(sum(webrtc_runner.PEAK_PLAYERS[label] for label in wave),

@@ -81,6 +81,7 @@ func run(host: Node, count: int) -> bool:
 			return false
 		host.memberships.append(membership)
 		var mesh: SDKMesh = SDKMesh.new()
+		mesh.pair_recovery_enabled = host.restore_pair
 		mesh.multiplayer_peer_factory = Multiplayer.create
 		mesh.peer_connection_factory = raw_connection if JavaScriptBridge.eval("window.fortressDefaultFactory || false") else Connection.create
 		host.meshes.append(mesh)

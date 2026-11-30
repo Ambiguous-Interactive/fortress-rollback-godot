@@ -90,7 +90,7 @@ work, so a reader can tell an unfinished feature from an unsupported one.
 | Automatic coordinator takeover during peer drop | [#48](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/48) |
 | Transparent reconnect after a disconnect | [#38](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38) |
 | Mixed Rust and Godot wire compatibility | [#30](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/30) |
-| ICE restoration, relay congestion and replan handling | [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75) |
+| In-place ICE restart, sustained relay congestion and replan handling | [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75) |
 | The Firefox, WebKit and mixed-browser matrix | [#39](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/39) |
 | macOS and Windows release evidence | [#44](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/44) |
 | Upstream parity for the excluded features | [#13](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13) |
