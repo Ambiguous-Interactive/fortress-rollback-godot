@@ -1,9 +1,12 @@
 """Value: physical channel closure must prove relay continuation, healthy links and exact ownership."""
 import copy
+import hashlib
+import struct
 import unittest
 
 import signalfish_webrtc_probe as probe
 from test_signalfish_webrtc_probe import mixed_evidence
+from wire import INPUT_HEADER, original_sample
 
 
 def close_evidence():
@@ -24,7 +27,91 @@ def close_evidence():
     return result
 
 
+def restoration_input(count, sender, index, frame):
+    body = struct.pack('<iiHBBB', frame, frame - 1, 1, 1, index, count) + struct.pack('<BiH', 0, frame - 1, 0) * count
+    body += struct.pack('<IB', 1, original_sample(frame, index))
+    return (INPUT_HEADER + bytes([count]) * 16 + hashlib.sha256(sender.encode()).digest()[:8]
+            + bytes([index + 1]) + bytes(7) + struct.pack('<I', len(body)) + body)
+
+
+def restored_evidence(relay_frame=16):
+    result = close_evidence()
+    result['restorePair'] = True
+    for record in result['records']:
+        count = record['players']
+        states = [peer['result']['records'][0]['mixed'] for peer in record['peers']]
+        identities = [state['uuid'] for state in states]
+        room = {'generation': 'generation', 'room_id': 'room', 'session': bytes([count] * 16).hex(), 'roster': identities, 'revision': 2}
+        packets = [restoration_input(count, sender, index, 16).hex() for index, sender in enumerate(identities)]
+        for index, (peer, state) in enumerate(zip(record['peers'], states)):
+            state.update(restoration_room=room, restored_room=room.copy())
+            rtc = peer['rtc']
+            rtc['restorationRelay'] = []
+            channels = rtc['channels']
+            healthy_links = [channel for channel in channels if channel['id'] == 3][int(index < 2):]
+            healthy_peers = [remote for remote in range(count) if remote != index and (index >= 2 or remote != 1 - index)]
+            for channel, remote in zip(healthy_links, healthy_peers):
+                channel['input'] = dict(local=f'healthy-{index}-{remote}', remote=f'healthy-{remote}-{index}',
+                                        sent=[[20, packets[index]]], received=[[21, packets[remote]]])
+            if index >= 2:
+                continue
+            rtc['teardown'].update(channels=count * 3, connections=count, connections_created=count)
+            remote = 1 - index
+            raw_sender = bytes.fromhex(identities[remote].replace('-', ''))
+            raw_recipient = bytes.fromhex(identities[index].replace('-', ''))
+            payload = restoration_input(count, identities[remote], remote, relay_frame)
+            envelope = b'FSR1\x01' + bytes([count] * 16) + raw_sender + raw_recipient + struct.pack('<I', len(payload)) + payload
+            carrier = (b'\x85\xabfrom_player\xc4\x10' + raw_sender + b'\xa8encoding\xacmessage_pack\xa7payload\xc5'
+                       + len(envelope).to_bytes(2, 'big') + envelope + b'\xa5epoch\x01\xa3seq\x01')
+            rtc['restorationRelay'] = [[25, carrier.hex()]]
+            state.update(restored=True, relay_peers=0)
+            replacement = copy.deepcopy(channels[:3])
+            replacement[-1].update(blockedLink=False, closeInitiatedFrame=None, physicalCloseFrame=None, restoredSent=5,
+                                   input=dict(local=f'new{index}', remote=f'new{remote}', open=40,
+                                              sent=[[50, packets[index]]], received=[[51, packets[remote]]]))
+            channels[2]['input'] = dict(local=f'old{index}', remote=f'old{remote}', close=10)
+            channels.extend(replacement)
+    return result
+
+
 class PhysicalCloseEvidenceControls(unittest.TestCase):
+    def test_restoration_requires_fresh_reciprocal_gameplay_and_addressed_relay(self):
+        original = restored_evidence()
+
+        def validate(value):
+            return probe.validate_browser(value, False, mixed=True, physical_close=True, restore_pair=True)
+
+        self.assertEqual(validate(original), original)
+        mutations = (
+            lambda peer: peer['rtc']['channels'][-1]['input'].update(local='old0'),
+            lambda peer: peer['rtc']['channels'][-1]['input'].update(remote='not-remote'),
+            lambda peer: peer['rtc']['channels'][-1]['input'].update(received=[]),
+            lambda peer: peer['rtc']['channels'][-1]['input'].update(received=[[51, '00']]),
+            lambda peer: peer['rtc']['channels'][5]['input'].update(sent=[[7, '00']]),
+            lambda peer: peer['rtc']['channels'][5]['input'].update(received=[[21, '00']]),
+            lambda peer: peer['rtc']['channels'][5]['input'].update(received=[[21, peer['rtc']['channels'][-1]['input']['received'][0][1]]]),
+            lambda peer: peer['rtc'].update(restorationRelay=[]),
+            lambda peer: peer['rtc']['restorationRelay'][0].__setitem__(0, 45),
+            lambda peer: peer['result']['records'][0]['mixed'].update(restoration_room={}),
+            lambda peer: peer['result']['records'][0]['mixed']['restored_room'].update(revision=3),
+        )
+        for index, change in enumerate(mutations):
+            changed = copy.deepcopy(original)
+            change(changed['records'][1]['peers'][0])
+            with self.subTest(control=index), self.assertRaises(ValueError):
+                validate(changed)
+
+    def test_restoration_requires_new_relay_input_during_the_physical_outage(self):
+        before_close_only = restored_evidence(relay_frame=3)
+        with self.assertRaisesRegex(ValueError, 'new addressed relay gameplay'):
+            probe.validate_browser(before_close_only, False, mixed=True, physical_close=True, restore_pair=True)
+
+    def test_restoration_accepts_a_matching_direct_send_after_earlier_losses(self):
+        original = restored_evidence()
+        channel = original['records'][0]['peers'][0]['rtc']['channels'][-1]
+        channel['input']['sent'] = [[41 + order, f'{order:02x}'] for order in range(9)] + channel['input']['sent']
+        self.assertEqual(probe.validate_browser(original, False, mixed=True, physical_close=True, restore_pair=True), original)
+
     def test_physical_close_requires_exact_link_and_continued_gameplay(self):
         original = close_evidence()
         self.assertEqual(probe.validate_browser(original, False, mixed=True, physical_close=True), original)

@@ -22,6 +22,7 @@ var overlap_packets: int = 0
 var overlap: Peer.Packet
 var duplicated: bool = false
 var physical_closed: bool = false
+var restoration_room: Dictionary = {}
 var send_budget: int = 0
 var receive_budget: int = 0
 var route_budget: int = 0
@@ -58,6 +59,8 @@ func configure(host: Node, mode: Object) -> bool:
 	if fallback.configure(host.transports[0], relay, host.memberships[0], host.adapters[0], host.peers[0], controls) != 0:
 		host.errors.append("mixed_fallback_configure")
 		return false
+	if host.restore_pair:
+		restoration_room = _room_identity(host)
 	_observe_relay(host, host.recording_pressure)
 	return true
 
@@ -235,8 +238,32 @@ func _capture_overlap(host: Node) -> void:
 			if host.memberships[0].identity(member) == packet.to: overlap_recipient = member
 		return
 
-func report() -> Dictionary:
-	return {"switched": switched, "restored": restored, "relay_peers": fallback.status().relay_peers.size(),
+func wait_for_restoration(host: Node) -> bool:
+	# Keep servicing the real mesh without burning the final gameplay frames on relay.
+	var ok: bool = await host._wait(func() -> bool:
+		return not switched or restored, true)
+	if not ok:
+		host.errors.append("mixed_pair_restoration")
+		return false
+	return check_restoration_identity(host)
+
+
+func check_restoration_identity(host: Node) -> bool:
+	if _room_identity(host) == restoration_room:
+		return true
+	host.errors.append("mixed_restoration_lifetime_changed")
+	return false
+
+
+func _room_identity(host: Node) -> Dictionary:
+	var state: Dictionary = host.adapters[0].status()
+	return {"generation": state.generation, "revision": state.lifetime_revision, "offerers": state.offerers,
+		"session": host.memberships[0].handshake_message().session_id.hex_encode(),
+		"roster": Array(host.memberships[0].roster()), "room_id": host.clients[0].get_room_id()}
+
+
+func report(host: Node = null) -> Dictionary:
+	var value: Dictionary = {"switched": switched, "restored": restored, "relay_peers": fallback.status().relay_peers.size(),
 		"maximum_pending": maximum_pending, "maximum_relay_pending": maximum_relay_pending,
 		"maximum_relay_received": maximum_relay_received, "accepted_binary": accepted_binary, "overlap_packets": overlap_packets,
 		"caller_pending": pending.size(), "route_budget": route_budget, "send_budget": send_budget, "receive_budget": receive_budget,
@@ -245,6 +272,11 @@ func report() -> Dictionary:
 		"pressure_retries": pressure_retries, "refused_head_bytes": refused_head.size(),
 		"retried_inputs": retried_inputs, "received_inputs": received_inputs.keys(),
 		"overlap": {} if overlap == null else {"recipient": overlap_recipient, "payload": overlap.bytes.hex_encode()}}
+	if not restoration_room.is_empty():
+		value["restoration_room"] = restoration_room
+		value["restored_room"] = _room_identity(host)
+	return value
+
 
 func detach() -> void:
 	fallback.detach()

@@ -534,6 +534,8 @@ after the fifth game starts. Connection revisions fence those callbacks; they
 cannot change the fresh game, readiness, protocol configuration or message.
 
 This proves explicit fresh-room recovery after socket outage and server-process
-death. It does not reconnect or restore an existing match. Restoring ICE, SDK
-replans, WAN/NAT/TURN and the full browser matrix remain separate acceptance
+death and requires a fresh match afterward. Within a live room, the mesh can
+replace a closed direct link on the accepted plan while gameplay continues on
+relay. In-place ICE restart, SDK replans, WAN/NAT/TURN and the full browser matrix
+remain separate acceptance
 cases under [the lifecycle issue](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38).

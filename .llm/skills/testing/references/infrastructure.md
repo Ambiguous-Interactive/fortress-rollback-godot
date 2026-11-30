@@ -48,7 +48,10 @@ gossip needed to distinguish throughput from confirmation stalls. Local passes
 do not supersede CI failures for the same source candidate. A failed rerun
 must never leave a stale success receipt beside logs from its replacement.
 Publish the terminal verdict atomically after retiring owned processes and
-services. Keep completed room observations and captured identities in failed
+services. When publishing to a new directory, use an atomic no-replace
+operation. Plain rename can replace an empty destination created between
+the existence check and the rename. Record every observed invocation used
+as evidence. Label commands rebuilt from inputs as reproduction commands. Keep completed room observations and captured identities in failed
 receipts with their original verification limits. Snapshot export identities
 before removal, including when verification after export fails. Carry cleanup
 errors separately from the originating failure. When a browser close error
@@ -79,6 +82,9 @@ Exercise original provenance metadata as well as newly generated fixtures; regen
 Verify that matrix selectors reach the actual command arguments; a declared partition alone can silently repeat the full workload.
 When optimizing away child work, assert actual process launches as well as result parity; aggregation may already discard empty work.
 Report host-capacity waiting separately from execution time, unless explicitly measuring end-to-end latency.
+Keep optional benchmark observations outside the default timed loop.
+A separate entry point can reuse the same workload and observe completed
+frames without adding a per-frame branch to the timing baseline.
 Give combined discovery an independent bounded budget; one shard's execution deadline does not cover every selected suite.
 Executable Python fixtures must quote interpreter paths and preserve invocation identity when controls mutate their own executable.
 Apply fault mutations to the Python program before rendering wrappers, and assert each mutation target exists.

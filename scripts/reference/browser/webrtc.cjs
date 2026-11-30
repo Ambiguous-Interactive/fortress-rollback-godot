@@ -126,12 +126,12 @@ async function releaseRecordingTail(pages) {
 }
 
 function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, mixed, mixedDefault,
-  disableFallback, physicalClose = false, peerDrop = false, dropCorrupt = false, dropClose = false,
+  disableFallback, physicalClose = false, restorePair = false, peerDrop = false, dropCorrupt = false, dropClose = false,
   dropAnswer = false, dropRelay = false, dropMissing = false, dropHistoryLost = false, dropDonorProcess = false, dropCommit = false,
   dropSecond = false, dropRollback = false, dropForeign = false,
   dropRoom = false, dropRoomContinue = false, dropProcess = false, dropProcessMissing = false,
   dropRoomAfterDrop = false, dropRoomBeforeDrop = false, dropOverlap = false, recordingPressure = false, recordingMode = '',
-  secondBoundary = '', disableRenderLoop = false, rendered = false }, decodeRecordingCarrier = null) {
+  secondBoundary = '', disableRenderLoop = false, rendered = false }, decodeRelayCarrier = null) {
   window.fortressRecordingAsymmetric = recordingMode;
   window.fortressRecordingPressure = recordingPressure;
   window.fortressDisableRenderLoop = disableRenderLoop;
@@ -146,6 +146,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   window.fortressMixedDefault = mixedDefault;
   window.fortressDisableFallback = disableFallback;
   window.fortressPhysicalClose = physicalClose;
+  window.fortressRestorePair = restorePair;
   window.fortressPeerDrop = peerDrop;
   window.fortressDropMissing = dropMissing;
   window.fortressDropHistoryLost = dropHistoryLost;
@@ -168,6 +169,8 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   window.fortressDropRelay = dropRelay;
   window.fortressRtc = { channels: [], sent: 0, received: 0, dropped: 0, reordered: 0, pending: 0, active: 0 };
   const evidence = window.fortressRtc;
+  let wireOrdinal = 0;
+  if (restorePair) evidence.restorationRelay = [];
   evidence.answerLoss = { dropped: 0, retries: 0, packet: null };
   evidence.binarySent = 0;
   evidence.relayBlockedReads = 0;
@@ -211,11 +214,25 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     }
     socket.addEventListener('message', event => {
       record.received++;
-      if (!recordingMode || typeof event.data === 'string') return;
+      if ((!recordingMode && !restorePair) || typeof event.data === 'string') return;
       const bytes = binaryView(event.data);
       if (!bytes) { evidence.captureError = true; return; }
-      const delivery = decodeRecordingCarrier(bytes);
-      if (!delivery || !isPhaseInput(recordingInputEnd(delivery.envelope))) return;
+      const delivery = decodeRelayCarrier(bytes);
+      if (!delivery) return;
+      if (restorePair) {
+        const envelope = delivery.envelope;
+        const uuid = document.body?.dataset.fortressUuid?.replaceAll('-', '');
+        if (uuid && envelope.length >= 133 && envelope.length <= 1081
+            && hex(envelope.subarray(37, 53)) === uuid && readInput(envelope.subarray(57))) {
+          const input = new DataView(envelope.buffer, envelope.byteOffset + 57, envelope.length - 57);
+          if (input.getInt32(44, true) >= 3) {
+            if (evidence.restorationRelay.length >= 256) evidence.captureError = true;
+            else evidence.restorationRelay.push([++wireOrdinal, hex(bytes)]);
+          }
+        }
+        return;
+      }
+      if (!isPhaseInput(recordingInputEnd(delivery.envelope))) return;
       if (evidence.recordingPhaseMessages.length === 128) { evidence.captureError = true; return; }
       evidence.recordingPhaseMessages.push({ carrier: hex(bytes), wire: hex(delivery.envelope), admission: null });
     });
@@ -299,12 +316,34 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
       return connection;
     },
   });
+  const readInput = bytes => {
+    const view = bytes instanceof ArrayBuffer ? new Uint8Array(bytes)
+      : ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : null;
+    return view && view.length > 44 && view.length <= 1024 && view[0] === 70 && view[1] === 82 && view[2] === 71 && view[3] === 80
+      && view[4] === 3 && view[5] === 0 && view[6] === 3 ? view : null;
+  };
+  const iceUfrag = description => description?.sdp.match(/^a=ice-ufrag:([\w+/]+)\r?$/m)?.[1] ?? null;
+  const captureInput = (record, connection, direction, bytes) => {
+    if (!restorePair || record.id !== 3) return;
+    const payload = readInput(bytes);
+    if (!payload) return;
+    const samples = record.input[direction];
+    if (samples.length >= 256) evidence.captureError = true;
+    else samples.push([++wireOrdinal, hex(payload)]);
+    if (!record.input.local) record.input.local = iceUfrag(connection.localDescription);
+    if (!record.input.remote) record.input.remote = iceUfrag(connection.remoteDescription);
+  };
   const create = RTCPeerConnection.prototype.createDataChannel;
   RTCPeerConnection.prototype.createDataChannel = function(label, options) {
     const channel = create.call(this, label, options);
     window.fortressResources.channels.push(channel);
     const record = { options, label, id: channel.id, ordered: channel.ordered, maxPacketLifeTime: channel.maxPacketLifeTime,
       maxRetransmits: channel.maxRetransmits, negotiated: channel.negotiated, sent: 0, received: 0, closed: false };
+    if (restorePair && channel.id === 3) {
+      record.input = { sent: [], received: [], local: null, remote: null, open: null, close: null };
+      channel.addEventListener('open', () => { record.input.open = ++wireOrdinal; });
+      channel.addEventListener('close', () => { record.input.close = ++wireOrdinal; });
+    }
     record.blockedReads = 0;
     record.closeInitiatedFrame = null;
     record.physicalCloseFrame = null;
@@ -333,6 +372,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     evidence.channels.push(record);
     channel.addEventListener('message', event => {
       record.received++; evidence.received++;
+      captureInput(record, this, 'received', event.data);
       if (peerDrop && Number(document.body?.dataset.fortressFrame ?? -1) >= 8) record.postDropReceived++;
       if (channel.id === 3) remember(record.earlyReceived, event.data);
     });
@@ -378,6 +418,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
       }
       if (!window.fortressFaultActive || !faults) {
         send(bytes);
+        captureInput(record, this, 'sent', bytes);
         if (mixed) record.maximumBuffered = Math.max(record.maximumBuffered, buffered.call(channel));
         return;
       }
@@ -533,7 +574,8 @@ async function main() {
   const dropClose = process.argv[4] === 'peer-drop-close';
   const dropAnswer = process.argv[4] === 'peer-drop-answer';
   const dropRelay = process.argv[4] === 'peer-drop-relay';
-  const physicalClose = process.argv[4] === 'mixed-close';
+  const restorePair = process.argv[4] === 'mixed-restore';
+  const physicalClose = restorePair || process.argv[4] === 'mixed-close';
   const recordingAsymmetric = process.argv[4] === 'recording-asymmetric';
   if (browserPair.includes('webkit') && (!recordingAsymmetric || browserPair.some(name => name !== 'webkit')))
     throw new Error('WebKit requires an asymmetric recording room with two WebKit endpoints');
@@ -551,7 +593,7 @@ async function main() {
       return Array.from(frame.data.subarray(start, start + 4));
     });
   };
-  const mixed = recordingAsymmetric || ['mixed', 'mixed-default', 'mixed-disabled', 'mixed-close',
+  const mixed = recordingAsymmetric || ['mixed', 'mixed-default', 'mixed-disabled', 'mixed-close', 'mixed-restore',
     'peer-drop-close', 'peer-drop-relay', 'recording-pressure'].includes(process.argv[4]);
   const recordingPressure = recordingAsymmetric || process.argv[4] === 'recording-pressure';
   const mixedDefault = process.argv[4] === 'mixed-default';
@@ -646,11 +688,11 @@ async function main() {
           });
           const route = recordingMode ? `/v3/ws?recording_page=${index}` : '/v3/ws';
           const options = { endpoint: `wss://127.0.0.1:${server.address().port}${route}`, count, index,
-            faults, corrupt, defaultFactory, mixed, mixedDefault, disableFallback, physicalClose, peerDrop,
+            faults, corrupt, defaultFactory, mixed, mixedDefault, disableFallback, physicalClose, restorePair, peerDrop,
             disableRenderLoop: !rendered && browserPair[index % 2] === 'webkit', rendered, dropCorrupt, dropClose, dropAnswer, dropRelay, dropMissing, dropHistoryLost,
             dropDonorProcess, dropCommit, dropSecond, dropRollback, dropForeign,
             dropRoom, dropRoomContinue, dropProcess, dropProcessMissing, dropRoomAfterDrop, dropRoomBeforeDrop, dropOverlap, recordingPressure, recordingMode, secondBoundary };
-          if (recordingMode) {
+          if (recordingMode || restorePair) {
             await page.addInitScript({ content: `(${instrument})(${JSON.stringify(options)}, (${decodeRelayDelivery}));` });
           } else await page.addInitScript(instrument, options);
           await page.goto(`https://127.0.0.1:${server.address().port}/index.html`);
@@ -904,7 +946,7 @@ async function main() {
     console.log(JSON.stringify({ passed: true, browser: browserPair.join('/'),
       browsers: browsers.map((browser, index) => ({ name: browserPair[index], version: browser.version() })),
       version: browsers[0].version(), browser_instances: 2, render_profile: renderProfile, firefox_preferences: browserPair.includes('firefox') ? FIREFOX_PREFS : null,
-      faults, corrupt, defaultFactory, mixed, mixedDefault, disableFallback, physicalClose, peerDrop, dropCorrupt, dropClose,
+      faults, corrupt, defaultFactory, mixed, mixedDefault, disableFallback, physicalClose, restorePair, peerDrop, dropCorrupt, dropClose,
       dropAnswer, dropRelay, dropMissing, dropHistoryLost, dropDonorProcess, dropCommit, dropSecond, dropRollback, dropForeign, dropRoom, dropRoomContinue,
       dropProcess, dropProcessMissing, dropRoomAfterDrop, dropRoomBeforeDrop, dropOverlap, recordingPressure, recordingAsymmetric, secondBoundary, records, errors }));
   } catch (error) {

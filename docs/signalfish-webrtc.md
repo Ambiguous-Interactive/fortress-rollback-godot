@@ -157,12 +157,13 @@ Call `direct.detach()` before releasing SDK objects, then detach the plan adapte
 
 The [fallback coordinator](signalfish-fallback.md) switches individual failed links
 to relay and restores ready direct links within the same peer session. Exported
-Chromium validates mixed delivery under single-link send pressure and preserves
-game state through relay after physical channel loss. ICE restoration and SDK
-mesh replacement remain tracked in
-[S4](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38).
-Do not treat direct readiness as permission to reset confirmed history or
-restart an old peer. A new SDK connection does not restore simulation state.
+Chromium verifies mixed delivery under single-link send pressure and across
+physical channel loss and replacement within the accepted plan. With the pinned
+SDK, set `SFWebRTCMesh.pair_recovery_enabled` before attachment to enable same-plan
+replacement. Retain the existing peer session and its confirmed history as
+the link goes through relay and returns to direct service. A different room,
+plan lifetime or SDK connection still requires explicit recovery as described
+in [S4](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38).
 
 ## Platform and evidence limits
 
