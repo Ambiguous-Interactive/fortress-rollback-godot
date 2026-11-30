@@ -223,21 +223,23 @@ acceptance or terminal ownership. Qualification requires ICE `failed`, lost
 channel readiness, and adapter refusal in that order before expiry. The command
 exits 1 for unqualified outcomes and retains each peer's observed sequence.
 
-The run at `6f0deabc` used Chromium 156.0.8078.4. The healthy controls
+The run at `ba52dc77` used Chromium 156.0.8078.4. The healthy controls
 compared 38 original canonical states per peer. Both channel-only controls
 reported adapter backpressure, with the first channel closure while ICE
 was still connected. The route-cut rooms expired with pending correction
 frame 7 and signaling open. All four peers remained ICE `connected`, with
-all three channels open and no adapter refusal at expiry.
+all three channels open and no adapter refusal at expiry. Sampling at
+enqueue and after poll recorded a peak of one 62-byte pending packet on
+each cut peer. Every channel-only peer peaked at 18 packets and 1,242 bytes.
 
 | Godot | Route-cut expiry after release, peer 0 / peer 1 |
 | --- | ---: |
-| 4.3 | 2,020,206 / 2,020,506 µs |
-| 4.7.2 | 2,002,636 / 2,018,604 µs |
+| 4.3 | 2,019,015 / 2,019,345 µs |
+| 4.7.2 | 2,001,630 / 2,018,520 µs |
 
 Both editor legs printed `session_expired_before_ice_failed`. The receipt
-`.cache/scratch/session310-ice-delivery/signalfish-webrtc-ice.json` has
-SHA-256 `d47f3aca553023616462c484a4543af0778d9736a24a0c98e8cdfdba74dceb98`.
+`.cache/scratch/session310-ice-postreview/signalfish-webrtc-ice.json` has
+SHA-256 `2833dd2eaec8144df74ce7db3ab1a57ec5ed52497772dcf48134058eb9401715`.
 Issue #612 remains open for the observed ICE failure sequence.
 
 Late delivery across SDK generation changes has a separate acceptance gate.
