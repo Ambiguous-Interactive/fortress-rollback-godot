@@ -1,10 +1,14 @@
 """Regression controls for the exported spectator lifecycle receipt."""
 import copy
+import json
+from pathlib import Path
+import tempfile
 from struct import pack
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
-from spectator_browser import BrowserFailure, validate_lifecycle
+from spectator_browser import _execute, BrowserFailure, owned_process, validate_lifecycle
 from spectator_lifecycle import validate_boundaries
 
 
@@ -81,3 +85,20 @@ class LifecycleTest(unittest.TestCase):
             with self.subTest(phase=phase), self.assertRaisesRegex(BrowserFailure, 'observer deadline') as raised:
                 validate_lifecycle(1, 'observer traceback', rooms, None, None)
             self.assertEqual(raised.exception.phase, phase)
+
+    # Value: protects=close failure before the fresh room starts; fails_when=the absent restart hides the originating close error;
+    # why_new=single-room receipts have no subsequent room; seam=paired observer process output.
+    def test_first_room_close_failure_stays_primary(self):
+        passed = {'browser': 'Chromium', 'version': 'test', 'errors': [], 'result': {'passed': True}}
+        failed = {'runnerFailurePhase': 'lifecycle', 'runnerFailureMessage': 'first browser deadline'}
+        for report, reason, phase, status in [
+            (passed, 'first browser close failed', 'expired/cleanup', 0),
+            (failed, 'first browser deadline', 'expired/lifecycle', 1),
+        ]:
+            stderr = 'FORTRESS_SPECTATOR_CLOSE_ERROR ' + json.dumps({'failure': 'first browser close failed', 'exit_before_close': status})
+            outcome = (1, json.dumps({'expired': report}), stderr)
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as folder, mock.patch.object(owned_process, 'run_split', return_value=outcome):
+                with self.assertRaisesRegex(BrowserFailure, reason) as raised:
+                    _execute(None, 'http://localhost', {'FORTRESS_NODE_EXECUTABLE': 'node'}, Path(folder), None, 'lifecycle')
+                self.assertEqual(raised.exception.phase, phase)
+                self.assertEqual(raised.exception.cleanup, 'first browser close failed')

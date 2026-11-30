@@ -337,10 +337,15 @@ async function exerciseGap(host,remote,viewer,wait){
 async function runLifecycle({restart,...initial}){
   const reports={};
   const collect=label=>output=>{reports[label]=JSON.parse(output);};
+  let room='expired';
   try {
-    const row=await run(undefined,undefined,initial,collect('expired'));
+    const row=await run(undefined,undefined,initial,collect(room));
     if(reports.expired?.result?.passed!==true || !row) return;
-    await run(undefined,undefined,{...restart,stale_row:row},collect('restarted'));
+    room='restarted';
+    await run(undefined,undefined,{...restart,stale_row:row},collect(room));
+  } catch(error) {
+    reports[room] ??= {runnerFailurePhase:'startup',runnerFailureMessage:describeFailure(error)};
+    throw error;
   } finally {
     process.stdout.write(JSON.stringify(reports));
   }

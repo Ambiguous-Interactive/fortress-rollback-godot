@@ -299,6 +299,8 @@ def _execute(runtime, url, environment, output, control, fault=None, acceptance_
         result = validate_browser_execution(status, diagnostics, report, control, fault, restart_control)
     except BrowserFailure as failure:
         if cleanup:
+            if fault == LIFECYCLE and set(report) == {'expired'} and failure.phase == 'restarted':
+                raise BrowserFailure(cleanup, 'expired/cleanup', cleanup) from failure
             raise BrowserFailure(str(failure), failure.phase, cleanup) from failure
         raise
     except ValueError as failure:
@@ -307,7 +309,8 @@ def _execute(runtime, url, environment, output, control, fault=None, acceptance_
             raise BrowserFailure(reason or str(failure), 'result', cleanup) from failure
         raise
     if cleanup:
-        raise BrowserFailure(cleanup, 'cleanup', cleanup)
+        phase = 'restarted/cleanup' if fault == LIFECYCLE else 'cleanup'
+        raise BrowserFailure(cleanup, phase, cleanup)
     return result
 
 
