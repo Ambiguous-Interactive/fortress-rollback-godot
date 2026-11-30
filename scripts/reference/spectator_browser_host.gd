@@ -41,6 +41,7 @@ var viewer_uuid: String = ""
 var departure_started: bool = false
 var viewer_left_frame: int = -1
 var host_resumed_frame: int = -1
+var late_viewer_disconnection: bool = false
 
 
 func _run() -> void:
@@ -106,9 +107,16 @@ func _run() -> void:
 	elif publication.finish_host().code != Transport.Code.OK:
 		_fail("browser host finish")
 		return
-	response = await _until("/done", not host_departure and not viewer_departure)
-	if response.status != 200:
+	var late_signal: String = runtime.get("late_signal", "")
+	if late_signal.is_empty():
+		response = await _until("/done", not host_departure and not viewer_departure)
+		if response.status != 200:
+			return
+	elif not await _wait(_service_final_drain, "viewer final drain rejection"):
 		return
+	if late_signal == "spectator_disconnected":
+		receipt["late_viewer_disconnection"] = late_viewer_disconnection
+		receipt["late_viewer_departure_frame"] = viewer_left_frame
 	if (
 		not host_departure
 		and not await _wait(func() -> bool: return not client.get_spectators().any(func(info: RefCounted) -> bool: return info.id == viewer_uuid), "viewer socket teardown")
@@ -187,6 +195,22 @@ func _advance_game() -> bool:
 	if viewer_left_frame < 0 and not _publish():
 		return false
 	return code == S.Code.OK
+
+
+func _service_final_drain() -> bool:
+	if not late_viewer_disconnection and JavaScriptBridge.eval("window.fortressHostDrainInject===true"):
+		if viewer_left_frame >= 0 or publication.status().code != Transport.Code.OK:
+			_error("host late SDK precondition")
+			return false
+		client.spectator_disconnected.emit(viewer_uuid, 0, [])
+		late_viewer_disconnection = viewer_left_frame == FRAMES and publication.status().code == Transport.Code.WRONG_STATE
+		if not late_viewer_disconnection:
+			_error("host late SDK signal did not reject publication")
+			return false
+		JavaScriptBridge.eval("window.fortressHostDrainRejected=true")
+	if viewer_left_frame < 0 and not _publish():
+		return false
+	return JavaScriptBridge.eval("window.fortressViewerDrainRejected===true")
 
 
 func _publish() -> bool:

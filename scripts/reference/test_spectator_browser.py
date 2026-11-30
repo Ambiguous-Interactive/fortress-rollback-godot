@@ -474,6 +474,40 @@ assert.equal(errors.length,3,'deliberate close must not invent a request failure
                 validate(first, second)
 
 
+    # Value: require exact late SDK rejection, canonical history, and no successful completion acknowledgment.
+    def test_late_sdk_control_requires_the_exact_signal_and_closed_room(self):
+        from spectator_browser import LATE_SIGNALS, validate_late_failure
+        for signal in LATE_SIGNALS:
+            host, browser = self.healthy()
+            seat = {'passed': True, 'frames': 48, 'confirmed': 47, 'seated_players': 2, 'seated_rows': 48, 'seated_relay_receives': 39}
+            host.update(seat, slot=0, exact_first_row_retry=True, exact_first_seated_retry=True,
+                        late_viewer_disconnection=True, late_viewer_departure_frame=48)
+            browser.update(viewerSocketClosed=True, requestFailures=[],
+                           seats={'host': host, 'remote': {**seat, 'slot': 1}, 'socketsClosed': True})
+            browser['result'].update(passed=False, reason='browser final audit', canonical_final=True, socket_live_at_rejection=True,
+                                     relay_code=2 if signal == 'spectator_left' else 0, errors=[] if signal == 'spectator_disconnected' else [signal])
+            control = SimpleNamespace(accepted_once=True, received=1, done=None)
+            verdict = validate_late_failure(1, browser, control, signal, '')
+            self.assertEqual((verdict['rejected'], verdict['browser_exit_code']), (True, 1))
+            for code, stderr in [(0, ''), (1, 'browser cleanup failed')]:
+                with self.subTest(signal=signal, code=code, stderr=stderr), self.assertRaises(ValueError):
+                    validate_late_failure(code, browser, control, signal, stderr)
+            for controls in [{'accepted_once': False}, {'received': True}, {'done': {'complete': True}}]:
+                bad = SimpleNamespace(**{**vars(control), **controls})
+                with self.subTest(signal=signal, controls=controls), self.assertRaises(ValueError):
+                    validate_late_failure(1, browser, bad, signal, '')
+            for key, value in {'reason': 'browser playback step', 'errors': ['unrelated'], 'canonical_final': 1, 'socket_live_at_rejection': False}.items():
+                changed = {**browser, 'result': {**browser['result'], key: value}}
+                with self.subTest(signal=signal, key=key), self.assertRaises(ValueError):
+                    validate_late_failure(1, changed, control, signal, '')
+            for changes in [{'viewerSocketClosed': False}, {'runnerFailurePhase': 'final'}, {'requestFailures': ['unrelated']}]:
+                with self.subTest(signal=signal, changes=changes), self.assertRaises(ValueError):
+                    validate_late_failure(1, {**browser, **changes}, control, signal, '')
+            host['late_viewer_disconnection'] = False
+            if signal == 'spectator_disconnected':
+                with self.assertRaisesRegex(ValueError, 'did not stop host publication'):
+                    validate_late_failure(1, browser, control, signal, '')
+
     def test_departure_requires_physical_pause_and_host_continuation(self):
         host = {'passed': True, 'frames': 48, 'seated_players': 2, 'confirmed': 47, 'host_rollbacks': 46,
                 'viewer_departure_observed': True, 'publication_stopped': True, 'host_frame_at_departure': 20, 'host_resumed_frame': 20}

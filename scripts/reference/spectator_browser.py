@@ -111,6 +111,7 @@ def validate_no_acceptance(control):
 # is acknowledged; every other request failure stays fatal.
 DISPOSAL_ABORT_PATHS = ('/done', '/viewer')
 DISPOSAL_ABORT = {'method': 'POST', 'resourceType': 'fetch', 'failure': 'net::ERR_ABORTED', 'phase': 'result'}
+LATE_SIGNALS = ('spectator_join_failed', 'spectator_left', 'spectator_disconnected')
 ADMISSION_FAILURES = {'initial-state': 'browser initial-state binding', 'room-identity': 'browser room identity binding'}
 
 
@@ -237,6 +238,8 @@ def _execute(runtime, url, environment, output, control, fault=None, acceptance_
         live = (isinstance(seats, dict) and seats.get('hostLive') is True and seats.get('remoteLive') is True)
         validate_fault(returncode, browser, live, control, fault, stderr)
         return {'fault': fault, 'rejected': True, 'viewer': browser}
+    if fault in LATE_SIGNALS:
+        return validate_late_failure(returncode, browser, control, fault, stderr)
     if failure is not None:
         raise ValueError(failure)
     seats = browser.pop('seats', None)
@@ -273,12 +276,12 @@ def validate_seats(seats, fault):
         raise ValueError('missing exact spectator or seated retry')
 
 
-def validate(host, browser):
+def validate(host, browser, *, passed=True):
     if not isinstance(host, dict) or not isinstance(browser, dict) or not isinstance(browser.get('result'), dict):
         raise ValueError('missing exported spectator result')
     viewer = browser['result']
     for row, expected in [(host, {'passed': True, 'frames': 48, 'seated_players': 2, 'confirmed': 47}),
-                          (viewer, {'passed': True, 'frames': 48, 'compared': 48, 'viewer_seated': False, 'paused_turns': 12})]:
+                          (viewer, {'passed': passed, 'frames': 48, 'compared': 48, 'viewer_seated': False, 'paused_turns': 12})]:
         for key, value in expected.items():
             if type(row.get(key)) is not type(value) or row[key] != value:
                 raise ValueError('incomplete exported spectator evidence: ' + key)
@@ -289,6 +292,32 @@ def validate(host, browser):
             or type(viewer.get('catchup_steps')) is not int or not 2 <= viewer['catchup_steps'] <= 4
             or browser.get('browser') != 'Chromium' or type(browser.get('version')) is not str or not browser['version'] or browser.get('errors') != []):
         raise ValueError('missing physical browser playback evidence')
+
+
+def validate_late_failure(returncode, browser, control, signal, stderr):
+    if (stderr or type(returncode) is not int or returncode != 1 or type(browser) is not dict
+            or browser.get('runnerFailurePhase') is not None or browser.get('requestFailures') != []
+            or browser.get('viewerSocketClosed') is not True):
+        raise ValueError('exported late SDK control missed its rejection or socket teardown')
+    seats = browser.get('seats')
+    validate_seats(seats, None)
+    host = seats['host']
+    validate(host, browser, passed=False)
+    viewer = browser['result']
+    errors = [] if signal == 'spectator_disconnected' else [signal]
+    relay_code = 2 if signal == 'spectator_left' else 0  # FortressSignalFishRelayTypes.Code
+    if (viewer.get('reason') != 'browser final audit' or viewer.get('errors') != errors
+            or viewer.get('canonical_final') is not True or viewer.get('socket_live_at_rejection') is not True
+            or type(viewer.get('relay_code')) is not int or viewer['relay_code'] != relay_code):
+        raise ValueError('exported late SDK control failed outside the intended final drain')
+    if signal == 'spectator_disconnected' and (host.get('late_viewer_disconnection') is not True
+                                             or type(host.get('late_viewer_departure_frame')) is not int
+                                             or host['late_viewer_departure_frame'] != 48):
+        raise ValueError('exported late spectator_disconnected did not stop host publication')
+    if control.accepted_once is not True or type(control.received) is not int or control.received != 1 or control.done is not None:
+        raise ValueError('exported late SDK control lost ACCEPT or acknowledged completion')
+    return {'late_signal': signal, 'rejected': True, 'browser_exit_code': returncode, 'host': host, 'remote': seats['remote'],
+            'viewer': browser, 'seated_sockets_closed': seats['socketsClosed']}
 
 
 def validate_departure(host, browser):

@@ -313,8 +313,18 @@ Both engine pins run this cell in CI. A mutation disabling only the selected-hos
 lifetime callback must fail the before-poll playback check; later polling cannot
 supply the immediate-callback evidence.
 
+Pass `--late-signal SIGNAL` with `--browser-viewer` to inject one SDK callback
+after the viewer compares all 48 original rows and consumes END. The three
+controls emit `spectator_join_failed` or `spectator_left` on the viewer SDK,
+or `spectator_disconnected` on the host SDK for the selected viewer UUID.
+The viewer stays connected through rejection. The browser report requires
+the exact final-audit failure, a nonzero exit, and no completion POST.
+Both seats keep confirmation 47 and verify 48 original rows. All three
+sockets close. The merge-group qualification runs these controls and the
+healthy room on both engine pins.
+
 The Chromium qualification covers two seated players and one viewer on both
-engine pins. Same-room replacement and late exported SDK events are tracked in
+engine pins. Same-room replacement is tracked in
 [#600](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/600).
 The [browser matrix](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/39)
 tracks additional browser and player-count coverage. The application owns its

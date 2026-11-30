@@ -99,7 +99,7 @@ async function run(failureSignal,registerGuard) {
   const runtime = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
   const browser = await chromium.launch({headless:true, executablePath:process.env.FORTRESS_CHROMIUM_EXECUTABLE,
     args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
-  let seats,tearingDown=false,phase='startup',result,state,departureClosed=false,published=false,version='unknown';
+  let seats,tearingDown=false,phase='startup',result,state,departureClosed=false,viewerSocketClosed=false,published=false,version='unknown';
   const errors=[],requestFailures=[],seatedRequestFailures={host:[],remote:[]},progress={},applicationFailures={};
   const observeProgress=(page,role)=>page.on('console', message=>{
     const label=message.text().match(/^FORTRESS_SPECTATOR_STAGE ([a-z][a-z_0-9]{0,52})$/);
@@ -109,7 +109,7 @@ async function run(failureSignal,registerGuard) {
   });
   const publish=failedPhase=>{
     if(published) return;
-    const report={browser:'Chromium',version,result,state,errors,requestFailures,departureClosed,seats};
+    const report={browser:'Chromium',version,result,state,errors,requestFailures,departureClosed,viewerSocketClosed,seats};
     if(failedPhase){report.runnerFailurePhase=failedPhase;report.stages=progress;report.applicationFailures=applicationFailures;}
     if(seatedRequestFailures.host.length || seatedRequestFailures.remote.length) report.seatedRequestFailures=seatedRequestFailures;
     const output=JSON.stringify(report,(_key,value)=>typeof value==='string'?redact(value):value);
@@ -142,12 +142,13 @@ async function run(failureSignal,registerGuard) {
     const rejection=['initial-state','room-identity'].includes(fault);
     const hold=Number(process.env.FORTRESS_ACCEPT_DELAY_MS ?? 0);
     const acceptanceDelayMs=Number.isSafeInteger(hold) && hold>=1 && hold<=5000 ? hold : 0;
-    const viewer={role:'viewer',endpoint:runtime.endpoint,control:runtime.control,viewer_token:runtime.viewer_token,browser_fault:fault,acceptanceDelayMs};
+    const viewer={role:'viewer',endpoint:runtime.endpoint,control:runtime.control,viewer_token:runtime.viewer_token,
+      browser_fault:fault,acceptanceDelayMs,late_signal:runtime.late_signal};
     await wait(()=>page.addInitScript(installViewerBridge,viewer));
     let host,remote,seatWork;
     const seatErrors={host:[],remote:[]};
     if(runtime.session){
-      const seating={endpoint:runtime.endpoint,browser_fault:fault,session:runtime.session};
+      const seating={endpoint:runtime.endpoint,browser_fault:fault,session:runtime.session,late_signal:runtime.late_signal};
       const openSeat=async(role,data)=>{
         const seatContext=await wait(()=>browser.newContext());
         const seat=await wait(()=>seatContext.newPage());
@@ -186,6 +187,17 @@ async function run(failureSignal,registerGuard) {
       }
     }
     phase='result';
+    if(runtime.late_signal==='spectator_disconnected'){
+      await wait(()=>page.waitForFunction(()=>window.fortressSpectatorDrainReady===true
+        || window.fortressSpectatorResult!==undefined,null,{timeout:45000}));
+      const ready=await wait(()=>page.evaluate(()=>window.fortressSpectatorDrainReady===true));
+      if(!ready) throw new Error('Viewer did not reach the final SDK drain.');
+      await wait(()=>host.evaluate(()=>{window.fortressHostDrainInject=true;}));
+      await wait(()=>host.waitForFunction(()=>window.fortressHostDrainRejected===true || window.fortressSeatedResult!==undefined,null,{timeout:15000}));
+      const rejected=await wait(()=>host.evaluate(()=>window.fortressHostDrainRejected===true));
+      if(!rejected) throw new Error('Host did not reject the late spectator_disconnected signal.');
+      await wait(()=>page.evaluate(()=>{window.fortressHostDrainRejected=true;}));
+    }
     await wait(()=>page.waitForFunction(()=>window.fortressSpectatorResult!==undefined,null,{timeout:60000}));
     result=await wait(()=>page.evaluate(()=>window.fortressSpectatorResult));
     phase='state';
@@ -193,6 +205,11 @@ async function run(failureSignal,registerGuard) {
     phase='socket-drain';
     await wait(()=>page.waitForFunction(()=>window.fortressSpectatorSockets.length===1
       && window.fortressSpectatorSockets[0].readyState===3,null,{timeout:5000}));
+    viewerSocketClosed=true;
+    if(runtime.late_signal){
+      if(result?.passed!==false || result?.reason!=='browser final audit') throw new Error('Late SDK drain did not reject viewer completion.');
+      await wait(()=>host.evaluate(()=>{window.fortressViewerDrainRejected=true;}));
+    }
     if(seatWork){
       seats=await wait(()=>seatWork);
       for(const seat of [host,remote]){

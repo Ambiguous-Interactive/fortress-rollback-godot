@@ -28,7 +28,7 @@ FILES = ['signalfish_spectator_live.gd', 'spectator_live_game.gd']
 MARKER = 'FORTRESS_LIVE_SPECTATOR_RESULT '
 FAILURE = 'FORTRESS_LIVE_SPECTATOR_FAILED '
 DEPARTURE = 'FORTRESS_LIVE_SPECTATOR_DEPARTURE '
-LATE_SIGNALS = ['spectator_join_failed', 'spectator_left', 'spectator_disconnected']
+LATE_SIGNALS = spectator_browser.LATE_SIGNALS
 
 
 def validate_result(returncode, output):
@@ -100,7 +100,7 @@ def main():
     scenario = parser.add_mutually_exclusive_group()
     scenario.add_argument('--late-signal', choices=LATE_SIGNALS)
     scenario.add_argument('--departure', choices=['host', 'viewer'])
-    scenario.add_argument('--browser-viewer', action='store_true')
+    parser.add_argument('--browser-viewer', action='store_true')
     parser.add_argument('--acceptance-delay-ms', type=int)
     parser.add_argument('--browser-fault', choices=['initial-state', 'room-identity', 'viewer-departure', 'host-departure'])
     args = parser.parse_args()
@@ -108,6 +108,10 @@ def main():
         parser.error('--acceptance-delay-ms requires browser viewing and a hold from 1 through 5000 ms')
     if args.acceptance_delay_ms is not None and args.browser_fault in ['initial-state', 'room-identity']:
         parser.error('--acceptance-delay-ms cannot be combined with admission rejection faults')
+    if args.browser_viewer and args.departure:
+        parser.error('--departure is a native control; use --browser-fault for an exported departure')
+    if args.late_signal and args.browser_fault:
+        parser.error('--late-signal cannot be combined with --browser-fault')
     if args.browser_fault and not args.browser_viewer:
         parser.error('--browser-fault requires --browser-viewer')
     args.output.mkdir(parents=True, exist_ok=True)
@@ -216,6 +220,8 @@ def run(args):
                        'viewer_token': control.viewer_token, 'identity': secrets.token_hex(32), 'key': secrets.token_hex(32), 'browser_fault': args.browser_fault}
             if args.browser_viewer:
                 runtime['session'] = secrets.token_hex(16)
+                if args.late_signal:
+                    runtime['late_signal'] = args.late_signal
             runtime_path = project / 'runtime.json'
             runtime_path.write_text(json.dumps(runtime))
             runtime_path.chmod(0o600)
@@ -236,8 +242,10 @@ def run(args):
                     wait_ready(server, port)
                     if args.browser_viewer:
                         result = spectator_browser.execute(
-                            runtime_path, export_server.url, browser_environment, args.output, control, args.browser_fault, args.acceptance_delay_ms)
-                        if args.browser_fault not in ['initial-state', 'room-identity'] and (control.received < 1 or control.done is None):
+                            runtime_path, export_server.url, browser_environment, args.output, control,
+                            args.browser_fault or args.late_signal, args.acceptance_delay_ms)
+                        if (not args.late_signal and args.browser_fault not in ['initial-state', 'room-identity']
+                                and (control.received < 1 or control.done is None)):
                             raise ValueError('browser authenticated acceptance or completion missing')
                     else:
                         command = [str(engine), '--headless', '--path', str(project), '--script', 'res://signalfish_spectator_live.gd', '--', str(runtime_path)]
