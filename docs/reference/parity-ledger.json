@@ -2265,6 +2265,28 @@
       ],
       "rationale": "Scoped startup relation audited in #203: actual pinned Rust/Godot delivery, backlog and catch-up cycles agree for capacities 2/3 and speeds 1/2. Original NULL-frame model counterexample retained; two anchored predicates repaired only in a derived model. Buffered single-host timeout audited for #47: pre-expiry playback matches, Godot stops immediately at its deadline, and Rust drains the buffered prefix before SpectatorStreamEnded. Whole-family semantic audit remains pending; see docs/spectators.md.",
       "review": null,
+      "scopes": {
+        "single-host-startup": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "scripts/oracle/spectator_runtime.py::check",
+            "scripts/oracle/test_spectator_runtime.py"
+          ],
+          "rationale": "Single-host startup exposes the first confirmed row in the backlog, preserves contiguous playback through ring reuse, and catches up in the documented capacity and speed profiles. The scoped model witness checks the runtime-aligned startup relation and retains the original model counterexample.",
+          "review": {
+            "evidence": "docs/spectators.md#check-playback-against-the-pinned-spectator-model",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            536,
+            764,
+            2078
+          ],
+          "source_sha256": "4c1fc37552bb6ad2dba3a479ac890ffd924dfd36d774d307933aaf777e3350a8",
+          "status": "covered"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/sessions/player_registry.rs": {

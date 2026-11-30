@@ -271,8 +271,7 @@ passes that bundle to `coverage.py --release`.
 PYTHONPATH=scripts/reference python3 -m unittest test_coverage.CoverageVerifierTests.test_main_exit_codes
 ```
 
-To [verify release coverage](reference/README.md#coverage-certification), supply
-an audited ledger, a bundle from actual test executions, and its launcher
-artifacts for each engine. [B2](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13)
-tracks the full applicability audit. [Issue #608](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/608)
-tracks producing the bundles.
+Use the [receipt producer](reference/README.md#coverage-certification) to
+assemble and verify a bundle from actual launcher output on each pinned editor.
+Release mode requires a complete ledger audit, tracked in
+[B2](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13).

@@ -322,19 +322,33 @@ formal projections, checks TLC configurations and matches logged completion
 or rejection to each trace. Model-only execution cannot verify that
 mapping. Use seed 0 for both Python receipt types.
 
+Run these commands from a clean checkout. Set `editor` to one pinned Godot
+executable and `evidence` to a new directory under `.cache/scratch/`. Repeat
+with separate evidence for the other editor pin. The reference cache must
+contain both pinned Linux editor archives and the verified Fortress archive.
+
 ```sh
+python3 scripts/run_godot_tests.py --godot "$editor" --jobs 1 --seed 1701 --verify-inventory \
+    --suite res://tests/unit/test_input_queue.gd --suite res://tests/unit/test_rollback.gd \
+    --results "$evidence/native.json"
 python3 scripts/reference/python_coverage.py scripts/oracle/test_spectator_runtime.py --output "$evidence/unit"
 python3 scripts/oracle/spectator_launch.py --godot "$editor" --output "$evidence/model"
+python3 scripts/reference/coverage_bundle.py --ledger docs/reference/parity-ledger.json --godot "$editor" --seed 1701 \
+    --native "$evidence/native.json" --python "$evidence/unit" --spectator "$evidence/model" --output "$evidence/coverage"
+python3 scripts/reference/coverage.py --ledger "$evidence/coverage/ledger.json" --godot "$editor" \
+    --bundle "$evidence/coverage/bundle.json" --artifacts "$evidence/coverage/artifacts"
 ```
 
-Use the model's output directory as the bundle's artifact directory. Keep
-the receipt, observations, models, configurations and logs in their original
-locations. Copy `python-unittest.json` beside `receipt.json`. The bundle's `run_id` is the canonical
-digest of its results array and `ledger_sha256` pins the exact ledger bytes,
-so altered results and bundles certified against an older ledger fail.
-Use `coverage.py --release` with the usual bundle, artifacts and editor
-arguments for a release verdict. It requires `semantic_audit_complete` to be
-true. When that field is true, the verifier rebuilds the inventory from the
+Pass each receipt that supplies a claimed identity. The producer rejects
+overlapping receipts for the same identity and inputs with no mapped tests.
+It copies the complete Python and model evidence trees and publishes a new
+directory after verifying its bundle. Keep the directory together.
+`provenance.json` records the checkout, editor and pin identities, commands,
+and artifact hashes. The bundle's `run_id` identifies its results array and
+`ledger_sha256` identifies the exact ledger bytes.
+
+Pass `--release` to both commands for a release verdict. The flag requires
+`semantic_audit_complete` to be true. When that field is true, the verifier rebuilds the inventory from the
 cached Fortress archive and checks its digest against the checkout's pins.
 Each discovered family requires a compatible applicability decision reviewed
 against the pinned revision. Pending and
@@ -342,11 +356,9 @@ deferred decisions block certification, and the verified set must equal the
 declared supported set. A scoped check requires at least one supported claim.
 Forged identities, flipped flags,
 stale success JSON, partial completions, missing artifacts and stale
-revisions each fail for their specific reason; exit 0 verifies, 1 fails
-verification, 2 is a tooling error. The data-driven mutation table in
-`scripts/reference/test_coverage.py` pins every hostile shape. This is the
-verifier boundary only: producing bundles from actual port-suite executions
-stays with the release-qualification work in #44.
+revisions each fail for their specific reason. The verifier exits 0 on success,
+1 on verification failure and 2 on tooling error. The producer exits 1 when
+assembly or verification fails.
 
 ## Evidence and remaining gates
 
