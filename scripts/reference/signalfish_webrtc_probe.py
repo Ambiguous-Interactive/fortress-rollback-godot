@@ -18,7 +18,7 @@ import zipfile
 
 from browser.local_stun import local_port, local_stun, stun_address
 from browser.webrtc_import import freeze_after_import
-from browser.webrtc_ice import validate_ice_witness
+from browser.webrtc_ice import qualification as ice_qualification, validate_ice_witness
 from browser.webrtc_performance import summarize as summarize_performance
 from browser.webrtc_drop import check_serial_controls, validate_drop_browser
 from browser.webrtc_drop_donor import check_donor_history_controls, validate_donor_history
@@ -907,7 +907,7 @@ def main():
                                     raise ValueError('browser witness pair differs from the requested browsers')
                                 if args.performance:
                                     result['performance_summary'] = summarize_performance(result)
-                        outcome = 'observed expiry' if label == 'ice-failure' and not result['ice_verdict']['passed'] else 'passed'
+                        outcome = result['ice_verdict']['qualification'] if label == 'ice-failure' else 'passed'
                         with PRINT_LOCK:
                             print(f'{version} {label} {outcome} in {time.monotonic() - started:.0f}s', file=sys.stderr, flush=True)
                         control = label if label in ('corrupt', 'default', 'mixed-disabled', 'peer-drop-corrupt',
@@ -1024,9 +1024,9 @@ def main():
         report['passed'] = all(record['result']['ice_verdict']['passed'] for record in records)
         report['limits'] = ('Three independent two-player rooms use the same fixture-owned UDP TURN listener. '
                             'The cut room stops the TURN process during a pending correction. '
-                            'Qualification requires a failed ICE event on both selected peer connections before session expiry. '
+                            'Qualification requires ICE failure, lost readiness, and adapter refusal before session expiry on both links. '
                             'Local TURN is outside the SignalFish game-data route.')
-        report['qualification'] = 'ice_failed_during_rollback' if report['passed'] else 'session_expired_before_ice_failed'
+        report['qualification'] = ice_qualification([boundary for record in records for boundary in record['result']['ice_verdict']['boundaries']])
     receipt.write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps({'passed': report['passed'], 'results': str(receipt), 'engines': versions, 'runs': len(records)}))
     if not report['passed']:

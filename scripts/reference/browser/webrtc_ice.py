@@ -76,34 +76,44 @@ def validate_outage(row, marks, source_index, uuids):
                  and refusal['sockets'] == [1]
                  and refusal['row']['operation'] in ('poll', 'enqueue') and refusal['row']['code'] in (2, 9)), 'invalid adapter refusal')
     own, other = uuids[source_index], uuids[1 - source_index]
-    for key in ('refused_batch', 'accepted_retry', 'pending_refused', 'retained'):
-        size = packets(row[key], own, other, source_index)
-        require(size <= 1048576 and (key != 'retained' or size == row['retained_bytes']), 'incorrect caller byte accounting')
-    validate_enqueue_ownership(row, marks)
+    validate_enqueue_ownership(row, marks, lambda batch: packets(batch, own, other, source_index))
 
 
-def validate_enqueue_ownership(row, marks):
-    refused, retried = marks.get('IceEnqueueRefusal'), marks.get('IceEnqueueAccepted')
-    first, accepted, pending, retained = (row[key] for key in ('refused_batch', 'accepted_retry', 'pending_refused', 'retained'))
+def validate_enqueue_ownership(row, marks, packet_size):
+    count = row['enqueue_observations']
+    require(type(count) is int and 0 <= count <= 128, 'enqueue observation count exceeds its limit')
+    keys = [f'IceEnqueue{i}' for i in range(count)]
+    require({key for key in marks if key.startswith('IceEnqueue')} == set(keys), 'incomplete enqueue observation sequence')
+    retained = row['retained']
+    require(packet_size(retained) == row['retained_bytes'] <= 1048576, 'incorrect caller byte accounting')
     first_refusal = marks.get('IceRefusal')
-    require(bool(first) == bool(refused) and bool(accepted) == bool(retried)
-            and retained[:len(pending)] == pending
-            and (not pending or bool(first)), 'refused caller batch lost or mutated')
+    first = marks[keys[0]] if keys else None
     if first_refusal and first_refusal['row']['operation'] == 'enqueue':
-        require(refused is not None and refused['us'] <= first_refusal['us']
-                and all(refused['row'][key] == first_refusal['row'][key] for key in ('code', 'transport_us')),
+        require(first is not None and first['us'] <= first_refusal['us']
+                and all(first['row'][key] == first_refusal['row'][key] for key in ('code', 'transport_us')),
                 'enqueue refusal lacks its offered caller batch')
-    if refused is None:
-        require(not accepted, 'retry acceptance has no refusal')
-        return
-    require(first_refusal is not None and marks['release']['us'] <= refused['us'] <= marks['IceTerminal']['us']
-            and refused['row']['code'] in (2, 9) and refused['row']['packets'] == first, 'invalid refused enqueue observation')
-    if retried is None:
-        require(pending == first, 'unaccepted caller batch was lost')
-    else:
-        require(refused['us'] <= retried['us'] <= marks['IceTerminal']['us']
-                and retried['row']['code'] == 0 and retried['row']['packets'] == accepted
-                and accepted[:len(first)] == first, 'retry did not accept the original caller batch')
+    elif first is not None:
+        require(first_refusal is not None and first_refusal['us'] <= first['us'], 'enqueue preceded the first adapter refusal')
+    pending, observed_bytes = [], 0
+    previous = marks['release']['us']
+    previous_transport = 0
+    terminal = marks['IceTerminal']
+    for key in keys:
+        mark = marks[key]
+        batch, code, transport = (mark['row'][field] for field in ('packets', 'code', 'transport_us'))
+        require(previous <= mark['us'] <= terminal['us'] and mark['sockets'] == [1]
+                and previous_transport <= transport <= terminal['row']['transport_us'], 'enqueue observation order differs')
+        require(bool(batch) and batch[:len(pending)] == pending, 'refused caller batch lost or mutated')
+        observed_bytes += packet_size(batch)
+        require(observed_bytes <= 1048576, 'enqueue observation bytes exceed the receipt limit')
+        if code == 0:
+            require(bool(pending), 'retry acceptance has no refusal')
+            pending = []
+        else:
+            require(code in (2, 9), 'invalid refused enqueue observation')
+            pending = batch
+        previous, previous_transport = mark['us'], transport
+    require(retained[:len(pending)] == pending, 'unaccepted caller batch was lost')
 
 
 def validate_timeline(mode, route, marks, events, index):
@@ -129,7 +139,7 @@ def validate_timeline(mode, route, marks, events, index):
     if failed:
         outcome = 'ice_failed_without_transport_boundary'
         if (ready_lost is not None and refusal and refusal['sockets'] == [1]
-                and failed[0]['us'] <= refusal['us'] and ready_lost <= refusal['us']
+                and failed[0]['us'] <= ready_lost <= refusal['us'] < terminal['us']
                 and unreliable_unready(refusal) and unreliable_unready(terminal) and terminal['ice'] in ('failed', 'closed')):
             outcome = 'ice_failed'
     return {'peer': index, 'outcome': outcome,
@@ -142,6 +152,14 @@ def validate_timeline(mode, route, marks, events, index):
 
 def unreliable_unready(observation):
     return any(channel['id'] == 3 and channel['state'] != 'open' for channel in observation.get('channels', []))
+
+
+def qualification(boundaries):
+    outcomes = {boundary['outcome'] for boundary in boundaries}
+    require(bool(outcomes), 'missing cut boundaries')
+    if outcomes == {'ice_failed'}:
+        return 'ice_failed_during_rollback'
+    return next(iter(outcomes)) if len(outcomes) == 1 else 'mixed_ice_outcomes'
 
 
 def validate_ice_witness(result):
@@ -201,4 +219,5 @@ def validate_ice_witness(result):
             boundary = validate_timeline(mode, route, marks, ice['events'], index)
             if mode == 'cut':
                 boundaries.append(boundary)
-    return {'passed': all(boundary['outcome'] == 'ice_failed' for boundary in boundaries), 'boundaries': boundaries}
+    result = qualification(boundaries)
+    return {'passed': result == 'ice_failed_during_rollback', 'qualification': result, 'boundaries': boundaries}

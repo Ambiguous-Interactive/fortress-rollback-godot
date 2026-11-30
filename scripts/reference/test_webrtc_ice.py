@@ -1,6 +1,6 @@
 import unittest
 
-from browser.webrtc_ice import validate_enqueue_ownership, validate_timeline
+from browser.webrtc_ice import qualification, validate_enqueue_ownership, validate_timeline
 
 
 class IceTimelineTest(unittest.TestCase):
@@ -28,6 +28,8 @@ class IceTimelineTest(unittest.TestCase):
         self.assertEqual(result['outcome'], 'ice_failed')
         self.assertEqual(result['readiness_lost_us_after_action'], 10900)
         self.assertEqual(result['ice_events_us_after_action'], [{'state': 'failed', 'us': 9900}])
+        early_close = {**self.failed, 'kind': 'channel', 'us': 9000, 'channels': closed}
+        self.assertEqual(self.observe([early_close, self.failed])['outcome'], 'ice_failed_without_transport_boundary')
 
     def test_synthetic_and_pre_cut_failures_are_rejected(self):
         for changes, message in (({'trusted': False}, 'synthetic events'), ({'us': 199}, 'did not follow'), ({'sockets': [3]}, 'did not follow')):
@@ -45,19 +47,35 @@ class IceTimelineTest(unittest.TestCase):
             self.observe([closed, collateral, self.failed], 'channel')
 
     def test_enqueue_refusal_requires_ordered_exact_caller_ownership(self):
-        batch = [{'to': 'peer-b', 'bytes': 'first'}]
-        next_batch = [{'to': 'peer-b', 'bytes': 'second'}]
+        batch = ['first']
+        expanded_batch = ['first', 'second']
+        next_batch = ['third']
         self.marks.update(IceRefusal={'us': 300, 'row': {'operation': 'enqueue', 'code': 9, 'transport_us': 40}})
-        empty = dict(refused_batch=[], accepted_retry=[], retained=[], pending_refused=[])
+        self.marks['IceTerminal']['row'] = {'transport_us': 50}
+        empty = dict(enqueue_observations=0, retained=[], retained_bytes=0)
         with self.assertRaisesRegex(ValueError, 'lacks its offered caller batch'):
-            validate_enqueue_ownership(empty, self.marks)
-        self.marks.update(IceEnqueueRefusal={'us': 299, 'row': {'packets': batch, 'code': 9, 'transport_us': 40}})
-        validate_enqueue_ownership(dict(empty, refused_batch=batch, retained=batch, pending_refused=batch), self.marks)
-        self.marks.update(IceEnqueueAccepted={'us': 400, 'row': {'packets': batch, 'code': 0}})
-        report = dict(empty, refused_batch=batch, accepted_retry=batch, retained=next_batch, pending_refused=next_batch)
-        validate_enqueue_ownership(report, self.marks)
-        with self.assertRaisesRegex(ValueError, 'lost or mutated'):
-            validate_enqueue_ownership(dict(report, retained=batch), self.marks)
+            validate_enqueue_ownership(empty, self.marks, len)
+        for index, (offered, code) in enumerate(((batch, 9), (expanded_batch, 9), (expanded_batch, 0), (next_batch, 9))):
+            self.marks[f'IceEnqueue{index}'] = {'us': 299 + index * 100, 'sockets': [1],
+                                              'row': {'packets': offered, 'code': code, 'transport_us': 40 + index}}
+        report = dict(enqueue_observations=4, retained=next_batch, retained_bytes=1)
+        validate_enqueue_ownership(report, self.marks, len)
+        self.marks['IceEnqueue2']['row']['packets'] = batch
+        with self.assertRaisesRegex(ValueError, 'refused caller batch lost or mutated'):
+            validate_enqueue_ownership(report, self.marks, len)
+        self.marks['IceEnqueue2']['row']['packets'] = expanded_batch
+        with self.assertRaisesRegex(ValueError, 'unaccepted caller batch was lost'):
+            validate_enqueue_ownership(dict(report, retained=batch), self.marks, len)
+        del self.marks['IceEnqueue3']
+        with self.assertRaisesRegex(ValueError, 'incomplete enqueue observation sequence'):
+            validate_enqueue_ownership(report, self.marks, len)
+
+    def test_qualification_preserves_different_unqualified_outcomes(self):
+        expiry = {'outcome': 'session_expired_before_ice_failed'}
+        missed = {'outcome': 'ice_failed_without_transport_boundary'}
+        self.assertEqual(qualification([missed, missed]), missed['outcome'])
+        self.assertEqual(qualification([expiry, missed]), 'mixed_ice_outcomes')
+        self.assertEqual(qualification([{'outcome': 'ice_failed'}]), 'ice_failed_during_rollback')
 
 
 if __name__ == '__main__':

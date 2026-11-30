@@ -12,9 +12,9 @@ var mode: String = ""
 var _held: Array[Peer.Packet] = []
 var _held_bytes: int = 0
 var _first_refusal: Dictionary = {}
-var _first_enqueue_refusal: Array[Dictionary] = []
-var _retained_at_acceptance: Array[Dictionary] = []
 var _pending_enqueue_refusal: Array[Dictionary] = []
+var _enqueue_observations: int = 0
+var _enqueue_observed_bytes: int = 0
 var _peak_queue: Dictionary = {"pending_packets": 0, "pending_bytes": 0, "received_packets": 0, "received_bytes": 0}
 
 
@@ -86,9 +86,7 @@ func observe_outage(host: Node) -> bool:
 		host.errors.append("ice_retained_batch_changed")
 		return false
 	host.records.append({"before": before, "terminal": terminal, "first_refusal": _first_refusal, "retained": retained,
-		"retained_bytes": _held_bytes, "queue_peaks": _peak_queue,
-		"refused_batch": _first_enqueue_refusal, "accepted_retry": _retained_at_acceptance,
-		"pending_refused": _pending_enqueue_refusal})
+		"retained_bytes": _held_bytes, "queue_peaks": _peak_queue, "enqueue_observations": _enqueue_observations})
 	_publish("IceTerminal", terminal)
 	return true
 
@@ -106,20 +104,19 @@ func _service(host: Node, direct: Direct, options: Direct.Options) -> bool:
 			return false
 		var accepted: int = direct.enqueue_batch(_held)
 		if accepted == Direct.Code.OK:
-			if not _pending_enqueue_refusal.is_empty() and _retained_at_acceptance.is_empty():
-				_retained_at_acceptance = offered
-				_publish("IceEnqueueAccepted", {"code": accepted, "packets": offered, "transport_us": host.transport_us})
+			if not _pending_enqueue_refusal.is_empty() and not _observe_enqueue(host, options, accepted, offered):
+				return false
 			_pending_enqueue_refusal = []
 			_held.clear()
 			_held_bytes = 0
 		elif accepted not in [Direct.Code.WRONG_STATE, Direct.Code.BACKPRESSURE]:
 			return false
 		else:
-			if _pending_enqueue_refusal.is_empty():
-				_pending_enqueue_refusal = _packets(_held)
-				if _first_enqueue_refusal.is_empty():
-					_first_enqueue_refusal = _pending_enqueue_refusal
-					_publish("IceEnqueueRefusal", {"code": accepted, "packets": _first_enqueue_refusal, "transport_us": host.transport_us})
+			if offered.is_empty():
+				offered = _packets(_held)
+			if offered != _pending_enqueue_refusal and not _observe_enqueue(host, options, accepted, offered):
+				return false
+			_pending_enqueue_refusal = offered
 			if _first_refusal.is_empty():
 				_first_refusal = _snapshot(host, accepted)
 				_first_refusal["operation"] = "enqueue"
@@ -137,6 +134,15 @@ func _service(host: Node, direct: Direct, options: Direct.Options) -> bool:
 	return queue.pending_packets <= options.max_pending_packets and queue.pending_bytes <= options.max_pending_bytes \
 		and queue.received_packets <= 1 and queue.received_bytes <= options.max_packet_bytes \
 		and result.sent <= options.max_sends_per_poll and result.activity <= options.max_receives_per_poll
+
+
+func _observe_enqueue(host: Node, options: Direct.Options, code: int, packets: Array[Dictionary]) -> bool:
+	if _enqueue_observations >= options.max_pending_packets or _enqueue_observed_bytes + _held_bytes > options.max_pending_bytes:
+		return false
+	_publish("IceEnqueue%d" % _enqueue_observations, {"code": code, "packets": packets, "transport_us": host.transport_us})
+	_enqueue_observations += 1
+	_enqueue_observed_bytes += _held_bytes
+	return true
 
 
 func _packets(batch: Array[Peer.Packet]) -> Array[Dictionary]:
