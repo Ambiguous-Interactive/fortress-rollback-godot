@@ -97,10 +97,16 @@ source digest and discovered source markers to named cases from
 [coverage verifier](README.md#coverage-certification) checks those cases against
 the actual receipts on Godot 4.3 and 4.7.2.
 
+The [pinned rollback-floor audit](../input-queue.md#pinned-rollback-floor-applicability)
+binds full-ring reclamation, atomic delay reclamation and contiguous retained
+lookup to exact queue cases. The reclamation decision also binds the
+`res://tests/unit/test_rollback.gd::global_floor` session case, which checks
+recovery while one remote queue advances ahead of another.
+
 The [strategy audit](../input-queue.md#prediction-strategy-applicability)
 records executable repeat-last coverage and reviewed applicability for blank
 prediction, custom strategies and Rust trait behavior. Both family decisions
-remain pending. Freeze, membership and retained-floor recovery, prediction-episode
+remain pending. Freeze, membership recovery, prediction-episode
 lifecycle and formal obligations belong to the wider audit.
 
 ## Scoped wire fixture audit

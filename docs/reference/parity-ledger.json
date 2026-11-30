@@ -1647,7 +1647,7 @@
     "fortress:src/input_queue/mod.rs": {
       "applicability": "unknown",
       "port_test_ids": [],
-      "rationale": "The ordinary queue scopes below bind pinned behaviors to executed port cases. Prediction episodes, freeze, membership and retained-floor recovery, and formal obligations remain pending at the family level.",
+      "rationale": "The ordinary queue and rollback-floor scopes below bind pinned behaviors to executed port cases. Prediction episodes, freeze, membership recovery, and formal obligations remain pending at the family level.",
       "review": {
         "evidence": "docs/input-queue.md#pinned-ordinary-queue-applicability",
         "reviewer": "Codex",
@@ -1779,6 +1779,66 @@
             1577,
             2836,
             2947
+          ],
+          "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
+          "status": "covered"
+        },
+        "rollback-floor-delay-atomicity": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::reclaim_delay"
+          ],
+          "rationale": "Raising the delay fills the gap with the latest accepted bytes if the floor permits the whole gap. A refused raise preserves delay, prediction, and retained input.",
+          "review": {
+            "evidence": "docs/input-queue.md#pinned-rollback-floor-applicability",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            380,
+            388,
+            1577
+          ],
+          "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
+          "status": "covered"
+        },
+        "rollback-floor-reclamation": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::reclaim",
+            "res://tests/unit/test_rollback.gd::global_floor"
+          ],
+          "rationale": "A full ring reclaims a row only at or below the supplied global floor. The exact floor is preserved in one tagged side slot. The session witness checks fast and lagging queues against independent canonical history.",
+          "review": {
+            "evidence": "docs/input-queue.md#pinned-rollback-floor-applicability",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            1532,
+            1540,
+            1577,
+            3156
+          ],
+          "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
+          "status": "covered"
+        },
+        "rollback-floor-retained-lookup": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::reclaim",
+            "res://tests/unit/test_input_queue.gd::reclaim_delay"
+          ],
+          "rationale": "An exact retained floor remains readable while contiguous with the ring. Raw tagged lookup may still see bytes outside the recoverable interval, which retained lookup rejects.",
+          "review": {
+            "evidence": "docs/input-queue.md#pinned-rollback-floor-applicability",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            550,
+            600,
+            626
           ],
           "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
           "status": "covered"
