@@ -242,7 +242,7 @@ def validate_restored_pair(peers):
 
     def original(payload, source, description, first_frame=3):
         sender = identities[source]
-        validate_original_input(payload, len(peers), sender, room['roster'].index(sender), source, 40, (first_frame, 40), description)
+        return validate_original_input(payload, len(peers), sender, room['roster'].index(sender), source, 40, (first_frame, 40), description)
 
     replacements = []
     for index, (peer, state) in enumerate(zip(peers, states)):
@@ -265,7 +265,9 @@ def validate_restored_pair(peers):
                 or not prior['local'] or not prior['remote'] or not new['local'] or not new['remote']
                 or new['local'] == prior['local'] or new['remote'] == prior['remote'] or replacement.get('physicalCloseFrame') is not None):
             raise ValueError('replacement direct channel does not follow the physical close with fresh ICE credentials')
-        relay_during_outage = False
+        remote_close_frame = next(channel['physicalCloseFrame'] for channel in peers[remote]['rtc']['channels']
+                                  if channel.get('physicalCloseFrame') is not None)
+        new_relay_input_during_outage = False
         for order, carrier in inputs.items():
             sender, payload, _, _ = decode_relay_carrier(carrier)
             envelope = bytes.fromhex(payload)
@@ -273,10 +275,12 @@ def validate_restored_pair(peers):
                     or envelope[21:37].hex() != sender or envelope[37:53].hex() != identities[index].replace('-', '')
                     or int.from_bytes(envelope[53:57], 'little') != len(envelope) - 57):
                 raise ValueError('restoration relay packet arrived outside the affected pair')
-            original(envelope[57:], remote, 'restoration relay')
-            relay_during_outage |= closed_at < order < opened_at
-        if not relay_during_outage:
-            raise ValueError('affected pair did not receive addressed relay gameplay during the physical outage')
+            packet = envelope[57:]
+            start = original(packet, remote, 'restoration relay')
+            last = start + int.from_bytes(packet[52:54], 'little') - 1
+            new_relay_input_during_outage |= closed_at < order < opened_at and last > remote_close_frame
+        if not new_relay_input_during_outage:
+            raise ValueError('affected pair did not receive new addressed relay gameplay during the physical outage')
         for channel in channels:
             if channel['id'] != 3 or channel is old or channel is replacement:
                 continue

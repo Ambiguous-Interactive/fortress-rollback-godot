@@ -27,7 +27,14 @@ def close_evidence():
     return result
 
 
-def restored_evidence():
+def restoration_input(count, sender, index, frame):
+    body = struct.pack('<iiHBBB', frame, frame - 1, 1, 1, index, count) + struct.pack('<BiH', 0, frame - 1, 0) * count
+    body += struct.pack('<IB', 1, original_sample(frame, index))
+    return (INPUT_HEADER + bytes([count]) * 16 + hashlib.sha256(sender.encode()).digest()[:8]
+            + bytes([index + 1]) + bytes(7) + struct.pack('<I', len(body)) + body)
+
+
+def restored_evidence(relay_frame=16):
     result = close_evidence()
     result['restorePair'] = True
     for record in result['records']:
@@ -35,13 +42,7 @@ def restored_evidence():
         states = [peer['result']['records'][0]['mixed'] for peer in record['peers']]
         identities = [state['uuid'] for state in states]
         room = {'generation': 'generation', 'room_id': 'room', 'session': bytes([count] * 16).hex(), 'roster': identities, 'revision': 2}
-        packets = []
-        for index, sender in enumerate(identities):
-            body = struct.pack('<iiHBBB', 16, 15, 1, 1, index, count) + struct.pack('<BiH', 0, 15, 0) * count
-            body += struct.pack('<IB', 1, original_sample(16, index))
-            packet = (INPUT_HEADER + bytes([count]) * 16 + hashlib.sha256(sender.encode()).digest()[:8]
-                      + bytes([index + 1]) + bytes(7) + struct.pack('<I', len(body)) + body)
-            packets.append(packet.hex())
+        packets = [restoration_input(count, sender, index, 16).hex() for index, sender in enumerate(identities)]
         for index, (peer, state) in enumerate(zip(record['peers'], states)):
             state.update(restoration_room=room, restored_room=room.copy())
             rtc = peer['rtc']
@@ -58,7 +59,7 @@ def restored_evidence():
             remote = 1 - index
             raw_sender = bytes.fromhex(identities[remote].replace('-', ''))
             raw_recipient = bytes.fromhex(identities[index].replace('-', ''))
-            payload = bytes.fromhex(packets[remote])
+            payload = restoration_input(count, identities[remote], remote, relay_frame)
             envelope = b'FSR1\x01' + bytes([count] * 16) + raw_sender + raw_recipient + struct.pack('<I', len(payload)) + payload
             carrier = (b'\x85\xabfrom_player\xc4\x10' + raw_sender + b'\xa8encoding\xacmessage_pack\xa7payload\xc5'
                        + len(envelope).to_bytes(2, 'big') + envelope + b'\xa5epoch\x01\xa3seq\x01')
@@ -97,6 +98,11 @@ class PhysicalCloseEvidenceControls(unittest.TestCase):
             with self.subTest(control=index), self.assertRaises(ValueError):
                 validate(changed)
 
+
+    def test_restoration_requires_new_relay_input_during_the_physical_outage(self):
+        before_close_only = restored_evidence(relay_frame=3)
+        with self.assertRaisesRegex(ValueError, 'new addressed relay gameplay'):
+            probe.validate_browser(before_close_only, False, mixed=True, physical_close=True, restore_pair=True)
 
     def test_restoration_accepts_a_matching_direct_send_after_earlier_losses(self):
         original = restored_evidence()
