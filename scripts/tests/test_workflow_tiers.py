@@ -180,8 +180,7 @@ xdotool() { :; }
         steps = workflow.split('    steps:\n', 1)[1]
         self.assertTrue(steps.startswith('      - name: Validate native relay inputs\n'))
         validation = steps.split('      - uses:', 1)[0]
-        self.assertIn('if: inputs.relay_trace', validation)
-        self.assertIn("(inputs.relay_receive && inputs.relay_receive != 'none')", validation)
+        self.assertNotRegex(validation, r'(?m)^        if:')
         guard = validation.split('        run: |\n', 1)[1]
         step = workflow.split('      - name: Qualify the playable native SignalFish rooms\n')[1].split('      - uses:', 1)[0]
         self.assertIn('fromJSON((inputs.relay_trace ||', workflow)
@@ -201,7 +200,7 @@ node() { printf '%s\n' browser; }
 rustup() { printf '%s\n' cargo; }
 sudo() { :; }
 xdotool() { :; }
-xvfb-run() { printf '%s\n' "$@"; }
+xvfb-run() { printf 'room-arg:%s\n' "$@"; }
 """
         cases = (
             ('4.3', 'chromium', '', 'all', '', 0, None),
@@ -225,9 +224,8 @@ xvfb-run() { printf '%s\n' "$@"; }
         for version, pair, trace, cell, receive, exit_code, error in cases:
             with self.subTest(version=version, pair=pair, trace=trace, cell=cell, receive=receive, exit_code=exit_code):
                 qualified_step = script.replace('${{ matrix.version }}', version)
-                needs_validation = trace == 'true' or receive not in ('', 'none')
                 result = subprocess.run(
-                    ['bash', '-eu', '-c', tools + (guard if needs_validation else '') + qualified_step],
+                    ['bash', '-eu', '-c', tools + guard + qualified_step],
                     env={'BROWSER_PAIR': pair, 'NATIVE_BROWSER_CELL': cell, 'NATIVE_RELAY_TRACE': trace,
                          'NATIVE_RELAY_RECEIVE': receive, 'FAIL_BUILD': str(exit_code == 7).lower()},
                     capture_output=True, text=True,
@@ -241,16 +239,21 @@ xvfb-run() { printf '%s\n' "$@"; }
                 traced = trace == 'true'
                 self.assertEqual('scripts/reference/signalfish_build_server.py' in calls, not traced)
                 self.assertEqual('scripts/reference/signalfish_build_trace_server.py' in calls, traced)
-                self.assertEqual('scripts/reference/native_online_probe.py' in calls, exit_code == 0)
+                room_argv = [line.removeprefix('room-arg:') for line in calls if line.startswith('room-arg:')]
                 if exit_code:
+                    self.assertEqual(room_argv, [])
                     continue
-                self.assertEqual('--relay-trace-server' in calls, traced)
-                self.assertEqual([value for value in calls if value.endswith('-frames')],
-                                 [] if receive in ('', 'none') else [f'--trace-{receive}'])
+                room_root = f'.cache/native-experiment/{version}/web'
+                expected = ['-a', '-s', '-screen 0 1920x1080x24', 'python', 'scripts/reference/native_online_probe.py',
+                            '--version', version, '--addon', f'{room_root}/addon.zip',
+                            '--browser-pair', pair, '--output', f'{room_root}/native-online']
+                if cell not in ('', 'all'):
+                    expected.extend(['--cell', cell])
                 if traced:
-                    receipt = calls[calls.index('--relay-trace-server') + 1]
-                    self.assertEqual(receipt, f'.cache/native-experiment/{version}/web/native-online-trace/build-receipt.json')
-                    self.assertEqual(calls[calls.index('--cell') + 1], cell)
+                    expected.extend(['--relay-trace-server', f'{room_root}/native-online-trace/build-receipt.json'])
+                if receive not in ('', 'none'):
+                    expected.append(f'--trace-{receive}')
+                self.assertEqual(room_argv, expected)
 
     def test_native_release_controls_keep_all_attempts_after_a_room_failure(self):
         workflow = active_lines(read(WORKFLOWS / 'gdextension-experiment.yml'))
@@ -270,7 +273,7 @@ xvfb-run() {
             ('firefox', 'relay:8', 'true', False),
         ):
             with self.subTest(pair=pair, cell=cell, trace=trace):
-                env = {'NATIVE_BROWSER_PROFILE': pair, 'NATIVE_BROWSER_CELL': cell, 'BROWSER_PAIR': pair,
+                env = {'NATIVE_BROWSER_CELL': cell, 'BROWSER_PAIR': pair,
                        'NATIVE_RELAY_TRACE': trace, 'NATIVE_RELEASE_CONTROLS': 'true', 'output': 'test-output'}
                 result = subprocess.run(['bash', '-eu', '-c', mock + guard + '\ntrace_args=(); cell_args=()' + step],
                                         env=env, capture_output=True, text=True)

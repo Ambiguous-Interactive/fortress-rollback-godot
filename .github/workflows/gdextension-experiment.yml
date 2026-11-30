@@ -62,9 +62,6 @@ jobs:
       NATIVE_RELEASE_CONTROLS: ${{ inputs.release_controls }}
     steps:
       - name: Validate native relay inputs
-        if: inputs.relay_trace || inputs.release_controls || (inputs.relay_receive && inputs.relay_receive != 'none')
-        env:
-          NATIVE_BROWSER_PROFILE: ${{ inputs.qualification }}
         run: |
           case "${NATIVE_RELAY_RECEIVE:-none}:$BROWSER_PAIR" in
             none:*) ;;
@@ -77,7 +74,7 @@ jobs:
             *) echo 'Receive tracing mode does not support this browser profile.' >&2; exit 1 ;;
           esac
           if [[ "${NATIVE_RELEASE_CONTROLS:-false}" == true ]]; then
-            if [[ "$NATIVE_BROWSER_PROFILE" != firefox || "$NATIVE_BROWSER_CELL" != relay:8 || "$NATIVE_RELAY_TRACE" == true ]]; then
+            if [[ "$BROWSER_PAIR" != firefox || "$NATIVE_BROWSER_CELL" != relay:8 || "$NATIVE_RELAY_TRACE" == true ]]; then
               echo 'Release controls require an untraced Firefox relay:8 cell.' >&2
               exit 1
             fi
