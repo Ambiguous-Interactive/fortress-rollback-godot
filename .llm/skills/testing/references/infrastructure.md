@@ -18,6 +18,10 @@ Tool probes must check process exit status before accepting version text or a
 completion marker. Test both empty failures and plausible output followed by
 nonzero exit. A completed result stream must account for every selected test,
 including expected-panic cases; reject partial output even if listed tests pass.
+A whole-suite coverage claim must account for every case in the engine's
+independent listing. Use a real passing filtered run as the negative control.
+Select a corpus mutation's target by its case name so inserting a case cannot
+move the mutation to a different behavior.
 Executable Python test modules keep `unittest.main()` after every test class.
 Verify a newly added class by direct selection as well as discovery; import-only runs can hide an early entry point.
 
