@@ -572,36 +572,39 @@ respective room sizes.
 The peer-step remainder covers the session and protocol work after
 deducting game callbacks. The client measurement covers the bodies of
 those callbacks. The direct adapter measurement covers outbox drain,
-enqueue and poll, including receive-side protocol work. The separate
-receipt wait measures the paced delay before stepping.
+enqueue and poll, including receive-side protocol work. When the first
+receipt check misses, the receipt wait records the time until the input is
+ready, with any measured adapter work during that wait deducted. The host
+checks that the combined step, adapter, and receipt-wait durations fit inside
+each peer's measurement interval. The validator control accepts an exact fit
+and rejects a one-microsecond overrun.
 
 Chromium records the actual payload widths and timestamps per unreliable
 channel. The host reconciles the interval and counts with the channel
 observations. Rates count the payload bytes seen by WebRTC per page. The
-following numbers pool the 256 measured frames from each eight-player room.
-Cells show p50 / p95 / p99 in microseconds.
+following numbers pool the 256 measured frames from each eight-player room
+in two fresh runs of Chromium 156.0.8078.4. Timing cells show p50 / p95 / p99
+in microseconds.
 
-| Engine | Peer-step remainder | Client callbacks | Direct adapter work | Receipt waits | Sent bytes/s per page | Receive bytes/s per page | Peak send buffer |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 4.3 | 1588 / 4746 / 7870 | 76 / 339 / 1670 | 11195 / 25004 / 32802 | 0 / 63935 / 78020 | 20354–20739 | 20055–20242 | 214 B |
-| 4.7.2 | 1595 / 8375 / 10585 | 75 / 1030 / 3565 | 15255 / 37890 / 45360 | 38750 / 97915 / 153330 | 15337–15882 | 15135–15406 | 333 B |
+| Run | Engine | Peer-step remainder | Client callbacks | Direct adapter work | Receipt waits | Sent bytes/s per page | Receive bytes/s per page | Peak send buffer |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| F | 4.3 | 2636 / 12065 / 16134 | 85 / 215 / 1190 | 21101 / 58974 / 89941 | 0 / 100484 / 156716 | 12562–13000 | 12253–13010 | 381 B |
+| F | 4.7.2 | 1810 / 7925 / 12585 | 75 / 270 / 2305 | 13600 / 29730 / 44615 | 22320 / 57755 / 75250 | 17366–18056 | 17061–17394 | 214 B |
+| G | 4.3 | 1576 / 4034 / 5695 | 78 / 235 / 1030 | 7610 / 14930 / 20181 | 0 / 28816 / 35278 | 33254–33904 | 32213–32844 | 214 B |
+| G | 4.7.2 | 1530 / 4550 / 7975 | 70 / 290 / 1285 | 9530 / 19975 / 22915 | 11655 / 42935 / 56495 | 26125–26935 | 25536–26280 | 214 B |
 
-The launcher at `53670e5d` printed `4.3 clean passed in 20s` and
-`4.7.2 clean passed in 21s`. Each editor measured 448 peer-frames and
-verified 532 canonical prefixes against original inputs across the three
-rooms. The 4.3 and 4.7.2 eight-player rooms waited for receipts on 115
-and 151 peer-frames respectively. Each accepted step succeeded.
-The receipt is
-`.cache/scratch/session310-webrtc-performance-d/signalfish-webrtc.json`
-with SHA-256 `15b02154435bb8d8b3de91813a44322e0271f780f977ea906d5d05a232c2fd22`.
-The fresh repeat printed `4.3 clean passed in 14s` and
-`4.7.2 clean passed in 17s` and verified the same number of prefixes.
-Across both runs, each link recorded 63–68 accepted sends and 60–68 trusted
-receives. In the 4.3 eight-player room, waits fell from 115 to 32 peer-frames
-and the send rate increased from 20,354–20,739 to 38,913–39,260 B/s per page.
-The repeat is
-`.cache/scratch/session310-webrtc-performance-e/signalfish-webrtc.json`
-with SHA-256 `85a4b3258aa4c738c5ad7e30e7a4f8f209fba1d90f16a8680c2cf1638fe5ff89`.
+The launcher at `e172d223` printed `4.3 clean passed in 22s` and
+`4.7.2 clean passed in 22s` for F. G printed `4.3 clean passed in 15s`
+and `4.7.2 clean passed in 15s`. Each editor and run measured 448 peer-frames
+and verified 532 canonical prefixes across the three rooms. Each accepted
+step succeeded. Across both runs, each link recorded 63–69 accepted sends
+and 60–70 trusted receives. The eight-player rooms waited for receipts on
+121 and 148 peer-frames in F and 57 and 132 peer-frames in G, in engine order.
+
+| Run | Receipt | SHA-256 |
+| --- | --- | --- |
+| F | `.cache/scratch/session310-webrtc-performance-f/signalfish-webrtc.json` | `7abb8c1a66b0aaf8ddf3bec1f9fd85a2b2e9f0ede333dff78b860b2a01cc76e0` |
+| G | `.cache/scratch/session310-webrtc-performance-g/signalfish-webrtc.json` | `7bb9af6b18ecf9ebfc1e4e5e3387eff24b672d05374f76547a86940b7656ca81` |
 
 The [modeled fleet pressure workload](../reference/p2p-fleet.md#eight-independent-peers-with-64-byte-inputs)
 provides the separate bandwidth-limited stall and retention comparison.
