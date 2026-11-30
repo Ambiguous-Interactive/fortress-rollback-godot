@@ -177,14 +177,16 @@ func _input_gap_regressions(context: RefCounted) -> void:
 
 	context.equal(endpoint.receive(_encode(_input(17, PackedByteArray([17]))), _id(2), 3), I.Code.OK, "gapped packet is handled")
 	context.equal(endpoint.status().last_received_frame, 15, "a two-frame jump preserves the retained frontier")
+	context.equal(endpoint.status().received.has(17), false, "a two-frame jump never enters receive history")
 	context.equal(sink.frames.size(), 16, "a two-frame jump never calls the retention sink")
 	context.equal(endpoint.drain_events(), [], "a two-frame jump publishes no input event")
 	context.equal(_decoded(endpoint.drain_outbox()[0]).ack_frame, 15, "a two-frame jump re-ACKs only the retained prefix")
 
 	context.equal(endpoint.receive(_encode(_input(16, PackedByteArray([16]))), _id(2), 4), I.Code.OK, "the exact next frame is accepted")
 	context.equal(sink.frames.get(16), PackedByteArray([16]), "the next frame retains its bytes")
-	context.equal(sink.frames.get(15), PackedByteArray([15]), "the retained reference stays intact")
-	context.equal(endpoint.status().last_received_frame, 16, "only the next frame advances the frontier")
+	var retained: Dictionary = endpoint.status()
+	context.equal(retained.received.get(15), PackedByteArray([15]), "the endpoint retains the decode reference")
+	context.equal(retained.last_received_frame, 16, "only the next frame advances the frontier")
 	context.equal(endpoint.drain_events(), [{"kind": "inputs_received", "start_frame": 16, "frame_count": 1}], "one contiguous input event")
 	context.equal(_decoded(endpoint.drain_outbox()[0]).ack_frame, 16, "cumulative ACK includes the retained next frame")
 	context.state(16, JSON.stringify(endpoint.status()).to_utf8_buffer())
