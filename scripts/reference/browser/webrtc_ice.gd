@@ -99,9 +99,11 @@ func _service(host: Node, direct: Direct, options: Direct.Options) -> bool:
 	if _held.size() > options.max_pending_packets or _held_bytes > options.max_pending_bytes:
 		return false
 	if not _held.is_empty():
-		var offered: Array[Dictionary] = _packets(_held) if not _pending_enqueue_refusal.is_empty() else []
-		if offered.slice(0, _pending_enqueue_refusal.size()) != _pending_enqueue_refusal:
-			return false
+		var offered: Array[Dictionary] = []
+		if not _pending_enqueue_refusal.is_empty():
+			offered = _packets(_held)
+			if offered.slice(0, _pending_enqueue_refusal.size()) != _pending_enqueue_refusal:
+				return false
 		var accepted: int = direct.enqueue_batch(_held)
 		if accepted == Direct.Code.OK:
 			if not _pending_enqueue_refusal.is_empty() and not _observe_enqueue(host, options, accepted, offered):
