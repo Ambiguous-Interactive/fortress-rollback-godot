@@ -24,6 +24,15 @@ connection refreshes liveness. Wrong-source, wrong-era and malformed packets
 cannot refresh it. Traffic after an interruption publishes `network_resumed`.
 A terminated session cannot resume; create a new session and synchronize again.
 
+Pinned Rust also uses strict thresholds for quality, idle keepalive,
+interruption and disconnect. Quality sends refresh its shared send clock, so
+a due quality report can postpone a keepalive. Rust refreshes receive time
+after the connection and protocol-state gates, before dispatching the message
+body. A body handler can therefore decline gameplay input after that refresh.
+[Rust defaults](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L37-L44),
+[Rust poll](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L1764-L1807),
+[Rust receive gate](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2502-L2558).
+
 `network_status().peers` reports integer `round_trip_time_ms`, local and remote
 frame advantage, averaged frame advantage and interruption state. The quality
 ping token is this endpoint's own elapsed integer milliseconds, and every echo

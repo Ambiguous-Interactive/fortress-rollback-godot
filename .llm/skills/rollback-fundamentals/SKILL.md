@@ -61,19 +61,13 @@ Pinned Rust `SessionState` has `Synchronizing` and `Running`, plus feature-gated
 `HotJoining`. The Godot ADR additionally specifies terminal lifecycle behavior;
 do not describe that decision as an existing Rust enum variant.
 
-Actual pinned `FortressEvent` variants include `Synchronizing`, `Synchronized`,
-`Disconnected`, `NetworkInterrupted`, `NetworkResumed`, `WaitRecommendation`,
-`DesyncDetected`, `SyncTimeout`, `ReplayDesync`, `SpectatorDivergence`,
-`InputDelayRecommendation` and `PeerDropped`, with additional hot-join variants.
-There is no built-in emitter for `InputDelayRecommendation`. Prediction and
-rollback requests are not events named `prediction_used` or `frame_rolled_back`.
-Public sync-test currently drains no events and exposes no confirmation getter.
-
-Evidence: pinned `src/lib.rs` enum definitions and
-`src/sessions/sync_test_session.rs`, verified by the
-[runtime oracle](../../../docs/oracle.md). The
-[session ADR](../../../docs/contracts.md) owns frame domains, Godot lifecycle,
-request acknowledgement and view lifetime. Bootstrap samples are not APIs.
+The [source event audit](../../../docs/reference/INVENTORY.md#pinned-event-surface)
+lists the pinned Rust events and their emitters. Keep request delivery
+separate from event drains. Public sync-test currently produces no events
+and exposes no confirmation getter. The [session ADR](../../../docs/contracts.md#frame-and-time-domains)
+owns Godot frame domains, lifecycle, request acknowledgement and view lifetime.
+Compare the Rust cursor and confirmation at the observation boundary defined
+by the applicable oracle.
 
 ## Hard Rules
 

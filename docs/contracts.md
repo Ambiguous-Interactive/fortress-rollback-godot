@@ -36,6 +36,15 @@ never an index or a snapshot frame. Frame arithmetic must reject overflow;
 frames are limited to `0..2147483647`, with advancement at the limit rejected
 before any callback. The next session requires a new identity and initial state.
 
+The pinned Rust `Frame::NULL` is also `-1`. `Frame::new` wraps an `i32`
+without checking its domain. The Rust P2P `current_frame()` exposes the
+sync-layer cursor. Its public `confirmed_frame()` can decrease when a
+gossiped term decreases or the fold membership changes. Godot publishes its
+cursor after request acknowledgement and protects already published
+confirmation. Compare each observation at its own publication boundary.
+[Rust frame](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/lib.rs#L535-L619),
+[Rust P2P accessors](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L11905-L12009).
+
 Simulation consumes whole frames only. `poll(now_us)` receives injected,
 nonnegative, monotonically nondecreasing protocol time in integer microseconds;
 it does not advance game state. Backward time returns `INVALID_TIME` without

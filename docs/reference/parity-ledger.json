@@ -603,11 +603,15 @@
       "status": "pending"
     },
     "fortress:docs/specs/verification-manifest.toml": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "This registry maps pinned Rust code to modeled obligations, residual limits and proof strength. Complete the corresponding Godot model and runtime receipt crosswalk before certification.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:docs/telemetry.md": {
       "applicability": "unknown",
@@ -771,46 +775,70 @@
       "status": "pending"
     },
     "fortress:loom-tests/Cargo.lock": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The standalone Rust scheduler test crate fixes its dependencies here. The tracked Loom test files retain the separate observable snapshot and diagnostics obligations.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:loom-tests/Cargo.toml": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The standalone crate selects Loom through cfg(loom) and builds the source Rust library. GDScript has no equivalent package or compiler flag.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:loom-tests/README.md": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "This operational guide gives Rust Loom setup and coverage bounds. Actual schedule and ownership obligations are retained under the model and test families.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:loom-tests/tests/loom_game_state_cell.rs": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The Rust tests exercise complete saves and non-torn reads across scheduler interleavings. The port still needs explicit applicability and receipt binding for coherent byte, frame and checksum publication across request ownership.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:loom-tests/tests/loom_saved_states.rs": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The Rust tests cover separate cells, modulo aliasing, overwrite and rollback restoration under bounded interleavings. Port the saved-frame identity and whole-state restore obligations through the tagged Godot history and request boundary.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:loom-tests/tests/loom_telemetry.rs": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The Rust test observer supports concurrent collect, read, filter and clear. The port still owes scoped ownership and destruction-order validation for the equivalent supported diagnostics and drains.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:proptest-regressions/input_queue.txt": {
       "applicability": "supported",
@@ -826,32 +854,50 @@
       "status": "covered"
     },
     "fortress:proptest-regressions/network/codec.txt": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The archived seed records a Rust v3 DropBackfill shrinking example. The pinned Rust generator uses the current wire, and Godot uses an independent codec. Preserve the source seed and keep packet-size accounting, byte bounds and exact encodings in the P1 audit.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#regression-corpus-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:proptest-regressions/network/protocol/mod.txt": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "supported",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::input_gap_regressions"
+      ],
+      "rationale": "The two saved seeds reduce to frontier 15. A two-frame jump adds no receive row or input event. The exact next frame retains its bytes and its predecessor. Godot exercises those semantics through its own wire and additionally re-ACKs the receive frontier.",
+      "review": {
+        "evidence": "docs/input-exchange.md#saved-input-gap-regressions",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "covered"
     },
     "fortress:proptest-regressions/rle.txt": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The archived byte sequence could enter multiple current RLE properties. Identify the original assertion before mapping it. The native codec retains the seed and the port uses independently bounded raw records.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#regression-corpus-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:proptest-regressions/rng.txt": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The archived unsigned seed can enter several current RNG properties. Identify the original assertion and separate any reusable deterministic stream behavior from Rust PCG representation and floating conversion.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#regression-corpus-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:ruff.toml": {
       "applicability": "unknown",
@@ -1008,11 +1054,15 @@
       "status": "pending"
     },
     "fortress:specs/tla/ChecksumBasis_BasisBlind.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "An archived negative control must violate NoPermanentFalseNegative. The source basis token differs from the Godot basis layout. A comparable false-negative control stays an open port obligation.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/ChecksumBasis_Witness.cfg": {
       "applicability": "unknown",
@@ -1036,18 +1086,26 @@
       "status": "pending"
     },
     "fortress:specs/tla/Concurrency.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The bounded model checks SafetyInvariant for the Rust reader and writer schedule. Port applicability of the snapshot observation remains deferred with the model.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/Concurrency.tla": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The model schedules concurrent readers and writers around GameStateCell access. Retain coherent snapshot state and owner lifetime as GDScript obligations while reviewing which observations map to its sequential request protocol.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/CoordinatedPeerDrop.cfg": {
       "applicability": "unknown",
@@ -1078,11 +1136,15 @@
       "status": "pending"
     },
     "fortress:specs/tla/CoordinatedPeerDrop_ImmediateMin.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "An archived negative control must violate ConfirmedHistoryImmutable when the cut is chosen from the immediate minimum receipt. Bind the corresponding Godot cut-selection sensitivity separately.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/CoordinatedReadyDigest.cfg": {
       "applicability": "unknown",
@@ -1099,11 +1161,15 @@
       "status": "pending"
     },
     "fortress:specs/tla/CoordinatedReadyDigest_ProvisionalCounts.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "An archived negative control must violate LockedDigestAuthorized when counting a provisional digest. The supported Godot Ready/certificate correspondence still needs explicit mapping.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/CoordinatedReadyDigest_ProvisionalCountsSafety.cfg": {
       "applicability": "unknown",
@@ -1358,18 +1424,26 @@
       "status": "pending"
     },
     "fortress:specs/tla/InputQueue.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The positive bounded queue configuration checks SafetyInvariant. The runtime projection must explicitly account for the freeze and model-only states outside currently mapped queue behavior.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/InputQueue.tla": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The model covers bounded slots, prediction, reclaim and frozen values. The existing queue projection is narrower than the file and still needs release receipt binding.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/NPeerReactivation.cfg": {
       "applicability": "unknown",
@@ -1442,18 +1516,26 @@
       "status": "pending"
     },
     "fortress:specs/tla/Rollback.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The positive bounded rollback configuration checks SafetyInvariant. The runtime projection and unsupported commands require a reviewed correspondence before whole-family coverage.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/Rollback.tla": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The model covers saved state availability, ordered rewind and bounded prediction. The existing rollback projection is narrower than the file and still needs release receipt binding.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/SpectatorFailover.cfg": {
       "applicability": "unknown",
@@ -1518,25 +1600,37 @@
       "status": "pending"
     },
     "fortress:specs/tla/SyncHandshakeV1.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "This positive two-peer configuration permits matching and mismatching configurations under arbitrary loss. It checks exact token handling, mismatch reporting and timeout safety. The Godot matching trace is narrower.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/SyncHandshakeV1.tla": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The two-peer safety model checks agreement, exact matched tokens, event-only timeout and sticky mismatch. The Godot trace proof covers the matching projection only; whole-family evidence remains deferred.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/SyncHandshakeV1Fair.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "This positive companion requires both peers to synchronize under fair delivery. The Godot matching trace is finite and does not establish that temporal property.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/SyncHandshakeV1Fair.tla": {
       "applicability": "unknown",
@@ -1546,11 +1640,15 @@
       "status": "pending"
     },
     "fortress:specs/tla/SyncHandshakeV1Mismatch.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "This positive companion requires both peers to reach sticky oriented incompatibility under fair delivery. The Godot matching projection does not exercise this companion.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/SyncHandshakeV1Mismatch.tla": {
       "applicability": "unknown",
@@ -1560,18 +1658,26 @@
       "status": "pending"
     },
     "fortress:specs/tla/SyncHandshakeV1Trace.tla": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "This model processes the bounded NDJSON refinement contract, including refusal of an exact duplicate reply decrement. Coverage binding of each corresponding Godot trace and control remains open.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/SyncHandshakeV1_HandlersDisabled.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "An archived negative control must produce the EventuallyBothSynced temporal counterexample under fair delivery. Preserve it independently from a passing matching trace.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/TimeSync.cfg": {
       "applicability": "unknown",
@@ -1595,32 +1701,48 @@
       "status": "pending"
     },
     "fortress:specs/tla/traces/sync-handshake-v1/duplicate-reply-decrement.ndjson": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "This is a deliberate negative trace: a duplicate reply must not decrement remaining roundtrips. Preserve the first rejected transition as evidence.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/traces/sync-handshake-v1/matching.ndjson": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "This is the accepted matching handshake trace. Retain it as upstream trace evidence until the corresponding Godot matching refinement is bound to a release receipt.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/traces/sync-handshake-v1/mismatch.ndjson": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "This is the accepted sticky mismatch trace. Preserve locally oriented incompatibility and bind a matching Godot runtime trace.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/traces/sync-handshake-v1/timeout.ndjson": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "This is the accepted nonterminal timeout trace. The Godot timing cases and source trace need a reviewed release binding.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:src/checksum.rs": {
       "applicability": "unknown",
@@ -1998,6 +2120,29 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "p2p-event-and-frame-surface": {
+          "applicability": "deferred",
+          "port_test_ids": [],
+          "rationale": "The current public request and event enums, the optional hot-join variants and the frame sentinel have been checked. The P2P session audit retains separate confirmation publication and event-production obligations.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#pinned-event-surface",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            535,
+            597,
+            1560,
+            1813,
+            1952,
+            1961,
+            2168
+          ],
+          "source_sha256": "4101b6c9d9532274060adb5449e4ef36bdc112b6f437b877c586df71baf99680",
+          "status": "deferred"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/metrics.rs": {
@@ -2082,6 +2227,26 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "post-start-input-gap": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_input_endpoint.gd::input_gap_regressions"
+          ],
+          "rationale": "An already started stream stages no input or event after a jump beyond its contiguous successor. The retained predecessor remains available when the exact next frame arrives.",
+          "review": {
+            "evidence": "docs/input-exchange.md#saved-input-gap-regressions",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            12364,
+            12439
+          ],
+          "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
+          "status": "covered"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/network/protocol/state.rs": {
@@ -2427,11 +2592,15 @@
       "status": "pending"
     },
     "fortress:tests/allocation_contract.rs": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Rust StatsAlloc measures bounded warmed codec, session send and receive, spectator, and snapshot-clone paths. The exact operation and byte limits are Rust-specific. Equivalent measured steady memory and costs remain R3 work.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:tests/common/bus_socket.rs": {
       "applicability": "unknown",
@@ -3012,11 +3181,15 @@
       "status": "pending"
     },
     "fortress:tests/stats_alloc_contract.rs": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "This instrumentation control verifies how the Rust StatsAlloc counter includes reallocation growth. The warmed runtime memory obligations remain tracked in the allocation contract family.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:tests/tokio_session.rs": {
       "applicability": "unknown",
@@ -3061,11 +3234,15 @@
       "status": "pending"
     },
     "fortress:tests/verification/z3.rs": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The manifest classifies every solver test as model-only, witness-only or tautological at this pin. Identify reusable arithmetic, queue, rollback and pacing obligations and bind equivalent production cases before claiming coverage.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:tests/wasm-browser-smoke/Cargo.toml": {
       "applicability": "unknown",

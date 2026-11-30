@@ -146,6 +146,81 @@ frozen member. The existing [lifecycle witnesses](../signalfish-membership.md#ro
 track the observable restart fence. Transparent replacement remains S4 work.
 This source inspection covers the roster and binary-signal boundary.
 
+## Pinned event surface
+
+The Rust public event enum declares the variants below. The application
+consumes ordered `SaveGameState`, `LoadGameState` and `AdvanceFrame`
+requests through the separate request API. The pinned sync-test has an
+event drain with no production emitters.
+
+| Public event | Production owner or applicability |
+| --- | --- |
+| `Synchronizing`, `Synchronized`, `SyncTimeout`, `IncompatibleSession` | The P2P player and spectator sessions translate endpoint handshake events. Mismatch is sticky; timeout reports once while synchronization continues. [Player](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L16604-L16757), [spectator](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_spectator_session.rs#L2194-L2288). |
+| `Disconnected`, `NetworkInterrupted`, `NetworkResumed` | Endpoint liveness observations surface through the owning session. [Timer gates](../peer-lifecycle.md#timing-and-interruption). |
+| `WaitRecommendation`, `DesyncDetected`, `PeerDropped` | Player session pacing, checksum comparison and committed drop. [P2P oracle](../oracle-p2p.md), [Godot lifecycle](../peer-lifecycle.md). |
+| `ReplayDesync`, `SpectatorDivergence` | Replay checksum validation and spectator fail-closed history validation. [Replay emitter](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/replay_session.rs#L294-L322), [spectator emitter](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_spectator_session.rs#L1453-L1479). |
+| `InputDelayRecommendation` | The enum permits applications to report a recommendation. Upstream's constructed events in spectator tests live below `cfg(test)`. Godot implements its own recommendation policy. [Rust declaration](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/lib.rs#L1894-L1930), [Godot policy](../integration.md#suggested-input-delay). |
+| `JoinRequested`, `PeerJoined` | Both require the Cargo `hot-join` feature. Reserved-slot activation remains [X6](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/50) work for the GDScript backend. [Rust declaration](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/lib.rs#L1952-L1971). |
+
+[Event enum](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/lib.rs#L1813-L1978),
+[request enum](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/lib.rs#L2168-L2198),
+[sync-test drain](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/sync_test_session.rs#L543-L565).
+Event declarations, emitters, and runtime mappings remain separate audit
+obligations for the mixed library and session families.
+
+## Regression corpus applicability
+
+The [saved input gap regressions](../input-exchange.md#saved-input-gap-regressions)
+map both post-start protocol seeds to one production case. Together with the
+repeat-last seed, these are the archived queue and input-protocol corpora with
+port mappings. The Rust codec seed preserves the historical shrinking
+diagnostic for a v3 `DropBackfill` body. The current encoded-length property
+and its generator use the current wire version. Godot keeps its own packet
+encoding and bit-exact fixtures. [Codec seed review](pin-reviews/fortress-v6-evidence.md#decision-123),
+[encoded-length property](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/codec.rs#L3388-L3404).
+
+The RLE and RNG files preserve seeds and shrunk inputs. Several current
+properties share their input shape. The ledger defers attribution to a
+specific property until its history is established. The Rust RLE round-trip,
+exact length and bounded expansion obligations stay distinct from Godot's raw
+packet and replay bounds. The RNG seed preserves a Rust input whose unsigned
+value exceeds the signed 64-bit range. Game RNG state remains owned by the
+simulation. [RLE properties](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/rle.rs#L1501-L1610),
+[RNG properties](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/rng.rs#L1025-L1254).
+
+## Formal and allocation applicability
+
+The upstream manifest distinguishes Rust code-linked checks, model-only
+proofs, reachability witnesses and tautologies. The ledger preserves those
+limits. The TLA+ launcher also distinguishes positive model checks, bounded
+trace checks and specific expected counterexamples. [Verification manifest](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/docs/specs/verification-manifest.toml),
+[TLA+ job registry](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/scripts/verification/verify-tla.sh#L65-L116).
+
+| Assets | Reusable contract and remaining qualification |
+| --- | --- |
+| `SyncHandshakeV1` configs and traces | The [Godot matching-trace refinement](../oracle-handshake.md#bounded-model-projection) covers request handling and exact token decrement under its trace bound. Sticky mismatch, fair liveness, and timeout remain separate decisions. Keep the handler-disabled and duplicate-decrement controls as counterexamples. |
+| `InputQueue`, `Rollback` | The [oracle](../oracle.md) projects shipped queue and rollback state into the pinned models. Freeze, request ownership and other conditions outside those projections still need their own matches. |
+| `Concurrency` and the Loom crate | Rust `GameStateCell`, `SavedStates` and telemetry run under the Rust lock and thread scheduler. Godot's contract relies on single-owner request processing, coherent saved bytes and metadata, exact frame tags on ring reuse and owned diagnostics across drains. [Session ADR](../contracts.md), [Loom suites](https://github.com/wallstop/fortress-rollback/tree/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/loom-tests/tests). |
+| Solver verification and Kani | Solver classifications are part of source provenance. The Z3 runner uses handwritten relations and witnesses with no code-linked entries at this pin. Kani invokes bounded Rust harnesses, including frame arithmetic, index safety, protocol event transitions and decode bounds. Those outcomes require port-specific proofs or executable cases for supported paths. [Z3 classifications](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/docs/specs/verification-manifest.toml#L174-L251), [Kani entry points](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/scripts/verification/verify-kani.sh). |
+| Allocator integration contract | The warmed Rust suite checks both allocation operations and bytes with sensitivity controls. It distinguishes 2/4-player inline cases from the 16-player input spill and caps network send/receive and spectator paths independently. Godot must demonstrate its own bounded steady memory and costs in the applicable configurations. [Rust checks](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/allocation_contract.rs#L615-L867), [R3](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/24). |
+
+Four registered TLA+ controls are preserved with their named expected
+outcomes. Successful control execution requires the property counterexample
+specific to the row.
+
+| Archived configuration | Expected counterexample |
+| --- | --- |
+| `SyncHandshakeV1_HandlersDisabled.cfg` | `EventuallyBothSynced` fails with fair delivery and disabled handlers. |
+| `ChecksumBasis_BasisBlind.cfg` | `NoPermanentFalseNegative` fails when basis-blind folding hides comparable divergent checksums. |
+| `CoordinatedPeerDrop_ImmediateMin.cfg` | `ConfirmedHistoryImmutable` fails when a minimum receipt is used as the cut. |
+| `CoordinatedReadyDigest_ProvisionalCounts.cfg` | `LockedDigestAuthorized` fails when the first provisional Ready can lock the digest. |
+
+The handshake trace directory carries three valid scenarios and a deliberately
+invalid duplicate-reply decrement. The successful scenarios remain scoped
+transition evidence. The invalid trace must fail at its duplicate reply.
+[Trace manifest](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/specs/tla/traces/sync-handshake-v1/README.md),
+[Godot comparison](../oracle-handshake.md#bounded-model-projection).
+
 ## Remaining B2 requirements
 
 Issue 13 stays open. The next source audit must:
@@ -156,13 +231,11 @@ Issue 13 stays open. The next source audit must:
   fixtures; preserve all fixtures with their expected outcome and provenance.
 - Decide applicability for Rust/runtime-specific mechanisms while retaining
   relevant concurrency, ownership, bounded allocation and error obligations.
-- Map supported behaviors to real Godot port test IDs and reproducible test evidence;
-  introduce a semantic release gate that verifies the evidence rather than trusting
-  arbitrary test ID strings or an audit-complete flag.
-- Audit canonical local guidance against upstream events, frame semantics, binary
-  formats, timer boundaries and reusable formal models; audit SignalFish lifecycle
-  against its separately pinned SDK/server trees. Those trees are outside this
-  Fortress-only discovery snapshot.
+- Map supported behaviors to real Godot port test IDs and reproducible receipts
+  for the existing semantic release gate.
+- Finish the guidance audit for the remaining event, timer, wire and formal paths.
+  The SignalFish roster and binary-signal review uses the separate SDK/server pins.
+  Other SignalFish lifecycle obligations remain on their own task routes.
 
 Source families route to their existing milestone tasks; unresolved semantics and
 the guidance audit remain explicitly owned by B2. This snapshot cannot close B2
