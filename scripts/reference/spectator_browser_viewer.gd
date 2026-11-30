@@ -33,6 +33,8 @@ var paused_rows: int = 0
 var departure_started: bool = false
 var socket_departed: bool = false
 var selected_host_departed: bool = false
+var retained_rows: Dictionary = {}
+var replay_row: PackedByteArray
 
 
 func _ready() -> void:
@@ -65,7 +67,7 @@ func _run() -> void:
 			selected_host_departed = true
 	)
 	client.disconnected.connect(func(_code: int, _reason: String) -> void: socket_departed = true)
-	client.game_data_binary_received.connect(func(_sender: String, _encoding: int, _bytes: PackedByteArray) -> void: receives += 1)
+	client.game_data_binary_received.connect(_observe_binary)
 	for name: String in [
 		"protocol_error",
 		"server_error",
@@ -256,6 +258,19 @@ func _history_receipt() -> Dictionary:
 	}
 
 
+func _observe_binary(sender: String, encoding: int, bytes: PackedByteArray) -> void:
+	receives += 1
+	if not runtime.has("replacement") or encoding != 1 or bytes.size() != Stream.HEADER_BYTES + 4 or bytes.slice(0, 4) != "FRGS".to_ascii_buffer() or bytes[5] != Stream.ROW:
+		return
+	if departure_started:
+		if sender != admission.host and bytes == replay_row:
+			JavaScriptBridge.eval("window.fortressReplacementSender=" + JSON.stringify(sender))
+	elif sender == admission.get("host", ""):
+		var frame: int = bytes.decode_u32(60)
+		if frame < 48:
+			retained_rows[frame] = bytes.duplicate()
+
+
 func _accept(packet: PackedByteArray) -> Error:
 	if accept_delivered:
 		return OK
@@ -379,24 +394,26 @@ func _depart_buffered_viewer() -> void:
 	var empty: Array[Driver.LocalInput] = []
 	var stopped: RefCounted = driver.step(_now(), empty)
 	JavaScriptBridge.eval("window.fortressSpectatorFrame=" + str(game.frame))
-	if (stopped.code != S.Code.TERMINATED or game.canonical_bytes() != before or game.frame != frame
-		or game.simulation_calls != simulations or relay.status().received_packets != 0 or not errors.is_empty()
-		or stream.playback_session().status().reason != S.Code.PROTOCOL_FAILED
-		or (lost_host and (socket_departed or client.get_connection_state() != Relay.CONNECTED))):
+	if not _playback_is_stopped(stopped, frame, before, simulations) or (lost_host and (socket_departed or client.get_connection_state() != Relay.CONNECTED)):
 		_fail("browser disconnect callback allowed buffered playback")
 		return
 	var polled: RefCounted = relay.poll(_now())
 	for _drain: int in 3:
 		await get_tree().process_frame
-	if (polled.code != T.Code.WRONG_STATE or stopped.code != S.Code.TERMINATED
-		or game.canonical_bytes() != before or game.frame != frame or game.simulation_calls != simulations
-		or relay.status().received_packets != 0 or not errors.is_empty()):
+	if polled.code != T.Code.WRONG_STATE or not _playback_is_stopped(stopped, frame, before, simulations):
 		_fail("browser socket departure allowed buffered playback")
 		return
 	var response: Dictionary = await _http("/done", {"complete": true})
 	if response.status != 200 or not errors.is_empty():
 		_fail("browser departure acknowledgment")
 		return
+	if runtime.has("replacement"):
+		if not await _hold_for_replacement(frame):
+			return
+		stopped = driver.step(_now(), empty)
+		if relay.poll(_now()).code != T.Code.WRONG_STATE or not _playback_is_stopped(stopped, frame, before, simulations):
+			_fail("replacement changed the original terminal playback")
+			return
 	completed = true
 	JavaScriptBridge.eval("window.fortressSpectatorResult=" + JSON.stringify({
 		"passed": true, "departure": "host" if lost_host else "viewer", "socket_departed": socket_departed,
@@ -406,3 +423,26 @@ func _depart_buffered_viewer() -> void:
 		"playback_stopped": stopped.code == S.Code.TERMINATED, "viewer_seated": false
 	}))
 	_cleanup()
+
+
+func _playback_is_stopped(stopped: RefCounted, frame: int, canonical: PackedByteArray, simulations: int) -> bool:
+	return (
+		stopped.code == S.Code.TERMINATED
+		and stream.playback_session().status().reason == S.Code.PROTOCOL_FAILED
+		and game.frame == frame
+		and game.canonical_bytes() == canonical
+		and game.simulation_calls == simulations
+		and relay.status().received_packets == 0
+		and errors.is_empty()
+	)
+
+
+func _hold_for_replacement(frame: int) -> bool:
+	replay_row = retained_rows.get(frame, PackedByteArray())
+	if replay_row.is_empty() or paused_rows < 2:
+		_fail("replacement lacks observed buffered bytes")
+		return false
+	JavaScriptBridge.eval(
+		"window.fortressReplacementState=" + JSON.stringify({"room": admission.room, "host": admission.host, "viewer": viewer_uuid, "row": replay_row.hex_encode(), "frame": frame})
+	)
+	return await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressReplacementComplete === true"))

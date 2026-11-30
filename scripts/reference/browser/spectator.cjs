@@ -1,9 +1,10 @@
 // Run each exported participant in its own browser context.
 const { inspect } = require('node:util');
 const fs = require('node:fs');
+const { createHash } = require('node:crypto');
 const REQUEST_FAILURE_LIMIT=32;
 const REQUEST_TEXT_LIMIT=256;
-const PHASES=new Set(['startup','navigation','departure','result','state','socket-drain','final']);
+const PHASES=new Set(['startup','navigation','departure','replacement','result','state','socket-drain','final']);
 function readRequest(request,name) {
   try {return request[name]();} catch {return undefined;}
 }
@@ -33,7 +34,7 @@ function requestFailure(request,phase) {
 }
 function observeErrors(page,errors,isTearingDown,diagnostics) {
   page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => {if (message.type() === 'error') errors.push(message.text());});
+  page.on('console', message => {if (message.type() === 'error' && !diagnostics?.expectedConsole?.(message)) errors.push(message.text());});
   page.on('requestfailed', request => {
     if(isTearingDown()) return;
     errors.push('browser request failed');
@@ -77,6 +78,10 @@ function installViewerBridge(data) {
       });
       // Chromium can report ERR_ABORTED after a no-store stream reader reaches EOF.
       result={status:response.status,body:await response.json()};
+      if(data.replacement && result.status===200){
+        if(path==='/room' && body)window.fortressOriginalRoom=body;
+        if(path==='/accept')window.fortressOriginalAccept=body;
+      }
     } catch {
       result={status:0};
     }
@@ -99,7 +104,7 @@ async function run(failureSignal,registerGuard) {
   const runtime = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
   const browser = await chromium.launch({headless:true, executablePath:process.env.FORTRESS_CHROMIUM_EXECUTABLE,
     args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
-  let seats,tearingDown=false,phase='startup',result,state,departureClosed=false,viewerSocketClosed=false,published=false,version='unknown';
+  let seats,replacement,tearingDown=false,phase='startup',result,state,departureClosed=false,viewerSocketClosed=false,published=false,version='unknown';
   const errors=[],requestFailures=[],seatedRequestFailures={host:[],remote:[]},progress={},applicationFailures={};
   const observeProgress=(page,role)=>page.on('console', message=>{
     const label=message.text().match(/^FORTRESS_SPECTATOR_STAGE ([a-z][a-z_0-9]{0,52})$/);
@@ -110,6 +115,7 @@ async function run(failureSignal,registerGuard) {
   const publish=failedPhase=>{
     if(published) return;
     const report={browser:'Chromium',version,result,state,errors,requestFailures,departureClosed,viewerSocketClosed,seats};
+    if(replacement) report.replacement=replacement;
     if(failedPhase){report.runnerFailurePhase=failedPhase;report.stages=progress;report.applicationFailures=applicationFailures;}
     if(seatedRequestFailures.host.length || seatedRequestFailures.remote.length) report.seatedRequestFailures=seatedRequestFailures;
     const output=JSON.stringify(report,(_key,value)=>typeof value==='string'?redact(value):value);
@@ -136,19 +142,20 @@ async function run(failureSignal,registerGuard) {
   try {
     const context = await wait(()=>browser.newContext());
     const page = await wait(()=>context.newPage());
-    observeErrors(page,errors,()=>tearingDown,{requestFailures,phase:()=>phase});
+    observeErrors(page,errors,()=>tearingDown,{requestFailures,phase:()=>phase,
+      expectedConsole:message=>phase==='replacement' && runtime.replacement==='host' && controlRejection(message,runtime.control+'/accept',403)});
     observeProgress(page,'viewer');
     const fault=runtime.browser_fault;
     const rejection=['initial-state','room-identity'].includes(fault);
     const hold=Number(process.env.FORTRESS_ACCEPT_DELAY_MS ?? 0);
     const acceptanceDelayMs=Number.isSafeInteger(hold) && hold>=1 && hold<=5000 ? hold : 0;
     const viewer={role:'viewer',endpoint:runtime.endpoint,control:runtime.control,viewer_token:runtime.viewer_token,
-      browser_fault:fault,acceptanceDelayMs,late_signal:runtime.late_signal};
+      browser_fault:fault,acceptanceDelayMs,replacement:runtime.replacement,late_signal:runtime.late_signal};
     await wait(()=>page.addInitScript(installViewerBridge,viewer));
-    let host,remote,seatWork;
+    let host,remote,seatWork,roomCode;
     const seatErrors={host:[],remote:[]};
     if(runtime.session){
-      const seating={endpoint:runtime.endpoint,browser_fault:fault,session:runtime.session,late_signal:runtime.late_signal};
+      const seating={endpoint:runtime.endpoint,browser_fault:fault,session:runtime.session,replacement:runtime.replacement,late_signal:runtime.late_signal};
       const openSeat=async(role,data)=>{
         const seatContext=await wait(()=>browser.newContext());
         const seat=await wait(()=>seatContext.newPage());
@@ -161,7 +168,7 @@ async function run(failureSignal,registerGuard) {
       phase='navigation';
       host=await openSeat('host',{control:runtime.control,key:runtime.key,identity:runtime.identity,host_token:runtime.host_token});
       await wait(()=>host.waitForFunction(()=>window.fortressHostedRoom!==undefined || window.fortressSeatedResult!==undefined,null,{timeout:30000}));
-      const roomCode=await wait(()=>host.evaluate(()=>window.fortressHostedRoom));
+      roomCode=await wait(()=>host.evaluate(()=>window.fortressHostedRoom));
       if(typeof roomCode!=='string' || !roomCode) throw new Error('Hosted seat did not publish its room.');
       remote=await openSeat('remote',{room_code:roomCode});
       if(!rejection){
@@ -185,6 +192,10 @@ async function run(failureSignal,registerGuard) {
         }));
         if(!departureClosed) throw new Error('no live viewer socket at buffered departure');
       }
+    }
+    if(runtime.replacement){
+      phase='replacement';
+      replacement=await replaceParticipant({browser,page,host,remote,roomCode,runtime,wait,isTearingDown:()=>tearingDown});
     }
     phase='result';
     if(runtime.late_signal==='spectator_disconnected'){
@@ -217,6 +228,9 @@ async function run(failureSignal,registerGuard) {
           && window.fortressSpectatorSockets[0].readyState===3,null,{timeout:5000}));
       }
       seats.socketsClosed=true;
+      if(runtime.replacement==='viewer') {
+        seats.host.replacement_confirmed=await wait(()=>host.evaluate(()=>window.fortressSeatedReplacementConfirmed));
+      }
     } else if(host){
       const outcome=seat=>wait(()=>seat.evaluate(()=>({
         open:window.fortressSpectatorSockets.length===1 && window.fortressSpectatorSockets[0].readyState===1,
@@ -248,6 +262,82 @@ async function run(failureSignal,registerGuard) {
     stopState.retired=true;
   }
   if(failures.length)throw failures.length===1?failures[0]:new AggregateError(failures,'browser operation, reporting and cleanup failed');
+}
+function controlRejection(message,url,status){
+  const text='Failed to load resource: the server responded with a status of '+status;
+  const reason=status===409?'Conflict':'Forbidden';
+  return message.location().url===url && (message.text()===text || message.text()===text+' ('+reason+')');
+}
+async function replaceParticipant({browser,page,host,remote,roomCode,runtime,wait,isTearingDown}){
+  const role=runtime.replacement;
+  const hostReplacement=role==='host';
+  const original=await wait(()=>page.waitForFunction(()=>window.fortressReplacementState || window.fortressSpectatorResult,null,{timeout:45000}));
+  const state=await wait(()=>original.jsonValue());
+  if(!state?.row) throw Error('original viewer did not reach the terminal replacement barrier');
+  const survivor=hostReplacement?page:host;
+  const socketState=tab=>wait(()=>tab.evaluate(()=>window.fortressSpectatorSockets.map(socket=>socket.readyState)));
+  const requireLive=async()=>{
+    for(const tab of [survivor,remote]){
+      const states=await socketState(tab);
+      if(states.length!==1 || states[0]!==1) throw Error('original room survivor socket closed during replacement');
+    }
+  };
+  if(!hostReplacement) await wait(()=>host.waitForFunction(()=>window.fortressHostReplacementReady===true,null,{timeout:10000}));
+  await requireLive();
+  const departing=hostReplacement?host:page;
+  await wait(()=>departing.waitForFunction(()=>window.fortressSpectatorSockets.length===1
+    && window.fortressSpectatorSockets[0].readyState===3,null,{timeout:5000}));
+  const originalAccept=await wait(()=>page.evaluate(()=>window.fortressOriginalAccept));
+  const originalRoom=await wait(()=>host.evaluate(()=>window.fortressOriginalRoom));
+  if(typeof originalAccept!=='string' || typeof originalRoom!=='string') throw Error('original replacement inputs missing');
+  const context=await wait(()=>browser.newContext());
+  const tab=await wait(()=>context.newPage());
+  const errors=[];
+  const path=hostReplacement?'/room':'/viewer';
+  observeErrors(tab,errors,isTearingDown,{expectedConsole:message=>controlRejection(message,runtime.control+path,409)
+    || (!hostReplacement && controlRejection(message,runtime.control+'/accept',403))});
+  const credentials=hostReplacement?{host_token:runtime.host_token}:{viewer_token:runtime.viewer_token};
+  await wait(()=>tab.addInitScript(installViewerBridge,{...credentials,role:'replacement',replacement:role,
+    endpoint:runtime.endpoint,control:runtime.control,room_code:roomCode,row:state.row}));
+  await wait(()=>tab.goto(process.argv[2]+'/index.html'));
+  const joinedHandle=await wait(()=>tab.waitForFunction(()=>window.fortressReplacementJoin || window.fortressSeatedResult,null,{timeout:15000}));
+  const joined=await wait(()=>joinedHandle.jsonValue());
+  const departedId=state[role];
+  if(!joined?.uuid || joined.uuid===departedId || joined.room!==state.room || joined.code!==roomCode || joined.seated!==hostReplacement){
+    throw Error('replacement did not join the same SDK room under a fresh identity: '+JSON.stringify(joined));
+  }
+  const request=(tab,path,body='')=>wait(()=>tab.evaluate(({path,body})=>new Promise(resolve=>{
+    window.fortressSpectatorRequest(path,body,response=>resolve(JSON.parse(response)));
+  }),{path,body}));
+  const first=await request(tab,path,hostReplacement?originalRoom:JSON.stringify({viewer:joined.uuid}));
+  if(first.status!==409 || first.body?.error!=='occupied') throw Error('replacement missed the original '+path+' fence');
+  const stale=await request(hostReplacement?page:tab,'/accept',originalAccept);
+  if(stale.status!==403 || stale.body?.error!=='wrong_lifetime') throw Error('stale original ACCEPT reappeared after departure');
+  if(hostReplacement){
+    const take=await request(tab,'/take');
+    if(take.status!==200 || Object.keys(take.body).length) throw Error('replacement host consumed a retired ACCEPT');
+  }
+  const sender=hostReplacement?joined.uuid:state.host;
+  const transmitter=hostReplacement?tab:host;
+  const receiver=hostReplacement?page:tab;
+  await wait(()=>transmitter.evaluate(value=>{window.fortressSendReplacementRow=value;},hostReplacement?true:state.row));
+  await wait(()=>receiver.waitForFunction(()=>window.fortressReplacementSender!==undefined,null,{timeout:5000}));
+  const observed=await wait(()=>receiver.evaluate(()=>window.fortressReplacementSender));
+  if(observed!==sender) throw Error('replacement replay did not arrive from the observed SDK sender');
+  await requireLive();
+  await wait(()=>tab.evaluate(()=>{window.fortressReplacementComplete=true;}));
+  await wait(()=>tab.waitForFunction(()=>window.fortressSeatedResult!==undefined,null,{timeout:5000}));
+  const outcome=await wait(()=>tab.evaluate(()=>window.fortressSeatedResult));
+  await wait(()=>tab.waitForFunction(()=>window.fortressSpectatorSockets.length===1
+    && window.fortressSpectatorSockets[0].readyState===3,null,{timeout:5000}));
+  if(outcome?.passed!==true || outcome.simulations!==0 || errors.length) throw Error('replacement SDK teardown failed: '+JSON.stringify({outcome,errors}));
+  for(const originalPage of new Set([page,survivor,remote])){
+    await wait(()=>originalPage.evaluate(()=>{window.fortressReplacementComplete=true;}));
+  }
+  return {role,original:{room:state.room,host:state.host,viewer:state.viewer},joined,survivorsLive:true,socketClosed:true,
+    firstRejection:{path,status:first.status,error:first.body.error},
+    replayedAccept:{status:stale.status,error:stale.body.error},...(hostReplacement?{takeEmpty:true}:{}),
+    replacementSimulations:outcome.simulations,row:{frame:state.frame,sender:observed,sha256:createHash('sha256').update(Buffer.from(state.row,'hex')).digest('hex')}};
 }
 async function serviceSeats(host,remote,errors,wait){
   let allowance=-1,confirmed=false,hostComplete=false;

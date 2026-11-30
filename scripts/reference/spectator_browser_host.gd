@@ -82,6 +82,8 @@ func _run() -> void:
 			if publication.poll(_now()).code != Transport.Code.WRONG_STATE:
 				_fail("departed viewer publication still active")
 				return
+			if runtime.get("replacement") == "viewer" and not await _hold_for_replacement():
+				return
 		if not await _wait(_advance_game, "host gameplay"):
 			return
 		_allow_remote(maxi(0, game.frame - REMOTE_LAG))
@@ -235,6 +237,27 @@ func _depart(receipt: Dictionary) -> bool:
 	receipt["departure"] = "host"
 	receipt["publication_stopped"] = stopped
 	receipt["viewer_paused_frame"] = paused.body.frame
+	return true
+
+
+func _hold_for_replacement() -> bool:
+	var confirmed: int = DEPARTURE_FRAME - REMOTE_LAG - 1
+	if not await _wait(func() -> bool: return _recover() and peer.status().confirmed_frame == confirmed, "seated confirmation before replacement"):
+		return false
+	var canonical: PackedByteArray = game.canonical_bytes()
+	JavaScriptBridge.eval("window.fortressHostReplacementReady=true")
+	if not await _wait(func() -> bool: return _service() and JavaScriptBridge.eval("typeof window.fortressSendReplacementRow === 'string'"), "replacement viewer SDK join"):
+		return false
+	var bytes: PackedByteArray = String(JavaScriptBridge.eval("window.fortressSendReplacementRow")).hex_decode()
+	if client.send_game_data_binary(bytes) != OK:
+		_fail("original host SDK row send")
+		return false
+	if not await _wait(func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressReplacementComplete === true"), "replacement viewer completed"):
+		return false
+	if peer.status().confirmed_frame != confirmed or game.canonical_bytes() != canonical or publication.status().code != Transport.Code.WRONG_STATE:
+		_fail("replacement viewer changed the original seated history")
+		return false
+	JavaScriptBridge.eval("window.fortressSeatedReplacementConfirmed=" + str(confirmed))
 	return true
 
 

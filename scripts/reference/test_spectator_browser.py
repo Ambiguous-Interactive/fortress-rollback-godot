@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 from spectator_control import Control
 
-from spectator_browser import validate, validate_fault, validate_departure, validate_host_departure, validate_seats
+from spectator_browser import validate, validate_fault, validate_departure, validate_host_departure, validate_replacement, validate_seats
 
 
 class SpectatorBrowserExecutionDiagnosticsTests(unittest.TestCase):
@@ -67,6 +67,42 @@ class SpectatorBrowserTests(unittest.TestCase):
                     else:
                         launcher.main()
                         run.assert_called_once()
+
+    def test_replacement_receipt_binds_control_and_binary_evidence(self):
+        ids = [format(role, '08x') + '-0000-0000-0000-000000000000' for role in range(4)]
+        original = dict(zip(['room', 'host', 'viewer'], ids))
+        for role in ['host', 'viewer']:
+            with self.subTest(role=role):
+                host = role == 'host'
+                control = SimpleNamespace(admission=original, room={'code': 'original'}, viewer={'viewer': original['viewer']},
+                                          received=1, rejected=2, accept=None, done={'complete': True})
+                seats = {'remote': {'replacement_confirmed': 19, 'replacement_uuid': ids[3]}} if host else {'host': {'replacement_confirmed': 16}}
+                observed = {'role': role, 'original': original,
+                            'joined': {'room': ids[0], 'uuid': ids[3], 'code': 'original', 'seated': host},
+                            'row': {'frame': 8, 'sender': ids[3] if host else ids[1], 'sha256': '03' * 32},
+                            'survivorsLive': True, 'socketClosed': True, 'replacementSimulations': 0,
+                            **({'takeEmpty': True} if host else {}),
+                            'firstRejection': {'path': '/room' if host else '/viewer', 'status': 409, 'error': 'occupied'},
+                            'replayedAccept': {'status': 403, 'error': 'wrong_lifetime'}}
+                good = {'replacement': observed, 'result': {'frame': 8}}
+                validate_replacement(good, seats, control, role)
+                for group, key, value in [('joined', 'uuid', original[role]), ('joined', 'room', 'foreign'),
+                                          ('firstRejection', 'error', 'unauthorized'), ('replayedAccept', 'status', 200),
+                                          ('row', 'sender', original['viewer']), ('row', 'frame', 7), ('row', 'sha256', 'missing')]:
+                    with self.subTest(observation=key):
+                        changed = deepcopy(good)
+                        changed['replacement'][group][key] = value
+                        with self.assertRaises(ValueError):
+                            validate_replacement(changed, seats, control, role)
+                for key in ['survivorsLive', 'socketClosed']:
+                    with self.subTest(observation=key):
+                        changed = deepcopy(good)
+                        changed['replacement'][key] = False
+                        with self.assertRaises(ValueError):
+                            validate_replacement(changed, seats, control, role)
+                control.received = 2
+                with self.assertRaisesRegex(ValueError, 'stale replacement control rejection'):
+                    validate_replacement(good, seats, control, role)
 
     @unittest.skipUnless(shutil.which('node'), 'Node is required for acceptance process controls')
     # Value: real Node entrypoint rejects held-frame progress and completion before the application HTTP callback.

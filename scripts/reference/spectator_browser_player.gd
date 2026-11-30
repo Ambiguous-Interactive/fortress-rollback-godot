@@ -80,11 +80,12 @@ func _connect_seat(connection: SDK) -> bool:
 	return true
 
 
-func _join(room_code: String = "") -> bool:
+func _join(room_code: String = "", join_only: bool = false) -> bool:
 	var room: SDK.JoinRoomParams = SDK.JoinRoomParams.new()
 	room.game_name = GAME_NAME
 	room.player_name = runtime.role
 	room.room_code = room_code
+	room.join_only = join_only
 	room.max_players = 2
 	room.supports_authority = false
 	if client.join_room(room) != OK:

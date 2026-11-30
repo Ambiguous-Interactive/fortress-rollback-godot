@@ -276,8 +276,8 @@ their repaired final state. At the SDK send boundary the host refuses one
 seated relay packet and the first spectator row. The real socket must accept
 both exact byte sequences on retry, including spectator frame zero. The viewer checks every canonical boundary,
 buffers a paused tail, catches up within its step budget and consumes END.
-A healthy room checks all 48 original rows and confirmation 47. Every
-successful cell observes three closed WebSockets before publishing the receipt.
+A healthy room checks all 48 original rows and confirmation 47. The controller
+observes each participating WebSocket close before publishing a successful room receipt.
 The receipt binds the SDK, server, engine, Web template, Chromium, launched
 scripts, export and retained logs to the result.
 
@@ -313,6 +313,21 @@ Both engine pins run this cell in CI. A mutation disabling only the selected-hos
 lifetime callback must fail the before-poll playback check; later polling cannot
 supply the immediate-callback evidence.
 
+Add `--browser-fault host-replacement` or `--browser-fault viewer-replacement`
+to open a fourth Chromium context after the observed departure. The pinned
+SDK must assign a fresh identity in the same room while the original surviving
+sockets stay live. The new participant replays the original room or viewer
+registration. The application control returns HTTP 409 `occupied`.
+The original exact ACCEPT returns HTTP 403 `wrong_lifetime`.
+The host replacement also checks that `/take` returns an empty result.
+
+A replacement host sends the original buffered row to the surviving viewer.
+For a viewer replacement, the original host sends the same observed row to the
+replacement socket. The receiving SDK reports the expected sender and original
+bytes. The original playback remains terminated after replay. Both original seats
+retain their canonical input checks and the replacement socket closes. The receipt
+records the adopted SDK room identity, both participant identities and the row hash.
+
 Pass `--late-signal SIGNAL` with `--browser-viewer` to inject one SDK callback
 after the viewer compares all 48 original rows and consumes END. The three
 controls emit `spectator_join_failed` or `spectator_left` on the viewer SDK,
@@ -324,8 +339,7 @@ sockets close. The merge-group qualification runs these controls and the
 healthy room on both engine pins.
 
 The Chromium qualification covers two seated players and one viewer on both
-engine pins. Same-room replacement is tracked in
-[#600](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/600).
+engine pins.
 The [browser matrix](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/39)
 tracks additional browser and player-count coverage. The application owns its
 production identity policy.

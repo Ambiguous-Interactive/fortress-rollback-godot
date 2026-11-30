@@ -102,7 +102,8 @@ def main():
     scenario.add_argument('--departure', choices=['host', 'viewer'])
     parser.add_argument('--browser-viewer', action='store_true')
     parser.add_argument('--acceptance-delay-ms', type=int)
-    parser.add_argument('--browser-fault', choices=['initial-state', 'room-identity', 'viewer-departure', 'host-departure'])
+    parser.add_argument('--browser-fault', choices=[*spectator_browser.ADMISSION_FAILURES, 'viewer-departure', 'host-departure',
+                                                     *spectator_browser.REPLACEMENTS])
     args = parser.parse_args()
     if args.acceptance_delay_ms is not None and (not args.browser_viewer or not 1 <= args.acceptance_delay_ms <= 5000):
         parser.error('--acceptance-delay-ms requires browser viewing and a hold from 1 through 5000 ms')
@@ -218,6 +219,9 @@ def run(args):
             url = control.start()
             runtime = {'endpoint': f'ws://127.0.0.1:{port}/v3/ws', 'control': url, 'host_token': control.host_token,
                        'viewer_token': control.viewer_token, 'identity': secrets.token_hex(32), 'key': secrets.token_hex(32), 'browser_fault': args.browser_fault}
+            if args.browser_fault in spectator_browser.REPLACEMENTS:
+                runtime['browser_fault'] = spectator_browser.REPLACEMENTS[args.browser_fault]
+                runtime['replacement'] = args.browser_fault.removesuffix('-replacement')
             if args.browser_viewer:
                 runtime['session'] = secrets.token_hex(16)
                 if args.late_signal:

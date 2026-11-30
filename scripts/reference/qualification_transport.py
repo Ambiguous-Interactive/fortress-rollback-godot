@@ -24,7 +24,7 @@ TRANSPORT = {
                    'peer-drop-room', 'peer-drop-process', 'recording-pressure'),
 }
 SPECTATORS = {
-    'admission': ('initial-state', 'room-identity', 'viewer-departure', 'host-departure'),
+    'admission': ('initial-state', 'room-identity', 'viewer-departure', 'host-departure', 'viewer-replacement', 'host-replacement'),
     'spectator-late': ('healthy', 'delayed-accept', *LATE_SIGNALS),
 }
 PARTS = (*TRANSPORT, *SPECTATORS, 'online', 'native')
