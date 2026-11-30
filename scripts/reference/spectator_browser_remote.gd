@@ -47,6 +47,8 @@ func _run() -> void:
 		return
 	var receipt: Dictionary = _receipt(boundary)
 	JavaScriptBridge.eval("window.fortressRemoteConfirmed=true")
+	if runtime.browser_fault == "lifecycle" and not await _send_foreign_tail():
+		return
 	if not await _wait(_host_fenced.bind(host_departure), "remote host outcome"):
 		return
 	if runtime.get("replacement") == "host":
@@ -63,6 +65,7 @@ func _run() -> void:
 		if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressReplacementComplete === true"), "replacement host completed"):
 			return
 	receipt["remote_host_departure_observed"] = host_left
+	receipt["player_uuid"] = client.get_player_id()
 	_emit(receipt)
 
 
@@ -74,3 +77,17 @@ func _host_fenced(expected_departure: bool) -> bool:
 	if not host_left:
 		_service()
 	return false
+
+
+func _send_foreign_tail() -> bool:
+	JavaScriptBridge.eval("window.fortressGapRemoteId=" + JSON.stringify(client.get_player_id()))
+	if not await _wait(
+		func() -> bool: return _service() and JavaScriptBridge.eval("typeof window.fortressGapSendRow === 'string'"),
+		"foreign tail release"
+	):
+		return false
+	var packet: PackedByteArray = String(JavaScriptBridge.eval("window.fortressGapSendRow")).hex_decode()
+	if client.send_game_data_binary(packet) != OK:
+		_fail("browser remote foreign tail send")
+		return false
+	return true

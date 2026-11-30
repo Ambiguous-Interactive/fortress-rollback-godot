@@ -231,11 +231,11 @@ operating-system behavior remain separate lifecycle acceptance work.
 
 For the asymmetric recording label, use two independent headed Playwright
 WebKit processes on Ubuntu 24.04. Install Xvfb and Coturn, then use the
-[locked Playwright install](reference/README.md) to install the WebKit bundle
-and its system dependencies.
+[locked Playwright install](reference/README.md) to install the packages.
+Install the WebKit bundle and its system dependencies with the WebKit CLI.
 
 ```sh
-.cache/reference/browser/node_modules/.bin/playwright install --with-deps webkit
+node .cache/reference/browser/node_modules/playwright-webkit/cli.js install --with-deps webkit
 ```
 
 With the pinned server built as above, run both Godot pins with this command.
@@ -252,50 +252,56 @@ xvfb-run -a -s '-screen 0 1920x1080x24' python3 scripts/reference/signalfish_web
 The local STUN listener enables direct ICE before the scheduled relay phases.
 The default WebKit fixture disables scene drawing while the Godot Web runtime,
 browser ICE, SignalFish sockets and console error checks continue to run.
-The receipt measures the installed GTK bundle and records its native version
-separately from Playwright's compatibility version.
+The launcher checks the installed wrapper and all GTK files against the
+repository-pinned runtime digest from the published bundle. It lists those paths
+and records the native version separately from Playwright's compatibility
+version. For rendered runs, the selected Node package decodes screenshots
+independently of the browser launch.
 
-Append `--render-profile implicit-swap` to run the same WebKit rooms with
-Godot's Compatibility renderer drawing. The launcher disables Emscripten's
-emulated offscreen framebuffer in the exported JavaScript so WebKit presents
-the canvas at the end of Godot's render callback. It records both JavaScript
-hashes and the executed export inventory. The two peers'
-canvas screenshots must each show the initial scene and the color derived from
-their independently verified canonical state after gameplay. The withheld
-room shows the last common confirmed boundary. Browser errors, history and
-relay checks, and teardown remain mandatory.
+Append `--render-profile pinned` to qualify rendering on the official
+single-threaded release templates. The launcher verifies the exported
+JavaScript and WASM against each official template and records both hashes.
+Each peer must present the initial scene and the color derived from its
+verified history. The withheld room shows the last common confirmed
+boundary. Browser errors, history, relay and teardown checks still apply.
+Use the same profile with `--browser-pair chromium` for the Chromium control.
 
-Use `--render-profile pinned` with `--browser-pair chromium` for the rendered
-Chromium control. Use the same profile with `--browser-pair webkit` to reproduce
-the error on the unmodified template. Test each pin independently with
-`--version 4.3` and `--version 4.7.2`, since the launcher exits at the first
-failed pin. The smallest reproduction uses the Compatibility renderer, a Web
-release preset with threads disabled, and a main scene consisting of a single
-`Node`. No SDK, socket or gameplay code is needed. Adding a `ColorRect` also
-preserves the failure.
-
-The observed environment was Ubuntu 24.04 ARM64, headed WebKitGTK 2.55.0
-(Playwright 27.2, revision 2370), GTK 4.14.5, Mesa 25.2.8, and X11 on Xvfb
-21.1.12 at 1920×1080×24. Both pinned templates reported the same
-`glBlitFramebuffer` attachment error in Emscripten's final copy to the
-browser-owned framebuffer. Emscripten's shader-copy fallback avoided the
-error but presented stale pixels after Godot updated the scene. The implicit
-swap presented the updated pixels on both pins. This qualifies the rendered
-asymmetric label in the measured Linux environment.
-
-The official Godot 4.8 RC 1 release reproduced the same error. The minimal
-scene switched a `ColorRect` from red
-to blue after a keyboard event. Screenshots taken after the initial and
-updated draw callbacks showed `[255,0,0,255]` and `[0,0,255,255]` on both
-browsers. Each WebKit trial logged 16 framebuffer self-blit errors. Each
-Chromium 156.0.8078.4 trial logged zero errors. This held for the official
-single-threaded and threaded Web release templates on 4.3, 4.7.2, and 4.8 RC 1.
-The threaded trials served cross-origin isolation headers and verified
-`crossOriginIsolated`. `cmp` confirmed that each exported `index.js` matched
-the template's `godot.js`. The 4.8 RC 1 trial used unchanged WebKitGTK 2.55.0,
-GTK 4.14.5, Mesa 25.2.8, and Xvfb 21.1.12.
-[Official release](https://github.com/godotengine/godot-builds/releases/tag/4.8-rc1) ·
+Playwright Core 1.65.1 selects WebKit revision 2388 for this lane. On Ubuntu
+24.04.3 ARM64, the stock Godot 4.3 and 4.7.2 animated exports changed their
+compositor pixels from red to blue with zero WebGL errors. Godot 4.8 RC 1
+also passed this minimal scene. The runs used headed WebKitGTK 2.55.0,
+GTK 4.14.5, Mesa 25.2.8 and Xvfb 21.1.12 at 1920×1080×24.
+[Playwright source pin](https://github.com/microsoft/playwright/blob/v1.65.1/browser_patches/webkit/UPSTREAM_CONFIG.sh) ·
 [Stock WebKit acceptance](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/567)
+
+The rendered witness passed the changing, neutral and withheld rooms on
+both engine pins. Each of the twelve endpoints showed the initial marker
+and the expected canonical final pixel. The changing and neutral rooms each
+submitted 257 frames per peer, checked 255 confirmed prefixes and compared
+the decoded replay with the original inputs. The withheld room stopped at
+frame 151 and showed the last common boundary at 144. Every endpoint closed three data
+channels, two peer connections and its one WebSocket. The receipt rejects
+any browser errors and retains the original asymmetric negative controls.
+
+The same official 4.3 and 4.7.2 exports logged a framebuffer self-blit on
+Playwright WebKit revisions 2287, 2359 and 2370. The
+[standalone WebGL page](reference/webkit-animated-blit.html) isolates the
+failure from Godot. Serve the checkout locally and open
+`/docs/reference/webkit-animated-blit.html` in a headed browser.
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1
+```
+
+On revision 2370 the page records a successful first blit and 19 results of
+`1282` (`INVALID_OPERATION`) across animation callbacks. Each one-variable
+control records zero errors across 20 blits. Use `?mode=same-frame` to run all blits in
+one callback, `?mode=texture` to target another user framebuffer, or
+`?mode=discard` to omit drawing-buffer preservation. Revision 2388 and the
+pinned Chromium reported zero errors in all four cases. The WebKit source
+between the Playwright pins includes an ANGLE update. The exact change
+responsible for the result remains unverified.
+[WebKit ANGLE update](https://github.com/WebKit/WebKit/commit/c1cc89887139ed4e99d55797349b9b1617271aca).
 
 Merge qualification runs the complete Chromium witness against both engine
 pins. Nightly runs the Firefox witness and the eight original gameplay and

@@ -496,7 +496,8 @@ function describeFailure(value,failures,descriptions) {
 }
 
 async function main() {
-  const engines = require(process.env.FORTRESS_PLAYWRIGHT_PACKAGE);
+  const playwrightPackage = process.env.FORTRESS_PLAYWRIGHT_PACKAGE;
+  const engines = require(playwrightPackage);
   const browserPair = JSON.parse(process.env.FORTRESS_BROWSER_PAIR || '["chromium","chromium"]');
   if (!Array.isArray(browserPair) || browserPair.length !== 2 || browserPair.some(name => !['chromium', 'firefox', 'webkit'].includes(name)))
     throw new Error('invalid browser pair');
@@ -537,10 +538,11 @@ async function main() {
   if (browserPair.includes('webkit') && (!recordingAsymmetric || browserPair.some(name => name !== 'webkit')))
     throw new Error('WebKit requires an asymmetric recording room with two WebKit endpoints');
   const renderProfile = process.env.FORTRESS_WEBRTC_RENDER_PROFILE || 'default';
-  if (!['default', 'pinned', 'implicit-swap'].includes(renderProfile) || (renderProfile !== 'default' && !recordingAsymmetric))
+  if (!['default', 'pinned'].includes(renderProfile) || (renderProfile !== 'default' && !recordingAsymmetric))
     throw new Error('invalid rendered recording profile');
   const rendered = renderProfile !== 'default';
-  const PNG = rendered && createRequire(require.resolve(process.env.FORTRESS_PLAYWRIGHT_PACKAGE))('playwright-core/lib/utilsBundle').PNG;
+  // Module self-reference selects PNG decoding from the chosen Playwright package, including the WebKit alias.
+  const PNG = rendered && createRequire(require.resolve(playwrightPackage))('playwright-core/lib/utilsBundle').PNG;
   const sampleCanvas = async page => {
     const frame = PNG.sync.read(await page.locator('canvas#canvas').screenshot({ scale: 'css', timeout: 3000 }));
     if (frame.width < 105 || frame.height < 41) throw new Error('rendered Godot canvas has no visible sample region');

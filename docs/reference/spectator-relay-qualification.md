@@ -179,7 +179,11 @@ Repeat with each pinned engine. The launcher matches the supplied editor bytes
 against its verified release archive. It verifies the server build provenance,
 SDK archive, authored helpers and copied sources before execution, then rechecks
 those identities after stopping the owned server and control service.
-A failed run cannot leave a successful `spectator-live.json` receipt.
+Each run first publishes an `in_progress` receipt and clears its previous logs.
+After teardown, `spectator-live.json` records the terminal verdict. A failed run
+exits nonzero and keeps the failure phase, scenario and hashes available from
+that attempt. If teardown also fails, the receipt records the cleanup error
+with its owner. The browser log retains the observer output and traceback.
 
 The native process opens two seated SDK sockets and one separate read-only
 spectator socket. The production `FortressSignalFishSpectatorHost` sends OFFER,
@@ -342,6 +346,31 @@ the exact final-audit failure, a nonzero exit, and no completion POST.
 Both seats keep confirmation 47 and verify 48 original rows. All three
 sockets close. The merge-group qualification runs these controls and the
 healthy room on both engine pins.
+
+Add `--browser-fault lifecycle` with `--browser-viewer` to exercise two
+successive rooms on the same owned SignalFish server. The first host confirms
+48 original rows and publishes authenticated END. The witness withholds
+only row 44 while the later rows travel over the real relay. After draining
+the available prefix, the viewer verifies 42 original canonical states.
+An extra driver step stalls with no change to state or simulation count.
+
+The remote seat sends the exact held row through its SDK socket. The viewer
+rejects its sender and verifies that liveness did not change. The selected
+host then sends those same bytes. The viewer verifies the live receive queue
+contains that row and polls exactly at the original host deadline. The
+preceding poll at deadline minus one microsecond still succeeds. Expiry
+discards the queued row, leaves playback unchanged and makes no completion
+request. The test injects monotonic protocol time at the boundary and uses
+the live SDK to establish actual packet arrival and attribution.
+
+The second room starts only after the first browser and all three sockets
+close. Independent admission issues fresh room, player, viewer and stream
+identities. The new selected host sends the exact retired row before any
+new gameplay. The new viewer records the envelope rejection, unchanged
+liveness and unchanged initial state. It then verifies all 48 fresh
+canonical states. The receipt binds the one row digest across both rooms.
+The same merge-group lane runs the healthy control and lifecycle case on
+both pinned editors.
 
 The Chromium qualification covers two seated players and one viewer on both
 engine pins.

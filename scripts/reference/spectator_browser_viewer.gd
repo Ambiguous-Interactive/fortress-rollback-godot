@@ -9,6 +9,9 @@ const T = preload("res://addons/fortress_rollback/transport/signalfish_relay_typ
 const Stream = preload("res://addons/fortress_rollback/core/spectator_stream.gd")
 const Relay = preload("res://addons/fortress_rollback/transport/signalfish_spectator_relay.gd")
 const Game = preload("res://spectator_live_game.gd")
+const HOST_TIMEOUT_US: int = 10000000
+const GAP_FRAME: int = 44
+const GAP_PLAYBACK_FRAME: int = 42
 var client: SDK
 var config: SDKConfig
 var protocol: RefCounted
@@ -35,6 +38,10 @@ var socket_departed: bool = false
 var selected_host_departed: bool = false
 var retained_rows: Dictionary = {}
 var replay_row: PackedByteArray
+var lifecycle_foreign: Dictionary
+var lifecycle_late: Dictionary
+var lifecycle_stale: Dictionary
+var stale_liveness_before: int = -1
 
 
 func _ready() -> void:
@@ -146,7 +153,7 @@ func _run() -> void:
 		_fail("browser initial-state binding")
 		return
 	stream = Stream.new()
-	if stream.configure(playback, String(admission.identity).hex_decode(), String(admission.key).hex_decode(), digest, _now(), 10000000, 1024) != S.Code.OK:
+	if stream.configure(playback, String(admission.identity).hex_decode(), String(admission.key).hex_decode(), digest, _now(), HOST_TIMEOUT_US, 1024) != S.Code.OK:
 		_fail("browser stream configuration")
 		return
 	stream.playback_session().set_playback(2, 3, 4)
@@ -158,6 +165,10 @@ func _run() -> void:
 	if relay.configure(client, config, protocol, stream, admission.host, options) != T.Code.OK:
 		_fail("browser relay configuration")
 		return
+	var lifecycle: bool = runtime.get("browser_fault") == "lifecycle"
+	var stale_row: String = runtime.get("stale_row", "")
+	if lifecycle or not stale_row.is_empty():
+		client.game_data_binary_received.connect(_observe_lifecycle_row)
 	while not stream.playback_session().is_complete() and errors.is_empty():
 		var polled: RefCounted = relay.poll(_now(), _accept)
 		if polled.code not in [T.Code.OK, T.Code.BACKPRESSURE]:
@@ -173,6 +184,9 @@ func _run() -> void:
 				return
 			await get_tree().process_frame
 			continue
+		if lifecycle and game.frame == GAP_PLAYBACK_FRAME and stream.host_status().end_frame == 48:
+			await _verify_lost_tail()
+			return
 		# Hold a real buffered tail, then resume through bounded catch-up.
 		if game.frame >= 8 and paused_turns < 12:
 			if paused_frame < 0:
@@ -241,6 +255,11 @@ func _run() -> void:
 	completed = true
 	var receipt: Dictionary = _history_receipt()
 	receipt["passed"] = true
+	if not stale_row.is_empty():
+		receipt["stale_wire"] = lifecycle_stale
+		receipt["state"] = game.canonical_bytes().hex_encode()
+		receipt["room"] = admission.room
+		receipt["viewer"] = viewer_uuid
 	JavaScriptBridge.eval("window.fortressSpectatorResult=" + JSON.stringify(receipt))
 	_cleanup()
 
@@ -263,6 +282,9 @@ func _history_receipt() -> Dictionary:
 
 func _observe_binary(sender: String, encoding: int, bytes: PackedByteArray) -> void:
 	receives += 1
+	var stale_row: String = runtime.get("stale_row", "")
+	if not stale_row.is_empty() and sender == admission.get("host", "") and bytes.hex_encode() == stale_row:
+		stale_liveness_before = stream.host_status().liveness_time_us
 	if not runtime.has("replacement") or encoding != 1 or bytes.size() != Stream.HEADER_BYTES + 4 or bytes.slice(0, 4) != "FRGS".to_ascii_buffer() or bytes[5] != Stream.ROW:
 		return
 	if departure_started:
@@ -272,6 +294,97 @@ func _observe_binary(sender: String, encoding: int, bytes: PackedByteArray) -> v
 		var frame: int = bytes.decode_u32(60)
 		if frame < 48:
 			retained_rows[frame] = bytes.duplicate()
+
+
+func _observe_lifecycle_row(sender: String, encoding: int, bytes: PackedByteArray) -> void:
+	if encoding != 1 or bytes.size() != Stream.HEADER_BYTES + 4 or bytes[5] != Stream.ROW:
+		return
+	var packet: String = bytes.hex_encode()
+	var status: Dictionary = relay.status()
+	var stale_row: String = runtime.get("stale_row", "")
+	if not stale_row.is_empty():
+		if packet == stale_row and sender == admission.host:
+			lifecycle_stale = _wire_receipt(sender, bytes, status)
+			lifecycle_stale["frame"] = game.frame
+			lifecycle_stale["state"] = game.canonical_bytes().hex_encode()
+			lifecycle_stale["liveness_before_us"] = stale_liveness_before
+			lifecycle_stale["before_playback"] = game.frame == 0 and stream.agreement_version() > 0
+			if (
+				status.last_receive_code == T.Code.INVALID_ENVELOPE and status.received_packets == 0
+				and lifecycle_stale.before_playback and stale_liveness_before == status.host.liveness_time_us
+			):
+				JavaScriptBridge.eval("window.fortressStaleRowRejected=true")
+		return
+	var scheduled: Variant = JSON.parse_string(JavaScriptBridge.eval("JSON.stringify(window.fortressGapWire || null)"))
+	if not scheduled is Dictionary or packet != scheduled.row:
+		return
+	if sender == scheduled.remoteId:
+		lifecycle_foreign = _wire_receipt(sender, bytes, status)
+	elif sender == admission.host:
+		lifecycle_late = _wire_receipt(sender, bytes, status)
+
+
+func _wire_receipt(sender: String, packet: PackedByteArray, status: Dictionary) -> Dictionary:
+	return {
+		"sender": sender, "sha256": Game.sha256(packet).hex_encode(),
+		"receive_code": status.last_receive_code, "queued": status.received_packets,
+		"liveness_us": status.host.liveness_time_us
+	}
+
+
+func _verify_lost_tail() -> void:
+	var gap: Dictionary = stream.host_status()
+	var playback: Dictionary = stream.playback_session().playback_status()
+	var frame: int = game.frame
+	var simulations: int = game.simulation_calls
+	var before: PackedByteArray = game.canonical_bytes()
+	var empty: Array[Driver.LocalInput] = []
+	var stalled: RefCounted = driver.step(_now(), empty)
+	if (
+		gap.missing_frame != GAP_FRAME or gap.input_closed or playback.pending_frames != 5
+		or stalled.code != S.Code.PREDICTION_STALL or game.frame != frame or game.canonical_bytes() != before
+		or before != _expected(frame) or compared != frame or game.simulation_calls != simulations
+	):
+		_fail("browser lost tail crossed its canonical gap")
+		return
+	JavaScriptBridge.eval("window.fortressGapWaiting=true")
+	if not await _wait(func() -> bool: return not lifecycle_foreign.is_empty()):
+		return
+	var deadline: int = gap.liveness_time_us + HOST_TIMEOUT_US
+	var before_expiry: RefCounted = relay.poll(deadline - 1)
+	var at_boundary: Dictionary = stream.host_status()
+	if (
+		lifecycle_foreign.receive_code != T.Code.WRONG_SOURCE or lifecycle_foreign.queued != 0
+		or lifecycle_foreign.liveness_us != gap.liveness_time_us or at_boundary.liveness_time_us != gap.liveness_time_us
+		or before_expiry.code != T.Code.OK or before_expiry.received != 0 or at_boundary.timeout_remaining_us != 1
+	):
+		_fail("browser foreign tail refreshed host liveness")
+		return
+	JavaScriptBridge.eval("window.fortressForeignRejected=true")
+	if not await _wait(func() -> bool: return not lifecycle_late.is_empty()):
+		return
+	var expired: RefCounted = relay.poll(deadline)
+	var stopped: RefCounted = driver.step(deadline, empty)
+	if (
+		lifecycle_late.receive_code != T.Code.OK or lifecycle_late.queued != 1
+		or lifecycle_late.liveness_us != gap.liveness_time_us or expired.code != T.Code.PEER_FAILURE
+		or expired.peer_code != S.Code.PROTOCOL_FAILED or expired.received != 0
+		or not _playback_is_stopped(stopped, frame, before, simulations) or stream.playback_session().is_complete()
+		or stream.host_status().missing_frame != GAP_FRAME
+	):
+		_fail("browser late row crossed host expiry")
+		return
+	var receipt: Dictionary = _history_receipt()
+	receipt.merge({
+		"passed": true, "tail_gap": gap, "tail_pending": playback.pending_frames, "simulations": simulations,
+		"stalled": stalled.code, "state": before.hex_encode(), "before_timeout_us": at_boundary.timeout_remaining_us,
+		"deadline_us": deadline, "expiry_code": expired.code, "expiry_peer_code": expired.peer_code, "accepted_at_expiry": expired.received,
+		"foreign": lifecycle_foreign, "late": lifecycle_late, "selected_host": admission.host,
+		"room": admission.room, "viewer": viewer_uuid,
+	})
+	completed = true
+	JavaScriptBridge.eval("window.fortressSpectatorResult=" + JSON.stringify(receipt))
+	_cleanup()
 
 
 func _accept(packet: PackedByteArray) -> Error:

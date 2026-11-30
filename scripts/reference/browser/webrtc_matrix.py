@@ -1,4 +1,5 @@
 """Pinned browser identities for the real exported transport witness."""
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,7 @@ import shutil
 import subprocess
 import zipfile
 
-from fetch import CACHE, fetch
+from fetch import CACHE, digest, fetch
 
 PAIRS = {'chromium': ('chromium', 'chromium'), 'firefox': ('firefox', 'firefox'),
          'chromium-firefox': ('chromium', 'firefox'), 'webkit': ('webkit', 'webkit')}
@@ -94,17 +95,31 @@ def prepare_webkit(pins, sources, environment):
     release = Path('/etc/os-release').read_text()
     if 'ID=ubuntu\n' not in release or 'VERSION_ID="24.04"' not in release:
         raise ValueError('WebKit witness requires Ubuntu 24.04')
-    registry = json.loads(sources['browser_registry'].read_text())
+    module = CACHE / 'browser/node_modules/playwright-webkit'
+    if module.is_symlink():
+        raise ValueError('executed WebKit package is symlinked')
+    package_manifest = module / 'package.json'
+    if not package_manifest.is_file() or package_manifest.is_symlink():
+        raise ValueError('WebKit package manifest missing or symlinked; install the locked browser packages')
+    installed = json.loads(package_manifest.read_text())
+    locked = json.loads(sources['browser_lock'].read_text())['packages'][f'node_modules/{module.name}']
+    if not isinstance(installed, dict) or any(installed.get(field) != locked[field] for field in ('name', 'version')):
+        raise ValueError('installed WebKit package name or version differs from the lock')
+    registry_path = module / 'browsers.json'
+    if not registry_path.is_file() or registry_path.is_symlink() or digest(registry_path) != pins['browser']['webkit_registry_sha256']:
+        raise ValueError('WebKit registry digest differs from the pin; install the locked browser packages')
+    registry = json.loads(registry_path.read_text())
     webkit = next(browser for browser in registry['browsers'] if browser['name'] == 'webkit')
     if webkit['revision'] != pins['browser']['webkit_revision']:
         raise ValueError('WebKit registry revision differs from the pin')
+    environment['FORTRESS_PLAYWRIGHT_PACKAGE'] = str(module)
     executable = Path(subprocess.check_output([str(sources['node']), '-p',
         'require(process.env.FORTRESS_PLAYWRIGHT_PACKAGE).webkit.executablePath()'],
         env=environment, text=True, timeout=10).strip())
     if (executable.parent.name != 'webkit-' + webkit['revision'] or executable.name != 'pw_run.sh'
             or not (executable.parent / 'INSTALLATION_COMPLETE').is_file() or not os.access(executable, os.X_OK)):
-        raise ValueError('install the pinned WebKit bundle with the project Playwright CLI')
-    sources['webkit_executable'] = executable
+        raise ValueError('install the pinned WebKit bundle with the playwright-webkit CLI')
+    sources.update(webkit_package_manifest=package_manifest, webkit_registry=registry_path, webkit_executable=executable)
     environment['FORTRESS_WEBKIT_EXECUTABLE'] = str(executable)
     return webkit['browserVersion']
 
@@ -124,6 +139,15 @@ def webkit_gtk_inputs(executable):
         if target.is_file():
             inputs['webkit_gtk/' + entry.relative_to(gtk).as_posix()] = target
     return inputs
+
+
+def validate_webkit_gtk_pin(pins, arch, inventory):
+    runtime = {name: value for name, value in inventory.items() if name == 'webkit_executable' or name.startswith('webkit_gtk/')}
+    serialized = json.dumps(runtime, sort_keys=True, separators=(',', ':')).encode()
+    actual = sha256(serialized).hexdigest()
+    if actual != pins['browser']['webkit_gtk_runtime_sha256'][arch]:
+        raise ValueError(f'published WebKit GTK runtime digest differs for {arch}')
+    return actual
 
 
 def validate_webkit_gtk_inputs(executable, expected):

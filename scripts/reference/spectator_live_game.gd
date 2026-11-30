@@ -16,12 +16,16 @@ func canonical_bytes() -> PackedByteArray:
 	return bytes
 
 
-func save_state(saved_frame: int, writer: RefCounted) -> Driver.SaveResult:
-	var bytes: PackedByteArray = canonical_bytes()
+static func sha256(bytes: PackedByteArray) -> PackedByteArray:
 	var hash: HashingContext = HashingContext.new()
 	hash.start(HashingContext.HASH_SHA256)
 	hash.update(bytes)
-	return Driver.SaveResult.new(saved_frame == frame and writer.write_bytes(bytes) == 0, hash.finish().slice(0, 16))
+	return hash.finish()
+
+
+func save_state(saved_frame: int, writer: RefCounted) -> Driver.SaveResult:
+	var bytes: PackedByteArray = canonical_bytes()
+	return Driver.SaveResult.new(saved_frame == frame and writer.write_bytes(bytes) == 0, sha256(bytes).slice(0, 16))
 
 
 func load_state(saved_frame: int, reader: RefCounted) -> bool:

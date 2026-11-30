@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const REQUEST_FAILURE_LIMIT=32;
 const REQUEST_TEXT_LIMIT=256;
-const PHASES=new Set(['startup','navigation','departure','replacement-bootstrap','replacement','result','state','socket-drain','final']);
+const PHASES=new Set(['startup','navigation','departure','replacement-bootstrap','replacement','result','state','socket-drain',
+  'final','lifecycle','restart-admission','restart-identity']);
 function readRequest(request,name) {
   try {return request[name]();} catch {return undefined;}
 }
@@ -49,16 +50,47 @@ function observeErrors(page,errors,isTearingDown,diagnostics) {
 function redact(text) {
   try {
     const runtime=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));
-    for(const name of ['viewer_token','host_token','key']) {
-      if(typeof runtime[name]==='string' && runtime[name]) text=text.split(runtime[name]).join('[redacted]');
+    for(const room of [runtime,runtime.restart].filter(Boolean)) {
+      for(const name of ['viewer_token','host_token','key']) {
+        if(typeof room[name]==='string' && room[name]) text=text.split(room[name]).join('[redacted]');
+      }
     }
   } catch {}
   return text.replace(/\b(?:proxy-)?authorization["']?\s*[:=]\s*[^\r\n]*/gi,'Authorization: [redacted]')
     .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi,'Bearer [redacted]');
 }
+function describeFailure(error) {
+  try {
+    const message=error instanceof Error ? error.message : inspect(error,{customInspect:false,getters:false,depth:2,maxStringLength:1024});
+    return redact(message || 'Browser operation failed.').slice(0,1024);
+  } catch {return 'Browser failure diagnostic unavailable.';}
+}
+class BrowserCloseFailure extends AggregateError {
+  constructor(operations,closeFailure) {
+    super([...operations,closeFailure.error],'browser operation and cleanup failed');
+    this.operations=operations;
+    this.closeFailure=closeFailure;
+  }
+}
+
+function formatFailure(error,limit=null) {
+  const diagnostic=redact(inspect(error,{customInspect:false,getters:false,depth:8,maxStringLength:limit}));
+  return limit===null ? diagnostic : diagnostic.slice(0,limit);
+}
+
 function reportFailure(error) {
   process.exitCode=1;
-  try {console.error(redact(inspect(error,{customInspect:false,getters:false,depth:8,maxStringLength:null})));}
+  try {
+    if(error instanceof BrowserCloseFailure) {
+      const {error:closeError,exitBeforeClose}=error.closeFailure;
+      const diagnostic={failure:describeFailure(closeError),exit_before_close:exitBeforeClose};
+      try {diagnostic.detail=formatFailure(closeError,2048);} catch {}
+      process.stderr.write('FORTRESS_SPECTATOR_CLOSE_ERROR '+JSON.stringify(diagnostic)+'\n');
+      if(!error.operations.length) return;
+      error=error.operations.length===1 ? error.operations[0] : new AggregateError(error.operations,'browser operations failed');
+    }
+    console.error(formatFailure(error));
+  }
   catch {console.error('Browser probe failed; diagnostic unavailable.');}
 }
 function installViewerBridge(data) {
@@ -92,7 +124,9 @@ function installViewerBridge(data) {
   };
 }
 module.exports={installViewerBridge,observeErrors,run,reportFailure};
-async function run(failureSignal,registerGuard) {
+const readRuntime=()=>JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+
+async function run(failureSignal,registerGuard,runtime,write=output=>process.stdout.write(output)) {
   const failures=[],stopState={stopped:false,reason:undefined,forwarded:false,active:true,retired:false};
   const stop=reason=>{
     failures.push(reason);
@@ -104,11 +138,13 @@ async function run(failureSignal,registerGuard) {
   const external=failureSignal && Promise.resolve(failureSignal).then(()=>new Promise(()=>{}),stop);
   if(registerGuard)registerGuard(()=>stopState.active && !stopState.stopped);
   const { chromium } = require(process.env.FORTRESS_PLAYWRIGHT_PACKAGE);
-  const runtime = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+  runtime ??= readRuntime();
+  if(runtime.restart) return runLifecycle(runtime);
+  const lifecycle=runtime.browser_fault==='lifecycle';
   const browser = await chromium.launch({headless:true, executablePath:process.env.FORTRESS_CHROMIUM_EXECUTABLE,
     args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   let seats,replacement,tearingDown=false,phase='startup',result,state,departureClosed=false,viewerSocketClosed=false,published=false,version='unknown';
-  let donePostCount;
+  let donePostCount,retainedWire,closeFailure;
   const errors=[],requestFailures=[],seatedRequestFailures={host:[],remote:[]},progress={},applicationFailures={};
   const observeProgress=(page,role)=>page.on('console', message=>{
     const label=message.text().match(/^FORTRESS_SPECTATOR_STAGE ([a-z][a-z_0-9]{0,52})$/);
@@ -116,16 +152,21 @@ async function run(failureSignal,registerGuard) {
     const failure=message.text().match(/^FORTRESS_SPECTATOR_FAILURE (.{1,256})$/);
     if(failure) applicationFailures[role]=failure[1];
   });
-  const publish=failedPhase=>{
+  const publish=(failedPhase,failure)=>{
     if(published) return;
     const report={browser:'Chromium',version,result,state,errors,requestFailures,departureClosed,viewerSocketClosed,seats};
     if(replacement) report.replacement=replacement;
-    if(failedPhase){report.runnerFailurePhase=failedPhase;report.stages=progress;report.applicationFailures=applicationFailures;}
+    if(failedPhase){
+      report.runnerFailurePhase=failedPhase;
+      report.runnerFailureMessage=describeFailure(failure);
+      report.stages=progress;
+      report.applicationFailures=applicationFailures;
+    }
     if(seatedRequestFailures.host.length || seatedRequestFailures.remote.length) report.seatedRequestFailures=seatedRequestFailures;
-    if(runtime.late_signal) report.donePostCount=donePostCount;
+    if(runtime.late_signal || lifecycle) report.donePostCount=donePostCount;
     const output=JSON.stringify(report,(_key,value)=>typeof value==='string'?redact(value):value);
     published=true;
-    process.stdout.write(output);
+    write(output);
   };
   const deadlineError=new Error('Spectator browser deadline exceeded.');
   let watchdog;
@@ -155,7 +196,8 @@ async function run(failureSignal,registerGuard) {
     const hold=Number(process.env.FORTRESS_ACCEPT_DELAY_MS ?? 0);
     const acceptanceDelayMs=Number.isSafeInteger(hold) && hold>=1 && hold<=5000 ? hold : 0;
     const viewer={role:'viewer',endpoint:runtime.endpoint,control:runtime.control,viewer_token:runtime.viewer_token,
-      browser_fault:fault,acceptanceDelayMs,replacement:runtime.replacement,late_signal:runtime.late_signal};
+      browser_fault:fault,acceptanceDelayMs,replacement:runtime.replacement,late_signal:runtime.late_signal,
+      stale_row:runtime.stale_row};
     await wait(()=>page.addInitScript(installViewerBridge,viewer));
     let replacementPage;
     if(runtime.replacement){
@@ -165,7 +207,8 @@ async function run(failureSignal,registerGuard) {
     let host,remote,seatWork,roomCode;
     const seatErrors={host:[],remote:[]};
     if(runtime.session){
-      const seating={endpoint:runtime.endpoint,browser_fault:fault,session:runtime.session,replacement:runtime.replacement,late_signal:runtime.late_signal};
+      const seating={endpoint:runtime.endpoint,browser_fault:fault,session:runtime.session,
+        replacement:runtime.replacement,late_signal:runtime.late_signal};
       const openSeat=async(role,data)=>{
         const seatContext=await wait(()=>browser.newContext());
         const seat=await wait(()=>seatContext.newPage());
@@ -177,7 +220,7 @@ async function run(failureSignal,registerGuard) {
         return seat;
       };
       phase='navigation';
-      host=await openSeat('host',{control:runtime.control,key:runtime.key,identity:runtime.identity,host_token:runtime.host_token});
+      host=await openSeat('host',{control:runtime.control,key:runtime.key,identity:runtime.identity,host_token:runtime.host_token,stale_row:runtime.stale_row});
       await wait(()=>host.waitForFunction(()=>window.fortressHostedRoom!==undefined || window.fortressSeatedResult!==undefined,null,{timeout:30000}));
       roomCode=await wait(()=>host.evaluate(()=>window.fortressHostedRoom));
       if(typeof roomCode!=='string' || !roomCode) throw new Error('Hosted seat did not publish its room.');
@@ -208,6 +251,24 @@ async function run(failureSignal,registerGuard) {
       phase='replacement';
       replacement=await replaceParticipant({replacementPage,page,host,remote,roomCode,runtime,wait});
     }
+    if(lifecycle){
+      phase='lifecycle';
+      retainedWire=await exerciseGap(host,remote,page,wait);
+    }
+    if(runtime.stale_row){
+      phase='restart-admission';
+      await wait(()=>page.waitForFunction(()=>window.fortressSpectatorAcceptAcknowledged===true
+        || window.fortressSpectatorResult!==undefined,null,{timeout:30000}));
+      if(!await wait(()=>page.evaluate(()=>window.fortressSpectatorAcceptAcknowledged===true))){
+        throw Error('Fresh viewer did not acknowledge admission.');
+      }
+      phase='restart-identity';
+      await wait(()=>page.waitForFunction(()=>window.fortressStaleRowRejected===true
+        || window.fortressSpectatorResult!==undefined,null,{timeout:8000}));
+      const rejected=await wait(()=>page.evaluate(()=>window.fortressStaleRowRejected===true && window.fortressSpectatorResult?.passed!==false));
+      if(!rejected) throw Error('Fresh viewer did not confirm the prior-room row was discarded.');
+      await wait(()=>host.evaluate(()=>{window.fortressStaleRowRejected=true;}));
+    }
     phase='result';
     if(runtime.late_signal==='spectator_disconnected'){
       await wait(()=>page.waitForFunction(()=>window.fortressSpectatorDrainReady===true
@@ -222,7 +283,7 @@ async function run(failureSignal,registerGuard) {
     }
     await wait(()=>page.waitForFunction(()=>window.fortressSpectatorResult!==undefined,null,{timeout:60000}));
     result=await wait(()=>page.evaluate(()=>window.fortressSpectatorResult));
-    if(runtime.late_signal) donePostCount=await wait(()=>page.evaluate(()=>window.fortressCompletionPostCount));
+    if(runtime.late_signal || lifecycle) donePostCount=await wait(()=>page.evaluate(()=>window.fortressCompletionPostCount));
     phase='state';
     state=await wait(()=>page.evaluate(()=>window.fortressSpectatorState));
     phase='socket-drain';
@@ -232,6 +293,10 @@ async function run(failureSignal,registerGuard) {
     if(runtime.late_signal){
       if(result?.passed!==false || result?.reason!=='browser final audit') throw new Error('Late SDK drain did not reject viewer completion.');
       await wait(()=>host.evaluate(()=>{window.fortressViewerDrainRejected=true;}));
+    }
+    if(lifecycle){
+      if(result?.passed!==true) throw Error('Viewer did not verify the strict expiry boundary.');
+      await wait(()=>host.evaluate(()=>{window.fortressGapViewerAudited=true;}));
     }
     if(seatWork){
       seats=await wait(()=>seatWork);
@@ -254,27 +319,66 @@ async function run(failureSignal,registerGuard) {
     }
     if(seatErrors.host.length || seatErrors.remote.length) errors.push('seated browser errors',...seatErrors.host,...seatErrors.remote);
     phase='final';
-    if(runtime.late_signal) donePostCount=await wait(()=>page.evaluate(()=>window.fortressCompletionPostCount));
+    if(runtime.late_signal || lifecycle) donePostCount=await wait(()=>page.evaluate(()=>window.fortressCompletionPostCount));
     checkStopped();
     version=browser.version();
     await wait(()=>Promise.resolve());
     checkStopped();
-    publish();
+    if (!result || typeof result.passed!=='boolean') throw Error('Malformed spectator page verdict.');
     if (errors.length || result.passed !== true) process.exitCode=1;
+    publish();
   } catch(error) {
     if(!stopState.forwarded) failures.push(error);
     process.exitCode=1;
-    try {publish(phase);} catch(diagnosticError) {failures.push(diagnosticError);}
+    try {publish(phase,error);} catch(diagnosticError) {failures.push(diagnosticError);}
   } finally {
     stopState.active=false;
     clearTimeout(watchdog);
     tearingDown=true;
-    try {await browser.close();} catch(cleanupError) {failures.push(cleanupError);}
+    const exitBeforeClose=process.exitCode || 0;
+    try {await browser.close();} catch(cleanupError) {
+      closeFailure={error:cleanupError,exitBeforeClose};
+    }
     // Flush pending rejection handlers before retiring the owner.
     await new Promise(resolve=>setImmediate(resolve));
     stopState.retired=true;
   }
-  if(failures.length)throw failures.length===1?failures[0]:new AggregateError(failures,'browser operation, reporting and cleanup failed');
+
+  if(closeFailure) throw new BrowserCloseFailure(failures,closeFailure);
+  if(failures.length)throw failures.length===1?failures[0]:new AggregateError(failures,'browser operations failed');
+  return retainedWire;
+}
+
+async function exerciseGap(host,remote,viewer,wait){
+  const gap=await wait(()=>viewer.waitForFunction(()=>window.fortressGapWaiting || window.fortressSpectatorResult,null,{timeout:30000}));
+  if(await gap.jsonValue()!==true) throw Error('Viewer did not reach the authenticated tail gap.');
+  const row=await wait(()=>host.evaluate(()=>window.fortressHeldTailRow));
+  if(typeof row!=='string' || !/^[0-9a-f]{168}$/.test(row)) throw Error('Host did not retain the authenticated tail row.');
+  const remoteId=await wait(()=>remote.evaluate(()=>window.fortressGapRemoteId));
+  if(typeof remoteId!=='string' || !/^[0-9a-f-]{36}$/.test(remoteId)) throw Error('Remote seat identity unavailable at tail gap.');
+  await wait(()=>viewer.evaluate(({row,remoteId})=>{window.fortressGapWire={row,remoteId};},{row,remoteId}));
+  await wait(()=>remote.evaluate(value=>{window.fortressGapSendRow=value;},row));
+  const foreign=await wait(()=>viewer.waitForFunction(()=>window.fortressForeignRejected || window.fortressSpectatorResult,null,{timeout:6000}));
+  if(await foreign.jsonValue()!==true) throw Error('The real remote carrier did not leave liveness unchanged.');
+  await wait(()=>host.evaluate(()=>{window.fortressReleaseTailRow=true;}));
+  return row;
+}
+
+async function runLifecycle({restart,...initial}){
+  const reports={};
+  const collect=label=>output=>{reports[label]=JSON.parse(output);};
+  let room='expired';
+  try {
+    const row=await run(undefined,undefined,initial,collect(room));
+    if(reports.expired?.result?.passed!==true || !row) return;
+    room='restarted';
+    await run(undefined,undefined,{...restart,stale_row:row},collect(room));
+  } catch(error) {
+    reports[room] ??= {runnerFailurePhase:'startup',runnerFailureMessage:describeFailure(error)};
+    throw error;
+  } finally {
+    process.stdout.write(JSON.stringify(reports));
+  }
 }
 function controlRejection(message,url,status){
   const text='Failed to load resource: the server responded with a status of '+status;

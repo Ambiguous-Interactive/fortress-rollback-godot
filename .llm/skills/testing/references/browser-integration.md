@@ -42,17 +42,17 @@ Integration witnesses must capture every applicable SDK failure signal and
 recheck latched errors after the final event drain and before publishing success.
 Inject each actual failure signal at that last boundary and require nonzero exit
 with no success marker. Correct game state can outlive a late connection failure.
-Keep bounded request origin/path, method, resource type, failure code and phase alongside fatal request errors.
-Strip URL credentials, query strings and fragments; malformed diagnostic fields must never suppress the original failure.
+Bound origin/path, method, resource type, failure code and phase. Strip URL credentials, queries and fragments. Malformed fields must never hide the original failure.
 Preserve those observations when browser operations reject, including later result timeouts; publish one failure artifact before owned cleanup.
 If cleanup also rejects, retain both the operation and cleanup causes; test each independently.
 Failure reporting must not replace owned-operation errors. Guard reporting and disable custom inspection; test opaque and primitive rejections.
 Bounded optional observations may record unavailable metadata. Owned event waits must observe command and event rejections before starting the command.
 When a command's reply and completion event can arrive independently, arm the observer before dispatch and settle both bounded operations before reporting failure.
-Correlate command receipts to the issuing page and command ID. Record entry and publication on the page clock and receipt on the controller clock.
+Observe the producing page before forwarding any page-local flag. Correlate acknowledgments to the issuing page and command ID.
+Record entry and publication on the page clock and receipt on the controller clock.
 Test an acknowledgment arriving after a dispatch rejection and require the asynchronous test to reach its final assertion.
 Await all owned context and browser closures after sibling rejection, then await server closure. Preserve context-before-browser order for Firefox.
-When a cleanup callback contract changes, update every dependent test double and run the complete CI control command, including sibling test files.
+When cleanup changes, update dependent fixtures and run both reference tests and `node --test scripts/reference/browser/webrtc_{instrument,watchdog,display}.test.cjs`.
 Set each fake browser's executable variable in the fixture. The local browser environment may otherwise hide failures on tool-free CI.
 Route callbacks run outside the runner's awaited stack. Forward their failures into the same owner and fence every callback continuation before starting another browser action.
 A check inside an async wrapper leaves a caller-resumption gap; use lazy action thunks and a synchronous stop check immediately before publication.

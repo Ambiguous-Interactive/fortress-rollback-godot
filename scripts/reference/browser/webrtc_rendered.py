@@ -1,28 +1,23 @@
 """Qualify WebKit canvas presentation without changing the Godot render loop."""
 
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from io import BytesIO
 from zipfile import ZipFile
 
 
-_EXPLICIT_SWAP = b'explicitSwapControl:HEAP8[attributes+25]'
-_EMULATED_SWAP = b'if(contextAttributes.explicitSwapControl&&!contextAttributes.renderViaOffscreenBackBuffer)'
-
-
-def select_implicit_swap(glue, templates):
-    """Let WebKit present the WebGL canvas after Godot's render callback."""
+def validate_stock_template(export, templates):
     with ZipFile(templates) as archive:
         web_release = archive.read('templates/web_nothreads_release.zip')
+    hashes = {}
     with ZipFile(BytesIO(web_release)) as release:
-        expected = release.read('godot.js')
-    original = glue.read_bytes()
-    if original != expected:
-        raise ValueError('exported Web glue differs from the pinned release template')
-    if original.count(_EXPLICIT_SWAP) != 1 or original.count(_EMULATED_SWAP) != 1:
-        raise ValueError('pinned Web template lacks the expected Emscripten presentation branch')
-    changed = original.replace(_EXPLICIT_SWAP, b'explicitSwapControl:false')
-    glue.write_bytes(changed)
-    return {'original_glue_sha256': sha256(original).hexdigest(), 'implicit_swap_glue_sha256': sha256(changed).hexdigest()}
+        for name, extension in (('javascript', 'js'), ('wasm', 'wasm')):
+            filename = f'index.{extension}'
+            with (export / filename).open('rb') as executed, release.open(f'godot.{extension}') as official:
+                actual = file_digest(executed, 'sha256').hexdigest()
+                if actual != file_digest(official, 'sha256').hexdigest():
+                    raise ValueError(f'exported {filename} differs from the pinned Web release template')
+            hashes[f'{name}_sha256'] = actual
+    return hashes
 
 
 def validate_rendering(result, profile):

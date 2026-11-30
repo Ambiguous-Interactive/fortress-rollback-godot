@@ -24,9 +24,11 @@ from browser.webrtc_drop_overlap import check_overlap_order_controls, validate_d
 from browser.webrtc_recording import engine_identity, validate_recording, validate_pressure
 from browser.webrtc_runner import room_count, run_browser, run_wave
 from browser.webrtc_asymmetric import check_asymmetric_controls, validate_asymmetric
-from browser.webrtc_rendered import select_implicit_swap, validate_rendering
-from browser.webrtc_matrix import PAIRS, prepare_firefox, prepare_webkit, validate_identity, validate_webkit_gtk_inputs, webkit_gtk_inputs, webkit_runtime_version
+from browser.webrtc_rendered import validate_rendering, validate_stock_template
+from browser.webrtc_matrix import (PAIRS, prepare_firefox, prepare_webkit, validate_identity, validate_webkit_gtk_inputs,
+                                  validate_webkit_gtk_pin, webkit_gtk_inputs, webkit_runtime_version)
 from browser.owned_server import OwnedServer
+from devcontainer_browsers import PACKAGE_RELATIVES
 from fetch import CACHE, ROOT, digest, fetch, load_manifest, prepare_zip
 from godot_smoke import run
 from engine_path import resolve_engine
@@ -354,8 +356,8 @@ def main():
     parser.add_argument('--version', action='append', help='pinned engine version; defaults to minimum and current')
     parser.add_argument('--offline', action='store_true')
     parser.add_argument('--browser-pair', choices=PAIRS, default='chromium', help='two independent browser processes; default chromium')
-    parser.add_argument('--render-profile', choices=('default', 'pinned', 'implicit-swap'), default='default',
-                        help='render the recording fixture using the pinned template or the browser’s implicit canvas swap')
+    parser.add_argument('--render-profile', choices=('default', 'pinned'), default='default',
+                        help='draw the recording fixture with the official Web template in the pinned profile')
     parser.add_argument('--online-example', action='store_true', help='export and drive the shipped two-player online example')
     parser.add_argument('--label', action='append', choices=LABELS, help='transport witness label to run; defaults to all, in order')
     args = parser.parse_args()
@@ -370,8 +372,6 @@ def main():
     if args.render_profile != 'default' and (args.online_example or labels != ['recording-asymmetric']
             or args.browser_pair not in ('chromium', 'webkit')):
         parser.error('render profiles require --label recording-asymmetric with Chromium or WebKit')
-    if args.render_profile == 'implicit-swap' and args.browser_pair != 'webkit':
-        parser.error('implicit-swap requires --browser-pair webkit')
     stun_tool = None
     if args.browser_pair in ('chromium-firefox', 'webkit'):
         stun = os.environ.get('FORTRESS_STUN_EXECUTABLE') or shutil.which('turnserver')
@@ -463,7 +463,8 @@ def main():
                'watchdog_test': ROOT / 'scripts/reference/browser/webrtc_watchdog.test.cjs', 'node': Path(shutil.which('node')),
                'browser_lock': ROOT / 'scripts/reference/browser/package-lock.json', 'openssl': Path(shutil.which('openssl'))}
     sources.update(rendered_scene=ROOT / 'scripts/reference/browser/webrtc_rendered.gd',
-                   rendered_profile=ROOT / 'scripts/reference/browser/webrtc_rendered.py')
+                   rendered_profile=ROOT / 'scripts/reference/browser/webrtc_rendered.py',
+                   browser_installer=ROOT / 'scripts/reference/devcontainer_browsers.py')
     sources['local_stun'] = ROOT / 'scripts/reference/browser/local_stun.py'
     if stun_tool is not None:
         sources['stun'] = stun_tool
@@ -493,14 +494,7 @@ def main():
                 (args.output / f'{version}-{name}').unlink(missing_ok=True)
             for label in online_labels:
                 (args.output / f'{version}-{label}.log').unlink(missing_ok=True)
-    for module in sorted((CACHE / 'browser/node_modules').rglob('*')):
-        relative = module.relative_to(CACHE / 'browser/node_modules')
-        if relative.parts[0] == '.bin':
-            continue
-        if module.is_symlink():
-            raise ValueError('executed browser module is symlinked')
-        if module.is_file():
-            sources['browser_package/' + str(relative)] = module
+    node_modules = CACHE / 'browser/node_modules'
     if 'webkit' not in pair:
         browser_name = f"chromium-{pins['browser']['chromium_revision']}-{arch}.zip"
         browser_archive = fetch(pins['artifacts'][browser_name], browser_name, args.offline)
@@ -510,23 +504,34 @@ def main():
         sources['browser_installation'] = browser_root
         sources['browser_archive'] = browser_archive
         sources['browser_executable'] = browser_root / pins['browser']['chromium_executables'][arch]
-    sources['browser_registry'] = CACHE / 'browser/node_modules/playwright-core/browsers.json'
-    if digest(sources['browser_registry']) != pins['browser']['browser_registry_sha256']:
-        raise ValueError('browser registry differs from pin')
     template_artifacts = {}
     sources['web_templates'] = ROOT / 'scripts/reference/web_templates.py'
     engines = {}
     environment = os.environ.copy()
     environment.update(XDG_DATA_HOME=str(CACHE / 'godot-data'),
-                       FORTRESS_PLAYWRIGHT_PACKAGE=str(CACHE / 'browser/node_modules/@playwright/test'),
+                       FORTRESS_PLAYWRIGHT_PACKAGE=str(node_modules / '@playwright/test'),
                        FORTRESS_BROWSER_PAIR=json.dumps(pair), FORTRESS_WEBRTC_RENDER_PROFILE=args.render_profile)
     browser_versions = {name: pins['browser'][name + '_version'] for name in ('chromium', 'firefox')}
     if 'webkit' in pair:
         browser_versions['webkit'] = prepare_webkit(pins, sources, environment)
         webkit_inputs = webkit_gtk_inputs(sources['webkit_executable'])
         sources.update(webkit_inputs)
+        package_trees = (Path(environment['FORTRESS_PLAYWRIGHT_PACKAGE']),)
     else:
         environment['FORTRESS_CHROMIUM_EXECUTABLE'] = str(sources['browser_executable'])
+        sources['browser_registry'] = node_modules / 'playwright-core/browsers.json'
+        if digest(sources['browser_registry']) != pins['browser']['browser_registry_sha256']:
+            raise ValueError('browser registry differs from pin')
+        package_trees = tuple(node_modules / name for name in PACKAGE_RELATIVES)
+    for package_tree in package_trees:
+        if package_tree.is_symlink() or (package_tree.parent != node_modules and package_tree.parent.is_symlink()):
+            raise ValueError('executed browser package is symlinked')
+        for module in sorted(package_tree.rglob('*')):
+            relative = module.relative_to(node_modules)
+            if module.is_symlink():
+                raise ValueError('executed browser module is symlinked')
+            if module.is_file():
+                sources['browser_package/' + relative.as_posix()] = module
     if 'firefox' in pair:
         prepare_firefox(pins, arch, args.offline, sources, environment)
     for version in versions:
@@ -557,6 +562,7 @@ def main():
     expected['archive'] = before['server_archive']
     validate_build_receipt(build, server_pin['revision'], server_before, before['server'], expected, before['build_log'])
     if 'webkit' in pair:
+        gtk_fingerprint = validate_webkit_gtk_pin(pins, arch, before)
         version_output = run([environment['FORTRESS_WEBKIT_EXECUTABLE'], '--version'], environment, args.output / 'webkit-gtk-version.log', timeout=10)
         gtk_version = webkit_runtime_version(version_output)
     run([str(sources['node']), '--test', str(sources['instrument_test']), str(sources['watchdog_test']), str(sources['display_test'])],
@@ -652,8 +658,8 @@ def main():
                     recording_engine = engine_identity(clock_output, version, actual)
                     run(command + ['--export-release', 'Web', str(export / 'index.html')], environment, args.output / f'{version}-export.log')
                     presentation = None
-                    if args.render_profile == 'implicit-swap':
-                        presentation = select_implicit_swap(export / 'index.js', sources[f'templates_{version}'])
+                    if args.render_profile == 'pinned':
+                        presentation = validate_stock_template(export, sources[f'templates_{version}'])
                     export_before = inventory({'export': export})
                     def run_label(label, cancel):
                         started = time.monotonic()
@@ -804,9 +810,9 @@ def main():
                         'native WebRTC, unselected browsers, channel replacement, ICE recovery, relay congestion or reconnect/replan claim.'}
     if 'webkit' in pair:
         report['webkit_runtime'] = {'registry_revision': pins['browser']['webkit_revision'], 'playwright_version': browser_versions['webkit'],
-                                    'gtk_version': gtk_version}
-        report['limits'] += (' The Playwright registry selects the WebKit revision. The receipt measures the installed GTK bundle and native version. '
-                             'The launcher does not verify a WebKit archive digest.')
+                                    'gtk_version': gtk_version, 'gtk_runtime_sha256': gtk_fingerprint}
+        report['limits'] += (' The WebKit runtime digest binds the launch wrapper and installed GTK files to the published bundle. '
+                             'The receipt stores the selected revision and native version.')
     if args.online_example:
         report['limits'] = ('Clean runtime installation without repository cache, fresh engine user directories, missing-SDK guidance '
                             'and offline canonical replay, then optional SDK installation and the documented production-scene export. '

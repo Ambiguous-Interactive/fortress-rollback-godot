@@ -11,7 +11,7 @@ from godot_smoke import prepare_editor
 from signalfish_live_probe import extract
 from signalfish_webrtc_probe import LABELS
 from web_templates import web_template_archive
-from spectator_browser import LATE_SIGNALS
+from spectator_browser import LATE_SIGNALS, LIFECYCLE
 
 # Balance both pins with the probe's eight-live-page packing.
 TRANSPORT = {
@@ -25,7 +25,7 @@ TRANSPORT = {
 }
 SPECTATORS = {
     'admission': ('initial-state', 'room-identity', 'viewer-departure', 'host-departure', 'viewer-replacement', 'host-replacement'),
-    'spectator-late': ('healthy', 'delayed-accept', *LATE_SIGNALS),
+    'spectator-late': ('healthy', 'delayed-accept', *LATE_SIGNALS, LIFECYCLE),
 }
 PARTS = (*TRANSPORT, *SPECTATORS, 'online', 'native')
 REFERENCE = Path(__file__).resolve().parent
