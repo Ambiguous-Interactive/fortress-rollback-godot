@@ -128,8 +128,8 @@ per write, not a claim of zero allocation. The reader keeps its caller-owned
 destination and copies through one native slice; it does not retain the restored
 bytes beyond that destination. The history slot, its checksum and its tags are
 unchanged, and the configured storage budget still covers the session's reserved
-payload. No allocation count, peak-memory or whole-game latency claim is made
-here.
+payload. These timing comparisons establish copy behavior and latency for the
+declared workloads.
 
 ## Regression budget
 
@@ -294,3 +294,57 @@ or total allocation counts. The existing driver/expert partial-publication and r
 retry cases separately compare encoded traffic, callbacks, original inputs and canonical
 state through incomplete lists, conflicts, pressure and recovery. Ordinary driver
 benchmark checksums remain equal to the published expert baseline.
+
+## Native live memory
+
+The memory mode for [issue 24](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/24)
+tests whether live Godot-managed bytes stay stable after the queues have had
+time to fill. The [upstream allocator contract review](../reference/pin-reviews/fortress-v6-evidence.md)
+records why the Rust allocation tests need separate Godot evidence.
+
+```sh
+for engine in godot .cache/reference/editors/4.3/Godot_v4.3-stable_linux.arm64; do
+  for repetition in 1 2; do
+    "$engine" --headless --path . --script scripts/benchmark_session_hot_path.gd -- --memory
+  done
+done
+```
+
+Each process runs three fresh sessions per workload and player count. It reuses
+the confirmed-frame and rollback schedules above, with input bytes generated
+from the frame and player indices. Each run uses one-byte inputs, 4 KiB
+snapshots, an eight-frame prediction window, nine snapshot slots, a 128-entry
+input queue, and a 16 MiB payload budget. It samples after each frame from 128
+through 400 and requires the published checksum and all 273 samples. The
+rollback workload also requires a correction at the expected seven-frame depth.
+
+The report includes the first, last, minimum, and maximum live bytes observed
+in each run. Compare the values within each run because Godot includes the
+process baseline and prior report rows. Its peak counter spans the process
+lifetime and includes startup. The report captures both peak readings before
+the control. These counters are available in debug builds. [Godot OS reference](https://docs.godotengine.org/en/4.4/classes/class_os.html)
+
+The control grows a held byte array by 1 MiB, touches it, then frees it.
+Both the growth and release must be visible in the live byte counter. Copying
+the script to a scratch directory and replacing
+`control.resize(MEMORY_CONTROL_BYTES)` with `control.resize(0)`
+makes the same command exit 1 on both engines with
+`Godot static memory counter missed the retained buffer`.
+
+Both fresh-process repetitions on each pinned engine produced 18 passing
+rows. The host ran Ubuntu 24.04 on Linux 7.0.14-linuxkit with 16 logical
+Apple ARM64 CPUs. The guest reported the vendor and architecture and did
+not expose an exact CPU model. The benchmark script SHA-256 was
+`3ef43539a1a1c98252aec909bfafdae1f33b1919bd579b249cac9e8ceb05ea13`.
+
+| Engine | Held buffer growth and release | Steady live spread | Rollback live spread | Last minus first, all rows | Process peak before / after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4.3 | 1,048,592 B each | 0 B | 1,580 B | 0 B | 36,496,855 / 36,496,855 B |
+| 4.7.2 | 1,048,608 B each | 0 B | 1,380 B | 0 B | 45,990,582 / 45,990,582 B |
+
+These runs provide bounded-memory evidence at frame boundaries for two
+native debug workloads. The live counter can miss allocations freed within
+a frame and does not count allocation calls or measure process RSS. The
+payload budget covers the session's reserved storage. Issue 24 still tracks
+measurements at other state sizes and prediction-window limits, request and
+event storage, client and transport costs, and exported browser baselines.
