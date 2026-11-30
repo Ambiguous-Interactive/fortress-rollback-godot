@@ -42,7 +42,7 @@ Integration witnesses must capture every applicable SDK failure signal and
 recheck latched errors after the final event drain and before publishing success.
 Inject each actual failure signal at that last boundary and require nonzero exit
 with no success marker. Correct game state can outlive a late connection failure.
-Keep bounded request diagnostics. Strip URL credentials, query strings and fragments. Malformed fields must never hide the original failure.
+Bound origin/path, method, resource type, failure code and phase. Strip URL credentials, queries and fragments. Malformed fields must never hide the original failure.
 Preserve those observations when browser operations reject, including later result timeouts; publish one failure artifact before owned cleanup.
 If cleanup also rejects, retain both the operation and cleanup causes; test each independently.
 Failure reporting must not replace owned-operation errors. Guard reporting and disable custom inspection; test opaque and primitive rejections.
