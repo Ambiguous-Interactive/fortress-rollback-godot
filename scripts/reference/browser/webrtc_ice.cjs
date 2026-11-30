@@ -108,9 +108,19 @@ function instrumentIce({ mode, configuration }) {
 }
 
 async function interruptIce(pages, turn, mode) {
-  const mark = name => Promise.all(pages.map(page => page.waitForFunction(
-    name => window.fortressRtc.ice.marks[name] || document.body.dataset.fortressWebrtc !== undefined,
-    name, { timeout: 10000 }).then(handle => handle.dispose())));
+  const mark = name => Promise.all(pages.map(async (page, index) => {
+    const handle = await page.waitForFunction(name => {
+      if (window.fortressRtc.ice.marks[name]) return { reached: true };
+      const result = document.body.dataset.fortressWebrtc;
+      return result === undefined ? false : { result };
+    }, name, { timeout: 10000 });
+    try {
+      const observation = await handle.jsonValue();
+      if (!observation.reached) throw new Error(`ICE page ${index} ended before ${name}: ${observation.result}`);
+    } finally {
+      await handle.dispose();
+    }
+  }));
   await mark('IcePredicted');
   await Promise.all(pages.map(page => page.evaluate(() => { window.fortressIceDeliver = true; })));
   await mark('IcePending');

@@ -8,6 +8,23 @@ const vm = require('node:vm');
 const path = require('node:path');
 const { pauseElapsed, registerOnlineInit, collectDiagnostics, measured } = require('./online.cjs');
 const { runAsymmetric } = require('./webrtc_asymmetric.cjs');
+const { interruptIce } = require('./webrtc_ice.cjs');
+
+// A finished page without the marker must stop the controller before it releases inputs.
+test('ICE intervention preserves a premature page result', async () => {
+  const failure = '{"failure":"gameplay_failed"}';
+  const page = {
+    async waitForFunction(predicate, name) {
+      const value = vm.runInNewContext(`(${predicate})(${JSON.stringify(name)})`, {
+        window: { fortressRtc: { ice: { marks: {} } } },
+        document: { body: { dataset: { fortressWebrtc: failure } } },
+      });
+      return { jsonValue: async () => value, dispose: async () => {} };
+    },
+    async evaluate() { throw new Error('controller released input after failure'); },
+  };
+  await assert.rejects(interruptIce([page], {}, 'cut'), /ended before IcePredicted.*gameplay_failed/);
+});
 
 // Value: a fast endpoint cannot release the final original until the slower one also completes its prediction.
 test('recording tail release waits for both readiness and both completed predictions', async () => {

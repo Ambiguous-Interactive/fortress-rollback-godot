@@ -30,6 +30,10 @@ class IceTimelineTest(unittest.TestCase):
         self.assertEqual(result['ice_events_us_after_action'], [{'state': 'failed', 'us': 9900}])
         early_close = {**self.failed, 'kind': 'channel', 'us': 9000, 'channels': closed}
         self.assertEqual(self.observe([early_close, self.failed])['outcome'], 'ice_failed_without_transport_boundary')
+        pre_release_close = {**early_close, 'us': 150}
+        self.assertEqual(self.observe([pre_release_close, self.failed])['readiness_lost_us_after_action'], 50)
+        self.marks['release']['channels'] = closed
+        self.assertEqual(self.observe([self.failed])['outcome'], 'ice_failed_without_transport_boundary')
 
     def test_synthetic_and_pre_cut_failures_are_rejected(self):
         for changes, message in (({'trusted': False}, 'synthetic events'), ({'us': 199}, 'did not follow'), ({'sockets': [3]}, 'did not follow')):
@@ -66,6 +70,8 @@ class IceTimelineTest(unittest.TestCase):
         self.marks['IceEnqueue2']['row']['packets'] = expanded_batch
         with self.assertRaisesRegex(ValueError, 'unaccepted caller batch was lost'):
             validate_enqueue_ownership(dict(report, retained=batch), self.marks, len)
+        with self.assertRaisesRegex(ValueError, 'unaccepted caller batch was lost'):
+            validate_enqueue_ownership(dict(report, retained=next_batch + batch, retained_bytes=2), self.marks, len)
         del self.marks['IceEnqueue3']
         with self.assertRaisesRegex(ValueError, 'incomplete enqueue observation sequence'):
             validate_enqueue_ownership(report, self.marks, len)

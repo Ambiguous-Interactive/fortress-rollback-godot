@@ -82,7 +82,7 @@ func observe_outage(host: Node) -> bool:
 		host.errors.append("ice_confirmed_prefix")
 		return false
 	var retained: Array[Dictionary] = _packets(_held)
-	if retained.slice(0, _pending_enqueue_refusal.size()) != _pending_enqueue_refusal:
+	if retained != _pending_enqueue_refusal:
 		host.errors.append("ice_retained_batch_changed")
 		return false
 	host.records.append({"before": before, "terminal": terminal, "first_refusal": _first_refusal, "retained": retained,
@@ -106,6 +106,8 @@ func _service(host: Node, direct: Direct, options: Direct.Options) -> bool:
 				return false
 		var accepted: int = direct.enqueue_batch(_held)
 		if accepted == Direct.Code.OK:
+			if not _sample_queue(direct, options):
+				return false
 			if not _pending_enqueue_refusal.is_empty() and not _observe_enqueue(host, options, accepted, offered):
 				return false
 			_pending_enqueue_refusal = []
@@ -130,12 +132,15 @@ func _service(host: Node, direct: Direct, options: Direct.Options) -> bool:
 		_first_refusal = _snapshot(host, result.code)
 		_first_refusal["operation"] = "poll"
 		_publish("IceRefusal", _first_refusal)
+	return _sample_queue(direct, options) and result.sent <= options.max_sends_per_poll and result.activity <= options.max_receives_per_poll
+
+
+func _sample_queue(direct: Direct, options: Direct.Options) -> bool:
 	var queue: Dictionary = direct.status()
 	for key: String in _peak_queue:
 		_peak_queue[key] = maxi(_peak_queue[key], queue[key])
 	return queue.pending_packets <= options.max_pending_packets and queue.pending_bytes <= options.max_pending_bytes \
-		and queue.received_packets <= 1 and queue.received_bytes <= options.max_packet_bytes \
-		and result.sent <= options.max_sends_per_poll and result.activity <= options.max_receives_per_poll
+		and queue.received_packets <= 1 and queue.received_bytes <= options.max_packet_bytes
 
 
 func _observe_enqueue(host: Node, options: Direct.Options, code: int, packets: Array[Dictionary]) -> bool:

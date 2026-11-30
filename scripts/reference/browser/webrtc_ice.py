@@ -113,7 +113,7 @@ def validate_enqueue_ownership(row, marks, packet_size):
             require(code in (2, 9), 'invalid refused enqueue observation')
             pending = batch
         previous, previous_transport = mark['us'], transport
-    require(retained[:len(pending)] == pending, 'unaccepted caller batch was lost')
+    require(retained == pending, 'unaccepted caller batch was lost')
 
 
 def validate_timeline(mode, route, marks, events, index):
@@ -132,9 +132,8 @@ def validate_timeline(mode, route, marks, events, index):
     for event in failed:
         require(event['us'] >= release['us'] and event['sockets'] == [1], 'ICE failure did not follow the owned route cut')
     refusal = marks.get('IceRefusal')
-    channel_states = selected + ([refusal] if refusal else []) + [terminal]
-    ready_lost = min((row['us'] for row in channel_states
-                      if row['us'] >= release['us'] and unreliable_unready(row)), default=None)
+    channel_states = [action, release, terminal] + selected + ([refusal] if refusal else [])
+    ready_lost = min((row['us'] for row in channel_states if unreliable_unready(row)), default=None)
     outcome = 'session_expired_before_ice_failed'
     if failed:
         outcome = 'ice_failed_without_transport_boundary'

@@ -1014,6 +1014,10 @@ async function main() {
         try {
           const record={players:count,peers:await captureFailure(pages,count)};
           if(teardown!==undefined)record.teardown=teardown;
+          if (iceMode) {
+            record.iceMode = iceMode;
+            if (iceRoute !== undefined) record.iceRoute = iceRoute;
+          }
           failed_rooms.push(record);
         } catch(diagnosticError) {roomFailures.push(diagnosticError);}
       } finally {
