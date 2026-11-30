@@ -478,7 +478,7 @@ def main() -> int:
     parser.add_argument("--pins", type=Path, default=REPO / "docs/reference/pins.json")
     parser.add_argument("--ledger", type=Path, default=DEFAULT_LEDGER)
     parser.add_argument("--write", action="store_true", help="Create initial ledger only; refuses overwrite")
-    parser.add_argument("--release", action="store_true", help="Require semantic audit and reviewed coverage")
+    parser.add_argument("--release", action="store_true", help="Legacy option; use coverage.py --release to certify executed coverage")
     parser.add_argument("--results", type=Path, action="append",
                         help="Launcher result bundle (format 1) binding mapped port tests to executed passing evidence")
     parser.add_argument("--godot", default="godot", help="Editor matching the result gate for whole-suite mappings")
