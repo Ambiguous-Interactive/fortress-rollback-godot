@@ -156,6 +156,12 @@ def expected_trace(scenario, original):
             if kind == 'submit':
                 frame += input_delay
                 record['scheduled'] = frame
+                if operation['frame'] != len(applied):
+                    raise ValueError('authored local sample is outside the current frame')
+                if frame < len(samples):
+                    same = int(operation['bytes'], 16) == samples[frame]
+                    record.update(accepted=same, scheduled=frame if same else -1)
+                    continue
             if not samples and frame == input_delay:
                 samples.extend([0] * input_delay)
             if frame != len(samples):
