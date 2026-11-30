@@ -4,7 +4,7 @@ import hashlib
 import struct
 import unittest
 
-from browser.webrtc_asymmetric import _validate_released_prefix
+from browser.webrtc_asymmetric import _deliveries, _validate_hold, _validate_released_prefix
 from browser.webrtc_recording import engine_identity, validate_recording, validate_pressure
 from wire import INPUT_HEADER
 
@@ -43,6 +43,49 @@ def pressure_input(sender, recipient, index, start):
 
 
 class RecordingTests(unittest.TestCase):
+    # Value: protects=held carrier and first recovery supplier; fails_when=a retry confuses or substitutes for the held stamp; why_new=hosted race; seam=receipt decoder
+    def test_held_carrier_with_an_envelope_retransmit(self):
+        sender = '00000000-0000-0000-0000-000000000001'
+        recipient = '00000000-0000-0000-0000-000000000002'
+        base, limit = 192, 193
+        wire = pressure_input(sender, recipient, 0, base)
+        reply = pressure_input(recipient, sender, 1, base)
+        envelope = bytes.fromhex(wire)
+
+        def message(sequence, ordinal, turn):
+            raw = (b'\x85\xabfrom_player\xc4\x10' + bytes.fromhex(sender.replace('-', ''))
+                   + b'\xa8encoding\xacmessage_pack\xa7payload\xc4' + bytes([len(envelope)]) + envelope
+                   + b'\xa5epoch\x01\xa3seq' + bytes([sequence]))
+            return {'carrier': raw.hex(), 'wire': wire, 'admission': {'ordinal': ordinal, 'turn': turn, 'release': base}}
+
+        held = message(1, 1, 20)
+        raw = bytes.fromhex(held['carrier'])
+        header = b'\x82\x7e' + len(raw).to_bytes(2, 'big')
+        chunk = header + raw
+        hold = {'base': base, 'receiver': 1, 'paused': True, 'action': 'released', 'pending_bytes': len(chunk), 'chunk': chunk.hex(),
+                'events': [{'envelope': wire, 'carrier': held['carrier'], 'header': header.hex(), 'end': len(chunk),
+                            'tail_bytes': len(raw), 'chunk_offset': 0, 'frame_offset': 0}]}
+        routes = [{wire: (base, limit, limit - 1, 10, True)}, {reply: (base, limit, base - 1, 10, True)}]
+        phases = [{'held': {'turn': 10}}, {'held': {'turn': 20}, 'after': {'turn': 21}}]
+
+        def verify(messages):
+            observed = _deliveries({'captureError': False, 'recordingPhaseMessages': messages}, routes[0], [wire])
+            _validate_hold(hold, base, limit, 1, routes, [{}, observed], phases, 'neutral')
+
+        verify([held, message(2, 2, 22)])
+        verify([held, message(65, 2, 20)])
+        wrong_release = message(1, 1, 20)
+        wrong_release['admission']['release'] = None
+        for messages, wanted in (
+            ([held, message(1, 2, 22)], 'unique server stamp'),
+            ([message(2, 1, 20)], 'lacks its unique browser message and SDK admission'),
+            ([wrong_release, message(2, 2, 20)], 'lacks its unique browser message and SDK admission'),
+            ([message(2, 1, 20), message(1, 2, 21)], 'arrived ahead of the held chunk'),
+            ([message(2, 1, 22), message(1, 2, 20)], 'SDK admissions violate the physical message order'),
+        ):
+            with self.subTest(wanted=wanted), self.assertRaisesRegex(ValueError, wanted):
+                verify(messages)
+
     def test_held_chunk_starts_the_recovered_prefix_in_tcp_order(self):
         route = {
             'first': (144, 145, 150, 10, True),
