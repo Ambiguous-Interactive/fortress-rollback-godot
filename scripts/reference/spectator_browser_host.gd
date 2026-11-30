@@ -3,28 +3,36 @@ extends "res://spectator_browser_player.gd"
 const Transport = preload("res://addons/fortress_rollback/transport/signalfish_relay_types.gd")
 const Stream = preload("res://addons/fortress_rollback/core/spectator_stream.gd")
 const Host = preload("res://addons/fortress_rollback/transport/signalfish_spectator_host.gd")
+const Envelope = preload("res://addons/fortress_rollback/transport/signalfish_relay_envelope.gd")
 const REMOTE_LAG: int = 3
 
 
-# Refuse one spectator row at the SDK boundary. The retry uses the real socket.
+# Refuse the first packet for each lane. Both retries use the real socket.
 class RefusingHost:
 	extends SDK
-	var refused_row: PackedByteArray
-	var retried_row: PackedByteArray
+	var refused: Dictionary = {}
+	var retried: Dictionary = {}
 
 	func send_game_data_binary(bytes: PackedByteArray) -> Error:
-		if bytes.size() >= Stream.HEADER_BYTES and bytes.slice(0, 4) == "FRGS".to_ascii_buffer() and bytes[5] == Stream.ROW:
-			if refused_row.is_empty():
-				refused_row = bytes.duplicate()
-				return ERR_BUSY
-			if retried_row.is_empty():
-				if bytes != refused_row:
-					return ERR_INVALID_DATA
-				var code: Error = super.send_game_data_binary(bytes)
-				if code == OK:
-					retried_row = bytes.duplicate()
-				return code
-		return super.send_game_data_binary(bytes)
+		var lane: String = ""
+		if bytes.size() > Envelope.HEADER_BYTES and bytes.slice(0, 4) == PackedByteArray(Envelope.MAGIC):
+			lane = "seated"
+		elif bytes.size() >= Stream.HEADER_BYTES and bytes.slice(0, 4) == "FRGS".to_ascii_buffer() and bytes[5] == Stream.ROW:
+			lane = "spectator"
+		if lane.is_empty() or retried.has(lane):
+			return super.send_game_data_binary(bytes)
+		if not refused.has(lane):
+			refused[lane] = bytes.duplicate()
+			return ERR_BUSY
+		if bytes != refused[lane]:
+			return ERR_INVALID_DATA
+		var code: Error = super.send_game_data_binary(bytes)
+		if code == OK:
+			retried[lane] = bytes.duplicate()
+		return code
+
+	func verified_retries() -> bool:
+		return refused.size() == 2 and refused == retried and refused.spectator.decode_u32(60) == 0
 
 
 var host_client: RefusingHost = RefusingHost.new()
@@ -32,6 +40,7 @@ var publication: Host
 var viewer_uuid: String = ""
 var departure_started: bool = false
 var viewer_left_frame: int = -1
+var host_resumed_frame: int = -1
 
 
 func _run() -> void:
@@ -66,6 +75,7 @@ func _run() -> void:
 	var boundary: int = DEPARTURE_FRAME if host_departure else FRAMES
 	for frame: int in boundary:
 		if viewer_departure and frame == DEPARTURE_FRAME:
+			JavaScriptBridge.eval("window.fortressHostAwaitingViewerDeparture=true")
 			if not await _wait(func() -> bool: return viewer_left_frame >= 0, "viewer socket departure"):
 				return
 			if publication.poll(_now()).code != Transport.Code.WRONG_STATE:
@@ -91,7 +101,7 @@ func _run() -> void:
 	elif viewer_departure:
 		receipt["viewer_departure_observed"] = viewer_left_frame >= 0
 		receipt["host_frame_at_departure"] = viewer_left_frame
-		receipt["host_resumed_frame"] = DEPARTURE_FRAME
+		receipt["host_resumed_frame"] = host_resumed_frame
 		receipt["publication_stopped"] = publication.status().code == Transport.Code.WRONG_STATE
 	elif publication.finish_host().code != Transport.Code.OK:
 		_fail("browser host finish")
@@ -104,16 +114,11 @@ func _run() -> void:
 		and not await _wait(func() -> bool: return not client.get_spectators().any(func(info: RefCounted) -> bool: return info.id == viewer_uuid), "viewer socket teardown")
 	):
 		return
-	if (
-		not errors.is_empty()
-		or (not host_departure and client.get_players().size() != 2)
-		or host_client.refused_row.is_empty()
-		or host_client.refused_row != host_client.retried_row
-		or host_client.refused_row.decode_u32(60) != 0
-	):
+	if not errors.is_empty() or (not host_departure and client.get_players().size() != 2) or not host_client.verified_retries():
 		_fail("browser final host audit")
 		return
 	receipt["exact_first_row_retry"] = true
+	receipt["exact_first_seated_retry"] = true
 	_emit(receipt)
 
 
@@ -173,8 +178,11 @@ func _provision() -> bool:
 func _advance_game() -> bool:
 	if not _service():
 		return false
+	var before: int = game.frame
 	var code: int = _step()
-	if code not in [S.Code.OK, S.Code.PREDICTION_STALL]:
+	if code == S.Code.OK and viewer_left_frame >= 0 and host_resumed_frame < 0:
+		host_resumed_frame = before
+	if code not in [S.Code.OK, S.Code.PREDICTION_STALL, S.Code.NETWORK_BACKPRESSURE]:
 		_error("host step %d on frame %d" % [code, game.frame])
 	if viewer_left_frame < 0 and not _publish():
 		return false

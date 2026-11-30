@@ -269,8 +269,8 @@ def validate_seats(seats, fault):
         slots.append(slot)
     if sorted(slots) != [0, 1]:
         raise ValueError('seated browser players did not cover distinct agreed slots')
-    if seats['host'].get('exact_first_row_retry') is not True:
-        raise ValueError('missing exact spectator row retry')
+    if seats['host'].get('exact_first_row_retry') is not True or seats['host'].get('exact_first_seated_retry') is not True:
+        raise ValueError('missing exact spectator or seated retry')
 
 
 def validate(host, browser):
@@ -296,7 +296,7 @@ def validate_departure(host, browser):
         raise ValueError('missing exported physical departure evidence')
     viewer = browser['result']
     expected_host = {'passed': True, 'frames': 48, 'seated_players': 2, 'confirmed': 47,
-                     'viewer_departure_observed': True, 'publication_stopped': True, 'host_resumed_frame': 20}
+                     'viewer_departure_observed': True, 'publication_stopped': True, 'host_frame_at_departure': 20, 'host_resumed_frame': 20}
     expected_viewer = {'passed': True, 'departure': 'viewer', 'socket_departed': True, 'playback_stopped': True, 'viewer_seated': False}
     for row, expected in [(host, expected_host), (viewer, expected_viewer)]:
         for key, value in expected.items():
@@ -305,8 +305,7 @@ def validate_departure(host, browser):
     for key in ['frame', 'compared', 'buffered_rows', 'simulations_before', 'simulations_after']:
         if type(viewer.get(key)) is not int:
             raise ValueError('invalid exported physical departure observation: ' + key)
-    if (type(host.get('host_frame_at_departure')) is not int or not 8 <= host['host_frame_at_departure'] <= 20
-            or not 8 <= viewer['frame'] < 20 or viewer['compared'] != viewer['frame'] or viewer['buffered_rows'] < 2
+    if (not 8 <= viewer['frame'] < 20 or viewer['compared'] != viewer['frame'] or viewer['buffered_rows'] < 2
             or viewer['simulations_before'] != viewer['frame'] or viewer['simulations_after'] != viewer['simulations_before']
             or type(host.get('host_rollbacks')) is not int or host['host_rollbacks'] < 1
             or browser.get('departureClosed') is not True or browser.get('browser') != 'Chromium'

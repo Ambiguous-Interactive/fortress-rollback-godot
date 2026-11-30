@@ -24,20 +24,30 @@ class SpectatorBrowserExecutionDiagnosticsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder)
             log = output / 'browser.log'
-            log.write_text('{"errors":["browser request failed"]}', encoding='utf-8')
-            with mock.patch.object(spectator_browser, '_execute', side_effect=ValueError('exported spectator failed')):
-                with self.assertRaisesRegex(ValueError, r'exported spectator failed; browser.log tail.*request failed') as raised:
-                    spectator_browser.execute({}, 'url', {}, output, None)
-            self.assertLessEqual(len(str(raised.exception)), 2160)
-            log.write_text('\n' * 4096 + 'net::ERR_ABORTED on /admission', encoding='utf-8')
-            with mock.patch.object(spectator_browser, '_execute', side_effect=ValueError('exported spectator failed')):
-                with self.assertRaisesRegex(ValueError, 'net::ERR_ABORTED on /admission') as raised:
-                    spectator_browser.execute({}, 'url', {}, output, None)
-            self.assertLessEqual(len(str(raised.exception)), 2160)
-            log.unlink()
-            with mock.patch.object(spectator_browser, '_execute', side_effect=ValueError('exported spectator failed')):
-                with self.assertRaisesRegex(ValueError, r"exported spectator failed; browser.log tail: ''"):
-                    spectator_browser.execute({}, 'url', {}, output, None)
+            runtime = output / 'runtime.json'
+            url = 'http://127.0.0.1:12345'
+            environment = {'PATH': '/bin'}
+            control = object()
+            cases = [
+                ('{"errors":["browser request failed"]}', {}, r'browser.log tail.*request failed'),
+                ('\n' * 4096 + 'net::ERR_ABORTED on /admission', {'fault': 'viewer-departure', 'acceptance_delay_ms': 1500},
+                 'net::ERR_ABORTED on /admission'),
+                ('viewer failure', {'fault': 'viewer-departure'}, 'viewer failure'),
+                ('held response failure', {'acceptance_delay_ms': 1500}, 'held response failure'),
+                (None, {}, r"exported spectator failed; browser.log tail: ''"),
+            ]
+            for content, options, diagnostic in cases:
+                with self.subTest(options=options, has_log=content is not None):
+                    if content is None:
+                        log.unlink()
+                    else:
+                        log.write_text(content, encoding='utf-8')
+                    args = (runtime, url, environment, output, control)
+                    with mock.patch.object(spectator_browser, '_execute', side_effect=ValueError('exported spectator failed')) as execute:
+                        with self.assertRaisesRegex(ValueError, diagnostic) as raised:
+                            spectator_browser.execute(*args, **options)
+                    execute.assert_called_once_with(*args, options.get('fault'), options.get('acceptance_delay_ms'))
+                    self.assertLessEqual(len(str(raised.exception)), 2160)
 
 
 class SpectatorBrowserTests(unittest.TestCase):
@@ -421,7 +431,7 @@ assert.equal(errors.length,3,'deliberate close must not invent a request failure
         for fault, frames in [(None, 48), ('host-departure', 20)]:
             result = {'passed': True, 'frames': frames, 'confirmed': frames - 1,
                       'seated_players': 2, 'seated_rows': frames, 'seated_relay_receives': frames + 5}
-            seats = {'host': {**result, 'slot': 1, 'exact_first_row_retry': True}, 'remote': {**result, 'slot': 0}, 'socketsClosed': True}
+            seats = {'host': {**result, 'slot': 1, 'exact_first_row_retry': True, 'exact_first_seated_retry': True}, 'remote': {**result, 'slot': 0}, 'socketsClosed': True}
             validate_seats(seats, fault)
             for role in ['host', 'remote']:
                 for field, bad in [('seated_rows', None), ('seated_rows', frames - 1), ('seated_relay_receives', 0),
@@ -433,8 +443,9 @@ assert.equal(errors.length,3,'deliberate close must not invent a request failure
             with self.assertRaisesRegex(ValueError, 'distinct agreed slots'):
                 validate_seats({**seats, 'remote': seats['host']}, fault)
             for evidence in [None, 1, False]:
-                with self.assertRaisesRegex(ValueError, 'exact spectator row retry'):
-                    validate_seats({**seats, 'host': {**seats['host'], 'exact_first_row_retry': evidence}}, fault)
+                for retry in ['exact_first_row_retry', 'exact_first_seated_retry']:
+                    with self.assertRaisesRegex(ValueError, 'exact spectator or seated retry'):
+                        validate_seats({**seats, 'host': {**seats['host'], retry: evidence}}, fault)
                 with self.assertRaisesRegex(ValueError, 'socket teardown'):
                     validate_seats({**seats, 'socketsClosed': evidence}, fault)
 
@@ -465,7 +476,7 @@ assert.equal(errors.length,3,'deliberate close must not invent a request failure
 
     def test_departure_requires_physical_pause_and_host_continuation(self):
         host = {'passed': True, 'frames': 48, 'seated_players': 2, 'confirmed': 47, 'host_rollbacks': 46,
-                'viewer_departure_observed': True, 'publication_stopped': True, 'host_frame_at_departure': 16, 'host_resumed_frame': 20}
+                'viewer_departure_observed': True, 'publication_stopped': True, 'host_frame_at_departure': 20, 'host_resumed_frame': 20}
         browser = {'browser': 'Chromium', 'version': '156.0', 'errors': [], 'departureClosed': True, 'result': {
             'passed': True, 'departure': 'viewer', 'socket_departed': True, 'playback_stopped': True, 'viewer_seated': False,
             'frame': 8, 'compared': 8, 'buffered_rows': 3, 'simulations_before': 8, 'simulations_after': 8}}
@@ -480,6 +491,9 @@ assert.equal(errors.length,3,'deliberate close must not invent a request failure
                     target[field] = bad
                     with self.subTest(section=section, field=field, bad=bad), self.assertRaises(ValueError):
                         validate_departure(first, second)
+        for field in ['host_frame_at_departure', 'host_resumed_frame']:
+            with self.assertRaisesRegex(ValueError, field):
+                validate_departure({**host, field: 19}, browser)
         for changes in [{'frame': 20}, {'compared': 7}, {'buffered_rows': 1}, {'simulations_after': 9}]:
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 validate_departure(host, {**browser, 'result': {**browser['result'], **changes}})

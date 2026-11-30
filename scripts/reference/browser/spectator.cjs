@@ -176,6 +176,7 @@ async function run(failureSignal,registerGuard) {
       await wait(()=>page.waitForFunction(()=>window.fortressSpectatorDepartureReady===true || window.fortressSpectatorResult!==undefined,null,{timeout:45000}));
       const applicationFailed=await wait(()=>page.evaluate(()=>window.fortressSpectatorResult?.passed===false));
       if(!applicationFailed){
+        if(host) await wait(()=>host.waitForFunction(()=>window.fortressHostAwaitingViewerDeparture===true,null,{timeout:15000}));
         departureClosed=await wait(()=>page.evaluate(()=>{
           const sockets=window.fortressSpectatorSockets;
           if(sockets.length!==1 || sockets[0].readyState!==1) return false;

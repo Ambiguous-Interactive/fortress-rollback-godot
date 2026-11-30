@@ -272,9 +272,9 @@ neither bearer capability. OFFER, original confirmed rows and END travel over
 the actual SignalFish binary relay. The viewer stays outside the seated roster.
 
 Both seats verify each original input byte and status and independently check
-their repaired final state. The host refuses the first spectator row once at
-the SDK send boundary and requires the exact frame-zero bytes to be accepted
-by the real socket on retry. The viewer checks every canonical boundary,
+their repaired final state. At the SDK send boundary the host refuses one
+seated relay packet and the first spectator row. The real socket must accept
+both exact byte sequences on retry, including spectator frame zero. The viewer checks every canonical boundary,
 buffers a paused tail, catches up within its step budget and consumes END.
 A healthy room checks all 48 original rows and confirmation 47. Every
 successful cell observes three closed WebSockets before publishing the receipt.
@@ -294,9 +294,10 @@ WebSocket from Chromium after a canonical pause with at least two buffered rows.
 The browser must report the SDK disconnect, terminated playback, discarded ingress
 and unchanged frame, canonical bytes and simulation count after another driver call.
 These synchronous effects are checked before relay polling can discover the closed socket.
-The exported host observes that viewer's departure through the server and
-stops publication. Both seats resume at the witness boundary, confirm the
-remaining original samples through the relay and reach canonical boundary 48.
+The browser controller closes the viewer's socket once the paused viewer
+and host are ready. The host observes the server departure at frame 20,
+stops publication and records its first successful step from that frame.
+Both seats confirm the remaining original samples and reach boundary 48.
 The browser controller separately proves it closed a live socket; a synthetic SDK
 signal or receipt field alone cannot satisfy this cell.
 

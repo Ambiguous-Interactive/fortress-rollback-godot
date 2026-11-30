@@ -36,6 +36,7 @@ var mesh: SDKMesh = SDKMesh.new()
 var adapter: Adapter = Adapter.new()
 var membership: Membership = Membership.new()
 var relay: Relay = Relay.new()
+var pending_packets: Array[Peer.Packet] = []
 var config: Config = Config.new()
 var errors: Array[String] = []
 
@@ -142,17 +143,20 @@ func _begin() -> bool:
 func _service() -> bool:
 	var now: int = _now()
 	var code: int = peer.poll(now, [_next_token()])
-	if code != I.Code.OK:
+	if code not in [I.Code.OK, I.Code.BACKPRESSURE]:
 		_error("peer poll %d" % code)
 		return false
-	var packets: Array[Peer.Packet] = peer.drain_outbox()
-	if not packets.is_empty():
-		code = relay.enqueue_batch(packets)
-		if code != Relay.Code.OK:
+	if pending_packets.is_empty():
+		pending_packets = peer.drain_outbox()
+	if not pending_packets.is_empty():
+		code = relay.enqueue_batch(pending_packets)
+		if code == Relay.Code.OK:
+			pending_packets.clear()
+		elif code != Relay.Code.BACKPRESSURE:
 			_error("seated relay enqueue %d" % code)
 			return false
 	var result: Relay.Result = relay.poll(now, _next_token)
-	if result.code != Relay.Code.OK:
+	if result.code not in [Relay.Code.OK, Relay.Code.BACKPRESSURE] or peer.status().lifecycle == S.Lifecycle.TERMINATED:
 		_error("seated relay poll %d (peer %d)" % [result.code, result.peer_code])
 		return false
 	received += result.received
@@ -177,10 +181,12 @@ func _step() -> int:
 
 
 func _recover() -> bool:
-	if _service() and peer.recover(_now()).code == S.Code.OK:
-		return true
-	_error("seated recovery")
-	return false
+	if not _service():
+		return false
+	var code: int = peer.recover(_now()).code
+	if code not in [S.Code.OK, S.Code.NETWORK_BACKPRESSURE]:
+		_error("seated recovery %d" % code)
+	return code == S.Code.OK
 
 
 func _verify_history(boundary: int) -> bool:

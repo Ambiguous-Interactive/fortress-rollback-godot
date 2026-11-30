@@ -28,7 +28,7 @@ func _run() -> void:
 		var allowance: int = int(JavaScriptBridge.eval("window.fortressRemoteAllowance || 0"))
 		if game.frame < allowance:
 			var code: int = _step()
-			if code not in [S.Code.OK, S.Code.PREDICTION_STALL]:
+			if code not in [S.Code.OK, S.Code.PREDICTION_STALL, S.Code.NETWORK_BACKPRESSURE]:
 				_error("remote step %d on frame %d" % [code, game.frame])
 		await get_tree().process_frame
 	if not errors.is_empty():
