@@ -68,7 +68,15 @@ class WebKitRuntimeEvidence(unittest.TestCase):
             (wrapper.parent / 'INSTALLATION_COMPLETE').touch()
             sources = {'node': 'fixture-node', 'browser_registry': cache / 'primary.json'}
             environment = {'DISPLAY': ':99', 'FORTRESS_PLAYWRIGHT_PACKAGE': 'primary'}
-            with patch('browser.webrtc_matrix.CACHE', cache), patch('browser.webrtc_matrix.subprocess.check_output', return_value=str(wrapper)) as node:
+            read_text = Path.read_text
+
+            def read_with_fixture_release(path, *args, **kwargs):
+                if path == Path('/etc/os-release'):
+                    return 'ID=ubuntu\nVERSION_ID="24.04"\n'
+                return read_text(path, *args, **kwargs)
+
+            with (patch('browser.webrtc_matrix.CACHE', cache), patch.object(Path, 'read_text', read_with_fixture_release),
+                  patch('browser.webrtc_matrix.subprocess.check_output', return_value=str(wrapper)) as node):
                 self.assertEqual(prepare_webkit(expected, sources, environment), '27.2')
                 self.assertEqual(sources['webkit_registry'], registry)
                 self.assertEqual(sources['webkit_executable'], wrapper)
@@ -81,6 +89,29 @@ class WebKitRuntimeEvidence(unittest.TestCase):
                 registry.write_text('{}')
                 with self.assertRaisesRegex(ValueError, 'WebKit registry digest'):
                     prepare_webkit(expected, sources, environment)
+
+    def test_published_gtk_inventory_rejects_replacement_and_incomplete_installation(self):
+        from browser.webrtc_matrix import validate_webkit_gtk_pin
+
+        runtime = {
+            'webkit_executable': 'wrapper', 'webkit_gtk/MiniBrowser': 'launcher',
+            'webkit_gtk/bin/MiniBrowser': 'executable', 'webkit_gtk/lib/libwebkitgtk-6.0.so.4': 'library',
+        }
+        published = (b'{"webkit_executable":"wrapper","webkit_gtk/MiniBrowser":"launcher",'
+                     b'"webkit_gtk/bin/MiniBrowser":"executable","webkit_gtk/lib/libwebkitgtk-6.0.so.4":"library"}')
+        pins = {'browser': {'webkit_gtk_runtime_sha256': {'arm64': sha256(published).hexdigest()}}}
+        validate_webkit_gtk_pin(pins, 'arm64', {**runtime, 'unrelated': 'excluded'})
+        alternatives = [runtime | {key: 'changed'} for key in runtime]
+        alternatives += [{key: value for key, value in runtime.items() if key != 'webkit_executable'},
+                         runtime | {'webkit_gtk/unexpected.so': 'added'}]
+        for changed in alternatives:
+            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, 'published WebKit GTK runtime'):
+                validate_webkit_gtk_pin(pins, 'arm64', changed)
+        actual = load_manifest()['browser']['webkit_gtk_runtime_sha256']
+        self.assertEqual(set(actual), {'arm64', 'x86_64'})
+        self.assertNotEqual(actual['arm64'], actual['x86_64'])
+        for digest in actual.values():
+            self.assertRegex(digest, r'^[0-9a-f]{64}$')
 
     def test_native_gtk_version_is_distinct_from_playwright_compatibility_version(self):
         native = 'WebKitGTK 2.55.0 (unknown)'

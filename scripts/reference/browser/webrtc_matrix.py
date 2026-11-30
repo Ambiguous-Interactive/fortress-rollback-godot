@@ -1,4 +1,5 @@
 """Pinned browser identities for the real exported transport witness."""
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -95,6 +96,8 @@ def prepare_webkit(pins, sources, environment):
     if 'ID=ubuntu\n' not in release or 'VERSION_ID="24.04"' not in release:
         raise ValueError('WebKit witness requires Ubuntu 24.04')
     module = CACHE / 'browser/node_modules/playwright-webkit'
+    if module.is_symlink():
+        raise ValueError('executed WebKit package is symlinked')
     registry_path = module / 'browsers.json'
     if not registry_path.is_file() or digest(registry_path) != pins['browser']['webkit_registry_sha256']:
         raise ValueError('WebKit registry digest differs from the pin; install the locked browser packages')
@@ -129,6 +132,15 @@ def webkit_gtk_inputs(executable):
         if target.is_file():
             inputs['webkit_gtk/' + entry.relative_to(gtk).as_posix()] = target
     return inputs
+
+
+def validate_webkit_gtk_pin(pins, arch, inventory):
+    runtime = {name: value for name, value in inventory.items() if name == 'webkit_executable' or name.startswith('webkit_gtk/')}
+    serialized = json.dumps(runtime, sort_keys=True, separators=(',', ':')).encode()
+    actual = sha256(serialized).hexdigest()
+    if actual != pins['browser']['webkit_gtk_runtime_sha256'][arch]:
+        raise ValueError(f'published WebKit GTK runtime digest differs for {arch}')
+    return actual
 
 
 def validate_webkit_gtk_inputs(executable, expected):

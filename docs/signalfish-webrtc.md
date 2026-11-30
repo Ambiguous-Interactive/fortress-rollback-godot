@@ -252,8 +252,11 @@ xvfb-run -a -s '-screen 0 1920x1080x24' python3 scripts/reference/signalfish_web
 The local STUN listener enables direct ICE before the scheduled relay phases.
 The default WebKit fixture disables scene drawing while the Godot Web runtime,
 browser ICE, SignalFish sockets and console error checks continue to run.
-The receipt measures the installed GTK bundle and records its native version
-separately from Playwright's compatibility version.
+The launcher checks the installed wrapper and all GTK files against the
+publisher's runtime digest for the host architecture. It lists those paths
+and records the native version separately from Playwright's compatibility
+version. For rendered runs, the selected Node package decodes screenshots
+independently of the browser launch.
 
 Append `--render-profile pinned` to qualify rendering on the official
 single-threaded release templates. The launcher verifies the exported
