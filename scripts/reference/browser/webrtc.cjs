@@ -9,6 +9,7 @@ const { waitGameplay, waitDefaultSetup, boundedRoom } = require('./webrtc_watchd
 const { placeFirefox } = require('./webrtc_display.cjs');
 const { proxyRecordingSocket, runAsymmetric } = require('./webrtc_asymmetric.cjs');
 const { decodeRelayDelivery } = require('./native_relay_trace.cjs');
+const { startTurn, instrumentIce, interruptIce } = require('./webrtc_ice.cjs');
 const FIREFOX_PREFS = { 'webgl.force-enabled': true, 'webgl.disabled': false, 'toolkit.shutdown.fastShutdownStage': 0 };
 
 async function closeDepartingRtc(pages, now = () => performance.now(), relayOnly = false) {
@@ -131,7 +132,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   dropSecond = false, dropRollback = false, dropForeign = false,
   dropRoom = false, dropRoomContinue = false, dropProcess = false, dropProcessMissing = false,
   dropRoomAfterDrop = false, dropRoomBeforeDrop = false, dropOverlap = false, recordingPressure = false, recordingMode = '',
-  secondBoundary = '', disableRenderLoop = false, rendered = false, repeatPolls = false }, decodeRelayCarrier = null) {
+  secondBoundary = '', disableRenderLoop = false, rendered = false, repeatPolls = false, iceMode = '' }, decodeRelayCarrier = null) {
   window.fortressRecordingAsymmetric = recordingMode;
   window.fortressRecordingPressure = recordingPressure;
   window.fortressDisableRenderLoop = disableRenderLoop;
@@ -360,7 +361,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     record.earlySent = [];
     record.earlyReceived = [];
     record.maximumBuffered = 0;
-    const buffered = (mixed || repeatPolls) ? Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, 'bufferedAmount').get : null;
+    const buffered = (mixed || repeatPolls || iceMode) ? Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, 'bufferedAmount').get : null;
     const unreliableIndex = evidence.channels.filter(value => value.id === 3).length;
     record.blockedLink = Boolean(mixed && !peerDrop && !physicalClose && (recordingPressure || index === 0) && channel.id === 3 && unreliableIndex === 0);
     // Inject send pressure on one live channel; all bytes still use real sockets.
@@ -538,7 +539,7 @@ async function captureFailure(pages, players) {
           sockets: (window.fortressSockets || []).slice(0, 4).map(record => ({ opened: record.opened, failed: record.failed,
             close_code: record.close_code, received: record.received, state: record.socket.readyState, buffered: record.socket.bufferedAmount })),
           rtc: { sent: evidence.sent, received: evidence.received, dropped: evidence.dropped, reordered: evidence.reordered,
-            pending: evidence.pending, active: evidence.active,
+            pending: evidence.pending, active: evidence.active, ice: evidence.ice,
             channels: resources.channels.slice(0, 3 * (limit.players - 1)).map((channel, slot) => ({
               id: channel.id, label: channel.label, ready_state: channel.readyState, buffered_amount: channel.bufferedAmount,
               ordered: channel.ordered, max_packet_life_time: channel.maxPacketLifeTime, max_retransmits: channel.maxRetransmits,
@@ -579,6 +580,8 @@ async function main() {
     throw new Error('invalid browser pair');
   const root = path.resolve(process.argv[2]);
   const endpoint = process.argv[3];
+  const iceFailure = process.argv[4] === 'ice-failure';
+  if (iceFailure && browserPair.some(name => name !== 'chromium')) throw new Error('ICE witness requires pinned Chromium');
   const faults = process.argv[4] === 'faults';
   const corrupt = process.argv[4] === 'corrupt';
   const defaultFactory = process.argv[4] === 'default';
@@ -676,7 +679,9 @@ async function main() {
   const failed_rooms = [];
   const failures=[];
   const descriptions=new Map();
+  let turn;
   try {
+    if (iceFailure) turn = await startTurn(path.dirname(root), diagnostic);
     for (const name of browserPair) {
       const options = { headless: name === 'chromium', timeout: 30000, executablePath: process.env[`FORTRESS_${name.toUpperCase()}_EXECUTABLE`] };
       if (name === 'chromium') {
@@ -687,7 +692,8 @@ async function main() {
     }
     const counts = recordingPressure ? [2] : dropOverlap ? [4] : peerDrop ? [3] : (corrupt || defaultFactory || disableFallback) ? [2] : [2, 4, 8];
     const rooms = recordingAsymmetric ? ['changing', 'neutral', 'withheld'].map(mode => ({ count: 2, mode })) : counts.map(count => ({ count, mode: '' }));
-    for (const { count, mode: recordingMode } of rooms) {
+    const selectedRooms = iceFailure ? ['healthy', 'channel', 'cut'].map(iceMode => ({ count: 2, mode: '', iceMode })) : rooms;
+    for (const { count, mode: recordingMode, iceMode } of selectedRooms) {
       recordingSockets.clear();
       const contexts = [];
       const pages = [];
@@ -703,6 +709,7 @@ async function main() {
       let donorHistory;
       let recordingHolds;
       let initialCanvas;
+      let iceRoute;
       try {
         await boundedRoom(async () => {
         await boundedRoom(async () => {
@@ -723,12 +730,15 @@ async function main() {
           });
           const route = recordingMode ? `/v3/ws?recording_page=${index}` : '/v3/ws';
           const options = { endpoint: `wss://127.0.0.1:${server.address().port}${route}`, count, index,
-            faults, corrupt, defaultFactory, mixed, mixedDefault, disableFallback, physicalClose, restorePair, peerDrop,
+            faults, corrupt, defaultFactory, mixed, mixedDefault, disableFallback, physicalClose, restorePair, peerDrop, iceMode,
             repeatPolls: process.argv[4] === 'clean' && count === 2 && browserPair.every(name => name === 'chromium'),
             disableRenderLoop: !rendered && browserPair[index % 2] === 'webkit', rendered, dropCorrupt, dropClose, dropAnswer, dropRelay, dropMissing, dropHistoryLost,
             dropDonorProcess, dropCommit, dropSecond, dropRollback, dropForeign,
             dropRoom, dropRoomContinue, dropProcess, dropProcessMissing, dropRoomAfterDrop, dropRoomBeforeDrop, dropOverlap, recordingPressure, recordingMode, secondBoundary };
-          if (recordingMode || restorePair) {
+          if (iceMode) {
+            const iceOptions = { mode: iceMode, configuration: turn.configuration };
+            await page.addInitScript({ content: `(${instrument})(${JSON.stringify(options)}); (${instrumentIce})(${JSON.stringify(iceOptions)});` });
+          } else if (recordingMode || restorePair) {
             await page.addInitScript({ content: `(${instrument})(${JSON.stringify(options)}, (${decodeRelayDelivery}));` });
           } else await page.addInitScript(instrument, options);
           await page.goto(`https://127.0.0.1:${server.address().port}/index.html`);
@@ -888,6 +898,7 @@ async function main() {
           if (!dropRoom && !dropRoomContinue && !dropRoomAfterDrop && !dropRoomBeforeDrop && !dropProcess && !dropProcessMissing && !dropDonorProcess) {
             const gameplay = waitGameplay(pages, undefined, undefined, recordingPressure ? 256 : secondBoundary ? 43 : 39);
             const operations = [gameplay];
+            if (iceMode) operations.push(interruptIce(pages, turn, iceMode).then(value => { iceRoute = value; }));
             if (recordingPressure && recordingMode !== 'withheld') operations.push(releaseRecordingTail(pages));
             if (recordingMode) operations.push(runAsymmetric(pages, recordingSockets, recordingMode).then(value => { recordingHolds = value; }));
             await Promise.all(operations);
@@ -904,7 +915,7 @@ async function main() {
         await Promise.all(evidencePages.map(page => page.waitForFunction(() => document.body.dataset.fortressWebrtc !== undefined,
           null, { timeout: 10000 })));
         try {
-          await Promise.all(evidencePages.map(page => page.waitForFunction(resourcesClosed, peerDrop || recordingPressure, { timeout: 10000 })));
+          await Promise.all(evidencePages.map(page => page.waitForFunction(resourcesClosed, peerDrop || recordingPressure || iceFailure, { timeout: 10000 })));
         } catch (error) {
           const causes=[error];
           teardown={resources:null};
@@ -958,7 +969,8 @@ async function main() {
         if (rendered) await Promise.all(peers.map(async (peer, index) => {
           peer.canvas = { initial: initialCanvas[index], final: await sampleCanvas(evidencePages[index]) };
         }));
-        records.push({ players: count, peers, departedUuid, processClosed, processHeld, survivorUuids, serialDispatch, donorHistory, recordingMode, recordingHolds });
+        records.push({ players: count, peers, iceMode, iceRoute, departedUuid, processClosed, processHeld, survivorUuids, serialDispatch,
+          donorHistory, recordingMode, recordingHolds });
         });
       } catch (error) {
         roomFailures.push(error);
@@ -995,6 +1007,7 @@ async function main() {
   } finally {
     const closed=await Promise.allSettled(browsers.map(browser=>Promise.resolve().then(()=>browser.close())));
     for(const result of closed) if(result.status==='rejected') failures.push(result.reason);
+    if (turn) try {await turn.stop();} catch(error) {failures.push(error);}
     try {await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));} catch(error) {failures.push(error);}
   }
   if(failures.length) {

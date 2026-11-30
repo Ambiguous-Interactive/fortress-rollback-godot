@@ -19,6 +19,7 @@ const Mixed = preload("res://webrtc_mixed.gd")
 const DropWitness = preload("res://webrtc_drop.gd")
 const Recording = preload("res://webrtc_recording.gd")
 const Asymmetric = preload("res://webrtc_asymmetric.gd")
+const Ice = preload("res://webrtc_ice.gd")
 const Rendered = preload("res://webrtc_rendered.gd")
 const FAILURE_SIGNALS: PackedStringArray = ["protocol_error", "server_error", "room_join_failed", "authentication_error", "connection_failed",
 	"reconnection_failed", "disconnected", "going_away", "room_left", "reconnected"]
@@ -59,6 +60,7 @@ var restore_pair: bool = false
 var repeat_polls_enabled: bool = false
 var frame_count: int = 40
 var recording_pressure: bool = false
+var ice: Ice = Ice.new()
 var asymmetric: Asymmetric = Asymmetric.new()
 var pressure_service_turn: int = 0
 var mixed: Mixed = Mixed.new()
@@ -90,6 +92,7 @@ func _ready() -> void:
 		_rendered = Rendered.new()
 		_rendered.attach(self)
 	recording_pressure = JavaScriptBridge.eval("window.fortressRecordingPressure || false")
+	ice.mode = JavaScriptBridge.eval("window.fortressIceMode || ''")
 	asymmetric.mode = JavaScriptBridge.eval("window.fortressRecordingAsymmetric || ''")
 	frame_count = 257 if recording_pressure else 40
 	drop_enabled = JavaScriptBridge.eval("window.fortressPeerDrop || false")
@@ -122,10 +125,11 @@ func _run() -> void:
 	if ok and _rendered != null:
 		var boundary: int = Asymmetric.FIRST_FRAME if asymmetric.mode == "withheld" else frame_count - 2
 		_rendered.present(games[0].history[boundary])
-	if not (room_departure or history_lost or history_donor_process or drop_overlap):
+	var terminal_ice: bool = ice.mode in ["channel", "cut"]
+	if not (room_departure or history_lost or history_donor_process or drop_overlap or terminal_ice):
 		ok = ok and _healthy(true)
 	var control: bool = JavaScriptBridge.eval("window.fortressCorrupt || window.fortressDefaultFactory || window.fortressDropCorrupt || window.fortressDropRoomContinue || false")
-	if room_departure or history_lost or history_donor_process or drop_overlap:
+	if room_departure or history_lost or history_donor_process or drop_overlap or terminal_ice:
 		if ok or control:
 			JavaScriptBridge.eval("document.body.dataset.fortressGameplayDone = 'true'")
 			# The fence and the lost-history expiry are terminal states; the
@@ -216,7 +220,10 @@ func _play(count: int) -> bool:
 			JavaScriptBridge.eval("document.body.dataset.fortressRecordingTailReady = 'true'")
 			if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressRecordingTailStep || false"), true):
 				return false
-		if not _step_frame(frame): return false
+		if not ice.mode.is_empty() and frame == Ice.FRAME:
+			if not await ice.predict(self): return false
+			if ice.mode != "healthy": return await ice.observe_outage(self)
+		elif not _step_frame(frame): return false
 		if frame == 0 and not await _wait_cleanup("window.fortressFirstDeliveryReady || false"):
 			errors.append("prediction_barrier")
 			return false
@@ -257,6 +264,8 @@ func _play(count: int) -> bool:
 	var row: Dictionary = {"players": count, "frames_submitted": frame_count, "minimum_confirmed": minimum_confirmed, "canonical_comparisons": comparisons,
 		"direct": _transport_totals(), "rollback_loads": games[0].loads, "active_comparisons": active_comparisons,
 		"mixed": mixed.report(self) if mixed_enabled and asymmetric.mode.is_empty() else {}}
+	if ice.mode == "healthy":
+		row["ice_confirmed"] = ice.canonical_history(self, frame_count - 2)
 	if not _repeat_poll_evidence.is_empty():
 		row["repeat_polls"] = _repeat_poll_evidence
 	if mixed_enabled:

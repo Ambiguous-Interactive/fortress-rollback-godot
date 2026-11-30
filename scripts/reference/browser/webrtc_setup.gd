@@ -163,7 +163,7 @@ func run(host: Node, count: int) -> bool:
 		var handshake: H.Options = H.Options.new()
 		handshake.roundtrips = 1
 		var lifecycle: L.Options = L.Options.new()
-		lifecycle.enabled = host.drop_enabled
+		lifecycle.enabled = host.drop_enabled or not host.ice.mode.is_empty()
 		if host.drop_enabled:
 			lifecycle.disconnect_behavior = L.Disconnect.CONTINUE
 			lifecycle.disconnect_notify_us = 2000000

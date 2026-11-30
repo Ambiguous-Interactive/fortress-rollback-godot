@@ -206,8 +206,18 @@ After the channels, peer connections and signaling sockets close, both pages
 dispatch a synthetic late message using input bytes seen during direct play. Subsequent SDK and adapter polls admit no traffic, leave the
 queues empty and preserve confirmed state. This covers application polling
 after teardown in [#37](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/37).
-Live ICE failure and late delivery across SDK generation changes have separate
-acceptance gates.
+For the established ICE failure qualification in
+[#612](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/612),
+add `--ice-failure` to the command above and use a separate output directory.
+This opt-in Chromium run requires `turnserver` on PATH. Independent two-player
+rooms complete healthy gameplay, close the unreliable channel, and stop the
+owned UDP TURN listener while a rollback correction is pending. Chromium
+selects the same local TURN service in all three rooms. SignalFish stays
+connected through the interruption. The launcher records selected candidate
+pairs, channel events, refusal and session expiry in
+`signalfish-webrtc-ice.json`. The command exits 1 if a session expires before
+its selected peer connection reports ICE `failed`.
+Late delivery across SDK generation changes has a separate acceptance gate.
 
 On a Chromium pair the launcher overlaps independent labels while their live
 pages stay within one eight-player room's page count, the busiest shape a
