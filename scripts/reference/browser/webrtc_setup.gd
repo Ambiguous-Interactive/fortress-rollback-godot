@@ -156,7 +156,7 @@ func run(host: Node, count: int) -> bool:
 			config.diagnostic_version = "fortress-webrtc-integer-v1"
 			config.diagnostic_seed = "0"
 		config.storage_budget_bytes = 1048576
-		var game: Game = Game.new(count, JavaScriptBridge.eval("window.fortressCorrupt || false"), 8 if observe_donor_history else 0)
+		var game: Game = host.timed_game if host.timed_game != null else Game.new(count, JavaScriptBridge.eval("window.fortressCorrupt || false"), 8 if observe_donor_history else 0)
 		host.games.append(game)
 		var peer: Peer = Peer.new()
 		host.peers.append(peer)

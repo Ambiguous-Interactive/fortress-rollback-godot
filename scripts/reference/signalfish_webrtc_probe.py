@@ -19,6 +19,7 @@ import zipfile
 from browser.local_stun import local_port, local_stun, stun_address
 from browser.webrtc_import import freeze_after_import
 from browser.webrtc_ice import validate_ice_witness
+from browser.webrtc_performance import summarize as summarize_performance
 from browser.webrtc_drop import check_serial_controls, validate_drop_browser
 from browser.webrtc_drop_donor import check_donor_history_controls, validate_donor_history
 from browser.webrtc_drop_overlap import check_overlap_order_controls, validate_drop_overlap
@@ -518,6 +519,7 @@ def main():
     parser.add_argument('--online-example', action='store_true', help='export and drive the shipped two-player online example')
     parser.add_argument('--ice-failure', action='store_true', help='exercise the selected ICE route and its independent controls using local coturn')
     parser.add_argument('--label', action='append', choices=LABELS, help='transport witness label to run; defaults to all, in order')
+    parser.add_argument('--performance', action='store_true', help='measure clean Chromium gameplay after eight warmup frames')
     args = parser.parse_args()
     pair = PAIRS[args.browser_pair]
     if args.online_example and args.browser_pair != 'chromium':
@@ -530,6 +532,8 @@ def main():
     if args.ice_failure and not turn_tool:
         parser.error('--ice-failure requires coturn on PATH')
     labels = ['ice-failure'] if args.ice_failure else [label for label in LABELS if label in (args.label or LABELS)]
+    if args.performance and (args.online_example or args.browser_pair != 'chromium' or labels != ['clean']):
+        parser.error('--performance requires --label clean with Chromium')
     if args.browser_pair == 'webkit' and labels != ['recording-asymmetric']:
         parser.error('--browser-pair webkit requires --label recording-asymmetric')
     if args.render_profile != 'default' and (args.online_example or labels != ['recording-asymmetric']
@@ -602,7 +606,9 @@ def main():
                'cargo': cargo, 'rustc': cargo.with_name('rustc'), 'launcher': Path(__file__).resolve(),
                'clock_test': ROOT / 'scripts/reference/signalfish_webrtc_probe_clock_test.gd', 'clock_fixture': ROOT / 'tests/unit/test_input_endpoint.gd',
                'host': ROOT / 'scripts/reference/signalfish_webrtc_probe.gd', 'setup': ROOT / 'scripts/reference/browser/webrtc_setup.gd',
-               'game': ROOT / 'scripts/reference/browser/webrtc_game.gd', 'import_helper': ROOT / 'scripts/reference/browser/webrtc_import.py',
+               'game': ROOT / 'scripts/reference/browser/webrtc_game.gd',
+               'timed_game': ROOT / 'scripts/reference/browser/webrtc_performance.gd',
+               'performance_report': ROOT / 'scripts/reference/browser/webrtc_performance.py', 'import_helper': ROOT / 'scripts/reference/browser/webrtc_import.py',
                'mixed': ROOT / 'scripts/reference/browser/webrtc_mixed.gd',
                'recording': ROOT / 'scripts/reference/browser/webrtc_recording.gd',
                'asymmetric': ROOT / 'scripts/reference/browser/webrtc_asymmetric.gd',
@@ -681,7 +687,8 @@ def main():
     environment = os.environ.copy()
     environment.update(XDG_DATA_HOME=str(CACHE / 'godot-data'),
                        FORTRESS_PLAYWRIGHT_PACKAGE=str(node_modules / '@playwright/test'),
-                       FORTRESS_BROWSER_PAIR=json.dumps(pair), FORTRESS_WEBRTC_RENDER_PROFILE=args.render_profile)
+                       FORTRESS_BROWSER_PAIR=json.dumps(pair), FORTRESS_WEBRTC_RENDER_PROFILE=args.render_profile,
+                       FORTRESS_WEBRTC_PERFORMANCE=str(int(args.performance)))
     if args.ice_failure:
         environment.update(FORTRESS_ICE_ADDRESS=stun_address(), FORTRESS_ICE_TURN=str(sources['turn']))
     browser_versions = {name: pins['browser'][name + '_version'] for name in ('chromium', 'firefox')}
@@ -794,6 +801,7 @@ def main():
                     shutil.copytree(sources['addon'], project / 'addons/fortress_rollback')
                     shutil.copytree(sdk / 'addons/signal_fish', project / 'addons/signal_fish')
                     for key, filename in [('host', 'host.gd'), ('game', 'webrtc_game.gd'), ('setup', 'webrtc_setup.gd'),
+                                          ('timed_game', 'webrtc_performance.gd'),
                                           ('mixed', 'webrtc_mixed.gd'), ('recording', 'webrtc_recording.gd'), ('asymmetric', 'webrtc_asymmetric.gd'),
                                           ('rendered_scene', 'webrtc_rendered.gd'), ('drop', 'webrtc_drop.gd'),
                                           ('drop_overlap', 'webrtc_drop_overlap.gd'), ('drop_donor', 'webrtc_drop_donor.gd'),
@@ -810,6 +818,7 @@ def main():
                     export = root / ('export-' + version)
                     export.mkdir()
                     executed = {'addon': project / 'addons/fortress_rollback', 'sdk': project / 'addons/signal_fish',
+                                'timed_game': project / 'webrtc_performance.gd',
                                 'host': project / 'host.gd', 'game': project / 'webrtc_game.gd', 'setup': project / 'webrtc_setup.gd', 'project': project / 'project.godot',
                                 'mixed': project / 'webrtc_mixed.gd', 'recording': project / 'webrtc_recording.gd', 'drop': project / 'webrtc_drop.gd',
                                 'asymmetric': project / 'webrtc_asymmetric.gd',
@@ -896,6 +905,8 @@ def main():
                                                           restore_pair=label == 'mixed-restore')
                                 if result['browser'] != '/'.join(pair):
                                     raise ValueError('browser witness pair differs from the requested browsers')
+                                if args.performance:
+                                    result['performance_summary'] = summarize_performance(result)
                         outcome = 'observed expiry' if label == 'ice-failure' and not result['ice_verdict']['passed'] else 'passed'
                         with PRINT_LOCK:
                             print(f'{version} {label} {outcome} in {time.monotonic() - started:.0f}s', file=sys.stderr, flush=True)

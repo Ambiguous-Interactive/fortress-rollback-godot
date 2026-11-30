@@ -132,7 +132,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   dropSecond = false, dropRollback = false, dropForeign = false,
   dropRoom = false, dropRoomContinue = false, dropProcess = false, dropProcessMissing = false,
   dropRoomAfterDrop = false, dropRoomBeforeDrop = false, dropOverlap = false, recordingPressure = false, recordingMode = '',
-  secondBoundary = '', disableRenderLoop = false, rendered = false, repeatPolls = false, iceMode = '' }, decodeRelayCarrier = null) {
+  secondBoundary = '', disableRenderLoop = false, rendered = false, repeatPolls = false, iceMode = '', measurePerformance = false }, decodeRelayCarrier = null) {
   window.fortressRecordingAsymmetric = recordingMode;
   window.fortressRecordingPressure = recordingPressure;
   window.fortressDisableRenderLoop = disableRenderLoop;
@@ -171,6 +171,14 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   window.fortressDropRelay = dropRelay;
   window.fortressRtc = { channels: [], sent: 0, received: 0, dropped: 0, reordered: 0, pending: 0, active: 0 };
   const evidence = window.fortressRtc;
+  window.fortressMeasurePerformance = measurePerformance;
+  let measuring = false;
+  if (measurePerformance) {
+    evidence.performance = { elapsedMs: 0, sentBytes: 0, receivedBytes: 0, sentPackets: 0, receivedPackets: 0, maximumBuffered: 0 };
+    let started = 0;
+    window.fortressStartPerformance = () => { started = performance.now(); measuring = true; };
+    window.fortressStopPerformance = () => { evidence.performance.elapsedMs = performance.now() - started; measuring = false; };
+  }
   let wireOrdinal = 0;
   if (restorePair) evidence.restorationRelay = [];
   evidence.answerLoss = { dropped: 0, retries: 0, packet: null };
@@ -361,7 +369,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     record.earlySent = [];
     record.earlyReceived = [];
     record.maximumBuffered = 0;
-    const buffered = (mixed || repeatPolls || iceMode) ? Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, 'bufferedAmount').get : null;
+    const buffered = (mixed || repeatPolls || iceMode || measurePerformance) ? Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, 'bufferedAmount').get : null;
     const unreliableIndex = evidence.channels.filter(value => value.id === 3).length;
     record.blockedLink = Boolean(mixed && !peerDrop && !physicalClose && (recordingPressure || index === 0) && channel.id === 3 && unreliableIndex === 0);
     // Inject send pressure on one live channel; all bytes still use real sockets.
@@ -408,6 +416,10 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
         }
       }
       record.received++; evidence.received++;
+      if (measuring && channel.id === 3 && event.isTrusted) {
+        evidence.performance.receivedBytes += event.data.byteLength;
+        evidence.performance.receivedPackets++;
+      }
       captureInput(record, this, 'received', event.data);
       if (peerDrop && Number(document.body?.dataset.fortressFrame ?? -1) >= 8) record.postDropReceived++;
       if (channel.id === 3) remember(record.earlyReceived, event.data);
@@ -455,7 +467,13 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
       if (!window.fortressFaultActive || !faults) {
         send(bytes);
         captureInput(record, this, 'sent', bytes);
-        if (buffered) record.maximumBuffered = Math.max(record.maximumBuffered, buffered.call(channel));
+        const bufferedBytes = buffered ? buffered.call(channel) : 0;
+        if (buffered) record.maximumBuffered = Math.max(record.maximumBuffered, bufferedBytes);
+        if (measuring && channel.id === 3) {
+          evidence.performance.sentBytes += bytes.byteLength;
+          evidence.performance.sentPackets++;
+          evidence.performance.maximumBuffered = Math.max(evidence.performance.maximumBuffered, bufferedBytes);
+        }
         return;
       }
       evidence.active++;
@@ -582,6 +600,9 @@ async function main() {
   const endpoint = process.argv[3];
   const iceFailure = process.argv[4] === 'ice-failure';
   if (iceFailure && browserPair.some(name => name !== 'chromium')) throw new Error('ICE witness requires pinned Chromium');
+  const measurePerformance = process.env.FORTRESS_WEBRTC_PERFORMANCE === '1';
+  if (measurePerformance && (process.argv[4] !== 'clean' || browserPair.some(name => name !== 'chromium')))
+    throw new Error('performance observations require clean Chromium rooms');
   const faults = process.argv[4] === 'faults';
   const corrupt = process.argv[4] === 'corrupt';
   const defaultFactory = process.argv[4] === 'default';
@@ -730,7 +751,7 @@ async function main() {
           });
           const route = recordingMode ? `/v3/ws?recording_page=${index}` : '/v3/ws';
           const options = { endpoint: `wss://127.0.0.1:${server.address().port}${route}`, count, index,
-            faults, corrupt, defaultFactory, mixed, mixedDefault, disableFallback, physicalClose, restorePair, peerDrop, iceMode,
+            faults, corrupt, defaultFactory, mixed, mixedDefault, disableFallback, physicalClose, restorePair, peerDrop, iceMode, measurePerformance,
             repeatPolls: process.argv[4] === 'clean' && count === 2 && browserPair.every(name => name === 'chromium'),
             disableRenderLoop: !rendered && browserPair[index % 2] === 'webkit', rendered, dropCorrupt, dropClose, dropAnswer, dropRelay, dropMissing, dropHistoryLost,
             dropDonorProcess, dropCommit, dropSecond, dropRollback, dropForeign,

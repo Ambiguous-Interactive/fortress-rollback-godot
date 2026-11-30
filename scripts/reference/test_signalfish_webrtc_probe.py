@@ -473,6 +473,40 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'repeated WebRTC polling original input bytes changed'):
             probe.validate_browser(changed, False)
 
+    def test_performance_report_requires_complete_timed_work_and_native_payload_bytes(self):
+        original = evidence(False)
+        for room in original['records']:
+            for peer in room['peers']:
+                peer['result']['records'][0]['performance_samples'] = [
+                    {'frame': frame, 'transport_us': frame * 2, 'transport_polls': 3, 'receipt_wait_turns': frame - 8,
+                     'receipt_wait_us': (frame - 8) * 100, 'step_us': frame * 3, 'client_us': frame, 'callbacks': 2}
+                    for frame in range(8, 40)
+                ]
+                peer['rtc']['performance'] = {'elapsedMs': 250, 'sentBytes': 2400, 'receivedBytes': 2400, 'sentPackets': 32,
+                                              'receivedPackets': 32, 'maximumBuffered': 128}
+        summary = probe.summarize_performance(probe.validate_browser(original, False))[0]['peers'][0]
+        self.assertEqual(summary['core_and_protocol_us_per_step'], {'p50': 46, 'p95': 76, 'p99': 78})
+        self.assertEqual(summary['receipt_wait_frames'], 31)
+        self.assertEqual(summary['sent_payload_bytes_per_second'], 9600)
+        changes = [
+            (('result', 'records', 0, 'performance_samples'), [], 'frame inventory'),
+            (('result', 'records', 0, 'performance_samples', 0, 'frame'), 9, 'frame 8'),
+            (('result', 'records', 0, 'performance_samples', 0, 'transport_polls'), 0, 'frame 8'),
+            (('result', 'records', 0, 'performance_samples', 0, 'client_us'), 25, 'frame 8'),
+            (('rtc', 'performance', 'elapsedMs'), 0, 'measurement interval'),
+            (('rtc', 'performance', 'sentBytes'), 0, 'sent packet bytes'),
+            (('rtc', 'performance', 'receivedPackets'), True, 'received packet bytes'),
+            (('rtc', 'performance', 'maximumBuffered'), 262145, 'buffered amount'),
+        ]
+        for path, value, reason in changes:
+            changed = copy.deepcopy(original)
+            parent = changed['records'][0]['peers'][0]
+            for key in path[:-1]:
+                parent = parent[key]
+            parent[path[-1]] = value
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, reason):
+                probe.summarize_performance(probe.validate_browser(changed, False))
+
     def test_restore_control_rejects_an_unrelated_failure(self):
         result = {'passed': True, 'corrupt': True, 'defaultFactory': False, 'faults': False, 'browser_instances': 2, 'errors': [],
                   'records': [{'players': 2, 'peers': [{'result': {'passed': False,
