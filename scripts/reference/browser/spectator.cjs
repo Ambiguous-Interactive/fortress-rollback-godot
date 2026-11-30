@@ -64,10 +64,12 @@ function reportFailure(error) {
 function installViewerBridge(data) {
   window.fortressSpectatorRuntime=data;
   window.fortressSpectatorSockets=[];
+  window.fortressCompletionPostCount=0;
   window.WebSocket=new Proxy(window.WebSocket,{construct(target,args,newTarget) {
     const socket=Reflect.construct(target,args,newTarget); window.fortressSpectatorSockets.push(socket); return socket;
   }});
   window.fortressSpectatorRequest=async(path,body,complete)=>{
+    if(path==='/done' && body) window.fortressCompletionPostCount++;
     let result;
     try {
       const hold=path==='/accept' ? (data.acceptanceDelayMs ?? 0) : 0;
@@ -105,7 +107,7 @@ async function run(failureSignal,registerGuard) {
   const browser = await chromium.launch({headless:true, executablePath:process.env.FORTRESS_CHROMIUM_EXECUTABLE,
     args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   let seats,replacement,tearingDown=false,phase='startup',result,state,departureClosed=false,viewerSocketClosed=false,published=false,version='unknown';
-  let donePostCount=0;
+  let donePostCount;
   const errors=[],requestFailures=[],seatedRequestFailures={host:[],remote:[]},progress={},applicationFailures={};
   const observeProgress=(page,role)=>page.on('console', message=>{
     const label=message.text().match(/^FORTRESS_SPECTATOR_STAGE ([a-z][a-z_0-9]{0,52})$/);
@@ -147,15 +149,6 @@ async function run(failureSignal,registerGuard) {
     observeErrors(page,errors,()=>tearingDown,{requestFailures,phase:()=>phase,
       expectedConsole:message=>phase==='replacement' && runtime.replacement==='host' && controlRejection(message,runtime.control+'/accept',403)});
     observeProgress(page,'viewer');
-    if(runtime.late_signal) page.on('request',request=>{
-      if(readRequest(request,'method')!=='POST') return;
-      const raw=readRequest(request,'url');
-      if(typeof raw!=='string' || raw.length>4096) return;
-      try {
-        const url=new URL(raw);
-        if(url.origin===runtime.control && url.pathname==='/done') donePostCount++;
-      } catch {}
-    });
     const fault=runtime.browser_fault;
     const rejection=['initial-state','room-identity'].includes(fault);
     const hold=Number(process.env.FORTRESS_ACCEPT_DELAY_MS ?? 0);
@@ -253,6 +246,7 @@ async function run(failureSignal,registerGuard) {
     }
     if(seatErrors.host.length || seatErrors.remote.length) errors.push('seated browser errors',...seatErrors.host,...seatErrors.remote);
     phase='final';
+    if(runtime.late_signal) donePostCount=await wait(()=>page.evaluate(()=>window.fortressCompletionPostCount));
     checkStopped();
     version=browser.version();
     await wait(()=>Promise.resolve());

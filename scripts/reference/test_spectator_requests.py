@@ -21,6 +21,7 @@ class SpectatorRequestTests(unittest.TestCase):
 const assert=require('node:assert/strict');
 const {installViewerBridge}=require(process.argv[1]);
 const options=[], deadlines=[];
+let rejectCompletion;
 const timeout=AbortSignal.timeout.bind(AbortSignal);
 AbortSignal.timeout=ms=>{const signal=timeout(ms);deadlines.push({ms,signal});return signal;};
 global.window={WebSocket:class {},fetch:async(url,request)=>{
@@ -29,6 +30,9 @@ global.window={WebSocket:class {},fetch:async(url,request)=>{
   assert(request.signal instanceof AbortSignal);
   assert(!request.signal.aborted);
   if(url.endsWith('/failed')) throw Error('connection lost');
+  if(url.endsWith('/done') && request.method==='POST') return new Promise(resolve=>{
+    rejectCompletion=()=>resolve({status:403,json:async()=>({error:'wrong_lifetime'})});
+  });
   return {status:url.endsWith('/admission')?202:200,json:async()=>{
     if(url.endsWith('/invalid')) throw SyntaxError('invalid JSON');
     return request.body ? JSON.parse(request.body) : {pending:true};
@@ -46,12 +50,20 @@ const request=async(path,body='')=>{
   assert.deepEqual(await request('/accept','{"accepted":true}'),{status:200,body:{accepted:true}});
   assert.deepEqual(await request('/failed'),{status:0});
   assert.deepEqual(await request('/invalid'),{status:0});
-  assert.deepEqual(deadlines.map(({ms})=>ms),[3000,3000,3000,3000]);
+  assert.deepEqual(await request('/done'),{status:200,body:{pending:true}});
+  assert.equal(window.fortressCompletionPostCount,0);
+  const pending=request('/done','{"complete":false}');
+  assert.equal(window.fortressCompletionPostCount,1,'count the attempt before its response settles');
+  rejectCompletion();
+  assert.deepEqual(await pending,{status:403,body:{error:'wrong_lifetime'}});
+  assert.deepEqual(deadlines.map(({ms})=>ms),[3000,3000,3000,3000,3000,3000]);
   assert.deepEqual(options.map(({url,request})=>[url,request.method,request.body,request.headers.Authorization]),[
     ['http://127.0.0.1:9000/admission','GET',undefined,'Bearer test-capability'],
     ['http://127.0.0.1:9000/accept','POST','{"accepted":true}','Bearer test-capability'],
     ['http://127.0.0.1:9000/failed','GET',undefined,'Bearer test-capability'],
     ['http://127.0.0.1:9000/invalid','GET',undefined,'Bearer test-capability'],
+    ['http://127.0.0.1:9000/done','GET',undefined,'Bearer test-capability'],
+    ['http://127.0.0.1:9000/done','POST','{"complete":false}','Bearer test-capability'],
   ]);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """)
