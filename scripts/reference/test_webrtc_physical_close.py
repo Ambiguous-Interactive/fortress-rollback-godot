@@ -77,7 +77,10 @@ def restored_evidence(relay_frame=16):
 class PhysicalCloseEvidenceControls(unittest.TestCase):
     def test_restoration_requires_fresh_reciprocal_gameplay_and_addressed_relay(self):
         original = restored_evidence()
-        validate = lambda value: probe.validate_browser(value, False, mixed=True, physical_close=True, restore_pair=True)
+
+        def validate(value):
+            return probe.validate_browser(value, False, mixed=True, physical_close=True, restore_pair=True)
+
         self.assertEqual(validate(original), original)
         mutations = (
             lambda peer: peer['rtc']['channels'][-1]['input'].update(local='old0'),
@@ -97,7 +100,6 @@ class PhysicalCloseEvidenceControls(unittest.TestCase):
             change(changed['records'][1]['peers'][0])
             with self.subTest(control=index), self.assertRaises(ValueError):
                 validate(changed)
-
 
     def test_restoration_requires_new_relay_input_during_the_physical_outage(self):
         before_close_only = restored_evidence(relay_frame=3)

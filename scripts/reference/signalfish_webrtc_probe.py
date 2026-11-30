@@ -131,9 +131,12 @@ def validate_browser(result, faults, mixed=False, default_budgets=False, physica
                     raise ValueError('sender cannot receive its own broadcast relay output')
         if mixed and sum(peer['result']['records'][0]['mixed']['accepted_binary'] for peer in record['peers']) < 2:
             raise ValueError('addressed relay packets and overlapping delivery missing')
-        if mixed: validate_overlap(record['peers'])
-        if physical_close: validate_physical_close(record['peers'], restore_pair)
-        if restore_pair: validate_restored_pair(record['peers'])
+        if mixed:
+            validate_overlap(record['peers'])
+        if physical_close:
+            validate_physical_close(record['peers'], restore_pair)
+        if restore_pair:
+            validate_restored_pair(record['peers'])
     return result
 
 def validate_mixed_peer(row, rtc, index, count, default_budgets, physical_close, restore_pair):
@@ -910,9 +913,11 @@ def main():
                         'All successful browser data channels and peer connections close at teardown. Snapshot restore corruption fails '
                         'at the gameplay canonical prefix comparison. Mixed runs exercise actual relay bytes and direct restoration under '
                         'synthetic single-link send pressure, with default and selected work budgets and correlated overlapping input bytes. '
-                        'A real unreliable channel closes at frame four; both ends retain relay through final confirmation while healthy links remain direct. '
+                        'The mixed-close label closes a real unreliable channel at frame four and keeps the affected pair on relay through final confirmation. '
+                        'The mixed-restore label verifies original input over relay during the outage and on fresh reciprocal direct channels after replacement. '
+                        'Healthy links remain direct in both labels. '
                         'Disabled fallback fails the gameplay watchdog. Send drops/delays and pressure are synthetic; no WAN/NAT/TURN, '
-                        'native WebRTC, unselected browsers, channel replacement, ICE recovery, relay congestion or reconnect/replan claim.'}
+                        'native WebRTC, unselected browsers, in-place ICE restart, sustained relay congestion or reconnect/replan claim.'}
     if 'webkit' in pair:
         report['webkit_runtime'] = {'registry_revision': pins['browser']['webkit_revision'], 'playwright_version': browser_versions['webkit'],
                                     'gtk_version': gtk_version, 'gtk_runtime_sha256': gtk_fingerprint}
