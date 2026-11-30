@@ -82,6 +82,9 @@ Exercise original provenance metadata as well as newly generated fixtures; regen
 Verify that matrix selectors reach the actual command arguments; a declared partition alone can silently repeat the full workload.
 When optimizing away child work, assert actual process launches as well as result parity; aggregation may already discard empty work.
 Report host-capacity waiting separately from execution time, unless explicitly measuring end-to-end latency.
+Keep optional benchmark observations outside the default timed loop.
+A separate entry point can reuse the same workload and observe completed
+frames without adding a per-frame branch to the timing baseline.
 Give combined discovery an independent bounded budget; one shard's execution deadline does not cover every selected suite.
 Executable Python fixtures must quote interpreter paths and preserve invocation identity when controls mutate their own executable.
 Apply fault mutations to the Python program before rendering wrappers, and assert each mutation target exists.
