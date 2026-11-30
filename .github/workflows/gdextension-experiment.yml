@@ -3,6 +3,7 @@ run-name: >-
   Qualify Fortress GDExtension
   (${{ inputs.qualification == 'platforms' && inputs.cell && inputs.cell != 'all' && 'chromium' || inputs.qualification || 'platforms'
   }}${{ inputs.cell && inputs.cell != 'all' && format(' / {0}', inputs.cell) || '' }}${{ inputs.relay_trace && ' / trace' || ''
+  }}${{ inputs.relay_receive && inputs.relay_receive != 'none' && format(' / {0}', inputs.relay_receive) || ''
   }}${{ inputs.release_controls && ' / release controls' || '' }})
 on:
   workflow_dispatch:
@@ -21,6 +22,11 @@ on:
         description: Collect exact packet receipts for a selected relay room
         type: boolean
         default: false
+      relay_receive:
+        description: Collect browser source clock evidence for a traced relay room
+        type: choice
+        default: none
+        options: [none, chromium-frames, firefox-frames]
       release_controls:
         description: Compare stock and delayed releases on one runner (Firefox relay:8)
         type: boolean
@@ -52,13 +58,24 @@ jobs:
       BROWSER_PAIR: ${{ inputs.qualification == 'platforms' && 'chromium' || inputs.qualification || 'chromium' }}
       NATIVE_BROWSER_CELL: ${{ inputs.cell }}
       NATIVE_RELAY_TRACE: ${{ inputs.relay_trace }}
+      NATIVE_RELAY_RECEIVE: ${{ inputs.relay_receive }}
       NATIVE_RELEASE_CONTROLS: ${{ inputs.release_controls }}
     steps:
       - name: Validate native relay inputs
-        if: inputs.relay_trace || inputs.release_controls
+        if: inputs.relay_trace || inputs.release_controls || (inputs.relay_receive && inputs.relay_receive != 'none')
         env:
           NATIVE_BROWSER_PROFILE: ${{ inputs.qualification }}
         run: |
+          case "${NATIVE_RELAY_RECEIVE:-none}:$BROWSER_PAIR" in
+            none:*) ;;
+            chromium-frames:chromium|chromium-frames:chromium-firefox|firefox-frames:firefox|firefox-frames:chromium-firefox|firefox-frames:firefox-webkit)
+              if [[ "${NATIVE_RELAY_TRACE:-false}" != true ]]; then
+                echo 'Relay receive tracing requires relay_trace.' >&2
+                exit 1
+              fi
+              ;;
+            *) echo 'Receive tracing mode does not support this browser profile.' >&2; exit 1 ;;
+          esac
           if [[ "${NATIVE_RELEASE_CONTROLS:-false}" == true ]]; then
             if [[ "$NATIVE_BROWSER_PROFILE" != firefox || "$NATIVE_BROWSER_CELL" != relay:8 || "$NATIVE_RELAY_TRACE" == true ]]; then
               echo 'Release controls require an untraced Firefox relay:8 cell.' >&2
@@ -211,6 +228,9 @@ jobs:
             trace_output="$output/native-online-trace"
             python scripts/reference/signalfish_build_trace_server.py --cargo "$cargo" --output "$trace_output"
             trace_args=(--relay-trace-server "$trace_output/build-receipt.json")
+            if [[ "${NATIVE_RELAY_RECEIVE:-none}" != none ]]; then
+              trace_args+=("--trace-$NATIVE_RELAY_RECEIVE")
+            fi
           else
             server_source=".cache/reference/$(jq -r .sources.server.root docs/reference/pins.json)"
             python scripts/reference/signalfish_build_server.py --cargo "$cargo" --source "$server_source" --output .cache/native-online-server

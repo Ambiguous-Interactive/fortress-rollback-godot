@@ -107,6 +107,20 @@ Use the traced server for an exact packet comparison on the same cell.
 gh workflow run gdextension-experiment.yml -f qualification=firefox -f cell=relay:8 -f relay_trace=true
 ```
 
+To bound browser frame arrival against native expiry, select a receive mode
+with `relay_trace=true` and an explicit relay cell.
+
+```sh
+gh workflow run gdextension-experiment.yml -f qualification=chromium-firefox -f cell=relay:8 -f relay_trace=true -f relay_receive=chromium-frames
+gh workflow run gdextension-experiment.yml -f qualification=firefox -f cell=relay:8 -f relay_trace=true -f relay_receive=firefox-frames
+```
+
+Use `chromium-frames` for Chromium or Chromium–Firefox. In mixed rooms it
+collects both Blink and Gecko observations. Use `firefox-frames` for a profile
+with Firefox when you only need Gecko observations. The default
+`relay_receive=none` keeps the wire-only trace. Use the CPU affinity in the
+room receipt when comparing with a local expiry on a fixed mask.
+
 The traced run builds the pinned server with receipt hooks on each Godot pin.
 Its build command sets optimization level 1 for the instrumented server crate
 to reduce the time spent encoding a full receipt.
