@@ -49,6 +49,7 @@ variant/thread_support=false
 ROWS = [(players, workload) for players in (2, 4, 8) for workload in ('steady', 'rollback')]
 REPEATS = 2
 SAMPLES = 15
+WASM_PAGE_BYTES = 65536
 CONTROLS = {
     'skipped': (b'var frame: int = 0\n\twhile frame < FRAMES:', b'var frame: int = FRAMES\n\twhile frame < FRAMES:',
                 'the steady run did not reach the last frame'),
@@ -144,6 +145,9 @@ def validate_measurement(result, checksums, log):
     rows = result['reports']
     if [(row['players'], row['workload']) for row in rows] != ROWS:
         raise ValueError(f'missing, extra or reordered browser workloads; see {log}')
+    if result.get('wasm_capacity_control') != [WASM_PAGE_BYTES, WASM_PAGE_BYTES * 2]:
+        raise ValueError(f'WebAssembly capacity control did not observe one page of growth; see {log}')
+    capacities = [result.get('initial_wasm_capacity_bytes')]
     for row in rows:
         key = row['players'], row['workload']
         if row['checksum'] != checksums[key]:
@@ -155,6 +159,13 @@ def validate_measurement(result, checksums, log):
         if ([row[name] for name in ('p50_us', 'p95_us', 'p99_us')] != summary or row['iterations'] != result['frames']
                 or (row['min_us'], row['max_us']) != (samples[0], samples[-1])):
             raise ValueError(f'percentiles or iteration count differ from the sample evidence; see {log}')
+        capacity = row.get('wasm_capacity_bytes')
+        if not isinstance(capacity, list) or len(capacity) != SAMPLES + 1:
+            raise ValueError(f'invalid WebAssembly capacity observations; see {log}')
+        capacities.extend(capacity)
+    if (any(type(value) is not int or value <= 0 or value % WASM_PAGE_BYTES for value in capacities)
+            or capacities != sorted(capacities)):
+        raise ValueError(f'invalid WebAssembly capacity observations; see {log}')
 
 
 def main():

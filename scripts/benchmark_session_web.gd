@@ -13,10 +13,12 @@ func _initialize() -> void:
 
 
 func _run() -> Dictionary:
+	var initial_capacity: int = _wasm_capacity()
 	var reports: Array[Dictionary] = []
 	for players: int in PLAYER_COUNTS:
 		for workload: String in ["steady", "rollback"]:
 			var samples: Array[int] = []
+			var capacity: Array[int] = []
 			var expected: int = BASELINE[workload][players]
 			var checksum: int = -1
 			for repetition: int in range(SAMPLES + 1):
@@ -34,14 +36,28 @@ func _run() -> Dictionary:
 				# The first completed run warms this workload and validates its checksum.
 				if repetition > 0:
 					samples.append(run["usec"])
+				capacity.append(_wasm_capacity())
 			var measurement: Dictionary = _summary(samples, checksum, FRAMES)
 			# Keep the full 63-bit checksum across the JavaScript JSON boundary.
 			measurement["checksum"] = str(checksum)
 			measurement["players"] = players
 			measurement["workload"] = workload
 			measurement["samples_us"] = samples
+			measurement["wasm_capacity_bytes"] = capacity
 			reports.append(measurement)
-	return {"reports": reports, "frames": FRAMES, "samples": SAMPLES, "warmups": 1, "window": WINDOW, "state_bytes": STATE_BYTES}
+	return {
+		"reports": reports,
+		"frames": FRAMES,
+		"samples": SAMPLES,
+		"warmups": 1,
+		"window": WINDOW,
+		"state_bytes": STATE_BYTES,
+		"initial_wasm_capacity_bytes": initial_capacity,
+	}
+
+
+func _wasm_capacity() -> int:
+	return int(JavaScriptBridge.eval("window.fortressWasmCapacity()"))
 
 
 func _fail(reason: String) -> void:

@@ -4,6 +4,30 @@ const fs = require('node:fs/promises');
 const http = require('node:http');
 const path = require('node:path');
 
+function observeWasmCapacity() {
+  const memories = new Set();
+  const capacity = memory => memory.buffer.byteLength;
+  const control = new WebAssembly.Memory({ initial: 1, maximum: 2 });
+  const before = capacity(control);
+  control.grow(1);
+  window.fortressWasmCapacityControl = [before, capacity(control)];
+  window.fortressWasmCapacity = () => memories.size === 1 ? capacity([...memories][0]) : 0;
+  for (const method of ['instantiate', 'instantiateStreaming']) {
+    const instantiate = WebAssembly[method];
+    if (!instantiate) continue;
+    WebAssembly[method] = async function (source, imports) {
+      const result = await instantiate.call(this, source, imports);
+      const instance = result.instance ?? result;
+      const importsByModule = Object.values(imports ?? {});
+      const values = [...Object.values(instance.exports), ...importsByModule.flatMap(Object.values)];
+      for (const value of values) {
+        if (value instanceof WebAssembly.Memory) memories.add(value);
+      }
+      return result;
+    };
+  }
+}
+
 async function main() {
   const root = path.resolve(process.argv[2]);
   const mime = { html: 'text/html', js: 'application/javascript', wasm: 'application/wasm', pck: 'application/octet-stream', png: 'image/png' };
@@ -33,6 +57,7 @@ async function main() {
       args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
     });
     const page = await browser.newPage();
+    await page.addInitScript(observeWasmCapacity);
     page.on('pageerror', error => errors.push(error.message));
     page.on('requestfailed', request => errors.push(request.failure()?.errorText));
     page.on('response', response => {
@@ -43,7 +68,9 @@ async function main() {
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
     const handle = await page.waitForFunction(() => document.body.dataset.fortressBenchmark, null, { timeout: 90000 });
-    result = { browser: browser.version(), benchmark: JSON.parse(await handle.jsonValue()) };
+    const benchmark = JSON.parse(await handle.jsonValue());
+    benchmark.wasm_capacity_control = await page.evaluate(() => window.fortressWasmCapacityControl);
+    result = { browser: browser.version(), benchmark };
   } catch (error) {
     failures.push(error);
   } finally {

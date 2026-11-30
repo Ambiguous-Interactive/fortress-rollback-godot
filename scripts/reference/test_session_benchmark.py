@@ -13,10 +13,13 @@ class SessionBenchmarkControls(unittest.TestCase):
         self.log = Path('benchmark.log')
         self.result = {
             'frames': 400, 'window': 8, 'state_bytes': 4096, 'samples': SAMPLES, 'warmups': 1,
+            'initial_wasm_capacity_bytes': 32 * 65536,
+            'wasm_capacity_control': [65536, 131072],
             'reports': [
                 {
                     'players': players, 'workload': workload, 'checksum': self.checksums[players, workload],
                     'samples_us': [100] * SAMPLES, 'iterations': 400, 'p50_us': 100, 'p95_us': 100, 'p99_us': 100, 'min_us': 100, 'max_us': 100,
+                    'wasm_capacity_bytes': [32 * 65536] * (SAMPLES + 1),
                 }
                 for players, workload in ROWS
             ],
@@ -37,4 +40,18 @@ class SessionBenchmarkControls(unittest.TestCase):
         row['samples_us'] = [0] * SAMPLES
         row.update(p50_us=0, p95_us=0, p99_us=0, min_us=0, max_us=0)
         with self.assertRaisesRegex(ValueError, 'missing or invalid time measurements'):
+            validate_measurement(self.result, self.checksums, self.log)
+
+    # Value: protects=capacity samples track completed runs; fails_when=malformed observations pass; why_new=timing controls do not exercise capacity; seam=none
+    def test_capacity_must_be_observable_at_every_completed_run(self):
+        for samples in ([], [1] * (SAMPLES + 1), [65536] * (SAMPLES + 1)):
+            with self.subTest(samples=samples), self.assertRaisesRegex(ValueError, 'invalid WebAssembly capacity observations'):
+                malformed = deepcopy(self.result)
+                malformed['reports'][0]['wasm_capacity_bytes'] = samples
+                validate_measurement(malformed, self.checksums, self.log)
+
+    # Value: protects=known browser memory growth is detected; fails_when=observer accepts unchanged capacity; why_new=flat capacity is valid for a workload; seam=none
+    def test_control_must_observe_exact_page_growth(self):
+        self.result['wasm_capacity_control'] = [65536, 65536]
+        with self.assertRaisesRegex(ValueError, 'WebAssembly capacity control did not observe one page of growth'):
             validate_measurement(self.result, self.checksums, self.log)
