@@ -66,9 +66,10 @@ function describeFailure(error) {
   } catch {return 'Browser failure diagnostic unavailable.';}
 }
 class BrowserCloseFailure extends AggregateError {
-  constructor(operations,closeError) {
-    super([...operations,closeError],'browser operation and cleanup failed');
+  constructor(operations,closeFailure) {
+    super([...operations,closeFailure.error],'browser operation and cleanup failed');
     this.operations=operations;
+    this.closeFailure=closeFailure;
   }
 }
 
@@ -81,6 +82,10 @@ function reportFailure(error) {
   process.exitCode=1;
   try {
     if(error instanceof BrowserCloseFailure) {
+      const {error:closeError,exitBeforeClose}=error.closeFailure;
+      const diagnostic={failure:describeFailure(closeError),exit_before_close:exitBeforeClose};
+      try {diagnostic.detail=formatFailure(closeError,2048);} catch {}
+      process.stderr.write('FORTRESS_SPECTATOR_CLOSE_ERROR '+JSON.stringify(diagnostic)+'\n');
       if(!error.operations.length) return;
       error=error.operations.length===1 ? error.operations[0] : new AggregateError(error.operations,'browser operations failed');
     }
@@ -139,7 +144,7 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
   const browser = await chromium.launch({headless:true, executablePath:process.env.FORTRESS_CHROMIUM_EXECUTABLE,
     args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   let seats,replacement,tearingDown=false,phase='startup',result,state,departureClosed=false,viewerSocketClosed=false,published=false,version='unknown';
-  let donePostCount,retainedWire,closeFailure,cleanupFailed=false;
+  let donePostCount,retainedWire,closeFailure;
   const errors=[],requestFailures=[],seatedRequestFailures={host:[],remote:[]},progress={},applicationFailures={};
   const observeProgress=(page,role)=>page.on('console', message=>{
     const label=message.text().match(/^FORTRESS_SPECTATOR_STAGE ([a-z][a-z_0-9]{0,52})$/);
@@ -332,18 +337,14 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     tearingDown=true;
     const exitBeforeClose=process.exitCode || 0;
     try {await browser.close();} catch(cleanupError) {
-      cleanupFailed=true;
-      closeFailure=cleanupError;
-      const diagnostic={failure:describeFailure(cleanupError),exit_before_close:exitBeforeClose};
-      try {diagnostic.detail=formatFailure(cleanupError,2048);} catch {}
-      process.stderr.write('FORTRESS_SPECTATOR_CLOSE_ERROR '+JSON.stringify(diagnostic)+'\n');
+      closeFailure={error:cleanupError,exitBeforeClose};
     }
     // Flush pending rejection handlers before retiring the owner.
     await new Promise(resolve=>setImmediate(resolve));
     stopState.retired=true;
   }
 
-  if(cleanupFailed) throw new BrowserCloseFailure(failures,closeFailure);
+  if(closeFailure) throw new BrowserCloseFailure(failures,closeFailure);
   if(failures.length)throw failures.length===1?failures[0]:new AggregateError(failures,'browser operations failed');
   return retainedWire;
 }

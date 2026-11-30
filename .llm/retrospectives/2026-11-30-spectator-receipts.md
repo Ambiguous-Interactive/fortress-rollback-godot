@@ -35,4 +35,11 @@ hashes and replaces the earlier implicit-swap instructions. To qualify the
 scope, the asymmetric rooms also required updated compositor pixels,
 canonical input history and clean teardown on both Godot pins.
 
+The first grouped run stopped at the shared Node controls. Four in-process
+spectator tests reported `Cannot read properties of undefined (reading 'write')`.
+The observer threw a CLI write error instead of its captured cleanup cause.
+The CLI reporter now writes the diagnostic when it handles the original
+failure object. The browser integration guide names the same three Node
+control files the grouped transport command runs.
+
 Outcome is `findings-acted`.
