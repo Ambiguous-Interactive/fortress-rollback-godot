@@ -22,7 +22,7 @@ per-run output directory.** Both cost a gigabyte-scale multiple per session.
 
 1. Scratch copies use `make scratch SCRATCH=<name>` (or
    `python3 scripts/scratch_workspace.py create <name>`), which skips
-   `.cache/`, `.git`, `.godot`, `progress/` and local environment configuration.
+   `.cache/`, `.git`, `.godot`, `progress/`, `.env.local` and `devcontainer.env`.
    Use a Git worktree for launchers that bind receipts to the tracked source
    inventory. A scratch copy has no Git index for that inventory.
 2. Temporary artifacts go under `.cache/scratch/<name>/`, never in `/tmp`

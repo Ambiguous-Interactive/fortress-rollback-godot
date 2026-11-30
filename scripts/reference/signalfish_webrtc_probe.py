@@ -907,6 +907,7 @@ def main():
               'limits': 'Real release Web exports in two independent selected browser processes. '
                         'The Chromium–Firefox and WebKit pairs use a local STUN-only listener. '
                         'Ordinary labels use 2/4/8 peers, 40 submitted frames and 38 corrected canonical prefixes per peer. '
+                        'Repeated polling and late-message checks run in the clean two-peer Chromium/Chromium room. '
                         'Recording-pressure uses two peers and 257 original frames across queue reuse with repeated synthetic direct/socket buffer refusal, '
                         'post-wrap exact-byte relay retries, real addressed server receipts and decoded original final-state recordings. '
                         'Ordinary peer-drop labels use three peers: one stops protocol service after seven inputs, while two certify a frozen sample '

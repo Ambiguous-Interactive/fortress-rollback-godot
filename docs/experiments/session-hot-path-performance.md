@@ -402,7 +402,8 @@ and Playwright 1.64.1. It printed the following output.
 ```
 
 Each table cell reports p50 / p95 / p99 in microseconds for a complete
-400-frame run.
+400-frame run. Runs are grouped by editor and provide a repeatability
+baseline for each pin.
 
 | Players | Workload | 4.3 run 1 | 4.3 run 2 | 4.7.2 run 1 | 4.7.2 run 2 |
 | ---: | --- | ---: | ---: | ---: | ---: |

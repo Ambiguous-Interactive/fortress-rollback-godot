@@ -195,11 +195,12 @@ Independent Chromium processes run 2/4/8-player matches and observe actual
 channel traffic and closure. Synthetic send drops/delays exercise recovery;
 snapshot corruption must fail at an original-input canonical comparison.
 
-The clean two-peer room holds the first original input at the browser receiver
-after a predicted step. Three consecutive SDK and application polls must admit
-that input once with its original bytes and sender, then consume nothing on
-the next two polls. Sends stay within the queue and per-poll limits. The game
-keeps the same frame, state bytes and rollback load count throughout the polls.
+The clean two-peer Chromium/Chromium room holds the first original input at
+the browser receiver after a predicted step. Three consecutive SDK and
+application polls must admit that input once with its original bytes and
+sender, then consume nothing on the next two polls. Sends stay within the
+queue and per-poll limits. The game keeps the same frame, state bytes and
+rollback load count throughout the polls.
 
 After the channels, peer connections and signaling sockets close, both pages
 dispatch a synthetic late message using input bytes seen during direct play. Subsequent SDK and adapter polls admit no traffic, leave the
@@ -226,8 +227,9 @@ Automatic CI retains source, tool, export and log inventories with its receipts.
 
 Select `--browser-pair firefox` for two independent Firefox processes or
 `--browser-pair chromium-firefox` for alternating Chromium and Firefox peers.
-Both selections retain every player count, fault control, canonical comparison,
-rollback, bounded-queue check and physical teardown gate described above.
+Both selections retain the baseline player counts, fault controls, canonical
+comparisons, rollback, queue bounds and physical teardown checks. The repeated
+poll and late-message checks run in the clean two-peer Chromium/Chromium room.
 The receipt records both pinned process versions and each peer's browser.
 
 Firefox uses the pinned Playwright Ubuntu 24.04 archive and needs a display for
