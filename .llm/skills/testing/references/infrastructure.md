@@ -40,10 +40,16 @@ the inner timeout can occur later: include pending work and receipt/status
 gossip needed to distinguish throughput from confirmation stalls. Local passes
 do not supersede CI failures for the same source candidate. A failed rerun
 must never leave a stale success receipt beside logs from its replacement.
+Stage cleanup diagnostics in the invocation's private directory until the source
+and export inventories are verified. Keep completed room observations in the
+failed receipt with their original capture limits. Require the relevant process
+to close before claiming evidence that its shutdown finalizes.
 Finalize fixtures before declaring a verification snapshot frozen. An intervening
 edit restarts affected fresh-process and source-inventory checks.
 Coordinate one source freeze across parallel agents when launchers fingerprint an entire
 helper directory, even when their selected workloads are unrelated.
+Copy a shared tool into a private cache when its fingerprint includes inode
+metadata. A new hardlink can change the original tool's change time during a run.
 Inventory-contract tests also need frozen declarations and registries; importing expected cases before an author adds cases creates a mixed-source failure.
 Read actual runtime settings after automation initializes; requested profile
 values can be overridden before the behavior under test executes.

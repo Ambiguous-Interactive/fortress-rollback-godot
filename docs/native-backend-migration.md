@@ -368,6 +368,25 @@ affinity where available, input and export hashes, and SHA-256 for retained
 logs. Compare those hashes before using a failure log for attribution.
 Input or export drift invalidates the receipt.
 
+A traced relay room that reaches process cleanup can retain its completed
+observations under `cleanup_room` in the failed run receipt. That section
+contains the canonical comparisons, correlated Leave commands, failed
+close owners and receive evidence with its capture limits. Chromium TLS
+evidence requires that Chromium's close complete within its deadline.
+Renderer evidence keeps its own cutoff.
+
+To exercise the failure, use a headed mixed room with the pinned trace
+server. Expect a nonzero exit and a failed run receipt whose `cleanup_room`
+identifies Firefox as process 1 and records all eight Leaves.
+Omit `--hold-browser-close` for the passing control.
+
+```sh
+xvfb-run -a python3 scripts/reference/native_online_probe.py --version "$GODOT_PIN" \
+  --browser-pair chromium-firefox --cell relay:8 --trace-chromium-frames \
+  --relay-trace-server "$TRACE_BUILD_RECEIPT" --hold-browser-close firefox \
+  --addon "$WEB_ADDON" --output "$OUTPUT"
+```
+
 Use the same-link pressure control with a local traced server build receipt.
 The control drops addressed packets after raw arrival for one link while
 the sender sends 520 inputs and 520 quality reports. It freezes the original

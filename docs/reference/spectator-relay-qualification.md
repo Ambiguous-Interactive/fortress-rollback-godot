@@ -140,7 +140,7 @@ server. These lifecycle changes still require their own review and acceptance.
 The complete SDK diff spans 40 files. The server diff spans 529 files, including
 48 under `src`, plus protocol/build/dependency changes and vendored RTC code.
 An unreviewed whole-source upgrade would include much more than spectator routing.
-The next implementation must:
+The native experiment left these requirements for the following implementation:
 
 - Resolve or explicitly adjudicate the candidate server audit failure upstream.
 - Review server spectator routing, baseline-before-publication ordering, protocol
@@ -213,12 +213,12 @@ stopped publisher. Viewer departure additionally requires the seated host to
 repair its original inputs and advance through canonical boundary 21.
 These cells and the final-drain controls run on both pinned native engines in CI.
 
-This fixture is development tooling, not a production identity provider. Both
-SDK roles run in one native process; seated remote input uses an injected
-schedule, while spectator data and acceptance use real sockets. The exported
-browser witness, replacement and remaining loss matrix, production admission
-service and full upstream semantic acceptance remain in #131 and #47.
-[Issue #245](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/245) specifies the next exported-browser witness.
+Both SDK roles run in one native process. Seated remote input uses an injected
+schedule, and spectator data and admission use real sockets with a development
+identity fixture. The [exported Chromium room](#exported-chromium-spectator-room)
+drives both seats and the viewer in their own browser contexts. The remaining
+loss and restart matrix, production admission service and upstream semantic
+acceptance stay in #131 and #47.
 
 ## Browser admission control boundary
 
@@ -276,8 +276,8 @@ their repaired final state. At the SDK send boundary the host refuses one
 seated relay packet and the first spectator row. The real socket must accept
 both exact byte sequences on retry, including spectator frame zero. The viewer checks every canonical boundary,
 buffers a paused tail, catches up within its step budget and consumes END.
-A healthy room checks all 48 original rows and confirmation 47. Every
-successful cell observes three closed WebSockets before publishing the receipt.
+A healthy room checks all 48 original rows and confirmation 47. The controller
+observes each participating WebSocket close before publishing a successful room receipt.
 The receipt binds the SDK, server, engine, Web template, Chromium, launched
 scripts, export and retained logs to the result.
 
@@ -313,9 +313,38 @@ Both engine pins run this cell in CI. A mutation disabling only the selected-hos
 lifetime callback must fail the before-poll playback check; later polling cannot
 supply the immediate-callback evidence.
 
+Add `--browser-fault host-replacement` or `--browser-fault viewer-replacement`
+to use a fourth Chromium context. Its export boots before the original game.
+It starts the SDK only after the selected original socket is observed closed.
+The SDK must assign a fresh identity in the same room while the original
+surviving sockets stay live. The new participant replays the original room or viewer
+registration. The application control returns HTTP 409 `occupied`.
+The host capability attempts to admit the actual replacement UUID. HTTP 400
+`invalid_admission` refuses the change, and the original viewer capability reads
+back the same selected admission. The original exact ACCEPT returns HTTP 403
+`wrong_lifetime`.
+The host replacement also checks that `/take` returns an empty result.
+
+A replacement host sends the original buffered row to the surviving viewer.
+For a viewer replacement, the original host sends the same observed row to the
+replacement socket. The receiving SDK reports the expected sender and original
+bytes. The original viewer proves playback remains terminated while the
+replacement socket is still live. The surviving seat also verifies its original
+confirmation before the controller closes the replacement socket. The receipt
+records the adopted SDK room identity, both participant identities and the row hash.
+
+Pass `--late-signal SIGNAL` with `--browser-viewer` to inject one SDK callback
+after the viewer compares all 48 original rows and consumes END. The three
+controls emit `spectator_join_failed` or `spectator_left` on the viewer SDK,
+or `spectator_disconnected` on the host SDK for the selected viewer UUID.
+The viewer stays connected through rejection. The browser report requires
+the exact final-audit failure, a nonzero exit, and no completion POST.
+Both seats keep confirmation 47 and verify 48 original rows. All three
+sockets close. The merge-group qualification runs these controls and the
+healthy room on both engine pins.
+
 The Chromium qualification covers two seated players and one viewer on both
-engine pins. Same-room replacement and late exported SDK events are tracked in
-[#600](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/600).
+engine pins.
 The [browser matrix](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/39)
 tracks additional browser and player-count coverage. The application owns its
 production identity policy.

@@ -4,6 +4,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import hashlib
 import os
+import re
 from pathlib import Path
 import subprocess
 import shutil
@@ -17,7 +18,7 @@ from signalfish_probe import inventory
 from browser.webrtc_import import freeze_after_import
 
 FILES = ['spectator_browser_scene.gd', 'spectator_browser_host.gd', 'spectator_browser_player.gd',
-         'spectator_browser_viewer.gd', 'spectator_browser_remote.gd']
+         'spectator_browser_viewer.gd', 'spectator_browser_remote.gd', 'spectator_browser_replacement.gd']
 
 
 def prepare(project, engine, version, data, arch, offline, output, authored_paths, authored_before):
@@ -111,6 +112,8 @@ def validate_no_acceptance(control):
 # is acknowledged; every other request failure stays fatal.
 DISPOSAL_ABORT_PATHS = ('/done', '/viewer')
 DISPOSAL_ABORT = {'method': 'POST', 'resourceType': 'fetch', 'failure': 'net::ERR_ABORTED', 'phase': 'result'}
+LATE_SIGNALS = ('spectator_join_failed', 'spectator_left', 'spectator_disconnected')
+REPLACEMENTS = {role + '-replacement': role + '-departure' for role in ['host', 'viewer']}
 ADMISSION_FAILURES = {'initial-state': 'browser initial-state binding', 'room-identity': 'browser room identity binding'}
 
 
@@ -237,20 +240,63 @@ def _execute(runtime, url, environment, output, control, fault=None, acceptance_
         live = (isinstance(seats, dict) and seats.get('hostLive') is True and seats.get('remoteLive') is True)
         validate_fault(returncode, browser, live, control, fault, stderr)
         return {'fault': fault, 'rejected': True, 'viewer': browser}
+    if fault in LATE_SIGNALS:
+        return validate_late_failure(returncode, browser, control, fault, stderr)
     if failure is not None:
         raise ValueError(failure)
     seats = browser.pop('seats', None)
-    validate_seats(seats, fault)
+    departure_fault = REPLACEMENTS.get(fault, fault)
+    validate_seats(seats, departure_fault)
     host = seats['host']
-    if fault == 'host-departure':
+    if departure_fault == 'host-departure':
         departure = {**host, 'socket_closed': seats['socketsClosed'],
                      'remote_host_departure_observed': seats['remote'].get('remote_host_departure_observed')}
         validate_host_departure(departure, browser)
-    elif fault == 'viewer-departure':
+    elif departure_fault == 'viewer-departure':
         validate_departure(host, browser)
     else:
         validate(host, browser)
+    if fault in REPLACEMENTS:
+        validate_replacement(browser, seats, control, fault.removesuffix('-replacement'))
     return {'host': host, 'remote': seats['remote'], 'viewer': browser, 'seated_sockets_closed': seats['socketsClosed']}
+
+
+def validate_replacement(browser, seats, control, role):
+    replacement = browser.get('replacement')
+    if type(replacement) is not dict or replacement.get('role') != role:
+        raise ValueError('missing replacement room observation')
+    original, joined, row = (replacement.get(key) for key in ['original', 'joined', 'row'])
+    if any(type(value) is not dict for value in [original, joined, row]):
+        raise ValueError('missing actual replacement identities or row')
+    uuid = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
+    if (any(type(value) is not str or uuid.fullmatch(value) is None for value in
+            [original.get('room'), original.get('host'), original.get('viewer'), joined.get('uuid')])
+            or len({original['host'], original['viewer'], joined['uuid']}) != 3
+            or joined.get('room') != original['room'] or joined.get('seated') is not (role == 'host')
+            or type(control.admission) is not dict or type(control.room) is not dict
+            or any(original[key] != control.admission.get(key) for key in ['room', 'host', 'viewer'])
+            or joined.get('code') != control.room.get('code') or control.viewer != {'viewer': original['viewer']}):
+        raise ValueError('replacement used a different room or an original identity')
+    path = '/room' if role == 'host' else '/viewer'
+    if (replacement.get('firstRejection') != {'path': path, 'status': 409, 'error': 'occupied'}
+            or replacement.get('admission') != {'status': 400, 'error': 'invalid_admission', 'selected': original}
+            or replacement.get('replayedAccept') != {'status': 403, 'error': 'wrong_lifetime'}
+            or replacement.get('takeEmpty') is not (True if role == 'host' else None)
+            or type(control.received) is not int or control.received != 1 or control.rejected != 3
+            or control.accept is not None or control.done != {'complete': True}):
+        raise ValueError('missing exact stale replacement control rejection')
+    sender = joined['uuid'] if role == 'host' else original['host']
+    if (type(row.get('frame')) is not int or row['frame'] != browser['result']['frame']
+            or row.get('sender') != sender or type(row.get('sha256')) is not str or re.fullmatch(r'[0-9a-f]{64}', row['sha256']) is None
+            or replacement.get('survivorsLive') is not True or replacement.get('socketClosed') is not True
+            or replacement.get('liveAudited') is not True):
+        raise ValueError('missing original buffered row replay and replacement teardown')
+    seated = seats['remote' if role == 'host' else 'host']
+    confirmed = seated.get('replacement_confirmed')
+    if type(confirmed) is not int or confirmed != (19 if role == 'host' else 16):
+        raise ValueError('missing original seated confirmation after replacement')
+    if role == 'host' and seated.get('replacement_uuid') != joined['uuid']:
+        raise ValueError('surviving seat did not observe the rejected replacement member')
 
 
 def validate_seats(seats, fault):
@@ -273,12 +319,12 @@ def validate_seats(seats, fault):
         raise ValueError('missing exact spectator or seated retry')
 
 
-def validate(host, browser):
+def validate(host, browser, *, passed=True):
     if not isinstance(host, dict) or not isinstance(browser, dict) or not isinstance(browser.get('result'), dict):
         raise ValueError('missing exported spectator result')
     viewer = browser['result']
     for row, expected in [(host, {'passed': True, 'frames': 48, 'seated_players': 2, 'confirmed': 47}),
-                          (viewer, {'passed': True, 'frames': 48, 'compared': 48, 'viewer_seated': False, 'paused_turns': 12})]:
+                          (viewer, {'passed': passed, 'frames': 48, 'compared': 48, 'viewer_seated': False, 'paused_turns': 12})]:
         for key, value in expected.items():
             if type(row.get(key)) is not type(value) or row[key] != value:
                 raise ValueError('incomplete exported spectator evidence: ' + key)
@@ -289,6 +335,38 @@ def validate(host, browser):
             or type(viewer.get('catchup_steps')) is not int or not 2 <= viewer['catchup_steps'] <= 4
             or browser.get('browser') != 'Chromium' or type(browser.get('version')) is not str or not browser['version'] or browser.get('errors') != []):
         raise ValueError('missing physical browser playback evidence')
+
+
+def validate_late_failure(returncode, browser, control, signal, stderr):
+    if (stderr or type(returncode) is not int or returncode != 1 or type(browser) is not dict
+            or browser.get('runnerFailurePhase') is not None or browser.get('requestFailures') != []
+            or browser.get('viewerSocketClosed') is not True):
+        raise ValueError('exported late SDK control missed its rejection or socket teardown')
+    if type(browser.get('donePostCount')) is not int or browser['donePostCount'] != 0:
+        raise ValueError('exported late SDK control attempted a completion POST')
+    seats = browser.get('seats')
+    validate_seats(seats, None)
+    host = seats['host']
+    validate(host, browser, passed=False)
+    viewer = browser['result']
+    errors = [] if signal == 'spectator_disconnected' else [signal]
+    relay_code = 2 if signal == 'spectator_left' else 0  # FortressSignalFishRelayTypes.Code
+    if (viewer.get('reason') != 'browser final audit' or viewer.get('errors') != errors
+            or viewer.get('canonical_final') is not True or viewer.get('socket_live_at_rejection') is not True
+            or type(viewer.get('relay_code')) is not int or viewer['relay_code'] != relay_code):
+        raise ValueError('exported late SDK control failed outside the intended final drain')
+    if signal == 'spectator_disconnected' and (host.get('late_viewer_disconnection') is not True
+                                             or type(host.get('late_viewer_departure_frame')) is not int
+                                             or host['late_viewer_departure_frame'] != 48):
+        raise ValueError('exported late spectator_disconnected did not stop host publication')
+    identities = [host.get('selected_host'), host.get('selected_viewer')]
+    if (any(type(identity) is not str or not identity for identity in identities) or identities[0] == identities[1]
+            or identities != [viewer.get('selected_host'), viewer.get('selected_viewer')]):
+        raise ValueError('exported late SDK control lost the selected host or viewer identity')
+    if control.accepted_once is not True or type(control.received) is not int or control.received != 1 or control.done is not None:
+        raise ValueError('exported late SDK control lost ACCEPT or acknowledged completion')
+    return {'late_signal': signal, 'rejected': True, 'browser_exit_code': returncode, 'host': host, 'remote': seats['remote'],
+            'viewer': browser, 'seated_sockets_closed': seats['socketsClosed']}
 
 
 def validate_departure(host, browser):

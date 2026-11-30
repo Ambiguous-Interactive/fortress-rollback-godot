@@ -50,13 +50,20 @@ chromium.launch=async options=>{
           get:()=>ready,set:value=>{ready=value;if(value && window.fortressSpectatorAcceptAcknowledged!==true) window.fortressEarlyDeparture=true;}
         });
         Object.defineProperty(window,'fortressSpectatorResult',{
-          get:()=>result,set:value=>{result=value;if(value?.passed && window.fortressSpectatorAcceptAcknowledged!==true) window.fortressEarlySuccess=true;}
+          get:()=>result,set:value=>{
+            result=value;
+            if(typeof value?.passed==='boolean' && window.fortressSpectatorAcceptAcknowledged!==true) window.fortressEarlySuccess=true;
+          }
         });
       });
       if(!canAct())return page;
       await page.route('**/accept',route=>{
         const task=(async()=>{
         if(!canAct())return;
+        const replay=heldMs===delay && await page.evaluate(()=>window.fortressSpectatorRuntime?.replacement==='host'
+          && window.fortressSpectatorAcceptAcknowledged===true);
+        if(!canAct())return;
+        if(replay){await route.continue();return;}
         requests++;
         baselineFrame=await page.evaluate(()=>window.fortressSpectatorFrame);
         if(!canAct())return;
@@ -83,7 +90,8 @@ chromium.launch=async options=>{
         if(!canAct())return;
         const result=await evaluate(...args);
         if(!canAct())return result;
-        if(result?.passed===true) {
+        const lateAudit=result?.passed===false && result.reason==='browser final audit' && result.canonical_final===true;
+        if(result?.passed===true || lateAudit) {
           const order=await evaluate(()=>({acknowledged:window.fortressSpectatorAcceptAcknowledged===true,
             earlyPlayback:window.fortressEarlyPlayback===true,
             earlyDeparture:window.fortressEarlyDeparture===true,earlySuccess:window.fortressEarlySuccess===true}));

@@ -74,21 +74,20 @@ async function createChromiumCapture(root) {
   try {
     directory = await mkdtemp(join(dirname(root), '.chromium-netlog-'));
   } catch {
-    return { finish: async (host, receive, recipients, calibrations, nativeExpiries, rendererSnapshots) => rendererSnapshots
-      ? joinChromiumSocket(undefined, 'unavailable', host, receive, recipients, calibrations, nativeExpiries, rendererSnapshots)
-      : { status: 'unavailable' } };
+    // The renderer observation can still be joined without a capture file.
   }
-  const path = join(directory, 'netlog.json');
+  const path = directory && join(directory, 'netlog.json');
   return {
-    args: [`--log-net-log=${path}`, '--net-log-capture-mode=Everything', `--net-log-max-size-mb=${LOG_MIB}`],
-    async finish(...inputs) {
+    args: path ? [`--log-net-log=${path}`, '--net-log-capture-mode=Everything', `--net-log-max-size-mb=${LOG_MIB}`] : [],
+    async finish(processClosed, ...inputs) {
       let receipt;
       try {
-        const { status, log } = await readChromiumLog(path);
+        const { status, log } = processClosed && path ? await readChromiumLog(path) : { status: 'unavailable' };
         receipt = joinChromiumSocket(log, status, ...inputs);
+        if (!processClosed) receipt.reason = 'browser_close_unverified';
       } finally {
         try {
-          await rm(directory, { recursive: true, force: true });
+          if (directory) await rm(directory, { recursive: true, force: true });
         } catch {
           if (receipt) receipt.cleanup_failed = true;
         }

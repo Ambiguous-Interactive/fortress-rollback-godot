@@ -11,6 +11,7 @@ from godot_smoke import prepare_editor
 from signalfish_live_probe import extract
 from signalfish_webrtc_probe import LABELS
 from web_templates import web_template_archive
+from spectator_browser import LATE_SIGNALS
 
 # Balance both pins with the probe's eight-live-page packing.
 TRANSPORT = {
@@ -23,9 +24,10 @@ TRANSPORT = {
                    'peer-drop-room', 'peer-drop-process', 'recording-pressure'),
 }
 SPECTATORS = {
-    'admission': ('healthy', 'initial-state', 'room-identity', 'viewer-departure', 'host-departure', 'delayed-accept'),
+    'admission': ('initial-state', 'room-identity', 'viewer-departure', 'host-departure', 'viewer-replacement', 'host-replacement'),
+    'spectator-late': ('healthy', 'delayed-accept', *LATE_SIGNALS),
 }
-PARTS = (*TRANSPORT, 'admission', 'online', 'native')
+PARTS = (*TRANSPORT, *SPECTATORS, 'online', 'native')
 REFERENCE = Path(__file__).resolve().parent
 
 
@@ -58,6 +60,8 @@ def run_lanes(args, data, server_source):
             flags = []
             if cell == 'delayed-accept':
                 flags = ['--browser-fault', 'viewer-departure', '--acceptance-delay-ms', '1500']
+            elif cell in LATE_SIGNALS:
+                flags = ['--late-signal', cell]
             elif cell != 'healthy':
                 flags = ['--browser-fault', cell]
             subprocess.run([sys.executable, str(REFERENCE / 'signalfish_spectator_live.py'), '--godot', editor,

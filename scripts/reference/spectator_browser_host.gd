@@ -41,6 +41,7 @@ var viewer_uuid: String = ""
 var departure_started: bool = false
 var viewer_left_frame: int = -1
 var host_resumed_frame: int = -1
+var late_viewer_disconnection: bool = false
 
 
 func _run() -> void:
@@ -81,6 +82,8 @@ func _run() -> void:
 			if publication.poll(_now()).code != Transport.Code.WRONG_STATE:
 				_fail("departed viewer publication still active")
 				return
+			if runtime.get("replacement") == "viewer" and not await _hold_for_replacement():
+				return
 		if not await _wait(_advance_game, "host gameplay"):
 			return
 		_allow_remote(maxi(0, game.frame - REMOTE_LAG))
@@ -106,9 +109,19 @@ func _run() -> void:
 	elif publication.finish_host().code != Transport.Code.OK:
 		_fail("browser host finish")
 		return
-	response = await _until("/done", not host_departure and not viewer_departure)
-	if response.status != 200:
+	var late_signal: String = runtime.get("late_signal", "")
+	if late_signal.is_empty():
+		response = await _until("/done", not host_departure and not viewer_departure)
+		if response.status != 200:
+			return
+	elif not await _wait(_service_final_drain, "viewer final drain rejection"):
 		return
+	if not late_signal.is_empty():
+		receipt["selected_host"] = client.get_player_id()
+		receipt["selected_viewer"] = viewer_uuid
+	if late_signal == "spectator_disconnected":
+		receipt["late_viewer_disconnection"] = late_viewer_disconnection
+		receipt["late_viewer_departure_frame"] = viewer_left_frame
 	if (
 		not host_departure
 		and not await _wait(func() -> bool: return not client.get_spectators().any(func(info: RefCounted) -> bool: return info.id == viewer_uuid), "viewer socket teardown")
@@ -189,6 +202,22 @@ func _advance_game() -> bool:
 	return code == S.Code.OK
 
 
+func _service_final_drain() -> bool:
+	if not late_viewer_disconnection and JavaScriptBridge.eval("window.fortressHostDrainInject===true"):
+		if viewer_left_frame >= 0 or publication.status().code != Transport.Code.OK:
+			_error("host late SDK precondition")
+			return false
+		client.spectator_disconnected.emit(viewer_uuid, 0, [])
+		late_viewer_disconnection = viewer_left_frame == FRAMES and publication.status().code == Transport.Code.WRONG_STATE
+		if not late_viewer_disconnection:
+			_error("host late SDK signal did not reject publication")
+			return false
+		JavaScriptBridge.eval("window.fortressHostDrainRejected=true")
+	if viewer_left_frame < 0 and not _publish():
+		return false
+	return JavaScriptBridge.eval("window.fortressViewerDrainRejected===true")
+
+
 func _publish() -> bool:
 	var result: Transport.Result = publication.poll(_now())
 	if result.code not in [Transport.Code.OK, Transport.Code.BACKPRESSURE]:
@@ -212,6 +241,41 @@ func _depart(receipt: Dictionary) -> bool:
 	receipt["publication_stopped"] = stopped
 	receipt["viewer_paused_frame"] = paused.body.frame
 	return true
+
+
+func _hold_for_replacement() -> bool:
+	var confirmed: int = DEPARTURE_FRAME - REMOTE_LAG - 1
+	if not await _wait(func() -> bool: return _recover() and peer.status().confirmed_frame == confirmed, "seated confirmation before replacement"):
+		return false
+	var canonical: PackedByteArray = game.canonical_bytes()
+	JavaScriptBridge.eval("window.fortressHostReplacementReady=true")
+	if not await _wait(func() -> bool: return _service() and JavaScriptBridge.eval("typeof window.fortressSendReplacementRow === 'string'"), "replacement viewer SDK join"):
+		return false
+	var bytes: PackedByteArray = String(JavaScriptBridge.eval("window.fortressSendReplacementRow")).hex_decode()
+	if client.send_game_data_binary(bytes) != OK:
+		_fail("original host SDK row send")
+		return false
+	if not await _wait(_live_replacement_viewer, "replacement viewer observed"):
+		return false
+	if peer.status().confirmed_frame != confirmed or game.canonical_bytes() != canonical or publication.status().code != Transport.Code.WRONG_STATE:
+		_fail("replacement viewer changed the original seated history")
+		return false
+	JavaScriptBridge.eval("window.fortressSeatedReplacementConfirmed=%d;window.fortressReplacementAudited=true" % confirmed)
+	return await _wait(func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressReplacementComplete === true"), "replacement viewer completed")
+
+
+func _live_replacement_viewer() -> bool:
+	if not _service():
+		return false
+	var replacement_uuid: String = String(JavaScriptBridge.eval("window.fortressReplacementAudit || ''"))
+	if replacement_uuid.is_empty() or replacement_uuid == viewer_uuid:
+		return false
+	var active: bool = false
+	for spectator: RefCounted in client.get_spectators():
+		if spectator.id == viewer_uuid:
+			return false
+		active = active or spectator.id == replacement_uuid
+	return active
 
 
 func _viewer_left(uuid: String, _reason: int, _spectators: Array) -> void:

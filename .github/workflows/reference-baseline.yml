@@ -341,7 +341,7 @@ jobs:
       fail-fast: false
       matrix:
         version: ["4.3", "4.7.2"]
-        part: [clean, faults, mixed, mixed-default, mixed-close, departures, admission, online, native]
+        part: [clean, faults, mixed, mixed-default, mixed-close, departures, admission, spectator-late, online, native]
         pair: [chromium]
     steps:
       - uses: actions/checkout@v7.0.1

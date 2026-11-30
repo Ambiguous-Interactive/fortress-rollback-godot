@@ -202,8 +202,10 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
         self.assertCountEqual([label for labels in transport.TRANSPORT.values() for label in labels], transport.LABELS)
         self.assertIn('recording-asymmetric', transport.TRANSPORT['clean'])
         self.assertIn('peer-drop-room-after-drop', transport.TRANSPORT['mixed'])
-        self.assertCountEqual([cell for cells in transport.SPECTATORS.values() for cell in cells],
-                              ['healthy', 'initial-state', 'room-identity', 'viewer-departure', 'host-departure', 'delayed-accept'])
+        self.assertCountEqual(transport.SPECTATORS['admission'],
+                              ['initial-state', 'room-identity', 'viewer-departure', 'host-departure', 'viewer-replacement', 'host-replacement'])
+        self.assertCountEqual(transport.SPECTATORS['spectator-late'],
+                              ['healthy', 'delayed-accept', 'spectator_join_failed', 'spectator_left', 'spectator_disconnected'])
         self.assertTrue(set(transport.SPECTATORS) <= set(transport.PARTS))
         self.assertIn('online', transport.PARTS)
         self.assertIn('native', transport.PARTS)
@@ -211,7 +213,8 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
     def test_editor_lanes_launch_from_the_command_entry_point(self):
         import qualification_transport as transport
         manifest = transport.load_manifest()
-        cases = [('4.3', 'admission', 'signalfish_spectator_live.py', 6), ('4.7.2', 'native', 'signalfish_native_probes.py', 1)]
+        cases = [('4.3', 'admission', 'signalfish_spectator_live.py', 6), ('4.7.2', 'spectator-late', 'signalfish_spectator_live.py', 5),
+                 ('4.7.2', 'native', 'signalfish_native_probes.py', 1)]
         for version, part, launcher, count in cases:
             with (self.subTest(part=part), tempfile.TemporaryDirectory() as temporary,
                   patch.object(transport, 'CACHE', Path(temporary)), patch.object(sys, 'argv', ['qualification_transport.py', '--version', version, '--part', part]),
@@ -222,12 +225,44 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
                 transport.main()
                 prepare.assert_called_once_with(manifest, version)
                 self.assertEqual(run.call_count, count)
+                signals = []
+                replacement_flags = []
+                positive_flags = {}
+                spectator_options = {'--browser-viewer', '--browser-fault', '--acceptance-delay-ms', '--late-signal'}
                 for call in run.call_args_list:
                     command = call.args[0]
+                    if part == 'spectator-late':
+                        output = Path(command[command.index('--output') + 1]).name
+                        cell = output.removeprefix(f'spectator-browser-{version}-')
+                        if cell in ['healthy', 'delayed-accept']:
+                            observed = []
+                            for index, argument in enumerate(command):
+                                option = argument.split('=', 1)[0]
+                                if option in spectator_options:
+                                    observed.append(argument)
+                                    if option != '--browser-viewer' and argument == option:
+                                        observed.append(command[index + 1])
+                            positive_flags[cell] = observed
+                    if '--late-signal' in command:
+                        self.assertIn('--browser-viewer', command)
+                        self.assertNotIn('--browser-fault', command)
+                        signals.append(command[command.index('--late-signal') + 1])
+                    if '--browser-fault' in command:
+                        fault = command[command.index('--browser-fault') + 1]
+                        if fault.endswith('-replacement'):
+                            self.assertIn('--browser-viewer', command)
+                            replacement_flags.append(fault)
                     self.assertEqual(Path(command[1]).name, launcher)
                     self.assertEqual(command[command.index('--godot') + 1], str(Path(temporary) / 'godot'))
                     self.assertEqual(command[command.index('--server-source') + 1], str(Path(temporary) / 'verified-server'))
                     self.assertTrue(call.kwargs['check'])
+                expected = ['spectator_join_failed', 'spectator_left', 'spectator_disconnected'] if part == 'spectator-late' else []
+                self.assertCountEqual(signals, expected)
+                if part == 'spectator-late':
+                    self.assertEqual(positive_flags, {'healthy': ['--browser-viewer'],
+                                                      'delayed-accept': ['--browser-viewer', '--browser-fault', 'viewer-departure', '--acceptance-delay-ms', '1500']})
+                if part == 'admission':
+                    self.assertCountEqual(replacement_flags, ['viewer-replacement', 'host-replacement'])
 
     def test_parallel_browser_preparation_requires_each_pinned_archive(self):
         import qualification_transport as transport

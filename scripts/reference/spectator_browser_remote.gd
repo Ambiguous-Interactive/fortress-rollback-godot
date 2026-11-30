@@ -2,6 +2,7 @@ extends "res://spectator_browser_player.gd"
 
 var host_uuid: String = ""
 var host_left: bool = false
+var replacement_uuid: String = ""
 
 
 func _run() -> void:
@@ -15,6 +16,12 @@ func _run() -> void:
 			if uuid == host_uuid:
 				host_left = true
 	)
+	if runtime.get("replacement") == "host":
+		client.player_joined.connect(
+			func(info: RefCounted) -> void:
+				if host_left:
+					replacement_uuid = info.id
+		)
 	if client.set_ready() != OK:
 		_fail("browser remote readiness")
 		return
@@ -42,6 +49,19 @@ func _run() -> void:
 	JavaScriptBridge.eval("window.fortressRemoteConfirmed=true")
 	if not await _wait(_host_fenced.bind(host_departure), "remote host outcome"):
 		return
+	if runtime.get("replacement") == "host":
+		if not await _wait(
+			func() -> bool: return not replacement_uuid.is_empty() and JavaScriptBridge.eval("window.fortressReplacementAudit") == replacement_uuid, "replacement host observed"
+		):
+			return
+		if membership.slot(replacement_uuid) != -1 or membership.slot(host_uuid) < 0 or peer.status().confirmed_frame != boundary - 1 or not _verify_history(boundary):
+			_fail("replacement host changed the original seated membership or history")
+			return
+		receipt["replacement_confirmed"] = peer.status().confirmed_frame
+		receipt["replacement_uuid"] = replacement_uuid
+		JavaScriptBridge.eval("window.fortressReplacementAudited=true")
+		if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressReplacementComplete === true"), "replacement host completed"):
+			return
 	receipt["remote_host_departure_observed"] = host_left
 	_emit(receipt)
 

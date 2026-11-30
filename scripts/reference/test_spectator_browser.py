@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 from spectator_control import Control
 
-from spectator_browser import validate, validate_fault, validate_departure, validate_host_departure, validate_seats
+from spectator_browser import validate, validate_fault, validate_departure, validate_host_departure, validate_replacement, validate_seats
 
 
 class SpectatorBrowserExecutionDiagnosticsTests(unittest.TestCase):
@@ -53,7 +53,7 @@ class SpectatorBrowserExecutionDiagnosticsTests(unittest.TestCase):
 class SpectatorBrowserTests(unittest.TestCase):
     def test_acceptance_delay_requires_a_scenario_that_reaches_acceptance(self):
         import signalfish_spectator_live as launcher
-        for fault in [None, 'viewer-departure', 'host-departure', 'initial-state', 'room-identity']:
+        for fault in [None, 'viewer-departure', 'host-departure', 'viewer-replacement', 'host-replacement', 'initial-state', 'room-identity']:
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as folder:
                 arguments = ['spectator', '--godot', 'unused', '--server', 'unused', '--server-source', 'unused',
                              '--build-receipt', 'unused', '--output', folder, '--browser-viewer', '--acceptance-delay-ms', '1500']
@@ -67,6 +67,44 @@ class SpectatorBrowserTests(unittest.TestCase):
                     else:
                         launcher.main()
                         run.assert_called_once()
+
+    def test_replacement_receipt_binds_control_and_binary_evidence(self):
+        ids = [format(role, '08x') + '-0000-0000-0000-000000000000' for role in range(4)]
+        original = dict(zip(['room', 'host', 'viewer'], ids))
+        for role in ['host', 'viewer']:
+            with self.subTest(role=role):
+                host = role == 'host'
+                control = SimpleNamespace(admission=original, room={'code': 'original'}, viewer={'viewer': original['viewer']},
+                                          received=1, rejected=3, accept=None, done={'complete': True})
+                seats = {'remote': {'replacement_confirmed': 19, 'replacement_uuid': ids[3]}} if host else {'host': {'replacement_confirmed': 16}}
+                observed = {'role': role, 'original': original,
+                            'joined': {'room': ids[0], 'uuid': ids[3], 'code': 'original', 'seated': host},
+                            'row': {'frame': 8, 'sender': ids[3] if host else ids[1], 'sha256': '03' * 32},
+                            'survivorsLive': True, 'socketClosed': True, 'liveAudited': True,
+                            **({'takeEmpty': True} if host else {}),
+                            'firstRejection': {'path': '/room' if host else '/viewer', 'status': 409, 'error': 'occupied'},
+                            'admission': {'status': 400, 'error': 'invalid_admission', 'selected': original},
+                            'replayedAccept': {'status': 403, 'error': 'wrong_lifetime'}}
+                good = {'replacement': observed, 'result': {'frame': 8}}
+                validate_replacement(good, seats, control, role)
+                for group, key, value in [('joined', 'uuid', original[role]), ('joined', 'room', 'foreign'),
+                                          ('firstRejection', 'error', 'unauthorized'), ('replayedAccept', 'status', 200),
+                                          ('admission', 'status', 200), ('admission', 'selected', {'host': ids[3]}),
+                                          ('row', 'sender', original['viewer']), ('row', 'frame', 7), ('row', 'sha256', 'missing')]:
+                    with self.subTest(observation=key):
+                        changed = deepcopy(good)
+                        changed['replacement'][group][key] = value
+                        with self.assertRaises(ValueError):
+                            validate_replacement(changed, seats, control, role)
+                for key in ['survivorsLive', 'socketClosed', 'liveAudited']:
+                    with self.subTest(observation=key):
+                        changed = deepcopy(good)
+                        changed['replacement'][key] = False
+                        with self.assertRaises(ValueError):
+                            validate_replacement(changed, seats, control, role)
+                control.received = 2
+                with self.assertRaisesRegex(ValueError, 'stale replacement control rejection'):
+                    validate_replacement(good, seats, control, role)
 
     @unittest.skipUnless(shutil.which('node'), 'Node is required for acceptance process controls')
     # Value: real Node entrypoint rejects held-frame progress and completion before the application HTTP callback.
@@ -100,16 +138,19 @@ page.goto=async()=>{
   const mode=process.env.FORTRESS_TEST_ACCEPTANCE_MODE;
   window.fortressSpectatorFrame=0;
   window.fortressSpectatorAcceptAcknowledged=false;
-  new window.WebSocket();
+  const socket=new window.WebSocket();
+  const verdict=mode.startsWith('late-audit')?{passed:false,reason:'browser final audit',canonical_final:true}:{passed:true};
   const finish=()=>{
     if(mode==='early-departure')window.fortressSpectatorDepartureReady=true;
     if(mode==='early-success')window.fortressSpectatorResult={passed:true};
+    if(mode==='late-audit-early-verdict')window.fortressSpectatorResult=verdict;
     window.fortressSpectatorAcceptAcknowledged=true;
     window.fortressSpectatorFrame=8;
     window.fortressSpectatorDepartureReady=true;
-    window.fortressSpectatorResult={passed:true};
+    window.fortressSpectatorResult=verdict;
+    if(mode.startsWith('late-audit'))socket.close();
   };
-  if(mode==='no-injection'){finish();return;}
+  if(mode==='no-injection' || mode==='late-audit-no-hold'){finish();return;}
   await route({
     fetch:async()=>{if(mode==='held-progress')window.fortressSpectatorFrame=1;return {};},
     fulfill:async()=>{
@@ -137,18 +178,24 @@ module.exports={chromium:{launch:async()=>browser}};
                                          ('microtask-progress', 'playback advanced before acceptance acknowledgment'),
                                          ('early-departure', 'playback completed before acceptance acknowledgment'),
                                          ('early-success', 'playback completed before acceptance acknowledgment'),
+                                         ('late-audit', None),
+                                         ('late-audit-no-hold', 'acceptance response hold was not observed'),
+                                         ('late-audit-early-verdict', 'playback completed before acceptance acknowledgment'),
                                          ('no-injection', 'acceptance response hold was not observed'),
                                          ('malicious-inspect', 'original acceptance operation failed')]:
+                order = directory / 'order.json'
+                order.unlink(missing_ok=True)
                 environment = {**os.environ, 'FORTRESS_PLAYWRIGHT_PACKAGE': str(package), 'FORTRESS_ACCEPT_DELAY_MS': '1',
-                               'FORTRESS_TEST_ACCEPTANCE_MODE': mode, 'FORTRESS_INSPECT_MARKER': str(marker)}
+                               'FORTRESS_TEST_ACCEPTANCE_MODE': mode, 'FORTRESS_INSPECT_MARKER': str(marker), 'FORTRESS_ORDER_OUTPUT': str(order)}
                 result = subprocess.run(['node', str(source.resolve()), 'http://fixture.invalid', str(runtime)], env=environment,
                                         capture_output=True, encoding='utf-8', timeout=10)
                 with self.subTest(mode=mode):
                     self.assertFalse(marker.exists(), 'custom inspection hook must not run')
-                    self.assertEqual(result.returncode, 0 if expected_error is None else 1)
+                    self.assertEqual(result.returncode, 0 if expected_error is None and mode != 'late-audit' else 1)
                     if expected_error is None:
                         self.assertEqual(result.stderr, '')
                         self.assertEqual(json.loads(result.stdout)['errors'], [])
+                        self.assertEqual(json.loads(order.read_text(encoding='utf-8'))['heldMs'], 1)
                     else:
                         self.assertIn(expected_error, result.stderr)
 
@@ -473,6 +520,47 @@ assert.equal(errors.length,3,'deliberate close must not invent a request failure
             with self.subTest(first=first, second=second), self.assertRaises(ValueError):
                 validate(first, second)
 
+
+    # Value: require exact late SDK rejection, canonical history, and no successful completion acknowledgment.
+    def test_late_sdk_control_requires_the_exact_signal_and_closed_room(self):
+        from spectator_browser import LATE_SIGNALS, validate_late_failure
+        for signal in LATE_SIGNALS:
+            host, browser = self.healthy()
+            seat = {'passed': True, 'frames': 48, 'confirmed': 47, 'seated_players': 2, 'seated_rows': 48, 'seated_relay_receives': 39}
+            host.update(seat, slot=0, exact_first_row_retry=True, exact_first_seated_retry=True,
+                        late_viewer_disconnection=True, late_viewer_departure_frame=48, selected_host='host', selected_viewer='viewer')
+            browser.update(viewerSocketClosed=True, requestFailures=[], donePostCount=0,
+                           seats={'host': host, 'remote': {**seat, 'slot': 1}, 'socketsClosed': True})
+            browser['result'].update(passed=False, reason='browser final audit', canonical_final=True, socket_live_at_rejection=True,
+                                     relay_code=2 if signal == 'spectator_left' else 0, errors=[] if signal == 'spectator_disconnected' else [signal],
+                                     selected_host='host', selected_viewer='viewer')
+            control = SimpleNamespace(accepted_once=True, received=1, done=None)
+            verdict = validate_late_failure(1, browser, control, signal, '')
+            self.assertEqual((verdict['rejected'], verdict['browser_exit_code']), (True, 1))
+            for code, stderr in [(0, ''), (1, 'browser cleanup failed')]:
+                with self.subTest(signal=signal, code=code, stderr=stderr), self.assertRaises(ValueError):
+                    validate_late_failure(code, browser, control, signal, stderr)
+            for controls in [{'accepted_once': False}, {'received': True}, {'done': {'complete': True}}]:
+                bad = SimpleNamespace(**{**vars(control), **controls})
+                with self.subTest(signal=signal, controls=controls), self.assertRaises(ValueError):
+                    validate_late_failure(1, browser, bad, signal, '')
+            for key, value in {'reason': 'browser playback step', 'errors': ['unrelated'], 'canonical_final': 1, 'socket_live_at_rejection': False}.items():
+                changed = {**browser, 'result': {**browser['result'], key: value}}
+                with self.subTest(signal=signal, key=key), self.assertRaises(ValueError):
+                    validate_late_failure(1, changed, control, signal, '')
+            for changes in [{'viewerSocketClosed': False}, {'runnerFailurePhase': 'final'}, {'requestFailures': ['unrelated']}]:
+                with self.subTest(signal=signal, changes=changes), self.assertRaises(ValueError):
+                    validate_late_failure(1, {**browser, **changes}, control, signal, '')
+            for count in [None, False, 1]:
+                with self.subTest(signal=signal, count=count), self.assertRaisesRegex(ValueError, 'attempted a completion POST'):
+                    validate_late_failure(1, {**browser, 'donePostCount': count}, control, signal, '')
+            replacement = {**browser, 'result': {**browser['result'], 'selected_viewer': 'another-viewer'}}
+            with self.assertRaisesRegex(ValueError, 'selected host or viewer identity'):
+                validate_late_failure(1, replacement, control, signal, '')
+            host['late_viewer_disconnection'] = False
+            if signal == 'spectator_disconnected':
+                with self.assertRaisesRegex(ValueError, 'did not stop host publication'):
+                    validate_late_failure(1, browser, control, signal, '')
 
     def test_departure_requires_physical_pause_and_host_continuation(self):
         host = {'passed': True, 'frames': 48, 'seated_players': 2, 'confirmed': 47, 'host_rollbacks': 46,

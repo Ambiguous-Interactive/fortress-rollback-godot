@@ -11,6 +11,7 @@ const { assertJoinedRelayControl, bindRelayServer, createRelayServerReader, exer
   joinRelayReceipts, readRelayWireDiagnostic, relayExpiryRows, validateRelayExpiryFrontier } = require('./native_relay_control.cjs');
 const assert = require('node:assert/strict');
 const { createHash, randomUUID } = require('node:crypto');
+const { rename, writeFile } = require('node:fs/promises');
 const { setImmediate: flush, setTimeout: pause } = require('node:timers/promises');
 const { createHost } = require('./online_host.cjs');
 const { placeFirefox } = require('./webrtc_display.cjs');
@@ -1716,8 +1717,8 @@ function historyFailureEvidence(history, frames, identities) {
 
 async function closeAll(items, close, kind) {
   const settled = await Promise.allSettled(items.map((item, index) =>
-    boundedRoom(() => close(item), CLOSE_MS, `native ${kind} ${index} close`)));
-  return settled.filter(result => result.status === 'rejected').map(result => result.reason);
+    boundedRoom(() => close(item, index), CLOSE_MS, `native ${kind} ${index} close`)));
+  return settled.flatMap((result, index) => result.status === 'rejected' ? [{ kind, index, error: result.reason }] : []);
 }
 
 function armAndWaitForInput(page, route) {
@@ -2071,6 +2072,9 @@ async function run(root, endpoint, mode, players, browserPair, control) {
   const traceRelayWire = control === '--trace-relay-wire' || traceRetention || traceSameLink || traceBrowserReceive;
   const traceScopePath = traceRelayWire && process.env.FORTRESS_RELAY_TRACE_SCOPE;
   const traceReceiptPath = traceScopePath && process.env.FORTRESS_RELAY_TRACE_OUTPUT;
+  const cleanupReceiptPath = traceRelayWire && process.env.FORTRESS_NATIVE_CLEANUP_RECEIPT;
+  const closeHold = process.env.FORTRESS_NATIVE_CLOSE_HOLD;
+  assert.ok(!closeHold || cleanupReceiptPath && browserPair.includes(closeHold), 'close hold requires a traced room with that browser');
   const readRelayServer = traceReceiptPath && createRelayServerReader(traceReceiptPath);
   if (traceChromiumSocket && !readRelayServer) throw new Error('Chromium socket tracing requires a relay trace server');
   if (traceFirefoxFrames && !readRelayServer) throw new Error('Firefox frame tracing requires a relay trace server');
@@ -2107,6 +2111,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
   const chromiumObservers = traceChromiumFrames ? [] : undefined;
   let chromiumFrameSnapshots;
   let chromiumClocks;
+  const cleanupFailures = [];
   let result;
   let failureReceipt;
   let chromiumCapture;
@@ -2584,7 +2589,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
       }
     }
     if (releaseDelay) assertReleaseDelay(releaseTiming, releaseDelay);
-    result = { passed: true, route: mode, players, compared_frames: comparedFrames, browser_peers: browserPeers, bootstrap_ms, armed, stalled, releaseDelay,
+    result = { route: mode, players, compared_frames: comparedFrames, browser_peers: browserPeers, bootstrap_ms, armed, stalled, releaseDelay,
       holdReadyReceived: mixed ? undefined : holdReadyReceived, postRelease, correctionDeadline, engineTurns, relayWire, relayControl,
       relayServer, relayJoined, relayReceive, relayRetention, sameLinkRetention, relayHold: relayHold && await relayHoldReceipt(),
       releaseEvidence: postRelease && relayReleaseEvidence(postRelease, roomIdentities?.uuids, false, { frames: comparedFrames, departureCommands }),
@@ -2694,20 +2699,32 @@ async function run(root, endpoint, mode, players, browserPair, control) {
         chromiumFrameSnapshots[index].cleanup_failed = true;
       })));
     }
-    failures.push(...await closeAll(contexts, context => context.close(), 'context'));
-    failures.push(...await closeAll(browsers, owner => owner.close(), 'browser'));
+    cleanupFailures.push(...await closeAll(contexts, context => context.close(), 'context'));
+    cleanupFailures.push(...await closeAll(browsers, async (owner, index) => {
+      if (result && browserPair[index] === closeHold) {
+        assert.ok(owner.isConnected(), `${closeHold} disconnected before the close hold`);
+        console.error(`Holding connected ${closeHold} process ${index} past its close deadline`);
+        await pause(CLOSE_MS + 2000);
+      }
+      await owner.close();
+    }, 'browser'));
     for (const { socket, upstream } of proxyPairs) {
       socket.destroy();
       upstream.destroy();
     }
-    failures.push(...await closeAll([server], owner => new Promise((resolve, reject) =>
+    cleanupFailures.push(...await closeAll([server], owner => new Promise((resolve, reject) =>
       owner.close(error => error ? reject(error) : resolve())), 'host'));
+    failures.push(...cleanupFailures.map(({ error }) => error));
   }
   const browserReceipt = traceBrowserReceive ? failureReceipt ?? result : undefined;
   const browserReceive = browserReceipt?.relayReceive && refreshRelayReceive(browserReceipt.relayReceive, browserReceipt.relayJoined, relayProxy.snapshot());
   if (chromiumCapture && browserReceipt) {
+    const chromiumIndex = browserPair.indexOf('chromium');
+    const processClosed = chromiumIndex >= 0 && chromiumIndex < browsers.length
+      && !cleanupFailures.some(({ kind, index }) => kind === 'browser' && index === chromiumIndex);
     const recipients = roomIdentities?.uuids.map((uuid, index) => browserPeers[index]?.name === 'chromium' ? uuid.replaceAll('-', '') : null);
-    const observed = await chromiumCapture.finish(new URL(origin).host, browserReceive, recipients, chromiumClocks, failureReceipt?.nativeExpiries, chromiumFrameSnapshots)
+    const observed = await chromiumCapture.finish(processClosed, new URL(origin).host, browserReceive, recipients, chromiumClocks,
+      failureReceipt?.nativeExpiries, chromiumFrameSnapshots)
       .catch(() => ({ status: 'unavailable' }));
     if (failureReceipt?.published_ms !== undefined) console.error(JSON.stringify({ relaySocketFailure: { failure_sha256: failureReceipt.sha256, ...observed } }));
     else if (result) result.relaySocketReceive = observed;
@@ -2720,9 +2737,25 @@ async function run(root, endpoint, mode, players, browserPair, control) {
   }
   await flush();
   if (errors.length) failures.push(new Error(JSON.stringify(errors)));
+  if (result && cleanupFailures.length) {
+    if (cleanupReceiptPath) {
+      const receipt = { ...result, passed: false, phase: 'process cleanup', last_room_phase: phase, browser_close_hold: closeHold,
+        cleanup_errors: cleanupFailures.map(({ kind, index, error }) => ({
+          kind, index, browser: kind === 'browser' ? browserPair[index] : undefined, message: String(error),
+        })), page_errors: errors };
+      const pending = cleanupReceiptPath + '.next';
+      try {
+        await writeFile(pending, JSON.stringify(receipt) + '\n', { flag: 'wx' });
+        await rename(pending, cleanupReceiptPath);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    phase = 'process cleanup';
+  }
   if (failures.length) throw new AggregateError(failures, `native online witness failed in ${phase}`);
   if (omittedReplacement) throw new Error(`missing replacement for pair ${omittedReplacement.join('-')}`);
-  return result;
+  return { passed: true, ...result };
 }
 
 if (require.main === module) {
