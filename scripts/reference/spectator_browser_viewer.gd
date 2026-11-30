@@ -228,7 +228,11 @@ func _run() -> void:
 		var receipt: Dictionary = _history_receipt()
 		receipt["canonical_final"] = canonical_final
 		receipt["relay_code"] = relay_code
-		receipt["socket_live_at_rejection"] = not socket_departed and client.get_connection_state() == Relay.CONNECTED
+		receipt["socket_live_at_rejection"] = JavaScriptBridge.eval(
+			"window.fortressSpectatorSockets.length===1 && window.fortressSpectatorSockets[0].readyState===WebSocket.OPEN"
+		)
+		receipt["selected_host"] = admission.host
+		receipt["selected_viewer"] = viewer_uuid
 		_fail("browser final audit", receipt)
 		return
 	response = await _http("/done", {"complete": true})

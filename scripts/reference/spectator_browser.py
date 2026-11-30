@@ -341,6 +341,8 @@ def validate_late_failure(returncode, browser, control, signal, stderr):
             or browser.get('runnerFailurePhase') is not None or browser.get('requestFailures') != []
             or browser.get('viewerSocketClosed') is not True):
         raise ValueError('exported late SDK control missed its rejection or socket teardown')
+    if type(browser.get('donePostCount')) is not int or browser['donePostCount'] != 0:
+        raise ValueError('exported late SDK control attempted a completion POST')
     seats = browser.get('seats')
     validate_seats(seats, None)
     host = seats['host']
@@ -356,6 +358,10 @@ def validate_late_failure(returncode, browser, control, signal, stderr):
                                              or type(host.get('late_viewer_departure_frame')) is not int
                                              or host['late_viewer_departure_frame'] != 48):
         raise ValueError('exported late spectator_disconnected did not stop host publication')
+    identities = [host.get('selected_host'), host.get('selected_viewer')]
+    if (any(type(identity) is not str or not identity for identity in identities) or identities[0] == identities[1]
+            or identities != [viewer.get('selected_host'), viewer.get('selected_viewer')]):
+        raise ValueError('exported late SDK control lost the selected host or viewer identity')
     if control.accepted_once is not True or type(control.received) is not int or control.received != 1 or control.done is not None:
         raise ValueError('exported late SDK control lost ACCEPT or acknowledged completion')
     return {'late_signal': signal, 'rejected': True, 'browser_exit_code': returncode, 'host': host, 'remote': seats['remote'],

@@ -105,6 +105,7 @@ async function run(failureSignal,registerGuard) {
   const browser = await chromium.launch({headless:true, executablePath:process.env.FORTRESS_CHROMIUM_EXECUTABLE,
     args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   let seats,replacement,tearingDown=false,phase='startup',result,state,departureClosed=false,viewerSocketClosed=false,published=false,version='unknown';
+  let donePostCount=0;
   const errors=[],requestFailures=[],seatedRequestFailures={host:[],remote:[]},progress={},applicationFailures={};
   const observeProgress=(page,role)=>page.on('console', message=>{
     const label=message.text().match(/^FORTRESS_SPECTATOR_STAGE ([a-z][a-z_0-9]{0,52})$/);
@@ -118,6 +119,7 @@ async function run(failureSignal,registerGuard) {
     if(replacement) report.replacement=replacement;
     if(failedPhase){report.runnerFailurePhase=failedPhase;report.stages=progress;report.applicationFailures=applicationFailures;}
     if(seatedRequestFailures.host.length || seatedRequestFailures.remote.length) report.seatedRequestFailures=seatedRequestFailures;
+    if(runtime.late_signal) report.donePostCount=donePostCount;
     const output=JSON.stringify(report,(_key,value)=>typeof value==='string'?redact(value):value);
     published=true;
     process.stdout.write(output);
@@ -145,6 +147,15 @@ async function run(failureSignal,registerGuard) {
     observeErrors(page,errors,()=>tearingDown,{requestFailures,phase:()=>phase,
       expectedConsole:message=>phase==='replacement' && runtime.replacement==='host' && controlRejection(message,runtime.control+'/accept',403)});
     observeProgress(page,'viewer');
+    if(runtime.late_signal) page.on('request',request=>{
+      if(readRequest(request,'method')!=='POST') return;
+      const raw=readRequest(request,'url');
+      if(typeof raw!=='string' || raw.length>4096) return;
+      try {
+        const url=new URL(raw);
+        if(url.origin===runtime.control && url.pathname==='/done') donePostCount++;
+      } catch {}
+    });
     const fault=runtime.browser_fault;
     const rejection=['initial-state','room-identity'].includes(fault);
     const hold=Number(process.env.FORTRESS_ACCEPT_DELAY_MS ?? 0);

@@ -116,6 +116,9 @@ func _run() -> void:
 			return
 	elif not await _wait(_service_final_drain, "viewer final drain rejection"):
 		return
+	if not late_signal.is_empty():
+		receipt["selected_host"] = client.get_player_id()
+		receipt["selected_viewer"] = viewer_uuid
 	if late_signal == "spectator_disconnected":
 		receipt["late_viewer_disconnection"] = late_viewer_disconnection
 		receipt["late_viewer_departure_frame"] = viewer_left_frame

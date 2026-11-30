@@ -517,11 +517,12 @@ assert.equal(errors.length,3,'deliberate close must not invent a request failure
             host, browser = self.healthy()
             seat = {'passed': True, 'frames': 48, 'confirmed': 47, 'seated_players': 2, 'seated_rows': 48, 'seated_relay_receives': 39}
             host.update(seat, slot=0, exact_first_row_retry=True, exact_first_seated_retry=True,
-                        late_viewer_disconnection=True, late_viewer_departure_frame=48)
-            browser.update(viewerSocketClosed=True, requestFailures=[],
+                        late_viewer_disconnection=True, late_viewer_departure_frame=48, selected_host='host', selected_viewer='viewer')
+            browser.update(viewerSocketClosed=True, requestFailures=[], donePostCount=0,
                            seats={'host': host, 'remote': {**seat, 'slot': 1}, 'socketsClosed': True})
             browser['result'].update(passed=False, reason='browser final audit', canonical_final=True, socket_live_at_rejection=True,
-                                     relay_code=2 if signal == 'spectator_left' else 0, errors=[] if signal == 'spectator_disconnected' else [signal])
+                                     relay_code=2 if signal == 'spectator_left' else 0, errors=[] if signal == 'spectator_disconnected' else [signal],
+                                     selected_host='host', selected_viewer='viewer')
             control = SimpleNamespace(accepted_once=True, received=1, done=None)
             verdict = validate_late_failure(1, browser, control, signal, '')
             self.assertEqual((verdict['rejected'], verdict['browser_exit_code']), (True, 1))
@@ -539,6 +540,12 @@ assert.equal(errors.length,3,'deliberate close must not invent a request failure
             for changes in [{'viewerSocketClosed': False}, {'runnerFailurePhase': 'final'}, {'requestFailures': ['unrelated']}]:
                 with self.subTest(signal=signal, changes=changes), self.assertRaises(ValueError):
                     validate_late_failure(1, {**browser, **changes}, control, signal, '')
+            for count in [None, False, 1]:
+                with self.subTest(signal=signal, count=count), self.assertRaisesRegex(ValueError, 'attempted a completion POST'):
+                    validate_late_failure(1, {**browser, 'donePostCount': count}, control, signal, '')
+            replacement = {**browser, 'result': {**browser['result'], 'selected_viewer': 'another-viewer'}}
+            with self.assertRaisesRegex(ValueError, 'selected host or viewer identity'):
+                validate_late_failure(1, replacement, control, signal, '')
             host['late_viewer_disconnection'] = False
             if signal == 'spectator_disconnected':
                 with self.assertRaisesRegex(ValueError, 'did not stop host publication'):
