@@ -67,9 +67,10 @@ class Control:
         return self.origin
 
     def close(self):
-        self.server.shutdown()
+        if self.thread.ident is not None:
+            self.server.shutdown()
+            self.thread.join(timeout=5)
         self.server.server_close()
-        self.thread.join(timeout=5)
         if self.thread.is_alive():
             raise ValueError('control fixture did not stop')
 

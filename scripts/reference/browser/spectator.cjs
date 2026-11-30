@@ -56,6 +56,12 @@ function redact(text) {
   return text.replace(/\b(?:proxy-)?authorization["']?\s*[:=]\s*[^\r\n]*/gi,'Authorization: [redacted]')
     .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi,'Bearer [redacted]');
 }
+function describeFailure(error) {
+  try {
+    const message=error instanceof Error ? error.message : inspect(error,{customInspect:false,getters:false,depth:2,maxStringLength:1024});
+    return redact(message || 'Browser operation failed.').slice(0,1024);
+  } catch {return 'Browser failure diagnostic unavailable.';}
+}
 function reportFailure(error) {
   process.exitCode=1;
   try {console.error(redact(inspect(error,{customInspect:false,getters:false,depth:8,maxStringLength:null})));}
@@ -116,11 +122,16 @@ async function run(failureSignal,registerGuard) {
     const failure=message.text().match(/^FORTRESS_SPECTATOR_FAILURE (.{1,256})$/);
     if(failure) applicationFailures[role]=failure[1];
   });
-  const publish=failedPhase=>{
+  const publish=(failedPhase,failure)=>{
     if(published) return;
     const report={browser:'Chromium',version,result,state,errors,requestFailures,departureClosed,viewerSocketClosed,seats};
     if(replacement) report.replacement=replacement;
-    if(failedPhase){report.runnerFailurePhase=failedPhase;report.stages=progress;report.applicationFailures=applicationFailures;}
+    if(failedPhase){
+      report.runnerFailurePhase=failedPhase;
+      report.runnerFailureMessage=describeFailure(failure);
+      report.stages=progress;
+      report.applicationFailures=applicationFailures;
+    }
     if(seatedRequestFailures.host.length || seatedRequestFailures.remote.length) report.seatedRequestFailures=seatedRequestFailures;
     if(runtime.late_signal) report.donePostCount=donePostCount;
     const output=JSON.stringify(report,(_key,value)=>typeof value==='string'?redact(value):value);
@@ -259,17 +270,23 @@ async function run(failureSignal,registerGuard) {
     version=browser.version();
     await wait(()=>Promise.resolve());
     checkStopped();
-    publish();
+    if (!result || typeof result.passed!=='boolean') throw Error('Malformed spectator page verdict.');
     if (errors.length || result.passed !== true) process.exitCode=1;
+    publish();
   } catch(error) {
     if(!stopState.forwarded) failures.push(error);
     process.exitCode=1;
-    try {publish(phase);} catch(diagnosticError) {failures.push(diagnosticError);}
+    try {publish(phase,error);} catch(diagnosticError) {failures.push(diagnosticError);}
   } finally {
     stopState.active=false;
     clearTimeout(watchdog);
     tearingDown=true;
-    try {await browser.close();} catch(cleanupError) {failures.push(cleanupError);}
+    const exitBeforeClose=process.exitCode || 0;
+    try {await browser.close();} catch(cleanupError) {
+      failures.push(cleanupError);
+      const diagnostic={failure:describeFailure(cleanupError),exit_before_close:exitBeforeClose};
+      process.stderr.write('FORTRESS_SPECTATOR_CLOSE_ERROR '+JSON.stringify(diagnostic)+'\n');
+    }
     // Flush pending rejection handlers before retiring the owner.
     await new Promise(resolve=>setImmediate(resolve));
     stopState.retired=true;

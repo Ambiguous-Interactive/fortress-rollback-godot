@@ -40,10 +40,13 @@ the inner timeout can occur later: include pending work and receipt/status
 gossip needed to distinguish throughput from confirmation stalls. Local passes
 do not supersede CI failures for the same source candidate. A failed rerun
 must never leave a stale success receipt beside logs from its replacement.
-Stage cleanup diagnostics in the invocation's private directory until the source
-and export inventories are verified. Keep completed room observations in the
-failed receipt with their original capture limits. Require the relevant process
-to close before claiming evidence that its shutdown finalizes.
+Publish the terminal verdict atomically after retiring owned processes and
+services. Keep completed room observations and captured identities in failed
+receipts with their original verification limits. Snapshot export identities
+before removal, including when verification after export fails. Carry cleanup
+errors separately from the originating failure. When a browser close error
+changes the child exit code, capture the pre-close code and run the usual
+verdict validator on it before deciding which failure came first.
 Finalize fixtures before declaring a verification snapshot frozen. An intervening
 edit restarts affected fresh-process and source-inventory checks.
 Coordinate one source freeze across parallel agents when launchers fingerprint an entire

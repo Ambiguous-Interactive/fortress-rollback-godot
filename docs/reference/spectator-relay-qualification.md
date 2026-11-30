@@ -179,7 +179,11 @@ Repeat with each pinned engine. The launcher matches the supplied editor bytes
 against its verified release archive. It verifies the server build provenance,
 SDK archive, authored helpers and copied sources before execution, then rechecks
 those identities after stopping the owned server and control service.
-A failed run cannot leave a successful `spectator-live.json` receipt.
+Each run first publishes an `in_progress` receipt and clears its previous logs.
+After teardown, `spectator-live.json` records the terminal verdict. A failed run
+exits nonzero and keeps the failure phase, scenario and hashes available from
+that attempt. If teardown also fails, the receipt records the cleanup error
+with its owner. The browser log retains the observer output and traceback.
 
 The native process opens two seated SDK sockets and one separate read-only
 spectator socket. The production `FortressSignalFishSpectatorHost` sends OFFER,

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run production Fortress spectator adapters over actual SignalFish and authenticated loopback control."""
+from contextlib import ExitStack
 import json
 import hashlib
 import platform
@@ -15,12 +16,11 @@ import tempfile
 
 from fetch import CACHE, ROOT, digest, fetch, load_manifest
 from engine_path import resolve_engine
-from receipt_arguments import ReceiptParser
+from receipt_arguments import OwnedReceiptParser
 from signalfish_probe import inventory
 from signalfish_live_probe import (build_cargo, extract, source_inventory, validate_build_receipt, wait_ready)
 from spectator_control import Control
 import host_capacity
-import local_ownership
 import spectator_browser
 from browser.webrtc_import import freeze_after_import
 
@@ -29,6 +29,7 @@ MARKER = 'FORTRESS_LIVE_SPECTATOR_RESULT '
 FAILURE = 'FORTRESS_LIVE_SPECTATOR_FAILED '
 DEPARTURE = 'FORTRESS_LIVE_SPECTATOR_DEPARTURE '
 LATE_SIGNALS = spectator_browser.LATE_SIGNALS
+LOGS = ['server.log', 'native.log', 'browser-import.log', 'browser-export.log', 'browser.log']
 
 
 def validate_result(returncode, output):
@@ -90,7 +91,7 @@ def verify_engine(engine, data, offline):
 
 
 def main():
-    parser = ReceiptParser(description=__doc__, receipt='spectator-live.json')
+    parser = OwnedReceiptParser(description=__doc__, receipt='spectator-live.json')
     parser.add_argument('--godot', required=True)
     parser.add_argument('--server', required=True, type=Path)
     parser.add_argument('--server-source', required=True, type=Path)
@@ -116,36 +117,103 @@ def main():
     if args.browser_fault and not args.browser_viewer:
         parser.error('--browser-fault requires --browser-viewer')
     args.output.mkdir(parents=True, exist_ok=True)
-    with local_ownership.claim('spectator-live', directory=args.output):
+    with parser.claim_output(args.output):
+        run(args)
+
+
+def publish(receipt, report):
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=receipt.parent, delete=False) as stream:
+        pending = Path(stream.name)
         try:
-            run(args)
+            json.dump(report, stream, indent=2)
+            stream.write('\n')
+            stream.close()
+            pending.replace(receipt)
         finally:
-            host_capacity.release()
+            pending.unlink(missing_ok=True)
+
+
+def retire_server(server):
+    server.terminate()
+    try:
+        server.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        server.kill()
+        server.wait(timeout=5)
+
+
+def retire(failures, owner, close):
+    try:
+        close()
+    except Exception as failure:
+        failures.append((owner, failure))
 
 
 def run(args):
     receipt = args.output / 'spectator-live.json'
-    receipt.write_text(json.dumps({'passed': False, 'failure': 'in_progress'}) + '\n')
+    publish(receipt, {'passed': False, 'failure': 'in_progress'})
+    evidence = {'schema_version': 1, 'negative_control': args.late_signal, 'departure': args.departure,
+                'browser_viewer': args.browser_viewer, 'browser_fault': args.browser_fault,
+                'acceptance_delay_ms': args.acceptance_delay_ms, 'python_version': sys.version, 'phase': 'setup'}
+    cleanup_failures = []
+    started_logs = []
+    try:
+        for name in LOGS:
+            (args.output / name).unlink(missing_ok=True)
+            started_logs.append(name)
+        with ExitStack() as scratch:
+            scratch.callback(retire, cleanup_failures, 'host_capacity', host_capacity.release)
+            witness(args, evidence, cleanup_failures, scratch)
+        evidence['phase'] = 'cleanup'
+        if cleanup_failures:
+            raise cleanup_failures[0][1]
+        evidence['phase'] = 'publication'
+        evidence['logs'] = {name: digest(args.output / name) for name in LOGS
+                            if name == 'server.log' or name.startswith('browser') == args.browser_viewer}
+        publish(receipt, {'passed': True, **{key: value for key, value in evidence.items() if key != 'phase'}})
+    except BaseException as failure:
+        summary = {'passed': False, 'failure': str(failure) or type(failure).__name__, **evidence}
+        if isinstance(failure, spectator_browser.BrowserFailure):
+            if failure.phase:
+                summary['browser_phase'] = failure.phase
+            if failure.cleanup:
+                cleanup_failures.insert(0, ('browser', failure.cleanup))
+        if cleanup_failures:
+            summary['cleanup_failures'] = [{'owner': owner, 'failure': str(error)} for owner, error in cleanup_failures]
+        summary['logs'] = {}
+        for name in started_logs:
+            path = args.output / name
+            try:
+                summary['logs'][name] = digest(path)
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                failure.add_note(f'could not hash {name}: {error}')
+        try:
+            publish(receipt, summary)
+        except Exception as error:
+            failure.add_note(f'could not publish terminal spectator receipt: {error}')
+        raise
+    print(json.dumps({'passed': True, 'receipt': str(receipt), 'result': evidence['result']}))
+
+
+def witness(args, evidence, cleanup_failures, scratch):
     if not host_capacity.acquire_when_free('live-spectator-witness', 900):
         raise ValueError('development host stayed busy before spectator witness')
     data = load_manifest()
     sdk = data['sources']['sdk']
     server_pin = data['sources']['server']
+    evidence.update(sdk_revision=sdk['revision'], server_revision=server_pin['revision'])
     sdk_archive = fetch(sdk['archive'], 'sdk.tar.gz', args.offline)
     server_archive = fetch(server_pin['archive'], 'server.tar.gz', args.offline)
     engine = resolve_engine(args.godot)
     engine_archive, engine_version = verify_engine(engine, data, args.offline)
+    evidence['engine_version'] = engine_version
     server_binary = args.server.resolve()
-    build = json.loads(args.build_receipt.read_text())
-    cargo = build_cargo(build)
     builder_files = {'builder': ROOT / 'scripts/reference/signalfish_build_server.py', 'fetch': ROOT / 'scripts/reference/fetch.py',
                      'pins': ROOT / 'docs/reference/pins.json', 'run': ROOT / 'scripts/reference/run.py',
                      'native_launcher': ROOT / 'scripts/reference/signalfish_live_probe.py', 'sdk_launcher': ROOT / 'scripts/reference/signalfish_probe.py',
-                     'receipt_arguments': ROOT / 'scripts/reference/receipt_arguments.py', 'archive': server_archive,
-                     'cargo': cargo, 'rustc': cargo.with_name('rustc')}
-    server_before = source_inventory(args.server_source)
-    validate_build_receipt(build, server_pin['revision'], server_before, digest(server_binary),
-                           {name: digest(path) for name, path in builder_files.items()}, digest(args.build_receipt.parent / 'build.log'))
+                     'receipt_arguments': ROOT / 'scripts/reference/receipt_arguments.py', 'archive': server_archive}
     sources = {'addon': ROOT / 'addons/fortress_rollback', 'engine': engine, 'server': server_binary, 'sdk_archive': sdk_archive,
                'server_archive': server_archive, 'launcher': Path(__file__).resolve(), 'control': ROOT / 'scripts/reference/spectator_control.py',
                'pins': ROOT / 'docs/reference/pins.json', 'engine_archive': engine_archive,
@@ -161,150 +229,165 @@ def run(args):
         sources['import_freezer'] = ROOT / 'scripts/reference/browser/webrtc_import.py'
         sources['godot_smoke'] = ROOT / 'scripts/reference/godot_smoke.py'
         sources['web_templates'] = ROOT / 'scripts/reference/web_templates.py'
+        sources['owned_process'] = ROOT / 'scripts/reference/owned_process.py'
     for helper in ['engine_path.py', 'local_ownership.py', 'receipt_arguments.py', 'signalfish_live_probe.py', 'signalfish_probe.py', 'run.py']:
         sources['helper/' + helper] = ROOT / 'scripts/reference' / helper
     sources.update({name: ROOT / 'scripts/reference' / name for name in FILES})
     before = inventory(sources)
-    scratch = CACHE / 'scratch'
-    scratch.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='spectator-live-', dir=scratch) as temporary:
-        project = Path(temporary)
-        sdk_source = extract(sdk_archive, sdk, project / 'sdk')
-        server_source = extract(server_archive, server_pin, project / 'server')
-        if source_inventory(server_source) != server_before:
-            raise ValueError('server source differs from verified archive')
-        shutil.copytree(ROOT / 'addons/fortress_rollback', project / 'addons/fortress_rollback')
-        shutil.copytree(sdk_source / 'addons/signal_fish', project / 'addons/signal_fish')
-        for name in FILES + (spectator_browser.FILES if args.browser_viewer else []):
-            shutil.copyfile(sources[name], project / name)
-        (project / 'project.godot').write_text('config_version=5\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
-        config = json.loads((server_source / 'config.example.json').read_text())
-        with socket.socket() as selection:
-            selection.bind(('127.0.0.1', 0))
-            port = selection.getsockname()[1]
-        config['port'] = port
-        config['session'].update(default_topology='relay', enable_webrtc=False, enable_direct=False, enable_ice_pregather=False)
-        config['security']['allowed_apps'][0].update(app_id='fortress-live-relay', app_name='Local spectator witness', max_players_per_room=8,
-                                                   rate_limit_per_minute=100000)
-        server_config = project / 'server-config.json'
-        server_config.write_text(json.dumps(config))
-        authored_paths = {'addon': project / 'addons/fortress_rollback', 'sdk': project / 'addons/signal_fish',
-                          **{name: project / name for name in FILES + (spectator_browser.FILES if args.browser_viewer else [])}}
-        staged_authored = inventory(authored_paths)
-        for name, value in staged_authored.items():
-            if name.startswith('addon/') or name in FILES + spectator_browser.FILES:
-                if before.get(name) != value:
-                    raise ValueError('copied witness source differs before import')
-        if inventory({'sdk': sdk_source / 'addons/signal_fish'}) != {
-                name: value for name, value in staged_authored.items() if name.startswith('sdk/')}:
-            raise ValueError('copied SDK source differs before import')
-        export_server = None
-        browser_environment = None
-        template_artifacts = {}
+    evidence['sources'] = before
+    server_before = evidence['server_source'] = source_inventory(args.server_source)
+    build = json.loads(args.build_receipt.read_text())
+    cargo = build_cargo(build)
+    tool_paths = {'build_cargo': cargo, 'build_rustc': cargo.with_name('rustc')}
+    sources.update(tool_paths)
+    before.update(inventory(tool_paths))
+    builder_hashes = {name: before['build_' + name] for name in [*builder_files, 'cargo', 'rustc']}
+    validate_build_receipt(build, server_pin['revision'], server_before, before['server'], builder_hashes, before['build_log'])
+    scratch_dir = CACHE / 'scratch'
+    scratch_dir.mkdir(parents=True, exist_ok=True)
+    temporary = tempfile.TemporaryDirectory(prefix='spectator-live-', dir=scratch_dir)
+    scratch.callback(retire, cleanup_failures, 'project', temporary.cleanup)
+    project = Path(temporary.name)
+    sdk_source = extract(sdk_archive, sdk, project / 'sdk')
+    server_source = extract(server_archive, server_pin, project / 'server')
+    if source_inventory(server_source) != server_before:
+        raise ValueError('server source differs from verified archive')
+    shutil.copytree(ROOT / 'addons/fortress_rollback', project / 'addons/fortress_rollback')
+    shutil.copytree(sdk_source / 'addons/signal_fish', project / 'addons/signal_fish')
+    for name in FILES + (spectator_browser.FILES if args.browser_viewer else []):
+        shutil.copyfile(sources[name], project / name)
+    (project / 'project.godot').write_text('config_version=5\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
+    config = json.loads((server_source / 'config.example.json').read_text())
+    with socket.socket() as selection:
+        selection.bind(('127.0.0.1', 0))
+        port = selection.getsockname()[1]
+    config['port'] = port
+    config['session'].update(default_topology='relay', enable_webrtc=False, enable_direct=False, enable_ice_pregather=False)
+    config['security']['allowed_apps'][0].update(app_id='fortress-live-relay', app_name='Local spectator witness', max_players_per_room=8,
+                                               rate_limit_per_minute=100000)
+    server_config = project / 'server-config.json'
+    server_config.write_text(json.dumps(config))
+    authored_paths = {'addon': project / 'addons/fortress_rollback', 'sdk': project / 'addons/signal_fish',
+                      **{name: project / name for name in FILES + (spectator_browser.FILES if args.browser_viewer else [])}}
+    staged_authored = inventory(authored_paths)
+    for name, value in staged_authored.items():
+        if name.startswith('addon/') or name in FILES + spectator_browser.FILES:
+            if before.get(name) != value:
+                raise ValueError('copied witness source differs before import')
+    if inventory({'sdk': sdk_source / 'addons/signal_fish'}) != {
+            name: value for name, value in staged_authored.items() if name.startswith('sdk/')}:
+        raise ValueError('copied SDK source differs before import')
+    export_server = None
+    template_artifacts = {}
+    with ExitStack() as resources:
         if args.browser_viewer:
+            evidence['phase'] = 'export'
             arch = {'aarch64': 'arm64', 'x86_64': 'x86_64'}[platform.machine()]
-            exported, browser_environment, browser_sources = spectator_browser.prepare(
-                project, engine, engine_version, data, arch, args.offline, args.output, authored_paths, staged_authored)
             template_name = f'Godot_v{engine_version}-stable_export_templates.tpz'
             template_artifacts[template_name] = data['artifacts'][template_name]
+            evidence['template_artifacts'] = template_artifacts
+            try:
+                exported, browser_environment, browser_sources = spectator_browser.prepare(
+                    project, engine, engine_version, data, arch, args.offline, args.output, authored_paths, staged_authored, evidence)
+            except Exception as failure:
+                partial_export = project / 'export'
+                if partial_export.is_dir():
+                    try:
+                        evidence['exported'] = inventory({'web_export': partial_export})
+                    except (OSError, ValueError) as error:
+                        failure.add_note(f'could not hash partial export: {error}')
+                raise
+            evidence['exported'] = inventory({'web_export': exported})
             sources.update(browser_sources)
             expanded = inventory(sources)
             if any(expanded.get(name) != value for name, value in before.items()):
                 raise ValueError('spectator witness inputs changed during browser preparation')
             before = expanded
+            evidence['sources'] = before
+            evidence.pop('browser_tools', None)
             export_server = spectator_browser.ExportServer(exported)
+            resources.callback(retire, cleanup_failures, 'export', export_server.close)
             export_server.start()
+        evidence['phase'] = 'startup'
         control = Control(allowed_origin=export_server.url if export_server else None)
-        try:
-            url = control.start()
-            runtime = {'endpoint': f'ws://127.0.0.1:{port}/v3/ws', 'control': url, 'host_token': control.host_token,
-                       'viewer_token': control.viewer_token, 'identity': secrets.token_hex(32), 'key': secrets.token_hex(32), 'browser_fault': args.browser_fault}
-            if args.browser_fault in spectator_browser.REPLACEMENTS:
-                runtime['browser_fault'] = spectator_browser.REPLACEMENTS[args.browser_fault]
-                runtime['replacement'] = args.browser_fault.removesuffix('-replacement')
-            if args.browser_viewer:
-                runtime['session'] = secrets.token_hex(16)
-                if args.late_signal:
-                    runtime['late_signal'] = args.late_signal
-            runtime_path = project / 'runtime.json'
-            runtime_path.write_text(json.dumps(runtime))
-            runtime_path.chmod(0o600)
-            executed = {'addon': project / 'addons/fortress_rollback', 'sdk': project / 'addons/signal_fish',
-                        **{name: project / name for name in FILES + (spectator_browser.FILES if args.browser_viewer else [])},
-                        'project': project / 'project.godot', 'runtime': runtime_path, 'server_config': server_config}
-            if args.browser_viewer:
-                executed.update({'web_export': exported, 'scene': project / 'main.tscn', 'export_preset': project / 'export_presets.cfg'})
-            frozen = inventory(executed)
-            if args.browser_viewer:
-                freeze_after_import(authored_paths, staged_authored)
-            elif inventory(authored_paths) != staged_authored:
-                raise ValueError('staged native sources changed')
-            environment = {'PATH': os.environ.get('PATH', ''), 'SIGNAL_FISH_CONFIG_JSON': json.dumps(config), 'RUST_LOG': 'error'}
-            with (args.output / 'server.log').open('wb') as server_log:
-                server = subprocess.Popen([str(server_binary)], env=environment, stdout=server_log, stderr=subprocess.STDOUT)
-                try:
-                    wait_ready(server, port)
-                    if args.browser_viewer:
-                        result = spectator_browser.execute(
-                            runtime_path, export_server.url, browser_environment, args.output, control,
-                            args.browser_fault or args.late_signal, args.acceptance_delay_ms)
-                        if (not args.late_signal and args.browser_fault not in ['initial-state', 'room-identity']
-                                and (control.received < 1 or control.done is None)):
-                            raise ValueError('browser authenticated acceptance or completion missing')
-                    else:
-                        command = [str(engine), '--headless', '--path', str(project), '--script', 'res://signalfish_spectator_live.gd', '--', str(runtime_path)]
-                        if args.late_signal:
-                            command.append(args.late_signal)
-                        elif args.departure:
-                            command.append(args.departure)
-                        try:
-                            process = subprocess.run(command, capture_output=True, timeout=75)
-                        except subprocess.TimeoutExpired as failure:
-                            (args.output / 'native.log').write_bytes((failure.stdout or b'') + (failure.stderr or b''))
-                            raise ValueError('live spectator process deadline') from failure
-                        if server.poll() is not None:
-                            raise ValueError('owned server exited during spectator witness')
-                        output = process.stdout + process.stderr
-                        (args.output / 'native.log').write_bytes(output)
-                        text = output.decode('utf-8')
-                        if args.departure:
-                            result = validate_departure(process.returncode, text, args.departure)
-                        else:
-                            result = validate_late_failure(process.returncode, text, args.late_signal) if args.late_signal else validate_result(process.returncode, text)
-                        if control.received < 1 or control.rejected < 2:
-                            raise ValueError('authenticated control or rejection controls missing')
-                    if server.poll() is not None:
-                        raise ValueError('owned server exited during spectator witness')
-                    if before != inventory(sources) or frozen != inventory(executed) or source_inventory(args.server_source) != server_before:
-                        raise ValueError('live witness sources or runtime changed')
-                finally:
-                    server.terminate()
-                    try:
-                        server.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        server.kill()
-                        server.wait(timeout=5)
-        finally:
-            control.close()
-            if export_server:
-                export_server.close()
-        if args.browser_fault in ['initial-state', 'room-identity']:
-            spectator_browser.validate_no_acceptance(control)
+        resources.callback(retire, cleanup_failures, 'control', control.close)
+        url = control.start()
+        runtime = {'endpoint': f'ws://127.0.0.1:{port}/v3/ws', 'control': url, 'host_token': control.host_token,
+                   'viewer_token': control.viewer_token, 'identity': secrets.token_hex(32), 'key': secrets.token_hex(32), 'browser_fault': args.browser_fault}
+        if args.browser_fault in spectator_browser.REPLACEMENTS:
+            runtime['browser_fault'] = spectator_browser.REPLACEMENTS[args.browser_fault]
+            runtime['replacement'] = args.browser_fault.removesuffix('-replacement')
+        if args.browser_viewer:
+            runtime['session'] = secrets.token_hex(16)
+            if args.late_signal:
+                runtime['late_signal'] = args.late_signal
+        runtime_path = project / 'runtime.json'
+        runtime_path.write_text(json.dumps(runtime))
+        runtime_path.chmod(0o600)
+        executed = {'addon': project / 'addons/fortress_rollback', 'sdk': project / 'addons/signal_fish',
+                    **{name: project / name for name in FILES + (spectator_browser.FILES if args.browser_viewer else [])},
+                    'project': project / 'project.godot', 'runtime': runtime_path, 'server_config': server_config}
+        if args.browser_viewer:
+            executed.update({'web_export': exported, 'scene': project / 'main.tscn', 'export_preset': project / 'export_presets.cfg'})
+        frozen = inventory(executed)
+        evidence['executed'] = frozen
+        evidence.pop('exported', None)
+        if args.browser_viewer:
+            freeze_after_import(authored_paths, staged_authored)
+        elif inventory(authored_paths) != staged_authored:
+            raise ValueError('staged native sources changed')
+        environment = {'PATH': os.environ.get('PATH', ''), 'SIGNAL_FISH_CONFIG_JSON': json.dumps(config), 'RUST_LOG': 'error'}
+        server_log = (args.output / 'server.log').open('wb')
+        resources.callback(retire, cleanup_failures, 'relay_log', server_log.close)
+        server = subprocess.Popen([str(server_binary)], env=environment, stdout=server_log, stderr=subprocess.STDOUT)
+        resources.callback(retire, cleanup_failures, 'relay', lambda: retire_server(server))
+        wait_ready(server, port)
+        evidence['phase'] = 'browser' if args.browser_viewer else 'native'
+        if args.browser_viewer:
+            result = spectator_browser.execute(
+                runtime_path, export_server.url, browser_environment, args.output, control,
+                args.browser_fault or args.late_signal, args.acceptance_delay_ms)
+            if (not args.late_signal and args.browser_fault not in ['initial-state', 'room-identity']
+                    and (control.received < 1 or control.done is None)):
+                raise ValueError('browser authenticated acceptance or completion missing')
+        else:
+            command = [str(engine), '--headless', '--path', str(project), '--script', 'res://signalfish_spectator_live.gd', '--', str(runtime_path)]
+            if args.late_signal:
+                command.append(args.late_signal)
+            elif args.departure:
+                command.append(args.departure)
+            try:
+                process = subprocess.run(command, capture_output=True, timeout=75)
+            except subprocess.TimeoutExpired as failure:
+                (args.output / 'native.log').write_bytes((failure.stdout or b'') + (failure.stderr or b''))
+                raise ValueError('live spectator process deadline') from failure
+            if server.poll() is not None:
+                raise ValueError('owned server exited during spectator witness')
+            output = process.stdout + process.stderr
+            (args.output / 'native.log').write_bytes(output)
+            text = output.decode('utf-8')
+            if args.departure:
+                result = validate_departure(process.returncode, text, args.departure)
+            else:
+                result = validate_late_failure(process.returncode, text, args.late_signal) if args.late_signal else validate_result(process.returncode, text)
+            if control.received < 1 or control.rejected < 2:
+                raise ValueError('authenticated control or rejection controls missing')
+        evidence.update(phase='validation', result=result)
+        if server.poll() is not None:
+            raise ValueError('owned server exited during spectator witness')
         if before != inventory(sources) or frozen != inventory(executed) or source_inventory(args.server_source) != server_before:
-            raise ValueError('live witness inputs changed before publication')
-        logs = ['server.log', 'browser-import.log', 'browser-export.log', 'browser.log'] if args.browser_viewer else ['server.log', 'native.log']
-        receipt.write_text(json.dumps({'passed': True, 'schema_version': 1, 'result': result, 'sources': before,
-                                      'logs': {name: digest(args.output / name) for name in logs},
-                                      'executed': frozen, 'server_source': server_before, 'sdk_revision': sdk['revision'], 'server_revision': server_pin['revision'],
-                                      'engine_version': engine_version, 'python_version': sys.version, 'negative_control': args.late_signal, 'departure': args.departure,
-                                      'browser_viewer': args.browser_viewer, 'browser_fault': args.browser_fault, 'template_artifacts': template_artifacts,
-                                      'control_accepts': control.received, 'control_rejections': control.rejected,
-                                      'limitations': ['Loopback test admission uses per-run bearer capabilities, not a production identity provider.',
-                                                      ('Exported Chromium seats and viewer use separate browser contexts and SDK sockets.'
-                                                       if args.browser_viewer else
-                                                       'Native single-process host/viewer with injected seated remote inputs.')
-                                                      ]}, indent=2) + '\n')
-        print(json.dumps({'passed': True, 'receipt': str(receipt), 'result': result}))
+            raise ValueError('live witness sources or runtime changed')
+    if cleanup_failures:
+        evidence['phase'] = 'cleanup'
+        raise cleanup_failures[0][1]
+    if args.browser_fault in ['initial-state', 'room-identity']:
+        spectator_browser.validate_no_acceptance(control)
+    if before != inventory(sources) or frozen != inventory(executed) or source_inventory(args.server_source) != server_before:
+        raise ValueError('live witness inputs changed before publication')
+    evidence.update(template_artifacts=template_artifacts, control_accepts=control.received, control_rejections=control.rejected,
+                    limitations=['Loopback test admission uses per-run bearer capabilities, not a production identity provider.',
+                                 ('Exported Chromium seats and viewer use separate browser contexts and SDK sockets.' if args.browser_viewer else
+                                  'Native single-process host/viewer with injected seated remote inputs.')])
 
 
 if __name__ == '__main__':
