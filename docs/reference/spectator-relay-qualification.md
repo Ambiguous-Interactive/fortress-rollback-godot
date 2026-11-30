@@ -312,8 +312,9 @@ Both engine pins run this cell in CI. A mutation disabling only the selected-hos
 lifetime callback must fail the before-poll playback check; later polling cannot
 supply the immediate-callback evidence.
 
-This is viewer browser acceptance, not the complete #245 witness. The host and
-second seated client remain native; remote seated game inputs still use an
-injected schedule. Exported host gameplay, actual remote seated input transport,
-replacement and additional browsers remain unqualified. The loopback bearer
-fixture remains development tooling; applications own production identity policy.
+The Chromium qualification covers two seated players and one viewer on both
+engine pins. Same-room replacement and late exported SDK events are tracked in
+[#600](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/600).
+The [browser matrix](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/39)
+tracks additional browser and player-count coverage. The application owns its
+production identity policy.
