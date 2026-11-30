@@ -10,6 +10,12 @@ Verify 46325585502 succeeded on that head. The open PR list was empty.
 | A workflow can log a requested flag while launching the job without it. | The first test still passed when a receive tracing flag was printed in setup. The revised test fails that mutation and captures the complete launcher arguments. | Validate dispatch inputs before building and assert the executed argument list. [Workflow tests](../../scripts/tests/test_workflow_tiers.py) |
 | A browser can complete registration while a host rejects a valid HTTP pending response. | The host waited on `/viewer` with status 202 while the viewer registered. Both engine pins printed `status type=3 equality=true membership=false` for parsed HTTP status. | [GDScript runtime facts](../knowledge/gdscript-runtime.md) records the numeric distinction. The [spectator room guide](../../docs/reference/spectator-relay-qualification.md#exported-chromium-spectator-room) replaces the native-seat description. |
 
+The editor, formatter and linter already specified 180 columns. A probe
+using the formatter's default 100-column width reported
+`1 file would be reformatted`. With the tracked root `gdformatrc`, it
+reported `1 file would be left unchanged`. The style skill now points
+to the tracked configuration.
+
 The focused delay-two traces matched byte for byte on both pins. The two
 scheduling mutations failed at transitions 1 and 57. The 16 local relay
 cells passed without a natural expiry. The verified archive phases still
