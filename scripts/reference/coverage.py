@@ -66,7 +66,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fetch
 import python_coverage
 from inventory import (
-    IDENTITY_PATTERN, REPO, executed_suite_cases, identity_error, inventory_matches, missing_native_cases, registered_suite_cases,
+    IDENTITY_PATTERN, REPO, checkout_commit, executed_suite_cases, identity_error, inventory_matches, missing_native_cases, registered_suite_cases,
     release_decision_errors, result_bundle_errors, scan_contents, scoped_decisions,
 )
 
@@ -267,12 +267,15 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
     supported, malformed = supported_decisions(decisions, scopes, scoped_inventory)
     for key in malformed:
         reasons.append(f'coverage decision without applicable port-test identities: {key}')
+    if not supported and not malformed:
+        reasons.append('ledger has no supported coverage claims')
+    commit = checkout_commit() if supported else None
+    pins_digest = digest_bytes(fetch.MANIFEST.read_bytes()) if commit else None
     native_cases, invalid_mappings = resolve_mappings(supported, godot, gate_engine)
     registered = memoize(python_coverage.registered_cases)
 
     spectator_results = {}
     verified = set()
-    candidate = None
     for key, identities in supported:
         for identity in identities:
             if problem := invalid_mappings.get(identity):
@@ -320,9 +323,6 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
                 reasons.append(f'{key}: {identity} artifact {name} digest drift '
                                f'(recorded {recorded}, actual {actual})')
                 continue
-            if candidate is None:
-                commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, encoding='utf-8').strip()
-                candidate = commit, digest_bytes(fetch.MANIFEST.read_bytes())
             def spectator(receipt):
                 if actual not in spectator_results:
                     original_path = sys.path[:]
@@ -335,7 +335,7 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
                         sys.path[:] = original_path
                 return spectator_results[actual]
 
-            receipt_failures = receipt_errors(artifact_bytes, f'{key}: {name}', identity, *candidate, gate_engine, entry['seed'],
+            receipt_failures = receipt_errors(artifact_bytes, f'{key}: {name}', identity, commit, pins_digest, gate_engine, entry['seed'],
                                               native_cases=native_cases, registered=registered, spectator=spectator)
             if receipt_failures:
                 reasons.extend(receipt_failures)
@@ -357,8 +357,8 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
             reasons.append('audit-complete flag set with an entirely pending ledger')
     elif unverified_keys:
         reasons.append('unverified supported decisions: ' + ', '.join(unverified_keys))
-    elif not supported and not malformed:
-        reasons.append('ledger has no supported coverage claims')
+    if commit is not None and checkout_commit() != commit:
+        raise ValueError('the checkout changed during coverage verification')
     return not reasons, reasons, len(verified)
 
 

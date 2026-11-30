@@ -222,11 +222,24 @@ class PortTestBindingTests(unittest.TestCase):
         second = "pressured_handshake_expiry"
         first_receipt, second_receipt = self.bundle(), self.bundle(case=second)
         complete_receipt = self.bundle(runs=first_receipt["runs"] + second_receipt["runs"])
-        ledger = self.ledger_with(self.SUITE)
-        with patch.object(inventory, "registered_suite_cases", return_value={self.SUITE: [self.CASE, second]}):
+        ledger = self.ledger_with()
+        family = "fortress:src/queue.rs"
+        ledger["inventory"]["records"] = [{"id": family, "markers": [["test_attribute", 1, "#[test]"]],
+                                           "source_revision": self.COMMIT, "source_sha256": self.PINS}]
+        ledger["decisions"][family]["scopes"] = {
+            "whole-suite": {"status": "covered", "applicability": "supported", "port_test_ids": [self.SUITE],
+                            "rationale": "The full native suite covers the scope.",
+                            "review": {"revision": self.COMMIT, "reviewer": "test", "evidence": self.SUITE},
+                            "source_sha256": self.PINS, "source_markers": [1]},
+        }
+        with (patch.object(inventory, "editor_version", return_value=first_receipt["engine"]),
+              patch.object(inventory, "registered_suite_cases", return_value={self.SUITE: [self.CASE, second]})):
             errors = self.bound_errors(ledger, [first_receipt, second_receipt])
-            self.assertTrue(any("not executed and passed" in error for error in errors), errors)
+            self.assertTrue(any("whole-suite:" in error and "not executed and passed" in error for error in errors), errors)
             self.assertEqual([], self.bound_errors(ledger, [complete_receipt]))
+            foreign = self.bundle(engine="4.7.2.stable.official")
+            self.assertEqual([], self.bound_errors(ledger, [foreign, complete_receipt]))
+            self.assertEqual([], self.bound_errors(ledger, [complete_receipt, foreign]))
 
 
 if __name__ == "__main__":

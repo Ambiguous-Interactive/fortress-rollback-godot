@@ -45,10 +45,21 @@ class CoverageVerifierTests(unittest.TestCase):
         manifest = patch.object(coverage.fetch, 'load_manifest', return_value={'sources': {'fortress': pin}})
         cases = patch.object(coverage, 'registered_suite_cases', side_effect=lambda suites, *_: {
             suite: ['loss_ack', 'ownership'] for suite in suites})
+        checkout = patch.object(coverage, 'checkout_commit', return_value=self.commit)
         manifest.start()
         cases.start()
+        checkout.start()
         self.addCleanup(manifest.stop)
         self.addCleanup(cases.stop)
+        self.addCleanup(checkout.stop)
+
+    def test_checkout_change_invalidates_passed_receipt(self):
+        artifact = self.receipt_bytes()
+        with tempfile.TemporaryDirectory() as folder:
+            ledger, bundle, artifacts = self.make_bundle(folder, results=[self.result(artifact_bytes=artifact)])
+            with patch.object(coverage, 'checkout_commit', side_effect=[self.commit, ValueError('clean checkout required')]):
+                with self.assertRaisesRegex(ValueError, 'clean checkout required'):
+                    self.verify(ledger, bundle, artifacts)
 
     @classmethod
     def setUpClass(cls):
@@ -480,6 +491,17 @@ class CoverageVerifierTests(unittest.TestCase):
             ledger, bundle, artifacts = self.make_bundle(
                 folder, results=[self.result(artifact_bytes=artifact)], audit_complete=True, ledger_decisions=decisions)
             self.assertEqual(coverage.verify(ledger, bundle, artifacts, cache=self.cache, release=True), (True, [], 1))
+
+    def test_release_requires_at_least_one_executed_coverage_claim(self):
+        excluded = {'status': 'not-applicable', 'applicability': 'excluded', 'port_test_ids': [],
+                    'rationale': 'Reviewed outside the supported scope.',
+                    'review': {'revision': REVISION, 'reviewer': 'test', 'evidence': 'Pinned source audit'}}
+        with tempfile.TemporaryDirectory() as folder:
+            decisions = {'fortress:src/queue.rs': excluded, 'fortress:src/idle.rs': excluded}
+            ledger, bundle, artifacts = self.make_bundle(folder, results=[], audit_complete=True, ledger_decisions=decisions)
+            verified, reasons, _ = self.verify(ledger, bundle, artifacts)
+            self.assertFalse(verified)
+            self.assertIn('ledger has no supported coverage claims', reasons)
 
     # Data-driven mutation table over issue #55's hostile shapes: each row
     # mutates exactly one evidence property and must fail for its own reason.

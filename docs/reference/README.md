@@ -212,7 +212,9 @@ has zero changed, added, deleted, renamed, or flagged paths.
 [Archive rules](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/blob/95efd25218583768737735d7a7831b92ff81a290/.gitattributes) ·
 [SDK drift stream](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/388)
 
-Reproduce the archive comparison from this manifest into a fresh directory:
+Use the review's [pinned manifest](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/blob/19df2118e2a96163b0bc928dd1f9e7146af3f272/docs/reference/pins.json)
+in an isolated checkout to reproduce the comparison. Run the report into a
+fresh directory.
 
 ```sh
 python3 scripts/reference/drift_report.py --stage --source sdk \
@@ -221,7 +223,11 @@ python3 scripts/reference/drift_report.py --stage --source sdk \
 ```
 
 The report digest is `88a1c19162a2fccca916a31c8d0bf6c4fe3b9f5da48bd5e40a5b6d3ebc6ea92f`.
+The reviewed archive SHA-256 is `33187cf315acc5b301cb91255308ba8c31b5297c4c296e07b2aaf24f3d20b93f`.
 The candidate archive SHA-256 is `7bef371fb179b3b2df1f0fc84e77305579c2bb074ee10f3cddef7049668dcf81`.
+Its download and root are
+[`95efd252`](https://codeload.github.com/Ambiguous-Interactive/signal-fish-client-godot/tar.gz/95efd25218583768737735d7a7831b92ff81a290)
+and `signal-fish-client-godot-95efd25218583768737735d7a7831b92ff81a290`.
 The SDK probe passed with both archives on Linux arm64 with Godot 4.3 and
 4.7.2. For each editor the probe executed identical addon files and matched
 all 76, 152, and 304 confirmed player-frame comparisons in the injected
@@ -295,7 +301,8 @@ only when every `port_test_ids` entry names a result that passed and
 completed at the ledger's pinned source revision, on the bundle's declared
 engine gate, with its cited artifact present in the evidence directory and
 byte-identical to its recorded digest. The artifact must be a passing launcher
-receipt for the checkout commit and pins. For native Godot tests, the receipt
+receipt for the checkout commit and pins. Verify it from a clean checkout of
+the recorded commit. For native Godot tests, the receipt
 must include the mapped case or every case independently listed for the mapped
 suite at the declared engine and seed. Pass
 `--godot` for the executable that lists native cases on that engine gate.
