@@ -12,6 +12,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -28,9 +29,9 @@ PARALLEL = ROOT / 'scripts/oracle/parallel_launchers.py'
 
 # Package-acquisition commands whose failure class (#349 APT mirror hangs) needs
 # the bounded retry wrapper. Counts are per workflow file.
-ACQUISITION = re.compile(r'playwright install-deps|apt-get install -y')
+ACQUISITION = re.compile(r'\binstall-deps\b|apt-get install -y')
 QUALIFY_ACQUISITIONS = 4
-NIGHTLY_ACQUISITIONS = 6
+NIGHTLY_ACQUISITIONS = 7
 # The qualify ownership matrix keeps the whole Chromium axis: both engine pins,
 # both phases, five minimum-pin parts and four current-pin parts.
 QUALIFY_CHROMIUM_PARTS = 18
@@ -445,7 +446,7 @@ xvfb-run() {
         self.assertNotIn('pull_request:', text)
         self.assertEqual(len(re.findall(r'^\s*- \{version: "[^"]+", browser: firefox,', text, re.MULTILINE)), NIGHTLY_FIREFOX_PARTS)
         transport = '\n'.join(job_blocks(text)['signalfish'])
-        self.assertIn('pair: [firefox, chromium-firefox]', transport)
+        self.assertIn('["firefox", "chromium-firefox"]', transport)
         self.assertIn('nightly-signalfish-${{ matrix.pair }}-results-${{ matrix.version }}-${{ matrix.part }}', transport)
         self.assertIn('--browser-pair "$BROWSER_PAIR"', transport)
         self.assertIn('spectator_launch.py', text)
@@ -461,14 +462,14 @@ xvfb-run() {
 
     def test_nightly_mixed_browser_jobs_run_asymmetric_recording(self):
         transport = '\n'.join(job_blocks(active_lines(read(NIGHTLY)))['signalfish'])
-        step = transport.split('      - name: Verify real browser WebRTC on the pinned engine\n', 1)[1].split('      - uses:', 1)[0]
+        step = transport.split('      - name: Verify real browser WebRTC on the pinned engine\n', 1)[1].split('      - name:', 1)[0]
         commands = step.split('        run: |\n', 1)[1]
         mock = 'xvfb-run() { printf "%s\\n" "$@"; }\n'
         godot = json.loads(read(ROOT / 'docs/reference/pins.json'))['godot']
-        axes = dict(re.findall(r'^        (version|part|pair): \[([^\n]+)\]$', transport, re.MULTILINE))
-        versions = json.loads(f"[{axes['version']}]")
-        parts = axes['part'].split(', ')
-        pairs = axes['pair'].split(', ')
+        versions = json.loads(re.search(r'^        version: (\[[^\n]+\])$', transport, re.MULTILINE)[1])
+        axes = self.recording_axes(transport)
+        parts = axes['part'][1]
+        pairs = axes['pair'][1]
         self.assertCountEqual(versions, [godot['minimum'], godot['current_stable']])
         self.assertCountEqual(parts, ['direct', 'mixed'])
         self.assertCountEqual(pairs, ['firefox', 'chromium-firefox'])
@@ -487,6 +488,69 @@ xvfb-run() {
                         self.assertEqual(args[args.index('--version') + 1], version)
                         self.assertEqual(args.count('--label=recording-asymmetric'), int(part == 'mixed'))
                         self.assertEqual(args.count('--label=recording-pressure'), int(part == 'mixed' and pair == 'firefox'))
+
+    @staticmethod
+    def recording_axes(transport):
+        pattern = r"^        (part|pair): \$\{\{ fromJSON\(inputs\.webkit_recording && '([^']+)' \|\| '([^']+)'\) \}\}$"
+        return {name: (json.loads(focused), json.loads(normal)) for name, focused, normal in re.findall(pattern, transport, re.MULTILINE)}
+
+    # Value: protects=hosted recording and controls; fails_when=a failed primary probe is hidden by tee or controls are skipped; why_new=manual axis; seam=workflow shell
+    def test_webkit_dispatch_fails_closed_and_keeps_controls(self):
+        text = active_lines(read(NIGHTLY))
+        jobs = {name: '\n'.join(lines) for name, lines in job_blocks(text).items()}
+        self.assertRegex(text, r'(?m)^      webkit_recording:\n        description: .*\n        type: boolean\n        default: false$')
+        for name in ('ownership', 'models'):
+            self.assertIn('if: ${{ !inputs.webkit_recording }}', jobs[name])
+        transport = jobs['signalfish']
+        self.assertEqual(self.recording_axes(transport), {
+            'part': (['recording'], ['direct', 'mixed']),
+            'pair': (['webkit'], ['firefox', 'chromium-firefox']),
+        })
+        self.assertIn("if: matrix.pair != 'webkit'", transport)
+        step = transport.split('      - name: Verify stock WebKit rendering and recording controls\n', 1)[1].split('      - uses:', 1)[0]
+        self.assertIn("if: matrix.pair == 'webkit'", step)
+        self.assertIn('shell: bash', step)
+        commands = step.split('        run: |\n', 1)[1]
+        mock = """
+        uname() { printf 'x86_64\\n'; }
+        lsb_release() { printf '24.04\\n'; }
+        lscpu() { :; }
+        dpkg-query() { :; }
+        xvfb-run() {
+          test "$*" != "${*#*1920x1080x24}" || return 2
+          if [[ "${DISPLAY_FAIL}" == 1 && "${@: -1}" == webkit-pinned ]]; then return 8; fi
+          shift 3
+          "$@"
+        }
+        xdpyinfo() { printf 'dimensions: 1920x1080\\n'; }
+        python3() {
+          printf 'probe %s\\n' "$*"
+          printf '%s\\n' '{"probe_started":true}' > "${@: -1}/signalfish-webrtc.json"
+          case "$*" in
+            *webkit-pinned) return "${PROBE_EXIT}";;
+          esac
+        }
+        export -f xdpyinfo python3
+        """
+        variants = [('webkit', 'pinned'), ('webkit', 'default'), ('chromium', 'pinned')]
+        for display_fail, probe_exit in [('0', '0'), ('0', '9'), ('1', '0')]:
+            with self.subTest(display_fail=display_fail, probe_exit=probe_exit), tempfile.TemporaryDirectory() as work:
+                results = Path(work) / '.cache/reference/results'
+                results.mkdir(parents=True)
+                result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', mock + commands],
+                                        env={'GODOT_VERSION': '4.3', 'SERVER_SOURCE': 'pinned-source',
+                                             'PROBE_EXIT': probe_exit, 'DISPLAY_FAIL': display_fail},
+                                        cwd=work, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, int(display_fail == '1' or probe_exit != '0'), result.stderr)
+                probes = [line for line in result.stdout.splitlines() if line.startswith('probe ')]
+                self.assertEqual(len(probes), 3 - int(display_fail), result.stdout)
+                for line, (pair, profile) in zip(probes, variants[int(display_fail):]):
+                    self.assertIn(f'--version 4.3 --label recording-asymmetric --browser-pair {pair} --render-profile {profile}', line)
+                    self.assertIn(f'--output .cache/reference/results/{pair}-{profile}', line)
+                for index, (pair, profile) in enumerate(variants):
+                    receipt = results / f'{pair}-{profile}' / 'signalfish-webrtc.json'
+                    expected = {'passed': False, 'failure': 'display_or_probe_startup'} if index < int(display_fail) else {'probe_started': True}
+                    self.assertEqual(json.loads(read(receipt)), expected)
 
     def test_nightly_ownership_matrix_rows_and_artifacts_are_unique(self):
         # Both nightly phases reuse the compact -part-N suffixes, so the artifact

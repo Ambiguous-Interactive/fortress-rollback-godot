@@ -131,7 +131,7 @@
     "package": "@playwright/test",
     "version": "1.64.1",
     "npm_integrity": "sha512-IaYGml/nSOiZWROfPtuIL7neuu9qDOZ3TNvNljUIrhDMxiGTgPjzj/g9p9RxpS2tSepPDRY+UwAaEeiKtUvIAg==",
-    "status": "Chromium and Firefox pinned for Ubuntu 24.04 arm64/x86_64; headed WebKit recording qualified on Ubuntu 24.04 arm64",
+    "status": "Chromium and Firefox pinned for Ubuntu 24.04 arm64/x86_64. Headed WebKit recording qualified on both architectures.",
     "chromium_revision": "1248",
     "chromium_version": "156.0.8078.4",
     "firefox_revision": "1555",

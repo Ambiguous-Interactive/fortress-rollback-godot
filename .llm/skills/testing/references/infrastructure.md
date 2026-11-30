@@ -32,9 +32,10 @@ Fault fixtures must unconditionally assert that their injection ran and created 
 Attach the rejection assertion before publishing a fault that can trigger it.
 Await the publisher and assertion together to cover both completion orders.
 
-Invalidate a prior success report before starting a new attempt, clear only the
-runner-owned logs, and preserve partial stdout/stderr on timeout. Identify the failed
-command with a fixed phase label; dumping arbitrary arguments or environment can expose credentials. Capture
+Write a case-specific failure receipt before starting an outer wrapper such as Xvfb.
+Let the probe replace it once it begins. Clear only runner-owned logs and
+preserve partial stdout/stderr on timeout. Identify the failed command with a
+fixed phase label to avoid exposing arguments or environment variables. Capture
 bounded in-loop state snapshots before the outer watchdog when
 the inner timeout can occur later: include pending work and receipt/status
 gossip needed to distinguish throughput from confirmation stalls. Local passes
@@ -177,6 +178,10 @@ When two cases share an acceptance check, finish each case's independent
 planner, wire checks and replay in its own output namespace. Compare their
 canonical evidence before publishing the common receipt. Verify exact
 artifact inventories and digests in serial and concurrent modes.
+Join a held relay delivery on exact carrier bytes and its unique server epoch
+and sequence. Retransmits can carry the same envelope with distinct stamps.
+Check admission ordinals against nondecreasing service turns before crediting
+the held carrier with the first required row.
 For changes to a hashed P2P generation input, run the schedule-hint test
 before pushing. For orchestration-only changes, replay the prior hints
 against the pinned source and verify every generated schedule matches

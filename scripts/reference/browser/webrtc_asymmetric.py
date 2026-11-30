@@ -190,6 +190,7 @@ def _deliveries(rtc, route, received):
     admitted = set()
     stamps = set()
     deliveries = {}
+    previous_turn = 1
     for index, message in enumerate(messages, 1):
         carrier = message.get('carrier') if type(message) is dict else None
         sender, envelope, epoch, seq = decode_relay_carrier(_hex_bytes(carrier, 134, 2048))
@@ -199,9 +200,10 @@ def _deliveries(rtc, route, received):
         admission = message.get('admission')
         if admission is not None:
             if (type(admission) is not dict or admission.get('ordinal') != index
-                    or type(admission.get('turn')) is not int or admission['turn'] < 1
+                    or type(admission.get('turn')) is not int or admission['turn'] < previous_turn
                     or admission.get('release') not in (None, 144, 192)):
                 raise ValueError('asymmetric SDK admissions violate the physical message order')
+            previous_turn = admission['turn']
             admitted.add(envelope)
         deliveries[carrier] = (envelope, admission)
     if admitted != set(received).intersection(route):
@@ -258,14 +260,13 @@ def _validate_hold(hold, base, limit, receiver, routes, deliveries, phases, mode
         if not base < end <= limit or ack != limit - 1 or turn > phases[sender]['held']['turn'] or delivered is (mode == 'withheld'):
             raise ValueError('asymmetric held original delivery does not match release')
         observed = deliveries[receiver]
-        eligible = [wire for wire, _ in observed.values() if wire == envelope]
         if mode == 'withheld':
-            if eligible:
+            if any(wire == envelope for wire, _ in observed.values()):
                 raise ValueError('asymmetric withheld carrier reached the browser')
         else:
             _, admission = observed.get(carrier, (None, None))
             receiver_phase = phases[receiver]
-            if (len(eligible) != 1 or admission is None or admission['release'] != base
+            if (admission is None or admission['release'] != base
                     or not receiver_phase['held']['turn'] <= admission['turn'] <= receiver_phase['after']['turn']):
                 raise ValueError('asymmetric held server stamp lacks its unique browser message and SDK admission')
             held_ordinals.append(admission['ordinal'])
@@ -390,13 +391,12 @@ def check_asymmetric_controls(result, engine, *, pair=PAIRS['chromium']):
     hold_path = ('records', 0, 'recordingHolds', 0)
     changed_chunk = bytearray.fromhex(hold['chunk'])
     changed_chunk[event['end'] - 1] ^= 1
-    carrier = bytearray.fromhex(event['carrier'])
-    carrier[-1] ^= 0x40
-    forged_chunk = bytearray.fromhex(hold['chunk'])
-    if event['tail_bytes']:
-        forged_chunk[event['end'] - 1] ^= 0x40
     messages_path = ('records', 0, 'peers', 0, 'rtc', 'recordingPhaseMessages')
     messages = room['peers'][0]['rtc']['recordingPhaseMessages']
+    [held_message] = [index for index, message in enumerate(messages) if message['carrier'] == event['carrier']]
+    replayed_messages = messages.copy()
+    replay_index = 1 if held_message == 0 else 0
+    replayed_messages[replay_index:replay_index + 1] = [{'carrier': event['carrier'], 'wire': event['envelope'], 'admission': None}]
     other_browser = 'chromium' if pair[0] == 'firefox' else 'firefox'
     controls.extend((
         ('wrong peer browser', [(('records', 0, 'peers', 0, 'browser'), other_browser)],
@@ -414,10 +414,10 @@ def check_asymmetric_controls(result, engine, *, pair=PAIRS['chromium']):
          'asymmetric physical relay hold byte count differs from the pending TCP chunk'),
         ('changed TCP completion', [(hold_path + ('chunk',), changed_chunk.hex())],
          'asymmetric held TCP bytes do not complete the original carrier'),
-        ('forged carrier stamp', [(hold_path + ('events', 0, 'carrier'), carrier.hex()), (hold_path + ('chunk',), forged_chunk.hex())],
+        ('wrong held admission release', [(messages_path + (held_message, 'admission', 'release'), None)],
          'asymmetric held server stamp lacks its unique browser message and SDK admission'),
-        ('ambiguous browser stamp', [(messages_path, messages + [{'carrier': carrier.hex(), 'wire': event['envelope'], 'admission': None}])],
-         'asymmetric held server stamp lacks its unique browser message and SDK admission'),
+        ('replayed browser stamp', [(messages_path, replayed_messages)],
+         'asymmetric browser carrier lacks the original send or unique server stamp'),
         ('unclosed withheld WebSocket', [(('records', 2, 'peers', 0, 'rtc', 'teardown', 'websockets'), 0)],
          'recording pressure browser resources survived teardown'),
         ('empty completion fragment', [(hold_path + ('pending_bytes',), 1), (hold_path + ('chunk',), '00'),
