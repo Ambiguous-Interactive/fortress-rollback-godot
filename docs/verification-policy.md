@@ -207,8 +207,9 @@ known-allocation positive control; flat memory alone is insufficient.
 ## Release checklist
 
 - Every supported API/behavior has a mapped passing port test or reviewed
-  applicability decision; experimental features are labeled and excluded from
-  supported claims explicitly.
+  applicability decision. Run [the coverage verifier](reference/README.md#coverage-certification)
+  with `--release` on each required engine bundle. Label experimental features
+  and record their exclusion from supported claims.
 - Applicable differential, independent, property, fault, model and platform
   gates ran at the release commit with no unexplained divergence.
 - Runner/comparator/model negative controls fail on their intended defects;

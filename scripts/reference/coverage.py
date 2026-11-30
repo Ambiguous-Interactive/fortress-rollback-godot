@@ -39,6 +39,7 @@ execution. Each test identity carries exactly one result entry — a second
 entry (the stale success JSON a failed rerun leaves behind) is a named conflicting-results
 failure. The seed must be an integer. Godot mappings must name a repository
 test suite or case listed by the checkout's runner on the declared engine.
+A whole-suite mapping requires every listed case in its cited receipt.
 Python mappings name a completed unittest file, an exact passed unittest
 case, or a supported integration witness. Python unit tests are independent
 of Godot. They use seed 0, as does the deterministic spectator model witness
@@ -65,12 +66,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fetch
 import python_coverage
 from inventory import (
-    IDENTITY_PATTERN, REPO, executed_suite_cases, identity_error, inventory_matches, release_decision_errors, result_bundle_errors, scan_contents,
-    scoped_decisions,
+    IDENTITY_PATTERN, REPO, executed_suite_cases, identity_error, inventory_matches, missing_native_cases, registered_suite_cases,
+    release_decision_errors, result_bundle_errors, scan_contents, scoped_decisions,
 )
 
 sys.path.insert(0, str(REPO / 'scripts'))
-from run_godot_tests import case_inventory, capture, discover
+from run_godot_tests import discover
 
 
 def digest_bytes(data):
@@ -158,19 +159,10 @@ def archive_contents(source, root):
             yield path.as_posix(), stream.read()
 
 
-def registered_suite_cases(suites, godot, expected_version):
-    """Read case identities from the same engine gate and the project's test runner."""
-    version = capture([str(godot), '--version'], 30)
-    if version.get('exit') != 0 or 'failure' in version or version['stdout'].strip() != expected_version:
-        raise ValueError('Godot case-listing engine differs from the bundle engine gate')
-    command = [str(godot), '--headless', '--path', str(REPO), '--script', 'res://tests/runner/run_tests.gd', '--']
-    return case_inventory(command, suites, 60)
-
-
-def mapping_errors(supported, godot, gate_engine):
+def resolve_mappings(supported, godot, gate_engine):
     identities = {identity for _, ids in supported for identity in ids}
     if not identities:
-        return {}
+        return {}, {}
     known_suites = {suite for category in ('unit', 'determinism', 'integration') for suite in discover(category)}
     errors, targets = {}, {}
     for identity in sorted(identities):
@@ -187,15 +179,19 @@ def mapping_errors(supported, godot, gate_engine):
             errors[identity] = f'{identity} does not name a repository test suite'
             continue
         targets[identity] = (suite, match.group('case'))
+    native_cases = {}
     if targets:
         listed = registered_suite_cases(sorted({suite for suite, _ in targets.values()}), godot, gate_engine)
         for identity, (suite, case) in targets.items():
-            if suite not in listed or (case is not None and case not in listed[suite]):
+            cases = listed.get(suite)
+            if not cases or (case is not None and case not in cases):
                 errors[identity] = f'{identity} is absent from the repository test suite case listing'
-    return errors
+            else:
+                native_cases[identity] = (suite, cases if case is None else [case])
+    return native_cases, errors
 
 
-def receipt_errors(artifact_bytes, origin, identity, commit, pins_digest, engine, seed, *, registered, spectator):
+def receipt_errors(artifact_bytes, origin, identity, commit, pins_digest, engine, seed, *, native_cases, registered, spectator):
     try:
         receipt = parse_json(artifact_bytes)
     except ValueError as error:
@@ -211,13 +207,13 @@ def receipt_errors(artifact_bytes, origin, identity, commit, pins_digest, engine
     if receipt['engine'] != engine or receipt['seed'] != str(seed):
         return [f'{origin}: native receipt engine or seed differs from the declared result']
     executed, errors = executed_suite_cases(receipt, origin)
-    suite, case = 'res://' + match.group('suite'), match.group('case')
-    if not any(executed_suite == suite and (case is None or case == executed_case) for executed_suite, executed_case in executed):
-        errors.append(f'{origin}: {identity} was not executed and passed in the native receipt')
+    suite, required = native_cases[identity]
+    if missing := missing_native_cases(executed, suite, required):
+        errors.append(f'{origin}: {identity} was not executed and passed in the native receipt (missing: {", ".join(missing)})')
     return errors
 
 
-def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot='godot'):
+def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot='godot', release=False):
     """Check one bundle against one ledger; return (verified, reasons, verified count)."""
     ledger_bytes = Path(ledger_path).read_bytes()
     if not Path(artifacts_dir).is_dir():
@@ -259,6 +255,8 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
         raise ValueError('result bundle lacks a declared engine gate')
     decisions = ledger.get('decisions', {})
     audit_complete = ledger.get('semantic_audit_complete') is True
+    if release and not audit_complete:
+        return False, reasons + ['incomplete semantic audit blocks release coverage certification'], 0
     archive_inventory = memoize(lambda: pinned_inventory(cache))
     scopes, scope_errors = scoped_decisions(ledger, ledger['inventory'], release=audit_complete)
     reasons.extend(scope_errors)
@@ -269,7 +267,7 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
     supported, malformed = supported_decisions(decisions, scopes, scoped_inventory)
     for key in malformed:
         reasons.append(f'coverage decision without applicable port-test identities: {key}')
-    invalid_mappings = mapping_errors(supported, godot, gate_engine)
+    native_cases, invalid_mappings = resolve_mappings(supported, godot, gate_engine)
     registered = memoize(python_coverage.registered_cases)
 
     spectator_results = {}
@@ -338,7 +336,7 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
                 return spectator_results[actual]
 
             receipt_failures = receipt_errors(artifact_bytes, f'{key}: {name}', identity, *candidate, gate_engine, entry['seed'],
-                                              registered=registered, spectator=spectator)
+                                              native_cases=native_cases, registered=registered, spectator=spectator)
             if receipt_failures:
                 reasons.extend(receipt_failures)
                 continue
@@ -364,8 +362,9 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
     return not reasons, reasons, len(verified)
 
 
-def summarize(verified, reasons, supported_count, verified_count):
-    header = (f'coverage verified: {verified_count}/{supported_count} supported identities'
+def summarize(verified, reasons, supported_count, verified_count, *, release=False):
+    scope = 'release coverage' if release else 'coverage'
+    header = (f'{scope} verified: {verified_count}/{supported_count} supported identities'
               if verified else f'coverage failed with {len(reasons)} reason(s)')
     return '\n'.join([header] + [f'  - {reason}' for reason in reasons])
 
@@ -377,10 +376,11 @@ def main_with_args(argv):
     parser.add_argument('--artifacts', required=True, help='directory holding the cited artifacts')
     parser.add_argument('--cache', type=Path, default=fetch.CACHE, help='reference cache containing the pinned Fortress archive')
     parser.add_argument('--godot', default='godot', help='Godot executable matching the bundle engine gate')
+    parser.add_argument('--release', action='store_true', help='Require a complete semantic audit and its executed evidence')
     args = parser.parse_args(argv)
     total = 0
     try:
-        verified, reasons, verified_count = verify(args.ledger, args.bundle, args.artifacts, cache=args.cache, godot=args.godot)
+        verified, reasons, verified_count = verify(args.ledger, args.bundle, args.artifacts, cache=args.cache, godot=args.godot, release=args.release)
         ledger = load_json(args.ledger)
         scopes, scope_errors = scoped_decisions(ledger, ledger['inventory'])
         scoped_inventory = ledger['inventory'] if scopes or scope_errors else None
@@ -389,7 +389,7 @@ def main_with_args(argv):
     except (ValueError, OSError, KeyError, TypeError, AttributeError, tarfile.TarError, subprocess.SubprocessError) as failure:
         print(f'coverage tooling failed: {failure}', file=sys.stderr)
         return 2
-    print(summarize(verified, reasons, total, verified_count))
+    print(summarize(verified, reasons, total, verified_count, release=args.release))
     return 0 if verified else 1
 
 

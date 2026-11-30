@@ -264,7 +264,8 @@ completed at the ledger's pinned source revision, on the bundle's declared
 engine gate, with its cited artifact present in the evidence directory and
 byte-identical to its recorded digest. The artifact must be a passing launcher
 receipt for the checkout commit and pins. For native Godot tests, the receipt
-must include the mapped suite or case at the declared engine and seed. Pass
+must include the mapped case or every case independently listed for the mapped
+suite at the declared engine and seed. Pass
 `--godot` for the executable that lists native cases on that engine gate.
 
 A Python unittest mapping names a tracked test file or an exact
@@ -291,8 +292,10 @@ Use the model's output directory as the bundle's artifact directory. Keep
 the receipt, observations, models, configurations and logs in their original
 locations. Copy `python-unittest.json` beside `receipt.json`. The bundle's `run_id` is the canonical
 digest of its results array and `ledger_sha256` pins the exact ledger bytes,
-so tampered results and bundles certified against an older ledger fail. With
-`semantic_audit_complete` set, the verifier rebuilds the inventory from the
+so altered results and bundles certified against an older ledger fail.
+Use `coverage.py --release` with the usual bundle, artifacts and editor
+arguments for a release verdict. It requires `semantic_audit_complete` to be
+true. When that field is true, the verifier rebuilds the inventory from the
 cached Fortress archive and checks its digest against the checkout's pins.
 Each discovered family requires a compatible applicability decision reviewed
 against the pinned revision. Pending and

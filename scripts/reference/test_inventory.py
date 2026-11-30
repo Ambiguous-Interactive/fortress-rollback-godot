@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location("inventory", Path(__file__).with_name("inventory.py"))
 inventory = importlib.util.module_from_spec(SPEC)
@@ -115,7 +116,7 @@ class InventoryTests(unittest.TestCase):
         for item in self.ledger["decisions"].values():
             item.update(status="covered", applicability="supported", port_test_ids=["invented::test"],
                         review={"reviewer": "name", "evidence": "claim", "revision": "value"})
-        self.assertTrue(any("certification is not implemented" in e for e in self.errors(True)))
+        self.assertTrue(any("use coverage.py --release" in e for e in self.errors(True)))
 
     def test_runtime_and_failure_evidence_are_not_automatically_excluded(self):
         for path in ("loom-tests/tests/shared.rs", "specs/tla/DoubleFailureRelay_Witness.cfg",
@@ -216,6 +217,16 @@ class PortTestBindingTests(unittest.TestCase):
         ledger = self.ledger_with("scripts/oracle/spectator_runtime.py::check")
         errors = self.bound_errors(ledger, [self.bundle()])
         self.assertTrue(any("has no implemented receipt binding" in e for e in errors), errors)
+
+    def test_suite_mapping_needs_one_receipt_with_all_cases(self):
+        second = "pressured_handshake_expiry"
+        first_receipt, second_receipt = self.bundle(), self.bundle(case=second)
+        complete_receipt = self.bundle(runs=first_receipt["runs"] + second_receipt["runs"])
+        ledger = self.ledger_with(self.SUITE)
+        with patch.object(inventory, "registered_suite_cases", return_value={self.SUITE: [self.CASE, second]}):
+            errors = self.bound_errors(ledger, [first_receipt, second_receipt])
+            self.assertTrue(any("not executed and passed" in error for error in errors), errors)
+            self.assertEqual([], self.bound_errors(ledger, [complete_receipt]))
 
 
 if __name__ == "__main__":

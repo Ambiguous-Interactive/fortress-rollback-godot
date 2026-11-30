@@ -56,8 +56,9 @@ class CoverageVerifierTests(unittest.TestCase):
         cls.pins_digest = hashlib.sha256(coverage.fetch.MANIFEST.read_bytes()).hexdigest()
 
     def receipt_bytes(self, case='loss_ack', **overrides):
+        cases = [case] if isinstance(case, str) else case
         text = 'FORTRESS_TEST_RESULT ' + json.dumps({'format': 1, 'complete': True, 'passed': True,
-                                                     'records': [{'suite': SUITE, 'case': case}]})
+                                                     'records': [{'suite': SUITE, 'case': name} for name in cases]})
         receipt = {'format': 1, 'passed': True, 'working_tree_dirty': False, 'commit': self.commit,
                    'pin_manifest_sha256': self.pins_digest, 'engine': '4.3.stable.official.77dcf97d8', 'seed': '1234',
                    'platform': 'Linux', 'machine': 'arm64', 'runs': [{'shards': [{'exit': 0, 'command': ['godot'], 'stdout': text}]}]}
@@ -130,6 +131,20 @@ class CoverageVerifierTests(unittest.TestCase):
             self.assertTrue(verified, reasons)
             self.assertEqual(reasons, [])
             self.assertEqual(count, 1)
+
+    def test_suite_claim_requires_all_registered_cases_in_its_receipt(self):
+        decisions = {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported', 'port_test_ids': [SUITE]}}
+        for cases, expected in ((['loss_ack'], False), (['loss_ack', 'ownership'], True)):
+            with self.subTest(cases=cases), tempfile.TemporaryDirectory() as folder:
+                artifact = self.receipt_bytes(cases)
+                ledger, bundle, artifacts = self.make_bundle(
+                    folder, results=[self.result(test_id=SUITE, artifact_bytes=artifact)], ledger_decisions=decisions)
+                (artifacts / 'run-queue.json').write_bytes(artifact)
+                verified, reasons, count = self.verify(ledger, bundle, artifacts)
+                self.assertEqual(verified, expected, reasons)
+                self.assertEqual(count, int(expected))
+                if not expected:
+                    self.assertTrue(any('ownership' in reason for reason in reasons), reasons)
 
     def test_supported_scope_requires_source_and_execution_evidence(self):
         family = 'fortress:src/queue.rs'
@@ -453,6 +468,19 @@ class CoverageVerifierTests(unittest.TestCase):
             self.assertFalse(verified)
             self.assertIn('Unreviewed behavior blocks release: fortress:src/idle.rs', reasons)
 
+    def test_release_accepts_complete_review_and_execution(self):
+        artifact = self.receipt_bytes()
+        assessment = {'rationale': 'Reviewed the pinned Rust obligation.',
+                      'review': {'revision': REVISION, 'reviewer': 'test', 'evidence': 'Pinned source audit'}}
+        decisions = {
+            'fortress:src/queue.rs': assessment | {'status': 'covered', 'applicability': 'supported', 'port_test_ids': [IDENTITY]},
+            'fortress:src/idle.rs': assessment | {'status': 'not-applicable', 'applicability': 'excluded', 'port_test_ids': []},
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            ledger, bundle, artifacts = self.make_bundle(
+                folder, results=[self.result(artifact_bytes=artifact)], audit_complete=True, ledger_decisions=decisions)
+            self.assertEqual(coverage.verify(ledger, bundle, artifacts, cache=self.cache, release=True), (True, [], 1))
+
     # Data-driven mutation table over issue #55's hostile shapes: each row
     # mutates exactly one evidence property and must fail for its own reason.
     def test_hostile_shapes_fail_for_their_specific_reason(self):
@@ -571,6 +599,8 @@ class CoverageVerifierTests(unittest.TestCase):
                 folder, results=[self.result(artifact_bytes=artifact)])
             self.assertEqual(coverage.main_with_args(['--ledger', str(ledger), '--bundle', str(bundle),
                                                       '--artifacts', str(artifacts)]), 0)
+            self.assertEqual(coverage.main_with_args(['--ledger', str(ledger), '--bundle', str(bundle),
+                                                      '--artifacts', str(artifacts), '--release']), 1)
             # Verification failure is exit 1; a missing evidence directory is a
             # tooling error and stays exit 2.
             stale = Path(folder) / 'stale.json'
