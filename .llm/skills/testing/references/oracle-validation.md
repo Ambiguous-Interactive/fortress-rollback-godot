@@ -25,6 +25,8 @@ when explicit null is part of the observed contract; parser defaults can alias
 them before shared validation runs. Constrain omitted setup records to their
 exact allowed position. Formal projection must account for the observed initial
 state and every supported post-state, including actual backlog and pacing advice.
+Drain inputs that the final cursor makes eligible. Assert the exact remaining
+stamped inputs and bytes so the receipt accounts for values the pin cannot consume.
 Do not substitute a model's sentinel rules for runtime policy observations.
 Select the pinned action that enforces the observed guard. Run a mutation that
 would change state, and match its exact blocked transition after the valid
