@@ -322,7 +322,7 @@ formal projections, checks TLC configurations and matches logged completion
 or rejection to each trace. Model-only execution cannot verify that
 mapping. Use seed 0 for both Python receipt types.
 
-Run these commands from a clean checkout. Set `editor` to one pinned Godot
+Run these commands from a clean Linux checkout. Set `editor` to one pinned Godot
 executable and `evidence` to a new directory under `.cache/scratch/`. Repeat
 with separate evidence for the other editor pin. The reference cache must
 contain both pinned Linux editor archives and the verified Fortress archive.
@@ -343,8 +343,9 @@ Pass each receipt that supplies a claimed identity. The producer rejects
 overlapping receipts for the same identity and inputs with no mapped tests.
 It copies the complete Python and model evidence trees and publishes a new
 directory after verifying its bundle. Keep the directory together.
-`provenance.json` records the checkout, editor and pin identities, commands,
-and artifact hashes. The bundle's `run_id` identifies its results array and
+`provenance.json` records the checkout, editor and pin identities, artifact
+hashes, observed native commands, and commands to reproduce the Python and
+model runs. The bundle's `run_id` identifies its results array and
 `ledger_sha256` identifies the exact ledger bytes.
 
 Pass `--release` to both commands for a release verdict. The flag requires
