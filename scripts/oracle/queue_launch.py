@@ -178,11 +178,13 @@ def run(args):
     # Process controls require each implementation to reject the whole artifact.
     controls = []
     other_revision = RECOVERY_REVISION if revision == REVIEWED_REVISION else REVIEWED_REVISION
+    prediction_slot = names.index('prediction-slot-0')
+    reclaim_delay = names.index('reclaim-delay-atomic-7')
     for name, mutate in [('empty', lambda x: x.update(cases=[])), ('stale', lambda x: x.update(upstream_revision='stale')),
                           ('other-revision', lambda x: x.update(upstream_revision=other_revision)),
-                          ('unknown', lambda x: x['cases'][0]['operations'][0].update(unknown=1)),
-                          ('float', lambda x: x['cases'][0].update(capacity=2.5)),
-                          ('floor-bool', lambda x: next(op for op in x['cases'][-1]['operations'] if op['kind'] == 'add_reclaim').update(floor=True))]:
+                          ('unknown', lambda x: x['cases'][prediction_slot]['operations'][0].update(unknown=1)),
+                          ('float', lambda x: x['cases'][prediction_slot].update(capacity=2.5)),
+                          ('floor-bool', lambda x: next(op for op in x['cases'][reclaim_delay]['operations'] if op['kind'] == 'add_reclaim').update(floor=True))]:
         bad = copy.deepcopy(scenario)
         mutate(bad)
         control = args.output / f'control-{name}.json'
