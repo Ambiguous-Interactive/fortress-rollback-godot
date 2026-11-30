@@ -694,9 +694,10 @@ deliver the authenticated bytes to `publisher.receive_accept()` before that
 publisher emits rows. If an accepted packet is lost afterward, retransmit the
 host's OFFER: each repeated valid OFFER stages the same acceptance again.
 The adapter never sends through the SDK spectator role or assumes host agreement.
-The native witness provisions initial state and returns acceptance through a bounded
-loopback control fixture. Production application admission, exported-browser relay
-acceptance and complete source/model comparison remain in #131 and #47.
+The native and [exported Chromium room](reference/spectator-relay-qualification.md#exported-chromium-spectator-room)
+witnesses provision initial state and return acceptance through a bounded loopback
+control fixture. The game supplies its production admission service. The broader live
+lifecycle scenarios remain in #131, and #47 tracks the remaining source and model comparisons.
 
 ## SignalFish host publication
 
@@ -755,8 +756,9 @@ Detach and explicitly configure a fresh publication to recover. Rejected setup a
 Deterministic SDK doubles cover canonical playback through ring reuse, bounded
 pressure, explicit receipt, clean end and shared player traffic. The native witness
 adds actual SDK/server publication, receipt and authenticated control delivery.
-Exported Fortress games and the complete lifecycle matrix remain unqualified in #131;
-this API does not extend the browser support claim.
+The [exported Chromium room](reference/spectator-relay-qualification.md#exported-chromium-spectator-room)
+qualifies two seats and one viewer on both pinned Godot versions. Issue #131
+tracks broader live lifecycle acceptance, and #39 owns the browser and player-count matrix.
 
 The scripted SDK case `corrected_drop_history` crosses both production adapters
 with a status-sensitive game. The host repairs a predicted tail after freezing a
