@@ -6,7 +6,9 @@ const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["delay", "insertion", "prediction", "prediction_reentry", "ring", "validation", "ownership", "reclaim", "reclaim_delay"])
+	return PackedStringArray([
+		"delay", "insertion", "prediction", "prediction_reentry", "repeat_last_after_prune", "ring", "validation", "ownership", "reclaim", "reclaim_delay"
+	])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -19,6 +21,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_prediction(context)
 		"prediction_reentry":
 			_prediction_reentry(context)
+		"repeat_last_after_prune":
+			_repeat_last_after_prune(context)
 		"ring":
 			_ring(context)
 		"validation":
@@ -111,6 +115,44 @@ func _prediction_reentry(context: RefCounted) -> void:
 	queue.reset_prediction()
 	context.equal(queue.first_incorrect_frame(), -1, "reset clears the repaired episode")
 	context.bytes_equal(queue.input(4).bytes, PackedByteArray([42]), 4, "resimulation reads corrected bytes")
+
+
+# Value: protects=distant prediction across pruning and wrap; fails_when=neutral or stale bytes replace latest actual;
+# why_new=the archived one-byte regression and retained-count boundaries lack direct assertions; seam=none
+func _repeat_last_after_prune(context: RefCounted) -> void:
+	var queue: RefCounted = Queue.new()
+	context.equal(queue.configure(128, PackedByteArray([0])), Queue.Code.OK, "archived queue configured")
+	context.equal(queue.add_input(0, PackedByteArray([1])).frame, 0, "archived actual accepted")
+	_expect_repeat_last(context, queue, 6, PackedByteArray([1]), "archived count=1 last_value=1")
+
+	for count: int in [1, 2, 7, 20]:
+		var capacity: int = count + 1
+		for last_value: int in [0, 1, 127, 128, 255]:
+			var older: PackedByteArray = PackedByteArray([last_value ^ 0x55])
+			var latest: PackedByteArray = PackedByteArray([last_value])
+			for first: int in [1, 2 * capacity + 2]:
+				var last: int = first + count - 1
+				var label: String = "count=%d last_value=%d first=%d" % [count, last_value, first]
+				context.equal(queue.configure(capacity, PackedByteArray([0])), Queue.Code.OK, label + " queue configured")
+				for frame: int in range(first):
+					context.equal(queue.add_input(frame, older).frame, frame, label + " warmup accepted")
+					context.equal(queue.discard_confirmed_frames(frame), Queue.Code.OK, label + " warmup pruned")
+				for frame: int in range(first, last):
+					context.equal(queue.add_input(frame, older).frame, frame, label + " earlier actual accepted")
+				context.equal(queue.add_input(last, latest).frame, last, label + " latest actual accepted")
+				context.equal(queue.discard_confirmed_frames(first), Queue.Code.OK, label + " history pruned")
+				context.equal(queue.retained_frame_range(), PackedInt64Array([first, last]), label + " exact retained range")
+				context.equal(queue.retained_confirmed_input(first - 1).code, Queue.Code.BEFORE_RETAINED, label + " excludes older input")
+				context.bytes_equal(queue.retained_confirmed_input(last).bytes, latest, last, label + " retains latest actual")
+				_expect_repeat_last(context, queue, last + 6, latest, label)
+
+
+func _expect_repeat_last(context: RefCounted, queue: RefCounted, frame: int, latest: PackedByteArray, label: String) -> void:
+	var prediction: Queue.Result = queue.input(frame)
+	context.equal(prediction.code, Queue.Code.OK, label + " read succeeded")
+	context.equal(prediction.frame, frame, label + " distant frame")
+	context.equal(prediction.status, Queue.Status.PREDICTED, label + " distant frame predicted")
+	context.bytes_equal(prediction.bytes, latest, frame, label + " repeats latest actual")
 
 
 func _ring(context: RefCounted) -> void:

@@ -105,6 +105,12 @@ The [pinned prediction reentry audit](../input-queue.md#pinned-prediction-reentr
 binds the skipped reentry and matching final arrival regression to an exact
 Godot queue case and a pinned Rust differential schedule.
 
+The [pinned repeat-last regression](../input-queue.md#pinned-repeat-last-regression)
+binds the archived one-byte seed and its queue property to the Godot
+`repeat_last_after_prune` case. Both editor coverage bundles certify the
+case. The pinned differential runner compares distant reads after pruning
+and ring wrap in both queue implementations.
+
 The [strategy audit](../input-queue.md#prediction-strategy-applicability)
 records executable repeat-last coverage and reviewed applicability for blank
 prediction, custom strategies and Rust trait behavior. Both family decisions

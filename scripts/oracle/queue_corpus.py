@@ -24,6 +24,21 @@ def bundle(source_revision=REVISION):
     def delay(value):
         return {'kind': 'delay', 'value': value}
 
+    def retained(frame):
+        return {'kind': 'retained', 'frame': frame}
+
+    case('repeat-last-archived', [add(0, 1, 1), read(6)], capacity=128, width=1)
+    for count, last_value, wrapped in itertools.product((1, 2, 7, 20), (0, 1, 127, 128, 255), (False, True)):
+        capacity = count + 1
+        first = 2 * capacity + 2 if wrapped else 1
+        last = first + count - 1
+        older_value = last_value ^ 0x55
+        operations = [operation for frame in range(first) for operation in (add(frame, older_value, 1), discard(frame))]
+        operations += [add(frame, older_value, 1) for frame in range(first, last)]
+        operations += [add(last, last_value, 1), discard(first), retained(first - 1), retained(last), read(last + 6)]
+        layout = 'wrapped' if wrapped else 'unwrapped'
+        case(f'repeat-last-pruned-{count}-{last_value}-{layout}', operations, capacity=capacity, width=1)
+
     reset = {'kind': 'reset'}
     for player in range(8):
         case(f'prediction-slot-{player}', [read(3), add(0, 0), read(3), add(1, 7), read(1),
@@ -59,9 +74,6 @@ def bundle(source_revision=REVISION):
     # Reclaiming needs its own asymmetric local mismatch/global floor and physical/recoverable witnesses.
     def reclaim(frame, floor, value=7):
         return {'kind': 'add_reclaim', 'frame': frame, 'floor': floor, 'bytes': value.to_bytes(4, 'little').hex()}
-
-    def retained(frame):
-        return {'kind': 'retained', 'frame': frame}
 
     def reclaim_delay(value, floor):
         return {'kind': 'delay_reclaim', 'value': value, 'floor': floor}
