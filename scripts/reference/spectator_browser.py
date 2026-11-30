@@ -1,4 +1,4 @@
-"""Stage and own an actual exported spectator viewer alongside the native host fixture."""
+"""Stage and own an exported spectator room with independent Chromium contexts."""
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -16,7 +16,8 @@ from godot_smoke import run
 from signalfish_probe import inventory
 from browser.webrtc_import import freeze_after_import
 
-FILES = ['spectator_browser_host.gd', 'spectator_browser_viewer.gd']
+FILES = ['spectator_browser_scene.gd', 'spectator_browser_host.gd', 'spectator_browser_player.gd',
+         'spectator_browser_viewer.gd', 'spectator_browser_remote.gd']
 
 
 def prepare(project, engine, version, data, arch, offline, output, authored_paths, authored_before):
@@ -37,8 +38,8 @@ def prepare(project, engine, version, data, arch, offline, output, authored_path
     (project / 'project.godot').write_text('config_version=5\n[application]\nrun/main_scene="res://main.tscn"\n'
                                          '[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
     (project / 'main.tscn').write_text('[gd_scene load_steps=2 format=3]\n'
-                                      '[ext_resource type="Script" path="res://spectator_browser_viewer.gd" id="1"]\n'
-                                      '[node name="Viewer" type="Node"]\nscript = ExtResource("1")\n')
+                                      '[ext_resource type="Script" path="res://spectator_browser_scene.gd" id="1"]\n'
+                                      '[node name="SpectatorWitness" type="Node"]\nscript = ExtResource("1")\n')
     (project / 'export_presets.cfg').write_text('[preset.0]\nname="Web"\nplatform="Web"\nrunnable=true\nexport_filter="all_resources"\ninclude_filter=""\nexclude_filter=""\n'
                                               '[preset.0.options]\nvariant/extensions_support=false\nvariant/thread_support=false\n')
     for extracted in ['sdk', 'server']:
@@ -110,6 +111,7 @@ def validate_no_acceptance(control):
 # is acknowledged; every other request failure stays fatal.
 DISPOSAL_ABORT_PATHS = ('/done', '/viewer')
 DISPOSAL_ABORT = {'method': 'POST', 'resourceType': 'fetch', 'failure': 'net::ERR_ABORTED', 'phase': 'result'}
+ADMISSION_FAILURES = {'initial-state': 'browser initial-state binding', 'room-identity': 'browser room identity binding'}
 
 
 def published_complete_result(result):
@@ -124,7 +126,7 @@ def published_complete_result(result):
         return False
     if result['passed'] is True:
         return True
-    return result.get('reason') == 'browser original-state or membership binding'
+    return result.get('reason') in ADMISSION_FAILURES.values()
 
 
 def acknowledge_disposal_abort(browser, control):
@@ -133,12 +135,11 @@ def acknowledge_disposal_abort(browser, control):
     failures = browser.get('requestFailures')
     if not isinstance(failures, list) or len(failures) != 1 or not isinstance(failures[0], dict):
         return browser
-    origin = control.allowed_origin
-    if origin is None:
+    if control.allowed_origin is None:
         # Without an export server no fetch can produce this probe's disposal artifact.
         return browser
     artifact = failures[0]
-    expected = {'origin': origin, **DISPOSAL_ABORT}
+    expected = {'origin': control.origin, **DISPOSAL_ABORT}
     if any(type(artifact.get(key)) is not type(value) or artifact.get(key) != value for key, value in expected.items()):
         return browser
     if artifact.get('path') not in DISPOSAL_ABORT_PATHS:
@@ -153,13 +154,13 @@ def acknowledge_disposal_abort(browser, control):
     return browser
 
 
-def validate_fault(returncode, browser, host_alive, control, stderr=''):
-    if (stderr or type(returncode) is not int or returncode != 1 or host_alive is not True or type(browser) is not dict
+def validate_fault(returncode, browser, seats_live, control, fault, stderr=''):
+    if (stderr or type(returncode) is not int or returncode != 1 or seats_live is not True or type(browser) is not dict
         or browser.get('browser') != 'Chromium' or type(browser.get('version')) is not str or not browser['version']
             or browser.get('errors') != [] or type(browser.get('result')) is not dict):
         raise ValueError('exported admission control did not reach its intended rejection')
     result = browser['result']
-    if result.get('passed') is not False or result.get('reason') != 'browser original-state or membership binding' or result.get('errors') != []:
+    if result.get('passed') is not False or result.get('reason') != ADMISSION_FAILURES[fault] or result.get('errors') != []:
         raise ValueError('exported admission control did not reach its intended rejection')
     expected = {'compared': 0, 'frame': 0, 'simulations': 0, 'accept_pending': False, 'accept_delivered': False}
     observed = browser.get('state')
@@ -179,21 +180,15 @@ def bounded_tail(path, limit=2048):
         return ''
 
 
-def execute(engine, project, runtime, url, environment, output, control, fault=None, acceptance_delay_ms=None):
-    """Run one exported spectator cell, naming its retained logs on any rejection.
-
-    The failure evidence (browser.log, native.log) is always published as a
-    workflow artifact, but a recurrence must be diagnosable from the step log
-    alone: the raised reason carries the bounded tails of both logs.
-    """
+def execute(runtime, url, environment, output, control, fault=None, acceptance_delay_ms=None):
+    """Include the bounded browser log tail in a failed qualification step."""
     try:
-        return _execute(engine, project, runtime, url, environment, output, control, fault, acceptance_delay_ms)
+        return _execute(runtime, url, environment, output, control, fault, acceptance_delay_ms)
     except ValueError as failure:
         # Escaping doubles newlines, so clipping the front of the representation
         # could discard the failure line at the end of a log: keep the tail.
         browser = repr(bounded_tail(output / 'browser.log'))[-2048:]
-        native = repr(bounded_tail(output / 'native.log'))[-2048:]
-        raise ValueError(f'{failure}; browser.log tail: {browser}; native.log tail: {native}') from failure
+        raise ValueError(f'{failure}; browser.log tail: {browser}') from failure
 
 
 def classify_browser_output(returncode, stderr, browser_output, control):
@@ -213,56 +208,69 @@ def classify_browser_output(returncode, stderr, browser_output, control):
         return None, failure
     if not isinstance(candidate, dict):
         return None, failure
-    acknowledge_disposal_abort(candidate, control)
-    if returncode != 0 and candidate.get('acknowledged_disposal_abort') is None:
+    candidate.pop('acknowledged_disposal_abort', None)
+    if type(returncode) is int and returncode == 1:
+        acknowledge_disposal_abort(candidate, control)
+    if returncode != 0 and 'acknowledged_disposal_abort' not in candidate:
         return candidate, failure
     return candidate, None
 
 
-def _execute(engine, project, runtime, url, environment, output, control, fault=None, acceptance_delay_ms=None):
+def _execute(runtime, url, environment, output, control, fault=None, acceptance_delay_ms=None):
     controller = ROOT / "scripts/reference/browser/spectator.cjs"
+    environment = {**environment, "FORTRESS_ACCEPT_DELAY_MS": str(acceptance_delay_ms or 0)}
     if acceptance_delay_ms is not None:
         controller = controller.with_name("spectator_acceptance.cjs")
-        environment = {**environment, "FORTRESS_ACCEPT_DELAY_MS": str(acceptance_delay_ms)}
     browser_log = output / 'browser.log'
-    with (output / 'native.log').open('wb') as log:
-        host, token = owned_process.spawn([str(engine), '--headless', '--path', str(project), '--script', 'res://spectator_browser_host.gd', '--', str(runtime)],
-                                          environment, stdout=log, stderr=subprocess.STDOUT)
-        try:
-            try:
-                returncode, browser_output, stderr = owned_process.run_split(
-                    [environment['FORTRESS_NODE_EXECUTABLE'], str(controller), url, str(runtime)],
-                    environment, browser_log, 80)
-            except subprocess.TimeoutExpired:
-                # owned_process recorded the partial browser output and the timeout marker.
-                raise ValueError('exported spectator browser process deadline') from None
-            browser_log.write_text(browser_output + stderr)
-            if fault in ['initial-state', 'room-identity']:
-                browser = json.loads(browser_output)
-                acknowledge_disposal_abort(browser, control)
-                validate_fault(returncode, browser, host.poll() is None, control, stderr)
-                return {'fault': fault, 'rejected': True, 'viewer': browser}
-            if returncode != 0 or stderr:
-                raise ValueError('exported spectator failed; inspect browser.log')
-            host.wait(timeout=10)
-        finally:
-            # Both ownership checks run on every exit, so a browser or engine
-            # descendant can never outlive this cell as an adopted competitor.
-            owned_process.finish(host, token)
-    native = (output / 'native.log').read_text()
-    rows = [json.loads(line.removeprefix('FORTRESS_BROWSER_HOST_RESULT ')) for line in native.splitlines() if line.startswith('FORTRESS_BROWSER_HOST_RESULT ')]
-    if host.returncode != 0 or 'ERROR:' in native or len(rows) != 1:
-        raise ValueError('native browser-host witness failed; inspect native.log')
-    result, failure = classify_browser_output(returncode, stderr, browser_output, control)
+    try:
+        returncode, browser_output, stderr = owned_process.run_split(
+            [environment['FORTRESS_NODE_EXECUTABLE'], str(controller), url, str(runtime)],
+            environment, browser_log, 80)
+    except subprocess.TimeoutExpired:
+        raise ValueError('exported spectator browser process deadline') from None
+    browser_log.write_text(browser_output + stderr)
+    browser, failure = classify_browser_output(returncode, stderr, browser_output, control)
+    if fault in ['initial-state', 'room-identity']:
+        if browser is None:
+            raise ValueError(failure)
+        seats = browser.get('seats')
+        live = (isinstance(seats, dict) and seats.get('hostLive') is True and seats.get('remoteLive') is True)
+        validate_fault(returncode, browser, live, control, fault, stderr)
+        return {'fault': fault, 'rejected': True, 'viewer': browser}
     if failure is not None:
         raise ValueError(failure)
+    seats = browser.pop('seats', None)
+    validate_seats(seats, fault)
+    host = seats['host']
     if fault == 'host-departure':
-        validate_host_departure(rows[0], result)
+        departure = {**host, 'socket_closed': seats['socketsClosed'],
+                     'remote_host_departure_observed': seats['remote'].get('remote_host_departure_observed')}
+        validate_host_departure(departure, browser)
     elif fault == 'viewer-departure':
-        validate_departure(rows[0], result)
+        validate_departure(host, browser)
     else:
-        validate(rows[0], result)
-    return {'host': rows[0], 'viewer': result}
+        validate(host, browser)
+    return {'host': host, 'remote': seats['remote'], 'viewer': browser, 'seated_sockets_closed': seats['socketsClosed']}
+
+
+def validate_seats(seats, fault):
+    if not isinstance(seats, dict) or seats.get('socketsClosed') is not True:
+        raise ValueError('missing independent seated socket teardown')
+    frames = 20 if fault == 'host-departure' else 48
+    slots = []
+    for role in ['host', 'remote']:
+        row = seats.get(role)
+        expected = {'passed': True, 'frames': frames, 'seated_rows': frames, 'seated_players': 2, 'confirmed': frames - 1}
+        if not isinstance(row, dict) or any(type(row.get(key)) is not type(value) or row[key] != value for key, value in expected.items()):
+            raise ValueError('missing verified seated history: ' + role)
+        receives, slot = row.get('seated_relay_receives'), row.get('slot')
+        if type(receives) is not int or receives < 1 or type(slot) is not int:
+            raise ValueError('missing admitted seated traffic or slot: ' + role)
+        slots.append(slot)
+    if sorted(slots) != [0, 1]:
+        raise ValueError('seated browser players did not cover distinct agreed slots')
+    if seats['host'].get('exact_first_row_retry') is not True:
+        raise ValueError('missing exact spectator row retry')
 
 
 def validate(host, browser):

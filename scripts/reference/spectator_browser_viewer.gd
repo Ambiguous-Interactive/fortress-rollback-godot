@@ -36,6 +36,7 @@ var selected_host_departed: bool = false
 
 
 func _ready() -> void:
+	print("FORTRESS_SPECTATOR_STAGE loaded")
 	started = Time.get_ticks_usec()
 	JavaScriptBridge.eval("window.fortressSpectatorFrame=0;window.fortressSpectatorAcceptAcknowledged=false")
 	runtime = JSON.parse_string(JavaScriptBridge.eval("JSON.stringify(window.fortressSpectatorRuntime)"))
@@ -85,16 +86,20 @@ func _run() -> void:
 		return
 	if not await _wait(func() -> bool: return protocol != null and client.is_authenticated()):
 		return
+	print("FORTRESS_SPECTATOR_STAGE authenticated")
 	var response: Dictionary = await _until("/room")
 	if response.status != 200:
 		return
+	print("FORTRESS_SPECTATOR_STAGE room_offered")
 	client.join_as_spectator(response.body.game, response.body.code, "exported-viewer")
 	if not await _wait(func() -> bool: return not viewer_uuid.is_empty()):
 		return
+	print("FORTRESS_SPECTATOR_STAGE joined")
 	response = await _http("/viewer", {"viewer": viewer_uuid})
 	if response.status != 200:
 		_fail("browser viewer registration")
 		return
+	print("FORTRESS_SPECTATOR_STAGE registered")
 	response = await _until("/admission")
 	if response.status != 200:
 		return
@@ -110,11 +115,15 @@ func _run() -> void:
 	playback.history_slots = 1
 	playback.max_snapshot_bytes = 24
 	playback.storage_budget_bytes = playback.required_storage_bytes()
+	var initial_state: String = _expected(0).hex_encode()
 	var digest: PackedByteArray = Stream.configuration_digest_with_state(playback, "1701", "live-spectator-v1", _expected(0))
+	var matching_state: bool = admission.initial_state == initial_state
+	var matching_room: bool = admission.room == client.get_room_id()
+	var other_players: PackedStringArray = PackedStringArray()
+	for player: RefCounted in client.get_players():
+		other_players.append(player.id)
 	if (
 		admission.viewer != viewer_uuid
-		or admission.room != client.get_room_id()
-		or admission.initial_state != _expected(0).hex_encode()
 		or admission.digest != digest.hex_encode()
 		or admission.players != 2
 		or admission.width != 1
@@ -122,9 +131,17 @@ func _run() -> void:
 		or admission.seed != "1701"
 		or admission.rules != "live-spectator-v1"
 		or client.get_player_id() != ""
-		or client.get_players().size() != 2
+		or other_players.size() != 2
+		or not other_players.has(admission.host)
+		or (not matching_room and not matching_state)
 	):
-		_fail("browser original-state or membership binding")
+		_fail("browser admission metadata binding")
+		return
+	if not matching_room:
+		_fail("browser room identity binding")
+		return
+	if not matching_state:
+		_fail("browser initial-state binding")
 		return
 	stream = Stream.new()
 	if stream.configure(playback, String(admission.identity).hex_decode(), String(admission.key).hex_decode(), digest, _now(), 10000000, 1024) != S.Code.OK:
@@ -292,6 +309,7 @@ func _fail(reason: String) -> void:
 	if completed:
 		return
 	completed = true
+	print("FORTRESS_SPECTATOR_FAILURE ", JSON.stringify({"reason": reason, "errors": errors}))
 	var observed: Dictionary = {
 		"compared": compared, "frame": 0 if game == null else game.frame, "simulations": 0 if game == null else game.simulation_calls,
 		"accept_pending": accept_pending, "accept_delivered": accept_delivered

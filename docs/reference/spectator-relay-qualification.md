@@ -6,7 +6,7 @@ The historical experiment below qualifies the SDK's normal native relay path onl
 The [Fortress native witness](#fortress-native-witness) now exercises the production
 Fortress adapters with a separate authenticated loopback control fixture. Neither
 experiment qualifies exported spectator games or the complete lifecycle matrix.
-The [exported Chromium viewer](#exported-chromium-viewer) below separately qualifies viewing with a native host on both engine pins.
+The [exported Chromium room](#exported-chromium-spectator-room) qualifies viewing alongside two live browser seats on both engine pins.
 
 ## Executed sources and results
 
@@ -257,26 +257,29 @@ exported Godot game, establish independent host/viewer browser lifetimes or
 qualify SignalFish browser spectator routing. Those requirements remain in #245.
 The fixture continues to leave production identity policy to the application.
 
-## Exported Chromium viewer
+## Exported Chromium spectator room
 
-`signalfish_spectator_live.py --browser-viewer` runs the production viewer stream,
-SDK relay adapter and game driver in an actual release Web export. The selected
-viewer owns a separate Chromium context and SDK socket; the native host and
-second seated SDK client run in a separate process. The browser receives only
-its viewer capability. Authenticated cross-origin HTTP requests provision the
-room, selected spectator identity and original state, and carry ACCEPT back to
-the native publisher. OFFER, original confirmed rows and END use actual SignalFish
-binary relay. The viewer never receives a seated player identity.
-Pending control resources return authenticated HTTP 202, with bounded polling delays;
-denied capabilities and unknown paths retain error responses and rejection accounting.
+`signalfish_spectator_live.py --browser-viewer` gives the host, remote seat and
+viewer separate Chromium contexts in the release Web export. Each seat owns a
+production peer session and an SDK WebSocket. The runner passes a room code
+and a frame allowance between seats. The remote seat trails by three frames
+so the host predicts before its original input arrives over the relay.
 
-Success requires 48 independent canonical boundary comparisons, actual host
-rollback, viewer-specific binary receipts, a paused buffered tail, bounded
-catch-up and clean END. The native host independently checks its repaired final
-state, confirmation 47 and unchanged two-player roster. Both processes and the
-server have deadlines; browser socket closure and owned process teardown precede
-receipt publication. Sources, copied scripts, imported metadata, exported files,
-pinned engine/templates/browser and SDK/server identities bind the receipt.
+The host uses its own application capability to admit the selected SDK
+spectator UUID. The viewer uses its separate capability to read its admission
+and return ACCEPT over authenticated cross-origin HTTP. The remote seat has
+neither bearer capability. OFFER, original confirmed rows and END travel over
+the actual SignalFish binary relay. The viewer stays outside the seated roster.
+
+Both seats verify each original input byte and status and independently check
+their repaired final state. The host refuses the first spectator row once at
+the SDK send boundary and requires the exact frame-zero bytes to be accepted
+by the real socket on retry. The viewer checks every canonical boundary,
+buffers a paused tail, catches up within its step budget and consumes END.
+A healthy room checks all 48 original rows and confirmation 47. Every
+successful cell observes three closed WebSockets before publishing the receipt.
+The receipt binds the SDK, server, engine, Web template, Chromium, launched
+scripts, export and retained logs to the result.
 
 Add `--browser-fault initial-state` for a controlled altered admission state,
 or `--browser-fault room-identity` for admission naming a foreign room.
@@ -291,17 +294,17 @@ WebSocket from Chromium after a canonical pause with at least two buffered rows.
 The browser must report the SDK disconnect, terminated playback, discarded ingress
 and unchanged frame, canonical bytes and simulation count after another driver call.
 These synchronous effects are checked before relay polling can discover the closed socket.
-The native host must observe that viewer's departure through the real server and
-stop publication. It then resumes from measured boundary 20, repairs the original
-scheduled remote inputs and reaches canonical boundary 48 with two seats intact.
+The exported host observes that viewer's departure through the server and
+stops publication. Both seats resume at the witness boundary, confirm the
+remaining original samples through the relay and reach canonical boundary 48.
 The browser controller separately proves it closed a live socket; a synthetic SDK
 signal or receipt field alone cannot satisfy this cell.
 
-Add `--browser-fault host-departure` to close the selected native host's actual
-socket after the exported viewer reports an authenticated canonical buffered pause.
-The host repairs its original confirmed prefix through boundary 20 before closure.
-The separate seated SDK client and exported viewer must each observe that exact
-host UUID depart through the real server. Before explicit relay polling, the viewer
+Add `--browser-fault host-departure` to close the selected exported host's
+socket after the viewer reports an authenticated canonical buffered pause.
+Both seats verify their original confirmed prefix through boundary 20 before
+closure. The remaining seat and viewer each observe the exact host UUID depart
+through the server. Before explicit relay polling, the viewer
 attempts another driver step and requires terminated playback, discarded ingress,
 unchanged frame, canonical bytes and simulation count. Its own socket stays connected.
 The host independently requires disconnected transport and stopped publication.

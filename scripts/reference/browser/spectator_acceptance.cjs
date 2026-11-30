@@ -25,10 +25,13 @@ chromium.launch=async options=>{
     if(failures.length) throw failures.length===1?failures[0]:new AggregateError(failures,'browser close and acceptance route cleanup failed');
   };
   const newContext=browser.newContext.bind(browser);
+  let firstContext=true;
   browser.newContext=async options=>{
     if(!canAct())return;
+    const viewerContext=firstContext;
+    firstContext=false;
     const context=await newContext(options);
-    if(!canAct())return context;
+    if(!canAct() || !viewerContext)return context;
     const newPage=context.newPage.bind(context);
     context.newPage=async()=>{
       if(!canAct())return;
