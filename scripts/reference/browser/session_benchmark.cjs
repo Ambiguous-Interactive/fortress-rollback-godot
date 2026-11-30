@@ -7,10 +7,6 @@ const path = require('node:path');
 function observeWasmCapacity() {
   const memories = new Set();
   const capacity = memory => memory.buffer.byteLength;
-  const control = new WebAssembly.Memory({ initial: 1, maximum: 2 });
-  const before = capacity(control);
-  control.grow(1);
-  window.fortressWasmCapacityControl = [before, capacity(control)];
   window.fortressWasmCapacity = () => memories.size === 1 ? capacity([...memories][0]) : 0;
   for (const method of ['instantiate', 'instantiateStreaming']) {
     const instantiate = WebAssembly[method];
@@ -26,6 +22,18 @@ function observeWasmCapacity() {
       return result;
     };
   }
+}
+
+async function measureKnownGrowth(page) {
+  await page.goto('about:blank');
+  return page.evaluate(async () => {
+    // A module exporting one 64 KiB memory page with a two-page maximum.
+    const binary = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 5, 4, 1, 1, 1, 2, 7, 10, 1, 6, 109, 101, 109, 111, 114, 121, 2, 0]);
+    const { instance } = await WebAssembly.instantiate(binary);
+    const before = window.fortressWasmCapacity();
+    instance.exports.memory.grow(1);
+    return [before, window.fortressWasmCapacity()];
+  });
 }
 
 async function main() {
@@ -61,6 +69,10 @@ async function main() {
     browser = await browsers[name].launch(options);
     const page = await browser.newPage();
     await page.addInitScript(observeWasmCapacity);
+    const capacityControl = await measureKnownGrowth(page);
+    if (capacityControl[0] !== 65536 || capacityControl[1] !== 131072) {
+      throw new Error('WebAssembly capacity control did not observe one page of growth');
+    }
     page.on('pageerror', error => errors.push(error.message));
     page.on('requestfailed', request => errors.push(request.failure()?.errorText));
     page.on('response', response => {
@@ -72,7 +84,7 @@ async function main() {
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
     const handle = await page.waitForFunction(() => document.body.dataset.fortressBenchmark, null, { timeout: 90000 });
     const benchmark = JSON.parse(await handle.jsonValue());
-    benchmark.wasm_capacity_control = await page.evaluate(() => window.fortressWasmCapacityControl);
+    benchmark.wasm_capacity_control = capacityControl;
     result = { name, browser: browser.version(), benchmark };
   } catch (error) {
     failures.push(error);

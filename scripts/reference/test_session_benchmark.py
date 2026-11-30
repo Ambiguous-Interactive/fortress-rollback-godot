@@ -88,3 +88,11 @@ class SessionBenchmarkControls(unittest.TestCase):
             width, _, window = profiles[profile]
             with self.subTest(profile=profile, players=players, workload=workload):
                 self.assertEqual(projected_checksum(players, width, window, workload), checksum)
+
+    # Value: protects=matrix includes the minimum prediction window; fails_when=producer drops a required profile; why_new=checksums describe only declared profiles; seam=none
+    def test_producer_cannot_omit_required_profile(self):
+        source = (ROOT / NATIVE).read_bytes()
+        shortened = source.replace(b'\t"confirmed": [4, 64, 0],\n', b'')
+        self.assertNotEqual(source, shortened)
+        with self.assertRaisesRegex(ValueError, 'session workload profiles differ from the required matrix'):
+            workload_contract(shortened)

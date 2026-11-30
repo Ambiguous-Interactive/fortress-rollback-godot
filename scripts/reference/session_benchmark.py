@@ -51,6 +51,7 @@ variant/thread_support=false
 REPEATS = 2
 SAMPLES = 15
 WASM_PAGE_BYTES = 65536
+REQUIRED_PROFILES = {'standard': [1, 4096, 8], 'confirmed': [4, 64, 0], 'wide': [32, 32768, 128]}
 CONTROLS = {
     'skipped': (b'var frame: int = 0\n\twhile frame < FRAMES:', b'var frame: int = FRAMES\n\twhile frame < FRAMES:',
                 'the steady run did not reach the last frame'),
@@ -73,6 +74,8 @@ def source_dictionary(contents, name):
 
 def workload_contract(contents):
     profiles = source_dictionary(contents, 'SESSION_PROFILES')
+    if list(profiles.items()) != list(REQUIRED_PROFILES.items()):
+        raise ValueError('session workload profiles differ from the required matrix')
     baseline = dict(standard=source_dictionary(contents, 'BASELINE'), **source_dictionary(contents, 'PROFILE_CHECKSUMS'))
     checksums = {
         (profile, players, workload): str(baseline[profile][workload][players])
