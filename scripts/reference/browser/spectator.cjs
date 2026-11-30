@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const REQUEST_FAILURE_LIMIT=32;
 const REQUEST_TEXT_LIMIT=256;
-const PHASES=new Set(['startup','navigation','departure','replacement-bootstrap','replacement','result','state','socket-drain','final','lifecycle','restart-identity']);
+const PHASES=new Set(['startup','navigation','departure','replacement-bootstrap','replacement','result','state','socket-drain',
+  'final','lifecycle','restart-admission','restart-identity']);
 function readRequest(request,name) {
   try {return request[name]();} catch {return undefined;}
 }
@@ -245,6 +246,12 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
       retainedWire=await exerciseGap(host,remote,page,wait);
     }
     if(runtime.stale_row){
+      phase='restart-admission';
+      await wait(()=>page.waitForFunction(()=>window.fortressSpectatorAcceptAcknowledged===true
+        || window.fortressSpectatorResult!==undefined,null,{timeout:30000}));
+      if(!await wait(()=>page.evaluate(()=>window.fortressSpectatorAcceptAcknowledged===true))){
+        throw Error('Fresh viewer did not acknowledge admission.');
+      }
       phase='restart-identity';
       await wait(()=>page.waitForFunction(()=>window.fortressStaleRowRejected===true
         || window.fortressSpectatorResult!==undefined,null,{timeout:8000}));
