@@ -206,8 +206,43 @@ After the channels, peer connections and signaling sockets close, both pages
 dispatch a synthetic late message using input bytes seen during direct play. Subsequent SDK and adapter polls admit no traffic, leave the
 queues empty and preserve confirmed state. This covers application polling
 after teardown in [#37](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/37).
-Live ICE failure and late delivery across SDK generation changes have separate
-acceptance gates.
+For the established ICE failure qualification in
+[#612](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/612),
+add `--ice-failure` to the command above and use a separate output directory.
+This opt-in Chromium run requires `turnserver` on PATH. Independent two-player
+rooms complete healthy gameplay, close the unreliable channel, and stop the
+owned UDP TURN listener while a rollback correction is pending. Chromium
+selects the same local TURN service in all three rooms. SignalFish stays
+connected through the interruption. The launcher records selected candidate
+pairs, channel events, refusal and session expiry in
+`signalfish-webrtc-ice.json`. The endpoint's last valid receive and the two
+poll timestamps bracket its strict disconnect deadline. The caller retains
+an exact batch through each refused enqueue, including packets appended
+before a retry. The receipt records each distinct refused batch and its next
+acceptance or terminal ownership. Qualification requires ICE `failed`, lost
+channel readiness, and adapter refusal in that order before expiry. The command
+exits 1 for unqualified outcomes and retains each peer's observed sequence.
+
+The run at `ba52dc77` used Chromium 156.0.8078.4. The healthy controls
+compared 38 original canonical states per peer. Both channel-only controls
+reported adapter backpressure, with the first channel closure while ICE
+was still connected. The route-cut rooms expired with pending correction
+frame 7 and signaling open. All four peers remained ICE `connected`, with
+all three channels open and no adapter refusal at expiry. Sampling at
+enqueue and after poll recorded a peak of one 62-byte pending packet on
+each cut peer. Every channel-only peer peaked at 18 packets and 1,242 bytes.
+
+| Godot | Route-cut expiry after release, peer 0 / peer 1 |
+| --- | ---: |
+| 4.3 | 2,019,015 / 2,019,345 µs |
+| 4.7.2 | 2,001,630 / 2,018,520 µs |
+
+Both editor legs printed `session_expired_before_ice_failed`. The receipt
+`.cache/scratch/session310-ice-postreview/signalfish-webrtc-ice.json` has
+SHA-256 `2833dd2eaec8144df74ce7db3ab1a57ec5ed52497772dcf48134058eb9401715`.
+Issue #612 remains open for the observed ICE failure sequence.
+
+Late delivery across SDK generation changes has a separate acceptance gate.
 
 On a Chromium pair the launcher overlaps independent labels while their live
 pages stay within one eight-player room's page count, the busiest shape a

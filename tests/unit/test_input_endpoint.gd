@@ -12,10 +12,12 @@ class Sink:
 	extends RefCounted
 	var frames: Dictionary = {}
 	var fail_frame: int = -1
+	var calls: int = 0
 	var endpoint: E = null
 	var reentry: Array[int] = []
 
 	func accept(frame: int, data: PackedByteArray) -> int:
+		calls += 1
 		if endpoint != null:
 			reentry.append(endpoint.poll(100))
 			reentry.append(endpoint.submit(0, PackedByteArray([1]), [], 100))
@@ -31,12 +33,14 @@ class Sink:
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["loss_ack", "delayed_start", "reference_skip", "retry", "validation", "retention", "capacity", "ownership", "status_nudge", "status_nudge_transitions"])
+	return PackedStringArray(["loss_ack", "input_gap_regressions", "delayed_start", "reference_skip", "retry", "validation",
+		"retention", "capacity", "ownership", "status_nudge", "status_nudge_transitions"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
 	match name:
 		"loss_ack": _loss_ack(context)
+		"input_gap_regressions": _input_gap_regressions(context)
 		"delayed_start": _delayed_start(context)
 		"reference_skip": _reference_skip(context)
 		"retry": _retry(context)
@@ -159,6 +163,40 @@ func _loss_ack(context: RefCounted) -> void:
 	context.equal(sink.frames.size(), 2, "duplicate never reapplies input")
 	context.equal(_decoded(endpoint.drain_outbox()[0]).ack_frame, 1, "duplicate cumulative ACK")
 	context.state(0, JSON.stringify(endpoint.status()).to_utf8_buffer())
+
+
+# Value: protects=post-start contiguous input; fails_when=gap advances retained frame or event; why_new=loss_ack covers initial gap; seam=none
+func _input_gap_regressions(context: RefCounted) -> void:
+	var sink: Sink = Sink.new()
+	var endpoint: E = _ready(sink)
+	var prefix: PackedByteArray = PackedByteArray()
+	for frame: int in range(16):
+		prefix.append(frame)
+	context.equal(endpoint.receive(_encode(_input(0, prefix)), _id(2), 2), I.Code.OK, "establish the saved regression prefix")
+	endpoint.drain_outbox()
+	endpoint.drain_events()
+	context.equal(endpoint.status().last_received_frame, 15, "retained frame before either saved case")
+	var before: Dictionary = sink.frames.duplicate(true)
+	var calls_before: int = sink.calls
+
+	context.equal(endpoint.receive(_encode(_input(17, PackedByteArray([17]))), _id(2), 3), I.Code.OK, "gapped packet is handled")
+	context.equal(endpoint.status().last_received_frame, 15, "a two-frame jump preserves the retained frontier")
+	context.equal(endpoint.status().received.has(17), false, "a two-frame jump never enters receive history")
+	context.equal(sink.calls, calls_before, "a two-frame jump never calls the retention sink")
+	context.equal(sink.frames, before, "a two-frame jump preserves the retained sink bytes")
+	context.equal(endpoint.drain_events(), [], "a two-frame jump publishes no input event")
+	context.equal(_decoded(endpoint.drain_outbox()[0]).ack_frame, 15, "a two-frame jump re-ACKs only the retained prefix")
+
+	context.equal(endpoint.receive(_encode(_input(16, PackedByteArray([16]))), _id(2), 4), I.Code.OK, "the exact next frame is accepted")
+	context.equal(sink.frames.get(16), PackedByteArray([16]), "the next frame retains its bytes")
+	var retained: Dictionary = endpoint.status()
+	context.equal(retained.received.get(15), PackedByteArray([15]), "the endpoint retains the decode reference")
+	context.equal(retained.received.get(16), PackedByteArray([16]), "the endpoint owns the exact next frame")
+	context.equal(retained.received.has(17), false, "accepting the next frame does not stage the rejected jump")
+	context.equal(retained.last_received_frame, 16, "only the next frame advances the frontier")
+	context.equal(endpoint.drain_events(), [{"kind": "inputs_received", "start_frame": 16, "frame_count": 1}], "one contiguous input event")
+	context.equal(_decoded(endpoint.drain_outbox()[0]).ack_frame, 16, "cumulative ACK includes the retained next frame")
+	context.state(16, JSON.stringify(endpoint.status()).to_utf8_buffer())
 
 
 func _delayed_start(context: RefCounted) -> void:

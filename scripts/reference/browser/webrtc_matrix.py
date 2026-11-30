@@ -89,13 +89,13 @@ def prepare_firefox(pins, arch, offline, sources, environment, installation=None
     environment['FORTRESS_FIREFOX_EXECUTABLE'] = str(sources['firefox_executable'])
 
 
-def prepare_webkit(pins, sources, environment):
+def prepare_webkit(pins, sources, environment, *, node_modules=None):
     if not environment.get('DISPLAY'):
         raise ValueError('WebKit witness requires DISPLAY; launch with xvfb-run -a')
     release = Path('/etc/os-release').read_text()
     if 'ID=ubuntu\n' not in release or 'VERSION_ID="24.04"' not in release:
         raise ValueError('WebKit witness requires Ubuntu 24.04')
-    module = CACHE / 'browser/node_modules/playwright-webkit'
+    module = (CACHE / 'browser/node_modules' if node_modules is None else node_modules) / 'playwright-webkit'
     if module.is_symlink():
         raise ValueError('executed WebKit package is symlinked')
     package_manifest = module / 'package.json'

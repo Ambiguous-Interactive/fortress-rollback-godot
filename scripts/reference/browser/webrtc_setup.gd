@@ -156,14 +156,14 @@ func run(host: Node, count: int) -> bool:
 			config.diagnostic_version = "fortress-webrtc-integer-v1"
 			config.diagnostic_seed = "0"
 		config.storage_budget_bytes = 1048576
-		var game: Game = Game.new(count, JavaScriptBridge.eval("window.fortressCorrupt || false"), 8 if observe_donor_history else 0)
+		var game: Game = host.timed_game if host.timed_game != null else Game.new(count, JavaScriptBridge.eval("window.fortressCorrupt || false"), 8 if observe_donor_history else 0)
 		host.games.append(game)
 		var peer: Peer = Peer.new()
 		host.peers.append(peer)
 		var handshake: H.Options = H.Options.new()
 		handshake.roundtrips = 1
 		var lifecycle: L.Options = L.Options.new()
-		lifecycle.enabled = host.drop_enabled
+		lifecycle.enabled = host.drop_enabled or not host.ice.mode.is_empty()
 		if host.drop_enabled:
 			lifecycle.disconnect_behavior = L.Disconnect.CONTINUE
 			lifecycle.disconnect_notify_us = 2000000

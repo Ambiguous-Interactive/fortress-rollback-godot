@@ -16,8 +16,10 @@ import threading
 import time
 import zipfile
 
-from browser.local_stun import local_port, local_stun
+from browser.local_stun import local_port, local_stun, stun_address
 from browser.webrtc_import import freeze_after_import
+from browser.webrtc_ice import qualification as ice_qualification, validate_ice_witness
+from browser.webrtc_performance import summarize as summarize_performance
 from browser.webrtc_drop import check_serial_controls, validate_drop_browser
 from browser.webrtc_drop_donor import check_donor_history_controls, validate_donor_history
 from browser.webrtc_drop_overlap import check_overlap_order_controls, validate_drop_overlap
@@ -502,7 +504,8 @@ def validate_restore_control(result, kind="corrupt"):
             raise ValueError('snapshot corruption rejected outside canonical gameplay prefix comparison')
     return result
 def main():
-    parser = ReceiptParser(description=__doc__, receipt='signalfish-webrtc.json', variants={'--online-example': 'online-example.json'})
+    parser = ReceiptParser(description=__doc__, receipt='signalfish-webrtc.json',
+                           variants={'--online-example': 'online-example.json', '--ice-failure': 'signalfish-webrtc-ice.json'})
     parser.add_argument('--server', type=Path, required=True)
     parser.add_argument('--server-source', type=Path, required=True)
     parser.add_argument('--build-receipt', type=Path, required=True)
@@ -514,14 +517,23 @@ def main():
     parser.add_argument('--render-profile', choices=('default', 'pinned'), default='default',
                         help='draw the recording fixture with the official Web template in the pinned profile')
     parser.add_argument('--online-example', action='store_true', help='export and drive the shipped two-player online example')
+    parser.add_argument('--ice-failure', action='store_true', help='exercise the selected ICE route and its independent controls using local coturn')
     parser.add_argument('--label', action='append', choices=LABELS, help='transport witness label to run; defaults to all, in order')
+    parser.add_argument('--performance', action='store_true', help='measure clean Chromium gameplay after eight warmup frames')
     args = parser.parse_args()
     pair = PAIRS[args.browser_pair]
     if args.online_example and args.browser_pair != 'chromium':
         parser.error('--browser-pair applies to the transport witness; online example currently requires Chromium')
     if args.online_example and args.label:
         parser.error('--label applies to the transport witness')
-    labels = [label for label in LABELS if label in (args.label or LABELS)]
+    if args.ice_failure and (args.online_example or args.label or args.browser_pair != 'chromium' or args.render_profile != 'default'):
+        parser.error('--ice-failure requires standalone headless Chromium')
+    turn_tool = shutil.which('turnserver') if args.ice_failure else None
+    if args.ice_failure and not turn_tool:
+        parser.error('--ice-failure requires coturn on PATH')
+    labels = ['ice-failure'] if args.ice_failure else [label for label in LABELS if label in (args.label or LABELS)]
+    if args.performance and (args.online_example or args.browser_pair != 'chromium' or labels != ['clean']):
+        parser.error('--performance requires --label clean with Chromium')
     if args.browser_pair == 'webkit' and labels != ['recording-asymmetric']:
         parser.error('--browser-pair webkit requires --label recording-asymmetric')
     if args.render_profile != 'default' and (args.online_example or labels != ['recording-asymmetric']
@@ -534,7 +546,7 @@ def main():
             parser.error('install Coturn or set FORTRESS_STUN_EXECUTABLE to its turnserver binary')
         stun_tool = Path(stun)
     args.output.mkdir(parents=True, exist_ok=True)
-    receipt = args.output / ('online-example.json' if args.online_example else 'signalfish-webrtc.json')
+    receipt = parser.selected_receipt()
     receipt.write_text('{"passed": false, "failure": "in_progress"}\n')
     pins = load_manifest()
     arch = {'aarch64': 'arm64', 'x86_64': 'x86_64'}.get(platform.machine())
@@ -575,6 +587,8 @@ def main():
     owned_logs += [f'{version}-{label}.log' for version in versions for label in serial_labels]
     owned_logs += [f'{version}-{label}-control.json' for version in versions
                    for label in ('peer-drop-overlap', 'peer-drop-donor-process', 'recording-asymmetric')]
+    if args.ice_failure:
+        owned_logs.extend(f'{version}-ice-failure{suffix}' for version in versions for suffix in ('.log', '-events.log', '-events.log.turn'))
     for name in owned_logs:
         (args.output / name).unlink(missing_ok=True)
     sdk_pin, server_pin = pins['sources']['sdk'], pins['sources']['server']
@@ -592,7 +606,9 @@ def main():
                'cargo': cargo, 'rustc': cargo.with_name('rustc'), 'launcher': Path(__file__).resolve(),
                'clock_test': ROOT / 'scripts/reference/signalfish_webrtc_probe_clock_test.gd', 'clock_fixture': ROOT / 'tests/unit/test_input_endpoint.gd',
                'host': ROOT / 'scripts/reference/signalfish_webrtc_probe.gd', 'setup': ROOT / 'scripts/reference/browser/webrtc_setup.gd',
-               'game': ROOT / 'scripts/reference/browser/webrtc_game.gd', 'import_helper': ROOT / 'scripts/reference/browser/webrtc_import.py',
+               'game': ROOT / 'scripts/reference/browser/webrtc_game.gd',
+               'timed_game': ROOT / 'scripts/reference/browser/webrtc_performance.gd',
+               'performance_report': ROOT / 'scripts/reference/browser/webrtc_performance.py', 'import_helper': ROOT / 'scripts/reference/browser/webrtc_import.py',
                'mixed': ROOT / 'scripts/reference/browser/webrtc_mixed.gd',
                'recording': ROOT / 'scripts/reference/browser/webrtc_recording.gd',
                'asymmetric': ROOT / 'scripts/reference/browser/webrtc_asymmetric.gd',
@@ -621,6 +637,11 @@ def main():
     sources.update(rendered_scene=ROOT / 'scripts/reference/browser/webrtc_rendered.gd',
                    rendered_profile=ROOT / 'scripts/reference/browser/webrtc_rendered.py',
                    browser_installer=ROOT / 'scripts/reference/devcontainer_browsers.py')
+    if args.ice_failure:
+        sources['turn'] = Path(turn_tool).resolve()
+    sources['ice_controller'] = ROOT / 'scripts/reference/browser/webrtc_ice.cjs'
+    sources['ice_validator'] = ROOT / 'scripts/reference/browser/webrtc_ice.py'
+    sources['ice_game'] = ROOT / 'scripts/reference/browser/webrtc_ice.gd'
     sources['local_stun'] = ROOT / 'scripts/reference/browser/local_stun.py'
     if stun_tool is not None:
         sources['stun'] = stun_tool
@@ -666,7 +687,10 @@ def main():
     environment = os.environ.copy()
     environment.update(XDG_DATA_HOME=str(CACHE / 'godot-data'),
                        FORTRESS_PLAYWRIGHT_PACKAGE=str(node_modules / '@playwright/test'),
-                       FORTRESS_BROWSER_PAIR=json.dumps(pair), FORTRESS_WEBRTC_RENDER_PROFILE=args.render_profile)
+                       FORTRESS_BROWSER_PAIR=json.dumps(pair), FORTRESS_WEBRTC_RENDER_PROFILE=args.render_profile,
+                       FORTRESS_WEBRTC_PERFORMANCE=str(int(args.performance)))
+    if args.ice_failure:
+        environment.update(FORTRESS_ICE_ADDRESS=stun_address(), FORTRESS_ICE_TURN=str(sources['turn']))
     browser_versions = {name: pins['browser'][name + '_version'] for name in ('chromium', 'firefox')}
     if 'webkit' in pair:
         browser_versions['webkit'] = prepare_webkit(pins, sources, environment)
@@ -777,10 +801,11 @@ def main():
                     shutil.copytree(sources['addon'], project / 'addons/fortress_rollback')
                     shutil.copytree(sdk / 'addons/signal_fish', project / 'addons/signal_fish')
                     for key, filename in [('host', 'host.gd'), ('game', 'webrtc_game.gd'), ('setup', 'webrtc_setup.gd'),
+                                          ('timed_game', 'webrtc_performance.gd'),
                                           ('mixed', 'webrtc_mixed.gd'), ('recording', 'webrtc_recording.gd'), ('asymmetric', 'webrtc_asymmetric.gd'),
                                           ('rendered_scene', 'webrtc_rendered.gd'), ('drop', 'webrtc_drop.gd'),
                                           ('drop_overlap', 'webrtc_drop_overlap.gd'), ('drop_donor', 'webrtc_drop_donor.gd'),
-                                          ('clock_test', 'clock_test.gd'), ('clock_fixture', 'clock_fixture.gd')]:
+                                          ('clock_test', 'clock_test.gd'), ('clock_fixture', 'clock_fixture.gd'), ('ice_game', 'webrtc_ice.gd')]:
                         shutil.copyfile(sources[key], project / filename)
                     (project / 'project.godot').write_text(
                         'config_version=5\n[application]\nconfig/name="WebRTC witness"\nrun/main_scene="res://main.tscn"\n'
@@ -793,11 +818,12 @@ def main():
                     export = root / ('export-' + version)
                     export.mkdir()
                     executed = {'addon': project / 'addons/fortress_rollback', 'sdk': project / 'addons/signal_fish',
+                                'timed_game': project / 'webrtc_performance.gd',
                                 'host': project / 'host.gd', 'game': project / 'webrtc_game.gd', 'setup': project / 'webrtc_setup.gd', 'project': project / 'project.godot',
                                 'mixed': project / 'webrtc_mixed.gd', 'recording': project / 'webrtc_recording.gd', 'drop': project / 'webrtc_drop.gd',
                                 'asymmetric': project / 'webrtc_asymmetric.gd',
                                 'drop_overlap': project / 'webrtc_drop_overlap.gd', 'drop_donor': project / 'webrtc_drop_donor.gd',
-                                'clock_test': project / 'clock_test.gd', 'clock_fixture': project / 'clock_fixture.gd',
+                                'clock_test': project / 'clock_test.gd', 'clock_fixture': project / 'clock_fixture.gd', 'ice_game': project / 'webrtc_ice.gd',
                                 'rendered_scene': project / 'webrtc_rendered.gd',
                                 'scene': project / 'main.tscn', 'preset': project / 'export_presets.cfg', 'certificate': certificate, 'private_key': tls_private_key}
                     frozen = inventory(executed)
@@ -829,9 +855,12 @@ def main():
                             validate_identity(result, pair, browser_versions)
                         else:
                             output = run_browser(browser_command, environment, args.output / f'{version}-{label}.log',
-                                                 rooms=room_count(label), cancel=cancel)
+                                                 rooms=3 if label == 'ice-failure' else room_count(label), cancel=cancel)
                             validate_identity(json.loads(output), pair, browser_versions)
-                            if label == 'peer-drop-overlap':
+                            if label == 'ice-failure':
+                                result = json.loads(output)
+                                result['ice_verdict'] = validate_ice_witness(result)
+                            elif label == 'peer-drop-overlap':
                                 result = validate_drop_overlap(json.loads(output))
                                 control = check_overlap_order_controls(result)
                                 (args.output / f'{version}-{label}-control.json').write_text(json.dumps(control) + '\n')
@@ -876,8 +905,11 @@ def main():
                                                           restore_pair=label == 'mixed-restore')
                                 if result['browser'] != '/'.join(pair):
                                     raise ValueError('browser witness pair differs from the requested browsers')
+                                if args.performance:
+                                    result['performance_summary'] = summarize_performance(result)
+                        outcome = result['ice_verdict']['qualification'] if label == 'ice-failure' else 'passed'
                         with PRINT_LOCK:
-                            print(f'{version} {label} passed in {time.monotonic() - started:.0f}s', file=sys.stderr, flush=True)
+                            print(f'{version} {label} {outcome} in {time.monotonic() - started:.0f}s', file=sys.stderr, flush=True)
                         control = label if label in ('corrupt', 'default', 'mixed-disabled', 'peer-drop-corrupt',
                                                       'peer-drop-room-continue', 'peer-drop-process-missing') else None
                         return {'engine': actual, 'faults': faults, 'control': control,
@@ -886,7 +918,7 @@ def main():
                     # Chromium pairs overlap labels while their live pages stay within one
                     # eight-player room's budget; headed Firefox pairs keep the serial run
                     # their shared display placement pins.
-                    results = run_wave(labels, pair == ('chromium', 'chromium'), run_label)
+                    results = {'ice-failure': run_label('ice-failure', None)} if args.ice_failure else run_wave(labels, pair == ('chromium', 'chromium'), run_label)
                     for label in labels:
                         records.append(results[label])
                     if inventory(executed) != frozen or inventory({'export': export}) != export_before:
@@ -988,8 +1020,17 @@ def main():
                             'a fifth room establishes a new identity and corrected gameplay after delayed old-room inputs. '
                             'Local ICE and injected input delivery delay/send pressure; no WAN/NAT/TURN, other browser, transparent reconnect '
                             'or ICE restoration claim.')
+    if args.ice_failure:
+        report['passed'] = all(record['result']['ice_verdict']['passed'] for record in records)
+        report['limits'] = ('Three independent two-player rooms use the same fixture-owned UDP TURN listener. '
+                            'The cut room stops the TURN process during a pending correction. '
+                            'Qualification requires ICE failure, lost readiness, and adapter refusal before session expiry on both links. '
+                            'Local TURN is outside the SignalFish game-data route.')
+        report['qualification'] = ice_qualification([boundary for record in records for boundary in record['result']['ice_verdict']['boundaries']])
     receipt.write_text(json.dumps(report, indent=2) + '\n')
-    print(json.dumps({'passed': True, 'results': str(receipt), 'engines': versions, 'runs': len(records)}))
+    print(json.dumps({'passed': report['passed'], 'results': str(receipt), 'engines': versions, 'runs': len(records)}))
+    if not report['passed']:
+        sys.exit(1)
 
 if __name__ == '__main__':
     main()

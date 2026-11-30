@@ -15,10 +15,12 @@ const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.
 const S = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Setup = preload("res://webrtc_setup.gd")
 const Game = preload("res://webrtc_game.gd")
+const TimedGame = preload("res://webrtc_performance.gd")
 const Mixed = preload("res://webrtc_mixed.gd")
 const DropWitness = preload("res://webrtc_drop.gd")
 const Recording = preload("res://webrtc_recording.gd")
 const Asymmetric = preload("res://webrtc_asymmetric.gd")
+const Ice = preload("res://webrtc_ice.gd")
 const Rendered = preload("res://webrtc_rendered.gd")
 const FAILURE_SIGNALS: PackedStringArray = ["protocol_error", "server_error", "room_join_failed", "authentication_error", "connection_failed",
 	"reconnection_failed", "disconnected", "going_away", "room_left", "reconnected"]
@@ -59,6 +61,7 @@ var restore_pair: bool = false
 var repeat_polls_enabled: bool = false
 var frame_count: int = 40
 var recording_pressure: bool = false
+var ice: Ice = Ice.new()
 var asymmetric: Asymmetric = Asymmetric.new()
 var pressure_service_turn: int = 0
 var mixed: Mixed = Mixed.new()
@@ -82,6 +85,9 @@ var _repeat_poll_evidence: Dictionary = {}
 var _repeat_admitted: Array[Dictionary] = []
 var _capture_repeat_input: bool = false
 var _last_direct_poll_consumed: int = 0
+var timed_game: TimedGame
+var _performance_samples: Array[Dictionary] = []
+var _performance_row: Dictionary = {}
 
 func _ready() -> void:
 	if JavaScriptBridge.eval("window.fortressDisableRenderLoop || false"):
@@ -90,8 +96,11 @@ func _ready() -> void:
 		_rendered = Rendered.new()
 		_rendered.attach(self)
 	recording_pressure = JavaScriptBridge.eval("window.fortressRecordingPressure || false")
+	ice.mode = JavaScriptBridge.eval("window.fortressIceMode || ''")
 	asymmetric.mode = JavaScriptBridge.eval("window.fortressRecordingAsymmetric || ''")
 	frame_count = 257 if recording_pressure else 40
+	if JavaScriptBridge.eval("window.fortressMeasurePerformance || false"):
+		timed_game = TimedGame.new(int(JavaScriptBridge.eval("window.fortressPlayers")))
 	drop_enabled = JavaScriptBridge.eval("window.fortressPeerDrop || false")
 	drop_overlap = JavaScriptBridge.eval("window.fortressDropOverlap || false")
 	history_lost = JavaScriptBridge.eval("window.fortressDropHistoryLost || false")
@@ -122,10 +131,11 @@ func _run() -> void:
 	if ok and _rendered != null:
 		var boundary: int = Asymmetric.FIRST_FRAME if asymmetric.mode == "withheld" else frame_count - 2
 		_rendered.present(games[0].history[boundary])
-	if not (room_departure or history_lost or history_donor_process or drop_overlap):
+	var terminal_ice: bool = ice.mode in ["channel", "cut"]
+	if not (room_departure or history_lost or history_donor_process or drop_overlap or terminal_ice):
 		ok = ok and _healthy(true)
 	var control: bool = JavaScriptBridge.eval("window.fortressCorrupt || window.fortressDefaultFactory || window.fortressDropCorrupt || window.fortressDropRoomContinue || false")
-	if room_departure or history_lost or history_donor_process or drop_overlap:
+	if room_departure or history_lost or history_donor_process or drop_overlap or terminal_ice:
 		if ok or control:
 			JavaScriptBridge.eval("document.body.dataset.fortressGameplayDone = 'true'")
 			# The fence and the lost-history expiry are terminal states; the
@@ -207,6 +217,12 @@ func _play(count: int) -> bool:
 					"rollback_loads": games[0].loads, "callbacks": games[0].callbacks})
 				return true
 			continue
+		if timed_game != null and frame >= TimedGame.WARMUP_FRAMES:
+			if not timed_game.active:
+				timed_game.active = true
+				JavaScriptBridge.eval("window.fortressStartPerformance()")
+			_performance_row = {"frame": frame, "transport_us": 0, "transport_polls": 0, "receipt_wait_turns": 0,
+				"receipt_wait_us": 0, "step_us": 0, "client_us": 0, "callbacks": 0}
 		if not await _wait(func() -> bool:
 			for peer: Peer in peers:
 				for endpoint_status: Dictionary in peer.network_status().peers.values():
@@ -216,7 +232,10 @@ func _play(count: int) -> bool:
 			JavaScriptBridge.eval("document.body.dataset.fortressRecordingTailReady = 'true'")
 			if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressRecordingTailStep || false"), true):
 				return false
-		if not _step_frame(frame): return false
+		if not ice.mode.is_empty() and frame == Ice.FRAME:
+			if not await ice.predict(self): return false
+			if ice.mode != "healthy": return await ice.observe_outage(self)
+		elif not _step_frame(frame): return false
 		if frame == 0 and not await _wait_cleanup("window.fortressFirstDeliveryReady || false"):
 			errors.append("prediction_barrier")
 			return false
@@ -231,6 +250,12 @@ func _play(count: int) -> bool:
 		if frame == 0 and repeat_polls_enabled and local_index == 1:
 			if not await _repeat_live_polls(): return false
 		elif not _service_batch(): return false
+		if not _performance_row.is_empty():
+			_performance_samples.append(_performance_row)
+			_performance_row = {}
+		if timed_game != null and frame == frame_count - 1:
+			timed_game.active = false
+			JavaScriptBridge.eval("window.fortressStopPerformance()")
 		await get_tree().create_timer(0.002).timeout
 	stage = "final_confirmation"
 	if not await _wait(func() -> bool:
@@ -257,6 +282,8 @@ func _play(count: int) -> bool:
 	var row: Dictionary = {"players": count, "frames_submitted": frame_count, "minimum_confirmed": minimum_confirmed, "canonical_comparisons": comparisons,
 		"direct": _transport_totals(), "rollback_loads": games[0].loads, "active_comparisons": active_comparisons,
 		"mixed": mixed.report(self) if mixed_enabled and asymmetric.mode.is_empty() else {}}
+	if ice.mode == "healthy":
+		row["ice_confirmed"] = ice.canonical_history(self, frame_count - 2)
 	if not _repeat_poll_evidence.is_empty():
 		row["repeat_polls"] = _repeat_poll_evidence
 	if mixed_enabled:
@@ -265,6 +292,8 @@ func _play(count: int) -> bool:
 		row["asymmetric"] = asymmetric.phases
 		row["history"] = asymmetric.history(self)
 		row["callbacks"] = games[0].callbacks
+	if timed_game != null:
+		row["performance_samples"] = _performance_samples
 	if recording_pressure:
 		row["recording_tail"] = mixed.recording_tail_result(self)
 	records.append(row)
@@ -276,7 +305,16 @@ func _attempt_frame(frame: int) -> Driver.StepResult:
 	var samples: Array[Driver.LocalInput] = []
 	if asymmetric.retained_sample != frame:
 		samples.append(Driver.LocalInput.new(slot, frame, PackedByteArray([_sample(frame, slot)])))
-	return peers[0].step(transport_us, samples)
+	if _performance_row.is_empty():
+		return peers[0].step(transport_us, samples)
+	timed_game.callback_us = 0
+	timed_game.callback_count = 0
+	var started: int = _ticks_usec()
+	var result: Driver.StepResult = peers[0].step(transport_us, samples)
+	_performance_row.step_us = _ticks_usec() - started
+	_performance_row.client_us = timed_game.callback_us
+	_performance_row.callbacks = timed_game.callback_count
+	return result
 
 
 func _step_frame(frame: int) -> bool:
@@ -312,13 +350,22 @@ func _direct_options() -> Direct.Options:
 func _wait(condition: Callable, use_transport: bool = false) -> bool:
 	print("WEBRTC_STAGE ", stage)
 	var diagnostics: Dictionary = _new_wait_diagnostics()
+	var measured: bool = not _performance_row.is_empty()
+	var transport_before_wait: int = _performance_row.transport_us if measured else 0
+	var started: int = _ticks_usec() if measured else 0
 	for attempt: int in 3000:
 		for client: SDK in clients: client.poll()
 		for mesh: SDKMesh in meshes: mesh.poll()
 		if use_transport:
 			if not _service_batch(): return false
 		if not errors.is_empty(): return false
-		if condition.call(): return true
+		if condition.call():
+			if measured:
+				_performance_row.receipt_wait_turns = attempt
+				if attempt > 0:
+					var polled_us: int = _performance_row.transport_us - transport_before_wait
+					_performance_row.receipt_wait_us = _ticks_usec() - started - polled_us
+			return true
 		_service_wait_diagnostics(attempt, diagnostics)
 		await _wait_turn()
 	for peer: Peer in peers:
@@ -432,6 +479,8 @@ func _service() -> bool:
 			_service_had_work = _service_had_work or not mixed.idle() or mixed.fallback.status().relay_peers != routes \
 				or sent_packets + received_packets > traffic
 		else:
+			var measured: bool = not _performance_row.is_empty()
+			var started: int = _ticks_usec() if measured else 0
 			var packets: Array[Peer.Packet] = peers[index].drain_outbox()
 			if not packets.is_empty():
 				_service_had_work = true
@@ -440,6 +489,9 @@ func _service() -> bool:
 					errors.append("direct_enqueue_%d" % accepted)
 					return false
 			var result: Direct.Result = transports[index].poll(transport_us, _next_token)
+			if measured:
+				_performance_row.transport_us += _ticks_usec() - started
+				_performance_row.transport_polls += 1
 			if result.code != 0:
 				errors.append("direct_poll_%d_peer_%d" % [result.code, result.peer_code])
 				return false

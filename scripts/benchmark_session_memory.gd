@@ -4,6 +4,7 @@ const MEMORY_SAMPLES: int = 3
 const MEMORY_CONTROL_BYTES: int = 1024 * 1024
 
 var _live: LiveMemory
+var _peak_plan_requests: int
 
 
 class LiveMemory:
@@ -15,11 +16,15 @@ class LiveMemory:
 	var last_bytes: int = 0
 	var minimum_bytes: int = 0
 	var maximum_bytes: int = 0
+	var first_frame: int
+
+	func _init(start: int) -> void:
+		first_frame = start
 
 	func sample(frame: int) -> void:
-		if frame < QUEUE_CAPACITY and count == 0:
+		if frame < first_frame and count == 0:
 			return
-		if frame != QUEUE_CAPACITY + count:
+		if frame != first_frame + count:
 			contiguous = false
 			return
 		last_bytes = OS.get_static_memory_usage()
@@ -33,6 +38,7 @@ class LiveMemory:
 	func report() -> Dictionary:
 		return {
 			"samples": count,
+			"first_frame": first_frame,
 			"first_bytes": first_bytes,
 			"last_bytes": last_bytes,
 			"min_bytes": minimum_bytes,
@@ -47,6 +53,8 @@ func _initialize() -> void:
 func _advance(session: RefCounted, state: PackedByteArray, checksum: int) -> int:
 	var updated_checksum: int = super._advance(session, state, checksum)
 	var completed_frame: int = session.status().current_frame
+	# The finished plan remains owned by the session until the next batch opens.
+	_peak_plan_requests = maxi(_peak_plan_requests, session._plan.size())
 	_live.sample(completed_frame)
 	return updated_checksum
 
@@ -54,15 +62,10 @@ func _advance(session: RefCounted, state: PackedByteArray, checksum: int) -> int
 func _report_memory() -> bool:
 	var rows: Array[Dictionary] = []
 	var peak_before: int = OS.get_static_memory_peak_usage()
-	for players: int in PLAYER_COUNTS:
-		for workload: String in ["steady", "rollback"]:
-			for repetition: int in range(MEMORY_SAMPLES):
-				_live = LiveMemory.new()
-				var run: Dictionary = _steady_run(players) if workload == "steady" else _rollback_run(players)
-				if run.get("checksum", -1) != BASELINE[workload][players] or not _live.contiguous or _live.count != FRAMES - QUEUE_CAPACITY + 1:
-					push_error("memory workload %s/%d/%d did not reach its expected checksum and sample count" % [workload, players, repetition + 1])
-					return false
-				rows.append({"players": players, "workload": workload, "run": repetition + 1, "live": _live.report(), "checksum": run.checksum})
+	var profiles: Dictionary = SESSION_PROFILES if "--all-profiles" in OS.get_cmdline_user_args() else {"standard": SESSION_PROFILES["standard"]}
+	for profile: String in profiles:
+		if not _append_profile(profile, rows):
+			return false
 	var peak_after: int = OS.get_static_memory_peak_usage()
 	var control: PackedByteArray = PackedByteArray()
 	var before: int = OS.get_static_memory_usage()
@@ -82,12 +85,7 @@ func _report_memory() -> bool:
 		"os_version": OS.get_version(),
 		"logical_cpus": OS.get_processor_count(),
 		"frames": FRAMES,
-		"first_sample_frame": QUEUE_CAPACITY,
-		"input_bytes": 1,
-		"snapshot_bytes": STATE_BYTES,
-		"window": WINDOW,
-		"queue_capacity": QUEUE_CAPACITY,
-		"history_slots": WINDOW + 1,
+		"profiles": profiles,
 		"storage_budget_bytes": STORAGE_BUDGET_BYTES,
 		"process_peak_before_bytes": peak_before,
 		"process_peak_after_bytes": peak_after,
@@ -95,4 +93,30 @@ func _report_memory() -> bool:
 		"reports": rows,
 	}
 	print(JSON.stringify(report))
+	return true
+
+
+func _append_profile(profile: String, rows: Array[Dictionary]) -> bool:
+	var checksums: Dictionary = _select_profile(profile)
+	var first_frame: int = maxi(QUEUE_CAPACITY, _prediction_window + 2)
+	var workloads: Array[String] = ["steady"]
+	if _prediction_window > 0:
+		workloads.append("rollback")
+	for players: int in PLAYER_COUNTS:
+		for workload: String in workloads:
+			var expected_requests: int = 2 * _prediction_window if workload == "rollback" else (2 if _prediction_window > 0 else 1)
+			for repetition: int in range(MEMORY_SAMPLES):
+				_live = LiveMemory.new(first_frame)
+				_peak_plan_requests = 0
+				var run: Dictionary = _steady_run(players) if workload == "steady" else _rollback_run(players)
+				if run.get("checksum", -1) != checksums[workload][players] or not _live.contiguous or _live.count != FRAMES - first_frame + 1:
+					push_error("memory workload %s/%d/%d did not reach its expected checksum and sample count [%s]" % [workload, players, repetition + 1, profile])
+					return false
+				if _peak_plan_requests != expected_requests:
+					push_error("memory workload %s/%d/%d plan high-water was %d, expected %d" % [workload, players, repetition + 1, _peak_plan_requests, expected_requests])
+					return false
+				rows.append({
+					"profile": profile, "players": players, "workload": workload, "run": repetition + 1,
+					"live": _live.report(), "checksum": str(run.checksum), "peak_plan_requests": _peak_plan_requests,
+				})
 	return true

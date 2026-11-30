@@ -118,3 +118,17 @@ engine pins. The transport source contract is the pinned upstream
 `send_pending_output`, running `poll`, and `on_input`. The Rust reference uses
 delta/RLE compression while the Godot wire uses raw bounded records; comparison
 must project complete semantic frames and ACK/status observations.
+
+### Saved input gap regressions
+
+The two archived seeds reduce to a receive frontier of frame 15. The first
+property rejects jumps larger than one frame without staging input or emitting
+an input event. Frame 17 is the smallest such jump. The second property accepts
+frame 16 and retains frame 15 as its decode reference. The
+pinned Rust properties use their own delta encoding. The Godot
+`input_gap_regressions` case establishes frames 0 through 15 through production
+packets, sends those two boundary packets in order and checks the sink,
+frontier, input event and cumulative ACK. Godot adds a re-ACK on the dropped
+gap to help recover the missing frame. [Archived seeds](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/proptest-regressions/network/protocol/mod.txt#L7-L8),
+[refusal property](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L12358-L12433),
+[acceptance property](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L12434-L12506).

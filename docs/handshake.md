@@ -145,12 +145,16 @@ mismatch replies, every configuration field, explicit time boundaries, timeout
 recovery, wrong transport/header/session/era identities, all queue/token limits,
 and mutation of configuration, options, tokens and returned status.
 
-The source audit uses fortress-rollback commit
-`f13cd5c0f2815926785a395947e18da0dbea0dd8`,
-`src/network/protocol/mod.rs`: `HandshakeConfig::first_mismatch`, `synchronize`,
-`poll`, `send_sync_request`, `on_sync_request`, `on_sync_reply` and
-`observe_handshake`. `handshake_trace.rs` defines upstream dispositions and
-post-transition observations. Godot uses its own explicit byte layout and wide
-identity/token representation; this is semantic agreement, not Rust wire
-compatibility. Gameplay exchange, disconnect handling, rejoin and WebRTC adapter
-integration remain separate roadmap work.
+Pinned Rust sessions default to a 20-second synchronization timeout.
+Set `SyncConfig.sync_timeout` to `None` to disable the timeout. A poll strictly
+after the configured interval reports it once and leaves synchronization
+active. A sticky incompatibility suppresses both the timeout and retry.
+Queuing either kind of handshake packet updates the send clock. The
+[development differential](oracle-handshake.md) records the matching
+transition scope and each format's fields.
+
+[Session builder default](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L243-L259),
+[Running and synchronization timers](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L1665-L1702),
+[packet queue clock](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2439-L2483),
+[request and reply processing](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2640-L2804),
+[configuration defaults](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/config.rs#L158-L168).

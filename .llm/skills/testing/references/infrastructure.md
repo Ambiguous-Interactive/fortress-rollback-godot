@@ -85,6 +85,13 @@ Report host-capacity waiting separately from execution time, unless explicitly m
 Keep optional benchmark observations outside the default timed loop.
 A separate entry point can reuse the same workload and observe completed
 frames without adding a per-frame branch to the timing baseline.
+Sample a stock Web export's actual Wasm linear-memory capacity at completed
+workload boundaries. Prove the observer can see a known page growth in a
+separate memory object. Label capacity and live managed bytes separately,
+since each answers a different question from allocation frequency.
+Sample queue high-water at ownership transfer and after drain. For a wall
+interval budget, subtract nested work from its enclosing interval before
+adding the separately measured phases.
 Give combined discovery an independent bounded budget; one shard's execution deadline does not cover every selected suite.
 Executable Python fixtures must quote interpreter paths and preserve invocation identity when controls mutate their own executable.
 Apply fault mutations to the Python program before rendering wrappers, and assert each mutation target exists.
