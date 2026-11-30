@@ -14,6 +14,7 @@ var _held_bytes: int = 0
 var _first_refusal: Dictionary = {}
 var _first_enqueue_refusal: Array[Dictionary] = []
 var _retained_at_acceptance: Array[Dictionary] = []
+var _pending_enqueue_refusal: Array[Dictionary] = []
 var _peak_queue: Dictionary = {"pending_packets": 0, "pending_bytes": 0, "received_packets": 0, "received_bytes": 0}
 
 
@@ -51,6 +52,7 @@ func observe_outage(host: Node) -> bool:
 	while host._ticks_usec() - started_us < 20000000:
 		host.clients[0].poll()
 		host.meshes[0].poll()
+		var previous_poll_us: int = host.transport_us
 		host._update_transport_clock()
 		if not host.errors.is_empty() or not host.clients[0].is_connected_to_server() or not host.clients[0].is_authenticated():
 			host.errors.append("ice_signaling_lifetime")
@@ -58,6 +60,8 @@ func observe_outage(host: Node) -> bool:
 		var polled: int = peer.poll(host.transport_us, host._poll_tokens(peer))
 		if peer.status().lifecycle == S.Lifecycle.TERMINATED:
 			terminal = _snapshot(host, polled)
+			terminal["previous_poll_us"] = previous_poll_us
+			terminal["last_recv_us"] = peer.network_status().peers.values()[0].last_recv_us
 			var events: Array[Dictionary] = peer.drain_events()
 			for event: Dictionary in events:
 				if event.kind == "disconnected" and event.reason == "timeout":
@@ -78,13 +82,13 @@ func observe_outage(host: Node) -> bool:
 		host.errors.append("ice_confirmed_prefix")
 		return false
 	var retained: Array[Dictionary] = _packets(_held)
-	var refusal_owner: Array[Dictionary] = retained if _retained_at_acceptance.is_empty() else _retained_at_acceptance
-	if refusal_owner.slice(0, _first_enqueue_refusal.size()) != _first_enqueue_refusal:
+	if retained.slice(0, _pending_enqueue_refusal.size()) != _pending_enqueue_refusal:
 		host.errors.append("ice_retained_batch_changed")
 		return false
 	host.records.append({"before": before, "terminal": terminal, "first_refusal": _first_refusal, "retained": retained,
 		"retained_bytes": _held_bytes, "queue_peaks": _peak_queue,
-		"refused_batch": _first_enqueue_refusal, "accepted_retry": _retained_at_acceptance})
+		"refused_batch": _first_enqueue_refusal, "accepted_retry": _retained_at_acceptance,
+		"pending_refused": _pending_enqueue_refusal})
 	_publish("IceTerminal", terminal)
 	return true
 
@@ -97,20 +101,25 @@ func _service(host: Node, direct: Direct, options: Direct.Options) -> bool:
 	if _held.size() > options.max_pending_packets or _held_bytes > options.max_pending_bytes:
 		return false
 	if not _held.is_empty():
+		var offered: Array[Dictionary] = _packets(_held) if not _pending_enqueue_refusal.is_empty() else []
+		if offered.slice(0, _pending_enqueue_refusal.size()) != _pending_enqueue_refusal:
+			return false
 		var accepted: int = direct.enqueue_batch(_held)
 		if accepted == Direct.Code.OK:
-			if not _first_enqueue_refusal.is_empty() and _retained_at_acceptance.is_empty():
-				_retained_at_acceptance = _packets(_held)
+			if not _pending_enqueue_refusal.is_empty() and _retained_at_acceptance.is_empty():
+				_retained_at_acceptance = offered
+				_publish("IceEnqueueAccepted", {"code": accepted, "packets": offered, "transport_us": host.transport_us})
+			_pending_enqueue_refusal = []
 			_held.clear()
 			_held_bytes = 0
 		elif accepted not in [Direct.Code.WRONG_STATE, Direct.Code.BACKPRESSURE]:
 			return false
 		else:
-			var refused: Array[Dictionary] = _packets(_held)
-			if _first_enqueue_refusal.is_empty():
-				_first_enqueue_refusal = refused
-			if refused.slice(0, _first_enqueue_refusal.size()) != _first_enqueue_refusal:
-				return false
+			if _pending_enqueue_refusal.is_empty():
+				_pending_enqueue_refusal = _packets(_held)
+				if _first_enqueue_refusal.is_empty():
+					_first_enqueue_refusal = _pending_enqueue_refusal
+					_publish("IceEnqueueRefusal", {"code": accepted, "packets": _first_enqueue_refusal, "transport_us": host.transport_us})
 			if _first_refusal.is_empty():
 				_first_refusal = _snapshot(host, accepted)
 				_first_refusal["operation"] = "enqueue"

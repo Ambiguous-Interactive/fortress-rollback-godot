@@ -8,6 +8,7 @@ import struct
 from wire import VERSION, original_sample, validate_original_input
 
 MODES = ('healthy', 'channel', 'cut')
+DISCONNECT_TIMEOUT_US = 2_000_000
 
 
 def require(condition, message):
@@ -60,6 +61,11 @@ def validate_outage(row, marks, source_index, uuids):
             and terminal['row']['confirmed'] == 7 and terminal['row']['pending'] == 7
             and terminal['row']['state'] == marks['IcePending']['row']['state']
             and terminal['row']['prefix'] == original and row['before'] == original, 'terminal expiry or canonical prefix differs')
+    value = terminal['row']
+    last = value['last_recv_us']
+    deadline = last + DISCONNECT_TIMEOUT_US
+    require(0 <= last <= value['previous_poll_us'] <= deadline < value['transport_us'],
+            'endpoint clock did not cross its strict disconnect deadline')
     queue = row['queue_peaks']
     require(all(type(queue[key]) is int and 0 <= queue[key] <= limit for key, limit in
                 (('pending_packets', 128), ('pending_bytes', 1048576), ('received_packets', 1), ('received_bytes', 1024))),
@@ -67,14 +73,37 @@ def validate_outage(row, marks, source_index, uuids):
     refusal = marks.get('IceRefusal')
     require(row['first_refusal'] == (refusal['row'] if refusal else {})
             and (not refusal or marks['release']['us'] <= refusal['us'] <= terminal['us']
+                 and refusal['sockets'] == [1]
                  and refusal['row']['operation'] in ('poll', 'enqueue') and refusal['row']['code'] in (2, 9)), 'invalid adapter refusal')
     own, other = uuids[source_index], uuids[1 - source_index]
-    for key in ('refused_batch', 'accepted_retry', 'retained'):
+    for key in ('refused_batch', 'accepted_retry', 'pending_refused', 'retained'):
         size = packets(row[key], own, other, source_index)
         require(size <= 1048576 and (key != 'retained' or size == row['retained_bytes']), 'incorrect caller byte accounting')
-    first, retained = row['refused_batch'], row['accepted_retry'] or row['retained']
-    require(retained[:len(first)] == first and (not first or refusal is not None)
-            and (not row['accepted_retry'] or bool(first)), 'refused caller batch lost or mutated')
+    validate_enqueue_ownership(row, marks)
+
+
+def validate_enqueue_ownership(row, marks):
+    refused, retried = marks.get('IceEnqueueRefusal'), marks.get('IceEnqueueAccepted')
+    first, accepted, pending, retained = (row[key] for key in ('refused_batch', 'accepted_retry', 'pending_refused', 'retained'))
+    first_refusal = marks.get('IceRefusal')
+    require(bool(first) == bool(refused) and bool(accepted) == bool(retried)
+            and retained[:len(pending)] == pending
+            and (not pending or bool(first)), 'refused caller batch lost or mutated')
+    if first_refusal and first_refusal['row']['operation'] == 'enqueue':
+        require(refused is not None and refused['us'] <= first_refusal['us']
+                and all(refused['row'][key] == first_refusal['row'][key] for key in ('code', 'transport_us')),
+                'enqueue refusal lacks its offered caller batch')
+    if refused is None:
+        require(not accepted, 'retry acceptance has no refusal')
+        return
+    require(first_refusal is not None and marks['release']['us'] <= refused['us'] <= marks['IceTerminal']['us']
+            and refused['row']['code'] in (2, 9) and refused['row']['packets'] == first, 'invalid refused enqueue observation')
+    if retried is None:
+        require(pending == first, 'unaccepted caller batch was lost')
+    else:
+        require(refused['us'] <= retried['us'] <= marks['IceTerminal']['us']
+                and retried['row']['code'] == 0 and retried['row']['packets'] == accepted
+                and accepted[:len(first)] == first, 'retry did not accept the original caller batch')
 
 
 def validate_timeline(mode, route, marks, events, index):
@@ -92,11 +121,27 @@ def validate_timeline(mode, route, marks, events, index):
     require('channelClose' not in marks, 'direct channel closure cannot qualify a route cut')
     for event in failed:
         require(event['us'] >= release['us'] and event['sockets'] == [1], 'ICE failure did not follow the owned route cut')
-    return {'peer': index, 'outcome': 'ice_failed' if failed else 'session_expired_before_ice_failed',
+    refusal = marks.get('IceRefusal')
+    channel_states = selected + ([refusal] if refusal else []) + [terminal]
+    ready_lost = min((row['us'] for row in channel_states
+                      if row['us'] >= release['us'] and unreliable_unready(row)), default=None)
+    outcome = 'session_expired_before_ice_failed'
+    if failed:
+        outcome = 'ice_failed_without_transport_boundary'
+        if (ready_lost is not None and refusal and refusal['sockets'] == [1]
+                and failed[0]['us'] <= refusal['us'] and ready_lost <= refusal['us']
+                and unreliable_unready(refusal) and unreliable_unready(terminal) and terminal['ice'] in ('failed', 'closed')):
+            outcome = 'ice_failed'
+    return {'peer': index, 'outcome': outcome,
             'ice_events_us_after_action': [{'state': event['ice'], 'us': event['us'] - action['us']} for event in selected if event['kind'] == 'ice'],
             'terminal_us_after_action': terminal['us'] - action['us'], 'terminal_ice': terminal['ice'],
             'terminal_channels': terminal['channels'],
+            'readiness_lost_us_after_action': ready_lost - action['us'] if ready_lost is not None else None,
             'refusal_us_after_action': marks['IceRefusal']['us'] - action['us'] if 'IceRefusal' in marks else None}
+
+
+def unreliable_unready(observation):
+    return any(channel['id'] == 3 and channel['state'] != 'open' for channel in observation.get('channels', []))
 
 
 def validate_ice_witness(result):
@@ -143,7 +188,9 @@ def validate_ice_witness(result):
             require(outcome['passed'] is True and outcome['binary_receives'] == 0 and len(outcome['records']) == 1
                     and rtc['teardown']['channels'] == 3 and rtc['teardown']['connections'] == rtc['teardown']['connections_created'] >= 1
                     and rtc['teardown']['websockets'] == rtc['teardown']['websockets_created'] == 1, 'browser outcome or teardown incomplete')
-            require(all(channel['maximumBuffered'] <= 262144 for channel in rtc['channels'] if channel['id'] == 3), 'physical send backlog exceeded')
+            require([channel['id'] for channel in rtc['channels']] == [1, 2, 3]
+                    and all(type(channel.get('maximumBuffered')) is int and 0 <= channel['maximumBuffered'] <= 262144
+                            for channel in rtc['channels']), 'physical channel inventory or send backlog differs')
             row = outcome['records'][0]
             if mode == 'healthy':
                 require(row['minimum_confirmed'] >= 38 and row['frames_submitted'] == 40 and row['rollback_loads'] >= 1
