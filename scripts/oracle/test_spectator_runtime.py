@@ -37,7 +37,7 @@ class SpectatorRuntimeTests(unittest.TestCase):
                 {'capacity': 2, 'speed': 2, 'preplay': False}]))
             mocks.enter_context(patch.object(runtime, 'run_trace', return_value={}))
             for witness in ('spectator_startup.check_rust', 'spectator_startup.check_delay',
-                            'spectator_roster.check', 'spectator_status.check', 'spectator_reordered.check'):
+                            'spectator_roster.check', 'spectator_status.check', 'spectator_reordered.check', 'spectator_host_loss.check'):
                 mocks.enter_context(patch(witness, return_value={}))
             result = runtime.check(engine, root / 'output', root / 'model.jar', root, manifest=manifest, upstream=root)
             self.assertEqual(result['engine_sha256'], hashlib.sha256(contents).hexdigest())

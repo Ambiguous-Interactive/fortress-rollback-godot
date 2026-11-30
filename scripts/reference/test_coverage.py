@@ -288,6 +288,7 @@ class CoverageVerifierTests(unittest.TestCase):
             ({'runtime': dict(runtime, repetitions=2.0)}, 'did not complete the Godot runtime projection'),
             ({'runtime': dict(runtime, engine_version='4.7.2.stable.official')}, 'Godot version differs'),
             ({'runtime': dict(runtime, roster={'complete': False})}, 'incomplete runtime comparisons'),
+            ({'runtime': dict(runtime, host_loss=None)}, 'incomplete runtime comparisons'),
             ({'runtime': dict(runtime, traces=traces[:-1])}, 'incomplete runtime trace inventory'),
             ({'runtime': dict(runtime, traces=[dict(traces[0], speed=True)] + traces[1:])}, 'incomplete runtime trace inventory'),
             ({'runtime': dict(runtime, traces=[dict(traces[0], hidden_startup=None)] + traces[1:])}, 'lacks the completed hidden_startup check'),

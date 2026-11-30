@@ -892,6 +892,38 @@ startup relation in [#203](https://github.com/Ambiguous-Interactive/fortress-rol
 without changing reviewed pins or production playback. Omit `--godot` from the
 direct `scripts/oracle/spectator_launch.py` invocation to run only the upstream model.
 
+### Buffered host timeout
+
+The source comparison uses Fortress revision `25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`.
+A real Rust host sends five changing two-player confirmed rows over an in-memory socket,
+then sends no further packets. Godot receives the same rows through its authenticated stream.
+Both viewers start with a one-frame delay and service one frame per turn. The final host
+traffic arrives at logical time zero, with a 100,000 microsecond silence deadline.
+
+At 99,999 microseconds both viewers advance frame 1 and report contiguous frontier 4.
+Their canonical bytes are `020000007f9c0200` at the next frame, 2. Two rows are
+immediately playable and one is held by the delay. At 100,000, Godot treats expiry
+as a protocol failure. It preserves those canonical bytes and frontier, reports no
+playable frames, and emits one `TERMINATED` event at frame 2. Future service remains
+terminated, with no clean completion. A clean authenticated END still drains its tail.
+
+The pinned network protocol uses strict `>` for silence, so Rust plays frame 2
+at equality. The source emits `Disconnected` at 100,001 and releases its viewing
+delay as the last host disappears. It plays frames 3 and 4, then returns
+`SpectatorStreamEnded { frame: 5 }` on every further advance in this schedule.
+Its public state remains `Running`. The trace also records the earlier Rust
+`NetworkInterrupted` event. The source of that timing is
+`src/network/protocol/mod.rs`. The `viewable_frame` and `advance_frame` methods in
+`src/sessions/p2p_spectator_session.rs` own the drain and exception.
+
+For [#47](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/47), the single-host buffer delivers identical confirmed input and canonical
+state before expiry. The Rust timeout comparator, delayed-tail release after
+unexpected loss, and terminal exception are source policies with different Godot
+contracts. The launcher checks those differences explicitly on both engine pins.
+Its executed controls must reject early expiry and an advance performed before
+the equality poll. This comparison covers one host under silence. Multi-host
+failover, wire-level timeout parity and live relay routing remain open.
+
 ### Local host failure feedback
 
 The local example reports a failed host callback separately from viewer status,

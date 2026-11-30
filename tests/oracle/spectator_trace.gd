@@ -1,5 +1,6 @@
 extends SceneTree
 
+const Stream = preload("res://addons/fortress_rollback/core/spectator_stream.gd")
 const Spectator = preload("res://addons/fortress_rollback/core/spectator_session.gd")
 const Config = preload("res://addons/fortress_rollback/core/config.gd")
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
@@ -43,6 +44,11 @@ class Game:
 
 
 func _initialize() -> void:
+	if "--host-loss" in OS.get_cmdline_user_args():
+		var turns: Array[Dictionary] = _host_loss(OS.get_cmdline_user_args())
+		print("FORTRESS_SPECTATOR_TRACE " + JSON.stringify([turns]))
+		quit(0 if not turns.is_empty() else 2)
+		return
 	var traces: Array[Dictionary] = []
 	var reordered: bool = "--reordered" in OS.get_cmdline_user_args()
 	var statuses: bool = "--statuses" in OS.get_cmdline_user_args()
@@ -200,3 +206,71 @@ func _observe(viewer: Spectator) -> Dictionary:
 func _policy(viewer: Spectator) -> Dictionary:
 	var observed: Dictionary = _observe(viewer)
 	return {"current": observed.current, "backlog": observed.backlog, "advice": observed.advice, "catchup": observed.catchup}
+
+
+# Value: protects=confirmed callbacks and state across host expiry; fails_when=early or extra advance; why_new=source playback keeps the host live; seam=none
+func _host_loss(arguments: PackedStringArray) -> Array[Dictionary]:
+	var config: Config = Config.new()
+	config.spectator = true
+	config.local_players = PackedInt32Array()
+	config.sync_test = false
+	config.check_distance = 0
+	config.max_prediction_frames = 0
+	config.queue_capacity = 5
+	config.history_slots = 1
+	config.max_snapshot_bytes = 8
+	config.storage_budget_bytes = config.required_storage_bytes()
+	var identity: PackedByteArray = "spectator timeout oracle fixture".to_ascii_buffer()
+	var key: PackedByteArray = PackedByteArray()
+	key.resize(32)
+	var digest: PackedByteArray = Stream.configuration_digest(config, "seed", "timeout-oracle")
+	var stream: Stream = Stream.new()
+	var timeout: int = 99998 if "--early-expiry" in arguments else 100000
+	if stream.configure(config, identity, key, digest, 0, timeout, 128) != Types.Code.OK:
+		return []
+	if stream.receive_packet(Stream.encode_offer(identity, digest, 2, 1, key), 0) != Types.Code.OK:
+		return []
+	var viewer: Spectator = stream.playback_session()
+	if viewer.set_playback(1, 1, 1) != Types.Code.OK:
+		return []
+	for frame: int in range(5):
+		var row: Array[PackedByteArray] = [PackedByteArray([frame * 17]), PackedByteArray([frame * 18 + 31])]
+		if stream.receive_packet(stream.encode_row(frame, row), 0) != Types.Code.OK:
+			return []
+	viewer.drain_events()
+	var game: Game = Game.new()
+	var driver: Driver = Driver.new(viewer, game)
+	var turns: Array[Dictionary] = []
+	var empty: Array[Driver.LocalInput] = []
+	for time: int in [59999, 60001, 99999, 100000, 100001, 100002, 100003, 100004]:
+		var prior_calls: int = game.transcript.size()
+		var service_first: bool = time == 100000 and "--service-before-expiry" in arguments
+		var step: Driver.StepResult
+		if service_first:
+			step = driver.step(time, empty)
+		var poll: int = stream.poll(time)
+		if not service_first and time != 60001:
+			step = driver.step(time, empty)
+		var status: Types.Status = viewer.status()
+		var events: Array[Array] = []
+		var drained: Array[RefCounted] = viewer.drain_events()
+		if step != null:
+			drained.append_array(step.events)
+		for event: Spectator.Event in drained:
+			events.append([Spectator.EventKind.keys()[event.kind], event.frame, Types.Code.keys()[event.reason]])
+		var canonical: PackedByteArray = PackedByteArray()
+		canonical.resize(8)
+		canonical.encode_u32(0, game.transcript.size())
+		canonical.encode_u32(4, game.state)
+		var playback: Dictionary = viewer.playback_status()
+		turns.append(
+			{
+				"time_us": time, "current": status.current_frame, "frontier": viewer.host_frontier(),
+				"state": canonical.hex_encode(), "callbacks": game.transcript.slice(prior_calls), "step": Types.Code.keys()[step.code] if step != null else null,
+				"events": events,
+				"lifecycle": Types.Lifecycle.keys()[status.lifecycle], "reason": Types.Code.keys()[status.reason],
+				"poll": Types.Code.keys()[poll], "buffered": playback.buffered_frames, "playable": playback.playable_frames,
+				"complete": viewer.is_complete(),
+			}
+		)
+	return turns

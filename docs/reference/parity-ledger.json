@@ -2263,7 +2263,7 @@
         "scripts/oracle/spectator_runtime.py::check",
         "scripts/oracle/test_spectator_runtime.py"
       ],
-      "rationale": "Scoped startup relation audited in #203: actual pinned Rust/Godot delivery, backlog and catch-up cycles agree for capacities 2/3 and speeds 1/2. Original NULL-frame model counterexample retained; two anchored predicates repaired only in a derived model. Whole-family semantic audit remains pending; see docs/spectators.md.",
+      "rationale": "Scoped startup relation audited in #203: actual pinned Rust/Godot delivery, backlog and catch-up cycles agree for capacities 2/3 and speeds 1/2. Original NULL-frame model counterexample retained; two anchored predicates repaired only in a derived model. Buffered single-host timeout audited for #47: pre-expiry playback matches, Godot stops immediately at its deadline, and Rust drains the buffered prefix before SpectatorStreamEnded. Whole-family semantic audit remains pending; see docs/spectators.md.",
       "review": null,
       "status": "pending"
     },
