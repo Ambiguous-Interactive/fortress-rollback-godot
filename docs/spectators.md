@@ -908,8 +908,8 @@ playable frames, and emits one `TERMINATED` event at frame 2. Future service rem
 terminated, with no clean completion. A clean authenticated END still drains its tail.
 
 The pinned network protocol uses strict `>` for silence, so Rust plays frame 2
-at equality. The source emits `Disconnected` at 100,001 and releases its viewing
-delay as the last host disappears. It plays frames 3 and 4, then returns
+at equality. The source poll emits `Disconnected` at 100,001 before the next advance, and
+releases the viewing delay as the last host disappears. It plays frames 3 and 4, then returns
 `SpectatorStreamEnded { frame: 5 }` on every further advance in this schedule.
 Its public state remains `Running`. The trace also records the earlier Rust
 `NetworkInterrupted` event. The source of that timing is

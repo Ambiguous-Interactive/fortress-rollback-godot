@@ -263,14 +263,20 @@ func _host_loss(arguments: PackedStringArray) -> Array[Dictionary]:
 		canonical.encode_u32(0, game.transcript.size())
 		canonical.encode_u32(4, game.state)
 		var playback: Dictionary = viewer.playback_status()
-		turns.append(
-			{
-				"time_us": time, "current": status.current_frame, "frontier": viewer.host_frontier(),
-				"state": canonical.hex_encode(), "callbacks": game.transcript.slice(prior_calls), "step": Types.Code.keys()[step.code] if step != null else null,
-				"events": events,
-				"lifecycle": Types.Lifecycle.keys()[status.lifecycle], "reason": Types.Code.keys()[status.reason],
-				"poll": Types.Code.keys()[poll], "buffered": playback.buffered_frames, "playable": playback.playable_frames,
-				"complete": viewer.is_complete(),
-			}
-		)
+		var turn: Dictionary = {
+			"time_us": time,
+			"current": status.current_frame,
+			"frontier": viewer.host_frontier(),
+			"state": canonical.hex_encode(),
+			"callbacks": game.transcript.slice(prior_calls),
+			"step": Types.Code.keys()[step.code] if step != null else null,
+			"events": events,
+			"lifecycle": Types.Lifecycle.keys()[status.lifecycle],
+			"reason": Types.Code.keys()[status.reason],
+			"poll": Types.Code.keys()[poll],
+			"buffered": playback.buffered_frames,
+			"playable": playback.playable_frames,
+			"complete": viewer.is_complete(),
+		}
+		turns.append(turn)
 	return turns

@@ -1,5 +1,5 @@
-use super::{builder, builder_with_clock, transfer, Queue, Socket};
-use fortress_rollback::{FortressError, FortressEvent, FortressRequest, InputStatus, PlayerType, SpectatorConfig};
+use super::{builder, builder_with_clock, transfer, Profile, Queue, Socket};
+use fortress_rollback::{FortressError, FortressEvent, FortressRequest, InputStatus, PlayerType, SpectatorConfig, SpectatorSession};
 use serde_json::{json, Value};
 use std::{
     sync::{
@@ -72,9 +72,7 @@ pub(super) fn run() -> Result<Value, String> {
     for time in [59_999, 60_001, 99_999, 100_000, 100_001, 100_002, 100_003, 100_004] {
         elapsed.store(time, Ordering::Relaxed);
         viewer.poll_remote_clients();
-        let before = viewer.current_frame().as_i32();
-        let frontier = before + viewer.frames_behind_host() as i32;
-        let hosts = viewer.num_hosts();
+        let poll_events = observe_events(&mut viewer);
         let mut callbacks = Vec::new();
         let mut error_frame = None;
         let step = if time == 60_001 {
@@ -106,14 +104,9 @@ pub(super) fn run() -> Result<Value, String> {
                 Err(error) => return Err(format!("unexpected spectator advance error: {error:?}")),
             })
         };
-        let events = viewer
-            .events()
-            .map(|event| match event {
-                FortressEvent::NetworkInterrupted { addr, disconnect_timeout } => json!(["NetworkInterrupted", addr, disconnect_timeout]),
-                FortressEvent::Disconnected { addr } => json!(["Disconnected", addr]),
-                other => json!(format!("{other:?}")),
-            })
-            .collect::<Vec<_>>();
+        let advance_events = observe_events(&mut viewer);
+        let current = viewer.current_frame().as_i32();
+        let frontier = current + viewer.frames_behind_host() as i32;
         let canonical = game_frame
             .to_le_bytes()
             .into_iter()
@@ -121,10 +114,21 @@ pub(super) fn run() -> Result<Value, String> {
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
         turns.push(json!({
-            "time_us": time, "current": viewer.current_frame().as_i32() + 1, "frontier": frontier,
-            "state": canonical, "callbacks": callbacks, "step": step, "events": events,
-            "lifecycle": format!("{:?}", viewer.current_state()), "hosts": hosts, "error_frame": error_frame,
+            "time_us": time, "current": current + 1, "frontier": frontier,
+            "state": canonical, "callbacks": callbacks, "step": step, "poll_events": poll_events, "advance_events": advance_events,
+            "lifecycle": format!("{:?}", viewer.current_state()), "hosts": viewer.num_hosts(), "error_frame": error_frame,
         }));
     }
     Ok(json!(turns))
+}
+
+fn observe_events(viewer: &mut SpectatorSession<Profile>) -> Vec<Value> {
+    viewer
+        .events()
+        .map(|event| match event {
+            FortressEvent::NetworkInterrupted { addr, disconnect_timeout } => json!(["NetworkInterrupted", addr, disconnect_timeout]),
+            FortressEvent::Disconnected { addr } => json!(["Disconnected", addr]),
+            other => json!(format!("{other:?}")),
+        })
+        .collect()
 }

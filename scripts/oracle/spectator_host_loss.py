@@ -32,7 +32,7 @@ def expected_turns(*, pinned=False, control=None):
         turn = dict(time_us=time, callbacks=callbacks, current=frame, frontier=4, state=struct.pack('<II', frame, state).hex())
         if pinned:
             events = {1: [['NetworkInterrupted', '0', 40]], 4: [['Disconnected', '0']]}
-            turn.update(lifecycle='Running', hosts=int(index < 4), events=events.get(index, []),
+            turn.update(lifecycle='Running', hosts=int(index < 4), poll_events=events.get(index, []), advance_events=[],
                         step=None if index == 1 else ('OK' if index < 6 else 'SpectatorStreamEnded'),
                         error_frame=None if index < 6 else 5)
         else:
