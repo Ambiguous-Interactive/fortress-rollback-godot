@@ -161,6 +161,7 @@ def run(args):
     fixture = args.output / 'bundle.json'
     fixture.write_text(json.dumps(scenario, indent=2) + '\n')
     names = [case['name'] for case in scenario['cases']]
+    reclaim_cases = sum(name.startswith('reclaim-') for name in names)
     counts = [len(case['operations']) for case in scenario['cases']]
     rust_runs, godot_runs = [], []
     game_command = [str(engine), '--headless', '--path', str(ROOT), '--script', 'res://tests/oracle/queue_trace.gd', '--', '--bundle']
@@ -219,7 +220,8 @@ def run(args):
               'platform': platform.platform(),
               'cases': len(names), 'operations': sum(counts), 'repeat_equal': True, 'controls': controls, 'reviewed_divergence': divergence,
               'observation': observation, 'upstream_archive': pin['archive'], 'upstream_source_sha256': source_hashes_before,
-              'ordinary_cases': 705, 'reclaim_cases': len(names) - 705, 'features': [], 'default_features': False, 'binary_sha256': binary_hash,
+              'ordinary_cases': len(names) - reclaim_cases, 'reclaim_cases': reclaim_cases,
+              'features': [], 'default_features': False, 'binary_sha256': binary_hash,
               'oracle_lock_sha256': digest(ORACLE / 'Cargo.lock'),
               'bundle_sha256': digest(fixture), 'rust_trace_sha256': digest(args.output / 'rust-trace.json'),
               'godot_trace_sha256': digest(args.output / 'godot-trace.json'),

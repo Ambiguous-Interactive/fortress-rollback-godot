@@ -1647,7 +1647,7 @@
     "fortress:src/input_queue/mod.rs": {
       "applicability": "unknown",
       "port_test_ids": [],
-      "rationale": "The ordinary queue and rollback-floor scopes below bind pinned behaviors to executed port cases. Prediction episodes, freeze, membership recovery, and formal obligations remain pending at the family level.",
+      "rationale": "The ordinary queue, prediction reentry, and rollback-floor scopes bind pinned behaviors to executed port cases. The rest of the prediction lifecycle, freeze, membership recovery, and formal obligations remain pending at the family level.",
       "review": {
         "evidence": "docs/input-queue.md#pinned-ordinary-queue-applicability",
         "reviewer": "Codex",
@@ -1758,6 +1758,28 @@
             2543,
             2562,
             3647
+          ],
+          "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
+          "status": "covered"
+        },
+        "prediction-episode-reentry": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::prediction_reentry"
+          ],
+          "rationale": "After reset, a future read starts prediction at the first missing frame. A mismatch inside the missing interval stays pending even when the last requested frame arrives with matching bytes. The next reset allows reads of the corrected input.",
+          "review": {
+            "evidence": "docs/input-queue.md#pinned-prediction-reentry-applicability",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            542,
+            973,
+            1577,
+            3708,
+            3742,
+            3827
           ],
           "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
           "status": "covered"

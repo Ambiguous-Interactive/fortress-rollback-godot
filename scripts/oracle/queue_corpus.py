@@ -52,8 +52,11 @@ def bundle(source_revision=REVISION):
         for index, sequence in enumerate(itertools.product(alphabet, repeat=3)):
             case(f'exhaust-{capacity}-{index}', [add(0)] + list(sequence) + [
                 confirmed(0), confirmed(1), confirmed(2), read(2), reset, read(0)], capacity=capacity)
-    # Preserve the original 705 cases verbatim above. Reclaiming needs its own
-    # asymmetric local mismatch/global floor and physical/recoverable witnesses.
+    case('prediction-reentry-interior-mismatch', [add(0, 10), add(1, 10), add(2, 10),
+         read(3), read(4), read(5), read(6), reset, read(6),
+         add(3, 10), add(4, 42), add(5, 10), add(6, 10), read(6), confirmed(4), reset, read(4)])
+
+    # Reclaiming needs its own asymmetric local mismatch/global floor and physical/recoverable witnesses.
     def reclaim(frame, floor, value=7):
         return {'kind': 'add_reclaim', 'frame': frame, 'floor': floor, 'bytes': value.to_bytes(4, 'little').hex()}
 

@@ -101,10 +101,14 @@ lookup to exact queue cases. The reclamation decision also binds the
 `res://tests/unit/test_rollback.gd::global_floor` session case, which checks
 recovery while one remote queue advances ahead of another.
 
+The [pinned prediction reentry audit](../input-queue.md#pinned-prediction-reentry-applicability)
+binds the skipped reentry and matching final arrival regression to an exact
+Godot queue case and a pinned Rust differential schedule.
+
 The [strategy audit](../input-queue.md#prediction-strategy-applicability)
 records executable repeat-last coverage and reviewed applicability for blank
 prediction, custom strategies and Rust trait behavior. Both family decisions
-remain pending. Freeze, membership recovery, prediction-episode
+remain pending. Freeze, membership recovery, the rest of the prediction
 lifecycle and formal obligations belong to the wider audit.
 
 ## Scoped wire fixture audit

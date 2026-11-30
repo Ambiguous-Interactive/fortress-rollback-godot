@@ -146,8 +146,20 @@ The ordinary differential corpus provides independent pinned Rust observations
 in `delay-0` through `delay-3`, `initial-skipped`, `capacity-setter-atomic`,
 and `wrap-width-1`, `wrap-width-4`, `wrap-width-8` and `wrap-width-32`.
 Coverage certification uses the exact Godot cases in the table. Freeze, membership
-recovery, prediction-episode lifecycle, and formal obligations remain under the
-parent applicability audit.
+recovery, the rest of the prediction lifecycle, and formal obligations remain
+under the parent applicability audit.
+
+## Pinned prediction reentry applicability
+
+The [pinned regression](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L3827)
+covers a rollback that resets one queue before its first missing input arrives.
+The `prediction_reentry` case reads frame six after reset while frames three
+through six are missing. Frame four arrives with byte 42, different from the
+frozen byte 10. The final arrival at frame six matches the frozen byte, but
+the queue still reports frame four as the first mismatch and blocks ordinary
+reads. Exact confirmed lookup exposes byte 42 while repair is pending, and
+ordinary reads expose it after reset. The `prediction-reentry-interior-mismatch`
+differential schedule compares these operations with the pinned Rust queue.
 
 ## Pinned rollback-floor applicability
 
@@ -234,7 +246,7 @@ make queue-probes GODOT=/path/to/godot
 
 The queue runner verifies the archive selected by the manifest and the Rust toolchain and lockfile
 before building a development-only `__internal::InputQueue` adapter. It executes
-711 cases and 8353 operations in each fresh process, twice per implementation.
+712 cases and 8,370 operations in each fresh process, twice per implementation.
 Its exhaustive component covers every depth-three operation sequence from a
 seven-operation alphabet after valid frame-zero insertion, for capacities two
 and three. This is a finite scoped exploration, not an exhaustive queue proof.
@@ -268,9 +280,8 @@ includes actual P2P recovery after repeated partitions.
 
 ### Independent upstream floor observations
 
-The queue differential runner now preserves the original 705 ordinary cases and
-adds six reclaim cases: 711 cases and 8,353 operations in total. Both engines run
-in fresh processes twice on Godot 4.3 and pinned current 4.7.2. The added traces
+The queue differential includes six reclaim cases. Both engines run in fresh
+processes twice on Godot 4.3 and pinned current 4.7.2. The reclaim traces
 compare actual upstream floor preservation, asymmetric local mismatch versus a
 global floor, non-power-of-two wraps, failed delay atomicity, active prediction,
 reset/discard clamps and physical stale input versus recoverable history.
