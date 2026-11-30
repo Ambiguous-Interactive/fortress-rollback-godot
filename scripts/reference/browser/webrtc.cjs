@@ -537,7 +537,7 @@ async function main() {
   if (browserPair.includes('webkit') && (!recordingAsymmetric || browserPair.some(name => name !== 'webkit')))
     throw new Error('WebKit requires an asymmetric recording room with two WebKit endpoints');
   const renderProfile = process.env.FORTRESS_WEBRTC_RENDER_PROFILE || 'default';
-  if (!['default', 'pinned', 'implicit-swap'].includes(renderProfile) || (renderProfile !== 'default' && !recordingAsymmetric))
+  if (!['default', 'pinned'].includes(renderProfile) || (renderProfile !== 'default' && !recordingAsymmetric))
     throw new Error('invalid rendered recording profile');
   const rendered = renderProfile !== 'default';
   const PNG = rendered && createRequire(require.resolve(process.env.FORTRESS_PLAYWRIGHT_PACKAGE))('playwright-core/lib/utilsBundle').PNG;

@@ -51,8 +51,10 @@ runner additionally compares test outcome records. Outcome equality alone
 cannot establish byte/state/trace identity. The planted state-divergence test
 verifies that the upstream oracle and in-band detector reject that fault.
 
-For an actual web export and Chromium run, install the locked Playwright package
-in the cache. Current probes select Node 26.12.1 and Playwright 1.64.1.
+For a web export and browser run, install the locked Playwright packages in
+the cache. Current probes select Node 26.12.1 and Playwright 1.64.1.
+The [headed WebKit recording lane](../signalfish-webrtc.md) uses the separate
+`playwright-webkit` alias for Playwright Core 1.65.1.
 Chromium executable paths are pinned per architecture because archive layouts differ. `npm ci` verifies
 all package tarball integrity from the checked-in lockfile. Chromium downloads
 are separately verified against the SHA256 manifest and their installed members;
@@ -340,7 +342,7 @@ B1's baseline and packaging evidence is now available for closure review.
 The selected baseline does not cover optional Rust features, the full upstream
 suite, all player counts, SignalFish runtime, mixed browsers or Safari devices.
 This baseline does not claim a model execution.
-Firefox/WebKit revisions are recorded from the pinned Playwright registry.
+The Firefox and headed WebKit revisions come from their pinned Playwright registries.
 The baseline executes Chromium; the separate [WebRTC witness](../signalfish-webrtc.md)
 also offers experimental manual Firefox and mixed Chromium/Firefox selection;
 eight-player CI acceptance remains unresolved. Platform-specific overrides remain

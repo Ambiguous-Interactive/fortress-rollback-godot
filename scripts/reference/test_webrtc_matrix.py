@@ -1,13 +1,15 @@
 """Value: binds real browser claims to selected process versions and alternating peer ownership."""
 import copy
+from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from browser.webrtc_matrix import PAIRS, validate_identity, validate_webkit_gtk_inputs, webkit_gtk_inputs, webkit_runtime_version
+from browser.webrtc_matrix import PAIRS, prepare_webkit, validate_identity, validate_webkit_gtk_inputs, webkit_gtk_inputs, webkit_runtime_version
 from fetch import load_manifest
 import signalfish_webrtc_probe as probe
 
@@ -52,6 +54,34 @@ class BrowserMatrixIdentity(unittest.TestCase):
 
 
 class WebKitRuntimeEvidence(unittest.TestCase):
+    def test_selects_dedicated_webkit_registry_package_and_executable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary)
+            module = cache / 'browser/node_modules/playwright-webkit'
+            module.mkdir(parents=True)
+            registry = module / 'browsers.json'
+            registry.write_text(json.dumps({'browsers': [{'name': 'webkit', 'revision': '2388', 'browserVersion': '27.2'}]}))
+            expected = {'browser': {'webkit_revision': '2388', 'webkit_registry_sha256': sha256(registry.read_bytes()).hexdigest()}}
+            wrapper = cache / 'webkit-2388/pw_run.sh'
+            wrapper.parent.mkdir()
+            wrapper.touch(mode=0o700)
+            (wrapper.parent / 'INSTALLATION_COMPLETE').touch()
+            sources = {'node': 'fixture-node', 'browser_registry': cache / 'primary.json'}
+            environment = {'DISPLAY': ':99', 'FORTRESS_PLAYWRIGHT_PACKAGE': 'primary'}
+            with patch('browser.webrtc_matrix.CACHE', cache), patch('browser.webrtc_matrix.subprocess.check_output', return_value=str(wrapper)) as node:
+                self.assertEqual(prepare_webkit(expected, sources, environment), '27.2')
+                self.assertEqual(sources['webkit_registry'], registry)
+                self.assertEqual(sources['webkit_executable'], wrapper)
+                self.assertEqual(sources['browser_registry'], cache / 'primary.json')
+                self.assertEqual(node.call_args.kwargs['env']['FORTRESS_PLAYWRIGHT_PACKAGE'], str(module))
+                self.assertEqual(environment['FORTRESS_WEBKIT_EXECUTABLE'], str(wrapper))
+                wrong_revision = {'browser': {**expected['browser'], 'webkit_revision': '2370'}}
+                with self.assertRaisesRegex(ValueError, 'WebKit registry revision'):
+                    prepare_webkit(wrong_revision, sources, environment)
+                registry.write_text('{}')
+                with self.assertRaisesRegex(ValueError, 'WebKit registry digest'):
+                    prepare_webkit(expected, sources, environment)
+
     def test_native_gtk_version_is_distinct_from_playwright_compatibility_version(self):
         native = 'WebKitGTK 2.55.0 (unknown)'
         self.assertEqual(webkit_runtime_version('libEGL warning: DRI3 device missing\n' + native + '\n'), native)

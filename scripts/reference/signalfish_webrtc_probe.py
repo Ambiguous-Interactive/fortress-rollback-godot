@@ -24,7 +24,7 @@ from browser.webrtc_drop_overlap import check_overlap_order_controls, validate_d
 from browser.webrtc_recording import engine_identity, validate_recording, validate_pressure
 from browser.webrtc_runner import room_count, run_browser, run_wave
 from browser.webrtc_asymmetric import check_asymmetric_controls, validate_asymmetric
-from browser.webrtc_rendered import select_implicit_swap, validate_rendering
+from browser.webrtc_rendered import validate_rendering, validate_stock_template
 from browser.webrtc_matrix import PAIRS, prepare_firefox, prepare_webkit, validate_identity, validate_webkit_gtk_inputs, webkit_gtk_inputs, webkit_runtime_version
 from browser.owned_server import OwnedServer
 from fetch import CACHE, ROOT, digest, fetch, load_manifest, prepare_zip
@@ -354,7 +354,7 @@ def main():
     parser.add_argument('--version', action='append', help='pinned engine version; defaults to minimum and current')
     parser.add_argument('--offline', action='store_true')
     parser.add_argument('--browser-pair', choices=PAIRS, default='chromium', help='two independent browser processes; default chromium')
-    parser.add_argument('--render-profile', choices=('default', 'pinned', 'implicit-swap'), default='default',
+    parser.add_argument('--render-profile', choices=('default', 'pinned'), default='default',
                         help='render the recording fixture using the pinned template or the browser’s implicit canvas swap')
     parser.add_argument('--online-example', action='store_true', help='export and drive the shipped two-player online example')
     parser.add_argument('--label', action='append', choices=LABELS, help='transport witness label to run; defaults to all, in order')
@@ -370,8 +370,6 @@ def main():
     if args.render_profile != 'default' and (args.online_example or labels != ['recording-asymmetric']
             or args.browser_pair not in ('chromium', 'webkit')):
         parser.error('render profiles require --label recording-asymmetric with Chromium or WebKit')
-    if args.render_profile == 'implicit-swap' and args.browser_pair != 'webkit':
-        parser.error('implicit-swap requires --browser-pair webkit')
     stun_tool = None
     if args.browser_pair in ('chromium-firefox', 'webkit'):
         stun = os.environ.get('FORTRESS_STUN_EXECUTABLE') or shutil.which('turnserver')
@@ -652,8 +650,8 @@ def main():
                     recording_engine = engine_identity(clock_output, version, actual)
                     run(command + ['--export-release', 'Web', str(export / 'index.html')], environment, args.output / f'{version}-export.log')
                     presentation = None
-                    if args.render_profile == 'implicit-swap':
-                        presentation = select_implicit_swap(export / 'index.js', sources[f'templates_{version}'])
+                    if args.render_profile == 'pinned':
+                        presentation = validate_stock_template(export, sources[f'templates_{version}'])
                     export_before = inventory({'export': export})
                     def run_label(label, cancel):
                         started = time.monotonic()

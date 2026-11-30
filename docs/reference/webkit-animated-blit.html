@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Animated WebGL framebuffer blit</title>
+<canvas width="128" height="128"></canvas>
+<pre id="result">Waiting for 20 blits.</pre>
+<script>
+const mode = new URLSearchParams(location.search).get('mode');
+const gl = document.querySelector('canvas').getContext('webgl2', {
+  alpha: false,
+  antialias: false,
+  preserveDrawingBuffer: mode !== 'discard',
+});
+if (!gl) throw new Error('WebGL 2 unavailable');
+function framebuffer() {
+  const target = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+  const color = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, color);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 128, 128, 0, gl.RGB, gl.UNSIGNED_BYTE, null);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, color, 0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('incomplete framebuffer');
+  return target;
+}
+const source = framebuffer();
+const destination = mode === 'texture' ? framebuffer() : null;
+const debug = gl.getExtension('WEBGL_debug_renderer_info');
+window.renderer = debug && gl.getParameter(debug.UNMASKED_RENDERER_WEBGL);
+gl.bindFramebuffer(gl.FRAMEBUFFER, source);
+window.errors = [];
+let frame = 0;
+function blit() {
+  gl.clearColor(frame < 3 ? 1 : 0, 0, frame < 3 ? 0 : 1, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, destination);
+  gl.blitFramebuffer(0, 0, 128, 128, 0, 0, 128, 128, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+  window.errors.push(gl.getError());
+  gl.bindFramebuffer(gl.FRAMEBUFFER, source);
+  frame++;
+}
+function animate() {
+  do {
+    blit();
+  } while (frame < 20 && mode === 'same-frame');
+  if (frame < 20) {
+    requestAnimationFrame(animate);
+    return;
+  }
+  document.querySelector('#result').textContent = JSON.stringify({mode: mode || 'default', renderer: window.renderer, errors: window.errors});
+}
+requestAnimationFrame(animate);
+</script>

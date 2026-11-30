@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import zipfile
 
-from fetch import CACHE, fetch
+from fetch import CACHE, digest, fetch
 
 PAIRS = {'chromium': ('chromium', 'chromium'), 'firefox': ('firefox', 'firefox'),
          'chromium-firefox': ('chromium', 'firefox'), 'webkit': ('webkit', 'webkit')}
@@ -94,17 +94,22 @@ def prepare_webkit(pins, sources, environment):
     release = Path('/etc/os-release').read_text()
     if 'ID=ubuntu\n' not in release or 'VERSION_ID="24.04"' not in release:
         raise ValueError('WebKit witness requires Ubuntu 24.04')
-    registry = json.loads(sources['browser_registry'].read_text())
+    module = CACHE / 'browser/node_modules/playwright-webkit'
+    registry_path = module / 'browsers.json'
+    if not registry_path.is_file() or digest(registry_path) != pins['browser']['webkit_registry_sha256']:
+        raise ValueError('WebKit registry digest differs from the pin; install the locked browser packages')
+    registry = json.loads(registry_path.read_text())
     webkit = next(browser for browser in registry['browsers'] if browser['name'] == 'webkit')
     if webkit['revision'] != pins['browser']['webkit_revision']:
         raise ValueError('WebKit registry revision differs from the pin')
+    environment['FORTRESS_PLAYWRIGHT_PACKAGE'] = str(module)
     executable = Path(subprocess.check_output([str(sources['node']), '-p',
         'require(process.env.FORTRESS_PLAYWRIGHT_PACKAGE).webkit.executablePath()'],
         env=environment, text=True, timeout=10).strip())
     if (executable.parent.name != 'webkit-' + webkit['revision'] or executable.name != 'pw_run.sh'
             or not (executable.parent / 'INSTALLATION_COMPLETE').is_file() or not os.access(executable, os.X_OK)):
-        raise ValueError('install the pinned WebKit bundle with the project Playwright CLI')
-    sources['webkit_executable'] = executable
+        raise ValueError('install the pinned WebKit bundle with the playwright-webkit CLI')
+    sources.update(webkit_registry=registry_path, webkit_executable=executable)
     environment['FORTRESS_WEBKIT_EXECUTABLE'] = str(executable)
     return webkit['browserVersion']
 
