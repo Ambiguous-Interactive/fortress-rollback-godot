@@ -129,6 +129,8 @@ def validate_browser(result, faults, mixed=False, default_budgets=False, physica
                     raise ValueError('addressed receipts exceed physical binary receipts')
                 if not physical_close and index == 0 and row['mixed']['accepted_binary'] != 0:
                     raise ValueError('sender cannot receive its own broadcast relay output')
+        if count == 2 and not faults and not mixed and result.get('browser') == 'chromium/chromium':
+            validate_repeated_polls(record['peers'])
         if mixed and sum(peer['result']['records'][0]['mixed']['accepted_binary'] for peer in record['peers']) < 2:
             raise ValueError('addressed relay packets and overlapping delivery missing')
         if mixed:
@@ -138,6 +140,54 @@ def validate_browser(result, faults, mixed=False, default_budgets=False, physica
         if restore_pair:
             validate_restored_pair(record['peers'])
     return result
+
+def validate_repeated_polls(peers):
+    label = 'repeated WebRTC polling'
+    rows = [peer['result']['records'][0].get('repeat_polls') for peer in peers]
+    if any(not isinstance(row, dict) for row in rows):
+        raise ValueError(f'{label} evidence missing')
+    uuids = [row.get('uuid') for row in rows]
+    if (any(not isinstance(uuid, str) or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', uuid) for uuid in uuids)
+            or len(set(uuids)) != 2):
+        raise ValueError(f'{label} requires both live SDK identities')
+    for index, (row, peer) in enumerate(zip(rows, peers)):
+        codes = row.get('closed_codes')
+        if codes != [2, 2, 2] or any(type(code) is not int for code in codes):
+            raise ValueError(f'{label} must refuse closed work')
+        teardown = peer['rtc']['teardown']
+        if any(type(teardown.get(key)) is not int or teardown[key] != 1 for key in ('websockets', 'websockets_created')):
+            raise ValueError(f'{label} signaling teardown missing')
+        channel = next(channel for channel in peer['rtc']['channels'] if channel['id'] == 3)
+        buffered = channel.get('maximumBuffered')
+        if type(buffered) is not int or not 0 <= buffered <= 262144:
+            raise ValueError(f'{label} physical channel backlog exceeded the queue budget')
+        late = peer['rtc'].get('lateInput')
+        payload = late.get('original') if isinstance(late, dict) else None
+        if not isinstance(payload, str) or not re.fullmatch(r'(?:[0-9a-f]{2}){45,1024}', payload) or late.get('afterClose') != payload:
+            raise ValueError(f'{label} closed-channel input missing or changed')
+        source = 1 - index
+        uuid = uuids[source]
+        window = (0, 1) if index == 1 else (0, 40)
+        validate_original_input(bytes.fromhex(payload), 2, uuid, sorted(uuids).index(uuid), source, 40, window, label)
+        if index == 1:
+            validate_live_repeated_polls(row, late, uuid, label)
+
+
+def validate_live_repeated_polls(row, late, sender, label):
+    if type(row.get('frame')) is not int or row['frame'] != 1:
+        raise ValueError(f'{label} must start during prediction')
+    for key in ('sent', 'received', 'consumed'):
+        entries = row.get(key)
+        if (not isinstance(entries, list) or len(entries) != 3
+                or any(type(entry) is not int or not 0 <= entry <= 32 for entry in entries)):
+            raise ValueError(f'{label} work evidence outside the per-turn budget')
+    if sum(row['sent']) < 1 or row['received'] != [1, 0, 0] or row['consumed'] != [1, 0, 0]:
+        raise ValueError(f'{label} must consume the held input once and leave the next two polls idle on receive')
+    admitted = row.get('admitted')
+    if (late.get('live') != late['original'] or admitted != [{'sender': sender, 'payload': late['original'], 'code': 0}]
+            or type(admitted[0]['code']) is not int):
+        raise ValueError(f'{label} held input bytes or sender differ at application admission')
+
 
 def validate_mixed_peer(row, rtc, index, count, default_budgets, physical_close, restore_pair):
     state = row.get('mixed', {})
@@ -824,6 +874,8 @@ def main():
                                                           default_budgets=label == 'mixed-default',
                                                           physical_close=label in ('mixed-close', 'mixed-restore'), expected_engine=recording_engine,
                                                           restore_pair=label == 'mixed-restore')
+                                if result['browser'] != '/'.join(pair):
+                                    raise ValueError('browser witness pair differs from the requested browsers')
                         with PRINT_LOCK:
                             print(f'{version} {label} passed in {time.monotonic() - started:.0f}s', file=sys.stderr, flush=True)
                         control = label if label in ('corrupt', 'default', 'mixed-disabled', 'peer-drop-corrupt',
@@ -855,6 +907,7 @@ def main():
               'limits': 'Real release Web exports in two independent selected browser processes. '
                         'The Chromium–Firefox and WebKit pairs use a local STUN-only listener. '
                         'Ordinary labels use 2/4/8 peers, 40 submitted frames and 38 corrected canonical prefixes per peer. '
+                        'Repeated polling and late-message checks run in the clean two-peer Chromium/Chromium room. '
                         'Recording-pressure uses two peers and 257 original frames across queue reuse with repeated synthetic direct/socket buffer refusal, '
                         'post-wrap exact-byte relay retries, real addressed server receipts and decoded original final-state recordings. '
                         'Ordinary peer-drop labels use three peers: one stops protocol service after seven inputs, while two certify a frozen sample '
@@ -910,6 +963,8 @@ def main():
                         'value and exactly one pending publication. The control parks the barrier after its pending event, so '
                         'the pre-commit ordering is deterministic; it proves the pending fence, not a live commit race. '
                         'Post-drop simulation corruption must fail the canonical gate. No complete pinned barrier parity claim. '
+                        'The clean two-peer room holds one original RTC input, matches its single admission across three live polls and repeats SDK '
+                        'and adapter polls after physical teardown with a synthetic callback carrying already-admitted bytes. '
                         'All successful browser data channels and peer connections close at teardown. Snapshot restore corruption fails '
                         'at the gameplay canonical prefix comparison. Mixed runs exercise actual relay bytes and direct restoration under '
                         'synthetic single-link send pressure, with default and selected work budgets and correlated overlapping input bytes. '

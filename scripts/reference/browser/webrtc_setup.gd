@@ -85,7 +85,7 @@ func run(host: Node, count: int) -> bool:
 		mesh.multiplayer_peer_factory = Multiplayer.create
 		mesh.peer_connection_factory = raw_connection if JavaScriptBridge.eval("window.fortressDefaultFactory || false") else Connection.create
 		host.meshes.append(mesh)
-		var adapter: Adapter = Adapter.new()
+		var adapter: Adapter = PollAdapter.new(host.observe_repeat_input) if host.repeat_polls_enabled and host.local_index == 1 else Adapter.new()
 		host.adapters.append(adapter)
 		if adapter.attach(host.clients[index], mesh, membership) != OK:
 			return false
@@ -195,6 +195,20 @@ func run(host: Node, count: int) -> bool:
 	if host.mixed_enabled and not host.mixed.configure(host, mode):
 		return false
 	return true
+
+
+class PollAdapter:
+	extends Adapter
+
+	var _observe: Callable
+
+	func _init(observe: Callable) -> void:
+		_observe = observe
+
+	func receive_mesh(peer: Peer, packet: PackedByteArray, attributed_peer_id: int, now_us: int, next_token: Variant = null) -> int:
+		var code: int = super.receive_mesh(peer, packet, attributed_peer_id, now_us, next_token)
+		_observe.call(attributed_peer_id, packet, code)
+		return code
 
 
 class DropDirect:

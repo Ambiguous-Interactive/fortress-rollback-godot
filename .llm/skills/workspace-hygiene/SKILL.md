@@ -22,7 +22,9 @@ per-run output directory.** Both cost a gigabyte-scale multiple per session.
 
 1. Scratch copies use `make scratch SCRATCH=<name>` (or
    `python3 scripts/scratch_workspace.py create <name>`), which skips
-   `.cache/`, `.git`, `.godot`, and `progress/`.
+   `.cache/`, `.git`, `.godot`, `progress/`, `.env.local` and `devcontainer.env`.
+   Use a Git worktree for launchers that bind receipts to the tracked source
+   inventory. A scratch copy has no Git index for that inventory.
 2. Temporary artifacts go under `.cache/scratch/<name>/`, never in `/tmp`
    and never beside the sources.
 3. Report growth with `make prune` (dry run) and remove it with
@@ -53,7 +55,8 @@ megabytes instead of gigabytes.
 
 | Situation | Do this |
 | --- | --- |
-| Need an isolated copy of the tree | `make scratch SCRATCH=probe-01` |
+| Need a disposable copy for a probe without Git provenance | `make scratch SCRATCH=probe-01` |
+| Need an isolated Git-backed evidence run | `git worktree add --detach .cache/worktrees/<name> HEAD` |
 | Need a temp directory | `python3 scripts/scratch_workspace.py create probe-01` and use `.cache/scratch/probe-01/` |
 | Cache or scratch looks large | `make disk` for the sizes, `make prune` for what is removable |
 | A scan is slow | add `--diagnostics` to `scripts/prune_caches.py`; phase counters and heartbeats use stderr, preserving JSON stdout |

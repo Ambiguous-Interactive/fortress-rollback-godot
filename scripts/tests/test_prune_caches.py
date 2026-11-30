@@ -457,6 +457,22 @@ class WholeTreeCopyGuardTest(unittest.TestCase):
     def test_scratch_helper_excludes_agent_worktrees(self):
         self.assertIn('worktrees', scratch_workspace.excluded_names())
 
+    def test_scratch_copy_omits_local_configuration(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / 'source'
+            destination = Path(temporary) / 'copy'
+            (source / '.devcontainer').mkdir(parents=True)
+            for relative in ('.env.local', '.devcontainer/devcontainer.env'):
+                (source / relative).write_text('EXAMPLE=synthetic\n', encoding='utf-8')
+                (source / (relative + '.example')).write_text('EXAMPLE=\n', encoding='utf-8')
+
+            scratch_workspace.copy_workspace(destination, source)
+
+            for relative in ('.env.local', '.devcontainer/devcontainer.env'):
+                with self.subTest(relative=relative):
+                    self.assertFalse((destination / relative).exists())
+                    self.assertTrue((destination / (relative + '.example')).is_file())
+
     def test_scratch_copy_is_small_and_has_no_cache(self):
         """A scratch copy must not carry the cache tree it is meant to isolate."""
         with tempfile.TemporaryDirectory() as temporary:

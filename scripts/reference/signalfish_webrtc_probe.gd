@@ -56,6 +56,7 @@ var membership_frozen: bool = false
 var tearing_down: bool = false
 var mixed_enabled: bool = false
 var restore_pair: bool = false
+var repeat_polls_enabled: bool = false
 var frame_count: int = 40
 var recording_pressure: bool = false
 var asymmetric: Asymmetric = Asymmetric.new()
@@ -77,6 +78,10 @@ var drop_witness: DropWitness = DropWitness.new()
 # The last service round moved bytes, sent bytes or still holds queued work.
 var _service_had_work: bool = false
 var _rendered: Rendered
+var _repeat_poll_evidence: Dictionary = {}
+var _repeat_admitted: Array[Dictionary] = []
+var _capture_repeat_input: bool = false
+var _last_direct_poll_consumed: int = 0
 
 func _ready() -> void:
 	if JavaScriptBridge.eval("window.fortressDisableRenderLoop || false"):
@@ -96,6 +101,7 @@ func _ready() -> void:
 	second_departure = JavaScriptBridge.eval("window.fortressDropSecond || false")
 	mixed_enabled = JavaScriptBridge.eval("window.fortressMixed || false")
 	restore_pair = JavaScriptBridge.eval("window.fortressRestorePair || false")
+	repeat_polls_enabled = JavaScriptBridge.eval("window.fortressRepeatPolls || false")
 	endpoint = JavaScriptBridge.eval("window.fortressEndpoint")
 	player_count = int(JavaScriptBridge.eval("window.fortressPlayers"))
 	local_index = int(JavaScriptBridge.eval("window.fortressLocal"))
@@ -108,6 +114,8 @@ func _run() -> void:
 	var ok: bool = await Setup.new().run(self, player_count)
 	if not clients.is_empty():
 		local_uuid = clients[0].get_player_id()
+	if repeat_polls_enabled:
+		_repeat_poll_evidence = {"uuid": local_uuid}
 	if restore_pair or not asymmetric.mode.is_empty():
 		JavaScriptBridge.eval("document.body.dataset.fortressUuid = " + JSON.stringify(local_uuid))
 	if ok: ok = await _play(player_count)
@@ -149,7 +157,7 @@ func _run() -> void:
 	if not records.is_empty() and not asymmetric.mode.is_empty():
 		# The healthy endpoint may admit another relay input while waiting for teardown.
 		records[0]["mixed"] = mixed.report()
-	_cleanup()
+	await _cleanup(ok and not _repeat_poll_evidence.is_empty())
 	if not ok or not errors.is_empty():
 		_publish({"passed": false, "failure": {"players": player_count, "stage": stage, "local_index": local_index,
 			"hold_ms": hold_ms, "uuid": local_uuid,
@@ -220,7 +228,9 @@ func _play(count: int) -> bool:
 		if recording_pressure and frame == frame_count - 1:
 			if not await mixed.recording_tail_barrier(self): return false
 			break
-		if not _service_batch(): return false
+		if frame == 0 and repeat_polls_enabled and local_index == 1:
+			if not await _repeat_live_polls(): return false
+		elif not _service_batch(): return false
 		await get_tree().create_timer(0.002).timeout
 	stage = "final_confirmation"
 	if not await _wait(func() -> bool:
@@ -247,6 +257,8 @@ func _play(count: int) -> bool:
 	var row: Dictionary = {"players": count, "frames_submitted": frame_count, "minimum_confirmed": minimum_confirmed, "canonical_comparisons": comparisons,
 		"direct": _transport_totals(), "rollback_loads": games[0].loads, "active_comparisons": active_comparisons,
 		"mixed": mixed.report(self) if mixed_enabled and asymmetric.mode.is_empty() else {}}
+	if not _repeat_poll_evidence.is_empty():
+		row["repeat_polls"] = _repeat_poll_evidence
 	if mixed_enabled:
 		row["recording"] = recording
 	if not asymmetric.mode.is_empty():
@@ -433,6 +445,7 @@ func _service() -> bool:
 				return false
 			sent_packets += result.sent
 			received_packets += result.received
+			_last_direct_poll_consumed = result.activity
 			if not transports[index].idle(): _service_had_work = true
 		for event: Dictionary in peers[index].drain_events():
 			_service_had_work = true
@@ -533,15 +546,100 @@ func _capture_peer_failure(peer: Peer, index: int, polled: int) -> void:
 func _sample(frame: int, slot: int) -> int:
 	return 0 if asymmetric.mode == "neutral" else (frame * 17 + slot * 31 + 1) & 255
 
-func _cleanup() -> void:
+## Observe the production adapter's receive boundary, including duplicate calls.
+func observe_repeat_input(attributed_peer_id: int, packet: PackedByteArray, code: int) -> void:
+	if _capture_repeat_input and _repeat_admitted.size() < 2:
+		_repeat_admitted.append({"sender": memberships[0].uuid_for_peer_id(attributed_peer_id), "payload": packet.hex_encode(), "code": code})
+
+
+## The sender cannot step frame one until this peer has sent its own first input.
+func _repeat_live_polls() -> bool:
+	if not await _wait_passive(func() -> bool: return JavaScriptBridge.eval("typeof window.fortressReleaseLiveInput === 'function'"), 3000000):
+		errors.append("repeated_poll_live_input_missing")
+		return false
+	if not JavaScriptBridge.eval("window.fortressReleaseLiveInput()"):
+		errors.append("repeated_poll_live_input_release")
+		return false
+	var game_state: PackedByteArray = games[0].bytes()
+	var loads: int = games[0].loads
+	var frame: int = peers[0].status().current_frame
+	var sent: Array[int] = []
+	var received: Array[int] = []
+	var consumed: Array[int] = []
+	var controls: Direct.Options = _direct_options()
+	_capture_repeat_input = true
+	for _turn: int in 3:
+		var previous_sent: int = sent_packets
+		var previous_received: int = received_packets
+		if not _service():
+			_capture_repeat_input = false
+			return false
+		sent.append(sent_packets - previous_sent)
+		received.append(received_packets - previous_received)
+		consumed.append(_last_direct_poll_consumed)
+		var queue: Dictionary = transports[0].status()
+		if sent.back() > controls.max_sends_per_poll or consumed.back() > controls.max_receives_per_poll \
+			or queue.pending_packets > controls.max_pending_packets or queue.pending_bytes > controls.max_pending_bytes \
+			or queue.received_packets > 1 or queue.received_bytes > controls.max_packet_bytes:
+			_capture_repeat_input = false
+			errors.append("repeated_live_poll_budget")
+			return false
+	_capture_repeat_input = false
+	if game_state != games[0].bytes() or frame != peers[0].status().current_frame or loads != games[0].loads:
+		errors.append("repeated_live_poll_gameplay")
+		return false
+	_repeat_poll_evidence.merge({"frame": frame, "sent": sent, "received": received, "consumed": consumed, "admitted": _repeat_admitted})
+	return true
+
+
+func _repeat_closed_polls() -> void:
+	if not await _wait_passive(func() -> bool: return JavaScriptBridge.eval("window.fortressPollTeardownClosed()"), 3000000):
+		errors.append("repeated_poll_physical_teardown")
+		return
+	var peer: Peer = peers[0]
+	var before: S.Status = peer.status()
+	var network: Dictionary = peer.network_status()
+	var game_state: PackedByteArray = games[0].bytes()
+	var history: Dictionary = games[0].history.duplicate(true)
+	var loads: int = games[0].loads
+	var rejected: int = transports[0].status().rejected
+	if not JavaScriptBridge.eval("window.fortressReplayClosedInput?.() || false"):
+		errors.append("repeated_poll_late_input")
+		return
+	var codes: Array[int] = []
+	for turn: int in 3:
+		clients[0].poll()
+		meshes[0].poll()
+		_update_transport_clock()
+		var result: Direct.Result = transports[0].poll(transport_us, _next_token)
+		var queue: Dictionary = transports[0].status()
+		codes.append(result.code)
+		if result.code != Direct.Code.WRONG_STATE or result.sent != 0 or result.received != 0 or result.activity != 0 \
+			or queue.pending_packets != 0 or queue.pending_bytes != 0 or queue.received_packets != 0 or queue.received_bytes != 0 \
+			or queue.rejected != rejected or meshes[0].get_multiplayer_peer() != null or adapters[0].status().route != "unconfigured" \
+			or clients[0].is_connected_to_server():
+			errors.append("repeated_poll_closed_turn_%d_code_%d" % [turn, result.code])
+			return
+	var after: S.Status = peer.status()
+	if before.current_frame != after.current_frame or before.confirmed_frame != after.confirmed_frame \
+		or before.pending_rollback_frame != after.pending_rollback_frame or before.lifecycle != after.lifecycle \
+		or network != peer.network_status() or game_state != games[0].bytes() or history != games[0].history or loads != games[0].loads:
+		errors.append("repeated_poll_closed_gameplay")
+		return
+	_repeat_poll_evidence["closed_codes"] = codes
+
+
+func _cleanup(check_closed_polls: bool) -> void:
 	tearing_down = true
 	mixed.detach()
 	for direct: Direct in transports: direct.detach()
 	for adapter: Adapter in adapters: adapter.detach()
+	for client: SDK in clients: client.close()
+	# Keep the detached objects alive until the closed-channel control has polled them.
+	if check_closed_polls:
+		await _repeat_closed_polls()
 	for mesh: SDKMesh in meshes: mesh.free()
-	for client: SDK in clients:
-		client.close()
-		client.free()
+	for client: SDK in clients: client.free()
 	clients.clear()
 	infos.clear()
 	lobby_ready.clear()

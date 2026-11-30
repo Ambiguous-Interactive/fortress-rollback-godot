@@ -362,4 +362,68 @@ native debug workloads. The live counter can miss allocations freed within
 a frame and does not count allocation calls or measure process RSS. The
 payload budget covers the session's reserved storage. Issue 24 still tracks
 measurements at other state sizes and prediction-window limits, request and
-event storage, client and transport costs, and exported browser baselines.
+event storage, client and transport costs, and browser coverage beyond the timing cases below.
+
+## Chromium release timing
+
+The launcher exports the production addon with the pinned single-threaded
+Godot release template. It inherits the native steady and rollback workloads,
+including the input schedule, game checksum work, final-frame check, and
+rollback-depth check. Each sample covers 400 frames with one-byte inputs,
+4 KiB snapshots, and an eight-frame prediction window.
+[Web launcher](../../scripts/reference/session_benchmark.py) · [Web entry point](../../scripts/benchmark_session_web.gd)
+
+```sh
+python3 scripts/reference/session_benchmark.py --offline --output .cache/scratch/session-web-benchmark
+```
+
+This command uses the pinned archives and Playwright installation in
+`.cache/reference`. The output directory must be new. Each engine runs two
+fresh Chromium processes. Each process warms up each workload once, then
+measures 15 fresh sessions and checks every result against the published
+native checksum after the timer stops. The receipt includes each raw sample
+and nearest-rank p50, p95, and p99 of the 400-frame duration. With 15
+samples, p95 and p99 are both the maximum. Export, browser startup, and
+percentile calculation are outside the timed scope. The launcher checks
+each row independently against the native source and verifies
+every exported file before and after each Chromium process.
+
+The launcher also exports two controlled changes to the steady workload. One
+skips the frame loop, and one changes each remote input byte. Both must exit
+with the corresponding workload diagnostic and no timing rows.
+
+Both engines passed on Ubuntu 24.04 arm64 with Linux 7.0.14-linuxkit and
+16 logical CPUs. The runner used Chromium 156.0.8078.4 (revision 1248)
+and Playwright 1.64.1. It printed the following output.
+
+```text
+4.3.stable.official.77dcf97d8: 2 Web runs, 6 workloads × 15 samples each; skipped and wrong input rejected
+4.7.2.stable.official.ed1daf0bf: 2 Web runs, 6 workloads × 15 samples each; skipped and wrong input rejected
+```
+
+Each table cell reports p50 / p95 / p99 in microseconds for a complete
+400-frame run. Runs are grouped by editor and provide a repeatability
+baseline for each pin.
+
+| Players | Workload | 4.3 run 1 | 4.3 run 2 | 4.7.2 run 1 | 4.7.2 run 2 |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 2 | steady | 21600 / 35399 / 35399 | 23900 / 39500 / 39500 | 17800 / 32300 / 32300 | 18900 / 42900 / 42900 |
+| 2 | rollback | 34000 / 35400 / 35400 | 35500 / 43800 / 43800 | 27700 / 30300 / 30300 | 27400 / 46000 / 46000 |
+| 4 | steady | 29800 / 30201 / 30201 | 32399 / 41099 / 41099 | 25400 / 27000 / 27000 | 26900 / 56000 / 56000 |
+| 4 | rollback | 45800 / 47500 / 47500 | 48399 / 87599 / 87599 | 38900 / 42300 / 42300 | 38300 / 39500 / 39500 |
+| 8 | steady | 47601 / 50301 / 50301 | 49000 / 54500 / 54500 | 40800 / 43900 / 43900 | 39200 / 40000 / 40000 |
+| 8 | rollback | 69901 / 72301 / 72301 | 70801 / 72699 / 72699 | 58800 / 62400 / 62400 | 59800 / 67500 / 67500 |
+
+Both controls exited 2 on each engine. The skipped control reported
+`steady/2 run 0: the steady run did not reach the last frame`. The wrong-input
+control reported `steady/2 run 0: checksum differs from the published baseline`.
+Its checksum was `5908915757792389001` against the expected `1276642125363926553`.
+The local receipt is
+`.cache/scratch/session309-web-benchmark-verified/session-web-benchmark.json`
+with SHA-256 `2d203c8fd80dbbcb7c3b37352e4d89515f4161f6c42a2b3f28c8f5225e1cac52`.
+
+These results establish timing for one headless Chromium build. WebAssembly
+heap usage, live Godot bytes, and allocation frequency need browser
+instrumentation. The retained-buffer control qualifies the native debug
+counter. Firefox and WebKit timing, wider snapshots and prediction windows,
+and transport costs remain open in issue 24.

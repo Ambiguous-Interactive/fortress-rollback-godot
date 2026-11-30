@@ -161,6 +161,32 @@ reads. Exact confirmed lookup exposes byte 42 while repair is pending, and
 ordinary reads expose it after reset. The `prediction-reentry-interior-mismatch`
 differential schedule compares these operations with the pinned Rust queue.
 
+## Pinned repeat-last regression
+
+[Issue #610](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/610)
+maps the minimized pair `count = 1, last_value = 1` from the
+[archived regression seed at line 7](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/proptest-regressions/input_queue.txt#L7)
+to
+[`prop_prediction_uses_last_confirmed_input` at line 4846](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L4846).
+Both come from Fortress `25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`.
+The archive SHA-256 is `ae67b3b5be6f9061e53356cf1c1402c4d2c30991e0bd2aafd66c7d986df32856`.
+The regression file SHA-256 is `806a07cff0dbab91b82fd3dd07d063cedad797cee75780c07acc83f9bbe6dd85`.
+
+The `repeat-last-archived` differential case submits byte `01` at frame 0 and
+requests frame 6. Rust and Godot must return `predicted` and byte `01`.
+The 40 `repeat-last-pruned-*` cases cover retained counts 1, 2, 7 and 20,
+last bytes 0, 1, 127, 128 and 255, and rings before and after two complete wraps.
+Each schedule prunes an older row whose byte differs from the latest actual.
+It checks that the pruned row is unavailable through retained lookup and the
+latest actual byte remains available. A distant read must predict that byte.
+
+Both Godot editor coverage bundles bind
+`res://tests/unit/test_input_queue.gd::repeat_last_after_prune` to the archived
+regression and its queue source scope. The case also checks exact retained
+interval endpoints. Replacing the production prediction base with neutral
+bytes makes the differential comparator report `repeat-last-archived: operation 1`
+at frame 6. It reports Rust byte `01` and Godot byte `00`, both `predicted`.
+
 ## Pinned rollback-floor applicability
 
 The same pinned queue family has three source scopes for reclaiming a full ring.
@@ -246,7 +272,7 @@ make queue-probes GODOT=/path/to/godot
 
 The queue runner verifies the archive selected by the manifest and the Rust toolchain and lockfile
 before building a development-only `__internal::InputQueue` adapter. It executes
-712 cases and 8,370 operations in each fresh process, twice per implementation.
+753 cases and 9,632 operations in each fresh process, twice per implementation.
 Its exhaustive component covers every depth-three operation sequence from a
 seven-operation alphabet after valid frame-zero insertion, for capacities two
 and three. This is a finite scoped exploration, not an exhaustive queue proof.

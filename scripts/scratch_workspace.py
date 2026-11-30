@@ -7,7 +7,7 @@ and Rust build outputs. In this repo that tree reached 36 GB, so a
 mutation harness that copied the workspace nineteen times wrote 634 GB of
 scratch to `/tmp` before anything was deleted.
 
-Use this helper instead. It copies the tracked working tree and skips the
+Use this helper instead. It copies the working tree and skips the
 machine-local trees that are large, regenerable, or irrelevant to a run:
 
     python3 scripts/scratch_workspace.py create /tmp/run-01
@@ -37,6 +37,8 @@ DEFAULT_EXCLUDES = (
     '.godot',      # imported engine cache
     'worktrees',   # .claude/worktrees: another agent's whole working set
     'progress',    # machine-local session notes
+    '.env.local',  # local credentials and environment overrides
+    'devcontainer.env',
     '__pycache__',
     'node_modules',
 )

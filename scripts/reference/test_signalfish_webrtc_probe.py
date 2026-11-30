@@ -52,6 +52,21 @@ def evidence(faults):
                 'rtc': {'teardown': {'channels': 3 * (count - 1), 'connections': count - 1, 'connections_created': count - 1}, 'channels': channels, 'sent': 40, 'received': 40,
                         'dropped': 2 if faults else 0, 'reordered': 1 if faults else 0}})
         records.append({'players': count, 'peers': peers})
+    if not faults:
+        uuids = [f'00000000-0000-0000-0000-{index:012x}' for index in range(2)]
+        for index, peer in enumerate(records[0]['peers']):
+            peer['result']['records'][0]['repeat_polls'] = {'closed_codes': [2, 2, 2], 'uuid': uuids[index]}
+            source = 1 - index
+            body = struct.pack('<iiHBBB', 0, -1, 1, 1, source, 2) + struct.pack('<BiH', 0, -1, 0) * 2
+            body += struct.pack('<IB', 1, source * 31 + 1)
+            payload = (INPUT_HEADER + bytes([2]) * 16 + hashlib.sha256(uuids[source].encode()).digest()[:8]
+                       + struct.pack('<QI', source + 1, len(body)) + body).hex()
+            peer['rtc']['lateInput'] = {'original': payload, 'live': payload if index == 1 else None, 'afterClose': payload}
+            if index == 1:
+                peer['result']['records'][0]['repeat_polls'].update(frame=1, sent=[1, 0, 0], received=[1, 0, 0], consumed=[1, 0, 0],
+                                                                  admitted=[{'sender': uuids[source], 'payload': payload, 'code': 0}])
+            peer['rtc']['teardown'].update(websockets_created=1, websockets=1)
+            peer['rtc']['channels'][2]['maximumBuffered'] = 76
     return {'passed': True, 'browser': 'chromium/chromium', 'version': '141', 'browser_instances': 2, 'faults': faults, 'corrupt': False, 'records': records, 'errors': []}
 
 
@@ -419,6 +434,44 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
             for label, changed in mutants:
                 with self.subTest(faults=faults, mutation=label), self.assertRaises(ValueError):
                     probe.validate_browser(changed, faults)
+
+    def test_clean_two_peer_room_requires_repeated_polls_and_closed_input_replay(self):
+        original = evidence(False)
+        self.assertEqual(probe.validate_browser(original, False), original)
+        changes = [
+            (('result', 'records', 0, 'repeat_polls'), None),
+            (('result', 'records', 0, 'repeat_polls', 'frame'), 2),
+            (('result', 'records', 0, 'repeat_polls', 'sent'), [0, 0, 0]),
+            (('result', 'records', 0, 'repeat_polls', 'received'), [0, 33, 0]),
+            (('result', 'records', 0, 'repeat_polls', 'received'), [0, 0, 0]),
+            (('result', 'records', 0, 'repeat_polls', 'consumed'), [1, 1, 0]),
+            (('result', 'records', 0, 'repeat_polls', 'admitted'), []),
+            (('rtc', 'lateInput', 'live'), None),
+            (('result', 'records', 0, 'repeat_polls', 'closed_codes'), [2, 0, 2]),
+            (('rtc', 'lateInput', 'original'), ''),
+            (('rtc', 'lateInput', 'afterClose'), '00'),
+            (('rtc', 'teardown', 'websockets'), 0),
+            (('rtc', 'channels', 2, 'maximumBuffered'), 262145),
+            (('result', 'records', 0, 'repeat_polls', 'uuid'), '00000000-0000-0000-0000-000000000000'),
+        ]
+        for path, value in changes:
+            changed = copy.deepcopy(original)
+            peer = changed['records'][0]['peers'][1]
+            for key in path[:-1]:
+                peer = peer[key]
+            peer[path[-1]] = value
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'repeated WebRTC polling'):
+                probe.validate_browser(changed, False)
+        changed = copy.deepcopy(original)
+        admitted = changed['records'][0]['peers'][1]['result']['records'][0]['repeat_polls']['admitted']
+        admitted.append(copy.deepcopy(admitted[0]))
+        with self.assertRaisesRegex(ValueError, 'repeated WebRTC polling'):
+            probe.validate_browser(changed, False)
+        changed = copy.deepcopy(original)
+        late = changed['records'][0]['peers'][1]['rtc']['lateInput']
+        late['original'] = late['afterClose'] = late['original'][:-2] + 'ff'
+        with self.assertRaisesRegex(ValueError, 'repeated WebRTC polling original input bytes changed'):
+            probe.validate_browser(changed, False)
 
     def test_restore_control_rejects_an_unrelated_failure(self):
         result = {'passed': True, 'corrupt': True, 'defaultFactory': False, 'faults': False, 'browser_instances': 2, 'errors': [],

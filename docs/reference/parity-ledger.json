@@ -813,11 +813,17 @@
       "status": "pending"
     },
     "fortress:proptest-regressions/input_queue.txt": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "supported",
+      "port_test_ids": [
+        "res://tests/unit/test_input_queue.gd::repeat_last_after_prune"
+      ],
+      "rationale": "The sole archived seed at line 7 reduces to one accepted input with byte 1. Reading frame 6 returns Predicted and byte 1. The bounded extension repeats this assertion across retained counts, byte values, pruning and ring wrap.",
+      "review": {
+        "evidence": "docs/input-queue.md#pinned-repeat-last-regression",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "covered"
     },
     "fortress:proptest-regressions/network/codec.txt": {
       "applicability": "unknown",
@@ -1780,6 +1786,25 @@
             3708,
             3742,
             3827
+          ],
+          "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
+          "status": "covered"
+        },
+        "repeat-last-after-prune": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::repeat_last_after_prune"
+          ],
+          "rationale": "A distant read starts a prediction episode with the last accepted byte. Discarding earlier rows leaves that byte as the prediction base, including after repeated ring wrap.",
+          "review": {
+            "evidence": "docs/input-queue.md#pinned-repeat-last-regression",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            864,
+            973,
+            4846
           ],
           "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
           "status": "covered"
