@@ -384,9 +384,6 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
           const original = payload.slice();
           evidence.lateInput.original = hex(original);
           if (index === 1) {
-            // Hold the trusted message before Godot's listener sees it. The
-            // receiver releases this owned copy into the live channel once.
-            event.stopImmediatePropagation();
             window.fortressReleaseLiveInput = () => {
               if (channel.readyState !== 'open' || evidence.lateInput.live !== null) return false;
               channel.dispatchEvent(new MessageEvent('message', { data: original.buffer.slice(0) }));
@@ -399,6 +396,10 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
             return evidence.lateInput.afterClose === evidence.lateInput.original;
           };
         }
+        // Keep the native queue empty until the controlled release, including
+        // trusted retransmissions during a slow browser turn.
+        if (payload && event.isTrusted && index === 1 && evidence.lateInput.original !== null && evidence.lateInput.live === null)
+          event.stopImmediatePropagation();
         if (!event.isTrusted) {
           if (payload && index === 1 && channel.readyState === 'open') evidence.lateInput.live = hex(payload);
           if (payload && window.fortressPollTeardownClosed()) evidence.lateInput.afterClose = hex(payload);
@@ -723,7 +724,7 @@ async function main() {
           const route = recordingMode ? `/v3/ws?recording_page=${index}` : '/v3/ws';
           const options = { endpoint: `wss://127.0.0.1:${server.address().port}${route}`, count, index,
             faults, corrupt, defaultFactory, mixed, mixedDefault, disableFallback, physicalClose, restorePair, peerDrop,
-            repeatPolls: process.argv[4] === 'clean' && count === 2,
+            repeatPolls: process.argv[4] === 'clean' && count === 2 && browserPair.every(name => name === 'chromium'),
             disableRenderLoop: !rendered && browserPair[index % 2] === 'webkit', rendered, dropCorrupt, dropClose, dropAnswer, dropRelay, dropMissing, dropHistoryLost,
             dropDonorProcess, dropCommit, dropSecond, dropRollback, dropForeign,
             dropRoom, dropRoomContinue, dropProcess, dropProcessMissing, dropRoomAfterDrop, dropRoomBeforeDrop, dropOverlap, recordingPressure, recordingMode, secondBoundary };

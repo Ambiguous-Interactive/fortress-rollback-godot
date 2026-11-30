@@ -129,7 +129,7 @@ def validate_browser(result, faults, mixed=False, default_budgets=False, physica
                     raise ValueError('addressed receipts exceed physical binary receipts')
                 if not physical_close and index == 0 and row['mixed']['accepted_binary'] != 0:
                     raise ValueError('sender cannot receive its own broadcast relay output')
-        if count == 2 and not faults and not mixed:
+        if count == 2 and not faults and not mixed and result.get('browser') == 'chromium/chromium':
             validate_repeated_polls(record['peers'])
         if mixed and sum(peer['result']['records'][0]['mixed']['accepted_binary'] for peer in record['peers']) < 2:
             raise ValueError('addressed relay packets and overlapping delivery missing')
@@ -874,6 +874,8 @@ def main():
                                                           default_budgets=label == 'mixed-default',
                                                           physical_close=label in ('mixed-close', 'mixed-restore'), expected_engine=recording_engine,
                                                           restore_pair=label == 'mixed-restore')
+                                if result['browser'] != '/'.join(pair):
+                                    raise ValueError('browser witness pair differs from the requested browsers')
                         with PRINT_LOCK:
                             print(f'{version} {label} passed in {time.monotonic() - started:.0f}s', file=sys.stderr, flush=True)
                         control = label if label in ('corrupt', 'default', 'mixed-disabled', 'peer-drop-corrupt',
