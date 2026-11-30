@@ -102,8 +102,7 @@ function installViewerBridge(data) {
 module.exports={installViewerBridge,observeErrors,run,reportFailure};
 const readRuntime=()=>JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 
-async function run(failureSignal,registerGuard,runtime=readRuntime(),write=output=>process.stdout.write(output)) {
-  const lifecycle=runtime.browser_fault==='lifecycle';
+async function run(failureSignal,registerGuard,runtime,write=output=>process.stdout.write(output)) {
   const failures=[],stopState={stopped:false,reason:undefined,forwarded:false,active:true,retired:false};
   const stop=reason=>{
     failures.push(reason);
@@ -115,6 +114,9 @@ async function run(failureSignal,registerGuard,runtime=readRuntime(),write=outpu
   const external=failureSignal && Promise.resolve(failureSignal).then(()=>new Promise(()=>{}),stop);
   if(registerGuard)registerGuard(()=>stopState.active && !stopState.stopped);
   const { chromium } = require(process.env.FORTRESS_PLAYWRIGHT_PACKAGE);
+  runtime ??= readRuntime();
+  if(runtime.restart) return runLifecycle(runtime);
+  const lifecycle=runtime.browser_fault==='lifecycle';
   const browser = await chromium.launch({headless:true, executablePath:process.env.FORTRESS_CHROMIUM_EXECUTABLE,
     args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   let seats,replacement,tearingDown=false,phase='startup',result,state,departureClosed=false,viewerSocketClosed=false,published=false,version='unknown';
@@ -332,13 +334,13 @@ async function exerciseGap(host,remote,viewer,wait){
   return row;
 }
 
-async function runLifecycle(runtime){
+async function runLifecycle({restart,...initial}){
   const reports={};
   const collect=label=>output=>{reports[label]=JSON.parse(output);};
   try {
-    const row=await run(undefined,undefined,runtime,collect('expired'));
+    const row=await run(undefined,undefined,initial,collect('expired'));
     if(reports.expired?.result?.passed!==true || !row) return;
-    await run(undefined,undefined,{...runtime.restart,stale_row:row},collect('restarted'));
+    await run(undefined,undefined,{...restart,stale_row:row},collect('restarted'));
   } finally {
     process.stdout.write(JSON.stringify(reports));
   }
@@ -481,7 +483,4 @@ async function serviceSeats(host,remote,errors,wait){
     await wait(()=>new Promise(resolve=>setTimeout(resolve,20)));
   }
 }
-if (require.main===module) {
-  const runtime=readRuntime();
-  (runtime.restart ? runLifecycle(runtime) : run(undefined,undefined,runtime)).catch(reportFailure);
-}
+if (require.main===module) run().catch(reportFailure);
