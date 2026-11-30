@@ -76,8 +76,8 @@ def _payload_rates(rtc, link_count, samples):
             or type(elapsed) not in (int, float) or elapsed != (end - start) / 1000 or wire.get('overflow') is not False):
         raise ValueError('WebRTC performance measurement interval differs')
     active = end - start
-    work = sum(sample['step_us'] + sample['transport_us'] for sample in samples)
-    if max(work, sum(sample['receipt_wait_us'] for sample in samples)) > active:
+    work = sum(sample['step_us'] + sample['transport_us'] + sample['receipt_wait_us'] for sample in samples)
+    if work > active:
         raise ValueError('WebRTC performance timed work exceeds the measurement interval')
     channels = [channel for channel in rtc['channels'] if channel['id'] == 3]
     if len(channels) != link_count or any('performance' in channel for channel in rtc['channels'] if channel['id'] != 3):

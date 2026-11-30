@@ -544,6 +544,13 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
         samples[0].update(step_us=0, client_us=0, transport_us=0)
         probe.summarize_performance(probe.validate_browser(original, False))
 
+        used_us = sum(sample['step_us'] + sample['transport_us'] + sample['receipt_wait_us'] for sample in samples)
+        samples[1]['receipt_wait_us'] += 250_000 - used_us
+        probe.summarize_performance(probe.validate_browser(original, False))
+        samples[1]['receipt_wait_us'] += 1
+        with self.assertRaisesRegex(ValueError, 'timed work exceeds the measurement interval'):
+            probe.summarize_performance(probe.validate_browser(original, False))
+
     def test_restore_control_rejects_an_unrelated_failure(self):
         result = {'passed': True, 'corrupt': True, 'defaultFactory': False, 'faults': False, 'browser_instances': 2, 'errors': [],
                   'records': [{'players': 2, 'peers': [{'result': {'passed': False,

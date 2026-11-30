@@ -351,6 +351,7 @@ func _wait(condition: Callable, use_transport: bool = false) -> bool:
 	print("WEBRTC_STAGE ", stage)
 	var diagnostics: Dictionary = _new_wait_diagnostics()
 	var measured: bool = not _performance_row.is_empty()
+	var transport_before_wait: int = _performance_row.transport_us if measured else 0
 	var started: int = _ticks_usec() if measured else 0
 	for attempt: int in 3000:
 		for client: SDK in clients: client.poll()
@@ -362,7 +363,8 @@ func _wait(condition: Callable, use_transport: bool = false) -> bool:
 			if measured:
 				_performance_row.receipt_wait_turns = attempt
 				if attempt > 0:
-					_performance_row.receipt_wait_us = _ticks_usec() - started
+					var polled_us: int = _performance_row.transport_us - transport_before_wait
+					_performance_row.receipt_wait_us = _ticks_usec() - started - polled_us
 			return true
 		_service_wait_diagnostics(attempt, diagnostics)
 		await _wait_turn()
