@@ -81,9 +81,21 @@ class CoverageBundleTests(unittest.TestCase):
         self.assertEqual(provenance['bundle_sha256'], coverage.fetch.digest(self.output / 'bundle.json'))
         self.assertEqual(provenance['engine_sha256'], self.engine_digest)
         self.assertEqual(provenance['commit'], COMMIT)
+        commands = provenance['launcher_commands']['native-1.json']['recorded_runs']
+        self.assertEqual(commands, [[['godot', '--seed', str(SEED)]]] * 2)
         with self.assertRaisesRegex(ValueError, 'already exists'):
             coverage_bundle.produce(self.args)
         self.assertEqual(bundle, coverage.load_json(self.output / 'bundle.json'))
+
+    def test_publish_preserves_existing_empty_directory(self):
+        stage = self.root / 'stage'
+        stage.mkdir()
+        (stage / 'bundle.json').touch()
+        self.output.mkdir()
+        with self.assertRaises(FileExistsError):
+            coverage_bundle.publish_directory(stage, self.output)
+        self.assertEqual(list(self.output.iterdir()), [])
+        self.assertTrue((stage / 'bundle.json').is_file())
 
     def test_filtered_receipt_proves_only_its_case(self):
         self.write_native(['loss_ack'])

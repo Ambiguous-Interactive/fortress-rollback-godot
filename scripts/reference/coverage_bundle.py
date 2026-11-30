@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Assemble and verify a new coverage bundle from completed launcher outputs."""
 import argparse
+import ctypes
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -76,7 +78,7 @@ class Receipt:
     sha256: str
     seed: int
     matches: set[str]
-    commands: list[list[str]]
+    command_evidence: dict
 
 
 def stage_receipts(args, artifacts, identities, commit, pins, editor, engine, engine_digest):
@@ -93,8 +95,8 @@ def stage_receipts(args, artifacts, identities, commit, pins, editor, engine, en
         cases = native_cases(native, source, commit, pins, engine, engine_digest, args.seed)
         matches = {identity for identity, match in identities.items() if match.group('suite')
                    and any(suite == 'res://' + match.group('suite') and match.group('case') in (None, case) for suite, case in cases)}
-        commands = [shard['command'] for shard in native['runs'][0]['shards']]
-        yield Receipt(target, coverage.digest_bytes(evidence), args.seed, matches, commands)
+        commands = [[shard['command'] for shard in run['shards']] for run in native['runs']]
+        yield Receipt(target, coverage.digest_bytes(evidence), args.seed, matches, {'recorded_runs': commands})
 
     inputs = [(source, python_coverage.UNIT_KIND, python_coverage.RECEIPT_NAME) for source in args.python]
     if args.spectator:
@@ -120,7 +122,7 @@ def stage_receipts(args, artifacts, identities, commit, pins, editor, engine, en
             script = python_coverage.SPECTATOR_SCRIPT
             command = [sys.executable, 'scripts/oracle/spectator_launch.py', '--godot', str(editor), '--output', str(source)]
         matches = {identity for identity, match in identities.items() if match.group('script') == script}
-        yield Receipt(target, coverage.digest_bytes(evidence), 0, matches, [command])
+        yield Receipt(target, coverage.digest_bytes(evidence), 0, matches, {'reproduction': command})
 
 
 def select_results(receipts, identities, engine):
@@ -140,6 +142,16 @@ def select_results(receipts, identities, engine):
         results.append({'test_id': identity, 'status': 'passed', 'complete': True, 'engine': engine, 'seed': receipt.seed,
                         'artifact': receipt.path.name, 'artifact_sha256': receipt.sha256})
     return results
+
+
+def publish_directory(stage, output):
+    # Plain POSIX rename can replace an empty directory created by another process.
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    at_current_directory, no_replace = -100, 1
+    if rename(at_current_directory, os.fsencode(stage), at_current_directory, os.fsencode(output), no_replace) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), output)
 
 
 def produce(args):
@@ -189,7 +201,7 @@ def produce(args):
         verified, reasons, count = coverage.verify(ledger_path, bundle_path, artifacts, cache=args.cache, godot=editor, release=args.release)
         if not verified:
             raise ValueError('\n'.join(reasons))
-        commands = {receipt.path.name: receipt.commands for receipt in receipts}
+        commands = {receipt.path.name: receipt.command_evidence for receipt in receipts}
         artifact_digests = {path.relative_to(artifacts).as_posix(): fetch.digest(path)
                             for path in sorted(artifacts.rglob('*')) if path.is_file()}
         verify_command = [sys.executable, 'scripts/reference/coverage.py', '--ledger', str(output / 'ledger.json'),
@@ -202,9 +214,7 @@ def produce(args):
         if (coverage.checkout_commit() != commit or fetch.MANIFEST.read_bytes() != manifest_bytes
                 or fetch.digest(editor) != engine_digest or args.ledger.read_bytes() != ledger_bytes):
             raise ValueError('coverage inputs changed during assembly')
-        if output.exists() or output.is_symlink():
-            raise ValueError(f'coverage output already exists: {output}')
-        stage.rename(output)
+        publish_directory(stage, output)
     print(coverage.summarize(True, [], sum(len(identities) for _, identities in supported), count, release=args.release))
     print(f'coverage bundle: {output / "bundle.json"} (SHA-256 {fetch.digest(output / "bundle.json")})')
 
