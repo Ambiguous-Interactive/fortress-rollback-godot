@@ -195,6 +195,19 @@ Independent Chromium processes run 2/4/8-player matches and observe actual
 channel traffic and closure. Synthetic send drops/delays exercise recovery;
 snapshot corruption must fail at an original-input canonical comparison.
 
+The clean two-peer room holds the first original input at the browser receiver
+after a predicted step. Three consecutive SDK and application polls must admit
+that input once with its original bytes and sender, then consume nothing on
+the next two polls. Sends stay within the queue and per-poll limits. The game
+keeps the same frame, state bytes and rollback load count throughout the polls.
+
+After the channels, peer connections and signaling sockets close, both pages
+dispatch a synthetic late message using input bytes seen during direct play. Subsequent SDK and adapter polls admit no traffic, leave the
+queues empty and preserve confirmed state. This covers application polling
+after teardown in [#37](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/37).
+Live ICE failure and late delivery across SDK generation changes have separate
+acceptance gates.
+
 On a Chromium pair the launcher overlaps independent labels while their live
 pages stay within one eight-player room's page count, the busiest shape a
 hosted runner already proves (the packed wave still multiplies browser

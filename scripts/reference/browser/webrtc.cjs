@@ -131,7 +131,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   dropSecond = false, dropRollback = false, dropForeign = false,
   dropRoom = false, dropRoomContinue = false, dropProcess = false, dropProcessMissing = false,
   dropRoomAfterDrop = false, dropRoomBeforeDrop = false, dropOverlap = false, recordingPressure = false, recordingMode = '',
-  secondBoundary = '', disableRenderLoop = false, rendered = false }, decodeRelayCarrier = null) {
+  secondBoundary = '', disableRenderLoop = false, rendered = false, repeatPolls = false }, decodeRelayCarrier = null) {
   window.fortressRecordingAsymmetric = recordingMode;
   window.fortressRecordingPressure = recordingPressure;
   window.fortressDisableRenderLoop = disableRenderLoop;
@@ -140,6 +140,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   window.fortressPlayers = count;
   window.fortressLocal = index;
   window.fortressFaultActive = false;
+  window.fortressRepeatPolls = repeatPolls;
   window.fortressCorrupt = corrupt;
   window.fortressDefaultFactory = defaultFactory;
   window.fortressMixed = mixed;
@@ -333,6 +334,12 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     if (!record.input.local) record.input.local = iceUfrag(connection.localDescription);
     if (!record.input.remote) record.input.remote = iceUfrag(connection.remoteDescription);
   };
+  if (repeatPolls) {
+    evidence.lateInput = { original: null, live: null, afterClose: null };
+    window.fortressPollTeardownClosed = () => window.fortressResources.channels.every(channel => channel.readyState === 'closed')
+      && window.fortressResources.connections.every(connection => connection.connectionState === 'closed')
+      && window.fortressSockets.length > 0 && window.fortressSockets.every(record => record.socket.readyState === WebSocket.CLOSED);
+  }
   const create = RTCPeerConnection.prototype.createDataChannel;
   RTCPeerConnection.prototype.createDataChannel = function(label, options) {
     const channel = create.call(this, label, options);
@@ -353,7 +360,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     record.earlySent = [];
     record.earlyReceived = [];
     record.maximumBuffered = 0;
-    const buffered = mixed ? Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, 'bufferedAmount').get : null;
+    const buffered = (mixed || repeatPolls) ? Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, 'bufferedAmount').get : null;
     const unreliableIndex = evidence.channels.filter(value => value.id === 3).length;
     record.blockedLink = Boolean(mixed && !peerDrop && !physicalClose && (recordingPressure || index === 0) && channel.id === 3 && unreliableIndex === 0);
     // Inject send pressure on one live channel; all bytes still use real sockets.
@@ -371,6 +378,33 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     this.addEventListener('iceconnectionstatechange', () => { record.iceConnectionState = this.iceConnectionState; });
     evidence.channels.push(record);
     channel.addEventListener('message', event => {
+      if (repeatPolls && channel.id === 3) {
+        const payload = readInput(event.data);
+        if (payload && event.isTrusted && evidence.lateInput.original === null && channel.readyState === 'open') {
+          const original = payload.slice();
+          evidence.lateInput.original = hex(original);
+          if (index === 1) {
+            // Hold the trusted message before Godot's listener sees it. The
+            // receiver releases this owned copy into the live channel once.
+            event.stopImmediatePropagation();
+            window.fortressReleaseLiveInput = () => {
+              if (channel.readyState !== 'open' || evidence.lateInput.live !== null) return false;
+              channel.dispatchEvent(new MessageEvent('message', { data: original.buffer.slice(0) }));
+              return evidence.lateInput.live === evidence.lateInput.original;
+            };
+          }
+          window.fortressReplayClosedInput = () => {
+            if (!window.fortressPollTeardownClosed() || evidence.lateInput.afterClose !== null) return false;
+            channel.dispatchEvent(new MessageEvent('message', { data: original.buffer.slice(0) }));
+            return evidence.lateInput.afterClose === evidence.lateInput.original;
+          };
+        }
+        if (!event.isTrusted) {
+          if (payload && index === 1 && channel.readyState === 'open') evidence.lateInput.live = hex(payload);
+          if (payload && window.fortressPollTeardownClosed()) evidence.lateInput.afterClose = hex(payload);
+          return;
+        }
+      }
       record.received++; evidence.received++;
       captureInput(record, this, 'received', event.data);
       if (peerDrop && Number(document.body?.dataset.fortressFrame ?? -1) >= 8) record.postDropReceived++;
@@ -419,7 +453,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
       if (!window.fortressFaultActive || !faults) {
         send(bytes);
         captureInput(record, this, 'sent', bytes);
-        if (mixed) record.maximumBuffered = Math.max(record.maximumBuffered, buffered.call(channel));
+        if (buffered) record.maximumBuffered = Math.max(record.maximumBuffered, buffered.call(channel));
         return;
       }
       evidence.active++;
@@ -689,6 +723,7 @@ async function main() {
           const route = recordingMode ? `/v3/ws?recording_page=${index}` : '/v3/ws';
           const options = { endpoint: `wss://127.0.0.1:${server.address().port}${route}`, count, index,
             faults, corrupt, defaultFactory, mixed, mixedDefault, disableFallback, physicalClose, restorePair, peerDrop,
+            repeatPolls: process.argv[4] === 'clean' && count === 2,
             disableRenderLoop: !rendered && browserPair[index % 2] === 'webkit', rendered, dropCorrupt, dropClose, dropAnswer, dropRelay, dropMissing, dropHistoryLost,
             dropDonorProcess, dropCommit, dropSecond, dropRollback, dropForeign,
             dropRoom, dropRoomContinue, dropProcess, dropProcessMissing, dropRoomAfterDrop, dropRoomBeforeDrop, dropOverlap, recordingPressure, recordingMode, secondBoundary };
