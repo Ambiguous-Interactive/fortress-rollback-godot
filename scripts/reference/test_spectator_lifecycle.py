@@ -45,6 +45,14 @@ def observations():
     return expired, restarted, seats, fresh_seats, first, second
 
 
+def expired_observer_report():
+    host = {'passed': True, 'frames': 48, 'seated_rows': 48, 'seated_players': 2, 'confirmed': 47,
+            'slot': 0, 'seated_relay_receives': 1, 'exact_first_row_retry': True, 'exact_first_seated_retry': True}
+    return {'browser': 'Chromium', 'version': 'test', 'errors': [], 'result': {'passed': True}, 'seats': {
+        'host': host, 'remote': {**host, 'slot': 1}, 'socketsClosed': True,
+    }}
+
+
 class LifecycleTest(unittest.TestCase):
     # Value: protects=gap, strict expiry, and fresh-lifetime evidence; fails_when=any can be forged or omitted; why_new=other rooms never expire at a queued tail; seam=receipt
     def test_receipt_requires_each_observed_boundary(self):
@@ -76,7 +84,7 @@ class LifecycleTest(unittest.TestCase):
     # Value: protects=the first failed room verdict; fails_when=an absent restart hides expiry failure;
     # why_new=the normal validator receives a single report; seam=lifecycle browser bundle.
     def test_phase_survives_partial_lifecycle_observer_bundle(self):
-        passed = {'browser': 'Chromium', 'version': 'test', 'errors': [], 'result': {'passed': True}}
+        passed = expired_observer_report()
         failed = {'runnerFailurePhase': 'restart-identity', 'runnerFailureMessage': 'observer deadline'}
         for rooms, phase in [
             ({'expired': failed}, 'expired/restart-identity'),
@@ -85,14 +93,18 @@ class LifecycleTest(unittest.TestCase):
             with self.subTest(phase=phase), self.assertRaisesRegex(BrowserFailure, 'observer deadline') as raised:
                 validate_lifecycle(1, 'observer traceback', rooms, None, None)
             self.assertEqual(raised.exception.phase, phase)
+            saved = {'expired': {'validation': 'observer_and_seats', 'report': passed}} if 'restarted' in rooms else {}
+            self.assertEqual(raised.exception.observations, saved)
 
     # Value: protects=close failure before the fresh room starts; fails_when=the absent restart hides the originating close error;
     # why_new=single-room receipts have no subsequent room; seam=paired observer process output.
     def test_first_room_close_failure_stays_primary(self):
-        passed = {'browser': 'Chromium', 'version': 'test', 'errors': [], 'result': {'passed': True}}
+        passed = expired_observer_report()
         failed = {'runnerFailurePhase': 'lifecycle', 'runnerFailureMessage': 'first browser deadline'}
+        unclosed = {**passed, 'seats': {**passed['seats'], 'socketsClosed': False}}
         for report, reason, phase, status in [
             (passed, 'first browser close failed', 'expired/cleanup', 0),
+            (unclosed, 'missing independent seated socket teardown', 'expired', 0),
             (failed, 'first browser deadline', 'expired/lifecycle', 1),
         ]:
             stderr = 'FORTRESS_SPECTATOR_CLOSE_ERROR ' + json.dumps({'failure': 'first browser close failed', 'exit_before_close': status})
@@ -102,3 +114,5 @@ class LifecycleTest(unittest.TestCase):
                     _execute(None, 'http://localhost', {'FORTRESS_NODE_EXECUTABLE': 'node'}, Path(folder), None, 'lifecycle')
                 self.assertEqual(raised.exception.phase, phase)
                 self.assertEqual(raised.exception.cleanup, 'first browser close failed')
+                saved = {'expired': {'validation': 'observer_and_seats', 'report': passed}} if report is passed else {}
+                self.assertEqual(raised.exception.observations, saved)

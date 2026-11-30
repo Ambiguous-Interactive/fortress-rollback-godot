@@ -64,9 +64,22 @@ function describeFailure(error) {
     return redact(message || 'Browser operation failed.').slice(0,1024);
   } catch {return 'Browser failure diagnostic unavailable.';}
 }
+class BrowserCloseFailure extends AggregateError {
+  constructor(operations,closeError) {
+    super([...operations,closeError],'browser operation and cleanup failed');
+    this.operations=operations;
+  }
+}
+
 function reportFailure(error) {
   process.exitCode=1;
-  try {console.error(redact(inspect(error,{customInspect:false,getters:false,depth:8,maxStringLength:null})));}
+  try {
+    if(error instanceof BrowserCloseFailure) {
+      if(!error.operations.length) return;
+      error=error.operations.length===1 ? error.operations[0] : new AggregateError(error.operations,'browser operations failed');
+    }
+    console.error(redact(inspect(error,{customInspect:false,getters:false,depth:8,maxStringLength:null})));
+  }
   catch {console.error('Browser probe failed; diagnostic unavailable.');}
 }
 function installViewerBridge(data) {
@@ -120,7 +133,7 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
   const browser = await chromium.launch({headless:true, executablePath:process.env.FORTRESS_CHROMIUM_EXECUTABLE,
     args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   let seats,replacement,tearingDown=false,phase='startup',result,state,departureClosed=false,viewerSocketClosed=false,published=false,version='unknown';
-  let donePostCount,retainedWire;
+  let donePostCount,retainedWire,closeFailure,cleanupFailed=false;
   const errors=[],requestFailures=[],seatedRequestFailures={host:[],remote:[]},progress={},applicationFailures={};
   const observeProgress=(page,role)=>page.on('console', message=>{
     const label=message.text().match(/^FORTRESS_SPECTATOR_STAGE ([a-z][a-z_0-9]{0,52})$/);
@@ -233,9 +246,10 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     }
     if(runtime.stale_row){
       phase='restart-identity';
-      const observed=await wait(()=>page.waitForFunction(()=>window.fortressStaleRowRejected===true
+      await wait(()=>page.waitForFunction(()=>window.fortressStaleRowRejected===true
         || window.fortressSpectatorResult!==undefined,null,{timeout:8000}));
-      if(await wait(()=>observed.jsonValue())!==true) throw Error('Fresh viewer did not confirm the prior-room row was discarded.');
+      const rejected=await wait(()=>page.evaluate(()=>window.fortressStaleRowRejected===true && window.fortressSpectatorResult?.passed!==false));
+      if(!rejected) throw Error('Fresh viewer did not confirm the prior-room row was discarded.');
       await wait(()=>host.evaluate(()=>{window.fortressStaleRowRejected=true;}));
     }
     phase='result';
@@ -306,7 +320,8 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     tearingDown=true;
     const exitBeforeClose=process.exitCode || 0;
     try {await browser.close();} catch(cleanupError) {
-      failures.push(cleanupError);
+      cleanupFailed=true;
+      closeFailure=cleanupError;
       const diagnostic={failure:describeFailure(cleanupError),exit_before_close:exitBeforeClose};
       process.stderr.write('FORTRESS_SPECTATOR_CLOSE_ERROR '+JSON.stringify(diagnostic)+'\n');
     }
@@ -315,7 +330,8 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     stopState.retired=true;
   }
 
-  if(failures.length)throw failures.length===1?failures[0]:new AggregateError(failures,'browser operation, reporting and cleanup failed');
+  if(cleanupFailed) throw new BrowserCloseFailure(failures,closeFailure);
+  if(failures.length)throw failures.length===1?failures[0]:new AggregateError(failures,'browser operations failed');
   return retainedWire;
 }
 

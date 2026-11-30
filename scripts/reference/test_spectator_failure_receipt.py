@@ -1,5 +1,6 @@
 """Failure receipts for the exported spectator launcher."""
 from contextlib import ExitStack
+from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
@@ -9,6 +10,7 @@ import unittest
 from unittest import mock
 
 from fetch import digest
+from signalfish_probe import inventory as inventory_files
 
 import signalfish_spectator_live as launcher
 import spectator_browser
@@ -24,6 +26,9 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
             ('replacement', False, 'seated browser deadline replacement viewer SDK join'),
             ('replacement', True, 'seated browser deadline replacement viewer SDK join'),
             ('browser-cleanup', False, 'browser close failed'),
+            ('observer-stderr-and-close', False, 'observer stream error'),
+            ('browser-log-write', False, 'observer restart deadline'),
+            ('native-log-write', False, 'live spectator process deadline'),
             ('page-and-close', False, 'SDK join failed'),
             ('page-error-and-close', False, 'pageerror: SDK decoding failed'),
             ('admission-and-close', False, 'browser close failed'),
@@ -42,8 +47,10 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                 args = SimpleNamespace(output=root, offline=True, godot='editor', server=root / 'relay', server_source=root,
                                        build_receipt=root / 'build.json', browser_viewer=True, browser_fault='viewer-replacement',
                                        late_signal=None, departure=None, acceptance_delay_ms=None)
-                if outcome == 'browser-cleanup':
+                if outcome in ['browser-cleanup', 'observer-stderr-and-close', 'native-log-write']:
                     args.browser_fault = None
+                if outcome == 'native-log-write':
+                    args.browser_viewer = False
                 if outcome == 'admission-and-close':
                     args.browser_fault = 'initial-state'
                 args.build_receipt.write_text('{' if outcome == 'build-parse' else '{}')
@@ -85,14 +92,17 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                         report = ({'result': {'passed': False, 'reason': reason}} if outcome == 'page-and-close'
                                   else {'result': {'passed': True}, 'errors': [reason]})
                         return 1, json.dumps(report), close_marker(1)
-                    if outcome == 'browser-cleanup':
+                    if outcome in ['browser-cleanup', 'observer-stderr-and-close']:
                         host = {'passed': True, 'frames': 48, 'seated_rows': 48, 'seated_players': 2, 'confirmed': 47, 'host_rollbacks': 1,
                                 'seated_relay_receives': 1, 'slot': 0, 'exact_first_row_retry': True, 'exact_first_seated_retry': True}
                         viewer = {'passed': True, 'frames': 48, 'compared': 48, 'viewer_seated': False, 'paused_turns': 12,
                                   'viewer_binary_receives': 1, 'paused_rows': 2, 'catchup_steps': 4}
                         report = {'browser': 'Chromium', 'version': 'test', 'errors': [], 'result': viewer,
                                   'seats': {'host': host, 'remote': {**host, 'slot': 1}, 'socketsClosed': True}}
-                        return 1, json.dumps(report), close_marker(0)
+                        stderr = 'observer stream error\n' if outcome == 'observer-stderr-and-close' else ''
+                        return 1, json.dumps(report), stderr + close_marker(0)
+                    if outcome == 'browser-log-write':
+                        return 1, json.dumps({'runnerFailurePhase': 'replacement', 'runnerFailureMessage': reason}), ''
                     if outcome == 'admission-and-close':
                         report = {'browser': 'Chromium', 'version': 'test', 'errors': ['browser request failed'],
                                   'requestFailures': [{'origin': control.origin, 'path': '/viewer', **spectator_browser.DISPOSAL_ABORT}],
@@ -130,6 +140,8 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                                         validate_build_receipt=None, freeze_after_import=None, wait_ready=None).items():
                     stack.enter_context(mock.patch.object(launcher, name, return_value=value))
                 def inventory(paths):
+                    if outcome == 'partial-export' and set(paths) == {'web_export'}:
+                        return inventory_files(paths)
                     if set(paths) == {'sdk'}:
                         return {}
                     if 'control' in paths:
@@ -155,6 +167,19 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                                                       and p.name != 'build.log' else identity))
                 if outcome == 'cleanup':
                     stack.enter_context(mock.patch.object(spectator_browser, 'execute', return_value={'verified': True}))
+                if outcome == 'browser-log-write':
+                    write_text = Path.write_text
+
+                    def refuse_browser_log(path, *arguments, **options):
+                        if path.name == 'browser.log':
+                            raise OSError('diagnostic storage unavailable')
+                        return write_text(path, *arguments, **options)
+
+                    stack.enter_context(mock.patch.object(Path, 'write_text', autospec=True, side_effect=refuse_browser_log))
+                if outcome == 'native-log-write':
+                    timeout = subprocess.TimeoutExpired('editor', 75, output=b'partial')
+                    stack.enter_context(mock.patch.object(launcher.subprocess, 'run', side_effect=timeout))
+                    stack.enter_context(mock.patch.object(Path, 'write_bytes', side_effect=OSError('diagnostic storage unavailable')))
                 with self.assertRaisesRegex((ValueError, OSError), reason):
                     launcher.run(args)
                 failure = json.loads(receipt.read_text())
@@ -162,11 +187,13 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                     'build-parse': [],
                     'partial-export': [],
                     'control-bind': ['export'],
+                    'native-log-write': ['relay', 'control'],
                 }.get(outcome, ['relay', 'control', 'export'])
                 self.assertEqual(owned, [*owned_resources, 'host_capacity'])
                 self.assertIs(failure['passed'], False)
                 self.assertIn(reason, failure['failure'])
-                phase = {'cleanup': 'cleanup', 'partial-export': 'export', 'control-bind': 'startup', 'build-parse': 'setup'}.get(outcome, 'browser')
+                phase = {'cleanup': 'cleanup', 'partial-export': 'export', 'control-bind': 'startup',
+                         'build-parse': 'setup', 'native-log-write': 'native'}.get(outcome, 'browser')
                 self.assertEqual(failure['phase'], phase)
                 self.assertEqual(failure['browser_fault'], args.browser_fault)
                 self.assertEqual(failure['engine_version'], '4.3')
@@ -174,16 +201,21 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                     self.assertEqual(failure['sources'][name], expected)
                 if phase in ['browser', 'cleanup']:
                     self.assertEqual(failure['executed'], staged)
-                if outcome in ['partial-export', 'control-bind']:
+                if outcome == 'control-bind':
                     self.assertEqual(failure['exported'], staged)
+                if outcome == 'partial-export':
+                    self.assertEqual(failure['exported'], {'web_export/index.pck': sha256(b'partial pack').hexdigest()})
+                if outcome in ['browser-log-write', 'native-log-write']:
+                    self.assertIn('diagnostic storage unavailable', failure['diagnostics'][0])
                 self.assertEqual(failure['logs'], {name: digest(root / name) for name in
                                                    ['server.log', 'browser.log'] if (root / name).is_file()})
-                if outcome in ['replacement', 'incomplete-phase']:
+                if outcome in ['replacement', 'incomplete-phase', 'browser-log-write']:
                     self.assertEqual(failure['browser_phase'], 'replacement')
-                if outcome in ['page-and-close', 'page-error-and-close']:
+                if outcome in ['page-and-close', 'page-error-and-close', 'observer-stderr-and-close']:
                     self.assertEqual(failure['browser_phase'], 'result')
                 expected_cleanup = []
-                if outcome in ['browser-cleanup', 'page-and-close', 'page-error-and-close', 'admission-and-close'] or (outcome == 'replacement' and cleanup_fails):
+                browser_cleanup = ['browser-cleanup', 'page-and-close', 'page-error-and-close', 'admission-and-close', 'observer-stderr-and-close']
+                if outcome in browser_cleanup or (outcome == 'replacement' and cleanup_fails):
                     expected_cleanup.append({'owner': 'browser', 'failure': 'browser close failed'})
                 if cleanup_fails:
                     expected_cleanup.append({'owner': 'relay', 'failure': 'relay wait failed'})

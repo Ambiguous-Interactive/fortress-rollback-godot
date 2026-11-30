@@ -178,6 +178,10 @@ def run(args):
                 summary['browser_phase'] = failure.phase
             if failure.cleanup:
                 cleanup_failures.insert(0, ('browser', failure.cleanup))
+            if failure.observations:
+                summary['browser_observations'] = failure.observations
+        if getattr(failure, '__notes__', None):
+            summary['diagnostics'] = failure.__notes__
         if cleanup_failures:
             summary['cleanup_failures'] = [{'owner': owner, 'failure': str(error)} for owner, error in cleanup_failures]
         summary['logs'] = {}
@@ -369,8 +373,12 @@ def witness(args, evidence, cleanup_failures, scratch):
             try:
                 process = subprocess.run(command, capture_output=True, timeout=75)
             except subprocess.TimeoutExpired as failure:
-                (args.output / 'native.log').write_bytes((failure.stdout or b'') + (failure.stderr or b''))
-                raise ValueError('live spectator process deadline') from failure
+                deadline = ValueError('live spectator process deadline')
+                try:
+                    (args.output / 'native.log').write_bytes((failure.stdout or b'') + (failure.stderr or b''))
+                except OSError as error:
+                    deadline.add_note(f'could not write native.log: {error}')
+                raise deadline from failure
             if server.poll() is not None:
                 raise ValueError('owned server exited during spectator witness')
             output = process.stdout + process.stderr
