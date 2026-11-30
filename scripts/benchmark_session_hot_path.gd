@@ -46,6 +46,23 @@ const BASELINE: Dictionary = {
 	"codec": {2: 1009799064992073792, 4: 5039977378390133760, 8: 8583044641210005760},
 }
 
+const SESSION_PROFILES: Dictionary = {
+	"standard": [1, 4096, 8],
+	"confirmed": [4, 64, 0],
+	"wide": [32, 32768, 128],
+}
+const PROFILE_CHECKSUMS: Dictionary = {
+	"confirmed": {"steady": {2: 7645241476565252393, 4: 3802319890454443657, 8: 4012819466042920329}},
+	"wide": {
+		"steady": {2: 1243881472194388329, 4: 442825353446519689, 8: 7724761427425437705},
+		"rollback": {2: 8531740227939068230, 4: 6763184614524384610, 8: 5114214254888774618},
+	},
+}
+
+var _input_width: int = 1
+var _snapshot_bytes: int = STATE_BYTES
+var _prediction_window: int = WINDOW
+
 
 # The previous snapshot writer: a preallocated buffer filled one byte at a time.
 class ControlWriter:
@@ -310,7 +327,7 @@ func _codec(players: int) -> Dictionary:
 func _steady_run(players: int) -> Dictionary:
 	var session: RefCounted = _session(players)
 	var state: PackedByteArray = PackedByteArray()
-	state.resize(STATE_BYTES)
+	state.resize(_snapshot_bytes)
 	state.fill(1)
 	var checksum: int = HASH_OFFSET
 	var start: int = Time.get_ticks_usec()
@@ -318,7 +335,7 @@ func _steady_run(players: int) -> Dictionary:
 	while frame < FRAMES:
 		# Every remote input is confirmed before its frame is simulated.
 		for player: int in range(1, players):
-			var remote: PackedByteArray = PackedByteArray([(frame + player) & 255])
+			var remote: PackedByteArray = _sample(frame + player)
 			if session.receive_input(player, frame, remote).code != Types.Code.OK:
 				_fail("remote input rejected")
 				return {}
@@ -334,7 +351,7 @@ func _steady_run(players: int) -> Dictionary:
 func _rollback_run(players: int) -> Dictionary:
 	var session: RefCounted = _session(players)
 	var state: PackedByteArray = PackedByteArray()
-	state.resize(STATE_BYTES)
+	state.resize(_snapshot_bytes)
 	state.fill(1)
 	var checksum: int = HASH_OFFSET
 	var start: int = Time.get_ticks_usec()
@@ -343,12 +360,12 @@ func _rollback_run(players: int) -> Dictionary:
 	while session.status().current_frame < FRAMES and steps < FRAMES * 4:
 		steps += 1
 		var current: int = session.status().current_frame
-		if current >= delivered + WINDOW - 1:
+		if current >= delivered + _prediction_window - 1:
 			# The remote inputs arrive one window late, so the session corrects
 			# its prediction and resimulates the whole window.
-			for pending: int in range(WINDOW):
+			for pending: int in range(_prediction_window):
 				for player: int in range(1, players):
-					var remote: PackedByteArray = PackedByteArray([(delivered + player) & 255])
+					var remote: PackedByteArray = _sample(delivered + player)
 					if session.receive_input(player, delivered, remote).code != Types.Code.OK:
 						_fail("remote input rejected")
 						return {}
@@ -360,7 +377,7 @@ func _rollback_run(players: int) -> Dictionary:
 	var statistics: RefCounted = session.statistics()
 	# The session predicts WINDOW frames ahead of the last confirmed frame, so
 	# the deepest correction it can reach rewinds WINDOW - 1 frames.
-	if statistics.rollback_count == 0 or statistics.max_rollback_depth != WINDOW - 1:
+	if statistics.rollback_count == 0 or statistics.max_rollback_depth != _prediction_window - 1:
 		_fail("the rollback run did not correct the window: %d rollbacks, depth %d" % [statistics.rollback_count, statistics.max_rollback_depth])
 		return {}
 	var usec: int = Time.get_ticks_usec() - start
@@ -474,7 +491,7 @@ func _snapshot_run(payload: PackedByteArray) -> Dictionary:
 # Advances the session by one batch and returns the updated checksum.
 func _advance(session: RefCounted, state: PackedByteArray, checksum: int) -> int:
 	var current: int = session.status().current_frame
-	if session.submit_local_input(0, current, PackedByteArray(LOCAL)).code != Types.Code.OK:
+	if session.submit_local_input(0, current, _sample(LOCAL[0])).code != Types.Code.OK:
 		_fail("local input rejected")
 		return checksum
 	var result: RefCounted = session.begin_advance()
@@ -491,7 +508,7 @@ func _advance(session: RefCounted, state: PackedByteArray, checksum: int) -> int
 					_fail("save failed")
 					return checksum
 			Types.Kind.LOAD:
-				var restored: RefCounted = request.reader.read_bytes(STATE_BYTES)
+				var restored: RefCounted = request.reader.read_bytes(_snapshot_bytes)
 				if restored.code != Status.Code.OK:
 					_fail("load failed")
 					return checksum
@@ -507,18 +524,36 @@ func _advance(session: RefCounted, state: PackedByteArray, checksum: int) -> int
 	return checksum
 
 
+func _sample(first: int) -> PackedByteArray:
+	var bytes: PackedByteArray = PackedByteArray([first & 255])
+	bytes.resize(_input_width)
+	for index: int in range(1, _input_width):
+		bytes[index] = (first + index) & 255
+	return bytes
+
+
+func _select_profile(profile: String) -> Dictionary:
+	var shape: Array = SESSION_PROFILES[profile]
+	_input_width = shape[0]
+	_snapshot_bytes = shape[1]
+	_prediction_window = shape[2]
+	return BASELINE if profile == "standard" else PROFILE_CHECKSUMS[profile]
+
+
 func _session(players: int) -> RefCounted:
 	var config: RefCounted = Config.new()
 	config.player_count = players
 	config.local_players = PackedInt32Array([0])
-	config.input_width = 1
-	config.neutral_input = PackedByteArray([0])
+	config.input_width = _input_width
+	var neutral: PackedByteArray = PackedByteArray()
+	neutral.resize(_input_width)
+	config.neutral_input = neutral
 	config.input_delay = 0
-	config.max_prediction_frames = WINDOW
+	config.max_prediction_frames = _prediction_window
 	config.check_distance = 0
-	config.queue_capacity = QUEUE_CAPACITY
-	config.history_slots = WINDOW + 1
-	config.max_snapshot_bytes = STATE_BYTES
+	config.queue_capacity = maxi(QUEUE_CAPACITY, _prediction_window + 2)
+	config.history_slots = _prediction_window + 1
+	config.max_snapshot_bytes = _snapshot_bytes
 	config.storage_budget_bytes = STORAGE_BUDGET_BYTES
 	config.checksums_enabled = true
 	config.sync_test = false

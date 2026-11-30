@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repeat the native session workload in a pinned Chromium Web export."""
+"""Measure the same session workloads in native Godot and a pinned Web export."""
 
 import argparse
 from ast import literal_eval
@@ -46,15 +46,14 @@ custom_template/release={template}
 variant/extensions_support=false
 variant/thread_support=false
 """
-ROWS = [(players, workload) for players in (2, 4, 8) for workload in ('steady', 'rollback')]
 REPEATS = 2
 SAMPLES = 15
 WASM_PAGE_BYTES = 65536
 CONTROLS = {
     'skipped': (b'var frame: int = 0\n\twhile frame < FRAMES:', b'var frame: int = FRAMES\n\twhile frame < FRAMES:',
                 'the steady run did not reach the last frame'),
-    'wrong-input': (b'var remote: PackedByteArray = PackedByteArray([(frame + player) & 255])',
-                    b'var remote: PackedByteArray = PackedByteArray([(frame + player + 1) & 255])',
+    'wrong-input': (b'var remote: PackedByteArray = _sample(frame + player)',
+                    b'var remote: PackedByteArray = _sample(frame + player + 1)',
                     'checksum differs from the published baseline'),
 }
 
@@ -63,12 +62,23 @@ def sources():
     return snapshot(ROOT) | {name: (ROOT / name).read_bytes() for name in (NATIVE, WEB, BROWSER)}
 
 
-def native_checksums(contents):
-    match = re.search(rb'^const BASELINE: Dictionary = (\{\n.*?^\})$', contents, re.MULTILINE | re.DOTALL)
+def source_dictionary(contents, name):
+    match = re.search(rb'^const ' + name.encode() + rb': Dictionary = (\{\n.*?^\})$', contents, re.MULTILINE | re.DOTALL)
     if not match:
-        raise ValueError('expected a literal native BASELINE dictionary')
-    baseline = literal_eval(match[1].decode('utf-8'))
-    return {(players, workload): str(baseline[workload][players]) for players, workload in ROWS}
+        raise ValueError(f'expected a literal native {name} dictionary')
+    return literal_eval(match[1].decode('utf-8'))
+
+
+def workload_contract(contents):
+    profiles = source_dictionary(contents, 'SESSION_PROFILES')
+    baseline = dict(standard=source_dictionary(contents, 'BASELINE'), **source_dictionary(contents, 'PROFILE_CHECKSUMS'))
+    checksums = {
+        (profile, players, workload): str(baseline[profile][workload][players])
+        for profile, (_, _, window) in profiles.items()
+        for players in (2, 4, 8)
+        for workload in (('steady', 'rollback') if window else ('steady',))
+    }
+    return profiles, checksums
 
 
 def export_inventory(export):
@@ -106,50 +116,60 @@ def export_project(editor, archives, output, environment, original, control):
     return export, dict(stock, files_sha256=files), sha256(sources[NATIVE]).hexdigest()
 
 
-def read_browser(export, environment, log, editor_version, chromium, *, checksums, identity, control=None):
-    if export_inventory(export) != identity['files_sha256']:
-        raise ValueError(f'Web export changed before browser execution: {export}')
-    code, output = capture(['node', str(ROOT / BROWSER), str(export)], environment, log, timeout=120)
-    if export_inventory(export) != identity['files_sha256']:
-        raise ValueError(f'Web export changed during browser execution; see {log}')
-    if code != (2 if control else 0):
-        raise ValueError(f'browser exited {code} during {control or "measurement"}; see {log}')
+def read_payload(command, environment, log, expected_exit):
+    code, output = capture(command, environment, log, timeout=120)
+    if code != expected_exit:
+        raise ValueError(f'benchmark exited {code}, expected {expected_exit}; see {log}')
     payloads = [line.removeprefix('FORTRESS_SESSION_BENCHMARK ') for line in output.splitlines() if line.startswith('FORTRESS_SESSION_BENCHMARK ')]
     if len(payloads) != 1:
-        raise ValueError(f'expected one Web benchmark report; see {log}')
-    receipt = json.loads(payloads[0])
+        raise ValueError(f'expected one benchmark report; see {log}')
+    return json.loads(payloads[0])
+
+
+def read_browser(export, environment, log, editor_version, browser_version, *, contract, identity, control=None):
+    if export_inventory(export) != identity['files_sha256']:
+        raise ValueError(f'Web export changed before browser execution: {export}')
+    code = 2 if control else 0
+    receipt = read_payload(['node', str(ROOT / BROWSER), str(export)], environment, log, code)
+    if export_inventory(export) != identity['files_sha256']:
+        raise ValueError(f'Web export changed during browser execution; see {log}')
     result = receipt['benchmark']
+    validate_engine(result, editor_version, log)
+    if receipt['browser'] != browser_version or result['release_web'] is not True:
+        raise ValueError(f'browser or release feature differs from the pin; see {log}')
+    if control:
+        if 'reports' in result or result['failure'] != f'steady/2 run 0: {CONTROLS[control][2]}':
+            raise ValueError(f'{control} produced an unexpected diagnostic; see {log}')
+        expected_checksum = contract[1]['standard', 2, 'steady']
+        if (result['expected_checksum'] != expected_checksum or result['observed_checksum'] == expected_checksum
+                or (result['observed_checksum'] == '-1') != (control == 'skipped')):
+            raise ValueError(f'{control} did not change the reported workload evidence; see {log}')
+        return dict(result, exit_code=code)
+    validate_measurement(result, contract, log)
+    return result
+
+
+def validate_engine(result, editor_version, log):
     editor_number, editor_status, editor_build, editor_hash = editor_version.rsplit('.', 3)
     expected = [int(part) for part in (editor_number.split('.') + ['0'])[:3]] + [editor_status, editor_build]
     engine = result['engine']
     if ([engine[key] for key in ('major', 'minor', 'patch', 'status', 'build')] != expected
             or not engine['hash'].startswith(editor_hash)):
-        raise ValueError(f'Web runtime {engine} differs from the pinned editor {editor_version}; see {log}')
-    if receipt['browser'] != chromium or result['release_web'] is not True:
-        raise ValueError(f'browser or release feature differs from the pin; see {log}')
-    if control:
-        if 'reports' in result or result['failure'] != f'steady/2 run 0: {CONTROLS[control][2]}':
-            raise ValueError(f'{control} produced an unexpected diagnostic; see {log}')
-        expected_checksum = checksums[2, 'steady']
-        if (result['expected_checksum'] != expected_checksum or result['observed_checksum'] == expected_checksum
-                or (result['observed_checksum'] == '-1') != (control == 'skipped')):
-            raise ValueError(f'{control} did not change the reported workload evidence; see {log}')
-        return dict(result, exit_code=code)
-    validate_measurement(result, checksums, log)
-    return result
+        raise ValueError(f'runtime {engine} differs from the pinned editor {editor_version}; see {log}')
 
 
-def validate_measurement(result, checksums, log):
-    if [result[name] for name in ('frames', 'samples', 'warmups', 'window', 'state_bytes')] != [400, SAMPLES, 1, 8, 4096]:
+def validate_measurement(result, contract, log, *, web=True):
+    profiles, checksums = contract
+    if [result[name] for name in ('frames', 'samples', 'warmups', 'profiles')] != [400, SAMPLES, 1, profiles]:
         raise ValueError(f'exported workload parameters differ from the native baseline; see {log}')
     rows = result['reports']
-    if [(row['players'], row['workload']) for row in rows] != ROWS:
-        raise ValueError(f'missing, extra or reordered browser workloads; see {log}')
-    if result.get('wasm_capacity_control') != [WASM_PAGE_BYTES, WASM_PAGE_BYTES * 2]:
+    keys = [(row['profile'], row['players'], row['workload']) for row in rows]
+    if keys != list(checksums):
+        raise ValueError(f'missing, extra or reordered workloads; see {log}')
+    if web and result.get('wasm_capacity_control') != [WASM_PAGE_BYTES, WASM_PAGE_BYTES * 2]:
         raise ValueError(f'WebAssembly capacity control did not observe one page of growth; see {log}')
     capacities = [result.get('initial_wasm_capacity_bytes')]
-    for row in rows:
-        key = row['players'], row['workload']
+    for key, row in zip(keys, rows, strict=True):
         if row['checksum'] != checksums[key]:
             raise ValueError(f'{key} checksum differs from the native baseline; see {log}')
         samples = sorted(row['samples_us'])
@@ -159,13 +179,23 @@ def validate_measurement(result, checksums, log):
         if ([row[name] for name in ('p50_us', 'p95_us', 'p99_us')] != summary or row['iterations'] != result['frames']
                 or (row['min_us'], row['max_us']) != (samples[0], samples[-1])):
             raise ValueError(f'percentiles or iteration count differ from the sample evidence; see {log}')
-        capacity = row.get('wasm_capacity_bytes')
-        if not isinstance(capacity, list) or len(capacity) != SAMPLES + 1:
-            raise ValueError(f'invalid WebAssembly capacity observations; see {log}')
-        capacities.extend(capacity)
-    if (any(type(value) is not int or value <= 0 or value % WASM_PAGE_BYTES for value in capacities)
-            or capacities != sorted(capacities)):
+        if web:
+            capacity = row.get('wasm_capacity_bytes')
+            if not isinstance(capacity, list) or len(capacity) != SAMPLES + 1:
+                raise ValueError(f'invalid WebAssembly capacity observations; see {log}')
+            capacities.extend(capacity)
+    if web and (any(type(value) is not int or value <= 0 or value % WASM_PAGE_BYTES for value in capacities)
+                or capacities != sorted(capacities)):
         raise ValueError(f'invalid WebAssembly capacity observations; see {log}')
+
+
+def read_native(editor, project, environment, log, version, contract):
+    result = read_payload([str(editor), '--headless', '--path', str(project), '--script', WEB], environment, log, 0)
+    validate_engine(result, version, log)
+    if result['release_web'] is not False:
+        raise ValueError(f'native measurement reports a Web template; see {log}')
+    validate_measurement(result, contract, log, web=False)
+    return result
 
 
 def main():
@@ -178,7 +208,7 @@ def main():
     output.mkdir(parents=True)
     data = load_manifest()
     original = sources()
-    checksums = native_checksums(original[NATIVE])
+    contract = workload_contract(original[NATIVE])
     arch = arch_from_uname(platform.machine())
     if not host_capacity.acquire_when_free('session-web-benchmark', 900.0):
         raise RuntimeError('timed runs did not acquire the shared host lease')
@@ -216,18 +246,20 @@ def main():
         for path in (editor, templates, custom):
             frozen[path] = digest(path)
         export, identity, _ = export_project(editor, (templates, custom), version_output / 'clean', environment, original, None)
+        native = [read_native(editor, export.parent / 'project', environment, version_output / f'native-{repeat}.log', actual, contract)
+                  for repeat in range(1, REPEATS + 1)]
         measurements = [read_browser(export, environment, version_output / f'browser-{repeat}.log', actual, chromium,
-                                    checksums=checksums, identity=identity) for repeat in range(1, REPEATS + 1)]
+                                    contract=contract, identity=identity) for repeat in range(1, REPEATS + 1)]
         controls = {}
         for control in CONTROLS:
             fixture, fixture_identity, source = export_project(editor, (templates, custom), version_output / control, environment, original, control)
             result = read_browser(fixture, environment, version_output / f'{control}.log', actual, chromium,
-                                  checksums=checksums, identity=fixture_identity, control=control)
+                                  contract=contract, identity=fixture_identity, control=control)
             controls[control] = dict(result, workload_source_sha256=source, export=fixture_identity)
         records.append({'engine': actual, 'editor_sha256': frozen[editor], 'template_artifact': name,
                         'template_pin': {key: pin[key] for key in ('algorithm', 'digest')}, 'template_sha256': frozen[custom],
-                        'export': identity, 'measurements': measurements, 'negative_controls': controls})
-        print(f'{actual}: {REPEATS} Web runs, {len(ROWS)} workloads × {SAMPLES} samples each; skipped and wrong input rejected', flush=True)
+                        'export': identity, 'native_measurements': native, 'measurements': measurements, 'negative_controls': controls})
+        print(f'{actual}: {REPEATS} native and {REPEATS} Web runs, {len(contract[1])} workloads × {SAMPLES} samples; controls rejected', flush=True)
     if sources() != original or any(digest(path) != expected for path, expected in frozen.items()):
         raise ValueError('benchmark source or tool identity changed during the run')
     result = {'status': 'passed', 'browser': chromium, 'browser_artifact': browser_artifact, 'browser_sha256': frozen[executable],
