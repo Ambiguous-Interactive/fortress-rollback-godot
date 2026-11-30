@@ -217,6 +217,7 @@ async function run(failureSignal,registerGuard) {
     }
     await wait(()=>page.waitForFunction(()=>window.fortressSpectatorResult!==undefined,null,{timeout:60000}));
     result=await wait(()=>page.evaluate(()=>window.fortressSpectatorResult));
+    if(runtime.late_signal) donePostCount=await wait(()=>page.evaluate(()=>window.fortressCompletionPostCount));
     phase='state';
     state=await wait(()=>page.evaluate(()=>window.fortressSpectatorState));
     phase='socket-drain';

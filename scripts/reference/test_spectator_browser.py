@@ -138,16 +138,19 @@ page.goto=async()=>{
   const mode=process.env.FORTRESS_TEST_ACCEPTANCE_MODE;
   window.fortressSpectatorFrame=0;
   window.fortressSpectatorAcceptAcknowledged=false;
-  new window.WebSocket();
+  const socket=new window.WebSocket();
+  const verdict=mode.startsWith('late-audit')?{passed:false,reason:'browser final audit',canonical_final:true}:{passed:true};
   const finish=()=>{
     if(mode==='early-departure')window.fortressSpectatorDepartureReady=true;
     if(mode==='early-success')window.fortressSpectatorResult={passed:true};
+    if(mode==='late-audit-early-verdict')window.fortressSpectatorResult=verdict;
     window.fortressSpectatorAcceptAcknowledged=true;
     window.fortressSpectatorFrame=8;
     window.fortressSpectatorDepartureReady=true;
-    window.fortressSpectatorResult={passed:true};
+    window.fortressSpectatorResult=verdict;
+    if(mode.startsWith('late-audit'))socket.close();
   };
-  if(mode==='no-injection'){finish();return;}
+  if(mode==='no-injection' || mode==='late-audit-no-hold'){finish();return;}
   await route({
     fetch:async()=>{if(mode==='held-progress')window.fortressSpectatorFrame=1;return {};},
     fulfill:async()=>{
@@ -175,18 +178,24 @@ module.exports={chromium:{launch:async()=>browser}};
                                          ('microtask-progress', 'playback advanced before acceptance acknowledgment'),
                                          ('early-departure', 'playback completed before acceptance acknowledgment'),
                                          ('early-success', 'playback completed before acceptance acknowledgment'),
+                                         ('late-audit', None),
+                                         ('late-audit-no-hold', 'acceptance response hold was not observed'),
+                                         ('late-audit-early-verdict', 'playback completed before acceptance acknowledgment'),
                                          ('no-injection', 'acceptance response hold was not observed'),
                                          ('malicious-inspect', 'original acceptance operation failed')]:
+                order = directory / 'order.json'
+                order.unlink(missing_ok=True)
                 environment = {**os.environ, 'FORTRESS_PLAYWRIGHT_PACKAGE': str(package), 'FORTRESS_ACCEPT_DELAY_MS': '1',
-                               'FORTRESS_TEST_ACCEPTANCE_MODE': mode, 'FORTRESS_INSPECT_MARKER': str(marker)}
+                               'FORTRESS_TEST_ACCEPTANCE_MODE': mode, 'FORTRESS_INSPECT_MARKER': str(marker), 'FORTRESS_ORDER_OUTPUT': str(order)}
                 result = subprocess.run(['node', str(source.resolve()), 'http://fixture.invalid', str(runtime)], env=environment,
                                         capture_output=True, encoding='utf-8', timeout=10)
                 with self.subTest(mode=mode):
                     self.assertFalse(marker.exists(), 'custom inspection hook must not run')
-                    self.assertEqual(result.returncode, 0 if expected_error is None else 1)
+                    self.assertEqual(result.returncode, 0 if expected_error is None and mode != 'late-audit' else 1)
                     if expected_error is None:
                         self.assertEqual(result.stderr, '')
                         self.assertEqual(json.loads(result.stdout)['errors'], [])
+                        self.assertEqual(json.loads(order.read_text(encoding='utf-8'))['heldMs'], 1)
                     else:
                         self.assertIn(expected_error, result.stderr)
 

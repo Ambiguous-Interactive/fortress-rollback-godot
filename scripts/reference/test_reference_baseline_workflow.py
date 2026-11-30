@@ -227,8 +227,22 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
                 self.assertEqual(run.call_count, count)
                 signals = []
                 replacement_flags = []
+                positive_flags = {}
+                spectator_options = {'--browser-viewer', '--browser-fault', '--acceptance-delay-ms', '--late-signal'}
                 for call in run.call_args_list:
                     command = call.args[0]
+                    if part == 'spectator-late':
+                        output = Path(command[command.index('--output') + 1]).name
+                        cell = output.removeprefix(f'spectator-browser-{version}-')
+                        if cell in ['healthy', 'delayed-accept']:
+                            observed = []
+                            for index, argument in enumerate(command):
+                                option = argument.split('=', 1)[0]
+                                if option in spectator_options:
+                                    observed.append(argument)
+                                    if option != '--browser-viewer' and argument == option:
+                                        observed.append(command[index + 1])
+                            positive_flags[cell] = observed
                     if '--late-signal' in command:
                         self.assertIn('--browser-viewer', command)
                         self.assertNotIn('--browser-fault', command)
@@ -244,6 +258,9 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
                     self.assertTrue(call.kwargs['check'])
                 expected = ['spectator_join_failed', 'spectator_left', 'spectator_disconnected'] if part == 'spectator-late' else []
                 self.assertCountEqual(signals, expected)
+                if part == 'spectator-late':
+                    self.assertEqual(positive_flags, {'healthy': ['--browser-viewer'],
+                                                      'delayed-accept': ['--browser-viewer', '--browser-fault', 'viewer-departure', '--acceptance-delay-ms', '1500']})
                 if part == 'admission':
                     self.assertCountEqual(replacement_flags, ['viewer-replacement', 'host-replacement'])
 

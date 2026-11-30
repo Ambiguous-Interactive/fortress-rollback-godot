@@ -170,8 +170,14 @@ page.addInitScript=async()=>action('init');
 page.goto=async()=>{action('goto');if(selected==='delayed-timeout')fail();};
 let waits=0,reads=0;
 const departure=process.env.FORTRESS_DEPARTURE==='1';
-page.waitForFunction=async()=>{waits++;action(departure&&waits===1?'departure-wait':(waits===(departure?2:1)?'result-wait':'drain'));};
+page.waitForFunction=async()=>{
+  waits++;
+  const stage=departure&&waits===1?'departure-wait':(waits===(departure?2:1)?'result-wait':'drain');
+  if(selected==='unexpected-late-undrained' && stage==='drain')throw Error('Viewer socket stayed open');
+  action(stage);
+};
 page.evaluate=async()=>{reads++;const stage=departure&&reads===1?'departure-read':(reads===(departure?2:1)?'result-read':'state');
+  if(selected.startsWith('unexpected-late-') && reads===2)return 1;
   action(stage);return stage==='departure-read'?true:(stage==='result-read'?{passed:selected!=='rejected-result'}:undefined);};
 const browser={newContext:async()=>{action('context');return{newPage:async()=>{action('page');return page;}};},
   version:()=>{action('version');return 'stub';},close:async()=>{fs.appendFileSync(process.env.FORTRESS_CLOSE_LOG,'closed\n');
@@ -186,10 +192,15 @@ module.exports={chromium:{launch:async()=>browser}};
             package = directory / 'playwright.cjs'
             package.write_text(stub, encoding='utf-8')
             runtime = directory / 'runtime.json'
-            for stage, phase in stages + [('none', None), ('rejected-result', None)]:
+            late_cases = [('unexpected-late-success', 'socket-drain'), ('unexpected-late-undrained', 'socket-drain')]
+            for stage, phase in stages + [('none', None), ('rejected-result', None), *late_cases]:
                 for close_failure in [False, True]:
                     departure = stage.startswith('departure')
-                    runtime.write_text(json.dumps({'browser_fault': 'viewer-departure' if departure else ''}), encoding='utf-8')
+                    late_success = stage.startswith('unexpected-late-')
+                    config = {'browser_fault': 'viewer-departure' if departure else ''}
+                    if late_success:
+                        config['late_signal'] = 'spectator_left'
+                    runtime.write_text(json.dumps(config), encoding='utf-8')
                     close_log = directory / 'close.log'
                     close_log.unlink(missing_ok=True)
                     environment = {**os.environ, 'FORTRESS_PLAYWRIGHT_PACKAGE': str(package), 'FORTRESS_REJECT_STAGE': stage,
@@ -202,7 +213,7 @@ module.exports={chromium:{launch:async()=>browser}};
                         report = json.loads(result.stdout)
                         self.assertEqual(close_log.read_text(encoding='utf-8'), 'closed\n')
                         self.assertEqual(report.get('runnerFailurePhase'), phase)
-                        if phase and stage not in ['context', 'page']:
+                        if phase and not late_success and stage not in ['context', 'page']:
                             self.assertEqual(report['errors'], ['browser request failed'])
                             self.assertEqual(report['requestFailures'][0]['failure'], 'net::ERR_CONNECTION_REFUSED')
                             self.assertEqual(report['requestFailures'][0]['phase'], 'navigation' if stage == 'delayed-timeout' else phase)
@@ -211,7 +222,11 @@ module.exports={chromium:{launch:async()=>browser}};
                             self.assertEqual(report['requestFailures'], [])
                         self.assertNotIn('password', result.stdout)
                         self.assertNotIn('private', result.stdout)
-                        if phase:
+                        if late_success:
+                            self.assertEqual(report['donePostCount'], 1)
+                            expected = 'Viewer socket stayed open' if stage.endswith('-undrained') else 'Late SDK drain did not reject viewer completion.'
+                            self.assertIn(expected, result.stderr)
+                        elif phase:
                             expected = 'result timeout' if stage == 'delayed-timeout' else stage + ' failed'
                             self.assertIn('Error: ' + expected, result.stderr, 'cleanup must preserve the original operation error')
                         if close_failure:

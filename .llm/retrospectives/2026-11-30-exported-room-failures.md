@@ -12,6 +12,7 @@ an empty open pull request list.
 | A post-departure audit can miss state that changed only while the replacement was connected. | The original replacement controller closed the fourth context before asking the original viewer and seat to check playback and confirmation. | Wait for their audit acknowledgments and observe the replacement socket open before releasing teardown. |
 | The application can attempt completion before its HTTP response or a controller request event. | A control issues an invalid completion payload and leaves its response unresolved while asserting the attempt count. | Count the call synchronously in the browser bridge. Read the final count after the owned sockets drain. |
 | A browser condition can cross the Web bridge as a number. | The first Godot 4.3 late-event runs recorded `"socket_live_at_rejection":1`. The strict validator rejected that type. | Convert to a Boolean at the receipt field. Record the [runtime fact](../knowledge/gdscript-runtime.md). |
+| Combined controls need each control to observe its boundary. | A delayed ACCEPT paired with a late SDK rejection bypassed the wrapper's ordering check. The new controls reject missing holds and verdicts published before acknowledgment. | Audit the ordered response and frame boundary on both final verdicts. Read the completion-attempt count before waiting for socket drain. |
 
 The [native qualification guide](../../docs/native-backend-migration.md)
 now documents the close hold, the failed receipt and the shutdown boundary
