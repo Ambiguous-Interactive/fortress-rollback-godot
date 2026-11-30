@@ -173,12 +173,24 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   const evidence = window.fortressRtc;
   window.fortressMeasurePerformance = measurePerformance;
   let measuring = false;
+  const performanceUsec = () => Math.round(performance.now() * 1000);
   if (measurePerformance) {
-    evidence.performance = { elapsedMs: 0, sentBytes: 0, receivedBytes: 0, sentPackets: 0, receivedPackets: 0, maximumBuffered: 0 };
-    let started = 0;
-    window.fortressStartPerformance = () => { started = performance.now(); measuring = true; };
-    window.fortressStopPerformance = () => { evidence.performance.elapsedMs = performance.now() - started; measuring = false; };
+    const wire = { startedUs: null, endedUs: null, elapsedMs: 0, overflow: false,
+      sentBytes: 0, receivedBytes: 0, sentPackets: 0, receivedPackets: 0, maximumBuffered: 0 };
+    evidence.performance = wire;
+    window.fortressStartPerformance = () => { wire.startedUs = performanceUsec(); measuring = true; };
+    window.fortressStopPerformance = () => {
+      wire.endedUs = performanceUsec();
+      wire.elapsedMs = (wire.endedUs - wire.startedUs) / 1000;
+      measuring = false;
+    };
   }
+  const observePerformancePacket = (samples, width, bufferedBytes = null) => {
+    if (samples.length === 256) { evidence.performance.overflow = true; return; }
+    const row = [performanceUsec(), width];
+    if (bufferedBytes !== null) row.push(bufferedBytes);
+    samples.push(row);
+  };
   let wireOrdinal = 0;
   if (restorePair) evidence.restorationRelay = [];
   evidence.answerLoss = { dropped: 0, retries: 0, packet: null };
@@ -369,6 +381,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     record.earlySent = [];
     record.earlyReceived = [];
     record.maximumBuffered = 0;
+    if (measurePerformance && channel.id === 3) record.performance = { sent: [], received: [] };
     const buffered = (mixed || repeatPolls || iceMode || measurePerformance) ? Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, 'bufferedAmount').get : null;
     const unreliableIndex = evidence.channels.filter(value => value.id === 3).length;
     record.blockedLink = Boolean(mixed && !peerDrop && !physicalClose && (recordingPressure || index === 0) && channel.id === 3 && unreliableIndex === 0);
@@ -416,7 +429,8 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
         }
       }
       record.received++; evidence.received++;
-      if (measuring && channel.id === 3 && event.isTrusted) {
+      if (measuring && record.performance && event.isTrusted) {
+        observePerformancePacket(record.performance.received, event.data.byteLength);
         evidence.performance.receivedBytes += event.data.byteLength;
         evidence.performance.receivedPackets++;
       }
@@ -469,7 +483,8 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
         captureInput(record, this, 'sent', bytes);
         const bufferedBytes = buffered ? buffered.call(channel) : 0;
         if (buffered) record.maximumBuffered = Math.max(record.maximumBuffered, bufferedBytes);
-        if (measuring && channel.id === 3) {
+        if (measuring && record.performance) {
+          observePerformancePacket(record.performance.sent, bytes.byteLength, bufferedBytes);
           evidence.performance.sentBytes += bytes.byteLength;
           evidence.performance.sentPackets++;
           evidence.performance.maximumBuffered = Math.max(evidence.performance.maximumBuffered, bufferedBytes);
