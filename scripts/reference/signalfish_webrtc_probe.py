@@ -28,6 +28,7 @@ from browser.webrtc_rendered import validate_rendering, validate_stock_template
 from browser.webrtc_matrix import (PAIRS, prepare_firefox, prepare_webkit, validate_identity, validate_webkit_gtk_inputs,
                                   validate_webkit_gtk_pin, webkit_gtk_inputs, webkit_runtime_version)
 from browser.owned_server import OwnedServer
+from devcontainer_browsers import PACKAGE_RELATIVES
 from fetch import CACHE, ROOT, digest, fetch, load_manifest, prepare_zip
 from godot_smoke import run
 from engine_path import resolve_engine
@@ -462,7 +463,8 @@ def main():
                'watchdog_test': ROOT / 'scripts/reference/browser/webrtc_watchdog.test.cjs', 'node': Path(shutil.which('node')),
                'browser_lock': ROOT / 'scripts/reference/browser/package-lock.json', 'openssl': Path(shutil.which('openssl'))}
     sources.update(rendered_scene=ROOT / 'scripts/reference/browser/webrtc_rendered.gd',
-                   rendered_profile=ROOT / 'scripts/reference/browser/webrtc_rendered.py')
+                   rendered_profile=ROOT / 'scripts/reference/browser/webrtc_rendered.py',
+                   browser_installer=ROOT / 'scripts/reference/devcontainer_browsers.py')
     sources['local_stun'] = ROOT / 'scripts/reference/browser/local_stun.py'
     if stun_tool is not None:
         sources['stun'] = stun_tool
@@ -514,21 +516,22 @@ def main():
         browser_versions['webkit'] = prepare_webkit(pins, sources, environment)
         webkit_inputs = webkit_gtk_inputs(sources['webkit_executable'])
         sources.update(webkit_inputs)
-        package_tree = Path(environment['FORTRESS_PLAYWRIGHT_PACKAGE'])
+        package_trees = (Path(environment['FORTRESS_PLAYWRIGHT_PACKAGE']),)
     else:
         environment['FORTRESS_CHROMIUM_EXECUTABLE'] = str(sources['browser_executable'])
         sources['browser_registry'] = node_modules / 'playwright-core/browsers.json'
         if digest(sources['browser_registry']) != pins['browser']['browser_registry_sha256']:
             raise ValueError('browser registry differs from pin')
-        package_tree = node_modules
-    for module in sorted(package_tree.rglob('*')):
-        relative = module.relative_to(node_modules)
-        if relative.parts[0] == '.bin':
-            continue
-        if module.is_symlink():
-            raise ValueError('executed browser module is symlinked')
-        if module.is_file():
-            sources['browser_package/' + relative.as_posix()] = module
+        package_trees = tuple(node_modules / name for name in PACKAGE_RELATIVES)
+    for package_tree in package_trees:
+        if package_tree.is_symlink() or (package_tree.parent != node_modules and package_tree.parent.is_symlink()):
+            raise ValueError('executed browser package is symlinked')
+        for module in sorted(package_tree.rglob('*')):
+            relative = module.relative_to(node_modules)
+            if module.is_symlink():
+                raise ValueError('executed browser module is symlinked')
+            if module.is_file():
+                sources['browser_package/' + relative.as_posix()] = module
     if 'firefox' in pair:
         prepare_firefox(pins, arch, args.offline, sources, environment)
     for version in versions:

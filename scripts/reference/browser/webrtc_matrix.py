@@ -98,8 +98,15 @@ def prepare_webkit(pins, sources, environment):
     module = CACHE / 'browser/node_modules/playwright-webkit'
     if module.is_symlink():
         raise ValueError('executed WebKit package is symlinked')
+    package_manifest = module / 'package.json'
+    if not package_manifest.is_file() or package_manifest.is_symlink():
+        raise ValueError('WebKit package manifest missing or symlinked; install the locked browser packages')
+    installed = json.loads(package_manifest.read_text())
+    locked = json.loads(sources['browser_lock'].read_text())['packages'][f'node_modules/{module.name}']
+    if not isinstance(installed, dict) or any(installed.get(field) != locked[field] for field in ('name', 'version')):
+        raise ValueError('installed WebKit package name or version differs from the lock')
     registry_path = module / 'browsers.json'
-    if not registry_path.is_file() or digest(registry_path) != pins['browser']['webkit_registry_sha256']:
+    if not registry_path.is_file() or registry_path.is_symlink() or digest(registry_path) != pins['browser']['webkit_registry_sha256']:
         raise ValueError('WebKit registry digest differs from the pin; install the locked browser packages')
     registry = json.loads(registry_path.read_text())
     webkit = next(browser for browser in registry['browsers'] if browser['name'] == 'webkit')
@@ -112,7 +119,7 @@ def prepare_webkit(pins, sources, environment):
     if (executable.parent.name != 'webkit-' + webkit['revision'] or executable.name != 'pw_run.sh'
             or not (executable.parent / 'INSTALLATION_COMPLETE').is_file() or not os.access(executable, os.X_OK)):
         raise ValueError('install the pinned WebKit bundle with the playwright-webkit CLI')
-    sources.update(webkit_registry=registry_path, webkit_executable=executable)
+    sources.update(webkit_package_manifest=package_manifest, webkit_registry=registry_path, webkit_executable=executable)
     environment['FORTRESS_WEBKIT_EXECUTABLE'] = str(executable)
     return webkit['browserVersion']
 

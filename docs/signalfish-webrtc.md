@@ -253,7 +253,7 @@ The local STUN listener enables direct ICE before the scheduled relay phases.
 The default WebKit fixture disables scene drawing while the Godot Web runtime,
 browser ICE, SignalFish sockets and console error checks continue to run.
 The launcher checks the installed wrapper and all GTK files against the
-publisher's runtime digest for the host architecture. It lists those paths
+repository-pinned runtime digest from the published bundle. It lists those paths
 and records the native version separately from Playwright's compatibility
 version. For rendered runs, the selected Node package decodes screenshots
 independently of the browser launch.

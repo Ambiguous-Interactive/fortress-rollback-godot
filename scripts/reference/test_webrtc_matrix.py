@@ -66,7 +66,11 @@ class WebKitRuntimeEvidence(unittest.TestCase):
             wrapper.parent.mkdir()
             wrapper.touch(mode=0o700)
             (wrapper.parent / 'INSTALLATION_COMPLETE').touch()
-            sources = {'node': 'fixture-node', 'browser_registry': cache / 'primary.json'}
+            metadata = {'name': 'playwright-core', 'version': '1.65.1'}
+            package_manifest = module / 'package.json'
+            browser_lock = cache / 'package-lock.json'
+            browser_lock.write_text(json.dumps({'packages': {'node_modules/playwright-webkit': metadata}}))
+            sources = {'node': 'fixture-node', 'browser_registry': cache / 'primary.json', 'browser_lock': browser_lock}
             environment = {'DISPLAY': ':99', 'FORTRESS_PLAYWRIGHT_PACKAGE': 'primary'}
             read_text = Path.read_text
 
@@ -77,8 +81,16 @@ class WebKitRuntimeEvidence(unittest.TestCase):
 
             with (patch('browser.webrtc_matrix.CACHE', cache), patch.object(Path, 'read_text', read_with_fixture_release),
                   patch('browser.webrtc_matrix.subprocess.check_output', return_value=str(wrapper)) as node):
+                for changed in (metadata | {'version': '1.64.1'}, metadata | {'name': 'other-core'}):
+                    package_manifest.write_text(json.dumps(changed))
+                    with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, 'WebKit package name or version'):
+                        prepare_webkit(expected, sources, environment)
+                    node.assert_not_called()
+                package_manifest.write_text(json.dumps(metadata))
                 self.assertEqual(prepare_webkit(expected, sources, environment), '27.2')
                 self.assertEqual(sources['webkit_registry'], registry)
+                self.assertEqual(sources['webkit_package_manifest'], package_manifest)
+                self.assertEqual(sources['browser_lock'], browser_lock)
                 self.assertEqual(sources['webkit_executable'], wrapper)
                 self.assertEqual(sources['browser_registry'], cache / 'primary.json')
                 self.assertEqual(node.call_args.kwargs['env']['FORTRESS_PLAYWRIGHT_PACKAGE'], str(module))
