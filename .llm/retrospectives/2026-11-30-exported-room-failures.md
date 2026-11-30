@@ -13,6 +13,7 @@ an empty open pull request list.
 | The application can attempt completion before its HTTP response or a controller request event. | A control issues an invalid completion payload and leaves its response unresolved while asserting the attempt count. | Count the call synchronously in the browser bridge. Read the final count after the owned sockets drain. |
 | A browser condition can cross the Web bridge as a number. | The first Godot 4.3 late-event runs recorded `"socket_live_at_rejection":1`. The strict validator rejected that type. | Convert to a Boolean at the receipt field. Record the [runtime fact](../knowledge/gdscript-runtime.md). |
 | Combined controls need each control to observe its boundary. | A delayed ACCEPT paired with a late SDK rejection bypassed the wrapper's ordering check. The new controls reject missing holds and verdicts published before acknowledgment. | Audit the ordered response and frame boundary on both final verdicts. Read the completion-attempt count before waiting for socket drain. |
+| Cold export startup can consume a survivor's SDK deadline. | The first merge group timed out in the Godot 4.3 viewer-replacement cell. A 16-second delay in the fourth scene reproduced the same survivor deadline on the old controller. | Boot the fourth scene first. Release its SDK join only after the departing original socket closes. |
 
 The [native qualification guide](../../docs/native-backend-migration.md)
 now documents the close hold, the failed receipt and the shutdown boundary

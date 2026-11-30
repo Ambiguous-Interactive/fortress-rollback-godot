@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const REQUEST_FAILURE_LIMIT=32;
 const REQUEST_TEXT_LIMIT=256;
-const PHASES=new Set(['startup','navigation','departure','replacement','result','state','socket-drain','final']);
+const PHASES=new Set(['startup','navigation','departure','replacement-bootstrap','replacement','result','state','socket-drain','final']);
 function readRequest(request,name) {
   try {return request[name]();} catch {return undefined;}
 }
@@ -157,6 +157,11 @@ async function run(failureSignal,registerGuard) {
     const viewer={role:'viewer',endpoint:runtime.endpoint,control:runtime.control,viewer_token:runtime.viewer_token,
       browser_fault:fault,acceptanceDelayMs,replacement:runtime.replacement,late_signal:runtime.late_signal};
     await wait(()=>page.addInitScript(installViewerBridge,viewer));
+    let replacementPage;
+    if(runtime.replacement){
+      phase='replacement-bootstrap';
+      replacementPage=await prepareReplacement({browser,runtime,wait,observeProgress,isTearingDown:()=>tearingDown});
+    }
     let host,remote,seatWork,roomCode;
     const seatErrors={host:[],remote:[]};
     if(runtime.session){
@@ -201,7 +206,7 @@ async function run(failureSignal,registerGuard) {
     }
     if(runtime.replacement){
       phase='replacement';
-      replacement=await replaceParticipant({browser,page,host,remote,roomCode,runtime,wait,isTearingDown:()=>tearingDown});
+      replacement=await replaceParticipant({replacementPage,page,host,remote,roomCode,runtime,wait});
     }
     phase='result';
     if(runtime.late_signal==='spectator_disconnected'){
@@ -276,9 +281,28 @@ function controlRejection(message,url,status){
   const reason={400:'Bad Request',403:'Forbidden',409:'Conflict'}[status];
   return message.location().url===url && (message.text()===text || message.text()===text+' ('+reason+')');
 }
-async function replaceParticipant({browser,page,host,remote,roomCode,runtime,wait,isTearingDown}){
+async function prepareReplacement({browser,runtime,wait,observeProgress,isTearingDown}){
   const role=runtime.replacement;
   const hostReplacement=role==='host';
+  const context=await wait(()=>browser.newContext());
+  const tab=await wait(()=>context.newPage());
+  const errors=[];
+  const path=hostReplacement?'/room':'/viewer';
+  observeErrors(tab,errors,isTearingDown,{expectedConsole:message=>controlRejection(message,runtime.control+path,409)
+    || (!hostReplacement && controlRejection(message,runtime.control+'/accept',403))});
+  observeProgress(tab,'replacement');
+  const credentials=hostReplacement?{host_token:runtime.host_token}:{viewer_token:runtime.viewer_token};
+  await wait(()=>tab.addInitScript(installViewerBridge,{...credentials,role:'replacement',replacement:role,
+    endpoint:runtime.endpoint,control:runtime.control}));
+  await wait(()=>tab.goto(process.argv[2]+'/index.html'));
+  await wait(()=>tab.waitForFunction(()=>window.fortressReplacementBooted===true,null,{timeout:30000}));
+  if(errors.length)throw Error('replacement browser boot failed: '+JSON.stringify(errors));
+  return {tab,errors,path};
+}
+async function replaceParticipant({replacementPage,page,host,remote,roomCode,runtime,wait}){
+  const role=runtime.replacement;
+  const hostReplacement=role==='host';
+  const {tab,errors,path}=replacementPage;
   const original=await wait(()=>page.waitForFunction(()=>window.fortressReplacementState || window.fortressSpectatorResult,null,{timeout:45000}));
   const state=await wait(()=>original.jsonValue());
   if(!state?.row) throw Error('original viewer did not reach the terminal replacement barrier');
@@ -301,16 +325,12 @@ async function replaceParticipant({browser,page,host,remote,roomCode,runtime,wai
   if(typeof originalAccept!=='string' || typeof originalRoom!=='string' || typeof originalAdmission!=='string'){
     throw Error('original replacement inputs missing');
   }
-  const context=await wait(()=>browser.newContext());
-  const tab=await wait(()=>context.newPage());
-  const errors=[];
-  const path=hostReplacement?'/room':'/viewer';
-  observeErrors(tab,errors,isTearingDown,{expectedConsole:message=>controlRejection(message,runtime.control+path,409)
-    || (!hostReplacement && controlRejection(message,runtime.control+'/accept',403))});
-  const credentials=hostReplacement?{host_token:runtime.host_token}:{viewer_token:runtime.viewer_token};
-  await wait(()=>tab.addInitScript(installViewerBridge,{...credentials,role:'replacement',replacement:role,
-    endpoint:runtime.endpoint,control:runtime.control,room_code:roomCode,row:state.row}));
-  await wait(()=>tab.goto(process.argv[2]+'/index.html'));
+  const started=await wait(()=>tab.evaluate(input=>{
+    if(window.fortressSpectatorSockets.length!==0 || window.fortressSeatedResult!==undefined)return false;
+    window.fortressReplacementStart=input;
+    return true;
+  },{room_code:roomCode,row:state.row}));
+  if(!started)throw Error('replacement SDK started or stopped before the original departure');
   const joinedHandle=await wait(()=>tab.waitForFunction(()=>window.fortressReplacementJoin || window.fortressSeatedResult,null,{timeout:15000}));
   const joined=await wait(()=>joinedHandle.jsonValue());
   const departedId=state[role];

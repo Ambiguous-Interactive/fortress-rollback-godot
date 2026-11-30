@@ -314,9 +314,10 @@ lifetime callback must fail the before-poll playback check; later polling cannot
 supply the immediate-callback evidence.
 
 Add `--browser-fault host-replacement` or `--browser-fault viewer-replacement`
-to open a fourth Chromium context after the observed departure. The pinned
-SDK must assign a fresh identity in the same room while the original surviving
-sockets stay live. The new participant replays the original room or viewer
+to use a fourth Chromium context. Its export boots before the original game.
+It starts the SDK only after the selected original socket is observed closed.
+The SDK must assign a fresh identity in the same room while the original
+surviving sockets stay live. The new participant replays the original room or viewer
 registration. The application control returns HTTP 409 `occupied`.
 The host capability attempts to admit the actual replacement UUID. HTTP 400
 `invalid_admission` refuses the change, and the original viewer capability reads
