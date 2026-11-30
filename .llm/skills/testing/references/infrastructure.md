@@ -22,6 +22,8 @@ A whole-suite coverage claim must account for every case in the engine's
 independent listing. Use a real passing filtered run as the negative control.
 Select a corpus mutation's target by its case name so inserting a case cannot
 move the mutation to a different behavior.
+When a turn polls and then advances a simulation, record the events from each
+operation separately. Sample frame, frontier and lifecycle from the same phase.
 Executable Python test modules keep `unittest.main()` after every test class.
 Verify a newly added class by direct selection as well as discovery; import-only runs can hide an early entry point.
 
