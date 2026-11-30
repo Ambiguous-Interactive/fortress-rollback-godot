@@ -1,5 +1,5 @@
-// Run one exported benchmark in a fresh Chromium process.
-const { chromium } = require(process.env.FORTRESS_PLAYWRIGHT_PACKAGE);
+// Run one exported benchmark in a fresh browser process.
+const browsers = require(process.env.FORTRESS_PLAYWRIGHT_PACKAGE);
 const fs = require('node:fs/promises');
 const http = require('node:http');
 const path = require('node:path');
@@ -51,11 +51,14 @@ async function main() {
       server.once('error', reject);
       server.listen(0, '127.0.0.1', resolve);
     });
-    browser = await chromium.launch({
-      headless: true,
-      executablePath: process.env.FORTRESS_CHROMIUM_EXECUTABLE,
-      args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-    });
+    const name = process.env.FORTRESS_BENCHMARK_BROWSER;
+    const options = { headless: name === 'chromium', executablePath: process.env.FORTRESS_BENCHMARK_EXECUTABLE };
+    if (name === 'chromium') {
+      options.args = ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+    } else if (name === 'firefox') {
+      options.firefoxUserPrefs = { 'webgl.force-enabled': true, 'webgl.disabled': false, 'toolkit.shutdown.fastShutdownStage': 0 };
+    }
+    browser = await browsers[name].launch(options);
     const page = await browser.newPage();
     await page.addInitScript(observeWasmCapacity);
     page.on('pageerror', error => errors.push(error.message));
@@ -70,7 +73,7 @@ async function main() {
     const handle = await page.waitForFunction(() => document.body.dataset.fortressBenchmark, null, { timeout: 90000 });
     const benchmark = JSON.parse(await handle.jsonValue());
     benchmark.wasm_capacity_control = await page.evaluate(() => window.fortressWasmCapacityControl);
-    result = { browser: browser.version(), benchmark };
+    result = { name, browser: browser.version(), benchmark };
   } catch (error) {
     failures.push(error);
   } finally {

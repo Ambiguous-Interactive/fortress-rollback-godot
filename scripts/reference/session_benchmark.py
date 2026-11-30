@@ -9,11 +9,13 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import sys
 from zipfile import ZipFile
 
+from browser.webrtc_matrix import prepare_webkit, validate_webkit_gtk_inputs, validate_webkit_gtk_pin, webkit_gtk_inputs, webkit_runtime_version
 from browser.webrtc_rendered import validate_stock_template
-from devcontainer_browsers import arch_from_uname, chromium_zip_name, verify_playwright_package
+from devcontainer_browsers import arch_from_uname, chromium_zip_name, firefox_zip_name, verify_playwright_package
 from fetch import CACHE, MANIFEST, ROOT, digest, fetch, load_manifest, prepare_zip
 from godot_smoke import prepare_editor, run
 from run import capture
@@ -126,16 +128,16 @@ def read_payload(command, environment, log, expected_exit):
     return json.loads(payloads[0])
 
 
-def read_browser(export, environment, log, editor_version, browser_version, *, contract, identity, control=None):
+def read_browser(export, environment, log, editor_version, browser, *, contract, identity, control=None):
     if export_inventory(export) != identity['files_sha256']:
         raise ValueError(f'Web export changed before browser execution: {export}')
     code = 2 if control else 0
-    receipt = read_payload(['node', str(ROOT / BROWSER), str(export)], environment, log, code)
+    receipt = read_payload([environment['FORTRESS_BENCHMARK_NODE'], str(ROOT / BROWSER), str(export)], environment, log, code)
     if export_inventory(export) != identity['files_sha256']:
         raise ValueError(f'Web export changed during browser execution; see {log}')
     result = receipt['benchmark']
     validate_engine(result, editor_version, log)
-    if receipt['browser'] != browser_version or result['release_web'] is not True:
+    if (receipt.get('name'), receipt['browser']) != (browser['name'], browser['version']) or result['release_web'] is not True:
         raise ValueError(f'browser or release feature differs from the pin; see {log}')
     if control:
         if 'reports' in result or result['failure'] != f'steady/2 run 0: {CONTROLS[control][2]}':
@@ -198,13 +200,45 @@ def read_native(editor, project, environment, log, version, contract):
     return result
 
 
+def prepare_browser(args, data, arch, environment):
+    browser = args.browser
+    node_modules = args.browser_packages or args.cache / 'browser/node_modules'
+    paths = {'node': Path(shutil.which('node')), 'browser_lock': ROOT / 'scripts/reference/browser/package-lock.json'}
+    info = {'name': browser, 'headless': browser == 'chromium'}
+    if browser != 'chromium' and not environment.get('DISPLAY'):
+        raise ValueError(f'{browser} requires a display; run with xvfb-run -a')
+    if browser == 'webkit':
+        info['version'] = prepare_webkit(data, paths, environment, node_modules=node_modules)
+        executable = paths['webkit_executable']
+        paths.update(webkit_gtk_inputs(executable))
+    else:
+        artifact = chromium_zip_name(data, arch) if browser == 'chromium' else firefox_zip_name(data, arch)
+        archive = fetch(data['artifacts'][artifact], artifact, args.offline, args.cache)
+        member = data['browser']['chromium_executables'][arch] if browser == 'chromium' else 'firefox/firefox'
+        install = args.cache / 'session-benchmark-browser' / Path(artifact).stem
+        prepare_zip(archive, install, executable_members=(member,))
+        executable = install / member
+        paths.update(archive=archive, registry=verify_playwright_package(data, node_modules))
+        environment['FORTRESS_PLAYWRIGHT_PACKAGE'] = str(node_modules / data['browser']['package'])
+        info.update(version=data['browser'][browser + '_version'], artifact=artifact)
+    paths.update(executable=executable, package_manifest=Path(environment['FORTRESS_PLAYWRIGHT_PACKAGE']) / 'package.json')
+    info['playwright_version'] = json.loads(paths['package_manifest'].read_bytes())['version']
+    if browser != 'webkit' and info['playwright_version'] != data['browser']['version']:
+        raise ValueError(f'unexpected Playwright version: {info["playwright_version"]}')
+    environment.update(FORTRESS_BENCHMARK_BROWSER=browser, FORTRESS_BENCHMARK_EXECUTABLE=str(executable), FORTRESS_BENCHMARK_NODE=str(paths['node']))
+    return info, paths
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--offline', action='store_true')
+    parser.add_argument('--browser', choices=('chromium', 'firefox', 'webkit'), default='chromium')
     parser.add_argument('--cache', type=Path, default=CACHE, help='pinned archive and Playwright cache')
+    parser.add_argument('--browser-packages', type=lambda path: Path(path).resolve(), help='override the locked Playwright node_modules directory')
     parser.add_argument('--output', type=Path, required=True, help='new directory for exports, logs and the receipt')
     args = parser.parse_args()
     output, cache = args.output.resolve(), args.cache.resolve()
+    args.output, args.cache = output, cache
     output.mkdir(parents=True)
     data = load_manifest()
     original = sources()
@@ -212,22 +246,16 @@ def main():
     arch = arch_from_uname(platform.machine())
     if not host_capacity.acquire_when_free('session-web-benchmark', 900.0):
         raise RuntimeError('timed runs did not acquire the shared host lease')
-    browser_artifact = chromium_zip_name(data, arch)
-    browser_archive = fetch(data['artifacts'][browser_artifact], browser_artifact, args.offline, cache)
-    member = data['browser']['chromium_executables'][arch]
-    browser_root = cache / 'session-benchmark-browser' / Path(browser_artifact).stem
-    prepare_zip(browser_archive, browser_root, executable_members=(member,))
-    executable = browser_root / member
-    chromium = data['browser']['chromium_version']
-    node_modules = cache / 'browser/node_modules'
-    registry = verify_playwright_package(data, node_modules)
-    package = node_modules / data['browser']['package']
-    playwright = json.loads((package / 'package.json').read_bytes())['version']
-    if playwright != data['browser']['version']:
-        raise ValueError(f'unexpected Playwright version: {playwright}')
-    environment = dict(os.environ, FORTRESS_PLAYWRIGHT_PACKAGE=str(package), FORTRESS_CHROMIUM_EXECUTABLE=str(executable))
-    tools = [MANIFEST, Path(__file__), browser_archive, executable, registry, package / 'package.json']
+    environment = dict(os.environ)
+    browser, browser_paths = prepare_browser(args, data, arch, environment)
+    tools = [MANIFEST, Path(__file__), ROOT / 'scripts/reference/browser/webrtc_matrix.py', *browser_paths.values()]
     frozen = {path: digest(path) for path in tools}
+    browser['inputs_sha256'] = {name: frozen[path] for name, path in browser_paths.items()}
+    if args.browser == 'webkit':
+        validate_webkit_gtk_pin(data, arch, browser['inputs_sha256'])
+        executable = browser_paths['webkit_executable']
+        gtk_log = output / 'webkit-gtk-version.log'
+        browser['gtk_version'] = webkit_runtime_version(run([str(executable), '--version'], environment, gtk_log, timeout=10))
     records = []
     for version in (data['godot']['minimum'], data['godot']['current_stable']):
         version_output = output / version
@@ -248,12 +276,12 @@ def main():
         export, identity, _ = export_project(editor, (templates, custom), version_output / 'clean', environment, original, None)
         native = [read_native(editor, export.parent / 'project', environment, version_output / f'native-{repeat}.log', actual, contract)
                   for repeat in range(1, REPEATS + 1)]
-        measurements = [read_browser(export, environment, version_output / f'browser-{repeat}.log', actual, chromium,
+        measurements = [read_browser(export, environment, version_output / f'browser-{repeat}.log', actual, browser,
                                     contract=contract, identity=identity) for repeat in range(1, REPEATS + 1)]
         controls = {}
         for control in CONTROLS:
             fixture, fixture_identity, source = export_project(editor, (templates, custom), version_output / control, environment, original, control)
-            result = read_browser(fixture, environment, version_output / f'{control}.log', actual, chromium,
+            result = read_browser(fixture, environment, version_output / f'{control}.log', actual, browser,
                                   contract=contract, identity=fixture_identity, control=control)
             controls[control] = dict(result, workload_source_sha256=source, export=fixture_identity)
         records.append({'engine': actual, 'editor_sha256': frozen[editor], 'template_artifact': name,
@@ -262,16 +290,17 @@ def main():
         print(f'{actual}: {REPEATS} native and {REPEATS} Web runs, {len(contract[1])} workloads × {SAMPLES} samples; controls rejected', flush=True)
     if sources() != original or any(digest(path) != expected for path, expected in frozen.items()):
         raise ValueError('benchmark source or tool identity changed during the run')
-    result = {'status': 'passed', 'browser': chromium, 'browser_artifact': browser_artifact, 'browser_sha256': frozen[executable],
-              'browser_archive_sha256': frozen[browser_archive], 'playwright_version': playwright, 'browser_registry_sha256': frozen[registry],
-              'manifest_sha256': frozen[MANIFEST], 'launcher_sha256': frozen[Path(__file__)], 'host': platform.platform(),
+    if args.browser == 'webkit':
+        runtime_files = {name: path for name, path in browser_paths.items() if name.startswith('webkit_gtk/')}
+        validate_webkit_gtk_inputs(browser_paths['webkit_executable'], runtime_files)
+    result = {'status': 'passed', 'browser': browser, 'manifest_sha256': frozen[MANIFEST], 'launcher_sha256': frozen[Path(__file__)], 'host': platform.platform(),
               'logical_cpus': os.cpu_count(), 'sources_sha256': {name: sha256(contents).hexdigest() for name, contents in original.items()},
               'records': records}
     pending = output / 'session-web-benchmark.tmp'
     pending.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
     receipt = output / 'session-web-benchmark.json'
     pending.replace(receipt)
-    print(f'Chromium {chromium}: passed. Receipt at {receipt}')
+    print(f'{browser["name"]} {browser["version"]}: passed. Receipt at {receipt}')
 
 
 if __name__ == '__main__':
