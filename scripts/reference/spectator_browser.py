@@ -125,6 +125,7 @@ def validate_no_acceptance(control):
 # published its result. Demonstrated on the page's /done and /viewer POSTs, paired with a
 # passing result and with an intended rejection. One exact, result-paired artifact per report
 # is acknowledged; every other request failure stays fatal.
+MEMBERSHIP_LOG = 'browser-membership.jsonl'
 DISPOSAL_ABORT_PATHS = ('/done', '/viewer')
 DISPOSAL_ABORT = {'method': 'POST', 'resourceType': 'fetch', 'failure': 'net::ERR_ABORTED', 'phase': 'result'}
 LATE_SIGNALS = ('spectator_join_failed', 'spectator_left', 'spectator_disconnected')
@@ -299,6 +300,8 @@ def classify_browser_report(returncode, stderr, candidate, control):
 def _execute(runtime, url, environment, output, control, fault=None, acceptance_delay_ms=None, *, restart_control=None, cancel=None):
     controller = ROOT / "scripts/reference/browser/spectator.cjs"
     environment = {**environment, "FORTRESS_ACCEPT_DELAY_MS": str(acceptance_delay_ms or 0)}
+    if fault is None and acceptance_delay_ms is None:
+        environment['FORTRESS_SPECTATOR_MEMBERSHIP_OUTPUT'] = str((output / MEMBERSHIP_LOG).resolve())
     if acceptance_delay_ms is not None:
         controller = controller.with_name("spectator_acceptance.cjs")
     browser_log = output / 'browser.log'

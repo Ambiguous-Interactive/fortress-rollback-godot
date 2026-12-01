@@ -39,17 +39,33 @@ var relay: Relay = Relay.new()
 var pending_packets: Array[Peer.Packet] = []
 var config: Config = Config.new()
 var errors: Array[String] = []
+var trace_membership: bool = false
+var trace_previous_poll_us: int = 0
+var trace_window_us: int = 0
+var trace_polls: int = 0
+var trace_max_gap_us: int = 0
 
 
 func _ready() -> void:
 	print("FORTRESS_SPECTATOR_STAGE loaded")
 	started = Time.get_ticks_usec()
 	runtime = JSON.parse_string(JavaScriptBridge.eval("JSON.stringify(window.fortressSpectatorRuntime)"))
+	trace_membership = runtime.get("trace_membership", false)
 	_run()
 
 
 func _process(_delta: float) -> void:
 	if client != null:
+		if trace_membership:
+			var now: int = _now()
+			trace_max_gap_us = maxi(trace_max_gap_us, now - trace_previous_poll_us)
+			trace_previous_poll_us = now
+			trace_polls += 1
+			if now - trace_window_us >= 1000000:
+				_trace_membership("poll")
+				trace_window_us = now
+				trace_polls = 0
+				trace_max_gap_us = 0
 		client.poll()
 	if not completed and _now() >= 55000000:
 		_fail("seated browser absolute watchdog")
@@ -69,6 +85,9 @@ func _connect_seat(connection: SDK) -> bool:
 	mode.auto_poll = false
 	client.protocol_info.connect(func(info: RefCounted) -> void: protocol = info)
 	client.lobby_state_changed.connect(func(_state: int, _players: PackedStringArray, all_ready: bool) -> void: lobby_ready = all_ready)
+	if trace_membership:
+		client.room_joined.connect(func(_info: RefCounted) -> void: _trace_membership("room_joined"))
+		client.player_joined.connect(func(player: RefCounted) -> void: _trace_membership("player_joined", player.id))
 	for signal_name: String in ["protocol_error", "server_error", "authentication_error", "connection_failed", "disconnected", "room_join_failed"]:
 		client.connect(signal_name, func(_a: Variant = null, _b: Variant = null) -> void: _error(signal_name))
 	if client.configure(mode) != OK or client.connect_to_server(runtime.endpoint) != OK:
@@ -88,6 +107,7 @@ func _join(room_code: String = "", join_only: bool = false) -> bool:
 	room.join_only = join_only
 	room.max_players = 2
 	room.supports_authority = false
+	_trace_membership("join_request", room_code)
 	if client.join_room(room) != OK:
 		_fail("seated room request")
 		return false
@@ -100,6 +120,8 @@ func _join(room_code: String = "", join_only: bool = false) -> bool:
 func _attach() -> bool:
 	if not await _wait(func() -> bool: return client.get_players().size() == 2, "seated room membership"):
 		return false
+	_trace_membership("roster_complete")
+	trace_membership = false
 	var roster: PackedStringArray = PackedStringArray()
 	for player: RefCounted in client.get_players():
 		roster.append(player.id)
@@ -250,7 +272,33 @@ func _error(reason: String) -> void:
 		errors.append(reason)
 
 
+func _trace_membership(event: String, detail: String = "") -> void:
+	if not trace_membership or client == null:
+		return
+	var roster: PackedStringArray = PackedStringArray()
+	var players: Array = client.get_players()
+	for i: int in mini(players.size(), 3):
+		roster.append(players[i].id)
+	var observation: Dictionary = {
+		"event": event,
+		"unix_us": roundi(Time.get_unix_time_from_system() * 1000000.0),
+		"elapsed_us": _now(),
+		"room_id": client.get_room_id(),
+		"room_code": client.get_room_code(),
+		"seat_id": client.get_player_id(),
+		"roster": roster,
+		"roster_count": players.size(),
+		"detail": detail,
+		"poll_starts": trace_polls,
+		"poll_window_start_us": trace_window_us,
+		"last_poll_start_us": trace_previous_poll_us,
+		"max_poll_gap_us": trace_max_gap_us,
+	}
+	print("FORTRESS_SPECTATOR_MEMBERSHIP " + JSON.stringify(observation))
+
+
 func _fail(reason: String) -> void:
+	_trace_membership("failed", reason)
 	_emit({"passed": false, "reason": reason, "errors": errors})
 
 
