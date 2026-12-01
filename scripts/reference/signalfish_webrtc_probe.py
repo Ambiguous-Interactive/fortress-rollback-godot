@@ -18,7 +18,7 @@ import zipfile
 
 from browser.local_stun import local_port, local_stun, stun_address
 from browser.webrtc_import import freeze_after_import
-from browser.webrtc_ice import qualification as ice_qualification, validate_ice_witness
+from browser.webrtc_ice import canonical_history, qualification as ice_qualification, validate_ice_witness
 from browser.webrtc_performance import summarize as summarize_performance
 from browser.webrtc_drop import check_serial_controls, validate_drop_browser
 from browser.webrtc_drop_donor import check_donor_history_controls, validate_donor_history
@@ -100,7 +100,7 @@ def validate_browser(result, faults, mixed=False, default_budgets=False, physica
             rtc = peer.get('rtc', {})
             teardown = rtc.get('teardown', {})
             if (type(teardown.get('channels')) is not int or teardown['channels'] != 3 * (link_count + replaced)
-                    or type(teardown.get('connections_created')) is not int or teardown['connections_created'] < count - 1
+                    or type(teardown.get('connections_created')) is not int or teardown['connections_created'] < count - 1 + replaced
                     or type(teardown.get('connections')) is not int or teardown['connections'] != teardown['connections_created']):
                 raise ValueError('actual browser data channels or ICE connections survived teardown')
             channels = rtc.get('channels')
@@ -177,14 +177,16 @@ def validate_repeated_polls(peers, plan_replacement=''):
     validate_retired_input(peers, uuids)
     if plan_replacement:
         validate_retained_plan(rows, uuids, plan_replacement)
+        changes = 2 if plan_replacement == 'roundtrip' else 1
+        expected_channels = list(range(3 * changes, 3 * changes + 3))
+        held = peers[1]['rtc']['generationInput']['held']
         for index, peer in enumerate(peers):
-            carrier = peer['rtc'].get('generationInput')
-            channels = carrier.get('replacementOpen') if isinstance(carrier, dict) else None
-            if channels != [1, 2, 3] or any(type(channel) is not int for channel in channels):
+            channels = peer['rtc']['generationInput'].get('replacementOpen')
+            if channels != expected_channels or any(type(channel) is not int for channel in channels):
                 raise ValueError('retained WebRTC plan replacement channels did not open')
-            queued = rows[index]['retained_plan'].get('pending_bytes')
-            expected = len(carrier['sent'][0]) // 2 if index == 0 else 0
-            if type(queued) is not int or queued != expected:
+            row = rows[index]['retained_plan']
+            if (row.get('pending') != (held if index == 0 else '') or type(row.get('native_pending')) is not int or row['native_pending'] != 0
+                    or type(row.get('staged_in_native')) is not int or row['staged_in_native'] != index):
                 raise ValueError('retained WebRTC plan did not fence the owned packet')
     else:
         validate_retired_generation(rows, uuids)
@@ -222,19 +224,22 @@ def validate_retained_plan(rows, uuids, mode):
     label = 'retained WebRTC plan'
     path = [row.get('retained_plan') for row in rows]
     changes = 2 if mode == 'roundtrip' else 1
+    canonical = canonical_history(38)[-1]
     for index, row in enumerate(path):
         if (not isinstance(row, dict) or not valid_plan_retirement(row, index)
-                or row['retired_revision'] - row['initial_revision'] != changes):
+                or row['retired_revision'] - row['initial_revision'] != changes or row.get('confirmed_state') != canonical):
             raise ValueError(f'{label} retirement or state invalid')
         authorities = row.get('authorities')
         if (not isinstance(authorities, list) or len(authorities) != 2 + changes
                 or any(not isinstance(authority, dict) or authority.get('uuid') != uuids[1 - index]
                        or type(authority.get('initiate')) is not bool or not is_uuid(authority.get('generation')) for authority in authorities)
-                or authorities[0] != authorities[1]):
+                or authorities[0] != authorities[1] or any(type(authority.get('revision')) is not int
+                    or authority['revision'] != row['initial_revision'] + max(step - 1, 0) for step, authority in enumerate(authorities))):
             raise ValueError(f'{label} original and repeated authorities invalid')
         original, changed = authorities[0], authorities[2]
         if mode == 'roundtrip':
-            if changed['generation'] == original['generation'] or changed['initiate'] != original['initiate'] or authorities[3] != original:
+            if (changed['generation'] == original['generation'] or changed['initiate'] != original['initiate']
+                    or authorities[3]['generation'] != original['generation'] or authorities[3]['initiate'] != original['initiate']):
                 raise ValueError(f'{label} did not round trip the same generation and roles')
         elif changed['generation'] != original['generation'] or changed['initiate'] == original['initiate']:
             raise ValueError(f'{label} did not reverse the offerer at the same generation')
@@ -1035,7 +1040,9 @@ def main():
         raise ValueError('source or tool inventory changed during execution')
     report = {'passed': True, 'sdk_revision': sdk_pin['revision'], 'server_revision': server_pin['revision'],
               'browser_pair': list(pair), 'render_profile': args.render_profile, 'labels': [] if args.online_example else labels,
-              'plan_replacement': args.plan_replacement, 'input_inventory': before,
+              'plan_replacement': args.plan_replacement,
+              'plan_replacement_qualified': bool(args.plan_replacement and set(versions) == {pins['godot']['minimum'], pins['godot']['current_stable']}),
+              'input_inventory': before,
               'template_artifacts': template_artifacts, 'server_source_inventory': server_before, 'executed': executed_records,
               'server_config': config, 'server_events': server_events, 'records': records,
               'log_sha256': {name: digest(args.output / name) for name in owned_logs if (args.output / name).exists()},
@@ -1043,8 +1050,9 @@ def main():
                         'The Chromium–Firefox and WebKit pairs use a local STUN-only listener. '
                         'Ordinary labels use 2/4/8 peers, 40 submitted frames and 38 corrected canonical prefixes per peer. '
                         'Repeated polling and late-message checks run in the clean two-peer Chromium/Chromium room. '
-                        'A public late join changes the server WebRTC generation while both original SDK clients remain signed in. '
-                        'The old channel clears its Godot handler before close and the frozen adapters require a restart. '
+                        'The default clean room uses a public late join to change the server WebRTC generation. '
+                        'The optional plan-replacement profile instead feeds staged copies of the original plan through the browser socket listener. '
+                        'The original SDK sockets remain signed in. The old channel clears its Godot handler before close and both adapters require a restart. '
                         'Recording-pressure uses two peers and 257 original frames across queue reuse with repeated synthetic direct/socket buffer refusal, '
                         'post-wrap exact-byte relay retries, real addressed server receipts and decoded original final-state recordings. '
                         'Ordinary peer-drop labels use three peers: one stops protocol service after seven inputs, while two certify a frozen sample '

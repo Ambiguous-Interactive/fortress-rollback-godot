@@ -531,18 +531,23 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
             for index, peer in enumerate(peers):
                 row = peer['result']['records'][0]['repeat_polls']
                 retired = row.pop('generation')
-                initial = {'generation': retired['initial'], 'uuid': uuids[1 - index], 'initiate': index == 0}
+                revision = retired['initial_revision']
+                initial = {'generation': retired['initial'], 'uuid': uuids[1 - index], 'initiate': index == 0, 'revision': revision}
                 changed = dict(initial, generation=retired['replacement']) if changes == 2 else dict(initial, initiate=index != 0)
-                retired['authorities'] = [initial, dict(initial), changed] + ([dict(initial)] if changes == 2 else [])
-                retired['retired_revision'] = retired['initial_revision'] + changes
+                changed['revision'] += 1
+                retired['authorities'] = [initial, dict(initial), changed] + ([dict(initial, revision=revision + 2)] if changes == 2 else [])
+                retired['retired_revision'] = revision + changes
                 row['retained_plan'] = retired
                 rtc = peer['rtc']
-                rtc['generationInput']['replacementOpen'] = [1, 2, 3]
-                retired['pending_bytes'] = len(rtc['generationInput']['sent'][0]) // 2 if index == 0 else 0
+                rtc['generationInput']['replacementOpen'] = list(range(3 * changes, 3 * changes + 3))
+                retired.update(pending=peers[1]['rtc']['generationInput']['held'] if index == 0 else '',
+                               native_pending=0, staged_in_native=index, confirmed_state=probe.canonical_history(38)[-1])
                 rtc['channels'] += [{'id': channel, 'sent': 0, 'received': 0} for _ in range(changes) for channel in (1, 2, 3)]
-                rtc['teardown'].update(channels=len(rtc['channels']), websockets=1, websockets_created=1)
+                rtc['teardown'].update(channels=len(rtc['channels']), connections=changes + 1, connections_created=changes + 1,
+                                       websockets=1, websockets_created=1)
             self.assertEqual(probe.validate_browser(original, False, plan_replacement=mode), original)
-            for field, value in (('retired_revision', 1), ('retired_codes', [2, 2, 0]), ('room', uuids[0]), ('pending_bytes', 1)):
+            for field, value in (('retired_revision', 1), ('retired_codes', [2, 2, 0]), ('room', uuids[0]), ('native_pending', 1),
+                                 ('staged_in_native', 0), ('confirmed_state', '00')):
                 changed = copy.deepcopy(original)
                 changed['records'][0]['peers'][1]['result']['records'][0]['repeat_polls']['retained_plan'][field] = value
                 with self.subTest(mode=mode, field=field), self.assertRaisesRegex(ValueError, 'retained WebRTC plan'):
@@ -551,6 +556,11 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
             authorities = changed['records'][0]['peers'][1]['result']['records'][0]['repeat_polls']['retained_plan']['authorities']
             authorities[2] = dict(authorities[0])
             with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, 'retained WebRTC plan'):
+                probe.validate_browser(changed, False, plan_replacement=mode)
+            changed = copy.deepcopy(original)
+            authorities = changed['records'][0]['peers'][1]['result']['records'][0]['repeat_polls']['retained_plan']['authorities']
+            authorities[1]['revision'] = authorities[2]['revision']
+            with self.assertRaisesRegex(ValueError, 'retained WebRTC plan'):
                 probe.validate_browser(changed, False, plan_replacement=mode)
 
     def test_performance_report_requires_complete_timed_work_and_native_payload_bytes(self):

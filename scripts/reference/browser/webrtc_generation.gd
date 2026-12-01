@@ -4,6 +4,7 @@ extends RefCounted
 const SDK = preload("res://addons/signal_fish/signal_fish_client.gd")
 const Setup = preload("res://webrtc_setup.gd")
 const SDKMesh = preload("res://addons/signal_fish/webrtc/sf_webrtc_mesh.gd")
+const Membership = preload("res://addons/fortress_rollback/transport/signalfish_membership.gd")
 const SDKTypes = preload("res://addons/signal_fish/protocol/sf_types.gd")
 const SessionTypes = preload("res://addons/signal_fish/protocol/sf_session_types.gd")
 const S = preload("res://addons/fortress_rollback/core/session_types.gd")
@@ -57,7 +58,7 @@ func run(host: Node, evidence: Dictionary) -> bool:
 				return false
 			if not await _join(host, client.get_room_code()):
 				return _fail(host, "late_join")
-		elif not await host._wait(func() -> bool: return JavaScriptBridge.eval("window.fortressPlanInputHeld || false"), true):
+		elif not await host._wait(func() -> bool: return JavaScriptBridge.eval("Boolean(window.fortressPlanInputHeld)"), true):
 			return false
 	var before: Dictionary = _snapshot(host)
 	var endpoint_rows: Array = before.network.peers.values()
@@ -107,46 +108,88 @@ func run(host: Node, evidence: Dictionary) -> bool:
 
 func _run_retained(host: Node, evidence: Dictionary, mode: String, initial: Dictionary, before: Dictionary, latest_remote: int, rejected: int) -> bool:
 	var mesh: SDKMesh = host.meshes[0]
-	var multiplayer_peer: MultiplayerPeer = mesh.get_multiplayer_peer()
+	var multiplayer_peer: WebRTCMultiplayerPeer = mesh.get_multiplayer_peer()
 	var client: SDK = host.clients[0]
 	var room: String = client.get_room_id()
+	var remote: String = initial.offerers.keys()[0]
+	var direct: Direct = host.transports[0]
+	if multiplayer_peer == null:
+		return _fail(host, "retained_multiplayer_peer")
 	var expected_changes: int = 2 if mode == "roundtrip" else 1
-	var pending_bytes: int = 0
+	var pending: PackedByteArray = PackedByteArray()
 	if host.local_index == 0:
-		var sent_hex: String = JavaScriptBridge.eval("window.fortressRtc.generationInput.sent[0] || ''")
-		var remote: String = initial.offerers.keys()[0]
-		var packet: Peer.Packet = Peer.Packet.new(host.memberships[0].identity(remote), sent_hex.hex_decode())
-		if host.transports[0].enqueue_batch([packet]) != Direct.Code.OK:
+		var held: String = JavaScriptBridge.eval("window.fortressPlanInputHeld")
+		if not JavaScriptBridge.eval("window.fortressRtc.generationInput.sent.includes(window.fortressPlanInputHeld)"):
+			return _fail(host, "retained_sender_bytes")
+		pending = held.hex_decode()
+		var packets: Array[Peer.Packet] = [Peer.Packet.new(host.memberships[0].identity(remote), pending)]
+		if direct.enqueue_batch(packets) != Direct.Code.OK or direct.status().pending_bytes != pending.size():
 			return _fail(host, "retained_queue")
-		pending_bytes = packet.bytes.size()
+	elif not await _queue_retained_input(host, multiplayer_peer, remote):
+		return _fail(host, "retained_native_queue")
 	JavaScriptBridge.eval("document.body.dataset.fortressPlanDispatchReady = 'true'")
-	if multiplayer_peer == null or not await host._wait(func() -> bool: return plans.size() >= 2 + expected_changes \
-		and JavaScriptBridge.eval("window.fortressReplacementChannelsOpen()")):
+	var authorities: Array[Dictionary] = [{"generation": initial.generation, "uuid": remote,
+		"initiate": initial.offerers[remote], "revision": initial.lifetime_revision}]
+	for step: int in range(1, 2 + expected_changes):
+		if not await host._wait(func() -> bool: return plans.size() > step \
+			and JavaScriptBridge.eval("window.fortressObservePlanStage(%d)" % step)):
+			return _fail(host, "retained_stage_%d" % step)
+		var live_roster: PackedStringArray = PackedStringArray()
+		for player: RefCounted in client.get_players():
+			live_roster.append(player.id)
+		live_roster.sort()
+		var applied: Dictionary = host.adapters[0].status()
+		var plan: Dictionary = plans[step]
+		var offer: Dictionary = plan.peers[0] if plan.peers.size() == 1 else {}
+		if plans.size() != step + 1 or not joined.is_empty() or client.get_room_id() != room or client.get_player_id() != host.local_uuid \
+			or live_roster != host.memberships[0].roster() or mesh.get_multiplayer_peer() != multiplayer_peer or applied.route != "mesh" \
+			or plan.transport != "webrtc" or plan.topology != "mesh" or applied.generation != plan.generation \
+			or applied.offerers != {remote: offer.get("initiate")} or offer.get("player_id") != remote \
+			or applied.lifetime_revision != initial.lifetime_revision + step - 1:
+			return _fail(host, "retained_authority_%d" % step)
+		authorities.append({"generation": applied.generation, "uuid": remote, "initiate": applied.offerers[remote], "revision": applied.lifetime_revision})
+		JavaScriptBridge.eval("document.body.dataset.fortressPlanStage = '%d'" % step)
+	if not await host._wait(func() -> bool: return JavaScriptBridge.eval("window.fortressReplacementChannelsOpen()")):
 		return _fail(host, "replacement_channels")
-	var final: Dictionary = host.adapters[0].status()
-	if plans.size() != 2 + expected_changes or not joined.is_empty() or client.get_room_id() != room or client.get_players().size() != 2 \
-		or mesh.get_multiplayer_peer() != multiplayer_peer or final.route != "mesh" or final.generation != initial.generation \
-		or final.lifetime_revision - initial.lifetime_revision != expected_changes:
-		return _fail(host, "retained_plan")
 	if host.local_index == 1 and not JavaScriptBridge.eval("window.fortressReleaseRetiredInput?.() || false"):
 		return _fail(host, "retained_release")
-	var code_rows: Array[int] = _refuse_polls(host, rejected, pending_bytes)
+	multiplayer_peer.poll()
+	var native_pending: int = multiplayer_peer.get_available_packet_count()
+	if native_pending != 0:
+		return _fail(host, "retained_input_in_replacement")
+	var code_rows: Array[int] = _refuse_polls(host, rejected, pending.size())
 	if code_rows.size() != 3:
 		return _fail(host, "retained_poll")
+	if host.local_index == 0:
+		var reclaimed: Array[Peer.Packet] = direct.reclaim_pending()
+		if reclaimed.size() != 1 or reclaimed[0].to != host.memberships[0].identity(remote) or reclaimed[0].bytes != pending:
+			return _fail(host, "retained_reclaim")
 	var after: Dictionary = _snapshot(host)
 	if before != after:
 		return _fail(host, "retained_state_changed")
-	var authorities: Array[Dictionary] = []
-	for plan: Dictionary in plans:
-		if plan.transport != "webrtc" or plan.topology != "mesh" or plan.peers.size() != 1:
-			return _fail(host, "retained_authority")
-		authorities.append({"generation": plan.generation, "uuid": plan.peers[0].player_id, "initiate": plan.peers[0].initiate})
+	var canonical_frame: int = host.frame_count - 2
+	var canonical: PackedByteArray = after.history[canonical_frame]
 	evidence["retained_plan"] = {
-		"room": room, "authorities": authorities, "initial_revision": initial.lifetime_revision, "retired_revision": final.lifetime_revision,
-		"pending_bytes": pending_bytes,
+		"room": room, "authorities": authorities, "initial_revision": initial.lifetime_revision, "retired_revision": authorities.back().revision,
+		"pending": pending.hex_encode(), "staged_in_native": int(host.local_index == 1), "native_pending": native_pending,
+		"confirmed_state": canonical.hex_encode(),
 		"retired_codes": code_rows, "signaling_open": bool(JavaScriptBridge.eval("window.fortressGenerationSocketOpen()")),
 		"frame": after.frame, "confirmed": after.confirmed, "latest_remote": latest_remote, "state": after.state.hex_encode(),
 	}
+	return true
+
+
+func _queue_retained_input(host: Node, multiplayer_peer: WebRTCMultiplayerPeer, remote: String) -> bool:
+	if not await host._wait_passive(func() -> bool: return JavaScriptBridge.eval("Boolean(window.fortressQueueRetainedInput)"), 5000000):
+		return false
+	var entry: Dictionary = multiplayer_peer.get_peer(Membership.uuid_to_peer_id(remote))
+	var channel: WebRTCDataChannel = entry.channels[2]
+	var queued: int = channel.get_available_packet_count()
+	var replayed: bool = JavaScriptBridge.eval("window.fortressQueueRetainedInput()")
+	var after: int = channel.get_available_packet_count()
+	if not replayed or after != queued + 1:
+		print("SDK_GENERATION_QUEUE replayed=", replayed, " before=", queued, " after=", after)
+		return false
 	return true
 
 
@@ -166,6 +209,8 @@ func _refuse_polls(host: Node, rejected: int, pending_bytes: int = 0) -> Array[i
 			or status.received_packets != 0 or status.received_bytes != 0 \
 			or status.rejected != rejected or not client.is_connected_to_server() or not client.is_authenticated() \
 			or not JavaScriptBridge.eval("window.fortressGenerationSocketOpen()"):
+			print("SDK_GENERATION_POLL expected_bytes=", pending_bytes, " result=", result.code, " status=", status,
+				" activity=", result.activity, " sent=", result.sent, " received=", result.received)
 			return []
 	return code_rows
 
@@ -208,5 +253,6 @@ func _snapshot(host: Node) -> Dictionary:
 
 
 func _fail(host: Node, reason: String) -> bool:
+	print("SDK_GENERATION_FAILURE ", host.local_index, " ", reason)
 	host.errors.append("sdk_generation_" + reason)
 	return false

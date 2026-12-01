@@ -278,15 +278,19 @@ dispatches controlled copies at the browser WebSocket listener after a real RTC
 input has arrived. The stock Godot socket and SDK decoder consume these plans.
 Each case repeats the original plan first. The round trip then changes the
 generation and returns to the original. The offerer case reverses both roles at
-the same generation. These are fixture-driven signaling sequences.
+the same generation. The controller waits for the applied revision and offerer
+map after each plan. It withholds signaling for the synthetic intermediate
+generation and releases the final negotiation after both peers apply its plan.
 
 Both pages must retain the same SDK multiplayer peer, open a new set of three
 physical channels, and keep the original signaling socket and frozen roster.
 The old input handler must detach before the first channel close. Once the new
 channels open, the adapter bound to the initial plan must refuse three polls.
-The receiver's held original bytes cannot enter the replacement connection.
-The sender queues a copy of a physically observed input on the old adapter.
-Its pending byte count and both endpoints' histories must stay unchanged.
+The receiver stages the observed datagram in the old native receive queue
+and replays it on the retired channel after replacement. The retained
+multiplayer peer must have no packet waiting on its replacement link. The
+sender queues the exact same bytes on the old adapter and reclaims them after
+three refused polls. Both confirmed histories must match the original inputs.
 A standalone application must explicitly restart its rollback transport after
 either authority change.
 
