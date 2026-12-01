@@ -1,5 +1,6 @@
 // Run each exported participant in its own browser context.
 const { inspect } = require('node:util');
+const { performance: nodePerformance } = require('node:perf_hooks');
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const REQUEST_FAILURE_LIMIT=32;
@@ -141,8 +142,12 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
   runtime ??= readRuntime();
   if(runtime.restart) return runLifecycle(runtime);
   const lifecycle=runtime.browser_fault==='lifecycle';
+  const clock=()=>Math.round(nodePerformance.now()*1000);
+  const launchStarted=clock();
   const browser = await chromium.launch({headless:true, executablePath:process.env.FORTRESS_CHROMIUM_EXECUTABLE,
     args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  const opening=clock();
+  let gameplayStarted, viewerReady, closing, browserCloseUs, seatedReady=0, sessionSetupUs=0;
   let seats,replacement,tearingDown=false,phase='startup',result,state,departureClosed=false,viewerSocketClosed=false,published=false,version='unknown';
   let donePostCount,retainedWire,closeFailure;
   const errors=[],requestFailures=[],seatedRequestFailures={host:[],remote:[]},progress={},applicationFailures={};
@@ -221,18 +226,24 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
       };
       phase='navigation';
       host=await openSeat('host',{control:runtime.control,key:runtime.key,identity:runtime.identity,host_token:runtime.host_token,stale_row:runtime.stale_row});
+      const waitingForRoom=clock();
       await wait(()=>host.waitForFunction(()=>window.fortressHostedRoom!==undefined || window.fortressSeatedResult!==undefined,null,{timeout:30000}));
       roomCode=await wait(()=>host.evaluate(()=>window.fortressHostedRoom));
+      sessionSetupUs=clock()-waitingForRoom;
       if(typeof roomCode!=='string' || !roomCode) throw new Error('Hosted seat did not publish its room.');
       remote=await openSeat('remote',{room_code:roomCode});
       if(!rejection){
-        seatWork=serviceSeats(host,remote,seatErrors,wait);
+        seatWork=serviceSeats(host,remote,seatErrors,wait).then(outcome=>{
+          seatedReady=clock();
+          return outcome;
+        });
         // The viewer and the seats both run under the enclosing watchdog.
         seatWork.catch(stop);
       }
     }
     phase='navigation';
     await wait(()=>page.goto(process.argv[2]+'/index.html'));
+    gameplayStarted=clock();
     if(fault==='viewer-departure'){
       phase='departure';
       await wait(()=>page.waitForFunction(()=>window.fortressSpectatorDepartureReady===true || window.fortressSpectatorResult!==undefined,null,{timeout:45000}));
@@ -283,6 +294,7 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     }
     await wait(()=>page.waitForFunction(()=>window.fortressSpectatorResult!==undefined,null,{timeout:60000}));
     result=await wait(()=>page.evaluate(()=>window.fortressSpectatorResult));
+    viewerReady=clock();
     if(runtime.late_signal || lifecycle) donePostCount=await wait(()=>page.evaluate(()=>window.fortressCompletionPostCount));
     phase='state';
     state=await wait(()=>page.evaluate(()=>window.fortressSpectatorState));
@@ -336,9 +348,11 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     clearTimeout(watchdog);
     tearingDown=true;
     const exitBeforeClose=process.exitCode || 0;
+    closing=clock();
     try {await browser.close();} catch(cleanupError) {
       closeFailure={error:cleanupError,exitBeforeClose};
     }
+    browserCloseUs=clock()-closing;
     // Flush pending rejection handlers before retiring the owner.
     await new Promise(resolve=>setImmediate(resolve));
     stopState.retired=true;
@@ -346,6 +360,13 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
 
   if(closeFailure) throw new BrowserCloseFailure(failures,closeFailure);
   if(failures.length)throw failures.length===1?failures[0]:new AggregateError(failures,'browser operations failed');
+  const timingOutput=process.env.FORTRESS_SPECTATOR_TIMING_OUTPUT;
+  if(timingOutput){
+    const teardownStarted=Math.max(viewerReady,seatedReady);
+    const rooms=[{page_startup_us:gameplayStarted-opening-sessionSetupUs, session_setup_us:sessionSetupUs,
+      gameplay_us:teardownStarted-gameplayStarted,teardown_us:closing-teardownStarted}];
+    fs.appendFileSync(timingOutput,JSON.stringify({browser_launch_us:opening-launchStarted,browser_close_us:browserCloseUs,rooms})+'\n');
+  }
   return retainedWire;
 }
 

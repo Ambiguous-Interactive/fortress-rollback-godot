@@ -8,7 +8,9 @@ import re
 from pathlib import Path
 import subprocess
 import shutil
+import tempfile
 import threading
+import time
 import zipfile
 
 import owned_process  # noqa: E402
@@ -16,6 +18,7 @@ from fetch import CACHE, ROOT, digest, fetch, prepare_zip
 from godot_smoke import run
 from signalfish_probe import inventory
 from spectator_lifecycle import LIFECYCLE, validate_boundaries
+from browser.phase_timings import browser_walls, elapsed_us
 from browser.webrtc_import import freeze_after_import
 
 FILES = ['spectator_browser_scene.gd', 'spectator_browser_host.gd', 'spectator_browser_player.gd',
@@ -287,25 +290,39 @@ def _execute(runtime, url, environment, output, control, fault=None, acceptance_
     if acceptance_delay_ms is not None:
         controller = controller.with_name("spectator_acceptance.cjs")
     browser_log = output / 'browser.log'
-    try:
-        returncode, browser_output, stderr = owned_process.run_split(
-            [environment['FORTRESS_NODE_EXECUTABLE'], str(controller), url, str(runtime)],
-            environment, browser_log, 160 if fault == LIFECYCLE else 80)
-    except subprocess.TimeoutExpired:
-        raise ValueError('exported spectator browser process deadline') from None
-    log_error = None
-    try:
-        browser_log.write_text(browser_output + stderr)
-    except OSError as error:
-        log_error = error
-    try:
-        result = validate_observer_output(returncode, browser_output, stderr, control, fault, restart_control)
-    except ValueError as failure:
+    with tempfile.TemporaryDirectory(dir=output, prefix='.phase-timings-') as temporary:
+        timing_file = Path(temporary) / 'rooms.jsonl'
+        environment['FORTRESS_SPECTATOR_TIMING_OUTPUT'] = str(timing_file)
+        started = time.monotonic_ns()
+        try:
+            returncode, browser_output, stderr = owned_process.run_split(
+                [environment['FORTRESS_NODE_EXECUTABLE'], str(controller), url, str(runtime)],
+                environment, browser_log, 160 if fault == LIFECYCLE else 80)
+        except subprocess.TimeoutExpired:
+            raise ValueError('exported spectator browser process deadline') from None
+        browser_us = elapsed_us(started)
+        log_error = None
+        try:
+            browser_log.write_text(browser_output + stderr)
+        except OSError as error:
+            log_error = error
+        try:
+            result = validate_observer_output(returncode, browser_output, stderr, control, fault, restart_control)
+        except ValueError as failure:
+            if log_error:
+                failure.add_note(f'could not write browser.log: {log_error}')
+            raise
         if log_error:
-            failure.add_note(f'could not write browser.log: {log_error}')
-        raise
-    if log_error:
-        raise log_error
+            raise log_error
+        if not timing_file.is_file():
+            raise ValueError('spectator browser phase timings missing')
+        timings = [json.loads(line) for line in timing_file.read_text().splitlines()]
+        if len(timings) != (2 if fault == LIFECYCLE else 1):
+            raise ValueError('spectator browser phase room count differs')
+        measured_us, room_us = map(sum, zip(*(browser_walls(row, 1) for row in timings)))
+        if measured_us > browser_us:
+            raise ValueError('spectator browser phases exceed the measured process wall')
+    result['phase_timings'] = {'wall_us': browser_us, 'summed_room_us': room_us, 'browsers': timings}
     return result
 
 

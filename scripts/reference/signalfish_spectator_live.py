@@ -13,6 +13,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import time
 
 from fetch import CACHE, ROOT, digest, fetch, load_manifest
 from engine_path import resolve_engine
@@ -22,6 +23,7 @@ from signalfish_live_probe import (build_cargo, extract, source_inventory, valid
 from spectator_control import Control
 import host_capacity
 import spectator_browser
+from browser.phase_timings import elapsed_us
 from browser.webrtc_import import freeze_after_import
 
 FILES = ['signalfish_spectator_live.gd', 'spectator_live_game.gd']
@@ -150,6 +152,7 @@ def retire(failures, owner, close):
 
 
 def run(args):
+    started = time.monotonic_ns()
     receipt = args.output / 'spectator-live.json'
     publish(receipt, {'passed': False, 'failure': 'in_progress'})
     evidence = {'schema_version': 1, 'negative_control': args.late_signal, 'departure': args.departure,
@@ -170,6 +173,8 @@ def run(args):
         evidence['phase'] = 'publication'
         evidence['logs'] = {name: digest(args.output / name) for name in LOGS
                             if name == 'server.log' or name.startswith('browser') == args.browser_viewer}
+        if args.browser_viewer:
+            evidence['witness_wall_us'] = elapsed_us(started)
         publish(receipt, {'passed': True, **{key: value for key, value in evidence.items() if key != 'phase'}})
     except BaseException as failure:
         summary = {'passed': False, 'failure': str(failure) or type(failure).__name__, **evidence}
@@ -227,6 +232,7 @@ def witness(args, evidence, cleanup_failures, scratch):
     if args.browser_viewer:
         sources.update({name: ROOT / 'scripts/reference' / name for name in spectator_browser.FILES})
         sources['browser_launcher'] = ROOT / 'scripts/reference/spectator_browser.py'
+        sources['phase_timings'] = ROOT / 'scripts/reference/browser/phase_timings.py'
         sources['browser_lifecycle'] = ROOT / 'scripts/reference/spectator_lifecycle.py'
         sources['browser_controller'] = ROOT / 'scripts/reference/browser/spectator.cjs'
         if args.acceptance_delay_ms is not None:
@@ -257,6 +263,7 @@ def witness(args, evidence, cleanup_failures, scratch):
     server_source = extract(server_archive, server_pin, project / 'server')
     if source_inventory(server_source) != server_before:
         raise ValueError('server source differs from verified archive')
+    preparing_export = time.monotonic_ns()
     shutil.copytree(ROOT / 'addons/fortress_rollback', project / 'addons/fortress_rollback')
     shutil.copytree(sdk_source / 'addons/signal_fish', project / 'addons/signal_fish')
     for name in FILES + (spectator_browser.FILES if args.browser_viewer else []):
@@ -303,6 +310,7 @@ def witness(args, evidence, cleanup_failures, scratch):
                         failure.add_note(f'could not hash partial export: {error}')
                 raise
             evidence['exported'] = inventory({'web_export': exported})
+            evidence['export_preparation_us'] = elapsed_us(preparing_export)
             sources.update(browser_sources)
             expanded = inventory(sources)
             if any(expanded.get(name) != value for name, value in before.items()):

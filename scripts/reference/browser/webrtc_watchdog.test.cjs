@@ -154,7 +154,7 @@ test('actual default main orchestration waits for delayed terminal setup before 
     const window = { fortressRtc: {}, fortressResources: { channels: [], connections: [] }, fortressSockets: [] };
     const invoke = (operation, argument) => vm.runInNewContext(`(${operation.toString()})(argument)`, { document, window, argument, WebSocket: { CLOSED: 3 } });
     return {
-      on() {}, async addInitScript() {}, async goto() {},
+      on() {}, async addInitScript() {}, async goto() { now += 3; },
       async waitForFunction(operation, argument) {
         if (invoke(operation, argument)) return;
         // The real setup phase can require 25s, without any submitted gameplay frame.
@@ -177,14 +177,15 @@ test('actual default main orchestration waits for delayed terminal setup before 
       },
     };
   };
-  const browser = { version: () => '141', async close() {}, async newContext() {
-    return { async newPage() { return makePage(); }, async close() {} };
+  const browser = { version: () => '141', async close() { now += 7; }, async newContext() {
+    return { async newPage() { return makePage(); }, async close() { now += 5; } };
   } };
   const server = { on() {}, listen(port, host, ready) { ready(); }, address() { return { port: 123 }; }, close(done) { done(); } };
   const mainModule = { exports: {} };
   const fakeRequire = name => {
     if (name === './webrtc_watchdog.cjs') return watchdogModule.exports;
-    if (name === 'fake-playwright') return { chromium: { async launch() { return browser; } } };
+    if (name === 'node:perf_hooks') return { performance: { now: () => now } };
+    if (name === 'fake-playwright') return { chromium: { async launch() { now += 2; return browser; } } };
     if (name === 'node:https') return { createServer() { return server; } };
     if (name === 'node:fs') return { readFileSync() { return ''; } };
     return require(name);
@@ -196,7 +197,10 @@ test('actual default main orchestration waits for delayed terminal setup before 
   });
   await mainModule.exports.main();
   assert.equal(terminalWaits, 2);
-  assert.equal(JSON.parse(output.at(-1)).passed, true);
+  const report = JSON.parse(output.at(-1));
+  assert.equal(report.passed, true);
+  assert.deepEqual(report.phase_timings, { browser_launch_us: 4000, browser_close_us: 14000,
+    rooms: [{ page_startup_us: 6000, session_setup_us: 24990000, gameplay_us: 0, teardown_us: 10000 }] });
 });
 
 

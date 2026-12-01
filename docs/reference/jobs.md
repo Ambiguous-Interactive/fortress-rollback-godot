@@ -186,10 +186,62 @@ dependency. Sum successful job and step durations from
 
 The transport witness step accounts for 82–84% of the Chromium SignalFish
 job time. The Chromium jobs alone exceed the original 3960-second target.
-The [browser witness](../../scripts/reference/browser/webrtc.cjs) already
-launches its browser pair once per label. Each room opens fresh contexts
-and pages. A further study should time export, page startup, gameplay and
-teardown separately before changing room isolation.
+The [browser witness](../../scripts/reference/browser/webrtc.cjs) launches
+its browser pair once per label. Each room opens fresh contexts and pages.
+
+### Browser phase receipts
+
+Measure the existing lane through the qualification entry point. It uses the
+same pinned editor, Chromium, templates and source-bound server build as the
+hosted transport step. Use distinct result directories when collecting
+consecutive runs.
+
+```sh
+for version in 4.3 4.7.2; do
+  for part in clean mixed-close spectator-late; do
+    time python3 scripts/reference/qualification_transport.py --version "$version" --part "$part"
+    # Retain .cache/reference/results before the next lane replaces its receipts.
+  done
+done
+```
+
+The receipts report integer microseconds from monotonic clocks. Keep the
+whole hosted witness step from `gh run view "$run" --json jobs` for runner
+wall time. In the WebRTC receipt, compare `executed[].label_waves.wall_us`
+with the sums `summed_label_us` and `summed_room_us`. Labels can overlap.
+Each label's ordered `result.phase_timings.rooms` corresponds to its
+gameplay records. Browser launch and close count once per label, and
+`executed[].export_preparation_us` counts the shared export once per pin.
+The disabled-fallback watchdog control has label wall time only.
+
+Each spectator cell publishes its own `export_preparation_us`,
+`witness_wall_us` and `result.phase_timings`. The six cells run in series.
+The lifecycle cell reports two ordered rooms, expiry and restart, with a
+separate launch and close for each. Add `summed_room_us` across the cells
+to compare their room work against the lane wall.
+
+Page startup includes fresh context creation and navigation. WebRTC session
+setup reaches the first delivery gate. Spectator setup tracks the seated
+host publishing its room code between page navigations. Gameplay ends when
+the controller observes the required gameplay verdicts or the expected
+control boundary. The spectator interval includes any seat work that continues
+after the viewer reports. Room teardown includes the remaining closure and
+evidence checks. Browser-process disposal is measured separately. Browser or
+server preparation that happens outside those boundaries remains in the
+enclosing wall.
+
+```sh
+jq '{executed: [.executed[] | {engine, export_preparation_us, label_waves}],
+     labels: [.records[] | {label: .command[4], label_wall_us, summed_room_us, phases: .result.phase_timings}]}' \
+  .cache/reference/results/signalfish-webrtc/signalfish-webrtc.json
+jq -s 'map({browser_fault, negative_control, export_preparation_us, witness_wall_us, phases: .result.phase_timings})' \
+  .cache/reference/results/spectator-browser-4.3-*/spectator-live.json
+```
+
+Issue [#623](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/623)
+tracks comparison on two consecutive warmed hosted runs. Check matching
+Chromium, editor and restored cache keys before using those timings to choose
+an optimization for #148.
 
 ## Chromium transport lane balance
 

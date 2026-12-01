@@ -17,6 +17,7 @@ import time
 import zipfile
 
 from browser.local_stun import local_port, local_stun, stun_address
+from browser.phase_timings import browser_walls, elapsed_us, summarize
 from browser.webrtc_import import freeze_after_import
 from browser.webrtc_ice import canonical_history, qualification as ice_qualification, validate_ice_witness
 from browser.webrtc_performance import summarize as summarize_performance
@@ -731,6 +732,7 @@ def main():
                'drop_overlap_validator': ROOT / 'scripts/reference/browser/webrtc_drop_overlap.py',
                'browser_launcher': ROOT / 'scripts/reference/browser/webrtc.cjs',
                'browser_matrix': ROOT / 'scripts/reference/browser/webrtc_matrix.py',
+               'phase_timings': ROOT / 'scripts/reference/browser/phase_timings.py',
                'receipt_arguments': ROOT / 'scripts/reference/receipt_arguments.py',
                'browser_display': ROOT / 'scripts/reference/browser/webrtc_display.cjs',
                'watchdog': ROOT / 'scripts/reference/browser/webrtc_watchdog.cjs', 'browser_runner': ROOT / 'scripts/reference/browser/webrtc_runner.py',
@@ -903,6 +905,7 @@ def main():
                         records.append(record)
                         executed_records.append(executed_record)
                         continue
+                    preparing_export = time.monotonic_ns()
                     project = root / version
                     project.mkdir()
                     shutil.copytree(sources['addon'], project / 'addons/fortress_rollback')
@@ -950,8 +953,9 @@ def main():
                     if args.render_profile == 'pinned':
                         presentation = validate_stock_template(export, sources[f'templates_{version}'])
                     export_before = inventory({'export': export})
+                    export_us = elapsed_us(preparing_export)
                     def run_label(label, cancel):
-                        started = time.monotonic()
+                        started = time.monotonic_ns()
                         faults = label == 'faults'
                         browser_command = [str(sources['node']), str(sources['browser_launcher']), str(export),
                                            f'ws://127.0.0.1:{port}/v3/ws', label, str(args.output / f'{version}-{label}-events.log')]
@@ -1014,24 +1018,35 @@ def main():
                                     raise ValueError('browser witness pair differs from the requested browsers')
                                 if args.performance:
                                     result['performance_summary'] = summarize_performance(result)
+                        phase_timings = result.get('phase_timings')
+                        expected_rooms = 3 if label == 'ice-failure' else room_count(label)
+                        measured_room_us = 0
+                        if label != 'mixed-disabled':
+                            browser_us, measured_room_us = browser_walls(phase_timings, expected_rooms)
+                            if browser_us > elapsed_us(started):
+                                raise ValueError('browser phases exceed the child label wall')
+                        label_wall_us = elapsed_us(started)
                         outcome = result['ice_verdict']['qualification'] if label == 'ice-failure' else 'passed'
                         with PRINT_LOCK:
-                            print(f'{version} {label} {outcome} in {time.monotonic() - started:.0f}s', file=sys.stderr, flush=True)
+                            print(f'{version} {label} {outcome} in {label_wall_us / 1_000_000:.0f}s', file=sys.stderr, flush=True)
                         control = label if label in ('corrupt', 'default', 'mixed-disabled', 'peer-drop-corrupt',
                                                       'peer-drop-room-continue', 'peer-drop-process-missing') else None
                         return {'engine': actual, 'faults': faults, 'control': control,
-                                'command': browser_command, 'result': result}
+                                'command': browser_command, 'result': result, 'label_wall_us': label_wall_us,
+                                'summed_room_us': measured_room_us}
 
                     # Chromium pairs overlap labels while their live pages stay within one
                     # eight-player room's budget; headed Firefox pairs keep the serial run
                     # their shared display placement pins.
+                    wave_started = time.monotonic_ns()
                     results = {'ice-failure': run_label('ice-failure', None)} if args.ice_failure else run_wave(labels, pair == ('chromium', 'chromium'), run_label)
+                    timing = summarize(elapsed_us(wave_started), ((row['label_wall_us'], row['summed_room_us']) for row in results.values()))
                     for label in labels:
                         records.append(results[label])
                     if inventory(executed) != frozen or inventory({'export': export}) != export_before:
                         raise ValueError('executed Web sources changed')
                     executed_records.append({'engine': actual, 'source_inventory': frozen, 'export_inventory': export_before,
-                                             'presentation': presentation})
+                                             'presentation': presentation, 'export_preparation_us': export_us, 'label_waves': timing})
                 server.verify_live()
                 server_events = list(server.events)
     if 'webkit' in pair:
