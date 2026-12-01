@@ -74,6 +74,7 @@ def validate_outage(row, marks, source_index, uuids):
     require(row['first_refusal'] == (refusal['row'] if refusal else {})
             and (not refusal or marks['release']['us'] <= refusal['us'] <= terminal['us']
                  and refusal['sockets'] == [1]
+                 and type(refusal['row']['transport_us']) is int and 0 <= refusal['row']['transport_us'] <= value['previous_poll_us']
                  and refusal['row']['operation'] in ('poll', 'enqueue') and refusal['row']['code'] in (2, 9)), 'invalid adapter refusal')
     own, other = uuids[source_index], uuids[1 - source_index]
     validate_enqueue_ownership(row, marks, lambda batch: packets(batch, own, other, source_index))
@@ -121,7 +122,8 @@ def validate_timeline(mode, route, marks, events, index):
     require(action['us'] <= release['us'] < terminal['us'] <= action['us'] + 20000000, 'outage exceeded the gameplay watchdog')
     selected = [event for event in events if event['connection_index'] == route['index'] and action['us'] <= event['us'] <= terminal['us']]
     require(all(event['trusted'] is True for event in selected), 'synthetic events cannot qualify ICE')
-    failed = [event for event in selected if event['kind'] == 'ice' and event['ice'] == 'failed']
+    failed = [event for event in selected if (event['kind'] == 'ice' and event['ice'] == 'failed')
+              or (event['kind'] == 'transport' and event['transportIce'] == 'failed')]
     if mode == 'channel':
         closed = [event for event in selected if event.get('state') == 'closed']
         require(not failed and bool(closed) and closed[0]['id'] == 3 and closed[0]['ice'] in ('connected', 'completed')
@@ -141,7 +143,8 @@ def validate_timeline(mode, route, marks, events, index):
         outcome = 'ice_failed_without_transport_boundary'
         if (ready_lost is not None and refusal and refusal['sockets'] == [1]
                 and failed[0]['us'] <= ready_lost <= refusal['us'] < terminal['us']
-                and unreliable_unready(refusal) and unreliable_unready(terminal) and terminal['ice'] in ('failed', 'closed')):
+                and unreliable_unready(refusal) and unreliable_unready(terminal)
+                and (terminal['ice'] in ('failed', 'closed') or terminal.get('transportIce') in ('failed', 'closed'))):
             outcome = 'ice_failed'
     elif (connection_failed is not None and ready_lost is not None and refusal
           and connection_failed <= ready_lost <= refusal['us'] < terminal['us']

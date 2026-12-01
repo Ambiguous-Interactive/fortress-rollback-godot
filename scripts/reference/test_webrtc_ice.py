@@ -1,6 +1,6 @@
 import unittest
 
-from browser.webrtc_ice import qualification, validate_enqueue_ownership, validate_timeline
+from browser.webrtc_ice import canonical_history, qualification, validate_enqueue_ownership, validate_outage, validate_timeline
 
 
 class IceTimelineTest(unittest.TestCase):
@@ -63,6 +63,14 @@ class IceTimelineTest(unittest.TestCase):
         self.assertEqual(result['readiness_lost_us_after_action'], 300)
         self.assertEqual(self.observe([disconnected, close])['outcome'], 'session_expired_before_ice_failed')
         self.assertEqual(self.observe([disconnected, {**failure, 'sockets': [3]}, close])['outcome'], 'session_expired_before_ice_failed')
+        transport_failure = {**disconnected, 'kind': 'transport', 'transportIce': 'failed', 'us': 275}
+        self.assertEqual(self.observe([disconnected, transport_failure, failure, close])['outcome'], 'ice_failed')
+        self.assertEqual(self.observe([disconnected, {**transport_failure, 'connection_index': 0}, failure, close])['outcome'],
+                         'connection_failed_before_ice_failed')
+        self.marks['channelClose'] = {'us': 201}
+        channel_close = {**close, 'id': 3, 'state': 'closed', 'ice': 'connected', 'us': 245}
+        with self.assertRaisesRegex(ValueError, 'negative control'):
+            self.observe([channel_close, transport_failure], 'channel')
 
     def test_enqueue_refusal_requires_ordered_exact_caller_ownership(self):
         batch = ['first']
@@ -89,6 +97,22 @@ class IceTimelineTest(unittest.TestCase):
         del self.marks['IceEnqueue3']
         with self.assertRaisesRegex(ValueError, 'incomplete enqueue observation sequence'):
             validate_enqueue_ownership(report, self.marks, len)
+
+    def test_poll_refusal_precedes_expiry_on_the_endpoint_clock(self):
+        prefix = canonical_history(7)
+        terminal = {'reason': 23, 'current': 8, 'cause': {'kind': 'disconnected', 'reason': 'timeout'},
+                    'confirmed': 7, 'pending': 7, 'state': 'predicted', 'prefix': prefix,
+                    'last_recv_us': 10, 'previous_poll_us': 2_000_010, 'transport_us': 2_000_011}
+        refusal = {'operation': 'poll', 'code': 9, 'transport_us': 2_000_010}
+        self.marks['IceTerminal'].update(sockets=[1], row=terminal)
+        self.marks.update(IcePending={'row': {'state': 'predicted'}}, IceRefusal={'us': 450, 'sockets': [1], 'row': refusal})
+        queues = dict.fromkeys(('pending_packets', 'pending_bytes', 'received_packets', 'received_bytes'), 0)
+        row = dict(terminal=terminal, before=prefix, queue_peaks=queues, first_refusal=refusal,
+                   enqueue_observations=0, retained=[], retained_bytes=0)
+        validate_outage(row, self.marks, 0, ['one', 'two'])
+        refusal['transport_us'] = terminal['transport_us'] + 1
+        with self.assertRaisesRegex(ValueError, 'invalid adapter refusal'):
+            validate_outage(row, self.marks, 0, ['one', 'two'])
 
     def test_qualification_preserves_different_unqualified_outcomes(self):
         expiry = {'outcome': 'session_expired_before_ice_failed'}
