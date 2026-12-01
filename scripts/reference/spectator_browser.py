@@ -302,6 +302,8 @@ def _execute(runtime, url, environment, output, control, fault=None, acceptance_
     environment = {**environment, "FORTRESS_ACCEPT_DELAY_MS": str(acceptance_delay_ms or 0)}
     if fault is None and acceptance_delay_ms is None:
         environment['FORTRESS_SPECTATOR_MEMBERSHIP_OUTPUT'] = str((output / MEMBERSHIP_LOG).resolve())
+    else:
+        environment.pop('FORTRESS_SPECTATOR_MEMBERSHIP_OUTPUT', None)
     if acceptance_delay_ms is not None:
         controller = controller.with_name("spectator_acceptance.cjs")
     browser_log = output / 'browser.log'

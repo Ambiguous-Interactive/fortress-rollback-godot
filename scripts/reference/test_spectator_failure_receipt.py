@@ -159,6 +159,8 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                 def child(_command, env, log, _timeout):
                     still_running()
                     self.assertFalse(membership_log.exists())
+                    if args.browser_fault is not None:
+                        self.assertNotIn('FORTRESS_SPECTATOR_MEMBERSHIP_OUTPUT', env)
                     if outcome == 'deadline':
                         self.assertEqual(Path(env['FORTRESS_SPECTATOR_MEMBERSHIP_OUTPUT']), membership_log)
                         membership_log.write_text('{"role":"host","event":"room_joined"}\n')
@@ -216,7 +218,8 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                         (project / 'export').mkdir()
                         (project / 'export' / 'index.pck').write_text('partial pack')
                         raise ValueError(reason)
-                    return root / 'export', {'FORTRESS_NODE_EXECUTABLE': 'node'}, {}
+                    environment = {'FORTRESS_NODE_EXECUTABLE': 'node', 'FORTRESS_SPECTATOR_MEMBERSHIP_OUTPUT': str(root / 'foreign.jsonl')}
+                    return root / 'export', environment, {}
 
                 for name, value in dict(load_manifest=manifest, fetch=root / 'archive', resolve_engine=root / 'editor',
                                         verify_engine=(root / 'archive', '4.3'), build_cargo=root / 'cargo', source_inventory={'input': identity},
