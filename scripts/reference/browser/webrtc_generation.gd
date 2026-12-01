@@ -151,13 +151,11 @@ func _run_retained(host: Node, evidence: Dictionary, mode: String, initial: Dict
 		JavaScriptBridge.eval("document.body.dataset.fortressPlanStage = '%d'" % step)
 	if not await host._wait(func() -> bool: return JavaScriptBridge.eval("window.fortressReplacementChannelsOpen()")):
 		return _fail(host, "replacement_channels")
+	if mesh.get_multiplayer_peer() != multiplayer_peer:
+		return _fail(host, "retained_multiplayer_peer")
 	if host.local_index == 1 and not JavaScriptBridge.eval("window.fortressReleaseRetiredInput?.() || false"):
 		return _fail(host, "retained_release")
-	multiplayer_peer.poll()
-	var native_pending: int = multiplayer_peer.get_available_packet_count()
-	if native_pending != 0:
-		return _fail(host, "retained_input_in_replacement")
-	var code_rows: Array[int] = _refuse_polls(host, rejected, pending.size())
+	var code_rows: Array[int] = _refuse_polls(host, rejected, pending.size(), multiplayer_peer)
 	if code_rows.size() != 3:
 		return _fail(host, "retained_poll")
 	if host.local_index == 0:
@@ -171,7 +169,7 @@ func _run_retained(host: Node, evidence: Dictionary, mode: String, initial: Dict
 	var canonical: PackedByteArray = after.history[canonical_frame]
 	evidence["retained_plan"] = {
 		"room": room, "authorities": authorities, "initial_revision": initial.lifetime_revision, "retired_revision": authorities.back().revision,
-		"pending": pending.hex_encode(), "staged_in_native": int(host.local_index == 1), "native_pending": native_pending,
+		"pending": pending.hex_encode(), "staged_in_native": int(host.local_index == 1), "native_pending": multiplayer_peer.get_available_packet_count(),
 		"confirmed_state": canonical.hex_encode(),
 		"retired_codes": code_rows, "signaling_open": bool(JavaScriptBridge.eval("window.fortressGenerationSocketOpen()")),
 		"frame": after.frame, "confirmed": after.confirmed, "latest_remote": latest_remote, "state": after.state.hex_encode(),
@@ -193,13 +191,20 @@ func _queue_retained_input(host: Node, multiplayer_peer: WebRTCMultiplayerPeer, 
 	return true
 
 
-func _refuse_polls(host: Node, rejected: int, pending_bytes: int = 0) -> Array[int]:
+func _refuse_polls(host: Node, rejected: int, pending_bytes: int = 0, retained_peer: WebRTCMultiplayerPeer = null) -> Array[int]:
 	var direct: Direct = host.transports[0]
 	var client: SDK = host.clients[0]
+	var mesh: SDKMesh = host.meshes[0]
 	var code_rows: Array[int] = []
 	for _turn: int in 3:
 		client.poll()
-		host.meshes[0].poll()
+		mesh.poll()
+		if retained_peer != null:
+			if mesh.get_multiplayer_peer() != retained_peer:
+				return []
+			retained_peer.poll()
+			if mesh.get_multiplayer_peer() != retained_peer or retained_peer.get_available_packet_count() != 0:
+				return []
 		host._update_transport_clock()
 		var result: Direct.Result = direct.poll(host.transport_us, host._next_token)
 		var status: Dictionary = direct.status()
