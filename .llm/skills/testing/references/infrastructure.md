@@ -165,8 +165,11 @@ clean acceptance project. Copying a runtime from the checkout while separately
 installing a native library lets a binary-only package pass the game witness.
 When an installed driver adds an optional binding entry point, qualify its typed
 result with the current package and test the prior binary's capability refusal.
+For a Web side module, compare the browser response bytes with the installed
+archive member. Keep controller measurements authoritative in the receipt.
 For callback cancellation, let the callback report success and require dispatch
 to stop anyway. An ordinary callback failure can hide a broken cancellation guard.
+Keep a retained view and check that it stays expired after the callback returns.
 In threaded witness launchers, bound each wait before checking for interruption.
 A signal delivered to a worker can leave the main thread asleep in a long join.
 Register child cleanup before checking readiness. Hash a cell's receipt under
