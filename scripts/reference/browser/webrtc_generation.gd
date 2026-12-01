@@ -3,9 +3,11 @@ extends RefCounted
 # gdlint: disable=max-returns
 const SDK = preload("res://addons/signal_fish/signal_fish_client.gd")
 const Setup = preload("res://webrtc_setup.gd")
+const SDKMesh = preload("res://addons/signal_fish/webrtc/sf_webrtc_mesh.gd")
 const SDKTypes = preload("res://addons/signal_fish/protocol/sf_types.gd")
 const SessionTypes = preload("res://addons/signal_fish/protocol/sf_session_types.gd")
 const S = preload("res://addons/fortress_rollback/core/session_types.gd")
+const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
 const Direct = preload("res://addons/fortress_rollback/transport/signalfish_webrtc.gd")
 
 var plans: Array[Dictionary] = []
@@ -26,7 +28,7 @@ func _observe_join(player: SDKTypes.PlayerInfo) -> void:
 
 
 func _observe_plan(plan: SessionTypes.SessionPlanInfo) -> void:
-	if plans.size() < 3:
+	if plans.size() < 5:
 		plans.append(plan.to_dict())
 
 
@@ -37,6 +39,7 @@ func run(host: Node, evidence: Dictionary) -> bool:
 	var direct: Direct = host.transports[0]
 	var initial: Dictionary = adapter.status()
 	var room: String = client.get_room_id()
+	var replacement: String = JavaScriptBridge.eval("window.fortressPlanReplacement || ''")
 	if plans.size() != 1 or plans[0].generation != initial.generation:
 		return _fail(host, "initial_plan")
 	armed = true
@@ -49,16 +52,21 @@ func run(host: Node, evidence: Dictionary) -> bool:
 		var step_code: int = host._attempt_frame(host.frame_count).code
 		if step_code != S.Code.OK:
 			return _fail(host, "sender_step_%d" % step_code)
-		if not await host._wait(func() -> bool: return JavaScriptBridge.eval("window.fortressGenerationJoin || false"), true):
+		if replacement.is_empty():
+			if not await host._wait(func() -> bool: return JavaScriptBridge.eval("window.fortressGenerationJoin || false"), true):
+				return false
+			if not await _join(host, client.get_room_code()):
+				return _fail(host, "late_join")
+		elif not await host._wait(func() -> bool: return JavaScriptBridge.eval("window.fortressPlanInputHeld || false"), true):
 			return false
-		if not await _join(host, client.get_room_code()):
-			return _fail(host, "late_join")
 	var before: Dictionary = _snapshot(host)
 	var endpoint_rows: Array = before.network.peers.values()
 	if endpoint_rows.size() != 1 or endpoint_rows[0].last_received_frame >= host.frame_count:
 		return _fail(host, "input_already_received")
 	var latest_remote: int = endpoint_rows[0].last_received_frame
 	var rejected: int = direct.status().rejected
+	if not replacement.is_empty():
+		return await _run_retained(host, evidence, replacement, initial, before, latest_remote, rejected)
 	if not await host._wait(func() -> bool: return plans.size() > 1):
 		return false
 	var roster: Array[String] = []
@@ -73,7 +81,6 @@ func run(host: Node, evidence: Dictionary) -> bool:
 		or not client.is_connected_to_server() or final.route != "restart_required" or final.lifetime_revision <= initial.lifetime_revision \
 		or host.meshes[0].get_multiplayer_peer() != null:
 		return _fail(host, "retirement")
-	var code_rows: Array[int] = []
 	var plan_peers: Array[String] = []
 	for planned: Dictionary in plans[1].peers:
 		plan_peers.append(planned.player_id)
@@ -82,18 +89,9 @@ func run(host: Node, evidence: Dictionary) -> bool:
 		return _fail(host, "channels")
 	if host.local_index == 1 and not JavaScriptBridge.eval("window.fortressReleaseRetiredInput?.() || false"):
 		return _fail(host, "release")
-	for _turn: int in 3:
-		client.poll()
-		host.meshes[0].poll()
-		host._update_transport_clock()
-		var result: Direct.Result = direct.poll(host.transport_us, host._next_token)
-		var status: Dictionary = direct.status()
-		code_rows.append(result.code)
-		if result.code != Direct.Code.WRONG_STATE or result.sent != 0 or result.received != 0 or result.activity != 0 \
-			or status.pending_packets != 0 or status.pending_bytes != 0 or status.received_packets != 0 or status.received_bytes != 0 \
-			or status.rejected != rejected or not client.is_connected_to_server() or not client.is_authenticated() \
-			or not JavaScriptBridge.eval("window.fortressGenerationSocketOpen()"):
-			return _fail(host, "poll")
+	var code_rows: Array[int] = _refuse_polls(host, rejected)
+	if code_rows.size() != 3:
+		return _fail(host, "poll")
 	var after: Dictionary = _snapshot(host)
 	if before != after:
 		return _fail(host, "state_changed")
@@ -105,6 +103,71 @@ func run(host: Node, evidence: Dictionary) -> bool:
 		"frame": after.frame, "confirmed": after.confirmed, "latest_remote": latest_remote, "state": after.state.hex_encode(),
 	}
 	return true
+
+
+func _run_retained(host: Node, evidence: Dictionary, mode: String, initial: Dictionary, before: Dictionary, latest_remote: int, rejected: int) -> bool:
+	var mesh: SDKMesh = host.meshes[0]
+	var multiplayer_peer: MultiplayerPeer = mesh.get_multiplayer_peer()
+	var client: SDK = host.clients[0]
+	var room: String = client.get_room_id()
+	var expected_changes: int = 2 if mode == "roundtrip" else 1
+	var pending_bytes: int = 0
+	if host.local_index == 0:
+		var sent_hex: String = JavaScriptBridge.eval("window.fortressRtc.generationInput.sent[0] || ''")
+		var remote: String = initial.offerers.keys()[0]
+		var packet: Peer.Packet = Peer.Packet.new(host.memberships[0].identity(remote), sent_hex.hex_decode())
+		if host.transports[0].enqueue_batch([packet]) != Direct.Code.OK:
+			return _fail(host, "retained_queue")
+		pending_bytes = packet.bytes.size()
+	JavaScriptBridge.eval("document.body.dataset.fortressPlanDispatchReady = 'true'")
+	if multiplayer_peer == null or not await host._wait(func() -> bool: return plans.size() >= 2 + expected_changes \
+		and JavaScriptBridge.eval("window.fortressReplacementChannelsOpen()")):
+		return _fail(host, "replacement_channels")
+	var final: Dictionary = host.adapters[0].status()
+	if plans.size() != 2 + expected_changes or not joined.is_empty() or client.get_room_id() != room or client.get_players().size() != 2 \
+		or mesh.get_multiplayer_peer() != multiplayer_peer or final.route != "mesh" or final.generation != initial.generation \
+		or final.lifetime_revision - initial.lifetime_revision != expected_changes:
+		return _fail(host, "retained_plan")
+	if host.local_index == 1 and not JavaScriptBridge.eval("window.fortressReleaseRetiredInput?.() || false"):
+		return _fail(host, "retained_release")
+	var code_rows: Array[int] = _refuse_polls(host, rejected, pending_bytes)
+	if code_rows.size() != 3:
+		return _fail(host, "retained_poll")
+	var after: Dictionary = _snapshot(host)
+	if before != after:
+		return _fail(host, "retained_state_changed")
+	var authorities: Array[Dictionary] = []
+	for plan: Dictionary in plans:
+		if plan.transport != "webrtc" or plan.topology != "mesh" or plan.peers.size() != 1:
+			return _fail(host, "retained_authority")
+		authorities.append({"generation": plan.generation, "uuid": plan.peers[0].player_id, "initiate": plan.peers[0].initiate})
+	evidence["retained_plan"] = {
+		"room": room, "authorities": authorities, "initial_revision": initial.lifetime_revision, "retired_revision": final.lifetime_revision,
+		"pending_bytes": pending_bytes,
+		"retired_codes": code_rows, "signaling_open": bool(JavaScriptBridge.eval("window.fortressGenerationSocketOpen()")),
+		"frame": after.frame, "confirmed": after.confirmed, "latest_remote": latest_remote, "state": after.state.hex_encode(),
+	}
+	return true
+
+
+func _refuse_polls(host: Node, rejected: int, pending_bytes: int = 0) -> Array[int]:
+	var direct: Direct = host.transports[0]
+	var client: SDK = host.clients[0]
+	var code_rows: Array[int] = []
+	for _turn: int in 3:
+		client.poll()
+		host.meshes[0].poll()
+		host._update_transport_clock()
+		var result: Direct.Result = direct.poll(host.transport_us, host._next_token)
+		var status: Dictionary = direct.status()
+		code_rows.append(result.code)
+		if result.code != Direct.Code.WRONG_STATE or result.sent != 0 or result.received != 0 or result.activity != 0 \
+			or status.pending_packets != int(pending_bytes > 0) or status.pending_bytes != pending_bytes \
+			or status.received_packets != 0 or status.received_bytes != 0 \
+			or status.rejected != rejected or not client.is_connected_to_server() or not client.is_authenticated() \
+			or not JavaScriptBridge.eval("window.fortressGenerationSocketOpen()"):
+			return []
+	return code_rows
 
 
 func _join(host: Node, room_code: String) -> bool:

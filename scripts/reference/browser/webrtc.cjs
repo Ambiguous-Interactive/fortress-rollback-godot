@@ -117,13 +117,19 @@ async function resolveDonorHistory(pages, contexts, closeDonor) {
   return { held, observed, action: closeDonor ? 'context_closed' : 'history_released', donor_index: donor, page_uuids: uuids };
 }
 
-async function replaceSdkGeneration(pages) {
+async function replaceSdkGeneration(pages, planReplacement) {
   await Promise.all(pages.map(page => page.waitForFunction(() => document.body.dataset.fortressGenerationReady === 'true', null, { timeout: 30000 })));
   for (const page of [pages[1], pages[0]]) {
     if (!await page.evaluate(() => window.fortressArmGeneration())) throw new Error('missing original SDK signaling socket');
   }
   await pages[1].waitForFunction(() => document.body.dataset.fortressGenerationHeld === 'true', null, { timeout: 5000 });
-  await pages[0].evaluate(() => { window.fortressGenerationJoin = true; });
+  if (planReplacement) {
+    await pages[0].evaluate(() => { window.fortressPlanInputHeld = true; });
+    await Promise.all(pages.map(page => page.waitForFunction(
+      () => document.body.dataset.fortressPlanDispatchReady === 'true', null, { timeout: 5000 })));
+    const dispatched = await Promise.all(pages.map(page => page.evaluate(() => window.fortressReplaceRetainedPlan())));
+    if (dispatched.some(done => done !== true)) throw new Error('missing captured two-player SDK plan');
+  } else await pages[0].evaluate(() => { window.fortressGenerationJoin = true; });
 }
 
 async function releaseRecordingTail(pages) {
@@ -141,7 +147,9 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   dropSecond = false, dropRollback = false, dropForeign = false,
   dropRoom = false, dropRoomContinue = false, dropProcess = false, dropProcessMissing = false,
   dropRoomAfterDrop = false, dropRoomBeforeDrop = false, dropOverlap = false, recordingPressure = false, recordingMode = '',
-  secondBoundary = '', disableRenderLoop = false, rendered = false, repeatPolls = false, iceMode = '', measurePerformance = false }, decodeRelayCarrier = null) {
+  secondBoundary = '', disableRenderLoop = false, rendered = false, repeatPolls = false, iceMode = '', measurePerformance = false,
+  planReplacement = '' }, decodeRelayCarrier = null) {
+  window.fortressPlanReplacement = planReplacement;
   window.fortressRecordingAsymmetric = recordingMode;
   window.fortressRecordingPressure = recordingPressure;
   window.fortressDisableRenderLoop = disableRenderLoop;
@@ -245,6 +253,10 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     }
     socket.addEventListener('message', event => {
       record.received++;
+      if (planReplacement && event.isTrusted && typeof event.data === 'string' && !record.plan) {
+        const plan = JSON.parse(event.data);
+        if (plan.type === 'SessionPlan') record.plan = plan;
+      }
       if ((!recordingMode && !restorePair) || typeof event.data === 'string') return;
       const bytes = binaryView(event.data);
       if (!bytes) { evidence.captureError = true; return; }
@@ -423,20 +435,47 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   };
   if (repeatPolls) {
     let originalSocket = null;
+    let originalChannels = [];
+    let originalConnections = [];
     window.fortressGenerationSocketOpen = () => originalSocket !== null && originalSocket.readyState === nativeSocket.OPEN;
     window.fortressArmGeneration = () => {
       if (originalSocket !== null || window.fortressSockets.length !== 1) return false;
       const { socket } = window.fortressSockets[0];
       if (socket.readyState !== nativeSocket.OPEN) return false;
       originalSocket = socket;
+      originalChannels = window.fortressResources.channels.slice();
+      originalConnections = window.fortressResources.connections.slice();
       window.fortressGenerationGo = true;
       return true;
     };
+    if (planReplacement) window.fortressReplaceRetainedPlan = () => {
+      const { socket, plan } = window.fortressSockets[0];
+      if (!window.fortressGenerationSocketOpen() || socket !== originalSocket || plan?.data?.peers?.length !== 1)
+        return false;
+      const next = structuredClone(plan);
+      const roundTrip = planReplacement === 'roundtrip';
+      if (roundTrip) {
+        next.data.generation = plan.data.generation === '11111111-1111-4111-8111-111111111111'
+          ? '22222222-2222-4222-8222-222222222222' : '11111111-1111-4111-8111-111111111111';
+      } else next.data.peers[0].initiate = !plan.data.peers[0].initiate;
+      // The Web export's stock socket listener and SDK decoder receive the
+      // captured server plan and its fault variants on the original socket.
+      for (const item of roundTrip ? [plan, next, plan] : [plan, next])
+        socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(item) }));
+      return true;
+    };
     evidence.generationInput = { sent: [], held: null, released: null, handlerFence: false };
-    window.fortressGenerationChannelsClosed = () => window.fortressResources.channels.length === 3
-      && window.fortressResources.channels.every(channel => channel.readyState === 'closed')
-      && window.fortressResources.connections.every(connection => connection.connectionState === 'closed')
+    window.fortressGenerationChannelsClosed = () => originalChannels.length === 3
+      && originalChannels.every(channel => channel.readyState === 'closed')
+      && originalConnections.every(connection => connection.connectionState === 'closed')
       && window.fortressGenerationSocketOpen();
+    window.fortressReplacementChannelsOpen = () => {
+      const current = window.fortressResources.channels.filter(channel => channel.readyState === 'open');
+      if (!window.fortressGenerationChannelsClosed() || current.length !== 3
+        || current.some(channel => originalChannels.includes(channel))) return false;
+      evidence.generationInput.replacementOpen = current.map(channel => channel.id).sort();
+      return true;
+    };
     evidence.lateInput = { original: null, live: null, liveHandler: null, afterClose: null };
     window.fortressPollTeardownClosed = () => window.fortressResources.channels.every(channel => channel.readyState === 'closed')
       && window.fortressResources.connections.every(connection => connection.connectionState === 'closed')
@@ -735,6 +774,9 @@ async function main() {
   const iceFailure = process.argv[4] === 'ice-failure';
   if (iceFailure && browserPair.some(name => name !== 'chromium')) throw new Error('ICE witness requires pinned Chromium');
   const measurePerformance = process.env.FORTRESS_WEBRTC_PERFORMANCE === '1';
+  const planReplacement = process.env.FORTRESS_WEBRTC_PLAN_REPLACEMENT || '';
+  if (planReplacement && (process.argv[4] !== 'clean' || browserPair.some(name => name !== 'chromium')
+    || !['roundtrip', 'offerer'].includes(planReplacement))) throw new Error('plan replacement requires clean Chromium rooms');
   if (measurePerformance && (process.argv[4] !== 'clean' || browserPair.some(name => name !== 'chromium')))
     throw new Error('performance observations require clean Chromium rooms');
   const faults = process.argv[4] === 'faults';
@@ -887,7 +929,7 @@ async function main() {
           const route = recordingMode ? `/v3/ws?recording_page=${index}` : '/v3/ws';
           const options = { endpoint: `wss://127.0.0.1:${server.address().port}${route}`, count, index,
             faults, corrupt, defaultFactory, mixed, mixedDefault, disableFallback, physicalClose, restorePair, peerDrop, iceMode, measurePerformance,
-            repeatPolls,
+            repeatPolls, planReplacement: repeatPolls ? planReplacement : '',
             disableRenderLoop: !rendered && browserPair[index % 2] === 'webkit', rendered, dropCorrupt, dropClose, dropAnswer, dropRelay, dropMissing, dropHistoryLost,
             dropDonorProcess, dropCommit, dropSecond, dropRollback, dropForeign,
             dropRoom, dropRoomContinue, dropProcess, dropProcessMissing, dropRoomAfterDrop, dropRoomBeforeDrop, dropOverlap, recordingPressure, recordingMode, secondBoundary };
@@ -1054,7 +1096,7 @@ async function main() {
           if (!dropRoom && !dropRoomContinue && !dropRoomAfterDrop && !dropRoomBeforeDrop && !dropProcess && !dropProcessMissing && !dropDonorProcess) {
             const gameplay = waitGameplay(pages, undefined, undefined, recordingPressure ? 256 : secondBoundary ? 43 : 39);
             const operations = [gameplay];
-            if (repeatPolls) operations.push(replaceSdkGeneration(pages));
+            if (repeatPolls) operations.push(replaceSdkGeneration(pages, planReplacement));
             if (iceMode) operations.push(interruptIce(pages, turn, iceMode).then(value => { iceRoute = value; }));
             if (recordingPressure && recordingMode !== 'withheld') operations.push(releaseRecordingTail(pages));
             if (recordingMode) operations.push(runAsymmetric(pages, recordingSockets, recordingMode).then(value => { recordingHolds = value; }));

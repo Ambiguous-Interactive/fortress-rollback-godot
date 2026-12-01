@@ -266,9 +266,29 @@ admission.
 
 The pinned server exercises this
 [late-join plan contract](https://github.com/Ambiguous-Interactive/signal-fish-server/blob/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1/src/server/ready_state_tests.rs#L2760-L2771).
-The retained-peer A→B→A and same-generation offerer replacement cases in
-[#37](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/37)
-still rely on unit coverage.
+
+For the retained-roster cases in
+[#37](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/37),
+run the clean Chromium command with `--label clean --plan-replacement roundtrip`
+or `--label clean --plan-replacement offerer`. Use a separate output directory
+for each case. Both replace only the two-player room's late-join scenario.
+
+The harness captures each page's original plan from the fixture server and
+dispatches controlled copies at the browser WebSocket listener after a real RTC
+input has arrived. The stock Godot socket and SDK decoder consume these plans.
+Each case repeats the original plan first. The round trip then changes the
+generation and returns to the original. The offerer case reverses both roles at
+the same generation. These are fixture-driven signaling sequences.
+
+Both pages must retain the same SDK multiplayer peer, open a new set of three
+physical channels, and keep the original signaling socket and frozen roster.
+The old input handler must detach before the first channel close. Once the new
+channels open, the adapter bound to the initial plan must refuse three polls.
+The receiver's held original bytes cannot enter the replacement connection.
+The sender queues a copy of a physically observed input on the old adapter.
+Its pending byte count and both endpoints' histories must stay unchanged.
+A standalone application must explicitly restart its rollback transport after
+either authority change.
 
 On a Chromium pair the launcher overlaps independent labels while their live
 pages stay within one eight-player room's page count, the busiest shape a
