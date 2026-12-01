@@ -2754,6 +2754,28 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "ordered-dense-sync-test-rewind": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_session.gd::wrapped_load"
+          ],
+          "rationale": "The scoped sync-test rewinds after its check distance, restores the exact retained state and saves before subsequent advances. Godot commits the frame after the last acknowledgement.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-snapshot-and-sync-test-audit",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            599,
+            962,
+            1331,
+            1434
+          ],
+          "source_sha256": "1a884a05029ae633c513c5adc339ab43899712123b74ea76923b1057ad9f05d2",
+          "status": "covered"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/sessions/terminal_epoch.rs": {
@@ -2775,6 +2797,33 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "saved-payload-and-metadata": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_snapshot_history.gd::failures",
+            "res://tests/unit/test_snapshot_history.gd::ownership",
+            "res://tests/unit/test_session.gd::wrapped_load"
+          ],
+          "rationale": "A successful save publishes one coherent payload and tag. Godot owns copied bytes and checksums and leaves the previous slot intact on a failed save.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-snapshot-and-sync-test-audit",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            127,
+            512,
+            803,
+            813,
+            831,
+            1076,
+            1095
+          ],
+          "source_sha256": "0367a0bc9c5f29482eb365648be4080be420a945b590e786fe1219631914b6b1",
+          "status": "covered"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/sync_layer/mod.rs": {
@@ -2804,6 +2853,28 @@
           },
           "source_markers": [
             60
+          ],
+          "source_sha256": "5417b2a84c8b49b5a699d8f4ceebc3f59ce3b0100a6daf496c59bd260aa0d94a",
+          "status": "covered"
+        },
+        "wrapped-slot-retention": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_snapshot_history.gd::round_trip",
+            "res://tests/unit/test_session.gd::wrapped_load"
+          ],
+          "rationale": "Dense saves reuse bounded ring indices. Godot checks the frame tag and generation before exposing a reused slot.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-snapshot-and-sync-test-audit",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            75,
+            179,
+            217,
+            235,
+            321
           ],
           "source_sha256": "5417b2a84c8b49b5a699d8f4ceebc3f59ce3b0100a6daf496c59bd260aa0d94a",
           "status": "covered"
