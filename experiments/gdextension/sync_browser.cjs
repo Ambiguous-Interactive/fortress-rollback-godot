@@ -13,7 +13,10 @@ async function main() {
   try {
     const page = await browser.newPage({ serviceWorkers: 'block' });
     const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
+    page.on('pageerror', error => {
+      console.error(error);
+      errors.push(error.message);
+    });
     page.on('console', message => {
       if (message.type() === 'error') errors.push(message.text());
       console.error(message.text());
