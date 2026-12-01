@@ -23,9 +23,11 @@ from signalfish_probe import inventory
 from signalfish_live_probe import (build_cargo, extract, source_inventory, validate_build_receipt, wait_ready)
 from spectator_control import Control
 import host_capacity
+import owned_process
 import spectator_browser
 from browser.phase_timings import elapsed_us
 from browser.webrtc_import import freeze_after_import
+from browser.webrtc_runner import cancel_on_interrupt, run_waves
 
 FILES = ['signalfish_spectator_live.gd', 'spectator_live_game.gd']
 MARKER = 'FORTRESS_LIVE_SPECTATOR_RESULT '
@@ -124,14 +126,16 @@ def parse_args(argv):
 
 
 def main(argv=None):
-    return run_cell(argv)
+    with cancel_on_interrupt():
+        run_waves((('spectator',),), lambda _cell, cancel: run_cell(argv, cancel), inline_single=False)
 
 
 def run_cell(argv, cancel=None, *, shared_host=False):
     parser, args = parse_args(argv)
     args.output.mkdir(parents=True, exist_ok=True)
     with parser.claim_output(args.output):
-        return run(args, cancel, shared_host=shared_host)
+        report = run(args, cancel, shared_host=shared_host)
+        return report, digest(args.output / 'spectator-live.json')
 
 
 def publish(receipt, report):
@@ -144,15 +148,6 @@ def publish(receipt, report):
             pending.replace(receipt)
         finally:
             pending.unlink(missing_ok=True)
-
-
-def retire_server(server):
-    server.terminate()
-    try:
-        server.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        server.kill()
-        server.wait(timeout=5)
 
 
 def retire(failures, owner, close):
@@ -178,7 +173,8 @@ def run(args, cancel=None, *, shared_host=False):
         with ExitStack() as scratch:
             if not shared_host:
                 scratch.callback(retire, cleanup_failures, 'host_capacity', host_capacity.release)
-                if not host_capacity.acquire_when_free('live-spectator-witness', 900):
+                if not host_capacity.acquire_when_free('live-spectator-witness', 900,
+                                                       check_cancel=cancel.refuse_cancelled if cancel else None):
                     raise ValueError('development host stayed busy before spectator witness')
             witness(args, evidence, cleanup_failures, scratch, cancel)
         evidence['phase'] = 'cleanup'
@@ -243,7 +239,7 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
                'server_archive': server_archive, 'launcher': Path(__file__).resolve(), 'control': ROOT / 'scripts/reference/spectator_control.py',
                'pins': ROOT / 'docs/reference/pins.json', 'engine_archive': engine_archive,
                'python': Path(sys.executable).resolve(), 'build_receipt': args.build_receipt, 'build_log': args.build_receipt.parent / 'build.log',
-               'host_capacity': ROOT / 'scripts/host_capacity.py'}
+               'host_capacity': ROOT / 'scripts/host_capacity.py', 'owned_process': ROOT / 'scripts/reference/owned_process.py'}
     sources.update({'build_' + name: path for name, path in builder_files.items()})
     if args.browser_viewer:
         sources.update({name: ROOT / 'scripts/reference' / name for name in spectator_browser.FILES})
@@ -256,7 +252,6 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
         sources['import_freezer'] = ROOT / 'scripts/reference/browser/webrtc_import.py'
         sources['godot_smoke'] = ROOT / 'scripts/reference/godot_smoke.py'
         sources['web_templates'] = ROOT / 'scripts/reference/web_templates.py'
-        sources['owned_process'] = ROOT / 'scripts/reference/owned_process.py'
     for helper in ['engine_path.py', 'local_ownership.py', 'receipt_arguments.py', 'signalfish_live_probe.py', 'signalfish_probe.py', 'run.py']:
         sources['helper/' + helper] = ROOT / 'scripts/reference' / helper
     sources.update({name: ROOT / 'scripts/reference' / name for name in FILES})
@@ -338,13 +333,15 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
             before = expanded
             evidence['sources'] = before
             evidence.pop('browser_tools', None)
-            export_server = spectator_browser.ExportServer(exported)
+            with _RELAY_PORT_LOCK:
+                export_server = spectator_browser.ExportServer(exported)
             resources.callback(retire, cleanup_failures, 'export', export_server.close)
             export_server.start()
         if cancel is not None:
             cancel.refuse_cancelled()
         evidence['phase'] = 'startup'
-        control = Control(allowed_origin=export_server.url if export_server else None)
+        with _RELAY_PORT_LOCK:
+            control = Control(allowed_origin=export_server.url if export_server else None)
         resources.callback(retire, cleanup_failures, 'control', control.close)
         url = control.start()
         runtime = {'endpoint': f'ws://127.0.0.1:{port}/v3/ws', 'control': url, 'host_token': control.host_token,
@@ -358,7 +355,8 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
                 runtime['late_signal'] = args.late_signal
         restart_control = None
         if args.browser_fault == spectator_browser.LIFECYCLE:
-            restart_control = Control(allowed_origin=export_server.url)
+            with _RELAY_PORT_LOCK:
+                restart_control = Control(allowed_origin=export_server.url)
             resources.callback(retire, cleanup_failures, 'restart_control', restart_control.close)
             runtime['restart'] = {
                 'endpoint': runtime['endpoint'], 'control': restart_control.start(), 'host_token': restart_control.host_token,
@@ -387,9 +385,9 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
             if cancel is not None:
                 cancel.refuse_cancelled()
             selection.close()
-            server = subprocess.Popen([str(server_binary)], env=environment, stdout=server_log, stderr=subprocess.STDOUT)
-            resources.callback(retire, cleanup_failures, 'relay', lambda: retire_server(server))
-            wait_ready(server, port)
+            server, token = owned_process.spawn([str(server_binary)], environment, stdout=server_log, stderr=subprocess.STDOUT)
+            resources.callback(retire, cleanup_failures, 'relay', lambda: owned_process.finish(server, token))
+            wait_ready(server, port, check_cancel=cancel.refuse_cancelled if cancel is not None else None)
         evidence['phase'] = 'browser' if args.browser_viewer else 'native'
         if args.browser_viewer:
             result = spectator_browser.execute(

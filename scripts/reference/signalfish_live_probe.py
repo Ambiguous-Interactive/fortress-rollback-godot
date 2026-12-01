@@ -53,9 +53,11 @@ def source_inventory(root):
     return result
 
 
-def wait_ready(server, port, address='127.0.0.1'):
+def wait_ready(server, port, address='127.0.0.1', *, check_cancel=None):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
+        if check_cancel is not None:
+            check_cancel()
         if server.poll() is not None:
             raise ValueError('local server exited before readiness')
         try:

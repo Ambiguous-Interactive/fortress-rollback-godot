@@ -230,20 +230,20 @@ def wait_for_free(timeout_seconds: float) -> bool:
             return True
 
 
-def acquire_when_free(name: str, timeout_seconds: float) -> bool:
+def acquire_when_free(name: str, timeout_seconds: float, *, check_cancel=None) -> bool:
     """Wait for the host and take it. False when the wait ran out."""
     deadline = time.monotonic() + max(0.0, float(timeout_seconds))
-    if acquire(name):
-        return True
     while True:
+        if check_cancel is not None:
+            check_cancel()
+        if acquire(name):
+            return True
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return False
         time.sleep(min(0.5, remaining))
         if time.monotonic() >= deadline:
             return False
-        if acquire(name):
-            return True
 
 
 def worker_count(requested: int) -> int:

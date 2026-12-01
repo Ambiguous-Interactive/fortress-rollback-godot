@@ -89,7 +89,11 @@ class SpectatorBrowserTests(unittest.TestCase):
                              '--build-receipt', 'unused', '--output', folder, '--browser-viewer', '--acceptance-delay-ms', '1500']
                 if fault is not None:
                     arguments += ['--browser-fault', fault]
-                with mock.patch.object(sys, 'argv', arguments), mock.patch.object(launcher, 'run') as run, mock.patch('sys.stderr', io.StringIO()):
+                def publish_test_receipt(*_args, **_options):
+                    (Path(folder) / 'spectator-live.json').write_text('{}')
+                    return {}
+                with (mock.patch.object(sys, 'argv', arguments), mock.patch.object(launcher, 'run', side_effect=publish_test_receipt) as run,
+                      mock.patch('sys.stderr', io.StringIO())):
                     if fault in ['initial-state', 'room-identity']:
                         with self.assertRaisesRegex(SystemExit, '2'):
                             launcher.main()

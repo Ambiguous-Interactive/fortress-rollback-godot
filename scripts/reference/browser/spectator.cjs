@@ -150,14 +150,15 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
   const timingOutput=process.env.FORTRESS_SPECTATOR_TIMING_OUTPUT;
   const nowUs=()=>Number(process.hrtime.bigint()/1000n);
   const pageLifetimes=[];
-  const newPage=async context=>{
-    const page=await context.newPage();
+  const newPage=context=>{
     if(timingOutput){
-      const life=[nowUs()];
-      pageLifetimes.push(life);
-      page.once('close',()=>life.push(nowUs()));
+      context.on('page',page=>{
+        const life=[nowUs()];
+        pageLifetimes.push(life);
+        page.once('close',()=>life.push(nowUs()));
+      });
     }
-    return page;
+    return context.newPage();
   };
   let gameplayStarted, viewerReady, closing, browserCloseUs, seatedReady=0, sessionSetupUs=0;
   let seats,replacement,tearingDown=false,phase='startup',result,state,departureClosed=false,viewerSocketClosed=false,published=false,version='unknown';

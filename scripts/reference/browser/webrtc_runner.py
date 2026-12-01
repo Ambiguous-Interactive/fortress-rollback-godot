@@ -1,5 +1,7 @@
 """Bound each browser label by its actual room count and bootstrap allowance."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import signal
 import sys
 
 import owned_process
@@ -61,14 +63,30 @@ def label_waves(labels, overlap):
     return waves
 
 
+def _interrupt(signum, _frame):
+    for interruption in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(interruption, signal.SIG_IGN)
+    raise SystemExit(128 + signum)
+
+
+@contextmanager
+def cancel_on_interrupt():
+    previous = {interruption: signal.signal(interruption, _interrupt) for interruption in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        yield
+    finally:
+        for interruption, handler in previous.items():
+            signal.signal(interruption, handler)
+
+
 def run_wave(labels, overlap, operation):
     return run_waves(label_waves(labels, overlap), operation)
 
 
-def run_waves(waves, operation):
+def run_waves(waves, operation, *, inline_single=True):
     """Run planned browser waves, joining every member before naming failures.
 
-    Single-label waves call the operation inline with no handle, so a serial
+    By default, single-label waves run inline with no handle, so a serial
     plan keeps the historical raw-exception behavior exactly: an interrupt
     there lands inside the owning call's own cleanup. Packed waves give each
     member a cancellation handle and join all members first; an interrupt in
@@ -79,7 +97,7 @@ def run_waves(waves, operation):
     """
     results = {}
     for wave in waves:
-        if len(wave) == 1:
+        if inline_single and len(wave) == 1:
             results[wave[0]] = operation(wave[0], None)
             continue
         handles = {label: owned_process.CancelHandle() for label in wave}

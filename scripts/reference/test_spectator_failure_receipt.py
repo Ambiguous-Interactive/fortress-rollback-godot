@@ -35,6 +35,7 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
             ('incomplete-phase', False, 'exported spectator observer reported a failure'),
             ('partial-export', False, 'export verification failed'),
             ('control-bind', False, 'control bind failed'),
+            ('startup-cancel', False, 'this handle already cancelled its run'),
             ('build-parse', False, 'Expecting property name enclosed in double quotes'),
             ('cleanup', True, 'relay wait failed'),
         ]
@@ -57,6 +58,7 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                 manifest = {'sources': {name: {'archive': {}, 'revision': name} for name in ('sdk', 'server')},
                             'artifacts': {'Godot_v4.3-stable_export_templates.tpz': {}}}
                 owned = []
+                cancel = launcher.owned_process.CancelHandle() if outcome == 'startup-cancel' else None
 
                 def still_running():
                     self.assertEqual(json.loads(receipt.read_text())['failure'], 'in_progress')
@@ -123,7 +125,6 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                 control.close.side_effect = lambda: close('control')
                 relay = mock.Mock()
                 relay.poll.return_value = None
-                relay.wait.side_effect = lambda timeout: close('relay')
                 identity = 'ab' * 32
                 staged = {'launcher': identity, 'web_export/index.pck': identity}
                 sources = {**staged, 'server': identity, 'build_log': identity}
@@ -137,8 +138,17 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
 
                 for name, value in dict(load_manifest=manifest, fetch=root / 'archive', resolve_engine=root / 'editor',
                                         verify_engine=(root / 'archive', '4.3'), build_cargo=root / 'cargo', source_inventory={'input': identity},
-                                        validate_build_receipt=None, freeze_after_import=None, wait_ready=None).items():
+                                        validate_build_receipt=None, freeze_after_import=None).items():
                     stack.enter_context(mock.patch.object(launcher, name, return_value=value))
+                if outcome == 'startup-cancel':
+                    def refuse_connection(*_args, **_options):
+                        still_running()
+                        self.assertFalse(cancel.cancelled, 'readiness retried the socket after cancellation')
+                        cancel.cancel()
+                        raise ConnectionRefusedError('the owned relay has not bound yet')
+                    stack.enter_context(mock.patch.object(launcher.socket, 'create_connection', side_effect=refuse_connection))
+                else:
+                    stack.enter_context(mock.patch.object(launcher, 'wait_ready'))
                 def inventory(paths):
                     if outcome == 'partial-export' and set(paths) == {'web_export'}:
                         return inventory_files(paths)
@@ -159,7 +169,8 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                 stack.enter_context(mock.patch.object(launcher.host_capacity, 'release', side_effect=lambda: close('host_capacity')))
                 bind_error = OSError(reason) if outcome == 'control-bind' else None
                 stack.enter_context(mock.patch.object(launcher, 'Control', side_effect=bind_error, return_value=control))
-                stack.enter_context(mock.patch.object(launcher.subprocess, 'Popen', return_value=relay))
+                stack.enter_context(mock.patch.object(launcher.owned_process, 'spawn', return_value=(relay, 'token')))
+                stack.enter_context(mock.patch.object(launcher.owned_process, 'finish', side_effect=lambda _process, _token: close('relay')))
                 stack.enter_context(mock.patch.object(spectator_browser, 'ExportServer', return_value=export))
                 stack.enter_context(mock.patch.object(spectator_browser, 'prepare', side_effect=prepare))
                 stack.enter_context(mock.patch.object(spectator_browser.owned_process, 'run_split', side_effect=child))
@@ -181,7 +192,7 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                     stack.enter_context(mock.patch.object(launcher.subprocess, 'run', side_effect=timeout))
                     stack.enter_context(mock.patch.object(Path, 'write_bytes', side_effect=OSError('diagnostic storage unavailable')))
                 with self.assertRaisesRegex((ValueError, OSError), reason):
-                    launcher.run(args)
+                    launcher.run(args, cancel)
                 failure = json.loads(receipt.read_text())
                 owned_resources = {
                     'build-parse': [],
@@ -193,7 +204,7 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                 self.assertIs(failure['passed'], False)
                 self.assertIn(reason, failure['failure'])
                 phase = {'cleanup': 'cleanup', 'partial-export': 'export', 'control-bind': 'startup',
-                         'build-parse': 'setup', 'native-log-write': 'native'}.get(outcome, 'browser')
+                         'build-parse': 'setup', 'native-log-write': 'native', 'startup-cancel': 'startup'}.get(outcome, 'browser')
                 self.assertEqual(failure['phase'], phase)
                 self.assertEqual(failure['browser_fault'], args.browser_fault)
                 self.assertEqual(failure['engine_version'], '4.3')

@@ -3,7 +3,6 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -18,7 +17,7 @@ from spectator_browser import LATE_SIGNALS, LIFECYCLE
 from signalfish_spectator_live import host_capacity, publish, run_cell
 from local_ownership import claim
 from browser.phase_timings import elapsed_us
-from browser.webrtc_runner import MAX_CONCURRENT_PLAYERS, run_waves
+from browser.webrtc_runner import MAX_CONCURRENT_PLAYERS, cancel_on_interrupt, run_waves
 
 # Balance both pins with the probe's eight-live-page packing.
 TRANSPORT = {
@@ -79,12 +78,6 @@ def peak_pages(lifetimes):
     return maximum
 
 
-def _terminate(signum, _frame):
-    for interruption in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(interruption, signal.SIG_IGN)
-    raise SystemExit(128 + signum)
-
-
 def run_spectator_lane(arguments, results, version, jobs):
     output = results / f'spectator-late-{version}'
     output.mkdir(parents=True, exist_ok=True)
@@ -92,39 +85,38 @@ def run_spectator_lane(arguments, results, version, jobs):
     with claim('.oracle-output', directory=output.resolve()):
         publish(receipt, {'passed': False, 'failure': 'in_progress'})
         try:
-            _run_spectator_lane(arguments, receipt, version, jobs)
+            with cancel_on_interrupt():
+                _run_spectator_lane(arguments, receipt, version, jobs)
         except BaseException as failure:
             publish(receipt, {'passed': False, 'failure': str(failure) or type(failure).__name__})
             raise
 
 
 def _run_spectator_lane(arguments, receipt, version, jobs):
-    previous_handlers = {interruption: signal.signal(interruption, _terminate) for interruption in (signal.SIGINT, signal.SIGTERM)}
     try:
         if not host_capacity.acquire_when_free('spectator-qualification-lane', 900):
             raise ValueError('development host stayed busy before spectator qualification')
         waves = spectator_waves(tuple(arguments), jobs)
         started = time.monotonic_ns()
         usage_before = os.times()
-        reports = run_waves(waves, lambda cell, cancel: run_cell(arguments[cell], cancel, shared_host=True))
+        results = run_waves(waves, lambda cell, cancel: run_cell(arguments[cell], cancel, shared_host=True), inline_single=False)
+        reports = [report for report, _ in results.values()]
         wall = elapsed_us(started)
         usage_after = os.times()
         cpu_us = round(sum(usage_after[index] - usage_before[index] for index in range(4)) * 1_000_000)
-        timings = [report['result']['phase_timings'] for report in reports.values()]
+        timings = [report['result']['phase_timings'] for report in reports]
         rooms = sum(len(timing['browsers']) for timing in timings)
         peak = peak_pages(life for timing in timings for life in timing['page_lifetimes_us'])
         if rooms != 7 or not 3 <= peak <= MAX_CONCURRENT_PLAYERS:
             raise ValueError(f'unexpected spectator lane inventory: {rooms} rooms and {peak} live pages')
         lane = {'passed': True, 'version': version, 'waves': waves, 'rooms': rooms, 'peak_live_pages': peak, 'wall_us': wall,
-                'cpu_us': cpu_us, 'summed_cell_us': sum(report['witness_wall_us'] for report in reports.values()),
+                'cpu_us': cpu_us, 'summed_cell_us': sum(report['witness_wall_us'] for report in reports),
                 'summed_room_us': sum(timing['summed_room_us'] for timing in timings), 'launcher_sha256': digest(Path(__file__)),
-                'cell_receipts': {cell: digest(Path(arguments[cell][-1]) / 'spectator-live.json') for cell in arguments}}
+                'cell_receipts': {cell: results[cell][1] for cell in arguments}}
         publish(receipt, lane)
         print(lane, flush=True)
     finally:
         host_capacity.release()
-        for interruption, handler in previous_handlers.items():
-            signal.signal(interruption, handler)
 
 
 def run_lanes(args, data, server_source):
