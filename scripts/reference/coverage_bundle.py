@@ -16,8 +16,7 @@ import coverage
 import fetch
 import python_coverage
 from engine_path import resolve_engine
-from inventory import IDENTITY_PATTERN, result_bundle_errors, scoped_decisions
-from run_godot_tests import PREFIX, engine_errors, validate_result
+from inventory import IDENTITY_PATTERN, executed_suite_cases, result_bundle_errors, scoped_decisions
 
 sys.path.insert(0, str(coverage.REPO / 'scripts/oracle'))
 from spectator_coverage import validated_engine
@@ -32,26 +31,10 @@ def native_cases(receipt, origin, commit, pins, engine, engine_digest, seed):
         raise ValueError('\n'.join(errors))
     if receipt['engine'] != engine or receipt.get('engine_sha256') != engine_digest or receipt['seed'] != str(seed):
         raise ValueError(f'{origin}: native receipt editor or seed differs')
-    runs = receipt['runs']
-    if len(runs) != 2 or runs[0].get('result') != runs[1].get('result'):
-        raise ValueError(f'{origin}: native receipt requires two matching fresh runs')
-    for run in runs:
-        merged = validate_result(run.get('result'))
-        records = []
-        for shard in run['shards']:
-            stdout = shard.get('stdout')
-            if not isinstance(stdout, str) or engine_errors(stdout) or 'failure' in shard:
-                raise ValueError(f'{origin}: native shard output is incomplete or failed')
-            markers = [line[len(PREFIX):] for line in stdout.splitlines() if line.startswith(PREFIX)]
-            if len(markers) != 1:
-                raise ValueError(f'{origin}: native shard requires one completion marker')
-            observed = validate_result(coverage.parse_json(markers[0]))
-            if not observed['passed'] or observed != shard.get('result'):
-                raise ValueError(f'{origin}: native shard completion differs from its result')
-            records.extend(observed['records'])
-        if 'failure' in run or not merged['passed'] or records != merged['records'] or any(record['seed'] != str(seed) for record in records):
-            raise ValueError(f'{origin}: native run records are incomplete or differ from the declared seed')
-    return {(record['suite'], record['case']) for record in runs[0]['result']['records']}
+    cases, errors = executed_suite_cases(receipt, origin)
+    if errors:
+        raise ValueError('\n'.join(errors))
+    return cases
 
 
 def copy_tree(source, target):

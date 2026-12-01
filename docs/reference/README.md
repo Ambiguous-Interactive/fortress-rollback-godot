@@ -303,8 +303,11 @@ engine gate, with its cited artifact present in the evidence directory and
 byte-identical to its recorded digest. The artifact must be a passing launcher
 receipt for the checkout commit and pins. Verify it from a clean checkout of
 the recorded commit. For native Godot tests, the receipt
-must include the mapped case or every case independently listed for the mapped
-suite at the declared engine and seed. Pass
+must show two matching fresh runs on the declared engine and seed. Each run
+must include the mapped case or every independently listed case in a mapped
+suite. The producer and verifier check each shard’s completion marker against
+the stored results. When the launcher records its case inventory, both runs
+must match that inventory. Pass
 `--godot` for the executable that lists native cases on that engine gate.
 
 A Python unittest mapping names a tracked test file or an exact
@@ -332,6 +335,7 @@ python3 scripts/run_godot_tests.py --godot "$editor" --jobs 1 --seed 1701 --veri
     --suite res://tests/unit/test_input_queue.gd --suite res://tests/unit/test_rollback.gd \
     --suite res://tests/unit/test_input_endpoint.gd --suite res://tests/unit/test_session_config.gd \
     --suite res://tests/unit/test_session.gd --suite res://tests/unit/test_snapshot_history.gd \
+    --suite res://tests/unit/test_endpoint_lifecycle.gd --suite res://tests/unit/test_driver_lifecycle_parity.gd \
     --results "$evidence/native.json"
 python3 scripts/reference/python_coverage.py scripts/oracle/test_spectator_runtime.py --output "$evidence/unit"
 python3 scripts/oracle/spectator_launch.py --godot "$editor" --output "$evidence/model"

@@ -75,11 +75,14 @@ class CoverageVerifierTests(unittest.TestCase):
 
     def receipt_bytes(self, case='loss_ack', **overrides):
         cases = [case] if isinstance(case, str) else case
-        text = 'FORTRESS_TEST_RESULT ' + json.dumps({'format': 1, 'complete': True, 'passed': True,
-                                                     'records': [{'suite': SUITE, 'case': name} for name in cases]})
+        repeat = {'assertions': 1, 'failures': [], 'states': []}
+        records = [{'suite': SUITE, 'case': name, 'category': 'unit', 'seed': '1234', 'runs': [repeat, repeat]} for name in cases]
+        result = {'format': 1, 'complete': True, 'passed': True, 'count': len(records), 'errors': [], 'records': records}
+        shard = {'exit': 0, 'command': ['godot'], 'stdout': 'FORTRESS_TEST_RESULT ' + json.dumps(result), 'result': result}
+        run = {'shards': [shard], 'result': result}
         receipt = {'format': 1, 'passed': True, 'working_tree_dirty': False, 'commit': self.commit,
                    'pin_manifest_sha256': self.pins_digest, 'engine': '4.3.stable.official.77dcf97d8', 'seed': '1234',
-                   'platform': 'Linux', 'machine': 'arm64', 'runs': [{'shards': [{'exit': 0, 'command': ['godot'], 'stdout': text}]}]}
+                   'platform': 'Linux', 'machine': 'arm64', 'runs': [run, run]}
         return json.dumps(dict(receipt, **overrides)).encode()
 
     def make_ledger(self, folder, decisions=None, audit_complete=False, drop_source=False):
@@ -149,6 +152,36 @@ class CoverageVerifierTests(unittest.TestCase):
             self.assertTrue(verified, reasons)
             self.assertEqual(reasons, [])
             self.assertEqual(count, 1)
+
+    def test_partial_native_receipt_cannot_certify(self):
+        for change, mutate, expected in (
+            ('lost run', lambda receipt: receipt['runs'].pop(), 'two matching fresh runs'),
+            ('diverged repeat', lambda receipt: receipt['runs'][1]['result']['records'].clear(), 'two matching fresh runs'),
+            ('lost marker', lambda receipt: receipt['runs'][1]['shards'][0].update(stdout=''), 'one completion marker'),
+            ('wrong seed', lambda receipt: receipt['runs'][1]['shards'][0]['result']['records'][0].update(seed='0'), 'differs from its passing result'),
+        ):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as folder:
+                receipt = json.loads(self.receipt_bytes())
+                mutate(receipt)
+                artifact = json.dumps(receipt).encode()
+                ledger, bundle, artifacts = self.make_bundle(folder, results=[self.result(artifact_bytes=artifact)])
+                (artifacts / 'run-queue.json').write_bytes(artifact)
+                verified, reasons, count = self.verify(ledger, bundle, artifacts)
+                self.assertFalse(verified, reasons)
+                self.assertEqual(count, 0)
+                self.assertTrue(any(expected in reason for reason in reasons), reasons)
+
+    def test_native_receipt_requires_every_case_in_recorded_inventory(self):
+        for cases, accepted in ((['loss_ack', 'ownership'], True), (['loss_ack'], False)):
+            with self.subTest(cases=cases), tempfile.TemporaryDirectory() as folder:
+                artifact = self.receipt_bytes(cases, case_inventory={SUITE: ['loss_ack', 'ownership']})
+                ledger, bundle, artifacts = self.make_bundle(folder, results=[self.result(artifact_bytes=artifact)])
+                (artifacts / 'run-queue.json').write_bytes(artifact)
+                verified, reasons, count = self.verify(ledger, bundle, artifacts)
+                self.assertEqual(verified, accepted, reasons)
+                self.assertEqual(count, int(accepted))
+                if not accepted:
+                    self.assertTrue(any('differs from the recorded case inventory' in reason for reason in reasons), reasons)
 
     def test_suite_claim_requires_all_registered_cases_in_its_receipt(self):
         decisions = {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported', 'port_test_ids': [SUITE]}}

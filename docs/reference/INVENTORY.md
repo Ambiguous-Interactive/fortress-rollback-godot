@@ -68,10 +68,9 @@ No marker is counted as a passing test or individually reviewed contract.
 rationale, port test IDs and review evidence. Allowed statuses are `pending`,
 `covered`, `deferred`, `not-applicable` and `intentional-divergence`. Every generated
 decision is `pending` with `unknown` applicability and no mapped port test IDs.
-The checked-in ledger includes executable scopes for ordinary queue and
-prediction-strategy behavior. The raised-frontier P2P case and spectator model
-witnesses are linked in four pending family decisions. These family decisions
-and both queue family decisions have `unknown` applicability.
+The ledger maps executable scopes for queues, configuration, saved state,
+sync-test, running peer liveness and spectator startup. Pending family
+decisions keep `unknown` applicability until their other obligations are audited.
 Owning tasks are conservative routing suggestions, explicitly provisional; unknown
 sources stay assigned to B2 instead of disappearing. Known-failure, legacy-wire,
 regression and witness artifacts remain pending evidence, including Loom/Kani/SMT
@@ -223,6 +222,29 @@ event drain with no production emitters.
 [sync-test drain](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/sync_test_session.rs#L543-L565).
 Event declarations, emitters, and runtime mappings remain separate audit
 obligations for the mixed library and session families.
+
+## Scoped running liveness audit
+
+The [peer timing contract](../peer-lifecycle.md#timing-and-interruption) lists
+the defaults. The pinned Rust builder sets the warning and timeout to 500 ms
+and 2,000 ms. Its `SyncConfig` and `ProtocolConfig` independently set idle
+keepalive and quality reports to 200 ms. The port injects integer microseconds
+and compares the same running-link thresholds.
+[Rust builder defaults](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L43-L44),
+[keepalive default](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/config.rs#L158-L167),
+[quality default](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/config.rs#L712-L717).
+
+| Scope | Pinned boundary and Godot witness |
+| --- | --- |
+| Idle control timers | Quality and idle keepalive are due strictly after their intervals. The quality report runs first and updates the last-send clock. `test_endpoint_lifecycle.gd::strict_timers` also observes a standalone keepalive when quality is not due. [Rust poll and send order](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L1764-L1776). |
+| Running silence | Silence at equality leaves the link live. The first poll after the warning threshold emits the configured timeout-minus-notify margin in milliseconds. Expiry has its own strict threshold. `strict_timers` checks both boundaries and the warning payload. [Rust boundary test](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L7420-L7472). |
+| Receive refresh and resume | A packet must pass connection and state admission before refreshing the clock. The first admitted packet after a warning emits resume before body dispatch. An admitted ACK can refresh the clock even if its frame is unusable. `test_endpoint_lifecycle.gd::liveness` covers a stale connection, accepted keepalive, repeated contact and future ACK. [Rust receive gate](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2520-L2564). |
+| Default player timeout | Rust's default halt policy publishes remote disconnect and latches a confirmed ceiling. The two-peer `test_driver_lifecycle_parity.gd::interrupted_recovery_expiry` witnesses driver and expert expiry after a resumed rollback and checks that neither starts more game work. The [lifecycle comparison](../oracle-p2p.md#lifecycle-observations) retains the Rust post-expiry projection. [Rust halt dispatch](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L14040-L14047). |
+| Last spectator host goes silent | Rust expires after equality and drains the buffered prefix. Godot expires at equality and stops playback. The buffered-host witness observes both paths, and the Godot clean-tail case preserves completion after authenticated END. [Buffered host timeout](../spectators.md#buffered-host-timeout). |
+
+These scopes cover ordinary running links and a fixed two-peer halt. The
+family decisions stay pending for synchronization, retransmission, coordinated
+drop, redundant spectator hosts and other behavior beyond these scopes.
 
 ## Regression corpus applicability
 

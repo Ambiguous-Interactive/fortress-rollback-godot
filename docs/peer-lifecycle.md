@@ -16,10 +16,11 @@ and draining packets, events and transitions while simulation stalls.
 | --- | --- |
 | Quality report every 200000 microseconds | Exchange a full timestamp token and integer frame advantage. |
 | Keepalive after 200000 microseconds without sends | Keep an idle link observable. Input and control sends postpone it. |
-| Notify after 500000 microseconds without accepted traffic | Publish `network_interrupted` with remaining timeout milliseconds. |
+| Notify after 500000 microseconds without accepted traffic | Publish `network_interrupted` with the configured warning-to-timeout margin in milliseconds. |
 | Timeout after 2000000 microseconds without accepted traffic | Publish `disconnected` and halt the fixed-membership session. |
 
-Timers fire strictly after their interval. Accepted traffic from the negotiated
+Timers fire strictly after their interval. A delayed warning still carries the
+configured margin. Accepted traffic from the negotiated
 connection refreshes liveness. Wrong-source, wrong-era and malformed packets
 cannot refresh it. Traffic after an interruption publishes `network_resumed`.
 A terminated session cannot resume; create a new session and synchronize again.
@@ -80,6 +81,20 @@ Stale reports outside retained comparison history are ignored.
 `network_status().checksums.verified_reports` contains a bounded counter per
 remote peer. It counts retained reports actually compared with equal local
 checksums, so applications can distinguish verification from transmission.
+
+The `minimum_mesh_checksums` case sets interval and capacity to one in
+a three-peer production mesh. It holds one direction's first checksum
+reports while the other remote keeps comparing. It delivers newer reports
+first, then releases the old reports in reverse order after their frames
+expire. The case verifies real comparisons on each directed link before and
+after the stale receipts. Those receipts leave the comparison inventory
+intact. The `real_desync` case also gives one of three peers divergent state
+and checks that capacity one still detects the first mismatching frame.
+
+```sh
+python3 scripts/run_godot_tests.py --godot "$editor" \
+  --suite res://tests/unit/test_peer_lifecycle.gd --filter minimum_mesh_checksums --seed 1701
+```
 
 ## Closure and bounds
 

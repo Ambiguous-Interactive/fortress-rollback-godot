@@ -29,12 +29,17 @@ func cases() -> PackedStringArray:
 			"event_capacity",
 			"statistics",
 			"lockstep_checksums",
-			"later_peer_expiry"
+			"later_peer_expiry",
+			"minimum_mesh_checksums"
 		]
 	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
+	if name == "minimum_mesh_checksums":
+		_minimum_checksum_case(context, 3, 8, true, false)
+		context.finish()
+		return
 	if name == "later_peer_expiry":
 		_later_peer_expiry(context)
 		context.finish()
@@ -129,6 +134,7 @@ func _mesh_case(name: String, context: RefCounted) -> void:
 	if name in ["healthy_exchange", "real_desync"]:
 		_minimum_checksums(context, name == "real_desync")
 	if name == "real_desync":
+		_minimum_checksum_case(context, 3, 8, false, true)
 		_mismatch_with_backpressure(context)
 	var fixture: RefCounted = Fixture.new()
 	var options: L.Options = L.Options.new()
@@ -287,63 +293,99 @@ func _poll_pressure(context: RefCounted) -> void:
 			context.equal(mesh.peers[0].step(now, fixture._inputs(mesh, 0)).code, Types.Code.OK, "draining recoverable pressure permits the same input to advance")
 
 
-# Value: protects=minimum inventory comparison before eviction; fails_when=cap one prunes eligible pairs; why_new=existing exchange uses cap two; seam=none
 func _minimum_checksums(context: RefCounted, divergent: bool) -> void:
+	for window: int in [0, 8]:
+		for delayed: bool in ([false] if divergent else [false, true]):
+			_minimum_checksum_case(context, 2, window, delayed, divergent)
+
+
+# Value: protects=capacity-one verification per route; fails_when=one remote is skipped before pruning; why_new=the old fixture had one remote per peer; seam=none
+func _minimum_checksum_case(context: RefCounted, players: int, window: int, delayed: bool, divergent: bool) -> void:
 	var fixture: RefCounted = Fixture.new()
 	var limits: T.Limits = T.Limits.new()
 	limits.input_width = 4
-	for window: int in [0, 8]:
-		for delayed: bool in ([false] if divergent else [false, true]):
-			var options: L.Options = L.Options.new()
-			options.max_checksum_frames = 1
-			var mesh: Dictionary = fixture._build(context, 2, 0, false, 128, true, false, window, options, 1)
-			if divergent:
-				mesh.games[1].game.accumulators[0] += 1
-			var held: Array[Dictionary] = []
-			var reports: int = 0
-			var detected: Dictionary = {}
-			for tick: int in range(30):
-				mesh.now += 1000
-				for index: int in range(2):
-					if mesh.peers[index].status().lifecycle == Types.Lifecycle.RUNNING:
-						var result: RefCounted = mesh.peers[index].step(mesh.now, fixture._inputs(mesh, index))
-						var allowed: Array[int] = [Types.Code.OK, Types.Code.PREDICTION_STALL, Types.Code.TERMINATED]
-						if divergent:
-							allowed.append(Types.Code.DESYNC)
-						context.equal(result.code in allowed, true, "minimum inventory advances or detects divergence")
-				var packets: Array[Dictionary] = fixture._drain(mesh)
-				if delayed:
-					packets.reverse()
-				for packet: Dictionary in packets:
-					if Codec.decode(packet.bytes, limits).message.kind == T.Kind.CHECKSUM_REPORT:
-						reports += 1
-						if delayed and tick < 8:
-							held.append(packet)
-							continue
-					if mesh.peers[packet.to].status().lifecycle == Types.Lifecycle.RUNNING:
-						context.equal(mesh.peers[packet.to].receive(packet.bytes, fixture._id(packet.from), mesh.now), I.Code.OK, "deliver real minimum-inventory traffic")
-				if delayed and tick == 12:
-					held.reverse()
-					for packet: Dictionary in held:
-						context.equal(mesh.peers[packet.to].receive(packet.bytes, fixture._id(packet.from), mesh.now), I.Code.OK, "expired reordered report follows explicit stale policy")
-				for peer: RefCounted in mesh.peers:
-					for event: Dictionary in peer.drain_events():
-						if event.kind == "desync_detected":
-							detected = event
-					peer.drain_transitions()
-			context.equal(reports > (0 if divergent else 4), true, "minimum inventory sends actual scheduled checksum reports")
-			context.equal(not detected.is_empty(), divergent, "minimum inventory detects real divergence")
-			if divergent and not detected.is_empty():
-				context.equal(detected.frame, 1, "first retained eligible boundary identifies mismatch")
-				context.equal(detected.local_checksum != detected.remote_checksum, true, "minimum inventory preserves actual differing checksum bytes")
-			if not divergent:
-				for peer: RefCounted in mesh.peers:
-					context.equal(peer.status().lifecycle, Types.Lifecycle.RUNNING, "healthy minimum inventory remains live")
-					var verified: Dictionary = peer.network_status().checksums.get("verified_reports", {})
-					var comparisons: int = 0
-					for count: int in verified.values():
-						comparisons += count
-					context.equal(comparisons > 0, true, "healthy equality verification remains nonvacuous after eviction")
+	limits.player_count = players
+	var options: L.Options = L.Options.new()
+	options.max_checksum_frames = 1
+	var mesh: Dictionary = fixture._build(context, players, 0, false, 128, true, false, window, options, 1)
+	if divergent:
+		mesh.games[1].game.accumulators[0] += 1
+	var allowed: Array[int] = [Types.Code.OK, Types.Code.PREDICTION_STALL, Types.Code.TERMINATED]
+	if divergent:
+		allowed.append(Types.Code.DESYNC)
+	var held: Array[Dictionary] = []
+	var comparisons_at_release: Array[Dictionary] = []
+	var reports: int = 0
+	var detected: Dictionary = {}
+	var last_sender: String = fixture._id(players - 1).hex_encode()
+	var first_sender: String = fixture._id(1).hex_encode()
+	for tick: int in range(30):
+		mesh.now += 1000
+		for index: int in range(players):
+			if mesh.peers[index].status().lifecycle == Types.Lifecycle.RUNNING:
+				var result: RefCounted = mesh.peers[index].step(mesh.now, fixture._inputs(mesh, index))
+				context.equal(result.code in allowed, true, "minimum inventory advances or detects divergence")
+		var packets: Array[Dictionary] = fixture._drain(mesh)
+		if delayed:
+			packets.reverse()
+		for packet: Dictionary in packets:
+			var decoded: T.Result = Codec.decode(packet.bytes, limits)
+			context.equal(decoded.code, T.Code.OK, "actual minimum-inventory packet decodes")
+			if decoded.code != T.Code.OK:
+				continue
+			if decoded.message.kind == T.Kind.CHECKSUM_REPORT:
+				reports += 1
+				if delayed and tick < 8 and (players == 2 or (packet.from == players - 1 and packet.to == 0)):
+					held.append(packet)
+					continue
+			if mesh.peers[packet.to].status().lifecycle == Types.Lifecycle.RUNNING:
+				context.equal(mesh.peers[packet.to].receive(packet.bytes, fixture._id(packet.from), mesh.now), I.Code.OK, "deliver real minimum-inventory traffic")
+		if delayed and tick == 7 and players > 2:
+			var verified: Dictionary = mesh.peers[0].network_status().checksums.verified_reports
+			context.equal(verified.get(first_sender, 0) > 0, true, "prompt remote compares while the other remote is withheld")
+			context.equal(verified.get(last_sender, -1), 0, "withheld remote has no checksum comparisons before delivery")
+		if delayed and tick == 12:
+			for peer: RefCounted in mesh.peers:
+				comparisons_at_release.append(peer.network_status().checksums.verified_reports)
+			context.equal(not held.is_empty(), true, "actual reports wait beyond the retained window")
+			held.reverse()
+			for packet: Dictionary in held:
+				var target: RefCounted = mesh.peers[packet.to]
+				var sender: PackedByteArray = fixture._id(packet.from)
+				var before: Dictionary = target.network_status().checksums
+				var frame: int = Codec.decode(packet.bytes, limits).message.frame
+				context.equal(frame < before.next_frame - 1, true, "late report precedes the oldest retained frame")
+				context.equal(target.receive(packet.bytes, sender, mesh.now), I.Code.OK, "expired reordered report follows explicit stale policy")
+				context.equal(target.network_status().checksums, before, "expired receipt never enters the comparison inventory")
+		for peer: RefCounted in mesh.peers:
+			for event: Dictionary in peer.drain_events():
+				if event.kind == "desync_detected":
+					detected = event
+			peer.drain_transitions()
+	context.equal(reports > (0 if divergent else 4), true, "minimum inventory sends actual scheduled checksum reports")
+	context.equal(not detected.is_empty(), divergent, "minimum inventory detects real divergence")
+	if divergent and not detected.is_empty():
+		context.equal(detected.frame, 1, "first retained eligible boundary identifies mismatch")
+		context.equal(detected.local_checksum != detected.remote_checksum, true, "minimum inventory preserves actual differing checksum bytes")
+	if not divergent:
+		for index: int in range(players):
+			var peer: RefCounted = mesh.peers[index]
+			var checksums: Dictionary = peer.network_status().checksums
+			context.equal(peer.status().lifecycle, Types.Lifecycle.RUNNING, "healthy minimum inventory remains live")
+			context.equal(peer.status().current_frame > (10 if window == 0 else 20), true, "minimum inventory sustains gameplay")
+			context.equal(checksums.local_frames, 1, "local checksum history stays at configured capacity")
+			for remote: int in range(players):
+				if remote != index:
+					var remote_id: String = fixture._id(remote).hex_encode()
+					var count: int = checksums.verified_reports.get(remote_id, 0)
+					var label: String = "peer %d compares remote %d" % [index, remote]
+					if delayed:
+						var prior: int = comparisons_at_release[index].get(remote_id, 0)
+						context.equal(prior > 0, true, label + " before stale release")
+						context.equal(count > prior, true, label + " again after stale release")
+					else:
+						context.equal(count > 0, true, label + " before eviction")
+
 
 # Value: protects=known mismatch under report send pressure; fails_when=backpressure hides retained divergence; why_new=minimum test drains every outbox; seam=none
 func _mismatch_with_backpressure(context: RefCounted) -> void:

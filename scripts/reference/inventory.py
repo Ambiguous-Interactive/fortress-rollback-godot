@@ -195,12 +195,24 @@ def identity_errors(ledger: dict) -> list[str]:
     return errors
 
 
+def parse_json(contents):
+    def unique_object(pairs):
+        value = {}
+        for key, entry in pairs:
+            if key in value:
+                raise ValueError(f'duplicate JSON key: {key}')
+            value[key] = entry
+        return value
+
+    return json.loads(contents, object_pairs_hook=unique_object)
+
+
 def result_bundle_errors(bundle, origin: str, commit: str, pins_digest: str) -> list[str]:
     """Fail a bundle that did not pass complete work at this candidate commit."""
     errors = []
     if type(bundle) is not dict:
         return [f"{origin}: result bundle is not an object"]
-    if bundle.get("format") != 1:
+    if type(bundle.get("format")) is not int or bundle["format"] != 1:
         errors.append(f"{origin}: bundle format differs")
     if bundle.get("passed") is not True:
         errors.append(f"{origin}: bundle did not pass")
@@ -231,39 +243,44 @@ def result_bundle_errors(bundle, origin: str, commit: str, pins_digest: str) -> 
     return errors
 
 
-def executed_suite_cases(bundle, origin: str) -> tuple[dict, list[str]]:
-    """Collect the complete passing suite/case identities one bundle recorded.
+def executed_suite_cases(bundle, origin: str) -> tuple[set, list[str]]:
+    """Bind cases to identical fresh runs of the complete runner result."""
+    scripts = str(REPO / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    from run_godot_tests import engine_errors, validate_result
 
-    The launcher's merged runs carry their per-process work in ``shards``;
-    each shard's ``stdout`` is where the runner prints its test markers.
-    """
-    executed, errors = {}, []
-    for run in bundle["runs"]:
-        for shard in run.get("shards") or []:
-            stdout = shard.get("stdout") if type(shard) is dict else None
-            if type(stdout) is not str:
-                errors.append(f"{origin}: bundle shard stdout is absent or malformed")
-                continue
-            for line in stdout.splitlines():
-                if not line.startswith(RUN_MARKER):
-                    continue
-                try:
-                    report = json.loads(line[len(RUN_MARKER):])
-                except ValueError:
-                    errors.append(f"{origin}: bundle test marker is unparsable")
-                    continue
-                if (type(report) is not dict or report.get("format") != 1
-                        or report.get("passed") is not True or report.get("complete") is not True):
-                    errors.append(f"{origin}: bundle test marker is failed or incomplete")
-                    continue
-                records = report.get("records")
-                if type(records) is not list:
-                    errors.append(f"{origin}: bundle test marker has no case records")
-                    continue
-                for record in records:
-                    if type(record) is dict and type(record.get("suite")) is str and type(record.get("case")) is str:
-                        executed[(record["suite"], record["case"])] = True
-    return executed, errors
+    runs = bundle["runs"]
+    if len(runs) != 2 or runs[0].get("result") != runs[1].get("result"):
+        return set(), [f"{origin}: native receipt requires two matching fresh runs"]
+    try:
+        for run in runs:
+            merged = validate_result(run.get("result"))
+            records = []
+            for shard in run["shards"]:
+                stdout = shard.get("stdout")
+                if not isinstance(stdout, str):
+                    raise ValueError("bundle shard stdout is absent or malformed")
+                if engine_errors(stdout) or "failure" in shard:
+                    raise ValueError("native shard output failed")
+                markers = [line[len(RUN_MARKER):] for line in stdout.splitlines() if line.startswith(RUN_MARKER)]
+                if len(markers) != 1:
+                    raise ValueError("native shard requires one completion marker")
+                observed = validate_result(parse_json(markers[0]))
+                if not observed["passed"] or observed != validate_result(shard.get("result")):
+                    raise ValueError("native shard completion differs from its passing result")
+                records.extend(observed["records"])
+            if ("failure" in run or not merged["passed"] or records != merged["records"]
+                    or any(record["seed"] != bundle["seed"] for record in records)):
+                raise ValueError("native run records are incomplete or differ from the declared seed")
+    except ValueError as error:
+        return set(), [f"{origin}: {error}"]
+    observed_inventory = {}
+    for record in runs[0]["result"]["records"]:
+        observed_inventory.setdefault(record["suite"], []).append(record["case"])
+    if "case_inventory" in bundle and bundle["case_inventory"] != observed_inventory:
+        return set(), [f"{origin}: native run differs from the recorded case inventory"]
+    return {(suite, case) for suite, cases in observed_inventory.items() for case in cases}, []
 
 
 def missing_native_cases(executed, suite, required):
@@ -307,10 +324,9 @@ def binding_errors(ledger: dict, bundles: list, commit: str, pins_digest: str, *
 
     A result bundle is one launcher receipt file (``format: 1``) from
     ``scripts/run_godot_tests.py``: repository commit, working-tree state, engine,
-    platform, machine, seed and pin-manifest digest, plus one ``runs`` entry per
-    executed engine command whose ``stdout`` carries the runner's
-    ``FORTRESS_TEST_RESULT`` markers. Another engineer reproduces it by running
-    that launcher at the candidate commit on a clean tree and passing the
+    platform, machine, seed and pin-manifest digest, plus two matching fresh runs.
+    Each shard stdout carries one complete ``FORTRESS_TEST_RESULT`` marker.
+    Run the launcher at the candidate commit on a clean tree and pass the
     resulting JSON file here with ``--results``.
     """
     scopes, errors = scoped_decisions(ledger, ledger["inventory"])
@@ -323,7 +339,7 @@ def binding_errors(ledger: dict, bundles: list, commit: str, pins_digest: str, *
         # A bundle that failed its envelope cannot contribute evidence: its
         # cases stay out of the satisfied set so stale or foreign bundles are
         # never the reason a mapping appears executed.
-        if not bundle_errors and type(bundle) is dict and type(bundle.get("runs")) is list:
+        if not bundle_errors:
             executed, marker_errors = executed_suite_cases(bundle, f"results[{origin}]")
             executed_receipts.append((bundle["engine"], executed))
             errors += marker_errors
@@ -502,7 +518,7 @@ def main() -> int:
                 bundles = []
                 for path in args.results:
                     try:
-                        bundles.append(json.loads(path.read_text(encoding="utf-8")))
+                        bundles.append(parse_json(path.read_bytes()))
                     except (OSError, ValueError) as error:
                         errors.append(f"results[{path}]: unreadable result bundle: {error}")
                 errors += binding_errors(ledger, bundles, commit, pins_digest, godot=args.godot)

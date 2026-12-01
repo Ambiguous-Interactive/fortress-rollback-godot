@@ -16,11 +16,15 @@ on:
         description: Run only x86_64 WebKit recording and its controls
         type: boolean
         default: false
+      p2p_failure_control:
+        description: Run only the intentionally failing P2P artifact control
+        type: boolean
+        default: false
 
 # A dispatch during a scheduled run queues behind it instead of racing the
 # shared relay-server build caches or overlapping the 180-minute witnesses.
 concurrency:
-  group: nightly
+  group: ${{ inputs.p2p_failure_control && 'nightly-p2p-failure-control' || 'nightly' }}
   cancel-in-progress: false
 
 permissions:
@@ -29,7 +33,7 @@ permissions:
 jobs:
   ownership:
     name: Nightly Firefox snapshot ownership ${{ matrix.version }}${{ matrix.suffix }}
-    if: ${{ !inputs.webkit_recording }}
+    if: ${{ !inputs.webkit_recording && !inputs.p2p_failure_control }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -104,6 +108,7 @@ jobs:
 
   signalfish:
     name: Nightly SignalFish ${{ matrix.pair }} WebRTC ${{ matrix.version }} ${{ matrix.part }}
+    if: ${{ !inputs.p2p_failure_control }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
@@ -262,7 +267,7 @@ jobs:
 
   models:
     name: Nightly model checks ${{ matrix.version }}
-    if: ${{ !inputs.webkit_recording }}
+    if: ${{ !inputs.webkit_recording && !inputs.p2p_failure_control }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -354,7 +359,7 @@ jobs:
 
   seeded-p2p:
     name: Nightly rotating-loss P2P ${{ matrix.version }}
-    if: ${{ !inputs.webkit_recording }}
+    if: ${{ inputs.p2p_failure_control || !inputs.webkit_recording }}
     runs-on: ubuntu-24.04
     timeout-minutes: 130
     strategy:
@@ -384,12 +389,15 @@ jobs:
             .cache/reference/cargo/registry/cache
             .cache/reference/cargo/registry/index
           key: oracle-v3-${{ runner.arch }}-${{ hashFiles('docs/reference/pins.json', 'scripts/oracle/rust/Cargo.lock') }}
-      - name: Qualify the fixed seed manifest
+      - name: Run the nightly P2P workload
         timeout-minutes: 100
         env:
           GODOT_VERSION: ${{ matrix.version }}
+          P2P_FAILURE_CONTROL: ${{ inputs.p2p_failure_control }}
         run: |
-          python3 scripts/oracle/nightly_p2p.py --version "$GODOT_VERSION" --output .cache/reference/results/nightly-p2p --defer-seal
+          flags=()
+          if [[ "$P2P_FAILURE_CONTROL" == true ]]; then flags+=(--failure-control); fi
+          python3 scripts/oracle/nightly_p2p.py --version "$GODOT_VERSION" --output .cache/reference/results/nightly-p2p --defer-seal "${flags[@]}"
       - name: Seal nightly P2P evidence
         if: always()
         timeout-minutes: 3

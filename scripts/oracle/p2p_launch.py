@@ -621,6 +621,7 @@ def main(wrap_only=False):
         group.add_argument('--seed', type=int, help='generate and run a rotating-loss schedule from an unsigned 64-bit seed')
         parser.add_argument('--players', type=int, choices=range(2, 9), help='player count for --seed')
         parser.add_argument('--expect-divergence', help='require this exact first diagnostic on both fresh runs')
+        parser.add_argument('--confirmed-prefix-control', action='store_true', help='fail with evidence from the fixed gameplay mutation')
         parser.add_argument('--minimize', action='store_true', help='reduce a reproduced --expect-divergence')
         parser.add_argument('--minimize-topology', action='store_true', help='also try removing endpoints and local slots from a reproduced divergence')
         group.add_argument('--mesh-only', nargs='?', const='mesh', choices=('mesh', 'main', 'long'),
@@ -649,6 +650,8 @@ def main(wrap_only=False):
         parser.error('--seed must be an unsigned 64-bit integer')
     if not wrap_only and args.scenario is None and (args.expect_divergence is not None or args.minimize or args.minimize_topology):
         parser.error('--expect-divergence, --minimize and --minimize-topology require --scenario')
+    if not wrap_only and args.confirmed_prefix_control and (artifact is None or args.expect_divergence is not None):
+        parser.error('--confirmed-prefix-control requires --scenario and supplies its own exact diagnostic')
     if not wrap_only and (args.minimize or args.minimize_topology) and args.expect_divergence is None:
         parser.error('--minimize and --minimize-topology require --expect-divergence')
     with parser.claim_output(args.output):
@@ -658,6 +661,10 @@ def main(wrap_only=False):
 def run(args, wrap_only, artifact=None):
     args.output.mkdir(parents=True, exist_ok=True)
     receipt = args.output / 'receipt.json'; receipt.unlink(missing_ok=True)
+    failure_receipt = args.output / 'failure-control.json'
+    control = not wrap_only and args.confirmed_prefix_control
+    if control:
+        failure_receipt.unlink(missing_ok=True)
     if artifact is not None:
         artifact_scenario, artifact_digest = p2p_artifact.read_scenario(artifact)
     identity = git_identity()
@@ -719,8 +726,12 @@ def run(args, wrap_only, artifact=None):
             fleet_evidence = {'wide_pressure': p2p_wide_pressure.qualify(binary, fleet_binary, engine, source_revision, args.output, args.case_jobs)}
         evidence.append(dict(fleet_evidence, planner_identity=fleet_identity, planner_features=['fleet-oracle']))
     if artifact is not None:
-        evidence.append(p2p_artifact.replay(binary, engine, artifact_scenario, args.output,
-                                           args.expect_divergence, args.minimize, source_revision=source_revision, topology=args.minimize_topology))
+        if control:
+            evidence.append(p2p_mutation_controls.replay_confirmed_prefix_control(
+                binary, engine, artifact_scenario, args.output, source_revision=source_revision))
+        else:
+            evidence.append(p2p_artifact.replay(binary, engine, artifact_scenario, args.output,
+                                               args.expect_divergence, args.minimize, source_revision=source_revision, topology=args.minimize_topology))
         evidence[0]['artifact_sha256'] = artifact_digest
 
     qualify = partial(qualify_case, binary, engine, args.output, source_revision, seed)
@@ -746,7 +757,8 @@ def run(args, wrap_only, artifact=None):
         require_unchanged('scenario artifact', artifact_digest, digest(artifact))
     if needs_planner:
         require_unchanged('fleet planner executable', fleet_identity, executable_identity(fleet_binary))
-    receipt.write_text(json.dumps({'format': 1, 'complete': True, 'passed': True,
+    publication = failure_receipt if control else receipt
+    publication.write_text(json.dumps({'format': 1, 'complete': True, 'passed': not control,
         'upstream_revision': source_revision, 'upstream_archive_sha256': manifest['sources']['fortress']['archive']['digest'],
         'manifest_sha256': digest(ROOT / 'docs/reference/pins.json'), 'upstream_source_sha256': upstream_hashes,
         'upstream_lock_sha256': upstream_hashes['Cargo.lock'],
@@ -763,7 +775,10 @@ def run(args, wrap_only, artifact=None):
         p2p_fleet.report(evidence[0])
     if include_pressure:
         p2p_wide_pressure.report(evidence[0]['wide_pressure'])
+    if control:
+        print(f'Confirmed-prefix failure control: {evidence[0]["diagnostic"]}', file=sys.stderr, flush=True)
+        return 1
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

@@ -9,8 +9,8 @@ executed at the ledger's pinned source revision, on the bundle's declared
 engine gate, with an integer seed, and with its named artifact present under
 the given evidence directory and byte-identical to its recorded digest. The
 artifact must contain a launcher receipt for the candidate commit and
-checkout pins. Its completed work must include the mapped case. A status flag or a nonempty `port_test_ids` list alone
-is never coverage: forged
+checkout pins. Two matching fresh native runs must include the mapped case.
+A status flag or a nonempty `port_test_ids` list alone is never coverage: forged
 identities, stale revisions, partial completions and missing artifacts fail
 for their specific reasons. With `semantic_audit_complete` set, regenerate the
 source inventory from the digest-verified Fortress archive. Each discovered
@@ -66,7 +66,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fetch
 import python_coverage
 from inventory import (
-    IDENTITY_PATTERN, REPO, checkout_commit, executed_suite_cases, identity_error, inventory_matches, missing_native_cases, registered_suite_cases,
+    IDENTITY_PATTERN, REPO, checkout_commit, executed_suite_cases, identity_error, inventory_matches, missing_native_cases, parse_json, registered_suite_cases,
     release_decision_errors, result_bundle_errors, scan_contents, scoped_decisions,
 )
 
@@ -76,18 +76,6 @@ from run_godot_tests import discover
 
 def digest_bytes(data):
     return hashlib.sha256(data).hexdigest()
-
-
-def parse_json(contents):
-    def unique_object(pairs):
-        value = {}
-        for key, entry in pairs:
-            if key in value:
-                raise ValueError(f'duplicate JSON key: {key}')
-            value[key] = entry
-        return value
-
-    return json.loads(contents, object_pairs_hook=unique_object)
 
 
 def load_json(path):
@@ -206,6 +194,8 @@ def receipt_errors(artifact_bytes, origin, identity, commit, pins_digest, engine
     if receipt['engine'] != engine or receipt['seed'] != str(seed):
         return [f'{origin}: native receipt engine or seed differs from the declared result']
     executed, errors = executed_suite_cases(receipt, origin)
+    if errors:
+        return errors
     suite, required = native_cases[identity]
     if missing := missing_native_cases(executed, suite, required):
         errors.append(f'{origin}: {identity} was not executed and passed in the native receipt (missing: {", ".join(missing)})')

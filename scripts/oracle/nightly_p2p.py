@@ -15,6 +15,7 @@ from launch import CACHE, ROOT, digest, git_identity, require_unchanged
 from fetch import MANIFEST, load_manifest, sources, fetch, prepare_zip
 from parallel_launchers import prefetch_oracle_crates
 from run import capture, rust_environment, setup_rust
+from p2p_mutation_controls import CONTROLS, bracketed_scenario
 
 SEEDS = ROOT / 'scripts/oracle/nightly_p2p_seeds.json'
 GENERATOR = ROOT / 'scripts/oracle/p2p_mixed.py'
@@ -96,6 +97,8 @@ def reproduction_command(args, players, output):
     command = ['python3', 'scripts/oracle/nightly_p2p.py', '--version', args.version, '--output', output]
     if players is not None:
         command.extend(('--players', str(players)))
+    if args.failure_control:
+        command.append('--failure-control')
     if args.offline:
         command.append('--offline')
     return shlex.join(command)
@@ -137,16 +140,66 @@ def qualify_case(args, row, editor, pins, checkout, output, summary):
     return passed
 
 
+def run_failure_control(args, editor, checkout, output, summary):
+    control = CONTROLS['confirmed-prefix']
+    expected = f'operation {len(control.operations)}: {control.diagnostic}'
+    scenario = args.scenario
+    if scenario is None:
+        scenario = output / 'control-scenario.json'
+        scenario.write_text(json.dumps(bracketed_scenario(control), indent=2) + '\n', encoding='utf-8')
+    scenario = scenario.resolve(strict=True)
+    directory = output / 'control'
+    directory.mkdir()
+    common = [LAUNCHER, '--offline', '--godot', str(editor.relative_to(ROOT))]
+    command = [sys.executable, *common, '--confirmed-prefix-control', '--scenario', str(scenario), '--output', str(directory)]
+    replay = reproduction_command(args, None, f'.cache/reference/results/nightly-p2p-{args.version}-control-replay')
+    stock = shlex.join(['python3', LAUNCHER, '--offline'])
+    portable_editor = f'.cache/reference/editors/{args.version}/Godot_v{args.version}-stable_linux.$editor_arch'
+    summary.extend((
+        f'\nThe confirmed-prefix control must fail at `{expected}` on both fresh runs.',
+        'Verify the GitHub upload digest before unpacking. Set `artifact` to the unpacked directory.',
+        'The control must exit 1 and report the exact divergence above. The stock replay must pass.',
+        f'\n```sh\n(cd "$artifact" && sha256sum --strict -c SHA256SUMS) || exit 1\n'
+        f'{replay} --scenario "$artifact/control/artifact-scenario.json"\n'
+        'editor_arch=$(uname -m | sed \'s/^aarch64$/arm64/\')\n'
+        f'{stock} --godot "{portable_editor}" --scenario "$artifact/control/artifact-scenario.json" '
+        f'--output .cache/reference/results/nightly-p2p-{args.version}-stock\n```',
+        '\nFailure control started. See `control/launch.log` for any retained output.',
+    ))
+    checkpoint(output, summary)
+    status, _ = capture(command, rust_environment(), directory / 'launch.log', CASE_TIMEOUT, cwd=ROOT)
+    receipt = json.loads((directory / 'failure-control.json').read_text(encoding='utf-8'))
+    cases = receipt['cases']
+    engine = receipt['engine']
+    if (status != 1 or receipt['passed'] is not False or receipt['complete'] is not True
+            or not isinstance(engine, str) or not engine.startswith(args.version + '.stable')
+            or any(receipt[key] != value for key, value in checkout.items()) or len(cases) != 1):
+        raise ValueError('failure control did not produce a complete failed workload')
+    case = cases[0]
+    artifacts = {
+        'artifact-scenario.json': case['scenario_sha256'],
+        'artifact-source.json': case['source_sha256'],
+        'artifact-actual-1.json': case['actual_sha256'],
+        'artifact-actual-2.json': case['actual_sha256'],
+        'mutation.diff': case['mutation']['patch_sha256'],
+    }
+    if (case['outcome'] != 'reproduced' or case['diagnostic'] != expected
+            or case['fresh_process_repeat_equal'] is not True or case['artifact_sha256'] != digest(scenario)
+            or any(digest(directory / name) != value for name, value in artifacts.items())):
+        raise ValueError('failure control did not reproduce the intended divergence')
+    return expected
+
+
 def run(args, output, summary):
     checkout = git_identity()
     if checkout['working_tree_dirty']:
         raise ValueError('nightly P2P evidence requires a clean checkout')
     pins = load_manifest()
     revision = pins['sources']['fortress']['revision']
-    identities = {path: digest(path) for path in (SEEDS, GENERATOR, MANIFEST)}
+    inputs = (MANIFEST,) if args.failure_control else (SEEDS, GENERATOR, MANIFEST)
+    identities = {path: digest(path) for path in inputs}
     summary.extend((f'Checkout `{checkout["commit"]}`, Fortress `{revision}`.\n',
                     *(f'- `{path.relative_to(ROOT)}` SHA-256 `{value}`' for path, value in identities.items())))
-    rows = [row for row in reviewed_seeds(SEEDS) if args.players in (None, row['players'])]
     full = reproduction_command(args, args.players, f'.cache/reference/results/nightly-p2p-{args.version}-reproduction')
     summary.extend(('\nOpen a clean checkout at the recorded commit and run this command.',
                     f'\n```sh\ngit checkout --detach {checkout["commit"]}\n{full}\n```'))
@@ -155,9 +208,16 @@ def run(args, output, summary):
     checkpoint(output, summary)
     editor = prepare_editor(args.version, args.offline, pins, output / 'cargo-fetch.log')
     summary[setup_line] = '\nPrepared the pinned editor and Rust dependencies.'
-    results = [qualify_case(args, row, editor, pins, checkout, output, summary) for row in rows]
+    if args.failure_control:
+        expected = run_failure_control(args, editor, checkout, output, summary)
+    else:
+        rows = [row for row in reviewed_seeds(SEEDS) if args.players in (None, row['players'])]
+        results = [qualify_case(args, row, editor, pins, checkout, output, summary) for row in rows]
     require_unchanged('checkout', checkout, git_identity())
     require_unchanged('nightly source manifests', identities, {path: digest(path) for path in identities})
+    if args.failure_control:
+        summary[-1] = f'\nFailed as intended on both fresh runs. First divergence: `{expected}`.'
+        return 1
     print(f'nightly P2P {args.version}: {sum(results)}/{len(results)} reviewed seed workloads verified', flush=True)
     return 0 if all(results) else 1
 
@@ -167,6 +227,8 @@ def main():
     parser.add_argument('--version', choices=('4.3', '4.7.2'))
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--players', type=int, choices=range(2, 9), help='reproduce a single workload')
+    parser.add_argument('--failure-control', action='store_true', help='run the intentionally failing confirmed-prefix control')
+    parser.add_argument('--scenario', type=Path, help='replay a saved failure-control schedule')
     parser.add_argument('--offline', action='store_true')
     sealing = parser.add_mutually_exclusive_group()
     sealing.add_argument('--defer-seal', action='store_true', help='leave final artifact publication to a later workflow step')
@@ -174,25 +236,34 @@ def main():
     args = parser.parse_args()
     output = args.output.resolve()
     if args.seal_only:
-        if args.version or args.players or args.offline:
+        if args.version or args.players or args.offline or args.failure_control or args.scenario:
             parser.error('--seal-only accepts only --output')
         seal(output)
         return 0
     if not args.version:
         parser.error('--version is required to run workloads')
-    output.mkdir(parents=True)
-    summary = [f'## Nightly rotating-loss P2P on Godot {args.version}\n']
-    checkpoint(output, summary)
+    if (args.scenario and not args.failure_control) or (args.failure_control and args.players is not None):
+        parser.error('--scenario requires --failure-control, which cannot be combined with --players')
+    workload = 'P2P failure control' if args.failure_control else 'rotating-loss P2P'
+    summary = [f'## Nightly {workload} on Godot {args.version}\n']
     try:
-        return run(args, output, summary)
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        print(f'nightly P2P setup or evidence failed: {error}', file=sys.stderr)
-        summary.append(f'\nSetup or evidence verification failed ({type(error).__name__}). See the job log.')
-        return 1
-    finally:
+        output.mkdir(parents=True)
+        checkpoint(output, summary)
+        try:
+            status = run(args, output, summary)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            print(f'nightly P2P setup or evidence failed: {error}', file=sys.stderr)
+            summary.append(f'\nSetup or evidence verification failed ({type(error).__name__}). See the job log.')
+            status = 2 if args.failure_control else 1
         checkpoint(output, summary)
         if not args.defer_seal:
             seal(output)
+    except (OSError, ValueError) as error:
+        print(f'nightly P2P evidence publication failed: {error}', file=sys.stderr)
+        return 2 if args.failure_control else 1
+    if args.failure_control and status == 1:
+        print(f'{args.version}: {summary[-1].strip()}', flush=True)
+    return status
 
 
 if __name__ == '__main__':
