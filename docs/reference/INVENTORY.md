@@ -143,8 +143,9 @@ three sources at the pinned Fortress revision. These scopes advance
 With four snapshot slots and check distance two, the public expert test
 reaches frame six and loads `S(4)` from the slot first used for `S(0)`.
 Acknowledging a request from the first batch returns `STALE_REQUEST` and
-leaves LOAD active. The complete reader restores bytes `01020304`, and the
-ordered continuation reaches frame seven with bytes `01020304050607`.
+leaves LOAD active. The complete reader restores bytes `01020304`.
+The frame stays at six through every outstanding request and reaches seven
+after the final acknowledgement, with bytes `01020304050607`.
 Reading three of the four saved bytes and acknowledging success reports
 `SNAPSHOT_FAILED` at LOAD frame four. The reader expires, the session stays
 at frame six and the batch exposes no further requests.
@@ -159,7 +160,7 @@ python3 scripts/reference/inventory.py
 ```
 
 Godot 4.3 and 4.7.2 each passed 33 cases in both fresh runs. The wrapped LOAD
-case checked 138 assertions per run. A local control that accepted unread
+case checked 145 assertions per run. A local control that accepted unread
 bytes returned `OK` at the incomplete LOAD acknowledgement, then published
 frame seven with five additional requests. The test rejected that run.
 

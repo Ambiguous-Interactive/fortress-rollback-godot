@@ -139,6 +139,8 @@ func _wrapped_load(context: RefCounted) -> void:
 			var requests: Array[Vector2i] = []
 			var request: Types.Request = opened.batch.next_request()
 			while request != null:
+				if frame == 6:
+					context.equal(session.status().current_frame, 6, "outstanding batch keeps the previous frame")
 				requests.append(Vector2i(request.kind, request.frame))
 				if first_batch_id == -1:
 					first_batch_id = request.batch_id
