@@ -460,6 +460,15 @@ xvfb-run() {
                 with self.subTest(job=name):
                     self.assertIn('prepare_ubuntu_apt.sh', joined)
 
+    def test_nightly_seeded_p2p_runs_both_pins_and_uploads_failure_evidence(self):
+        block = '\n'.join(job_blocks(active_lines(read(NIGHTLY)))['seeded-p2p'])
+        self.assertIn('version: ["4.3", "4.7.2"]', block)
+        self.assertIn('!inputs.webkit_recording', block)
+        self.assertIn('nightly_p2p.py --version "$GODOT_VERSION"', block)
+        self.assertNotIn('--players', block)
+        self.assertIn('timeout-minutes: 100', block)
+        self.assertRegex(block, r'(?s)actions/upload-artifact@[^\n]+\s+if: always\(\).*nightly-p2p-')
+
     def test_nightly_mixed_browser_jobs_run_asymmetric_recording(self):
         transport = '\n'.join(job_blocks(active_lines(read(NIGHTLY)))['signalfish'])
         step = transport.split('      - name: Verify real browser WebRTC on the pinned engine\n', 1)[1].split('      - name:', 1)[0]
