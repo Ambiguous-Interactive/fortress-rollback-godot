@@ -91,7 +91,8 @@ func run(host: Node, evidence: Dictionary) -> bool:
 		code_rows.append(result.code)
 		if result.code != Direct.Code.WRONG_STATE or result.sent != 0 or result.received != 0 or result.activity != 0 \
 			or status.pending_packets != 0 or status.pending_bytes != 0 or status.received_packets != 0 or status.received_bytes != 0 \
-			or status.rejected != rejected or not client.is_connected_to_server() or not client.is_authenticated():
+			or status.rejected != rejected or not client.is_connected_to_server() or not client.is_authenticated() \
+			or not JavaScriptBridge.eval("window.fortressGenerationSocketOpen()"):
 			return _fail(host, "poll")
 	var after: Dictionary = _snapshot(host)
 	if before != after:
@@ -100,7 +101,8 @@ func run(host: Node, evidence: Dictionary) -> bool:
 		"room": room, "initial": initial.generation, "replacement": plans[1].generation,
 		"roster": roster, "plan_peers": plan_peers, "joined": joined[0],
 		"initial_revision": initial.lifetime_revision, "retired_revision": final.lifetime_revision,
-		"retired_codes": code_rows, "frame": after.frame, "confirmed": after.confirmed, "latest_remote": latest_remote, "state": after.state.hex_encode(),
+		"retired_codes": code_rows, "signaling_open": bool(JavaScriptBridge.eval("window.fortressGenerationSocketOpen()")),
+		"frame": after.frame, "confirmed": after.confirmed, "latest_remote": latest_remote, "state": after.state.hex_encode(),
 	}
 	return true
 

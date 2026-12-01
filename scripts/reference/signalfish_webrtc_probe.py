@@ -192,7 +192,7 @@ def validate_retired_generation(peers, rows, uuids):
     for index, row in enumerate(generations):
         codes = row.get('retired_codes')
         if (row.get('roster') != roster or row.get('plan_peers') != sorted(set(roster) - {uuids[index]})
-                or codes != [2, 2, 2] or any(type(code) is not int for code in codes)
+                or codes != [2, 2, 2] or any(type(code) is not int for code in codes) or row.get('signaling_open') is not True
                 or any(type(row.get(key)) is not int for key in ('initial_revision', 'retired_revision', 'frame', 'confirmed', 'latest_remote'))
                 or not 0 < row['initial_revision'] < row['retired_revision']
                 or row['frame'] != 41 - index or not 38 <= row['confirmed'] <= row['latest_remote'] < 40
@@ -205,7 +205,8 @@ def validate_retired_generation(peers, rows, uuids):
     if (not isinstance(packets, list) or not 1 <= len(packets) <= 8
             or any(not isinstance(packet, str) or not re.fullmatch(r'(?:[0-9a-f]{2}){45,1024}', packet) for packet in packets)
             or len(set(packets)) != len(packets) or not isinstance(held, str) or held not in packets or received.get('released') != held
-            or received.get('sent') != [] or sent.get('held') is not None or sent.get('released') is not None):
+            or received.get('sent') != [] or sent.get('held') is not None or sent.get('released') is not None
+            or received.get('handlerFence') is not True or sent.get('handlerFence') is not False):
         raise ValueError(f'{label} physical send, hold or replay invalid')
     for packet in packets:
         payload = bytes.fromhex(packet)
@@ -215,6 +216,8 @@ def validate_retired_generation(peers, rows, uuids):
 
 
 def validate_live_repeated_polls(row, late, sender, label):
+    if late.get('liveHandler') != late['original']:
+        raise ValueError(f'{label} exact input must enter the live Godot handler')
     if type(row.get('frame')) is not int or row['frame'] != 1:
         raise ValueError(f'{label} must start during prediction')
     for key in ('sent', 'received', 'consumed'):
@@ -986,7 +989,7 @@ def main():
                         'Ordinary labels use 2/4/8 peers, 40 submitted frames and 38 corrected canonical prefixes per peer. '
                         'Repeated polling and late-message checks run in the clean two-peer Chromium/Chromium room. '
                         'A public late join changes the server WebRTC generation while both original SDK clients remain signed in. '
-                        'The frozen adapters refuse the held old-generation input and require a restart. '
+                        'The old channel clears its Godot handler before close and the frozen adapters require a restart. '
                         'Recording-pressure uses two peers and 257 original frames across queue reuse with repeated synthetic direct/socket buffer refusal, '
                         'post-wrap exact-byte relay retries, real addressed server receipts and decoded original final-state recordings. '
                         'Ordinary peer-drop labels use three peers: one stops protocol service after seven inputs, while two certify a frozen sample '

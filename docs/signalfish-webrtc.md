@@ -254,12 +254,15 @@ same room. After the match confirms frame 38, one page sends an
 original frame-40 INPUT and the recipient holds it at the browser message
 listener. A third SDK client joins the finalized room through the public
 join-only operation. Both original clients stay signed in and receive the
-new server generation. The fixed roster requires an explicit restart and
-the old channels close. The recipient dispatches the exact held bytes on
-the retired channel. Three polls refuse service with empty queues and leave
-the endpoint frontiers, confirmed history and game state unchanged. The
-earlier live control admits its held bytes once through the same browser
-dispatch callback.
+new server generation on their original sockets. The fixed roster requires
+an explicit restart. The recipient verifies that Godot clears the receive
+callback observed during the live control before the first channel close
+call. Dispatching the exact
+held bytes on the retired channel yields zero calls to that callback. Three
+polls refuse service with empty queues and preserve the endpoint frontiers,
+confirmed history and game state. The earlier live control dispatches its
+held bytes through the same seam and records one Godot callback and one
+admission.
 
 The pinned server exercises this
 [late-join plan contract](https://github.com/Ambiguous-Interactive/signal-fish-server/blob/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1/src/server/ready_state_tests.rs#L2760-L2771).

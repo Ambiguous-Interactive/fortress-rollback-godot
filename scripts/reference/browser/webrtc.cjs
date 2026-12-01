@@ -119,8 +119,9 @@ async function resolveDonorHistory(pages, contexts, closeDonor) {
 
 async function replaceSdkGeneration(pages) {
   await Promise.all(pages.map(page => page.waitForFunction(() => document.body.dataset.fortressGenerationReady === 'true', null, { timeout: 30000 })));
-  await pages[1].evaluate(() => { window.fortressGenerationGo = true; });
-  await pages[0].evaluate(() => { window.fortressGenerationGo = true; });
+  for (const page of [pages[1], pages[0]]) {
+    if (!await page.evaluate(() => window.fortressArmGeneration())) throw new Error('missing original SDK signaling socket');
+  }
   await pages[1].waitForFunction(() => document.body.dataset.fortressGenerationHeld === 'true', null, { timeout: 5000 });
   await pages[0].evaluate(() => { window.fortressGenerationJoin = true; });
 }
@@ -363,19 +364,79 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     if (!record.input.local) record.input.local = iceUfrag(connection.localDescription);
     if (!record.input.remote) record.input.remote = iceUfrag(connection.remoteDescription);
   };
-  const dispatchInput = (channel, payload) => channel.dispatchEvent(new MessageEvent('message', { data: payload.buffer.slice(0) }));
+  const inputMessage = payload => new MessageEvent('message', { data: payload.buffer.slice(0) });
+  const observeInputHandler = channel => {
+    // Both pinned stock exports assign Godot's synchronous Wasm bridge to onmessage.
+    // They clear it before calling close. Preserve the browser's native setter.
+    const property = Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, 'onmessage');
+    let installed = null;
+    let detached = null;
+    let closed = null;
+    let closeObserved = false;
+    let eventBeingReplayed = null;
+    let entries = [];
+    Object.defineProperty(channel, 'onmessage', {
+      get() { return property.get.call(this); },
+      set(handler) {
+        if (typeof handler === 'function') {
+          installed = function(event) {
+            if (this === channel && event === eventBeingReplayed && entries.length < 2) {
+              const payload = readInput(event.data);
+              entries.push(payload ? hex(payload) : null);
+            }
+            return handler.call(this, event);
+          };
+          property.set.call(this, installed);
+          return;
+        }
+        const previous = property.get.call(this);
+        property.set.call(this, handler);
+        if (handler === null && installed !== null && previous === installed && property.get.call(this) === null) detached = installed;
+      },
+    });
+    const nativeClose = channel.close;
+    channel.close = function() {
+      if (this === channel && !closeObserved) {
+        closeObserved = true;
+        if (this.readyState !== 'closed' && detached === installed && this.onmessage === null) closed = detached;
+      }
+      return nativeClose.call(this);
+    };
+    return {
+      capture: () => channel.onmessage === installed ? installed : null,
+      fenced: handler => handler !== null && handler === installed && handler === closed && channel.onmessage === null,
+      replay(payload) {
+        entries = [];
+        eventBeingReplayed = inputMessage(payload);
+        try {
+          channel.dispatchEvent(eventBeingReplayed);
+          return entries;
+        } finally { eventBeingReplayed = null; }
+      },
+    };
+  };
   const generationSample = payload => {
     if (!payload || payload.length < 54) return false;
     const body = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
     return body.getInt32(44, true) + body.getUint16(52, true) === 41;
   };
   if (repeatPolls) {
-    evidence.generationInput = { sent: [], held: null, released: null };
+    let originalSocket = null;
+    window.fortressGenerationSocketOpen = () => originalSocket !== null && originalSocket.readyState === nativeSocket.OPEN;
+    window.fortressArmGeneration = () => {
+      if (originalSocket !== null || window.fortressSockets.length !== 1) return false;
+      const { socket } = window.fortressSockets[0];
+      if (socket.readyState !== nativeSocket.OPEN) return false;
+      originalSocket = socket;
+      window.fortressGenerationGo = true;
+      return true;
+    };
+    evidence.generationInput = { sent: [], held: null, released: null, handlerFence: false };
     window.fortressGenerationChannelsClosed = () => window.fortressResources.channels.length === 3
       && window.fortressResources.channels.every(channel => channel.readyState === 'closed')
       && window.fortressResources.connections.every(connection => connection.connectionState === 'closed')
-      && window.fortressSockets.some(record => record.socket.readyState === WebSocket.OPEN);
-    evidence.lateInput = { original: null, live: null, afterClose: null };
+      && window.fortressGenerationSocketOpen();
+    evidence.lateInput = { original: null, live: null, liveHandler: null, afterClose: null };
     window.fortressPollTeardownClosed = () => window.fortressResources.channels.every(channel => channel.readyState === 'closed')
       && window.fortressResources.connections.every(connection => connection.connectionState === 'closed')
       && window.fortressSockets.length > 0 && window.fortressSockets.every(record => record.socket.readyState === WebSocket.CLOSED);
@@ -418,22 +479,28 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
       console.log('RTC_STATE', JSON.stringify({ id: channel.id, state: this.connectionState })); });
     this.addEventListener('iceconnectionstatechange', () => { record.iceConnectionState = this.iceConnectionState; });
     evidence.channels.push(record);
+    const receiver = repeatPolls && channel.id === 3 ? observeInputHandler(channel) : null;
+    let liveReceiverHandler = null;
     channel.addEventListener('message', event => {
-      if (repeatPolls && channel.id === 3) {
+      if (receiver) {
         const payload = readInput(event.data);
         if (payload && event.isTrusted && evidence.lateInput.original === null && channel.readyState === 'open') {
           const original = payload.slice();
           evidence.lateInput.original = hex(original);
           if (index === 1) {
+            const handler = receiver.capture();
             window.fortressReleaseLiveInput = () => {
-              if (channel.readyState !== 'open' || evidence.lateInput.live !== null) return false;
-              dispatchInput(channel, original);
-              return evidence.lateInput.live === evidence.lateInput.original;
+              if (channel.readyState !== 'open' || !handler || receiver.capture() !== handler || evidence.lateInput.live !== null) return false;
+              const entries = receiver.replay(original);
+              evidence.lateInput.liveHandler = entries.length === 1 ? entries[0] : null;
+              if (evidence.lateInput.live !== evidence.lateInput.original || evidence.lateInput.liveHandler !== evidence.lateInput.original) return false;
+              liveReceiverHandler = handler;
+              return true;
             };
           }
           window.fortressReplayClosedInput = () => {
             if (!window.fortressPollTeardownClosed() || evidence.lateInput.afterClose !== null) return false;
-            dispatchInput(channel, original);
+            receiver.replay(original);
             return evidence.lateInput.afterClose === evidence.lateInput.original;
           };
         }
@@ -447,12 +514,15 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
             event.stopImmediatePropagation();
             if (generation.held === null) {
               const original = payload.slice();
+              const handler = receiver.capture();
               generation.held = hex(original);
               document.body.dataset.fortressGenerationHeld = 'true';
               window.fortressReleaseRetiredInput = () => {
-                if (!window.fortressGenerationChannelsClosed() || generation.released !== null) return false;
-                dispatchInput(channel, original);
-                return generation.released === generation.held;
+                if (!window.fortressGenerationChannelsClosed() || handler !== liveReceiverHandler || !receiver.fenced(handler)
+                  || generation.released !== null) return false;
+                const entries = receiver.replay(original);
+                generation.handlerFence = entries.length === 0 && receiver.fenced(handler);
+                return generation.handlerFence && generation.released === generation.held;
               };
             }
           }

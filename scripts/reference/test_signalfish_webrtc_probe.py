@@ -66,7 +66,8 @@ def evidence(faults):
             body += struct.pack('<IB', 1, source * 31 + 1)
             payload = (INPUT_HEADER + bytes([2]) * 16 + hashlib.sha256(uuids[source].encode()).digest()[:8]
                        + struct.pack('<QI', source + 1, len(body)) + body).hex()
-            peer['rtc']['lateInput'] = {'original': payload, 'live': payload if index == 1 else None, 'afterClose': payload}
+            live = payload if index == 1 else None
+            peer['rtc']['lateInput'] = {'original': payload, 'live': live, 'liveHandler': live, 'afterClose': payload}
             if index == 1:
                 peer['result']['records'][0]['repeat_polls'].update(frame=1, sent=[1, 0, 0], received=[1, 0, 0], consumed=[1, 0, 0],
                                                                   admitted=[{'sender': uuids[source], 'payload': payload, 'code': 0}])
@@ -76,12 +77,12 @@ def evidence(faults):
                 'initial': '20000000-0000-0000-0000-000000000000',
                 'replacement': '30000000-0000-0000-0000-000000000000',
                 'roster': [*uuids, joined], 'joined': joined, 'plan_peers': [uuids[source], joined],
-                'retired_codes': [2, 2, 2], 'initial_revision': 2, 'retired_revision': 3,
+                'retired_codes': [2, 2, 2], 'signaling_open': True, 'initial_revision': 2, 'retired_revision': 3,
                 'frame': generation_frame, 'confirmed': 38, 'latest_remote': 39, 'state': struct.pack('<III', generation_frame, 0, 0).hex(),
             }
             peer['rtc']['generationInput'] = {'sent': [generation_packet] if index == 0 else [],
                                               'held': generation_packet if index == 1 else None,
-                                              'released': generation_packet if index == 1 else None}
+                                              'released': generation_packet if index == 1 else None, 'handlerFence': index == 1}
             peer['rtc']['teardown'].update(websockets_created=2 - index, websockets=2 - index)
             peer['rtc']['channels'][2]['maximumBuffered'] = 76
     return {'passed': True, 'browser': 'chromium/chromium', 'version': '141', 'browser_instances': 2, 'faults': faults, 'corrupt': False, 'records': records, 'errors': []}
@@ -464,6 +465,7 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
             (('result', 'records', 0, 'repeat_polls', 'consumed'), [1, 1, 0]),
             (('result', 'records', 0, 'repeat_polls', 'admitted'), []),
             (('rtc', 'lateInput', 'live'), None),
+            (('rtc', 'lateInput', 'liveHandler'), None),
             (('result', 'records', 0, 'repeat_polls', 'closed_codes'), [2, 0, 2]),
             (('rtc', 'lateInput', 'original'), ''),
             (('rtc', 'lateInput', 'afterClose'), '00'),
@@ -501,6 +503,8 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
             (('result', 'records', 0, 'repeat_polls', 'generation', 'latest_remote'), 40),
             (('rtc', 'generationInput', 'held'), None),
             (('rtc', 'generationInput', 'released'), 'ff'),
+            (('rtc', 'generationInput', 'handlerFence'), False),
+            (('result', 'records', 0, 'repeat_polls', 'generation', 'signaling_open'), False),
         ]
         for path, value in changes:
             changed = copy.deepcopy(original)
