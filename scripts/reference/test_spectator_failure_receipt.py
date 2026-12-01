@@ -4,6 +4,7 @@ from functools import partial
 from hashlib import sha256
 import json
 from pathlib import Path
+import signal
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -18,6 +19,39 @@ import spectator_browser
 
 
 class SpectatorFailureReceiptTests(unittest.TestCase):
+    # Value: protects=startup failure closes a pending receipt without overwriting a terminal worker verdict;
+    # fails_when=an interrupted dispatch leaves its placeholder or replaces worker evidence; why_new=the worker has not necessarily started; seam=standalone CLI
+    def test_standalone_dispatch_preserves_worker_evidence(self):
+        worker_failure = {'passed': False, 'phase': 'browser', 'failure': 'owned browser cancelled', 'logs': {'browser.log': 'worker-digest'}}
+        worker_success = {'passed': True, 'result': {'verified': True}}
+        for terminal, interrupted in ((None, True), (None, False), (worker_failure, True), (worker_success, True)):
+            with self.subTest(terminal=terminal, interrupted=interrupted), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory)
+                receipt = output / 'spectator-live.json'
+                launcher.publish(receipt, {'passed': True, 'stale': True})
+                argv = ['--godot', 'unused', '--browser-viewer', '--server', 'unused', '--server-source', 'unused',
+                        '--build-receipt', 'unused', '--output', directory]
+
+                def dispatch(*_args, **_options):
+                    self.assertEqual(json.loads(receipt.read_text()), {'passed': False, 'failure': 'in_progress'})
+                    if terminal is not None:
+                        launcher.publish(receipt, terminal)
+                    if interrupted:
+                        signal.raise_signal(signal.SIGTERM)
+                    raise RuntimeError('executor unavailable')
+
+                with (mock.patch.object(launcher, 'prepare_browser_downloads') as preflight,
+                      mock.patch.object(launcher, 'run_waves', side_effect=dispatch)):
+                    error, reason = (SystemExit, '143') if interrupted else (RuntimeError, 'executor unavailable')
+                    with self.assertRaisesRegex(error, reason):
+                        launcher.main(argv)
+                preflight.assert_called_once()
+                report = json.loads(receipt.read_text())
+                if terminal is None:
+                    self.assertEqual((report['passed'], report['phase'], report['failure']), (False, 'setup', reason))
+                else:
+                    self.assertEqual(report, terminal)
+
     # Value: protects=browser workers never start uncached downloads; fails_when=a missing input reaches HTTP after worker dispatch;
     # why_new=foreground preparation can succeed before a cache entry disappears; seam=real archive fetch
     def test_browser_worker_missing_archive_fails_offline(self):

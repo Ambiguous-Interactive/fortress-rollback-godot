@@ -152,14 +152,19 @@ def main(argv=None):
     args.output.mkdir(parents=True, exist_ok=True)
     receipt = args.output / 'spectator-live.json'
     with parser.claim_output(args.output), cancel_on_interrupt():
-        publish(receipt, {'passed': False, 'failure': 'in_progress'})
-        if not args.offline:
-            try:
+        pending = {'passed': False, 'failure': 'in_progress'}
+        publish(receipt, pending)
+        try:
+            if not args.offline:
                 prepare_browser_downloads(load_manifest(), godot=args.godot)
-            except BaseException as failure:
-                publish(receipt, {'passed': False, 'failure': str(failure) or type(failure).__name__, **attempt_evidence(args), 'logs': {}})
-                raise
-        run_waves((('spectator',),), lambda _cell, cancel: run(args, cancel), inline_single=False)
+            run_waves((('spectator',),), lambda _cell, cancel: run(args, cancel), inline_single=False)
+        except BaseException as failure:
+            try:
+                if json.loads(receipt.read_text()) == pending:
+                    publish(receipt, {'passed': False, 'failure': str(failure) or type(failure).__name__, **attempt_evidence(args), 'logs': {}})
+            except (OSError, ValueError) as diagnostic_failure:
+                failure.add_note(f'could not finalize pending spectator receipt: {diagnostic_failure}')
+            raise
 
 
 def run_cell(argv, cancel, *, shared_host=False):
