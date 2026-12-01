@@ -345,6 +345,11 @@ jobs:
           version="${{ matrix.version }}"
           editor=".cache/reference/editors/$version/Godot_v${version}-stable_linux.x86_64"
           python3 scripts/oracle/rollback_formal.py --godot "$editor" --output ".cache/reference/results/nightly-rollback-formal-$version"
+      - name: Check observed pacing against the pinned models
+        run: |
+          version="${{ matrix.version }}"
+          editor=".cache/reference/editors/$version/Godot_v${version}-stable_linux.x86_64"
+          python3 scripts/oracle/pacing_formal.py --godot "$editor" --output ".cache/reference/results/nightly-pacing-formal-$version"
       - name: Exhaust the bounded prediction schedules
         run: |
           version="${{ matrix.version }}"
