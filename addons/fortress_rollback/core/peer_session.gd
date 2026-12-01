@@ -1076,7 +1076,9 @@ func _collect_events(local_close: bool = false) -> void:
 ## The coordinated drop of a departed peer owns the agreement state.
 ## The peer session keeps the transport, the simulation and the publication.
 func _drop_peer(index: int, reason: Variant = 0) -> bool:
-	return _drops.observed(self, index, reason)
+	var accepted: bool = _drops.observed(self, index, reason)
+	_refresh_frame_advantage()
+	return accepted
 
 
 ## A pending coordinated drop holds the match until the survivors agree the frozen frame.
@@ -1091,6 +1093,15 @@ func _is_dropped(index: int) -> bool:
 ## A departed peer is gone from the match; a dropped peer is gone and frozen.
 func _is_gone(index: int) -> bool:
 	return _drops.is_gone(_ids[index].hex_encode())
+
+
+func _refresh_frame_advantage() -> void:
+	const NO_REMOTE_ADVANTAGE: int = -2147483648
+	var greatest_advantage: int = NO_REMOTE_ADVANTAGE
+	for index: int in range(_ids.size()):
+		if not _is_gone(index):
+			greatest_advantage = maxi(greatest_advantage, _endpoint(index)._average_frame_advantage())
+	_frames_ahead = 0 if greatest_advantage == NO_REMOTE_ADVANTAGE else greatest_advantage
 
 
 func _publish_event(event: Dictionary) -> void:
@@ -1126,12 +1137,7 @@ func _service_controls(now_us: int, send_reports: bool) -> int:
 		return I.Code.TERMINATED
 	var current: int = _core.status().current_frame
 	if send_reports:
-		const NO_REMOTE_ADVANTAGE: int = -2147483648
-		var greatest_advantage: int = NO_REMOTE_ADVANTAGE
-		for index: int in range(_ids.size()):
-			if not _is_gone(index):
-				greatest_advantage = maxi(greatest_advantage, _endpoint(index)._average_frame_advantage())
-		_frames_ahead = 0 if greatest_advantage == NO_REMOTE_ADVANTAGE else greatest_advantage
+		_refresh_frame_advantage()
 	if send_reports and current > _next_wait and _frames_ahead >= 3:
 		_next_wait = current + 60
 		_publish_event({"kind": "wait_recommendation", "skip_frames": _frames_ahead})

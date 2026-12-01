@@ -40,9 +40,10 @@ ping token is this endpoint's own elapsed integer milliseconds, and every echo
 resolves the gauge statelessly with a saturating subtraction, so lost,
 reordered, duplicated or stale-era replies cannot freeze the reported RTT at an
 earlier sample; a pong wider than the clock range measures zero and the next
-report corrects it. On a step, `network_status().frames_ahead` and
-`diagnostics().frames_ahead` report the largest signed average from the
-remaining remote endpoints, or zero when none remain. A `wait_recommendation`
+report corrects it. A step or a remote departure refreshes the largest signed
+average from the remaining remote endpoints. Both `network_status().frames_ahead`
+and `diagnostics().frames_ahead` report zero as soon as the last remote leaves.
+A `wait_recommendation`
 event carries `skip_frames`. Applications choose how to pace local frame
 submission. The library does not sleep.
 
