@@ -275,7 +275,12 @@ def executed_suite_cases(bundle, origin: str) -> tuple[set, list[str]]:
                 raise ValueError("native run records are incomplete or differ from the declared seed")
     except ValueError as error:
         return set(), [f"{origin}: {error}"]
-    return {(record["suite"], record["case"]) for record in runs[0]["result"]["records"]}, []
+    observed_inventory = {}
+    for record in runs[0]["result"]["records"]:
+        observed_inventory.setdefault(record["suite"], []).append(record["case"])
+    if "case_inventory" in bundle and bundle["case_inventory"] != observed_inventory:
+        return set(), [f"{origin}: native run differs from the recorded case inventory"]
+    return {(suite, case) for suite, cases in observed_inventory.items() for case in cases}, []
 
 
 def missing_native_cases(executed, suite, required):

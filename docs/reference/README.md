@@ -305,8 +305,9 @@ receipt for the checkout commit and pins. Verify it from a clean checkout of
 the recorded commit. For native Godot tests, the receipt
 must show two matching fresh runs on the declared engine and seed. Each run
 must include the mapped case or every independently listed case in a mapped
-suite. The producer and verifier check every shard’s completion marker against
-the stored results. Pass
+suite. The producer and verifier check each shard’s completion marker against
+the stored results. When the launcher records its case inventory, both runs
+must match that inventory. Pass
 `--godot` for the executable that lists native cases on that engine gate.
 
 A Python unittest mapping names a tracked test file or an exact

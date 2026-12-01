@@ -171,6 +171,18 @@ class CoverageVerifierTests(unittest.TestCase):
                 self.assertEqual(count, 0)
                 self.assertTrue(any(expected in reason for reason in reasons), reasons)
 
+    def test_native_receipt_requires_every_case_in_recorded_inventory(self):
+        for cases, accepted in ((['loss_ack', 'ownership'], True), (['loss_ack'], False)):
+            with self.subTest(cases=cases), tempfile.TemporaryDirectory() as folder:
+                artifact = self.receipt_bytes(cases, case_inventory={SUITE: ['loss_ack', 'ownership']})
+                ledger, bundle, artifacts = self.make_bundle(folder, results=[self.result(artifact_bytes=artifact)])
+                (artifacts / 'run-queue.json').write_bytes(artifact)
+                verified, reasons, count = self.verify(ledger, bundle, artifacts)
+                self.assertEqual(verified, accepted, reasons)
+                self.assertEqual(count, int(accepted))
+                if not accepted:
+                    self.assertTrue(any('differs from the recorded case inventory' in reason for reason in reasons), reasons)
+
     def test_suite_claim_requires_all_registered_cases_in_its_receipt(self):
         decisions = {'fortress:src/queue.rs': {'status': 'covered', 'applicability': 'supported', 'port_test_ids': [SUITE]}}
         for cases, expected in ((['loss_ack'], False), (['loss_ack', 'ownership'], True)):
