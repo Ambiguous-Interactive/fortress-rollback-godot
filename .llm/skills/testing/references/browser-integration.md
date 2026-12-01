@@ -99,10 +99,10 @@ checksum-free playback must never imply verification. Separate host input closur
 Exercise missing-input feedback after actual playback as well as at startup; distinguish contiguous gaps from deliberate viewing delay.
 To qualify immediate disconnect callbacks, attempt buffered gameplay before explicit adapter polling;
 polling can repair a missing callback and hide the lifetime defect. Disable that callback alone as a control.
-
 Verify the real method list and exported interface before writing engine doubles. Inspect browser options and resulting channel properties.
 For a route cut, verify trusted failure from either ICE API on the selected connection. Verify peer-connection failure separately.
 Group dependent browser observers in one init script; separate registration calls do not define execution order.
+Bind late-input retirement to the same handler that admitted the live control. Record the first physical close and original signaling socket.
 Retain RefCounted targets when replaying captured old callbacks; select only bindings from the original owner.
 Challenge foreign packet rejection at a later clock through the shared session; same-time samples can hide clock mutation.
 
