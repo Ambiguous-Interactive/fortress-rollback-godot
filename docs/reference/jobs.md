@@ -127,13 +127,11 @@ shapes rather than a delta: the grouped pre-change run 44204943160 ran
 the branch dispatch at `d9c07a7` (run 44221042233, all six SignalFish legs
 green) ran 400s/316s/333s/350s. The controlled local A/B above carries the
 causal claim, exactly as this file's methodology notes treat single-run
-comparisons of changing trees. Within the page
-budget, running rooms concurrently is infeasible for the labels that own
-most of the wall: a three-room label's own rooms hold 2+4+8 = 14 live
-pages, more than the whole eight-page budget, so its rooms stay serial
-inside their process and the delivered reduction overlaps labels instead
-(`clean`/`faults` are therefore unchanged, as the second local row and
-their exclusive waves predict).
+comparisons of changing trees. Running all three rooms together needs
+2+4+8 = 14 live pages, above the eight-page budget. The two- and four-player
+rooms could overlap at six pages. The implemented schedule runs each label's
+rooms serially and overlaps eligible labels. `clean` and `faults` each
+occupy an exclusive wave, as measured in the table.
 
 ### Hosted warm-cache qualification
 
@@ -322,7 +320,7 @@ Chromium 4.3 parts 1/2 took 16m16s/9m46s; 4.7.2 parts 1/2 took 14m32s/7m32s.
 The longest ownership job was 16m16s, compared with 24m52s in the earlier run.
 These are observed job times across changing inventories, not a controlled speedup measurement.
 All 24 jobs summed to 233m58s. The expanded inventory is not comparable with the original 66-minute target.
-Reducing total work without removing coverage remains tracked in #148 and #164.
+Reducing total work without removing coverage remains tracked in #148.
 
 ## Measured negative control: stat-keyed digest reuse is unsound
 
