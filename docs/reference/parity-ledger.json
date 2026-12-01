@@ -2272,6 +2272,27 @@
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
       "scopes": {
+        "idle-control-timers": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_endpoint_lifecycle.gd::strict_timers"
+          ],
+          "rationale": "Running link quality and byte-idle keepalive timers fire strictly after their intervals. A quality send refreshes send time before the idle check.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-running-liveness-audit",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            1665,
+            2225,
+            2417,
+            2439,
+            7657
+          ],
+          "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
+          "status": "covered"
+        },
         "post-start-input-gap": {
           "applicability": "supported",
           "port_test_ids": [
@@ -2286,6 +2307,45 @@
           "source_markers": [
             12364,
             12439
+          ],
+          "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
+          "status": "covered"
+        },
+        "receive-refresh-and-resume": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_endpoint_lifecycle.gd::liveness"
+          ],
+          "rationale": "A correctly bound, admitted packet renews running-link liveness and consumes an outstanding warning once. A stale connection does neither. ACK relevance is evaluated after liveness.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-running-liveness-audit",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            2502,
+            3163,
+            5025,
+            5055,
+            5192
+          ],
+          "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
+          "status": "covered"
+        },
+        "running-silence-thresholds": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_endpoint_lifecycle.gd::strict_timers"
+          ],
+          "rationale": "A running link warns once and reports disconnect only strictly after the respective silence boundaries. The warning carries the configured margin in milliseconds.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-running-liveness-audit",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            1665,
+            7420
           ],
           "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
           "status": "covered"
@@ -2680,6 +2740,27 @@
       ],
       "rationale": "Scoped confirmed-frontier reconciliation resolved in #373: the reported frontier follows the pinned upstream's lazily folded connect statuses, a runtime raise stamps the local slot to its padded last_added frame, and the mesh confirmation limit re-derives after every fold-input mutation; docs/peer-session.md records the contract and names the out-of-scope relay-floor round and pending-reactivation qualifications. Whole-family semantic audit remains pending.",
       "review": null,
+      "scopes": {
+        "default-player-timeout": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_driver_lifecycle_parity.gd::interrupted_recovery_expiry"
+          ],
+          "rationale": "Default halt policy publishes a remote disconnect and stops forward gameplay when the remote player times out. This scope covers player presence and the public terminal outcome in the two-peer case.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-running-liveness-audit",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            13921,
+            13955,
+            16894
+          ],
+          "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
+          "status": "covered"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/sessions/p2p_spectator_session.rs": {
@@ -2691,6 +2772,26 @@
       "rationale": "Scoped startup relation audited in #203: actual pinned Rust/Godot delivery, backlog and catch-up cycles agree for capacities 2/3 and speeds 1/2. Original NULL-frame model counterexample retained; two anchored predicates repaired only in a derived model. Buffered single-host timeout audited for #47: pre-expiry playback matches, Godot stops immediately at its deadline, and Rust drains the buffered prefix before SpectatorStreamEnded. Whole-family semantic audit remains pending; see docs/spectators.md.",
       "review": null,
       "scopes": {
+        "last-host-silence-tail": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_spectator_stream.gd::host_observation",
+            "res://tests/unit/test_spectator_stream.gd::clean_tail"
+          ],
+          "rationale": "On last-host silence Rust expires strictly after the deadline and drains the buffered prefix. Godot expires at equality and stops playback immediately, retaining buffered-tail completion for authenticated END.",
+          "review": {
+            "evidence": "docs/spectators.md#buffered-host-timeout",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            505,
+            764,
+            2235
+          ],
+          "source_sha256": "4c1fc37552bb6ad2dba3a479ac890ffd924dfd36d774d307933aaf777e3350a8",
+          "status": "intentional-divergence"
+        },
         "single-host-startup": {
           "applicability": "supported",
           "port_test_ids": [

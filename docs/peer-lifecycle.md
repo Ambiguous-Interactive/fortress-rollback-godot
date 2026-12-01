@@ -16,10 +16,11 @@ and draining packets, events and transitions while simulation stalls.
 | --- | --- |
 | Quality report every 200000 microseconds | Exchange a full timestamp token and integer frame advantage. |
 | Keepalive after 200000 microseconds without sends | Keep an idle link observable. Input and control sends postpone it. |
-| Notify after 500000 microseconds without accepted traffic | Publish `network_interrupted` with remaining timeout milliseconds. |
+| Notify after 500000 microseconds without accepted traffic | Publish `network_interrupted` with the configured warning-to-timeout margin in milliseconds. |
 | Timeout after 2000000 microseconds without accepted traffic | Publish `disconnected` and halt the fixed-membership session. |
 
-Timers fire strictly after their interval. Accepted traffic from the negotiated
+Timers fire strictly after their interval. A delayed warning still carries the
+configured margin. Accepted traffic from the negotiated
 connection refreshes liveness. Wrong-source, wrong-era and malformed packets
 cannot refresh it. Traffic after an interruption publishes `network_resumed`.
 A terminated session cannot resume; create a new session and synchronize again.
