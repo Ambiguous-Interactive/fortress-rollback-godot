@@ -81,6 +81,18 @@ Stale reports outside retained comparison history are ignored.
 remote peer. It counts retained reports actually compared with equal local
 checksums, so applications can distinguish verification from transmission.
 
+The `minimum_mesh_checksums` case sets interval and capacity to one in
+a three-peer production mesh. It holds one direction's first checksum
+reports while the other remote keeps comparing. It delivers newer reports
+first, then releases the old reports in reverse order after their frames
+expire. The case checks that those receipts leave the comparison inventory
+intact and that every directed link completes real comparisons.
+
+```sh
+python3 scripts/run_godot_tests.py --godot "$editor" \
+  --suite res://tests/unit/test_peer_lifecycle.gd --filter minimum_mesh_checksums --seed 1701
+```
+
 ## Closure and bounds
 
 A successful local close stores `TERMINATED`. Remote loss and genuine event
