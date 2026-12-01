@@ -176,7 +176,9 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     if(membership && membershipOutput && membershipRows[role]<64){
       membershipRows[role]++;
       try {
-        fs.appendFileSync(membershipOutput,JSON.stringify({role,...JSON.parse(membership[1])})+'\n');
+        const observation=JSON.parse(membership[1]);
+        if(!observation || typeof observation!=='object' || Array.isArray(observation)) throw new Error('Malformed membership observation.');
+        fs.appendFileSync(membershipOutput,JSON.stringify({...observation,role})+'\n');
       } catch(error) {
         stop(new Error('Could not record seated membership trace.',{cause:error}));
       }

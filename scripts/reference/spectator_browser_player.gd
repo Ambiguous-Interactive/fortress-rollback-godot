@@ -40,7 +40,7 @@ var pending_packets: Array[Peer.Packet] = []
 var config: Config = Config.new()
 var errors: Array[String] = []
 var trace_membership: bool = false
-var trace_previous_poll_us: int = 0
+var trace_previous_poll_us: int = -1
 var trace_window_us: int = 0
 var trace_polls: int = 0
 var trace_max_gap_us: int = 0
@@ -58,15 +58,18 @@ func _process(_delta: float) -> void:
 	if client != null:
 		if trace_membership:
 			var now: int = _now()
-			trace_max_gap_us = maxi(trace_max_gap_us, now - trace_previous_poll_us)
+			if trace_previous_poll_us < 0:
+				trace_window_us = now
+			else:
+				trace_max_gap_us = maxi(trace_max_gap_us, now - trace_previous_poll_us)
 			trace_previous_poll_us = now
 			trace_polls += 1
-			if now - trace_window_us >= 1000000:
-				_trace_membership("poll")
-				trace_window_us = now
-				trace_polls = 0
-				trace_max_gap_us = 0
 		client.poll()
+		if trace_membership and trace_previous_poll_us - trace_window_us >= 1000000:
+			_trace_membership("poll")
+			trace_window_us = trace_previous_poll_us
+			trace_polls = 0
+			trace_max_gap_us = 0
 	if not completed and _now() >= 55000000:
 		_fail("seated browser absolute watchdog")
 

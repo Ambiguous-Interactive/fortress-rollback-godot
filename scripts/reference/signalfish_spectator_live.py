@@ -25,6 +25,7 @@ from spectator_control import Control
 import host_capacity
 import owned_process
 import spectator_browser
+import spectator_membership
 from browser.phase_timings import elapsed_us
 from browser.webrtc_import import freeze_after_import
 from browser.webrtc_runner import cancel_on_interrupt, run_waves
@@ -207,6 +208,10 @@ def retire(failures, owner, close):
         failures.append((owner, failure))
 
 
+def has_membership_trace(args):
+    return args.browser_viewer and args.browser_fault is None and args.late_signal is None and args.acceptance_delay_ms is None
+
+
 def run(args, cancel=None, *, shared_host=False):
     started = time.monotonic_ns()
     receipt = args.output / 'spectator-live.json'
@@ -218,7 +223,7 @@ def run(args, cancel=None, *, shared_host=False):
         for name in LOGS:
             (args.output / name).unlink(missing_ok=True)
             started_logs.append(name)
-        membership_log = args.output / spectator_browser.MEMBERSHIP_LOG
+        membership_log = args.output / spectator_membership.MEMBERSHIP_LOG
         membership_log.unlink(missing_ok=True)
         started_logs.append(membership_log.name)
         with ExitStack() as scratch:
@@ -234,7 +239,8 @@ def run(args, cancel=None, *, shared_host=False):
         evidence['phase'] = 'publication'
         evidence['logs'] = {name: digest(args.output / name) for name in LOGS
                             if name == 'server.log' or name.startswith('browser') == args.browser_viewer}
-        if membership_log.is_file():
+        if has_membership_trace(args):
+            evidence['membership'] = spectator_membership.verify(args.output)
             evidence['logs'][membership_log.name] = digest(membership_log)
         if args.browser_viewer:
             evidence['witness_wall_us'] = elapsed_us(started)
@@ -298,6 +304,7 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
     if args.browser_viewer:
         sources.update({name: ROOT / 'scripts/reference' / name for name in spectator_browser.FILES})
         sources['browser_launcher'] = ROOT / 'scripts/reference/spectator_browser.py'
+        sources['membership_verifier'] = ROOT / 'scripts/reference/spectator_membership.py'
         sources['phase_timings'] = ROOT / 'scripts/reference/browser/phase_timings.py'
         sources['browser_lifecycle'] = ROOT / 'scripts/reference/spectator_lifecycle.py'
         sources['browser_controller'] = ROOT / 'scripts/reference/browser/spectator.cjs'
@@ -434,7 +441,7 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
         elif inventory(authored_paths) != staged_authored:
             raise ValueError('staged native sources changed')
         environment = {'PATH': os.environ.get('PATH', ''), 'SIGNAL_FISH_CONFIG_JSON': json.dumps(config), 'RUST_LOG': 'error'}
-        if args.browser_viewer and not (args.browser_fault or args.late_signal or args.acceptance_delay_ms):
+        if has_membership_trace(args):
             environment['RUST_LOG'] = 'error,signal_fish_server::server::room_service=info'
         server_log = (args.output / 'server.log').open('wb')
         resources.callback(retire, cleanup_failures, 'relay_log', server_log.close)
