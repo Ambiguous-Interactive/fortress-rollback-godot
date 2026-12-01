@@ -153,14 +153,17 @@ def run_failure_control(args, editor, checkout, output, summary):
     common = [LAUNCHER, '--offline', '--godot', str(editor.relative_to(ROOT))]
     command = [sys.executable, *common, '--confirmed-prefix-control', '--scenario', str(scenario), '--output', str(directory)]
     replay = reproduction_command(args, None, f'.cache/reference/results/nightly-p2p-{args.version}-control-replay')
-    stock = shlex.join(['python3', *common])
+    stock = shlex.join(['python3', LAUNCHER, '--offline'])
+    portable_editor = f'.cache/reference/editors/{args.version}/Godot_v{args.version}-stable_linux.$editor_arch'
     summary.extend((
         f'\nThe confirmed-prefix control must fail at `{expected}` on both fresh runs.',
         'Verify the GitHub upload digest before unpacking. Set `artifact` to the unpacked directory.',
         'The control must exit 1 and report the exact divergence above. The stock replay must pass.',
-        f'\n```sh\n(cd "$artifact" && sha256sum --strict -c SHA256SUMS)\n'
+        f'\n```sh\n(cd "$artifact" && sha256sum --strict -c SHA256SUMS) || exit 1\n'
         f'{replay} --scenario "$artifact/control/artifact-scenario.json"\n'
-        f'{stock} --scenario "$artifact/control/artifact-scenario.json" --output .cache/reference/results/nightly-p2p-{args.version}-stock\n```',
+        'editor_arch=$(uname -m | sed \'s/^aarch64$/arm64/\')\n'
+        f'{stock} --godot "{portable_editor}" --scenario "$artifact/control/artifact-scenario.json" '
+        f'--output .cache/reference/results/nightly-p2p-{args.version}-stock\n```',
         '\nFailure control started. See `control/launch.log` for any retained output.',
     ))
     checkpoint(output, summary)
