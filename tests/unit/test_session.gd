@@ -4,6 +4,7 @@ extends RefCounted
 # why_new=first production session; seam=none
 const Session = preload("res://addons/fortress_rollback/core/session.gd")
 const Config = preload("res://addons/fortress_rollback/core/config.gd")
+const History = preload("res://addons/fortress_rollback/core/snapshot_history.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 
 
@@ -126,7 +127,8 @@ func _wrapped_load(context: RefCounted) -> void:
 	settings.history_slots = 4
 	settings.max_snapshot_bytes = 8
 	settings.storage_budget_bytes = 65536
-	for incomplete: bool in [false, true]:
+	for condition: String in ["healthy", "incomplete", "stale"]:
+		var incomplete: bool = condition == "incomplete"
 		var session: Session = Session.new()
 		context.equal(session.configure(settings), Types.Code.OK, "configure four-slot history")
 		var state: PackedByteArray = PackedByteArray()
@@ -136,6 +138,21 @@ func _wrapped_load(context: RefCounted) -> void:
 			context.equal(session.submit_local_input(1, frame, PackedByteArray([0])).code, Types.Code.OK, "submit second slot")
 			var opened: Types.Result = session.begin_advance()
 			context.equal(opened.code, Types.Code.READY, "begin sync-test advance")
+			if frame == 6 and condition == "stale":
+				# Replace the slot after preflight so the public request lookup must reject it independently.
+				var replacement: History.SaveRequest = session._history.begin_save(4 + settings.history_slots)
+				context.equal(replacement.code, History.Code.OK, "open a later save in the same slot")
+				context.equal(replacement.writer.write_bytes(PackedByteArray([8])), replacement.writer.Code.OK, "write newer boundary")
+				context.equal(session._history.finish_save(replacement.writer, true, _checksum()), History.Code.OK, "publish newer boundary")
+				context.equal(opened.batch.next_request(), null, "stale slot exposes no LOAD callback")
+				var failure: Types.Status = session.status()
+				context.equal(failure.lifecycle, Types.Lifecycle.TERMINATED, "unavailable LOAD terminates")
+				context.equal(failure.reason, Types.Code.HISTORY_UNAVAILABLE, "reject reused slot identity")
+				context.equal(failure.failure_kind, Types.Kind.LOAD, "retain failed request kind")
+				context.equal(failure.failure_frame, 4, "retain the requested LOAD frame")
+				context.equal(failure.current_frame, 6, "unavailable LOAD cannot publish the next frame")
+				context.equal(opened.batch.next_request(), null, "no callbacks after terminal LOAD failure")
+				break
 			var requests: Array[Vector2i] = []
 			var request: Types.Request = opened.batch.next_request()
 			while request != null:

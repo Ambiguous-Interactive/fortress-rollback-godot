@@ -2572,6 +2572,25 @@
           "source_sha256": "b88bb88dbbe584bc624317b0a786f12d75061b7c0512a42d6e389bf59fc86eb0",
           "status": "covered"
         },
+        "sparse-save-selection": {
+          "applicability": "excluded",
+          "port_test_ids": [],
+          "rationale": "Sparse checkpoint cadence is an explicit Rust P2P builder choice. The native Godot binding and the GDScript rollback session use dense saves.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#sparse-save-mode",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            242,
+            774,
+            792,
+            2464,
+            2471
+          ],
+          "source_sha256": "b88bb88dbbe584bc624317b0a786f12d75061b7c0512a42d6e389bf59fc86eb0",
+          "status": "not-applicable"
+        },
         "sync-check-distance-equality": {
           "applicability": "divergent",
           "port_test_ids": [
@@ -2759,6 +2778,28 @@
           ],
           "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
           "status": "covered"
+        },
+        "sparse-checkpoint-policy": {
+          "applicability": "excluded",
+          "port_test_ids": [],
+          "rationale": "Sparse cadence and earlier checkpoint selection depend on the opt-in save mode. Dense rollback requires the exact saved boundary.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#sparse-save-mode",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            6130,
+            14457,
+            16317,
+            17470,
+            17705,
+            17812,
+            17931,
+            33473
+          ],
+          "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
+          "status": "not-applicable"
         }
       },
       "status": "pending"
@@ -2942,6 +2983,28 @@
           ],
           "source_sha256": "0367a0bc9c5f29482eb365648be4080be420a945b590e786fe1219631914b6b1",
           "status": "covered"
+        },
+        "shared-cell-representation": {
+          "applicability": "excluded",
+          "port_test_ids": [],
+          "rationale": "The native extension uses the upstream shared cells. Rust clone, locking and model-only borrow representations have no GDScript counterpart; the port owns payload bytes behind expiring views.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#shared-state-cells",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            65,
+            70,
+            442,
+            552,
+            560,
+            878,
+            890,
+            1056
+          ],
+          "source_sha256": "0367a0bc9c5f29482eb365648be4080be420a945b590e786fe1219631914b6b1",
+          "status": "not-applicable"
         }
       },
       "status": "pending"
@@ -2951,6 +3014,26 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "reject-unavailable-load": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_session.gd::wrapped_load"
+          ],
+          "rationale": "A missing requested snapshot, including an occupied slot without the requested identity, cannot produce a LOAD callback or publish repaired state.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#exact-load-rejection",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            1373,
+            2531
+          ],
+          "source_sha256": "4942b70267b98bc992d1b04f5bc5113ea6aea552d89ce9a9670cacaa7e169547",
+          "status": "covered"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/sync_layer/saved_states.rs": {

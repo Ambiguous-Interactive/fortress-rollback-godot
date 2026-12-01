@@ -115,6 +115,10 @@ next forward ADVANCE. Compare canonical bytes alongside enabled checksums to
 catch missing PRNG and pending-event state even when the checksums match.
 Check the exposed frame during each outstanding request in a correction batch.
 A final frame assertion alone cannot detect premature publication after LOAD.
+Test a stale slot after batch planning to exercise LOAD lookup independently of
+preflight. Require the failed frame and request kind, no LOAD view, and no frame
+publication. The [snapshot audit](../../../docs/reference/INVENTORY.md#exact-load-rejection)
+records the negative control and the scope of sparse Rust saves.
 Keep both comparison snapshots in the opt-in report. A short trace window may
 already have evicted the original row when resimulation detects the mismatch.
 Track availability separately from size so a validated empty LOAD still
