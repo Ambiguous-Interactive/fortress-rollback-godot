@@ -209,38 +209,45 @@ after teardown in [#37](https://github.com/Ambiguous-Interactive/fortress-rollba
 For the established ICE failure qualification in
 [#612](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/612),
 add `--ice-failure` to the command above and use a separate output directory.
-This opt-in Chromium run requires `turnserver` on PATH. Independent two-player
-rooms complete healthy gameplay, close the unreliable channel, and stop the
-owned UDP TURN listener while a rollback correction is pending. Chromium
-selects the same local TURN service in all three rooms. SignalFish stays
-connected through the interruption. The launcher records selected candidate
-pairs, channel events, refusal and session expiry in
-`signalfish-webrtc-ice.json`. The endpoint's last valid receive and the two
-poll timestamps bracket its strict disconnect deadline. The caller retains
-an exact batch through each refused enqueue, including packets appended
-before a retry. The receipt records each distinct refused batch and its next
-acceptance or terminal ownership. Qualification requires ICE `failed`, lost
-channel readiness, and adapter refusal in that order before expiry. The command
-exits 1 for unqualified outcomes and retains each peer's observed sequence.
+This opt-in Chromium run requires `turnserver` on PATH. Use UDP by default or
+add `--ice-turn-protocol tcp` to test a lost TURN socket. Each run uses the
+same local TURN listener for three independent two-player rooms. These rooms
+exercise healthy play, unreliable-channel closure, and termination of the
+TURN process during a pending correction. Chromium reports the client-to-TURN
+protocol as `relayProtocol` and the relayed candidate's protocol as `udp`.
+The launcher checks both endpoints' selected candidates and keeps SignalFish
+connected through the interruption.
 
-The run at `ba52dc77` used Chromium 156.0.8078.4. The healthy controls
-compared 38 original canonical states per peer. Both channel-only controls
-reported adapter backpressure, with the first channel closure while ICE
-was still connected. The route-cut rooms expired with pending correction
-frame 7 and signaling open. All four peers remained ICE `connected`, with
-all three channels open and no adapter refusal at expiry. Sampling at
-enqueue and after poll recorded a peak of one 62-byte pending packet on
-each cut peer. Every channel-only peer peaked at 18 packets and 1,242 bytes.
+The `signalfish-webrtc-ice.json` receipt records trusted events from
+`RTCPeerConnection` and the selected `RTCIceTransport`, plus channel
+readiness, adapter refusal and session expiry. The last valid receive and
+two endpoint polls bracket the strict disconnect deadline. Each refused
+enqueue records the exact caller-owned batch through acceptance or expiry,
+including packets appended before a retry. Qualification requires ICE
+`failed`, lost channel readiness, and adapter refusal in that order before
+expiry. The command exits 1 for unqualified outcomes and retains both peers'
+observed sequences.
 
-| Godot | Route-cut expiry after release, peer 0 / peer 1 |
-| --- | ---: |
-| 4.3 | 2,019,015 / 2,019,345 µs |
-| 4.7.2 | 2,001,630 / 2,018,520 µs |
+With Chromium 156.0.8078.4 and both editor pins, each healthy peer compared
+38 original canonical states. Each channel-only room reported backpressure
+after its first channel closed with ICE still connected. Every route-cut
+peer kept the confirmed prefix and the pending correction at frame 7.
 
-Both editor legs printed `session_expired_before_ice_failed`. The receipt
-`.cache/scratch/session310-ice-postreview/signalfish-webrtc-ice.json` has
-SHA-256 `2833dd2eaec8144df74ce7db3ab1a57ec5ed52497772dcf48134058eb9401715`.
-Issue #612 remains open for the observed ICE failure sequence.
+| Browser to TURN | Route-cut observation | First adapter refusal after action | Peak pending per peer |
+| --- | --- | ---: | ---: |
+| UDP | ICE stayed connected and all channels stayed open until expiry. | Absent | 1 packet, 62 bytes |
+| TCP | Both ICE state APIs reported `disconnected`, then `connectionState` reported `failed` and channels closed. | 186–203 ms | 18 packets, 1,242 bytes |
+
+Both editor legs printed `session_expired_before_ice_failed` for UDP and
+`connection_failed_before_ice_failed` for TCP. The local receipts under
+`.cache/scratch/session311-ice-final-{udp,tcp}/` have these SHA-256 digests.
+
+| Route | Receipt SHA-256 |
+| --- | --- |
+| UDP | `5f188cb811d17ce10f2bd2c367a36766eb6cf5b96be94fdae4c77f8330bace5d` |
+| TCP | `470859f6c6e2d2382617e3c987a76d6f248882707cd6a8d1775ca7d28279bd20` |
+
+Issue #612 remains open for a trusted ICE `failed` event before teardown.
 
 Late delivery across SDK generation changes has a separate acceptance gate.
 

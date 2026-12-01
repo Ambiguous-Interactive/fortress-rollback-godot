@@ -50,6 +50,20 @@ class IceTimelineTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'negative control'):
             self.observe([closed, collateral, self.failed], 'channel')
 
+    def test_connection_failure_does_not_qualify_as_ice_failure(self):
+        disconnected = {**self.failed, 'ice': 'disconnected', 'transportIce': 'disconnected', 'us': 250, 'connection': 'connected'}
+        failure = {**disconnected, 'kind': 'connection', 'connection': 'failed', 'us': 300}
+        channels = [{'id': 3, 'state': 'closed'}]
+        close = {**failure, 'kind': 'channel', 'ice': 'closed', 'connection': 'closed', 'channels': channels, 'us': 400}
+        self.marks.update(IceRefusal={'us': 450, 'sockets': [1], 'channels': channels})
+        self.marks['IceTerminal'].update(ice='closed', channels=channels)
+        result = self.observe([disconnected, failure, close])
+        self.assertEqual(result['outcome'], 'connection_failed_before_ice_failed')
+        self.assertEqual(result['connection_failed_us_after_action'], 200)
+        self.assertEqual(result['readiness_lost_us_after_action'], 300)
+        self.assertEqual(self.observe([disconnected, close])['outcome'], 'session_expired_before_ice_failed')
+        self.assertEqual(self.observe([disconnected, {**failure, 'sockets': [3]}, close])['outcome'], 'session_expired_before_ice_failed')
+
     def test_enqueue_refusal_requires_ordered_exact_caller_ownership(self):
         batch = ['first']
         expanded_batch = ['first', 'second']

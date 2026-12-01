@@ -134,6 +134,8 @@ def validate_timeline(mode, route, marks, events, index):
     refusal = marks.get('IceRefusal')
     channel_states = [action, release, terminal] + selected + ([refusal] if refusal else [])
     ready_lost = min((row['us'] for row in channel_states if unreliable_unready(row)), default=None)
+    connection_failed = next((event['us'] for event in selected
+                              if event['kind'] == 'connection' and event['connection'] == 'failed' and event['sockets'] == [1]), None)
     outcome = 'session_expired_before_ice_failed'
     if failed:
         outcome = 'ice_failed_without_transport_boundary'
@@ -141,8 +143,15 @@ def validate_timeline(mode, route, marks, events, index):
                 and failed[0]['us'] <= ready_lost <= refusal['us'] < terminal['us']
                 and unreliable_unready(refusal) and unreliable_unready(terminal) and terminal['ice'] in ('failed', 'closed')):
             outcome = 'ice_failed'
+    elif (connection_failed is not None and ready_lost is not None and refusal
+          and connection_failed <= ready_lost <= refusal['us'] < terminal['us']
+          and unreliable_unready(refusal) and terminal['ice'] == 'closed'):
+        outcome = 'connection_failed_before_ice_failed'
     return {'peer': index, 'outcome': outcome,
             'ice_events_us_after_action': [{'state': event['ice'], 'us': event['us'] - action['us']} for event in selected if event['kind'] == 'ice'],
+            'ice_transport_events_us_after_action': [{'state': event['transportIce'], 'us': event['us'] - action['us']}
+                                                     for event in selected if event['kind'] == 'transport'],
+            'connection_failed_us_after_action': connection_failed - action['us'] if connection_failed is not None else None,
             'terminal_us_after_action': terminal['us'] - action['us'], 'terminal_ice': terminal['ice'],
             'terminal_channels': terminal['channels'],
             'readiness_lost_us_after_action': ready_lost - action['us'] if ready_lost is not None else None,
@@ -161,7 +170,7 @@ def qualification(boundaries):
     return next(iter(outcomes)) if len(outcomes) == 1 else 'mixed_ice_outcomes'
 
 
-def validate_ice_witness(result):
+def validate_ice_witness(result, turn_protocol):
     rooms = result['records']
     require(result['passed'] is True and result['errors'] == [] and [room['iceMode'] for room in rooms] == list(MODES),
             'expected independent healthy, channel-only and cut rooms')
@@ -181,9 +190,10 @@ def validate_ice_witness(result):
             marks, local, remote = ice['marks'], route['local'], route['remote']
             other = routes[1 - index]['local']
             route_url = route_url or local['url']
-            match = re.fullmatch(r'turn:([0-9.]+):(\d{1,5})\?transport=udp', route_url)
+            match = re.fullmatch(r'turn:([0-9.]+):(\d{1,5})\?transport=(udp|tcp)', route_url)
             require(match is not None and 0 < int(match[2]) <= 65535 and str(IPv4Address(match[1])) == local['address']
-                    and local['url'] == route_url and local['port'] != remote['port'] and route['state'] == 'succeeded'
+                    and match[3] == local['relayProtocol'] == turn_protocol and local['url'] == route_url
+                    and local['port'] != remote['port'] and route['state'] == 'succeeded'
                     and route['nominated'] is True and route['sent'] > 0 and route['received'] > 0
                     and route['ice'] in ('connected', 'completed') and route['connection'] == 'connected'
                     and all(c['candidateType'] == 'relay' and c['protocol'] == 'udp' and 0 < c['port'] <= 65535 for c in (local, remote))

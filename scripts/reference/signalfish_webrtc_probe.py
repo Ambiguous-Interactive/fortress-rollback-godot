@@ -518,6 +518,7 @@ def main():
                         help='draw the recording fixture with the official Web template in the pinned profile')
     parser.add_argument('--online-example', action='store_true', help='export and drive the shipped two-player online example')
     parser.add_argument('--ice-failure', action='store_true', help='exercise the selected ICE route and its independent controls using local coturn')
+    parser.add_argument('--ice-turn-protocol', choices=('udp', 'tcp'), help='browser connection to coturn for --ice-failure (default: udp)')
     parser.add_argument('--label', action='append', choices=LABELS, help='transport witness label to run; defaults to all, in order')
     parser.add_argument('--performance', action='store_true', help='measure clean Chromium gameplay after eight warmup frames')
     args = parser.parse_args()
@@ -528,6 +529,9 @@ def main():
         parser.error('--label applies to the transport witness')
     if args.ice_failure and (args.online_example or args.label or args.browser_pair != 'chromium' or args.render_profile != 'default'):
         parser.error('--ice-failure requires standalone headless Chromium')
+    if args.ice_turn_protocol and not args.ice_failure:
+        parser.error('--ice-turn-protocol requires --ice-failure')
+    ice_turn_protocol = args.ice_turn_protocol or 'udp'
     turn_tool = shutil.which('turnserver') if args.ice_failure else None
     if args.ice_failure and not turn_tool:
         parser.error('--ice-failure requires coturn on PATH')
@@ -690,7 +694,8 @@ def main():
                        FORTRESS_BROWSER_PAIR=json.dumps(pair), FORTRESS_WEBRTC_RENDER_PROFILE=args.render_profile,
                        FORTRESS_WEBRTC_PERFORMANCE=str(int(args.performance)))
     if args.ice_failure:
-        environment.update(FORTRESS_ICE_ADDRESS=stun_address(), FORTRESS_ICE_TURN=str(sources['turn']))
+        environment.update(FORTRESS_ICE_ADDRESS=stun_address(), FORTRESS_ICE_TURN=str(sources['turn']),
+                           FORTRESS_ICE_TURN_PROTOCOL=ice_turn_protocol)
     browser_versions = {name: pins['browser'][name + '_version'] for name in ('chromium', 'firefox')}
     if 'webkit' in pair:
         browser_versions['webkit'] = prepare_webkit(pins, sources, environment)
@@ -859,7 +864,7 @@ def main():
                             validate_identity(json.loads(output), pair, browser_versions)
                             if label == 'ice-failure':
                                 result = json.loads(output)
-                                result['ice_verdict'] = validate_ice_witness(result)
+                                result['ice_verdict'] = validate_ice_witness(result, ice_turn_protocol)
                             elif label == 'peer-drop-overlap':
                                 result = validate_drop_overlap(json.loads(output))
                                 control = check_overlap_order_controls(result)
@@ -1022,7 +1027,8 @@ def main():
                             'or ICE restoration claim.')
     if args.ice_failure:
         report['passed'] = all(record['result']['ice_verdict']['passed'] for record in records)
-        report['limits'] = ('Three independent two-player rooms use the same fixture-owned UDP TURN listener. '
+        report['turn_protocol'] = ice_turn_protocol
+        report['limits'] = ('Three independent two-player rooms use the same fixture-owned TURN listener. '
                             'The cut room stops the TURN process during a pending correction. '
                             'Qualification requires ICE failure, lost readiness, and adapter refusal before session expiry on both links. '
                             'Local TURN is outside the SignalFish game-data route.')
