@@ -68,6 +68,21 @@ For Web, activate Emscripten 3.1.74, install nightly-2026-02-01 with `rust-src` 
 and install Playwright 1.64.1 with its Linux browsers and dependencies. Set `FORTRESS_PLAYWRIGHT_PACKAGE` to the installed Playwright package.
 Run the same command with `web` under `xvfb-run -a`. The [workflow](../../.github/workflows/gdextension-experiment.yml) gives the exact setup.
 
+Run the local sync witness against the resulting Web addon on each editor pin:
+
+```sh
+for version in 4.3 4.7.2; do
+  output=".cache/native-experiment/$version/web"
+  python3 experiments/gdextension/qualify_sync_web.py "$version" \
+    --addon "$output/addon.zip" --output "$output/native-sync"
+done
+```
+
+The witness starts from a clean project and uses the single-threaded
+Compatibility template. The receipt compares the installed, exported and
+downloaded side-module digests. It records callback frames and terminal results
+alongside the source and tool digests. Use `--offline` when the pinned tools are cached.
+
 To repeat one exported run or isolate a control:
 
 ```sh
