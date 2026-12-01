@@ -337,7 +337,8 @@ python3 scripts/run_godot_tests.py --godot "$editor" --jobs 1 --seed 1701 --veri
     --suite res://tests/unit/test_input_endpoint.gd --suite res://tests/unit/test_session_config.gd \
     --suite res://tests/unit/test_session.gd --suite res://tests/unit/test_snapshot_history.gd \
     --suite res://tests/unit/test_endpoint_lifecycle.gd --suite res://tests/unit/test_driver_lifecycle_parity.gd \
-    --suite res://tests/unit/test_handshake.gd \
+    --suite res://tests/unit/test_handshake.gd --suite res://tests/unit/test_peer_drop.gd \
+    --suite res://tests/unit/test_peer_lifecycle.gd \
     --results "$evidence/native.json"
 python3 scripts/reference/python_coverage.py scripts/oracle/test_spectator_runtime.py --output "$evidence/unit"
 python3 scripts/oracle/spectator_launch.py --godot "$editor" --output "$evidence/model"
