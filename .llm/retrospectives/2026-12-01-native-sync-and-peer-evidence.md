@@ -10,6 +10,12 @@ Main Gate 46729851095 and Devcontainer Verify 46729851100 passed at
 | A valid signed maximum and an empty fold require different checks. | The real continued match reported `-2147483648` after the last remote left. Two genuine negative estimates truncated to `-4` and `-7`. An alternative zero floor incorrectly reported zero. The pinned TimeSync TLA+ model floors negative fractions under its Euclidean division rule. | Document both boundary tests and the model difference in the [source inventory](../../docs/reference/INVENTORY.md). |
 | Adding a reservation to an unbounded setter input can wrap before rejection. | The expert and driver returned `INPUT_FAILED` for the largest signed integer. The same accepted delay and next scheduled row survive when the setter compares against a bounded maximum. | Check derived limits before passing user-sized inputs into queue operations. [Rollback fundamentals](../skills/rollback-fundamentals/SKILL.md#raw-queue-and-session-boundaries) |
 | A signal delivered to a worker can leave the main thread blocked in a join. | An unlimited join waited 3.519 seconds while both control children exited naturally. The bounded join delivered cancellation to both. The final browser run exited 143, closed six listening ports and left zero live children. | Cancel while two real browser cells are active. Register relay cleanup before waiting for readiness and hash the receipt under its output claim. [Testing infrastructure](../skills/testing/references/infrastructure.md) |
+| Warm fixtures miss interruption during cold acquisition. | The old launcher outlasted the two-second control while its SDK response was withheld. With foreground download preparation, standalone and qualification each exited 143 before the server released the response. Both published a failed receipt and left no lease or partial download. | Verify inputs before worker startup and make worker acquisition offline. [Testing infrastructure](../skills/testing/references/infrastructure.md) |
+
+The first peer-drop witness did not read pacing until after sixteen new
+steps. The review control drove a real positive quality estimate and then
+retired the peer in a poll. Both status gauges showed `500` until the fix.
+They now report zero before the next gameplay frame.
 
 The source audit replaced six pending family decisions. The complete audit and
 release certification still require the remaining inventories. The installed
