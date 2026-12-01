@@ -470,6 +470,14 @@ xvfb-run() {
         self.assertIn('--defer-seal', block)
         self.assertRegex(block, r'(?s)Seal nightly P2P evidence\s+if: always\(\).*nightly_p2p.py --seal-only')
         self.assertRegex(block, r'(?s)actions/upload-artifact@[^\n]+\s+if: always\(\).*nightly-p2p-')
+        job_minutes = int(re.search(r'^    timeout-minutes: (\d+)$', block, re.MULTILINE)[1])
+        steps = re.split(r'^      - ', block.split('\n    steps:\n', 1)[1], flags=re.MULTILINE)[1:]
+        step_minutes = 0
+        for step in steps:
+            bound = re.search(r'^        timeout-minutes: (\d+)$', step, re.MULTILINE)
+            self.assertIsNotNone(bound, f'{step.splitlines()[0]} needs a deadline within the job budget')
+            step_minutes += int(bound[1])
+        self.assertGreater(job_minutes, step_minutes, 'Job deadline must leave room for all bounded steps')
 
     def test_nightly_mixed_browser_jobs_run_asymmetric_recording(self):
         transport = '\n'.join(job_blocks(active_lines(read(NIGHTLY)))['signalfish'])
