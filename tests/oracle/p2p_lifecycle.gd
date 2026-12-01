@@ -2,6 +2,7 @@ extends RefCounted
 
 const L = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
+const InputEndpoint = preload("res://addons/fortress_rollback/protocol/input_endpoint.gd")
 
 static func options(scenario: Dictionary) -> L.Options:
 	var result: L.Options = L.Options.new()
@@ -40,7 +41,6 @@ static func semantic(message: T.Message) -> Dictionary:
 	return {}
 
 static func metrics(peer: RefCounted, endpoint: int, endpoint_count: int, now_us: int) -> Dictionary:
-	var network: Dictionary = peer.network_status()
 	var result: Array[Dictionary] = []
 	for remote: int in range(endpoint_count):
 		if remote == endpoint:
@@ -51,8 +51,9 @@ static func metrics(peer: RefCounted, endpoint: int, endpoint_count: int, now_us
 			var id: PackedByteArray = PackedByteArray()
 			id.resize(8)
 			id.encode_u64(0, remote + 1)
-			var status: Dictionary = network.peers[id.hex_encode()]
+			var remote_endpoint: InputEndpoint = peer._peers[id.hex_encode()]
+			var status: Dictionary = remote_endpoint._timing_status()
 			item = {"peer": remote, "error": null, "ping": status.round_trip_time_ms,
 				"local_frames_behind": status.local_frame_advantage, "remote_frames_behind": status.remote_frame_advantage}
 		result.append(item)
-	return {"frames_ahead": network.frames_ahead, "peers": result}
+	return {"frames_ahead": peer._frames_ahead, "peers": result}

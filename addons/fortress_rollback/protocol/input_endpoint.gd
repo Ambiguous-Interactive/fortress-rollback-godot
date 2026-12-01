@@ -325,6 +325,14 @@ func _round_trip_time_ms() -> int:
 	return _state.round_trip_time_ms
 
 
+func _timing_status() -> Dictionary:
+	return {
+		"round_trip_time_ms": _round_trip_time_ms(),
+		"local_frame_advantage": _state.local_frame_advantage,
+		"remote_frame_advantage": _state.remote_frame_advantage
+	}
+
+
 func _is_running() -> bool:
 	return _handshake != null and not _state.terminated and _handshake._is_running()
 
