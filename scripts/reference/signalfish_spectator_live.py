@@ -268,6 +268,8 @@ def witness(args, evidence, cleanup_failures, scratch):
     shutil.copytree(sdk_source / 'addons/signal_fish', project / 'addons/signal_fish')
     for name in FILES + (spectator_browser.FILES if args.browser_viewer else []):
         shutil.copyfile(sources[name], project / name)
+    if args.browser_viewer:
+        evidence['export_preparation_us'] = elapsed_us(preparing_export)
     (project / 'project.godot').write_text('config_version=5\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
     config = json.loads((server_source / 'config.example.json').read_text())
     with socket.socket() as selection:
@@ -309,8 +311,9 @@ def witness(args, evidence, cleanup_failures, scratch):
                     except (OSError, ValueError) as error:
                         failure.add_note(f'could not hash partial export: {error}')
                 raise
+            hashing_export = time.monotonic_ns()
             evidence['exported'] = inventory({'web_export': exported})
-            evidence['export_preparation_us'] = elapsed_us(preparing_export)
+            evidence['export_preparation_us'] += elapsed_us(hashing_export)
             sources.update(browser_sources)
             expanded = inventory(sources)
             if any(expanded.get(name) != value for name, value in before.items()):

@@ -193,8 +193,9 @@ its browser pair once per label. Each room opens fresh contexts and pages.
 
 Measure the existing lane through the qualification entry point. It uses the
 same pinned editor, Chromium, templates and source-bound server build as the
-hosted transport step. Use distinct result directories when collecting
-consecutive runs.
+hosted transport step. Stage the pinned server build and its receipt at
+`.cache/reference/server-build/` as the job does. Use distinct result
+directories when collecting consecutive runs.
 
 ```sh
 for version in 4.3 4.7.2; do
@@ -212,7 +213,8 @@ with the sums `summed_label_us` and `summed_room_us`. Labels can overlap.
 Each label's ordered `result.phase_timings.rooms` corresponds to its
 gameplay records. Browser launch and close count once per label, and
 `executed[].export_preparation_us` counts the shared export once per pin.
-The disabled-fallback watchdog control has label wall time only.
+The disabled-fallback watchdog control has label wall time only. Its room
+sum is null, and `label_waves.unmeasured_room_labels` names the omitted label.
 
 Each spectator cell publishes its own `export_preparation_us`,
 `witness_wall_us` and `result.phase_timings`. The six cells run in series.
@@ -225,10 +227,12 @@ setup reaches the first delivery gate. Spectator setup tracks the seated
 host publishing its room code between page navigations. Gameplay ends when
 the controller observes the required gameplay verdicts or the expected
 control boundary. The spectator interval includes any seat work that continues
-after the viewer reports. Room teardown includes the remaining closure and
-evidence checks. Browser-process disposal is measured separately. Browser or
-server preparation that happens outside those boundaries remains in the
-enclosing wall.
+after the viewer reports. The spectator receipt shows viewer and seated socket
+observer waits in `room_socket_wait_us`. Those waits can overlap the room's
+gameplay or teardown, so they stay outside the phase sum. The WebRTC teardown
+includes explicit context close. In the spectator witness, `browser_close_us`
+includes implicit context and page disposal. Browser and server preparation
+outside export work stays in the enclosing wall.
 
 ```sh
 jq '{executed: [.executed[] | {engine, export_preparation_us, label_waves}],

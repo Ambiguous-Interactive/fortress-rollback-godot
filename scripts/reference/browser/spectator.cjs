@@ -150,6 +150,7 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
   let gameplayStarted, viewerReady, closing, browserCloseUs, seatedReady=0, sessionSetupUs=0;
   let seats,replacement,tearingDown=false,phase='startup',result,state,departureClosed=false,viewerSocketClosed=false,published=false,version='unknown';
   let donePostCount,retainedWire,closeFailure;
+  let viewerSocketWaitUs=0,seatedSocketWaitUs=0;
   const errors=[],requestFailures=[],seatedRequestFailures={host:[],remote:[]},progress={},applicationFailures={};
   const observeProgress=(page,role)=>page.on('console', message=>{
     const label=message.text().match(/^FORTRESS_SPECTATOR_STAGE ([a-z][a-z_0-9]{0,52})$/);
@@ -299,8 +300,10 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     phase='state';
     state=await wait(()=>page.evaluate(()=>window.fortressSpectatorState));
     phase='socket-drain';
+    const waitingViewer=clock();
     await wait(()=>page.waitForFunction(()=>window.fortressSpectatorSockets.length===1
       && window.fortressSpectatorSockets[0].readyState===3,null,{timeout:5000}));
+    viewerSocketWaitUs=clock()-waitingViewer;
     viewerSocketClosed=true;
     if(runtime.late_signal){
       if(result?.passed!==false || result?.reason!=='browser final audit') throw new Error('Late SDK drain did not reject viewer completion.');
@@ -312,10 +315,12 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     }
     if(seatWork){
       seats=await wait(()=>seatWork);
+      const waitingSeats=clock();
       for(const seat of [host,remote]){
         await wait(()=>seat.waitForFunction(()=>window.fortressSpectatorSockets.length===1
           && window.fortressSpectatorSockets[0].readyState===3,null,{timeout:5000}));
       }
+      seatedSocketWaitUs=clock()-waitingSeats;
       seats.socketsClosed=true;
       if(runtime.replacement==='viewer') {
         seats.host.replacement_confirmed=await wait(()=>host.evaluate(()=>window.fortressSeatedReplacementConfirmed));
@@ -365,7 +370,9 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     const teardownStarted=Math.max(viewerReady,seatedReady);
     const rooms=[{page_startup_us:gameplayStarted-opening-sessionSetupUs, session_setup_us:sessionSetupUs,
       gameplay_us:teardownStarted-gameplayStarted,teardown_us:closing-teardownStarted}];
-    fs.appendFileSync(timingOutput,JSON.stringify({browser_launch_us:opening-launchStarted,browser_close_us:browserCloseUs,rooms})+'\n');
+    const browser={browser_launch_us:opening-launchStarted,browser_close_us:browserCloseUs,rooms};
+    const socket_wait_us={viewer:viewerSocketWaitUs,seated:seatedSocketWaitUs};
+    fs.appendFileSync(timingOutput,JSON.stringify({browser,socket_wait_us})+'\n');
   }
   return retainedWire;
 }

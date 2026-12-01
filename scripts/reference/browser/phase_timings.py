@@ -33,13 +33,14 @@ def browser_walls(timings, room_count):
 
 
 def summarize(wall, labels):
-    """Label values contain the child wall and summed room wall, in microseconds."""
+    """Add child and measured room wall times, in microseconds."""
     elapsed = duration(wall)
     child_sum = 0
     room_sum = 0
     for child, rooms in labels:
-        if duration(rooms) > duration(child) or child > elapsed:
+        if duration(child) > elapsed or (rooms is not None and duration(rooms) > child):
             raise ValueError('browser room, label and wave walls are inconsistent')
         child_sum += child
-        room_sum += rooms
+        if rooms is not None:
+            room_sum += rooms
     return {'wall_us': elapsed, 'summed_label_us': child_sum, 'summed_room_us': room_sum}

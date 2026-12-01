@@ -18,7 +18,7 @@ from fetch import CACHE, ROOT, digest, fetch, prepare_zip
 from godot_smoke import run
 from signalfish_probe import inventory
 from spectator_lifecycle import LIFECYCLE, validate_boundaries
-from browser.phase_timings import browser_walls, elapsed_us
+from browser.phase_timings import browser_walls, duration, elapsed_us
 from browser.webrtc_import import freeze_after_import
 
 FILES = ['spectator_browser_scene.gd', 'spectator_browser_host.gd', 'spectator_browser_player.gd',
@@ -40,16 +40,6 @@ def prepare(project, engine, version, data, arch, offline, output, authored_path
                 target = directory / Path(member).name
                 if not target.exists() or digest(target) != hashlib.sha256(package.read(member)).hexdigest():
                     target.write_bytes(package.read(member))
-    (project / 'project.godot').write_text('config_version=5\n[application]\nrun/main_scene="res://main.tscn"\n'
-                                         '[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
-    (project / 'main.tscn').write_text('[gd_scene load_steps=2 format=3]\n'
-                                      '[ext_resource type="Script" path="res://spectator_browser_scene.gd" id="1"]\n'
-                                      '[node name="SpectatorWitness" type="Node"]\nscript = ExtResource("1")\n')
-    (project / 'export_presets.cfg').write_text('[preset.0]\nname="Web"\nplatform="Web"\nrunnable=true\nexport_filter="all_resources"\ninclude_filter=""\nexclude_filter=""\n'
-                                              '[preset.0.options]\nvariant/extensions_support=false\nvariant/thread_support=false\n')
-    for extracted in ['sdk', 'server']:
-        (project / extracted / '.gdignore').write_text('')
-    base = [str(engine), '--headless', '--path', str(project)]
     browser_name = f"chromium-{data['browser']['chromium_revision']}-{arch}.zip"
     browser_archive = fetch(data['artifacts'][browser_name], browser_name, offline)
     browser_dir = CACHE / 'verified-browser' / arch
@@ -68,12 +58,25 @@ def prepare(project, engine, version, data, arch, offline, output, authored_path
         ('playwright_test', '@playwright/test'), ('playwright', 'playwright'), ('playwright_core', 'playwright-core'))})
     environment['FORTRESS_NODE_EXECUTABLE'] = str(tools['node'])
     tool_inventory = evidence['browser_tools'] = inventory(tools)
+    export_started = time.monotonic_ns()
+    (project / 'project.godot').write_text('config_version=5\n[application]\nrun/main_scene="res://main.tscn"\n'
+                                         '[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
+    (project / 'main.tscn').write_text('[gd_scene load_steps=2 format=3]\n'
+                                      '[ext_resource type="Script" path="res://spectator_browser_scene.gd" id="1"]\n'
+                                      '[node name="SpectatorWitness" type="Node"]\nscript = ExtResource("1")\n')
+    (project / 'export_presets.cfg').write_text('[preset.0]\nname="Web"\nplatform="Web"\nrunnable=true\nexport_filter="all_resources"\ninclude_filter=""\nexclude_filter=""\n'
+                                              '[preset.0.options]\nvariant/extensions_support=false\nvariant/thread_support=false\n')
+    for extracted in ['sdk', 'server']:
+        (project / extracted / '.gdignore').write_text('')
+    base = [str(engine), '--headless', '--path', str(project)]
     run(base + ['--editor', '--import', '--quit'], environment, output / 'browser-import.log')
     imported = freeze_after_import(authored_paths, authored_before)
     exported = project / 'export'
     exported.mkdir()
     run(base + ['--export-release', 'Web', str(exported / 'index.html')], environment, output / 'browser-export.log')
-    if imported != inventory(authored_paths) or tool_inventory != inventory(tools):
+    verified_sources = inventory(authored_paths)
+    evidence['export_preparation_us'] += elapsed_us(export_started)
+    if imported != verified_sources or tool_inventory != inventory(tools):
         raise ValueError('exported spectator authored sources or tools changed during import/export')
     return exported, environment, tools
 
@@ -319,10 +322,24 @@ def _execute(runtime, url, environment, output, control, fault=None, acceptance_
         timings = [json.loads(line) for line in timing_file.read_text().splitlines()]
         if len(timings) != (2 if fault == LIFECYCLE else 1):
             raise ValueError('spectator browser phase room count differs')
-        measured_us, room_us = map(sum, zip(*(browser_walls(row, 1) for row in timings)))
+        measured_us = room_us = 0
+        for timing in timings:
+            if not isinstance(timing, dict) or set(timing) != {'browser', 'socket_wait_us'}:
+                raise ValueError('spectator timing fields differ')
+            socket_waits = timing['socket_wait_us']
+            if not isinstance(socket_waits, dict) or set(socket_waits) != {'viewer', 'seated'}:
+                raise ValueError('spectator socket waits missing')
+            browser_elapsed, room_elapsed = browser_walls(timing['browser'], 1)
+            for wait in socket_waits.values():
+                if duration(wait) > room_elapsed:
+                    raise ValueError('spectator socket wait exceeds the room wall')
+            measured_us += browser_elapsed
+            room_us += room_elapsed
         if measured_us > browser_us:
             raise ValueError('spectator browser phases exceed the measured process wall')
-    result['phase_timings'] = {'wall_us': browser_us, 'summed_room_us': room_us, 'browsers': timings}
+    result['phase_timings'] = {'wall_us': browser_us, 'summed_room_us': room_us,
+                               'browsers': [timing['browser'] for timing in timings],
+                               'room_socket_wait_us': [timing['socket_wait_us'] for timing in timings]}
     return result
 
 

@@ -1019,9 +1019,9 @@ def main():
                                 if args.performance:
                                     result['performance_summary'] = summarize_performance(result)
                         phase_timings = result.get('phase_timings')
-                        expected_rooms = 3 if label == 'ice-failure' else room_count(label)
-                        measured_room_us = 0
+                        measured_room_us = None
                         if label != 'mixed-disabled':
+                            expected_rooms = 3 if label == 'ice-failure' else room_count(label)
                             browser_us, measured_room_us = browser_walls(phase_timings, expected_rooms)
                             if browser_us > elapsed_us(started):
                                 raise ValueError('browser phases exceed the child label wall')
@@ -1041,6 +1041,7 @@ def main():
                     wave_started = time.monotonic_ns()
                     results = {'ice-failure': run_label('ice-failure', None)} if args.ice_failure else run_wave(labels, pair == ('chromium', 'chromium'), run_label)
                     timing = summarize(elapsed_us(wave_started), ((row['label_wall_us'], row['summed_room_us']) for row in results.values()))
+                    timing['unmeasured_room_labels'] = [label for label, row in results.items() if row['summed_room_us'] is None]
                     for label in labels:
                         records.append(results[label])
                     if inventory(executed) != frozen or inventory({'export': export}) != export_before:

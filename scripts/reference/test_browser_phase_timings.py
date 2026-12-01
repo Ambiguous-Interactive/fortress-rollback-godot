@@ -13,6 +13,8 @@ class BrowserPhaseTimingsTest(unittest.TestCase):
         self.assertEqual(browser_walls(timings, 2), (35, 31))
         self.assertEqual(summarize(50, [(37, 31), (33, 24)]),
                          {'wall_us': 50, 'summed_label_us': 70, 'summed_room_us': 55})
+        self.assertEqual(summarize(50, [(37, 31), (33, None)]),
+                         {'wall_us': 50, 'summed_label_us': 70, 'summed_room_us': 31})
         with self.assertRaisesRegex(ValueError, 'phase room count differs'):
             browser_walls(timings, 3)
         for invalid in ({}, {**first, 'export_us': 29}, {**first, 'teardown_us': -1}, {**first, 'teardown_us': True}):
