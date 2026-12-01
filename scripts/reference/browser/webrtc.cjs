@@ -1,5 +1,6 @@
 // Real independent exported Godot instances, with faults at the browser data-channel boundary.
 const { inspect } = require('node:util');
+const { performance: nodePerformance } = require('node:perf_hooks');
 const { createRequire } = require('node:module');
 const fs = require('node:fs');
 const https = require('node:https');
@@ -117,13 +118,29 @@ async function resolveDonorHistory(pages, contexts, closeDonor) {
   return { held, observed, action: closeDonor ? 'context_closed' : 'history_released', donor_index: donor, page_uuids: uuids };
 }
 
-async function replaceSdkGeneration(pages) {
+async function replaceSdkGeneration(pages, planReplacement) {
   await Promise.all(pages.map(page => page.waitForFunction(() => document.body.dataset.fortressGenerationReady === 'true', null, { timeout: 30000 })));
   for (const page of [pages[1], pages[0]]) {
     if (!await page.evaluate(() => window.fortressArmGeneration())) throw new Error('missing original SDK signaling socket');
   }
   await pages[1].waitForFunction(() => document.body.dataset.fortressGenerationHeld === 'true', null, { timeout: 5000 });
-  await pages[0].evaluate(() => { window.fortressGenerationJoin = true; });
+  if (planReplacement) {
+    const held = await pages[1].evaluate(() => window.fortressRtc.generationInput.held);
+    await pages[0].evaluate(input => { window.fortressPlanInputHeld = input; }, held);
+    await Promise.all(pages.map(page => page.waitForFunction(
+      () => document.body.dataset.fortressPlanDispatchReady === 'true', null, { timeout: 5000 })));
+    const count = planReplacement === 'roundtrip' ? 3 : 2;
+    for (let stage = 1; stage <= count; stage++) {
+      // Observe local retirement on the receiver before the sender can close
+      // the old link from the other end.
+      for (const page of [pages[1], pages[0]]) {
+        if (!await page.evaluate(step => window.fortressReplaceRetainedPlan(step), stage)) throw new Error('missing captured two-player SDK plan');
+        await page.waitForFunction(step => document.body.dataset.fortressPlanStage === String(step), stage, { timeout: 5000 });
+      }
+    }
+    const released = await Promise.all(pages.map(page => page.evaluate(() => window.fortressReleaseReplacementSignals())));
+    if (released.some(done => done !== true)) throw new Error('replacement signaling could not resume');
+  } else await pages[0].evaluate(() => { window.fortressGenerationJoin = true; });
 }
 
 async function releaseRecordingTail(pages) {
@@ -141,7 +158,9 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   dropSecond = false, dropRollback = false, dropForeign = false,
   dropRoom = false, dropRoomContinue = false, dropProcess = false, dropProcessMissing = false,
   dropRoomAfterDrop = false, dropRoomBeforeDrop = false, dropOverlap = false, recordingPressure = false, recordingMode = '',
-  secondBoundary = '', disableRenderLoop = false, rendered = false, repeatPolls = false, iceMode = '', measurePerformance = false }, decodeRelayCarrier = null) {
+  secondBoundary = '', disableRenderLoop = false, rendered = false, repeatPolls = false, iceMode = '', measurePerformance = false,
+  planReplacement = '' }, decodeRelayCarrier = null) {
+  window.fortressPlanReplacement = planReplacement;
   window.fortressRecordingAsymmetric = recordingMode;
   window.fortressRecordingPressure = recordingPressure;
   window.fortressDisableRenderLoop = disableRenderLoop;
@@ -232,6 +251,27 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     const socket = Reflect.construct(target, args, newTarget);
     const record = { socket, received: 0, opened: false, failed: false, close_code: null };
     window.fortressSockets.push(record);
+    if (planReplacement) {
+      const send = socket.send.bind(socket);
+      const signals = [];
+      record.releaseSignals = () => {
+        window.fortressHoldReplacementSignals = false;
+        if (signals.length > 32 || socket.readyState !== nativeSocket.OPEN) return false;
+        for (const signal of signals.splice(0)) send(signal);
+        return true;
+      };
+      socket.send = data => {
+        if (window.fortressHoldReplacementSignals && typeof data === 'string') {
+          const message = JSON.parse(data);
+          // The server owns A and cannot route the synthetic B negotiation.
+          if (message.type === 'Signal') {
+            if (message.data?.generation !== window.fortressIntermediateGeneration && signals.length <= 32) signals.push(data);
+            return;
+          }
+        }
+        return send(data);
+      };
+    }
     if (recordingPressure) {
       Object.defineProperty(socket, 'bufferedAmount', { get() {
         const frame = Number(document.body?.dataset.fortressFrame ?? -1);
@@ -245,6 +285,10 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     }
     socket.addEventListener('message', event => {
       record.received++;
+      if (planReplacement && event.isTrusted && typeof event.data === 'string' && !record.plan) {
+        const plan = JSON.parse(event.data);
+        if (plan.type === 'SessionPlan') record.plan = plan;
+      }
       if ((!recordingMode && !restorePair) || typeof event.data === 'string') return;
       const bytes = binaryView(event.data);
       if (!bytes) { evidence.captureError = true; return; }
@@ -423,20 +467,75 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   };
   if (repeatPolls) {
     let originalSocket = null;
+    let originalChannels = [];
+    let originalConnections = [];
+    let replacementChannels = [];
+    let connectionCount = 0;
     window.fortressGenerationSocketOpen = () => originalSocket !== null && originalSocket.readyState === nativeSocket.OPEN;
     window.fortressArmGeneration = () => {
       if (originalSocket !== null || window.fortressSockets.length !== 1) return false;
       const { socket } = window.fortressSockets[0];
       if (socket.readyState !== nativeSocket.OPEN) return false;
       originalSocket = socket;
+      originalChannels = window.fortressResources.channels.slice();
+      originalConnections = window.fortressResources.connections.slice();
+      connectionCount = originalConnections.length;
       window.fortressGenerationGo = true;
       return true;
     };
+    if (planReplacement) window.fortressReplaceRetainedPlan = stage => {
+      const { socket, plan } = window.fortressSockets[0];
+      if (!window.fortressGenerationSocketOpen() || socket !== originalSocket || plan?.data?.peers?.length !== 1)
+        return false;
+      const next = structuredClone(plan);
+      const roundTrip = planReplacement === 'roundtrip';
+      if (roundTrip) {
+        next.data.generation = plan.data.generation === '11111111-1111-4111-8111-111111111111'
+          ? '22222222-2222-4222-8222-222222222222' : '11111111-1111-4111-8111-111111111111';
+        window.fortressIntermediateGeneration = next.data.generation;
+      } else next.data.peers[0].initiate = !plan.data.peers[0].initiate;
+      // The Web export's stock socket listener and SDK decoder receive the
+      // captured server plan and its fault variants on the original socket.
+      const item = stage === 2 ? next : plan;
+      if (stage > 1) window.fortressHoldReplacementSignals = true;
+      socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(item) }));
+      return true;
+    };
+    window.fortressReleaseReplacementSignals = () => window.fortressSockets[0].releaseSignals();
     evidence.generationInput = { sent: [], held: null, released: null, handlerFence: false };
-    window.fortressGenerationChannelsClosed = () => window.fortressResources.channels.length === 3
-      && window.fortressResources.channels.every(channel => channel.readyState === 'closed')
-      && window.fortressResources.connections.every(connection => connection.connectionState === 'closed')
-      && window.fortressGenerationSocketOpen();
+    window.fortressGenerationChannelsClosed = () => {
+      const channels = planReplacement ? originalChannels : window.fortressResources.channels;
+      const connections = planReplacement ? originalConnections : window.fortressResources.connections;
+      return channels.length === 3 && channels.every(channel => channel.readyState === 'closed')
+        && connections.every(connection => connection.connectionState === 'closed') && window.fortressGenerationSocketOpen();
+    };
+    window.fortressObservePlanStage = stage => {
+      const { channels, connections } = window.fortressResources;
+      const matchesLast = (all, last) => all.slice(-last.length).every((item, i) => item === last[i]);
+      if (stage === 1) {
+        if (channels.length !== 3 || connections.length !== originalConnections.length
+          || !matchesLast(channels, originalChannels) || !matchesLast(connections, originalConnections)
+          || channels.some(channel => channel.readyState !== 'open')) return false;
+      } else {
+        if (channels.length !== 3 * stage || connections.length <= connectionCount)
+          return false;
+        if (channels.slice(0, -3).some(channel => channel.readyState !== 'closed')
+          || connections.slice(0, connectionCount).some(connection => connection.connectionState !== 'closed')) return false;
+        replacementChannels = channels.slice(-3);
+        connectionCount = connections.length;
+      }
+      return true;
+    };
+    window.fortressReplacementChannelsOpen = () => {
+      const { channels, connections } = window.fortressResources;
+      if (!window.fortressGenerationChannelsClosed() || replacementChannels.length !== 3
+        || replacementChannels.some(channel => channel.readyState !== 'open')
+        || channels.some(channel => !replacementChannels.includes(channel) && channel.readyState !== 'closed')
+        || connections.filter(connection => connection.connectionState !== 'closed').length !== 1
+        || connections.at(-1).connectionState !== 'connected') return false;
+      evidence.generationInput.replacementOpen = replacementChannels.map(channel => channels.indexOf(channel));
+      return true;
+    };
     evidence.lateInput = { original: null, live: null, liveHandler: null, afterClose: null };
     window.fortressPollTeardownClosed = () => window.fortressResources.channels.every(channel => channel.readyState === 'closed')
       && window.fortressResources.connections.every(connection => connection.connectionState === 'closed')
@@ -517,6 +616,11 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
               const original = payload.slice();
               const handler = receiver.capture();
               generation.held = hex(original);
+              if (planReplacement) window.fortressQueueRetainedInput = () => {
+                if (channel.readyState !== 'open' || handler !== liveReceiverHandler || receiver.capture() !== handler) return false;
+                const entries = receiver.replay(original);
+                return entries.length === 1 && entries[0] === generation.held;
+              };
               document.body.dataset.fortressGenerationHeld = 'true';
               window.fortressReleaseRetiredInput = () => {
                 if (!window.fortressGenerationChannelsClosed() || handler !== liveReceiverHandler || !receiver.fenced(handler)
@@ -735,6 +839,9 @@ async function main() {
   const iceFailure = process.argv[4] === 'ice-failure';
   if (iceFailure && browserPair.some(name => name !== 'chromium')) throw new Error('ICE witness requires pinned Chromium');
   const measurePerformance = process.env.FORTRESS_WEBRTC_PERFORMANCE === '1';
+  const planReplacement = process.env.FORTRESS_WEBRTC_PLAN_REPLACEMENT || '';
+  if (planReplacement && (process.argv[4] !== 'clean' || browserPair.some(name => name !== 'chromium')
+    || !['roundtrip', 'offerer'].includes(planReplacement))) throw new Error('plan replacement requires clean Chromium rooms');
   if (measurePerformance && (process.argv[4] !== 'clean' || browserPair.some(name => name !== 'chromium')))
     throw new Error('performance observations require clean Chromium rooms');
   const faults = process.argv[4] === 'faults';
@@ -834,9 +941,12 @@ async function main() {
   const failed_rooms = [];
   const failures=[];
   const descriptions=new Map();
-  let turn;
+  const clock = () => Math.round(nodePerformance.now() * 1000);
+  const roomPhases = [];
+  let turn, report, browserLaunchUs, browserCloseUs;
   try {
     if (iceFailure) turn = await startTurn(path.dirname(root), diagnostic);
+    const launching = clock();
     for (const name of browserPair) {
       const options = { headless: name === 'chromium', timeout: 30000, executablePath: process.env[`FORTRESS_${name.toUpperCase()}_EXECUTABLE`] };
       if (name === 'chromium') {
@@ -845,6 +955,7 @@ async function main() {
       } else if (name === 'firefox') options.firefoxUserPrefs = FIREFOX_PREFS;
       browsers.push(await engines[name].launch(options));
     }
+    browserLaunchUs = clock() - launching;
     const counts = recordingPressure ? [2] : dropOverlap ? [4] : peerDrop ? [3] : (corrupt || defaultFactory || disableFallback) ? [2] : [2, 4, 8];
     const rooms = recordingAsymmetric ? ['changing', 'neutral', 'withheld'].map(mode => ({ count: 2, mode })) : counts.map(count => ({ count, mode: '' }));
     const selectedRooms = iceFailure ? ['healthy', 'channel', 'cut'].map(iceMode => ({ count: 2, mode: '', iceMode })) : rooms;
@@ -866,6 +977,8 @@ async function main() {
       let recordingHolds;
       let initialCanvas;
       let iceRoute;
+      const opening = clock();
+      let pagesReady, gameplayStarted, teardownStarted;
       try {
         await boundedRoom(async () => {
         await boundedRoom(async () => {
@@ -887,7 +1000,7 @@ async function main() {
           const route = recordingMode ? `/v3/ws?recording_page=${index}` : '/v3/ws';
           const options = { endpoint: `wss://127.0.0.1:${server.address().port}${route}`, count, index,
             faults, corrupt, defaultFactory, mixed, mixedDefault, disableFallback, physicalClose, restorePair, peerDrop, iceMode, measurePerformance,
-            repeatPolls,
+            repeatPolls, planReplacement: repeatPolls ? planReplacement : '',
             disableRenderLoop: !rendered && browserPair[index % 2] === 'webkit', rendered, dropCorrupt, dropClose, dropAnswer, dropRelay, dropMissing, dropHistoryLost,
             dropDonorProcess, dropCommit, dropSecond, dropRollback, dropForeign,
             dropRoom, dropRoomContinue, dropProcess, dropProcessMissing, dropRoomAfterDrop, dropRoomBeforeDrop, dropOverlap, recordingPressure, recordingMode, secondBoundary };
@@ -899,6 +1012,7 @@ async function main() {
           } else await page.addInitScript(instrument, options);
           await page.goto(`https://127.0.0.1:${server.address().port}/index.html`);
         }
+        pagesReady = clock();
         await pages[0].waitForFunction(() => document.body.dataset.fortressRoom !== undefined, null, { timeout: 60000 });
         const room = await pages[0].evaluate(() => document.body.dataset.fortressRoom);
         await Promise.all(pages.slice(1).map(page => page.evaluate(value => { window.fortressRoom = value; }, room)));
@@ -920,6 +1034,7 @@ async function main() {
           await Promise.all(pages.map(page => page.evaluate(() => { window.fortressFirstDeliveryReady = true; })));
         } else await waitDefaultSetup(pages);
         }, 120000, 'setup');
+        gameplayStarted = clock();
         {
           if (peerDrop) {
             if (dropRoom || dropRoomContinue) {
@@ -1054,7 +1169,7 @@ async function main() {
           if (!dropRoom && !dropRoomContinue && !dropRoomAfterDrop && !dropRoomBeforeDrop && !dropProcess && !dropProcessMissing && !dropDonorProcess) {
             const gameplay = waitGameplay(pages, undefined, undefined, recordingPressure ? 256 : secondBoundary ? 43 : 39);
             const operations = [gameplay];
-            if (repeatPolls) operations.push(replaceSdkGeneration(pages));
+            if (repeatPolls) operations.push(replaceSdkGeneration(pages, planReplacement));
             if (iceMode) operations.push(interruptIce(pages, turn, iceMode).then(value => { iceRoute = value; }));
             if (recordingPressure && recordingMode !== 'withheld') operations.push(releaseRecordingTail(pages));
             if (recordingMode) operations.push(runAsymmetric(pages, recordingSockets, recordingMode).then(value => { recordingHolds = value; }));
@@ -1063,6 +1178,7 @@ async function main() {
           if (dropDonorProcess) await Promise.all(evidencePages.map(page => page.waitForFunction(
             () => document.body.dataset.fortressGameplayDone === 'true' || document.body.dataset.fortressWebrtc !== undefined,
             null, { timeout: 30000 })));
+          teardownStarted = clock();
           await Promise.all(evidencePages.map(page => page.evaluate(() => { window.fortressTeardownArmed = true; })));
           await Promise.all(evidencePages.map(page => page.waitForFunction(() => document.body.dataset.fortressTeardownArmed === 'true',
             null, { timeout: 10000 })));
@@ -1150,14 +1266,17 @@ async function main() {
         const messages=roomFailures.slice().map(value=>describeFailure(value,roomFailures,descriptions));
         throw new AggregateError(roomFailures,'room operation and cleanup failed: '+messages.join('; '));
       }
+      roomPhases.push({ page_startup_us: pagesReady - opening, session_setup_us: gameplayStarted - pagesReady,
+        gameplay_us: teardownStarted - gameplayStarted, teardown_us: clock() - teardownStarted });
     }
     if (errors.length) throw new Error(JSON.stringify(errors));
-    console.log(JSON.stringify({ passed: true, browser: browserPair.join('/'),
+    report = { passed: true, browser: browserPair.join('/'),
       browsers: browsers.map((browser, index) => ({ name: browserPair[index], version: browser.version() })),
       version: browsers[0].version(), browser_instances: 2, render_profile: renderProfile, firefox_preferences: browserPair.includes('firefox') ? FIREFOX_PREFS : null,
       faults, corrupt, defaultFactory, mixed, mixedDefault, disableFallback, physicalClose, restorePair, peerDrop, dropCorrupt, dropClose,
       dropAnswer, dropRelay, dropMissing, dropHistoryLost, dropDonorProcess, dropCommit, dropSecond, dropRollback, dropForeign, dropRoom, dropRoomContinue,
-      dropProcess, dropProcessMissing, dropRoomAfterDrop, dropRoomBeforeDrop, dropOverlap, recordingPressure, recordingAsymmetric, secondBoundary, records, errors }));
+      dropProcess, dropProcessMissing, dropRoomAfterDrop, dropRoomBeforeDrop, dropOverlap, recordingPressure, recordingAsymmetric, secondBoundary,
+      records, errors: errors.slice() };
   } catch (error) {
     failures.push(error);
     try {
@@ -1166,7 +1285,9 @@ async function main() {
         browsers: browsers.map((browser, index) => ({ name: browserPair[index], version: browser.version() })) }));
     } catch(diagnosticError) {failures.push(diagnosticError);}
   } finally {
+    const closing = clock();
     const closed=await Promise.allSettled(browsers.map(browser=>Promise.resolve().then(()=>browser.close())));
+    browserCloseUs = clock() - closing;
     for(const result of closed) if(result.status==='rejected') failures.push(result.reason);
     if (turn) try {await turn.stop();} catch(error) {failures.push(error);}
     try {await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));} catch(error) {failures.push(error);}
@@ -1176,6 +1297,8 @@ async function main() {
     const messages=failures.slice().map(value=>describeFailure(value,failures,descriptions));
     throw new AggregateError(failures,'browser operation and cleanup failed: '+messages.join('; '));
   }
+  report.phase_timings = { browser_launch_us: browserLaunchUs, browser_close_us: browserCloseUs, rooms: roomPhases };
+  console.log(JSON.stringify(report));
 }
 
 module.exports = { instrument, isDropCanonicalFailure, isRoomContinueFailure, isProcessMissingFailure, resourcesClosed, closeDepartingRtc,

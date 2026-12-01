@@ -38,6 +38,8 @@
 
 ### Fixed
 
+- Fix sessions attached before configuration to report no confirmed input or completion events. [Session setup](docs/session.md#setup-and-callbacks)
+
 - Fix distance-one sync-test to detect a bad restore before the next forward frame. [Sync-test behavior](docs/session.md#sync-test-behavior-and-verification)
 
 - Fix direct link recovery in the online GDScript example. Matches can continue over relay while a closed WebRTC link returns to direct play. [Recovery guide](docs/signalfish-fallback.md#evidence-and-remaining-work)

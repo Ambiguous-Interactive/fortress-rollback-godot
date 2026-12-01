@@ -119,6 +119,9 @@ Test a stale slot after batch planning to exercise LOAD lookup independently of
 preflight. Require the failed frame and request kind, no LOAD view, and no frame
 publication. The [snapshot audit](../../../docs/reference/INVENTORY.md#exact-load-rejection)
 records the negative control and the scope of sparse Rust saves.
+After a ring wraps, load every retained frame by its captured generation and
+compare its bytes and checksum. Loading only the most recent save can miss
+aliased slots or a LOAD path that rejects older retained state.
 Keep both comparison snapshots in the opt-in report. A short trace window may
 already have evicted the original row when resimulation detects the mismatch.
 Track availability separately from size so a validated empty LOAD still

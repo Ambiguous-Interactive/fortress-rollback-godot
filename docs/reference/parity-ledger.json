@@ -2382,70 +2382,70 @@
       "status": "pending"
     },
     "fortress:src/network/wire_golden_legacy_0_9.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Legacy recorded packets from tag v0.9.0 are classification and rejection controls. Retain their original bytes, source provenance, and the rejection-before-mutation obligation in the scoped codec audit.",
+      "rationale": "The Rust suite retains 17 datagrams from v0.9.0. Its test-only legacy header helper classifies them and distinguishes modern and wrong-magic packets. The pinned Rust decoder rejects the recorded packets. Godot uses its own required header and has no legacy classifier.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
-        "reviewer": "Codex scoped source inspection",
+        "reviewer": "Codex",
         "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
       },
-      "status": "pending"
+      "status": "intentional-divergence"
     },
     "fortress:src/network/wire_golden_v1.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Immutable released protocol-v1 fixtures exercise historical version rejection in the current Rust codec. Retain their bytes and the version-before-feature-dispatch rule. GDScript uses independent wire goldens.",
+      "rationale": "The pinned Rust tests retain immutable v1 packet bytes as prior-version rejection cases. The GDScript codec uses its own fixtures and rejects incompatible layouts before handshake processing. The Rust suite also checks generic length and decoding for the compatible subset.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
-        "reviewer": "Codex scoped source inspection",
+        "reviewer": "Codex",
         "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
       },
-      "status": "pending"
+      "status": "intentional-divergence"
     },
     "fortress:src/network/wire_golden_v2.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Immutable released protocol-v2 fixtures exercise historical version rejection in the current Rust codec. Retain their bytes and the version-before-feature-dispatch rule. GDScript uses independent wire goldens.",
+      "rationale": "The pinned Rust tests retain immutable v2 packet bytes as prior-version rejection cases. The GDScript codec uses its own fixtures and rejects incompatible layouts before handshake processing.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
-        "reviewer": "Codex scoped source inspection",
+        "reviewer": "Codex",
         "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
       },
-      "status": "pending"
+      "status": "intentional-divergence"
     },
     "fortress:src/network/wire_golden_v3.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Immutable released protocol-v3 fixtures exercise historical version rejection in the current Rust codec. Retain their bytes and the version-before-feature-dispatch rule. GDScript uses independent wire goldens.",
+      "rationale": "The pinned Rust tests retain immutable v3 packet bytes as prior-version rejection cases. The GDScript codec uses its own fixtures and rejects incompatible layouts before handshake processing.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
-        "reviewer": "Codex scoped source inspection",
+        "reviewer": "Codex",
         "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
       },
-      "status": "pending"
+      "status": "intentional-divergence"
     },
     "fortress:src/network/wire_golden_v4.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Immutable released protocol-v4 fixtures exercise historical version rejection in the current Rust codec. Retain their bytes and the version-before-feature-dispatch rule. GDScript uses independent wire goldens.",
+      "rationale": "The pinned Rust tests retain immutable v4 packet bytes as prior-version rejection cases. The GDScript codec uses its own fixtures and rejects incompatible layouts before handshake processing.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
-        "reviewer": "Codex scoped source inspection",
+        "reviewer": "Codex",
         "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
       },
-      "status": "pending"
+      "status": "intentional-divergence"
     },
     "fortress:src/network/wire_golden_v5.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Immutable released protocol-v5 fixtures exercise historical version rejection in the current Rust codec. Retain their bytes and the version-before-feature-dispatch rule. GDScript uses independent wire goldens.",
+      "rationale": "The pinned Rust tests retain immutable v5 packet bytes as prior-version rejection cases. The GDScript codec uses its own fixtures and rejects incompatible layouts before handshake processing.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
-        "reviewer": "Codex scoped source inspection",
+        "reviewer": "Codex",
         "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
       },
-      "status": "pending"
+      "status": "intentional-divergence"
     },
     "fortress:src/network/wire_golden_v6.rs": {
       "applicability": "unknown",
@@ -2954,17 +2954,22 @@
       "status": "pending"
     },
     "fortress:src/sync_layer/game_state_cell.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "The native backend uses the upstream optional typed payload, cloned cell handles and lock-backed accessor. Godot owns committed byte snapshots and fences all request views by lifetime. Its checksum policy belongs to the session configuration.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#snapshot-storage-family-decisions",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
       "scopes": {
         "saved-payload-and-metadata": {
           "applicability": "supported",
           "port_test_ids": [
             "res://tests/unit/test_snapshot_history.gd::failures",
             "res://tests/unit/test_snapshot_history.gd::ownership",
-            "res://tests/unit/test_session.gd::wrapped_load"
+            "res://tests/unit/test_session.gd::wrapped_load",
+            "res://tests/unit/test_snapshot_history.gd::validation"
           ],
           "rationale": "A successful save publishes one coherent payload and tag. Godot owns copied bytes and checksums and leaves the previous slot intact on a failed save.",
           "review": {
@@ -2987,7 +2992,7 @@
         "shared-cell-representation": {
           "applicability": "excluded",
           "port_test_ids": [],
-          "rationale": "The native extension uses the upstream shared cells. Rust clone, locking and model-only borrow representations have no GDScript counterpart; the port owns payload bytes behind expiring views.",
+          "rationale": "Rust Clone, Debug, lock-backed borrowing and model-only representations have no GDScript equivalent. The native dispatcher uses the upstream cell through save() and load().",
           "review": {
             "evidence": "docs/reference/INVENTORY.md#shared-state-cells",
             "reviewer": "Codex",
@@ -2996,9 +3001,14 @@
           "source_markers": [
             65,
             70,
+            228,
             442,
+            512,
             552,
             560,
+            567,
+            609,
+            709,
             878,
             890,
             1056
@@ -3007,7 +3017,7 @@
           "status": "not-applicable"
         }
       },
-      "status": "pending"
+      "status": "intentional-divergence"
     },
     "fortress:src/sync_layer/mod.rs": {
       "applicability": "unknown",
@@ -3037,11 +3047,37 @@
       "status": "pending"
     },
     "fortress:src/sync_layer/saved_states.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "Rust exposes a shared modulo cell and a convenience allocation fallback. Godot validates capacity and byte budget before configuration and refuses stale tags inside history lookup. Scoped retention, capacity and rejected-frame obligations remain executable.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#snapshot-storage-family-decisions",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
       "scopes": {
+        "empty-and-invalid-history": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_snapshot_history.gd::validation"
+          ],
+          "rationale": "A zero-prediction ring holds one current cell. It starts empty, rejects out-of-domain frames and replaces its sole committed frame on wrap.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#snapshot-storage-family-decisions",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            127,
+            160,
+            179,
+            193,
+            247,
+            286
+          ],
+          "source_sha256": "5417b2a84c8b49b5a699d8f4ceebc3f59ce3b0100a6daf496c59bd260aa0d94a",
+          "status": "covered"
+        },
         "prediction-sized-snapshot-ring": {
           "applicability": "supported",
           "port_test_ids": [
@@ -3066,7 +3102,7 @@
             "res://tests/unit/test_snapshot_history.gd::round_trip",
             "res://tests/unit/test_session.gd::wrapped_load"
           ],
-          "rationale": "Dense saves reuse bounded ring indices. Godot checks the frame tag and generation before exposing a reused slot.",
+          "rationale": "Dense saves reuse bounded ring indices while keeping each retained slot independent. Godot checks the frame tag and generation before exposing a slot.",
           "review": {
             "evidence": "docs/reference/INVENTORY.md#scoped-snapshot-and-sync-test-audit",
             "reviewer": "Codex",
@@ -3077,13 +3113,18 @@
             179,
             217,
             235,
-            321
+            247,
+            258,
+            275,
+            286,
+            321,
+            340
           ],
           "source_sha256": "5417b2a84c8b49b5a699d8f4ceebc3f59ce3b0100a6daf496c59bd260aa0d94a",
           "status": "covered"
         }
       },
-      "status": "pending"
+      "status": "intentional-divergence"
     },
     "fortress:src/telemetry.rs": {
       "applicability": "unknown",
@@ -3416,11 +3457,35 @@
       "status": "pending"
     },
     "fortress:tests/network/protocol_version.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The Rust transport emits a version-specific diagnostic or a likely-legacy diagnostic from raw UDP. Godot reports invalid packet at handshake admission. Both paths prevent rejected bytes from changing synchronization progress.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "scopes": {
+        "refused-wire-preserves-handshake": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_handshake.gd::time"
+          ],
+          "rationale": "Unsupported layout or foreign magic cannot answer a live handshake token, emit an event, or reset the synchronization clock. The original deadline and a subsequent valid reply still work.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            26,
+            78
+          ],
+          "source_sha256": "948b54b549c11f9169e27220151551e0669c2ba979eac71b33cbbd72825674d9",
+          "status": "covered"
+        }
+      },
+      "status": "intentional-divergence"
     },
     "fortress:tests/network/resilience.rs": {
       "applicability": "unknown",
@@ -3437,15 +3502,15 @@
       "status": "pending"
     },
     "fortress:tests/network/wire_golden_legacy_0_9.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "The unversioned v0.9.0 SyncRequest fixture preserves the original handshake datagram across source and integration tests. Preserve it as negative evidence for the current decoder.",
+      "rationale": "The Rust UDP test preserves the exact unversioned v0.9.0 SyncRequest datagram. Godot uses independent handshake bytes and a different receive boundary.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
-        "reviewer": "Codex scoped source inspection",
+        "reviewer": "Codex",
         "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
       },
-      "status": "pending"
+      "status": "intentional-divergence"
     },
     "fortress:tests/replay-fixture/Cargo.toml": {
       "applicability": "unknown",

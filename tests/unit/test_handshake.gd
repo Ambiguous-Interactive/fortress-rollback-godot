@@ -5,6 +5,12 @@ const Endpoint = preload("res://addons/fortress_rollback/protocol/handshake.gd")
 const H = preload("res://addons/fortress_rollback/protocol/handshake_types.gd")
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
+# Exact bytes from the retired wire fixtures documented in docs/reference/INVENTORY.md.
+const RETIRED_WIRE_PACKETS: Dictionary = {
+	"Rust v0.9.0 SyncRequest": "34120000000040302010",
+	"Rust v1 SyncReply": "f55201003412000001000000807060500101000000030004003c0000000800780000001817161514131211",
+	"Rust v5 DropPrepare": "f55205003412000012000000020007004030201008070605040302011817161514131211887766550200000000000000040009000500090004000000000000000000010002000300",
+}
 
 
 class CountingEndpoint:
@@ -182,6 +188,20 @@ func _time(context: RefCounted) -> void:
 	var endpoint: Endpoint = _endpoint(options)
 	endpoint.begin(10, _id(1, 16))
 	endpoint.drain_outbox()
+	var waiting: Dictionary = endpoint.status()
+	for specimen: String in RETIRED_WIRE_PACKETS:
+		var archived: PackedByteArray = RETIRED_WIRE_PACKETS[specimen].hex_decode()
+		context.equal(endpoint.receive(archived, _id(2), 209, _id(2, 16)), H.Code.INVALID_PACKET, specimen + " is refused")
+	var reply: PackedByteArray = _packet(T.Kind.SYNC_REPLY, 1)
+	for wrong_version: int in [Codec.VERSION - 1, Codec.VERSION + 1]:
+		var unsupported: PackedByteArray = reply.duplicate()
+		unsupported.encode_u16(4, wrong_version)
+		context.equal(endpoint.receive(unsupported, _id(2), 209, _id(2, 16)), H.Code.INVALID_PACKET, "unsupported wire version cannot answer a live token")
+	var foreign: PackedByteArray = reply.duplicate()
+	foreign[0] = 0
+	context.equal(endpoint.receive(foreign, _id(2), 209, _id(2, 16)), H.Code.INVALID_PACKET, "wrong magic cannot answer a live token")
+	context.equal(endpoint.status(), waiting, "foreign packets leave handshake and retry state intact")
+	context.equal(endpoint.drain_outbox().size(), 0, "no reply or retry for foreign packets")
 	context.equal(endpoint.poll(210), H.Code.OK, "equal boundary no retry")
 	context.equal(endpoint.drain_events().size(), 0, "equal boundary no timeout")
 	context.equal(endpoint.poll(211, _id(2, 16)), H.Code.OK, "strictly later retry and timeout")
@@ -193,7 +213,7 @@ func _time(context: RefCounted) -> void:
 	for invalid: Variant in [-1, 411, 412.0, true, null]:
 		context.equal(endpoint.poll(invalid), H.Code.INVALID_ARGUMENT, "bad clock")
 		context.equal(endpoint.status(), before, "bad clock atomic")
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 412, _id(4, 16)), H.Code.OK, "timed out still recovers")
+	context.equal(endpoint.receive(reply, _id(2), 412, _id(4, 16)), H.Code.OK, "timed out still recovers")
 	context.equal(endpoint.status().remaining, 4, "timeout progress")
 	options.retry_interval_us = 2000000
 	options.timeout_us = 1000000

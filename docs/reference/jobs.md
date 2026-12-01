@@ -186,10 +186,107 @@ dependency. Sum successful job and step durations from
 
 The transport witness step accounts for 82–84% of the Chromium SignalFish
 job time. The Chromium jobs alone exceed the original 3960-second target.
-The [browser witness](../../scripts/reference/browser/webrtc.cjs) already
-launches its browser pair once per label. Each room opens fresh contexts
-and pages. A further study should time export, page startup, gameplay and
-teardown separately before changing room isolation.
+The [browser witness](../../scripts/reference/browser/webrtc.cjs) launches
+its browser pair once per label. Each room opens fresh contexts and pages.
+
+### Browser phase receipts
+
+Measure the existing lane through the qualification entry point. It uses the
+same pinned editor, Chromium, templates and source-bound server build as the
+hosted transport step. Stage the pinned server build and its receipt at
+`.cache/reference/server-build/` as the job does. Use distinct result
+directories when collecting consecutive runs.
+
+```sh
+for version in 4.3 4.7.2; do
+  for part in clean mixed-close spectator-late; do
+    time python3 scripts/reference/qualification_transport.py --version "$version" --part "$part"
+    # Retain .cache/reference/results before the next lane replaces its receipts.
+  done
+done
+```
+
+The receipts report integer microseconds from monotonic clocks. Keep the
+whole hosted witness step from `gh run view "$run" --json jobs` for runner
+wall time. In the WebRTC receipt, compare `executed[].label_waves.wall_us`
+with the sums `summed_label_us` and `summed_room_us`. Labels can overlap.
+Each label's ordered `result.phase_timings.rooms` corresponds to its
+gameplay records. Browser launch and close count once per label, and
+`executed[].export_preparation_us` counts the shared export once per pin.
+Its elapsed interval includes the native clock check before release export.
+Use the same phase definition for comparisons within each lane.
+The disabled-fallback watchdog control has label wall time only. Its room
+sum is null, and `label_waves.unmeasured_room_labels` names the omitted label.
+An all-unmeasured wave also reports a null room sum.
+
+Each spectator cell publishes its own `export_preparation_us`,
+`witness_wall_us` and `result.phase_timings`. The six cells run in series.
+The lifecycle cell reports two ordered rooms, expiry and restart, with a
+separate launch and close for each. Add `summed_room_us` across the cells
+to compare their room work against the lane wall.
+
+Page startup includes fresh context creation and navigation. WebRTC session
+setup reaches the first delivery gate. Spectator setup tracks the seated
+host publishing its room code between page navigations. Gameplay ends when
+the controller observes the required gameplay verdicts or the expected
+control boundary. The spectator interval includes any seat work that continues
+after the viewer reports. The spectator receipt shows viewer and seated socket
+observer waits in `room_socket_wait_us`. Admission rejection controls skip
+the seated observer and report a null wait. The waits can overlap the room's
+gameplay or teardown, so they stay outside the phase sum. The WebRTC teardown
+includes explicit context close. In the spectator witness, `browser_close_us`
+includes implicit context and page disposal. Browser and server preparation
+outside export work stays in the enclosing wall.
+
+```sh
+jq '{executed: [.executed[] | {engine, export_preparation_us, label_waves}],
+     labels: [.records[] | {label: .command[4], label_wall_us, summed_room_us, phases: .result.phase_timings}]}' \
+  .cache/reference/results/signalfish-webrtc/signalfish-webrtc.json
+jq -s 'map({browser_fault, negative_control, export_preparation_us, witness_wall_us, phases: .result.phase_timings})' \
+  .cache/reference/results/spectator-browser-4.3-*/spectator-live.json
+```
+
+#### Consecutive warmed hosted runs
+
+[Run 46723475008](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46723475008)
+and [run 46724877502](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46724877502)
+each passed 60 jobs at `f4da2136`. For each lane, both runs restored the
+same four cache keys for the editor, Web templates, Chromium and npm. The
+producer and tool digests matched. Each ZIP was downloaded by artifact ID
+and verified against its GitHub SHA-256 before reading the receipt.
+
+Values are seconds in run order. The witness step is the hosted job step.
+Probe wall is the parallel label wave for WebRTC, or the sum of six serial
+spectator launcher walls. The room totals cover 8 clean, 10 mixed-close,
+and 7 spectator-late rooms on each pin.
+
+| Godot | Lane | Witness step | Probe wall | Sum of labels or cells | Sum of rooms | Export | Artifacts |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 4.3 | clean | 217.0 / 215.0 | 188.5 / 189.0 | 276.9 / 275.3 | 270.2 / 269.1 | 17.4 / 16.1 | [15529960022](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46723475008/artifacts/15529960022) / [15529062321](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46724877502/artifacts/15529062321) |
+| 4.3 | mixed-close | 168.0 / 242.0 | 148.1 / 216.1 | 182.6 / 264.2 | 176.6 / 256.2 | 11.6 / 16.1 | [15527473223](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46723475008/artifacts/15527473223) / [15529823341](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46724877502/artifacts/15529823341) |
+| 4.3 | spectator-late | 327.0 / 336.0 | 324.5 / 333.9 | 324.5 / 333.9 | 180.1 / 186.4 | 69.1 / 73.2 | [15528341835](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46723475008/artifacts/15528341835) / [15529939080](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46724877502/artifacts/15529939080) |
+| 4.7.2 | clean | 207.0 / 211.0 | 183.5 / 185.4 | 272.3 / 277.4 | 265.8 / 270.6 | 12.3 / 14.5 | [15529571858](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46723475008/artifacts/15529571858) / [15530366101](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46724877502/artifacts/15530366101) |
+| 4.7.2 | mixed-close | 240.0 / 154.0 | 215.3 / 136.5 | 268.5 / 169.3 | 261.7 / 164.6 | 13.4 / 9.1 | [15528821443](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46723475008/artifacts/15528821443) / [15528822349](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46724877502/artifacts/15528822349) |
+| 4.7.2 | spectator-late | 277.0 / 272.0 | 274.7 / 269.5 | 274.7 / 269.5 | 143.4 / 138.7 | 53.6 / 54.1 | [15529487099](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46723475008/artifacts/15529487099) / [15529578751](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46724877502/artifacts/15529578751) |
+
+Browser launch and close are totals across labels or cells. Page startup,
+session setup, gameplay and room teardown are summed across rooms.
+
+| Godot | Lane | Browser launch | Page startup | Session setup | Gameplay | Room teardown | Browser close |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4.3 | clean | 2.1 / 2.1 | 27.4 / 30.0 | 94.7 / 94.8 | 138.4 / 135.5 | 9.7 / 8.8 | 1.6 / 1.2 |
+| 4.3 | mixed-close | 2.6 / 3.6 | 27.1 / 36.8 | 80.0 / 122.6 | 61.3 / 84.8 | 8.2 / 12.0 | 1.3 / 1.5 |
+| 4.3 | spectator-late | 2.6 / 2.3 | 13.7 / 12.6 | 16.1 / 14.8 | 148.0 / 155.9 | 2.3 / 3.2 | 1.6 / 1.3 |
+| 4.7.2 | clean | 2.1 / 2.4 | 28.6 / 28.6 | 92.7 / 98.0 | 134.6 / 135.0 | 9.8 / 9.0 | 1.6 / 1.4 |
+| 4.7.2 | mixed-close | 2.3 / 1.5 | 36.1 / 23.4 | 132.5 / 78.0 | 82.5 / 56.1 | 10.5 / 7.2 | 1.6 / 1.2 |
+| 4.7.2 | spectator-late | 1.1 / 2.4 | 13.1 / 11.7 | 14.7 / 13.7 | 114.3 / 111.7 | 1.4 / 1.6 | 1.8 / 1.5 |
+
+The spectator lane took 327–336 seconds on Godot 4.3 and 272–277 seconds
+on 4.7.2. The lifecycle and failure cells stay independent. Compare
+two-cell waves with serial execution while keeping the existing page budget,
+fresh exports, and browser isolation.
+[Timing issue #623](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/623) ·
+[Follow-up #626](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/626)
 
 ## Chromium transport lane balance
 

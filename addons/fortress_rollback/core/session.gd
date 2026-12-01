@@ -594,6 +594,8 @@ func _begin_advance(allow_advance: bool, admission_confirmed: int) -> Types.Resu
 func complete_request(batch_id: int, request_id: int, callback_ok: bool, checksum: PackedByteArray = PackedByteArray()) -> Types.Result:
 	if _is_driver_callback or _is_driver_notification:
 		return Types.Result.new(Code.BUSY)
+	if _config == null:
+		return Types.Result.new(Code.NOT_CONFIGURED)
 	if _reason != Code.OK:
 		return Types.Result.new(Code.TERMINATED)
 	if _batch == null or batch_id != _batch_id or request_id != _index or _active == null:
@@ -657,6 +659,8 @@ func complete_request(batch_id: int, request_id: int, callback_ok: bool, checksu
 
 func status() -> Types.Status:
 	var result: Types.Status = Types.Status.new()
+	if _config == null:
+		return result
 	result.current_frame = _current
 	result.confirmed_frame = _confirmed()
 	_exposed_confirmed_high_water = maxi(_exposed_confirmed_high_water, result.confirmed_frame)
@@ -763,9 +767,9 @@ func drain_events() -> Array[RefCounted]:
 	return []
 
 
-## Termination is final until explicit configure creates a new session.
+## Termination is final until explicit configure creates a new session. Before configuration this is a no-op.
 func terminate(reason: int = Code.TERMINATED, frame: int = -1) -> void:
-	if _reason == Code.OK:
+	if _config != null and _reason == Code.OK:
 		_fatal(reason if reason != Code.OK else Code.TERMINATED, frame if frame >= 0 and frame <= Queue.FRAME_MAX else -1)
 
 

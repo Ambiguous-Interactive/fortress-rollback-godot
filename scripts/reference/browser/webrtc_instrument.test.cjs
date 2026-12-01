@@ -1425,7 +1425,7 @@ const guard=setTimeout(()=>{console.error('OWNER_NOT_FINISHED');process.exitCode
 }
 
 // Exercise actual property assignment and ordered event dispatch at the Godot browser boundary.
-function withGenerationChannel(callback) {
+function withGenerationChannel(callback, planReplacement = '') {
   class Socket {
     static OPEN = 1;
     static CLOSING = 2;
@@ -1469,7 +1469,7 @@ function withGenerationChannel(callback) {
   global.window = { RTCPeerConnection: Connection };
   global.document = { body: { dataset: {} } };
   try {
-    instrument({ count: 2, index: 1, repeatPolls: true });
+    instrument({ count: 2, index: 1, repeatPolls: true, planReplacement });
     const socket = new window.WebSocket();
     const connection = new window.RTCPeerConnection();
     const channels = [1, 2, 3].map(id => connection.createDataChannel('link', { id }));
@@ -1487,6 +1487,27 @@ function withGenerationChannel(callback) {
     for (const name of ['window', 'document', 'WebSocket', 'RTCPeerConnection', 'RTCDataChannel']) delete global[name];
   }
 }
+
+test('each retained plan retires the previous link before acknowledgment', () => {
+  withGenerationChannel(({ connection, channels }) => {
+    assert.equal(window.fortressArmGeneration(), true);
+    assert.equal(window.fortressObservePlanStage(1), true);
+    let previous = { connection, channels };
+    for (const stage of [2, 3]) {
+      const replacement = new window.RTCPeerConnection();
+      const links = [1, 2, 3].map(id => replacement.createDataChannel('link', { id }));
+      assert.equal(window.fortressObservePlanStage(stage), false);
+      if (stage === 2) previous.connection.connectionState = 'closed';
+      else for (const channel of previous.channels) channel.close();
+      assert.equal(window.fortressObservePlanStage(stage), false);
+      previous.connection.connectionState = 'closed';
+      for (const channel of previous.channels) channel.close();
+      for (const channel of links) channel.readyState = 'connecting';
+      assert.equal(window.fortressObservePlanStage(stage), true);
+      previous = { connection: replacement, channels: links };
+    }
+  }, 'roundtrip');
+});
 
 test('generation witness refuses a live replay seen only by the browser observer', () => {
   withGenerationChannel(({ channel, packet }) => {

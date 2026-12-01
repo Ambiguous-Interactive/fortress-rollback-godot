@@ -41,6 +41,11 @@ Use the actual reader, writer and frame-input types, or compatible `RefCounted`,
 `Object` or untyped parameters. Replay and diagnostic setup use the same checks.
 A rejected configuration leaves the previous session and game installed.
 
+A driver can attach before its session is configured. Until configuration,
+the confirmed frame is `-1`, work and request acknowledgements return
+`NOT_CONFIGURED`, and no completion signal is emitted. Stopping either
+the driver or the session before configuration has no effect.
+
 `Driver.LocalInput(player, sample_frame, bytes)` copies one local sample.
 Construct `Driver.new(session, game)` and call `step(now_us, samples)` per tick.
 For byte-only clients, `step_local(now_us, rows)` infers the current sample frame

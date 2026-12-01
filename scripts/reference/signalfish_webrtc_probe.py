@@ -17,8 +17,9 @@ import time
 import zipfile
 
 from browser.local_stun import local_port, local_stun, stun_address
+from browser.phase_timings import browser_walls, elapsed_us, summarize
 from browser.webrtc_import import freeze_after_import
-from browser.webrtc_ice import qualification as ice_qualification, validate_ice_witness
+from browser.webrtc_ice import canonical_history, qualification as ice_qualification, validate_ice_witness
 from browser.webrtc_performance import summarize as summarize_performance
 from browser.webrtc_drop import check_serial_controls, validate_drop_browser
 from browser.webrtc_drop_donor import check_donor_history_controls, validate_donor_history
@@ -60,7 +61,7 @@ LABELS = ('clean', 'faults', 'corrupt', 'default', 'mixed', 'mixed-default', 'mi
 def validate_engine(engine, expected):
     if digest(engine) != expected:
         raise ValueError("supplied engine differs from pinned editor archive")
-def validate_browser(result, faults, mixed=False, default_budgets=False, physical_close=False, expected_engine=None, restore_pair=False):
+def validate_browser(result, faults, mixed=False, default_budgets=False, physical_close=False, expected_engine=None, restore_pair=False, plan_replacement=''):
     if (not isinstance(result, dict) or result.get('passed') is not True or result.get('browser') not in ('chromium/chromium', 'firefox/firefox', 'chromium/firefox')
             or type(result.get('browser_instances')) is not int or result['browser_instances'] != 2
             or result.get('faults') is not faults or result.get('corrupt') is not False or result.get('errors') != []
@@ -77,6 +78,7 @@ def validate_browser(result, faults, mixed=False, default_budgets=False, physica
         for index, peer in enumerate(record['peers']):
             affected = restore_pair and any(channel.get('physicalCloseFrame') is not None for channel in peer.get('rtc', {}).get('channels', []))
             link_count = count - 1 + int(affected)
+            replaced = (2 if plan_replacement == 'roundtrip' else 1) if plan_replacement and count == 2 else 0
             witness = peer.get('result', {})
             rows = witness.get('records')
             if (witness.get('passed') is not True or type(witness.get('binary_receives')) is not int
@@ -98,18 +100,18 @@ def validate_browser(result, faults, mixed=False, default_budgets=False, physica
                 raise ValueError('direct packet delivery unobserved')
             rtc = peer.get('rtc', {})
             teardown = rtc.get('teardown', {})
-            if (type(teardown.get('channels')) is not int or teardown['channels'] != 3 * link_count
-                    or type(teardown.get('connections_created')) is not int or teardown['connections_created'] < count - 1
+            if (type(teardown.get('channels')) is not int or teardown['channels'] != 3 * (link_count + replaced)
+                    or type(teardown.get('connections_created')) is not int or teardown['connections_created'] < count - 1 + replaced
                     or type(teardown.get('connections')) is not int or teardown['connections'] != teardown['connections_created']):
                 raise ValueError('actual browser data channels or ICE connections survived teardown')
             channels = rtc.get('channels')
-            if not isinstance(channels, list) or len(channels) != 3 * link_count:
+            if not isinstance(channels, list) or len(channels) != 3 * (link_count + replaced):
                 raise ValueError('actual browser data-channel inventory incomplete')
             for channel in channels:
                 if (not isinstance(channel, dict) or type(channel.get('id')) is not int or channel['id'] not in (1, 2, 3)
                         or any(type(channel.get(key)) is not int or channel[key] < 0 for key in ('sent', 'received'))):
                     raise ValueError('browser channel identity or packet counts invalid')
-            if any(sum(channel['id'] == channel_id for channel in channels) != link_count for channel_id in (1, 2, 3)):
+            if any(sum(channel['id'] == channel_id for channel in channels) != link_count + replaced for channel_id in (1, 2, 3)):
                 raise ValueError('browser default channel IDs incomplete')
             used = [channel for channel in channels if channel.get('sent', 0) > 0 or channel.get('received', 0) > 0]
             if len(used) != link_count:
@@ -132,7 +134,7 @@ def validate_browser(result, faults, mixed=False, default_budgets=False, physica
                 if not physical_close and index == 0 and row['mixed']['accepted_binary'] != 0:
                     raise ValueError('sender cannot receive its own broadcast relay output')
         if count == 2 and not faults and not mixed and result.get('browser') == 'chromium/chromium':
-            validate_repeated_polls(record['peers'])
+            validate_repeated_polls(record['peers'], plan_replacement)
         if mixed and sum(peer['result']['records'][0]['mixed']['accepted_binary'] for peer in record['peers']) < 2:
             raise ValueError('addressed relay packets and overlapping delivery missing')
         if mixed:
@@ -143,21 +145,21 @@ def validate_browser(result, faults, mixed=False, default_budgets=False, physica
             validate_restored_pair(record['peers'])
     return result
 
-def validate_repeated_polls(peers):
+def validate_repeated_polls(peers, plan_replacement=''):
     label = 'repeated WebRTC polling'
     rows = [peer['result']['records'][0].get('repeat_polls') for peer in peers]
     if any(not isinstance(row, dict) for row in rows):
         raise ValueError(f'{label} evidence missing')
     uuids = [row.get('uuid') for row in rows]
-    if (any(not isinstance(uuid, str) or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', uuid) for uuid in uuids)
-            or len(set(uuids)) != 2):
+    if not all(map(is_uuid, uuids)) or len(set(uuids)) != 2:
         raise ValueError(f'{label} requires both live SDK identities')
     for index, (row, peer) in enumerate(zip(rows, peers)):
         codes = row.get('closed_codes')
         if codes != [2, 2, 2] or any(type(code) is not int for code in codes):
             raise ValueError(f'{label} must refuse closed work')
         teardown = peer['rtc']['teardown']
-        if any(type(teardown.get(key)) is not int or teardown[key] != (2 if index == 0 else 1) for key in ('websockets', 'websockets_created')):
+        sockets = 2 if index == 0 and not plan_replacement else 1
+        if any(type(teardown.get(key)) is not int or teardown[key] != sockets for key in ('websockets', 'websockets_created')):
             raise ValueError(f'{label} signaling teardown missing')
         channel = next(channel for channel in peer['rtc']['channels'] if channel['id'] == 3)
         buffered = channel.get('maximumBuffered')
@@ -173,32 +175,87 @@ def validate_repeated_polls(peers):
         validate_original_input(bytes.fromhex(payload), 2, uuid, sorted(uuids).index(uuid), source, 40, window, label)
         if index == 1:
             validate_live_repeated_polls(row, late, uuid, label)
-    validate_retired_generation(peers, rows, uuids)
+    validate_retired_input(peers, uuids)
+    if plan_replacement:
+        validate_retained_plan(rows, uuids, plan_replacement)
+        changes = 2 if plan_replacement == 'roundtrip' else 1
+        expected_channels = list(range(3 * changes, 3 * changes + 3))
+        held = peers[1]['rtc']['generationInput']['held']
+        for index, peer in enumerate(peers):
+            channels = peer['rtc']['generationInput'].get('replacementOpen')
+            if channels != expected_channels or any(type(channel) is not int for channel in channels):
+                raise ValueError('retained WebRTC plan replacement channels did not open')
+            row = rows[index]['retained_plan']
+            if (row.get('pending') != (held if index == 0 else '') or type(row.get('native_pending')) is not int or row['native_pending'] != 0
+                    or type(row.get('staged_in_native')) is not int or row['staged_in_native'] != index):
+                raise ValueError('retained WebRTC plan did not fence the owned packet')
+    else:
+        validate_retired_generation(rows, uuids)
 
 
-def validate_retired_generation(peers, rows, uuids):
+def validate_retired_generation(rows, uuids):
     label = 'retired WebRTC generation'
     generations = [row.get('generation') for row in rows]
     if any(not isinstance(row, dict) for row in generations):
         raise ValueError(f'{label} evidence missing')
     first, second = generations
-    uuid_pattern = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
     shared = ('room', 'initial', 'replacement', 'joined')
-    if (any(not isinstance(first.get(key), str) or not re.fullmatch(uuid_pattern, first[key]) for key in shared)
+    if (any(not is_uuid(first.get(key)) for key in shared)
             or any(first[key] != second.get(key) for key in shared)
             or first['initial'] == first['replacement'] or first['joined'] in uuids):
         raise ValueError(f'{label} room or plan identity invalid')
     roster = sorted([*uuids, first['joined']])
     for index, row in enumerate(generations):
-        codes = row.get('retired_codes')
         if (row.get('roster') != roster or row.get('plan_peers') != sorted(set(roster) - {uuids[index]})
-                or codes != [2, 2, 2] or any(type(code) is not int for code in codes) or row.get('signaling_open') is not True
-                or any(type(row.get(key)) is not int for key in ('initial_revision', 'retired_revision', 'frame', 'confirmed', 'latest_remote'))
-                or not 0 < row['initial_revision'] < row['retired_revision']
-                or row['frame'] != 41 - index or not 38 <= row['confirmed'] <= row['latest_remote'] < 40
-                or not isinstance(row.get('state'), str) or not re.fullmatch(r'(?:[0-9a-f]{2}){12}', row['state'])
-                or int.from_bytes(bytes.fromhex(row['state'])[:4], 'little') != row['frame']):
+                or not valid_plan_retirement(row, index)):
             raise ValueError(f'{label} retirement or state invalid')
+
+
+def valid_plan_retirement(row, index):
+    codes = row.get('retired_codes')
+    return (codes == [2, 2, 2] and all(type(code) is int for code in codes) and row.get('signaling_open') is True
+            and all(type(row.get(key)) is int for key in ('initial_revision', 'retired_revision', 'frame', 'confirmed', 'latest_remote'))
+            and 0 < row['initial_revision'] < row['retired_revision']
+            and row['frame'] == 41 - index and 38 <= row['confirmed'] <= row['latest_remote'] < 40
+            and isinstance(row.get('state'), str) and re.fullmatch(r'(?:[0-9a-f]{2}){12}', row['state'])
+            and int.from_bytes(bytes.fromhex(row['state'])[:4], 'little') == row['frame'])
+
+
+def validate_retained_plan(rows, uuids, mode):
+    label = 'retained WebRTC plan'
+    path = [row.get('retained_plan') for row in rows]
+    changes = 2 if mode == 'roundtrip' else 1
+    canonical = canonical_history(38)[-1]
+    for index, row in enumerate(path):
+        if (not isinstance(row, dict) or not valid_plan_retirement(row, index)
+                or row['retired_revision'] - row['initial_revision'] != changes or row.get('confirmed_state') != canonical):
+            raise ValueError(f'{label} retirement or state invalid')
+        authorities = row.get('authorities')
+        if (not isinstance(authorities, list) or len(authorities) != 2 + changes
+                or any(not isinstance(authority, dict) or authority.get('uuid') != uuids[1 - index]
+                       or type(authority.get('initiate')) is not bool or not is_uuid(authority.get('generation')) for authority in authorities)
+                or authorities[0] != authorities[1] or any(type(authority.get('revision')) is not int
+                    or authority['revision'] != row['initial_revision'] + max(step - 1, 0) for step, authority in enumerate(authorities))):
+            raise ValueError(f'{label} original and repeated authorities invalid')
+        original, changed = authorities[0], authorities[2]
+        if mode == 'roundtrip':
+            if (changed['generation'] == original['generation'] or changed['initiate'] != original['initiate']
+                    or authorities[3]['generation'] != original['generation'] or authorities[3]['initiate'] != original['initiate']):
+                raise ValueError(f'{label} did not round trip the same generation and roles')
+        elif changed['generation'] != original['generation'] or changed['initiate'] == original['initiate']:
+            raise ValueError(f'{label} did not reverse the offerer at the same generation')
+    if (not is_uuid(path[0].get('room')) or path[0]['room'] != path[1].get('room')
+            or any(a['generation'] != b['generation'] or a['initiate'] == b['initiate']
+                   for a, b in zip(path[0]['authorities'], path[1]['authorities']))):
+        raise ValueError(f'{label} common room or peer agreement invalid')
+
+
+def is_uuid(value):
+    return isinstance(value, str) and re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', value) is not None
+
+
+def validate_retired_input(peers, uuids):
+    label = 'retired WebRTC generation'
     sent, received = [peer['rtc'].get('generationInput') for peer in peers]
     packets = sent.get('sent') if isinstance(sent, dict) else None
     held = received.get('held') if isinstance(received, dict) else None
@@ -563,6 +620,7 @@ def main():
     parser.add_argument('--ice-turn-protocol', choices=('udp', 'tcp'), help='browser connection to coturn for --ice-failure (default: udp)')
     parser.add_argument('--label', action='append', choices=LABELS, help='transport witness label to run; defaults to all, in order')
     parser.add_argument('--performance', action='store_true', help='measure clean Chromium gameplay after eight warmup frames')
+    parser.add_argument('--plan-replacement', choices=('roundtrip', 'offerer'), help='replace the live two-player plan while retaining its peer object')
     args = parser.parse_args()
     pair = PAIRS[args.browser_pair]
     if args.online_example and args.browser_pair != 'chromium':
@@ -580,6 +638,8 @@ def main():
     labels = ['ice-failure'] if args.ice_failure else [label for label in LABELS if label in (args.label or LABELS)]
     if args.performance and (args.online_example or args.browser_pair != 'chromium' or labels != ['clean']):
         parser.error('--performance requires --label clean with Chromium')
+    if args.plan_replacement and (args.online_example or args.browser_pair != 'chromium' or labels != ['clean'] or args.performance):
+        parser.error('--plan-replacement requires --label clean with Chromium and no performance measurement')
     if args.browser_pair == 'webkit' and labels != ['recording-asymmetric']:
         parser.error('--browser-pair webkit requires --label recording-asymmetric')
     if args.render_profile != 'default' and (args.online_example or labels != ['recording-asymmetric']
@@ -672,6 +732,7 @@ def main():
                'drop_overlap_validator': ROOT / 'scripts/reference/browser/webrtc_drop_overlap.py',
                'browser_launcher': ROOT / 'scripts/reference/browser/webrtc.cjs',
                'browser_matrix': ROOT / 'scripts/reference/browser/webrtc_matrix.py',
+               'phase_timings': ROOT / 'scripts/reference/browser/phase_timings.py',
                'receipt_arguments': ROOT / 'scripts/reference/receipt_arguments.py',
                'browser_display': ROOT / 'scripts/reference/browser/webrtc_display.cjs',
                'watchdog': ROOT / 'scripts/reference/browser/webrtc_watchdog.cjs', 'browser_runner': ROOT / 'scripts/reference/browser/webrtc_runner.py',
@@ -735,7 +796,7 @@ def main():
     environment.update(XDG_DATA_HOME=str(CACHE / 'godot-data'),
                        FORTRESS_PLAYWRIGHT_PACKAGE=str(node_modules / '@playwright/test'),
                        FORTRESS_BROWSER_PAIR=json.dumps(pair), FORTRESS_WEBRTC_RENDER_PROFILE=args.render_profile,
-                       FORTRESS_WEBRTC_PERFORMANCE=str(int(args.performance)))
+                       FORTRESS_WEBRTC_PERFORMANCE=str(int(args.performance)), FORTRESS_WEBRTC_PLAN_REPLACEMENT=args.plan_replacement or '')
     if args.ice_failure:
         environment.update(FORTRESS_ICE_ADDRESS=stun_address(), FORTRESS_ICE_TURN=str(sources['turn']),
                            FORTRESS_ICE_TURN_PROTOCOL=ice_turn_protocol)
@@ -844,6 +905,7 @@ def main():
                         records.append(record)
                         executed_records.append(executed_record)
                         continue
+                    preparing_export = time.monotonic_ns()
                     project = root / version
                     project.mkdir()
                     shutil.copytree(sources['addon'], project / 'addons/fortress_rollback')
@@ -891,8 +953,9 @@ def main():
                     if args.render_profile == 'pinned':
                         presentation = validate_stock_template(export, sources[f'templates_{version}'])
                     export_before = inventory({'export': export})
+                    export_us = elapsed_us(preparing_export)
                     def run_label(label, cancel):
-                        started = time.monotonic()
+                        started = time.monotonic_ns()
                         faults = label == 'faults'
                         browser_command = [str(sources['node']), str(sources['browser_launcher']), str(export),
                                            f'ws://127.0.0.1:{port}/v3/ws', label, str(args.output / f'{version}-{label}-events.log')]
@@ -950,29 +1013,41 @@ def main():
                                 result = validate_browser(json.loads(output), faults, mixed=label.startswith('mixed'),
                                                           default_budgets=label == 'mixed-default',
                                                           physical_close=label in ('mixed-close', 'mixed-restore'), expected_engine=recording_engine,
-                                                          restore_pair=label == 'mixed-restore')
+                                                          restore_pair=label == 'mixed-restore', plan_replacement=args.plan_replacement or '')
                                 if result['browser'] != '/'.join(pair):
                                     raise ValueError('browser witness pair differs from the requested browsers')
                                 if args.performance:
                                     result['performance_summary'] = summarize_performance(result)
+                        phase_timings = result.get('phase_timings')
+                        measured_room_us = None
+                        if label != 'mixed-disabled':
+                            expected_rooms = 3 if label == 'ice-failure' else room_count(label)
+                            browser_us, measured_room_us = browser_walls(phase_timings, expected_rooms)
+                            if browser_us > elapsed_us(started):
+                                raise ValueError('browser phases exceed the child label wall')
+                        label_wall_us = elapsed_us(started)
                         outcome = result['ice_verdict']['qualification'] if label == 'ice-failure' else 'passed'
                         with PRINT_LOCK:
-                            print(f'{version} {label} {outcome} in {time.monotonic() - started:.0f}s', file=sys.stderr, flush=True)
+                            print(f'{version} {label} {outcome} in {label_wall_us / 1_000_000:.0f}s', file=sys.stderr, flush=True)
                         control = label if label in ('corrupt', 'default', 'mixed-disabled', 'peer-drop-corrupt',
                                                       'peer-drop-room-continue', 'peer-drop-process-missing') else None
                         return {'engine': actual, 'faults': faults, 'control': control,
-                                'command': browser_command, 'result': result}
+                                'command': browser_command, 'result': result, 'label_wall_us': label_wall_us,
+                                'summed_room_us': measured_room_us}
 
                     # Chromium pairs overlap labels while their live pages stay within one
                     # eight-player room's budget; headed Firefox pairs keep the serial run
                     # their shared display placement pins.
+                    wave_started = time.monotonic_ns()
                     results = {'ice-failure': run_label('ice-failure', None)} if args.ice_failure else run_wave(labels, pair == ('chromium', 'chromium'), run_label)
+                    timing = summarize(elapsed_us(wave_started), ((row['label_wall_us'], row['summed_room_us']) for row in results.values()))
+                    timing['unmeasured_room_labels'] = [label for label, row in results.items() if row['summed_room_us'] is None]
                     for label in labels:
                         records.append(results[label])
                     if inventory(executed) != frozen or inventory({'export': export}) != export_before:
                         raise ValueError('executed Web sources changed')
                     executed_records.append({'engine': actual, 'source_inventory': frozen, 'export_inventory': export_before,
-                                             'presentation': presentation})
+                                             'presentation': presentation, 'export_preparation_us': export_us, 'label_waves': timing})
                 server.verify_live()
                 server_events = list(server.events)
     if 'webkit' in pair:
@@ -980,7 +1055,10 @@ def main():
     if native_inventory(sources) != before or source_inventory(args.server_source) != server_before:
         raise ValueError('source or tool inventory changed during execution')
     report = {'passed': True, 'sdk_revision': sdk_pin['revision'], 'server_revision': server_pin['revision'],
-              'browser_pair': list(pair), 'render_profile': args.render_profile, 'labels': [] if args.online_example else labels, 'input_inventory': before,
+              'browser_pair': list(pair), 'render_profile': args.render_profile, 'labels': [] if args.online_example else labels,
+              'plan_replacement': args.plan_replacement,
+              'plan_replacement_qualified': bool(args.plan_replacement and set(versions) == {pins['godot']['minimum'], pins['godot']['current_stable']}),
+              'input_inventory': before,
               'template_artifacts': template_artifacts, 'server_source_inventory': server_before, 'executed': executed_records,
               'server_config': config, 'server_events': server_events, 'records': records,
               'log_sha256': {name: digest(args.output / name) for name in owned_logs if (args.output / name).exists()},
@@ -988,8 +1066,9 @@ def main():
                         'The Chromium–Firefox and WebKit pairs use a local STUN-only listener. '
                         'Ordinary labels use 2/4/8 peers, 40 submitted frames and 38 corrected canonical prefixes per peer. '
                         'Repeated polling and late-message checks run in the clean two-peer Chromium/Chromium room. '
-                        'A public late join changes the server WebRTC generation while both original SDK clients remain signed in. '
-                        'The old channel clears its Godot handler before close and the frozen adapters require a restart. '
+                        'The default clean room uses a public late join to change the server WebRTC generation. '
+                        'The optional plan-replacement profile instead feeds staged copies of the original plan through the browser socket listener. '
+                        'The original SDK sockets remain signed in. The old channel clears its Godot handler before close and both adapters require a restart. '
                         'Recording-pressure uses two peers and 257 original frames across queue reuse with repeated synthetic direct/socket buffer refusal, '
                         'post-wrap exact-byte relay retries, real addressed server receipts and decoded original final-state recordings. '
                         'Ordinary peer-drop labels use three peers: one stops protocol service after seven inputs, while two certify a frozen sample '

@@ -19,6 +19,32 @@ from spectator_browser import validate, validate_fault, validate_departure, vali
 
 
 class SpectatorBrowserExecutionDiagnosticsTests(unittest.TestCase):
+    # Value: protects=room timings distinguish skipped socket polls from observed zero; fails_when=missing or invented seated observer wait is accepted;
+    # why_new=accepted admission controls skip seat playback; seam=controller process receipt
+    def test_successful_timing_reports_mark_skipped_seated_socket_polls(self):
+        import spectator_browser
+
+        phases = {phase: 0 for phase in ('page_startup_us', 'session_setup_us', 'gameplay_us', 'teardown_us')}
+        browser = {'browser_launch_us': 0, 'browser_close_us': 0, 'rooms': [phases]}
+        for fault, seated, accepted in ((None, 0, True), (None, None, False), ('initial-state', None, True), ('room-identity', 0, False)):
+            with self.subTest(fault=fault, seated=seated), tempfile.TemporaryDirectory() as folder:
+                output = Path(folder)
+
+                def controller(_command, environment, _log, _timeout):
+                    timing = {'browser': browser, 'socket_wait_us': {'viewer': 0, 'seated': seated}}
+                    Path(environment['FORTRESS_SPECTATOR_TIMING_OUTPUT']).write_text(json.dumps(timing) + '\n')
+                    return 0, '{}', ''
+
+                with (mock.patch.object(spectator_browser.owned_process, 'run_split', controller),
+                      mock.patch.object(spectator_browser, 'validate_observer_output', return_value={})):
+                    arguments = (output / 'runtime.json', 'http://local', {'FORTRESS_NODE_EXECUTABLE': 'node'}, output, None, fault)
+                    if accepted:
+                        result = spectator_browser._execute(*arguments)
+                        self.assertEqual(result['phase_timings']['room_socket_wait_us'], [{'viewer': 0, 'seated': seated}])
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'seated socket wait'):
+                            spectator_browser._execute(*arguments)
+
     def test_execute_rejections_carry_bounded_browser_log_tail(self):
         import spectator_browser
         with tempfile.TemporaryDirectory() as folder:

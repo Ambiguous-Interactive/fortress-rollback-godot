@@ -6,6 +6,7 @@ const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const SnapshotStatus = preload("res://addons/fortress_rollback/core/snapshot_status.gd")
 const Fixture = preload("res://tests/unit/test_driver.gd")
 const Config = preload("res://addons/fortress_rollback/core/config.gd")
+const Session = preload("res://addons/fortress_rollback/core/session.gd")
 
 
 class StoppingGame:
@@ -48,7 +49,7 @@ class StoppingGame:
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["client_stop", "callbacks", "completion_handler", "manual_configuration"])
+	return PackedStringArray(["client_stop", "preconfiguration", "callbacks", "completion_handler", "manual_configuration"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -56,6 +57,46 @@ func run_case(name: String, context: RefCounted) -> void:
 	if Driver.new().has_method("terminate"):
 		call("_" + name, context)
 	context.finish()
+
+
+# Value: protects=unconfigured sessions cannot confirm, finish or terminate work; fails_when=attachment is mistaken for an active session;
+# why_new=empty drivers never reach an attached session; seam=none
+func _preconfiguration(context: RefCounted) -> void:
+	var session: Session = Session.new()
+	var driver: Driver = Driver.new()
+	var game: Fixture.Game = Fixture.Game.new()
+	var notices: Array[Vector3i] = []
+	driver.step_completed.connect(func(code: int, before: int, after: int) -> void: notices.append(Vector3i(code, before, after)))
+	context.equal(driver.configure(session, game), Types.Code.OK, "driver may attach before session configuration")
+	context.equal(session.status().confirmed_frame, -1, "no confirmed input before session configuration")
+	context.equal(driver.status().confirmed_frame, -1, "attached driver reports no confirmed input")
+	context.equal(session.complete_request(1, 0, true).code, Types.Code.NOT_CONFIGURED, "unconfigured acknowledgement has no request owner")
+	context.equal(driver.step(10, Fixture.new()._samples(0)).code, Types.Code.NOT_CONFIGURED, "unconfigured session cannot step")
+	var rows: Array[PackedByteArray] = [PackedByteArray([1]), PackedByteArray([2])]
+	context.equal(driver.step_local(20, rows).code, Types.Code.NOT_CONFIGURED, "unconfigured session cannot step local rows")
+	context.equal(driver.recover(30).code, Types.Code.NOT_CONFIGURED, "unconfigured session cannot recover")
+	context.equal(driver.capture_replay_boundary().code, Types.Code.NOT_CONFIGURED, "unconfigured session cannot capture")
+	context.equal(notices, [], "unconfigured calls publish no completions")
+	context.equal(game.trace.is_empty(), true, "unconfigured calls perform no game work")
+	driver.terminate(Types.Code.DESYNC)
+	context.equal(session.status().reason, Types.Code.OK, "driver cannot stop an unconfigured session")
+	session.terminate(Types.Code.CALLBACK_FAILED, 1)
+	context.equal(session.status().reason, Types.Code.OK, "expert cannot stop an unconfigured session")
+	context.equal(session.status().failure_frame, -1, "unconfigured stop leaves no failure frame")
+	var settings: Config = Config.new()
+	settings.max_snapshot_bytes = 8
+	settings.storage_budget_bytes = 65536
+	settings.replay_max_frames = 4
+	settings.sync_test = false
+	settings.check_distance = 0
+	context.equal(session.configure(settings), Types.Code.OK, "configure the previously attached session")
+	context.equal(session.complete_request(1, 0, true).code, Types.Code.STALE_REQUEST, "configured idle session distinguishes stale acknowledgement")
+	context.equal(driver.step_local(0, rows).code, Types.Code.OK, "same driver can step once the session is configured")
+	context.equal(notices, [Vector3i(Types.Code.OK, 0, 1)], "configuration enables ordinary completion")
+	context.equal(game.value, 5, "first step uses the original local rows")
+	context.equal(session.status().confirmed_frame, 0, "all actual samples confirm frame zero")
+	driver.terminate(Types.Code.DESYNC)
+	context.equal(session.status().reason, Types.Code.DESYNC, "configured termination preserves the actual cause")
 
 
 func _client_stop(context: RefCounted) -> void:
