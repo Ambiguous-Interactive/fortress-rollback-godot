@@ -23,6 +23,19 @@ const Overlap = preload("res://webrtc_drop_overlap.gd")
 const Drop = preload("res://addons/fortress_rollback/core/peer_drop_barrier.gd")
 
 
+static func client_config(endpoint: String) -> SDKConfig:
+	var mode: SDKConfig = SDKConfig.new()
+	mode.app_id = "fortress-live-webrtc"
+	mode.endpoint_url = endpoint
+	mode.protocol_version = 3
+	mode.supported_transports = PackedStringArray(["relay", "webrtc"])
+	mode.supported_topologies = PackedStringArray(["relay", "mesh"])
+	mode.game_data_format = "message_pack"
+	mode.decode_msgpack_payloads = false
+	mode.auto_poll = false
+	return mode
+
+
 func run(host: Node, count: int) -> bool:
 	host.membership_frozen = false
 	host.tearing_down = false
@@ -32,17 +45,10 @@ func run(host: Node, count: int) -> bool:
 	client.protocol_info.connect(func(info: RefCounted) -> void: host.infos[0] = info)
 	client.lobby_state_changed.connect(func(_state: int, _players: PackedStringArray, all_ready: bool) -> void: host.lobby_ready[0] = all_ready)
 	host._observe_client(client)
+	if host.repeat_polls_enabled: host.generation.observe(client)
 	client.room_joined.connect(func(info: RefCounted) -> void: host.room_infos[0] = info)
 	client.game_data_binary_received.connect(func(_sender: String, _encoding: int, _bytes: PackedByteArray) -> void: host.received_binary += 1)
-	var mode: SDKConfig = SDKConfig.new()
-	mode.app_id = "fortress-live-webrtc"
-	mode.endpoint_url = host.endpoint
-	mode.protocol_version = 3
-	mode.supported_transports = PackedStringArray(["relay", "webrtc"])
-	mode.supported_topologies = PackedStringArray(["relay", "mesh"])
-	mode.game_data_format = "message_pack"
-	mode.decode_msgpack_payloads = false
-	mode.auto_poll = false
+	var mode: SDKConfig = client_config(host.endpoint)
 	if client.configure(mode) != OK or client.connect_to_server() != OK:
 		return false
 	if not await host._wait(func() -> bool: return client.is_authenticated() and host.infos.size() == 1):
@@ -51,7 +57,7 @@ func run(host: Node, count: int) -> bool:
 	var params: SDK.JoinRoomParams = SDK.JoinRoomParams.new()
 	params.game_name = "fortress-webrtc-%d" % count
 	params.player_name = "player%d" % host.local_index
-	params.max_players = count
+	params.max_players = count + int(host.repeat_polls_enabled)
 	params.supports_authority = false
 	if host.local_index != 0:
 		if not await host._wait(func() -> bool: return JavaScriptBridge.eval("window.fortressRoom || ''") != ""):

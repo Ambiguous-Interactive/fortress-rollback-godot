@@ -249,7 +249,23 @@ Both editor legs printed `session_expired_before_ice_failed` for UDP and
 
 Issue #612 remains open for a trusted ICE `failed` event before teardown.
 
-Late delivery across SDK generation changes has a separate acceptance gate.
+The clean Chromium pair also covers one real SDK generation change in the
+same room. After the match confirms frame 38, one page sends an
+original frame-40 INPUT and the recipient holds it at the browser message
+listener. A third SDK client joins the finalized room through the public
+join-only operation. Both original clients stay signed in and receive the
+new server generation. The fixed roster requires an explicit restart and
+the old channels close. The recipient dispatches the exact held bytes on
+the retired channel. Three polls refuse service with empty queues and leave
+the endpoint frontiers, confirmed history and game state unchanged. The
+earlier live control admits its held bytes once through the same browser
+dispatch callback.
+
+The pinned server exercises this
+[late-join plan contract](https://github.com/Ambiguous-Interactive/signal-fish-server/blob/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1/src/server/ready_state_tests.rs#L2760-L2771).
+The retained-peer A→B→A and same-generation offerer replacement cases in
+[#37](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/37)
+still rely on unit coverage.
 
 On a Chromium pair the launcher overlaps independent labels while their live
 pages stay within one eight-player room's page count, the busiest shape a
