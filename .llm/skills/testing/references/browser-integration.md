@@ -102,7 +102,8 @@ polling can repair a missing callback and hide the lifetime defect. Disable that
 Verify the real method list and exported interface before writing engine doubles. Inspect browser options and resulting channel properties.
 For a route cut, verify trusted failure from either ICE API on the selected connection. Verify peer-connection failure separately.
 Group dependent browser observers in one init script; separate registration calls do not define execution order.
-Bind late-input retirement to the live handler. Observe removal while open, the first close call, and the original signaling socket.
+Bind a late callback to the live handler, its removal while open, the first close, and the original signaling socket. Test the old receive queue too.
+Observe each applied revision and role through repeated or returning plans. Match the open replacement channels to that transition.
 Retain RefCounted targets when replaying captured old callbacks; select only bindings from the original owner.
 Challenge foreign packet rejection at a later clock through the shared session; same-time samples can hide clock mutation.
 
@@ -293,7 +294,6 @@ Exercise the lowest accepted checksum capacity through repeated eviction, with
 both lockstep and predictive advancement. Require healthy progress and nonzero
 actual comparisons for each peer, then inject a real game mismatch at that same
 capacity. Retained/send counts alone can pass while every comparison is skipped.
-
 Observe resource construction separately from child creation to cover connections that never created channels.
 Compare the original history and post-fault samples for every endpoint within
 the retention bound. Require a successful advance after confirmation before capturing corrected snapshots.
