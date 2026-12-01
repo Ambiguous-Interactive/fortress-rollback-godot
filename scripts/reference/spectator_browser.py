@@ -17,6 +17,7 @@ from fetch import CACHE, ROOT, digest, fetch, prepare_zip
 from godot_smoke import run
 from signalfish_probe import inventory
 from spectator_lifecycle import LIFECYCLE, validate_boundaries
+from spectator_membership import MEMBERSHIP_LOG
 from browser.phase_timings import browser_walls, duration, elapsed_us
 from browser.webrtc_import import freeze_after_import
 
@@ -125,7 +126,6 @@ def validate_no_acceptance(control):
 # published its result. Demonstrated on the page's /done and /viewer POSTs, paired with a
 # passing result and with an intended rejection. One exact, result-paired artifact per report
 # is acknowledged; every other request failure stays fatal.
-MEMBERSHIP_LOG = 'browser-membership.jsonl'
 DISPOSAL_ABORT_PATHS = ('/done', '/viewer')
 DISPOSAL_ABORT = {'method': 'POST', 'resourceType': 'fetch', 'failure': 'net::ERR_ABORTED', 'phase': 'result'}
 LATE_SIGNALS = ('spectator_join_failed', 'spectator_left', 'spectator_disconnected')
