@@ -127,17 +127,69 @@ shapes rather than a delta: the grouped pre-change run 44204943160 ran
 the branch dispatch at `d9c07a7` (run 44221042233, all six SignalFish legs
 green) ran 400s/316s/333s/350s. The controlled local A/B above carries the
 causal claim, exactly as this file's methodology notes treat single-run
-comparisons of changing trees. Within the page
-budget the issue's literal lever is infeasible for the labels that own
-most of the wall: a three-room label's own rooms hold 2+4+8 = 14 live
-pages, more than the whole eight-page budget, so its rooms stay serial
-inside their process and the delivered reduction overlaps labels instead
-(`clean`/`faults` are therefore unchanged, as the second local row and
-their exclusive waves predict). The recorded
-66-minute summed target dates from the pre-tier workflow whose inventory
-this file already documents as incomparable; the standing measure for this
-family is now the per-job table and the two consecutive warm-key runs the
-#148/#164 acceptance names, with the gates themselves unchanged.
+comparisons of changing trees. Running all three rooms together needs
+2+4+8 = 14 live pages, above the eight-page budget. The two- and four-player
+rooms could overlap at six pages. The implemented schedule runs each label's
+rooms serially and overlaps eligible labels. `clean` and `faults` each
+occupy an exclusive wave, as measured in the table.
+
+### Hosted warm-cache qualification
+
+All 33 jobs in each run passed with the same job names. These are the
+SignalFish job times in seconds. The other jobs are included in the full
+workflow sum.
+
+| SignalFish job | Before | Branch dispatch | Grouped |
+| --- | ---: | ---: | ---: |
+| 4.3 direct | 275 | 400 | 401 |
+| 4.3 mixed | 392 | 333 | 355 |
+| 4.3 online | 485 | 528 | 601 |
+| 4.7.2 direct | 396 | 316 | 328 |
+| 4.7.2 mixed | 298 | 350 | 302 |
+| 4.7.2 online | 483 | 449 | 575 |
+| Full workflow sum | 8435 | 8941 | 9204 |
+
+[Before](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/44204943160) ·
+[Branch dispatch](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/44221042233) ·
+[Grouped](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/44224604077)
+
+The branch dispatch and merge group were consecutive full qualifications.
+The browser job logs show matching restored npm, transport download, and
+server build cache keys across all three runs. The dispatch and grouped trees
+differ in documentation and test comments. The workflow, room validations,
+pins and receipts stayed in place. To recover the full job inventory and
+timestamps, run `gh run view "$run" --json conclusion,jobs` for each run ID.
+
+This satisfies the [revised #164 acceptance](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/164#issuecomment-6972844025).
+The controlled local comparison measures the scheduling improvement. The
+hosted runs establish qualification and show the run-to-run spread.
+[#148](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/148)
+retains the original summed-time target and remaining savings.
+
+### Current transport cost
+
+The next table uses two consecutive grouped runs with the current layout.
+All 66 applicable Gate jobs passed in each run. The 20 Chromium SignalFish
+jobs restored matching cache keys for each engine and applicable browser
+dependency. Sum successful job and step durations from
+`gh run view "$run" --json jobs` for the two run IDs.
+
+| Measure | 46572212272 | 46581536996 |
+| --- | ---: | ---: |
+| Full Gate job sum | 11015s | 11186s |
+| Qualification matrix job sum | 10712s | 10857s |
+| Chromium SignalFish job sum | 4127s | 4176s |
+| Transport witness step across those jobs | 3453s | 3415s |
+
+[First grouped Gate](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46572212272) ·
+[Second grouped Gate](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46581536996)
+
+The transport witness step accounts for 82–84% of the Chromium SignalFish
+job time. The Chromium jobs alone exceed the original 3960-second target.
+The [browser witness](../../scripts/reference/browser/webrtc.cjs) already
+launches its browser pair once per label. Each room opens fresh contexts
+and pages. A further study should time export, page startup, gameplay and
+teardown separately before changing room isolation.
 
 ## Chromium transport lane balance
 
@@ -223,9 +275,8 @@ Package signature and checksum authentication remain enabled.
 
 This table records the measured baseline and names the dominant browser work.
 The Firefox page pairing is the first page-work reduction that keeps every
-gate; the room count, export work and the consecutive warm-run target remain
-tracked in [#148](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/148)
-and [#164](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/164).
+gate. Remaining browser work and the original summed-time target belong to
+[#148](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/148).
 
 ## Native-only oracle setup
 
@@ -237,7 +288,7 @@ In main run [41496019984](https://github.com/Ambiguous-Interactive/fortress-roll
 the unused Node/browser setup took 5+16 seconds for 4.3 and 5+14 seconds for
 4.7.2: 40 seconds of summed setup work. This measures removed work, not an
 observed reduction in overall workflow time. The broader browser-room savings
-and consecutive warm-run target remain open in #164.
+remain open in #148.
 
 
 ## Earlier ownership wall-time partition
@@ -269,7 +320,7 @@ Chromium 4.3 parts 1/2 took 16m16s/9m46s; 4.7.2 parts 1/2 took 14m32s/7m32s.
 The longest ownership job was 16m16s, compared with 24m52s in the earlier run.
 These are observed job times across changing inventories, not a controlled speedup measurement.
 All 24 jobs summed to 233m58s. The expanded inventory is not comparable with the original 66-minute target.
-Reducing total work without removing coverage remains tracked in #148 and #164.
+Reducing total work without removing coverage remains tracked in #148.
 
 ## Measured negative control: stat-keyed digest reuse is unsound
 

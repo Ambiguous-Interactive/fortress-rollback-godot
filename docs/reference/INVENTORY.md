@@ -168,9 +168,80 @@ to `saved_states::`, `game_state_cell::` and `sync_test_session::` reported
 19, 28 and 51 passes with zero failures. Reproduce with
 `cargo +1.99.1 test --offline --locked --no-default-features --lib "$scope" -- --test-threads=1`
 from the archive checkout for each filter. The scoped Godot evidence covers
-the dense byte-backed path and its request acknowledgement. Sparse saves,
-shared Rust cells, threaded lock behavior and the wider session families
-remain outside these three scopes.
+the dense byte-backed path and its request acknowledgement.
+
+### Sparse save mode
+
+The pinned [SaveMode](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/config.rs#L1429)
+defaults to `EveryFrame`. A P2P caller opts into Sparse with
+[`with_save_mode`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L774)
+or the deprecated boolean setter. The
+[P2P constructor](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6247)
+forces `EveryFrame` for a zero prediction window.
+
+The [sparse refresh](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L16317)
+checks the age of the last save against the prediction window. It saves the
+current boundary if confirmed. Otherwise it replays to capture a confirmed
+boundary. During [rollback](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L14457),
+if the tracked checkpoint is later than the first wrong input, sparse mode
+looks for an earlier valid checkpoint within the window. The pinned tests
+cover a missing checkpoint, a retained-floor search, an exact checksum
+miss, and conversion to dense mode in lockstep.
+
+The [native peer](../../experiments/gdextension/src/peer.rs) uses the
+default P2P builder save mode. Its [sync-test binding](../../experiments/gdextension/src/extension.rs)
+starts the separate upstream sync-test session. The GDScript peer saves
+dense prediction boundaries. The ledger excludes sparse checkpoint cadence
+and selection from GDScript parity while retaining exact LOAD rejection as
+a common requirement.
+
+### Shared state cells
+
+The [production cell and clone](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sync_layer/game_state_cell.rs#L64)
+share a payload and its metadata through `Arc<Mutex<_>>`. The native
+[dispatcher](../../experiments/gdextension/src/extension.rs) copies Godot
+bytes into the Rust cell and reads an owned `Vec<u8>` through `load()`
+before calling the game. An absent payload fails the request. The GDScript
+[snapshot history](../../addons/fortress_rollback/core/snapshot_history.gd)
+owns bytes and exposes expiring request views. Retained views cannot observe
+or alter a later save. The ledger excludes Rust shared ownership and locking
+from GDScript parity. The Kani `Rc<RefCell<_>>` cell and Loom access path
+are separate verification representations.
+
+The verified archive SHA-256 is
+`ae67b3b5be6f9061e53356cf1c1402c4d2c30991e0bd2aafd66c7d986df32856`.
+From the pinned archive, using the shared Cargo target and Rust 1.99.1:
+
+```sh
+cargo +1.99.1 test --offline --locked --no-default-features --lib sparse -- --test-threads=1
+cargo +1.99.1 test --offline --locked --no-default-features --lib game_state_cell:: -- --test-threads=1
+for test in load_frame_rejects_a_cleared_but_frame_stamped_cell test_game_state_cell_clone; do
+    cargo +1.99.1 test --offline --locked --no-default-features --lib \
+        "sync_layer::sync_layer_tests::$test" -- --exact --test-threads=1
+done
+```
+
+The commands reported 13, 28, 1 and 1 passes with zero failures. The first
+count includes an unrelated sparse player-handle test. The cell tests
+observe one clone seeing another's replacement, absent payload handling,
+and the sync layer's rejection when a stamped cell loses its payload.
+The normal library test run covers the production representation.
+
+### Exact LOAD rejection
+
+`test_session.gd::wrapped_load` opens the same public expert batch with a
+healthy slot, an incomplete reader and a reused slot. For the reused slot
+it publishes `S(8)` into the slot that held `S(4)` after the plan opens.
+Request lookup refuses to expose LOAD, reports `HISTORY_UNAVAILABLE` at
+LOAD frame four, terminates the session and leaves the public frame at six.
+The healthy batch still restores `S(4)` and publishes frame seven.
+
+Both editors run the case via the native command above. The coverage
+producer and verifier bind it to the pinned `load_frame` source and the
+executed receipt. A narrow negative control uses the modulo slot directly
+in `begin_load`. It exposes a LOAD for the stale slot and fails
+`stale slot exposes no LOAD callback` in both fresh processes on Godot 4.3.
+The whole-family decisions remain pending for the broader session audit.
 
 ### Distance-one comparison
 
