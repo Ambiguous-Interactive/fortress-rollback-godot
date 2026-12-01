@@ -114,7 +114,7 @@ already implemented but awaiting closure evidence still belongs to its issue.
 
 | Track | Remaining outcome | Issues |
 | --- | --- | --- |
-| Native backend | Qualify live transports and packages, then retire covered runtime paths | [#444](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/444), [#452](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/452) |
+| Native backend | Qualify live transports, exported sync tests and packages, then retire covered runtime paths | [#444](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/444), [#627](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/627), [#452](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/452) |
 | Coordinated drop | Qualify [confirmed-history protection](docs/peer-lifecycle.md#the-coordinated-drop) and satisfy the release, model and simulated-peer prerequisites | [#48](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/48) |
 | Replay and recording | Qualify recording and replay for supported release using the [source and browser witnesses](docs/oracle-replay.md) | [#45](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/45) |
 | Spectators | Finish release and semantic qualification, then add redundant hosts | [#47](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/47), [#49](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/49) |

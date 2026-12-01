@@ -91,6 +91,10 @@ the affected game rows.
 Diagnostic windows may include predicted inputs beyond received originals. Check
 their confirmed prefix against originals, then reproduce captured applied inputs
 for speculative playback; retain both confirmed-mismatch and viewer-state controls.
+When the game folds a wide input before simulating, compare the original slot
+bytes as well as canonical state after correction. A control can flip two bits
+at the same fold position to keep canonical state equal while changing the row.
+Repeat the control after the frame has already been verified.
 
 Validate original numeric tokens when parsing erases integer versus float syntax.
 Check the complete integer grammar, including leading zeros, and preserve unsigned

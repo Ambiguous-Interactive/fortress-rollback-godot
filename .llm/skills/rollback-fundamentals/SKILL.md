@@ -101,6 +101,9 @@ Validate their bytes against original inputs below the corrected confirmation bo
 Capacity failures must preserve Godot state even when the pinned upstream
 startup gap path partially inserts default inputs. Keep that divergence explicit
 and verify retained bytes after failure; a rejected result alone is insufficient.
+Compare live delay requests against the capacity minus the bounded reservation.
+Adding the reservation to an arbitrary signed delay can wrap and misclassify it
+as a queue failure. Check the next scheduled input after refusal.
 
 ## Implemented local engine
 

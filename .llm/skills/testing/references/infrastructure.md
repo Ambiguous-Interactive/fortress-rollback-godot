@@ -163,6 +163,10 @@ both must fail before constructing a successful candidate.
 Install the shipped archive as the sole source of its addon directories in a
 clean acceptance project. Copying a runtime from the checkout while separately
 installing a native library lets a binary-only package pass the game witness.
+When an installed driver adds an optional binding entry point, qualify its typed
+result with the current package and test the prior binary's capability refusal.
+For callback cancellation, let the callback report success and require dispatch
+to stop anyway. An ordinary callback failure can hide a broken cancellation guard.
 Exercise serialized corruption through the installed decoder and player. A mutant that
 disables a validation-status getter proves reporting only; bypass the actual comparison
 and require the corrupted-recording check to fail before claiming validation coverage.
