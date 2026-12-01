@@ -40,6 +40,8 @@
 
 ### Fixed
 
+- Fix live input delay updates to report invalid configuration for out-of-range values.
+
 - Fix sessions attached before configuration to report no confirmed input or completion events. [Session setup](docs/session.md#setup-and-callbacks)
 
 - Fix distance-one sync-test to detect a bad restore before the next forward frame. [Sync-test behavior](docs/session.md#sync-test-behavior-and-verification)
