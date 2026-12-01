@@ -21,5 +21,10 @@ Exported native sync tests are tracked by
 [#627](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/627).
 The runtime pacing projection is tracked by
 [#628](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/628).
+The [spectator timing receipts](../../docs/reference/jobs.md#serial-and-paired-spectator-cells)
+showed a faster passing paired layout on both hosted editors after a
+4.3 paired membership timeout on the first run. The default remains serial.
+[#629](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/629)
+owns the missing membership trace.
 
 Outcome is `findings-acted`.

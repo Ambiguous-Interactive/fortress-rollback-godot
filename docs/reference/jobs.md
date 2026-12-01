@@ -288,6 +288,63 @@ fresh exports, and browser isolation.
 [Timing issue #623](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/623) ·
 [Follow-up #626](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/626)
 
+#### Serial and paired spectator cells
+
+Pass `--spectator-jobs 1` or `--spectator-jobs 2` to the `spectator-late`
+qualification command. Use distinct `--results` directories. The lane
+receipt binds the six cell receipts by SHA-256 and reports the witness wall,
+summed cell and room time, CPU seconds and peak live pages. Each cell owns
+its export, browser contexts, relay, HTTP listeners and output.
+
+The local runs used the same pinned inputs on a Linux ARM64 host with
+CPU affinity 0–15. Both modes passed all seven rooms per pin. The slow
+setup of two serial 4.3 cells enlarged the local wall difference.
+
+| Godot | Layout | Witness wall (s) | Sum of cells (s) | Sum of rooms (s) | CPU (s) | Peak pages |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 4.3 | Serial | 373.499 | 373.445 | 48.139 | 162.040 | 3 |
+| 4.3 | Paired | 118.462 | 229.324 | 56.353 | 109.040 | 6 |
+| 4.7.2 | Serial | 223.622 | 223.500 | 47.493 | 114.860 | 3 |
+| 4.7.2 | Paired | 110.441 | 215.208 | 53.110 | 99.020 | 6 |
+
+An actual SIGTERM with two active Chromium and relay trees returned exit
+143. Both cell receipts recorded cancellation. All six listening ports
+closed and zero owned descendants remained after 8.372 seconds.
+
+The [first hosted comparison](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46748968174)
+used Ubuntu 24.04 x64, one verified server build and matching restored
+editor, Chromium, template and npm cache keys within each pin. Each
+successful lane completed seven rooms. Verify the ZIP digests from the
+Actions API before reading the receipts.
+
+| Godot | Layout | Witness step (s) | Runner job (s) | Witness wall (s) | Cell sum (s) | Room sum (s) | Peak pages | Evidence |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 4.3 | Serial | 317 | 362 | 315.748 | 315.706 | 174.569 | 3 | [Receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46748968174/artifacts/15542282443) |
+| 4.3 | Paired | 77 | 117 | — | — | — | — | [Failed receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46748968174/artifacts/15542700974) |
+| 4.7.2 | Serial | 231 | 276 | 229.718 | 229.684 | 117.096 | 3 | [Receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46748968174/artifacts/15542249533) |
+| 4.7.2 | Paired | 145 | 179 | 143.824 | 273.893 | 164.271 | 6 | [Receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46748968174/artifacts/15542291882) |
+
+The 4.3 paired healthy cell missed the existing seated room-membership
+deadline. Both seats reported joining, but the host did not observe its
+complete roster. The viewer subsequently timed out waiting for the room
+code. Its delayed-accept sibling passed. The abbreviated failed step
+cannot represent the cost of a qualified lane.
+
+The [unchanged hosted repeat](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46750075952)
+passed all four lanes. The four restored keys and server executable digest
+also matched across the two hosted runs.
+
+| Godot | Layout | Witness step (s) | Runner job (s) | Witness wall (s) | Cell sum (s) | Room sum (s) | Peak pages | Evidence |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 4.3 | Serial | 225 | 258 | 224.140 | 224.112 | 117.153 | 3 | [Receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46750075952/artifacts/15542996676) |
+| 4.3 | Paired | 190 | 223 | 188.281 | 353.849 | 209.413 | 6 | [Receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46750075952/artifacts/15543241000) |
+| 4.7.2 | Serial | 246 | 285 | 243.549 | 243.493 | 120.063 | 3 | [Receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46750075952/artifacts/15542771545) |
+| 4.7.2 | Paired | 157 | 200 | 156.009 | 296.180 | 176.006 | 6 | [Receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46750075952/artifacts/15542412995) |
+
+Serial execution remains the CI default because the 4.3 paired run did
+not consistently retain its verdicts. [Issue #629](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/629)
+tracks the room-membership boundary.
+
 ## Chromium transport lane balance
 
 In grouped run 46196900734, `recording-asymmetric` took 72 seconds on Godot
