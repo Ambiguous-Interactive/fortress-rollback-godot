@@ -19,6 +19,7 @@ SEEDS = ROOT / 'scripts/oracle/nightly_p2p_seeds.json'
 GENERATOR = ROOT / 'scripts/oracle/p2p_mixed.py'
 LAUNCHER = 'scripts/oracle/p2p_launch.py'
 CASE_TIMEOUT = 660
+MAX_RECEIPT_SEED = 2**53 - 1
 
 
 def reviewed_seeds(path):
@@ -28,8 +29,8 @@ def reviewed_seeds(path):
     for players, row in enumerate(rows, 2):
         if (not isinstance(row, dict) or row.keys() != {'players', 'seed'}
                 or type(row['players']) is not int or row['players'] != players
-                or not isinstance(row['seed'], str) or not re.fullmatch(r'0|[1-9][0-9]{0,19}', row['seed'])
-                or int(row['seed']) >= 2**64):
+                or not isinstance(row['seed'], str) or not re.fullmatch(r'0|[1-9][0-9]{0,15}', row['seed'])
+                or int(row['seed']) > MAX_RECEIPT_SEED):
             raise ValueError(f'invalid nightly workload for {players} players')
     return rows
 

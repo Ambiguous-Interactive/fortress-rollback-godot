@@ -604,8 +604,9 @@ schedule as `mesh_4_mixed_fault_wrap-scenario.json` in this example. Use
 
 Nightly runs the [reviewed seed inventory](../scripts/oracle/nightly_p2p_seeds.json)
 on both Godot pins. The inventory selects one generated workload per player
-count from two through eight. The eight-player seed exercises the upper end
-of the unsigned 64-bit range. Each workload has an 11-minute limit, and a
+count from two through eight. The nightly seeds fit the exact JSON integer
+range because the launcher receipt stores the seed as a number. Each workload
+has an 11-minute limit, and a
 failed workload leaves its logs and any generated schedule in the artifact.
 The summary records the checkout, pin and generator digests, and the commands
 to regenerate the inputs or replay a saved schedule. Verify the downloaded

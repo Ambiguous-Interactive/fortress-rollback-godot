@@ -5,5 +5,5 @@
   {"players": 5, "seed": "11"},
   {"players": 6, "seed": "13"},
   {"players": 7, "seed": "17"},
-  {"players": 8, "seed": "18446744073709551615"}
+  {"players": 8, "seed": "9007199254740991"}
 ]
