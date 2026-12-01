@@ -69,7 +69,7 @@ rationale, port test IDs and review evidence. Allowed statuses are `pending`,
 `covered`, `deferred`, `not-applicable` and `intentional-divergence`. Every generated
 decision is `pending` with `unknown` applicability and no mapped port test IDs.
 The ledger maps executable scopes for queues, configuration, saved state,
-sync-test, running peer liveness and spectator startup. Pending family
+sync-test, handshake wire admission, running peer liveness and spectator startup. Pending family
 decisions keep `unknown` applicability until their other obligations are audited.
 Owning tasks are conservative routing suggestions, explicitly provisional; unknown
 sources stay assigned to B2 instead of disappearing. Known-failure, legacy-wire,
@@ -227,6 +227,33 @@ observe one clone seeing another's replacement, absent payload handling,
 and the sync layer's rejection when a stamped cell loses its payload.
 The normal library test run covers the production representation.
 
+### Snapshot storage family decisions
+
+| Pinned family | Runtime contract and applicability |
+| --- | --- |
+| [GameStateCell](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sync_layer/game_state_cell.rs) | The cell begins without a payload. Save publishes the frame, optional payload and optional checksum under one lock. A null-frame save fails without replacing the cell. Calls to `data()` borrow the stored value. The mutable accessor requires callers to preserve gameplay-affecting data. `load()` clones the value, and `load_or_err()` adds a missing-payload error. Rust's Debug and cloned handles expose the Rust representation. Godot commits owned bytes and uses expiring views. Enabled checksums must contain exactly 16 bytes. An empty committed payload is valid and remains distinct from an unavailable frame. |
+| [SavedStates](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sync_layer/saved_states.rs) | A checked constructor reserves prediction plus one cell. The convenience constructor falls back to one cell after reporting allocation failure. Negative frames and a manually cleared backing vector return errors. Lookup wraps by capacity and returns a shared cell, leaving exact tag checks to the sync layer. Godot rejects invalid configuration before replacing storage. Exact frame and generation admission belongs to its history API. |
+
+The whole-family decisions record the representation differences. The
+supported scopes bind the shared storage obligations to executed cases.
+The `round_trip` case verifies the three adjacent slot payloads and checksums
+after ten writes to a three-slot ring. The `validation` case starts with a
+one-slot history for zero prediction. It saves frame zero, replaces it with
+an empty snapshot at the largest valid frame, and checks rejection outside
+the signed 32-bit frame domain. The `failures` and `ownership` cases protect
+atomic publication and owned results.
+
+From the pinned source, the normal library suite reports
+`19 passed; 0 failed` for the storage container:
+
+```sh
+cargo +1.99.1 test --offline --locked --no-default-features --lib saved_states:: -- --test-threads=1
+```
+
+For the negative control, both the save and lookup index select slot zero.
+On Godot 4.3, both fresh runs fail the assertion
+`all three adjacent slots remain present after wrap`.
+
 ### Exact LOAD rejection
 
 `test_session.gd::wrapped_load` opens the same public expert batch with a
@@ -241,7 +268,7 @@ producer and verifier bind it to the pinned `load_frame` source and the
 executed receipt. A narrow negative control uses the modulo slot directly
 in `begin_load`. It exposes a LOAD for the stale slot and fails
 `stale slot exposes no LOAD callback` in both fresh processes on Godot 4.3.
-The whole-family decisions remain pending for the broader session audit.
+The complete sync-layer and session families remain pending.
 
 ### Distance-one comparison
 
@@ -278,12 +305,40 @@ byte identities for the v1 through v6 suites are in the pin review.
 [pin review](pin-reviews/fortress-v6-evidence.md#decision-223),
 [legacy source](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/wire_golden_legacy_0_9.rs#L161).
 
-The GDScript codec uses its own wire layout. Its [protocol contract](../protocol.md)
-owns the independent golden fixtures and malformed-packet tests. Exact encoded
-bytes, complete variant classification and rejection before state mutation
-remain behavioral obligations of each codec. The native backend runs the
-upstream codec directly. The ledger records these distinctions as scoped source
-inspection. P1 still owns whole-family coverage and release evidence.
+The GDScript codec uses its own wire layout and exact fixtures. Its
+[protocol contract](../protocol.md) owns variant classification and rejection
+before state mutation. The native backend runs the upstream codec directly.
+The ledger records the historical fixture files and the real UDP classification
+tests as whole-family divergences. Rust emits transport violation details for
+unsupported v1 and likely unversioned legacy traffic. Godot reports an invalid
+packet at the handshake boundary.
+
+| Fixture sources at the pinned archive | Executed Rust obligations |
+| --- | --- |
+| `src/network/wire_golden_v1.rs` | Tests the compatible subset of generic body decodes and rejects every frozen v1 packet at version admission. The disabled-feature test sends the archived hot-join kinds. |
+| `src/network/wire_golden_v2.rs` through `wire_golden_v5.rs` | Each file rejects every frozen packet at version admission. The disabled-feature tests check version refusal before feature dispatch. |
+| `src/network/wire_golden_legacy_0_9.rs` | The 17 unversioned packets are classified by the test-only header helper and rejected by the current decoder. Wrong magic and the complete v1 set fail legacy classification. |
+| `tests/network/wire_golden_legacy_0_9.rs` and `tests/network/protocol_version.rs` | The raw-UDP test uses a recorded legacy SyncRequest and verifies one diagnostic followed by timeout. The second UDP case checks a v1 header and one version diagnostic. Both remain in synchronization. |
+
+From the pinned archive, Rust 1.99.1 reports `16 passed` with hot join
+disabled and `10 passed` with it enabled. Each count includes the active v6
+control. The separate UDP target reports `2 passed`. All report zero
+failures.
+
+```sh
+cargo +1.99.1 test --offline --locked --no-default-features --lib wire_golden_ -- --test-threads=1
+cargo +1.99.1 test --offline --locked --no-default-features --features hot-join --lib wire_golden_ -- --test-threads=1
+cargo +1.99.1 test --offline --locked --no-default-features --test network protocol_version:: -- --test-threads=1
+```
+
+The Godot `test_handshake.gd::time` case sends otherwise valid replies with
+an earlier layout version, a later layout version, or wrong magic. Each
+reply carries the live token. Both fresh Godot 4.3 runs fail the refusal and
+state assertions when the decoder skips header validation. With the decoder
+restored, all three replies are refused before any state or queued work
+changes. The original timeout fires once, and a valid reply with the same
+token still makes progress. The active v6 fixture family and full codec
+coverage remain under P1.
 
 ## Scoped SignalFish lifecycle audit
 

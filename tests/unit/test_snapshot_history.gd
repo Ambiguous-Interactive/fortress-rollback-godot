@@ -57,9 +57,10 @@ func _wide_writes(context: RefCounted) -> void:
 			context.equal(writer.position().value, capacity, "width %d chunks %d keep the cursor after the overflow" % [width, chunks])
 
 
-func _checksum() -> PackedByteArray:
+func _checksum(first_byte: int = 0) -> PackedByteArray:
 	var checksum: PackedByteArray = PackedByteArray()
 	checksum.resize(16)
+	checksum[0] = first_byte
 	checksum[15] = 255
 	return checksum
 
@@ -70,7 +71,7 @@ func _round_trip(context: RefCounted) -> void:
 		var save: RefCounted = history.begin_save(frame)
 		context.equal(save.code, History.Code.OK, "begin save")
 		context.equal(save.writer.write_bytes(PackedByteArray([frame, 0, 1, 2])), History.Code.OK, "exact capacity")
-		context.equal(history.finish_save(save.writer, true, _checksum()), History.Code.OK, "publish")
+		context.equal(history.finish_save(save.writer, true, _checksum(frame)), History.Code.OK, "publish")
 		context.equal(save.writer.status(), History.Code.EXPIRED_VIEW, "writer expires")
 		var load_request: RefCounted = history.begin_load(frame, save.generation)
 		context.equal(load_request.code, History.Code.OK, "exact tag")
@@ -82,6 +83,11 @@ func _round_trip(context: RefCounted) -> void:
 		context.equal(history.begin_load(frame, save.generation + 1).code, History.Code.HISTORY_UNAVAILABLE, "generation required")
 		if frame >= 3:
 			context.equal(history.begin_load(frame - 3).code, History.Code.HISTORY_UNAVAILABLE, "overwritten frame")
+	for retained_frame: int in range(7, 10):
+		var retained: RefCounted = history.inspect(retained_frame)
+		context.equal(retained.code, History.Code.OK, "all three adjacent slots remain present after wrap")
+		context.bytes_equal(retained.bytes, PackedByteArray([retained_frame, 0, 1, 2]), retained_frame, "independent slot bytes")
+		context.bytes_equal(retained.checksum, _checksum(retained_frame), retained_frame, "independent slot checksum")
 
 
 func _failures(context: RefCounted) -> void:
@@ -149,13 +155,19 @@ func _validation(context: RefCounted) -> void:
 	context.equal(history.begin_save(0).code, History.Code.NOT_CONFIGURED, "unconfigured")
 	for values: Array in [[0, 4, 0, 0, 100], [2, 4, 2, 1, 100], [3, 0, 2, 1, 100], [3, 4, 2, 3, 100], [3, 4, 2, 2, 1], [9223372036854775807, 4, 0, 0, 100]]:
 		context.equal(history.configure(values[0], values[1], values[2], values[3], values[4]), History.Code.INVALID_CONFIGURATION, "bounds")
-	context.equal(history.configure(3, 4, 2, 2, 1000, false), History.Code.OK, "valid")
+	context.equal(history.configure(1, 4, 0, 0, 1000, false), History.Code.OK, "one slot holds zero-window history")
 	for frame: int in [-1, 2147483648]:
-		context.equal(history.begin_save(frame).code, History.Code.FRAME_RANGE, "frame bounds")
+		context.equal(history.begin_save(frame).code, History.Code.FRAME_RANGE, "save frame bounds")
+		context.equal(history.begin_load(frame).code, History.Code.FRAME_RANGE, "load frame bounds")
+	context.equal(history.inspect(0).code, History.Code.HISTORY_UNAVAILABLE, "new slot has no saved state")
+	var initial: RefCounted = history.begin_save(0)
+	initial.writer.write_bytes(PackedByteArray([7]))
+	context.equal(history.finish_save(initial.writer, true), History.Code.OK, "initial frame commits")
 	var save: RefCounted = history.begin_save(2147483647)
 	save.writer.write_bytes(PackedByteArray())
 	context.equal(history.configure(3, 4, 2, 2, 1000), History.Code.BUSY, "configure during view")
 	context.equal(history.finish_save(save.writer, true), History.Code.OK, "checksum disabled permits empty snapshot")
+	context.equal(history.inspect(0).code, History.Code.HISTORY_UNAVAILABLE, "single slot has been replaced")
 	var load_request: RefCounted = history.begin_load(2147483647)
 	context.equal(load_request.reader.is_complete(), true, "empty live snapshot is complete")
 	context.equal(history.finish_load(load_request.reader, true), History.Code.OK, "empty record")
