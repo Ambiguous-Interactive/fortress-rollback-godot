@@ -59,6 +59,9 @@ before removal, including when verification after export fails. Carry cleanup
 errors separately from the originating failure. When a browser close error
 changes the child exit code, capture the pre-close code and run the usual
 verdict validator on it before deciding which failure came first.
+Checkpoint replay instructions before each timed workload. If the workflow
+can kill the workload, seal available artifacts in a separate always-running
+step with time reserved before the job deadline.
 Finalize fixtures before declaring a verification snapshot frozen. An intervening
 edit restarts affected fresh-process and source-inventory checks.
 Coordinate one source freeze across parallel agents when launchers fingerprint an entire
@@ -89,6 +92,9 @@ Report host-capacity waiting separately from execution time, unless explicitly m
 Keep optional benchmark observations outside the default timed loop.
 A separate entry point can reuse the same workload and observe completed
 frames without adding a per-frame branch to the timing baseline.
+Profile observers as well as runtime calls. When an observer reads only scalar
+metrics, compare the narrow read against the full trace before replacing an
+owned diagnostic snapshot.
 Sample a stock Web export's actual Wasm linear-memory capacity at completed
 workload boundaries. Prove the observer can see a known page growth in a
 separate memory object. Label capacity and live managed bytes separately,
