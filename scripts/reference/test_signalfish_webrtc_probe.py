@@ -54,6 +54,11 @@ def evidence(faults):
         records.append({'players': count, 'peers': peers})
     if not faults:
         uuids = [f'00000000-0000-0000-0000-{index:012x}' for index in range(2)]
+        joined = '00000000-0000-0000-0000-000000000002'
+        generation_body = struct.pack('<iiHBBB', 40, 38, 1, 1, 0, 2) + struct.pack('<BiH', 0, 38, 0) * 2
+        generation_body += struct.pack('<IB', 1, (40 * 17 + 1) & 255)
+        generation_packet = (INPUT_HEADER + bytes([2]) * 16 + hashlib.sha256(uuids[0].encode()).digest()[:8]
+                             + struct.pack('<QI', 1, len(generation_body)) + generation_body).hex()
         for index, peer in enumerate(records[0]['peers']):
             peer['result']['records'][0]['repeat_polls'] = {'closed_codes': [2, 2, 2], 'uuid': uuids[index]}
             source = 1 - index
@@ -61,11 +66,24 @@ def evidence(faults):
             body += struct.pack('<IB', 1, source * 31 + 1)
             payload = (INPUT_HEADER + bytes([2]) * 16 + hashlib.sha256(uuids[source].encode()).digest()[:8]
                        + struct.pack('<QI', source + 1, len(body)) + body).hex()
-            peer['rtc']['lateInput'] = {'original': payload, 'live': payload if index == 1 else None, 'afterClose': payload}
+            live = payload if index == 1 else None
+            peer['rtc']['lateInput'] = {'original': payload, 'live': live, 'liveHandler': live, 'afterClose': payload}
             if index == 1:
                 peer['result']['records'][0]['repeat_polls'].update(frame=1, sent=[1, 0, 0], received=[1, 0, 0], consumed=[1, 0, 0],
                                                                   admitted=[{'sender': uuids[source], 'payload': payload, 'code': 0}])
-            peer['rtc']['teardown'].update(websockets_created=1, websockets=1)
+            generation_frame = 41 - index
+            peer['result']['records'][0]['repeat_polls']['generation'] = {
+                'room': '10000000-0000-0000-0000-000000000000',
+                'initial': '20000000-0000-0000-0000-000000000000',
+                'replacement': '30000000-0000-0000-0000-000000000000',
+                'roster': [*uuids, joined], 'joined': joined, 'plan_peers': [uuids[source], joined],
+                'retired_codes': [2, 2, 2], 'signaling_open': True, 'initial_revision': 2, 'retired_revision': 3,
+                'frame': generation_frame, 'confirmed': 38, 'latest_remote': 39, 'state': struct.pack('<III', generation_frame, 0, 0).hex(),
+            }
+            peer['rtc']['generationInput'] = {'sent': [generation_packet] if index == 0 else [],
+                                              'held': generation_packet if index == 1 else None,
+                                              'released': generation_packet if index == 1 else None, 'handlerFence': index == 1}
+            peer['rtc']['teardown'].update(websockets_created=2 - index, websockets=2 - index)
             peer['rtc']['channels'][2]['maximumBuffered'] = 76
     return {'passed': True, 'browser': 'chromium/chromium', 'version': '141', 'browser_instances': 2, 'faults': faults, 'corrupt': False, 'records': records, 'errors': []}
 
@@ -447,6 +465,7 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
             (('result', 'records', 0, 'repeat_polls', 'consumed'), [1, 1, 0]),
             (('result', 'records', 0, 'repeat_polls', 'admitted'), []),
             (('rtc', 'lateInput', 'live'), None),
+            (('rtc', 'lateInput', 'liveHandler'), None),
             (('result', 'records', 0, 'repeat_polls', 'closed_codes'), [2, 0, 2]),
             (('rtc', 'lateInput', 'original'), ''),
             (('rtc', 'lateInput', 'afterClose'), '00'),
@@ -471,6 +490,35 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
         late = changed['records'][0]['peers'][1]['rtc']['lateInput']
         late['original'] = late['afterClose'] = late['original'][:-2] + 'ff'
         with self.assertRaisesRegex(ValueError, 'repeated WebRTC polling original input bytes changed'):
+            probe.validate_browser(changed, False)
+
+    def test_retired_generation_requires_distinct_authority_and_held_original_input(self):
+        original = evidence(False)
+        changes = [
+            (('result', 'records', 0, 'repeat_polls', 'generation', 'replacement'), '20000000-0000-0000-0000-000000000000'),
+            (('result', 'records', 0, 'repeat_polls', 'generation', 'plan_peers'), []),
+            (('result', 'records', 0, 'repeat_polls', 'generation', 'retired_revision'), 2),
+            (('result', 'records', 0, 'repeat_polls', 'generation', 'retired_codes'), [2, 0, 2]),
+            (('result', 'records', 0, 'repeat_polls', 'generation', 'frame'), 41),
+            (('result', 'records', 0, 'repeat_polls', 'generation', 'latest_remote'), 40),
+            (('rtc', 'generationInput', 'held'), None),
+            (('rtc', 'generationInput', 'released'), 'ff'),
+            (('rtc', 'generationInput', 'handlerFence'), False),
+            (('result', 'records', 0, 'repeat_polls', 'generation', 'signaling_open'), False),
+        ]
+        for path, value in changes:
+            changed = copy.deepcopy(original)
+            peer = changed['records'][0]['peers'][1]
+            for key in path[:-1]:
+                peer = peer[key]
+            peer[path[-1]] = value
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'retired WebRTC generation'):
+                probe.validate_browser(changed, False)
+        changed = copy.deepcopy(original)
+        sender, recipient = (peer['rtc']['generationInput'] for peer in changed['records'][0]['peers'])
+        corrupted = sender['sent'][0][:-2] + 'ff'
+        sender['sent'][0] = recipient['held'] = recipient['released'] = corrupted
+        with self.assertRaisesRegex(ValueError, 'retired WebRTC generation original input bytes changed'):
             probe.validate_browser(changed, False)
 
     def test_performance_report_requires_complete_timed_work_and_native_payload_bytes(self):

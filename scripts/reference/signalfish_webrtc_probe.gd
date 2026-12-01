@@ -22,6 +22,7 @@ const Recording = preload("res://webrtc_recording.gd")
 const Asymmetric = preload("res://webrtc_asymmetric.gd")
 const Ice = preload("res://webrtc_ice.gd")
 const Rendered = preload("res://webrtc_rendered.gd")
+const Generation = preload("res://webrtc_generation.gd")
 const FAILURE_SIGNALS: PackedStringArray = ["protocol_error", "server_error", "room_join_failed", "authentication_error", "connection_failed",
 	"reconnection_failed", "disconnected", "going_away", "room_left", "reconnected"]
 const MEMBERSHIP_SIGNALS: PackedStringArray = ["room_joined", "player_joined", "player_left", "player_reconnected", "spectator_joined", "new_peer"]
@@ -59,6 +60,7 @@ var tearing_down: bool = false
 var mixed_enabled: bool = false
 var restore_pair: bool = false
 var repeat_polls_enabled: bool = false
+var generation: Generation = Generation.new()
 var frame_count: int = 40
 var recording_pressure: bool = false
 var ice: Ice = Ice.new()
@@ -134,6 +136,8 @@ func _run() -> void:
 	var terminal_ice: bool = ice.mode in ["channel", "cut"]
 	if not (room_departure or history_lost or history_donor_process or drop_overlap or terminal_ice):
 		ok = ok and _healthy(true)
+	if ok and repeat_polls_enabled:
+		ok = await generation.run(self, _repeat_poll_evidence)
 	var control: bool = JavaScriptBridge.eval("window.fortressCorrupt || window.fortressDefaultFactory || window.fortressDropCorrupt || window.fortressDropRoomContinue || false")
 	if room_departure or history_lost or history_donor_process or drop_overlap or terminal_ice:
 		if ok or control:
@@ -152,8 +156,8 @@ func _run() -> void:
 		# disconnect timer sees the loss; they still wait for the shared teardown.
 		var departing: bool = drop_enabled and (local_index == 2 or (second_departure and local_index == 1))
 		if ok:
-			ok = await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressTeardownArmed || false"), not departing)
-			ok = ok and _healthy(true)
+			ok = await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressTeardownArmed || false"), not departing and not generation.armed)
+			if not generation.armed: ok = ok and _healthy(true)
 		elif not await _wait_cleanup("window.fortressTeardownArmed || false"):
 			errors.append("teardown_barrier")
 	tearing_down = true
@@ -522,6 +526,8 @@ func _observe_client(client: SDK) -> void:
 	for signal_name: String in MEMBERSHIP_SIGNALS:
 		client.connect(signal_name, func(_first: Variant = null, _second: Variant = null) -> void:
 			if membership_frozen:
+				if generation.armed and signal_name == "player_joined":
+					return
 				if history_donor_process and signal_name == "player_left" and _first is String:
 					room_player_left.append(_first)
 					return
@@ -687,6 +693,7 @@ func _cleanup(check_closed_polls: bool) -> void:
 	for direct: Direct in transports: direct.detach()
 	for adapter: Adapter in adapters: adapter.detach()
 	for client: SDK in clients: client.close()
+	generation.close()
 	# Keep the detached objects alive until the closed-channel control has polled them.
 	if check_closed_polls:
 		await _repeat_closed_polls()

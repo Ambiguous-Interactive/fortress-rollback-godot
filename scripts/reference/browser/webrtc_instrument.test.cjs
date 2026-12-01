@@ -1423,3 +1423,139 @@ const guard=setTimeout(()=>{console.error('OWNER_NOT_FINISHED');process.exitCode
     assert.equal(child.status,0,child.stderr);assert.equal(child.stdout.trim(),'OWNED_DEADLINE_OK');
   });
 }
+
+// Exercise actual property assignment and ordered event dispatch at the Godot browser boundary.
+function withGenerationChannel(callback) {
+  class Socket {
+    static OPEN = 1;
+    static CLOSING = 2;
+    static CLOSED = 3;
+    readyState = Socket.OPEN;
+    addEventListener() {}
+    send() {}
+  }
+  class Channel {
+    #message = null;
+    #receiveObservers = [];
+    readyState = 'open';
+    observeOnly = false;
+    constructor(options) { Object.assign(this, options); }
+    get onmessage() { return this.#message; }
+    set onmessage(value) { this.#message = value; }
+    get bufferedAmount() { return 0; }
+    addEventListener(name, listener) { if (name === 'message') this.#receiveObservers.push(listener); }
+    send() {}
+    close() { this.readyState = 'closed'; }
+    dispatchEvent(event) {
+      let stopped = false;
+      event.stopImmediatePropagation = () => { stopped = true; };
+      for (const observe of this.#receiveObservers) {
+        observe(event);
+        if (stopped) break;
+      }
+      if (!stopped && !this.observeOnly) this.#message?.call(this, event);
+      return true;
+    }
+  }
+  class Connection {
+    connectionState = 'connected';
+    iceConnectionState = 'connected';
+    addEventListener() {}
+    createDataChannel(label, options) { return new Channel({ label, ...options }); }
+  }
+  global.RTCDataChannel = Channel;
+  global.RTCPeerConnection = Connection;
+  global.WebSocket = Socket;
+  global.window = { RTCPeerConnection: Connection };
+  global.document = { body: { dataset: {} } };
+  try {
+    instrument({ count: 2, index: 1, repeatPolls: true });
+    const socket = new window.WebSocket();
+    const connection = new window.RTCPeerConnection();
+    const channels = [1, 2, 3].map(id => connection.createDataChannel('link', { id }));
+    const channel = channels[2];
+    const packet = frame => {
+      const bytes = new Uint8Array(76);
+      bytes.set([70, 82, 71, 80, 3, 0, 3]);
+      const layout = new DataView(bytes.buffer);
+      layout.setInt32(44, frame, true);
+      layout.setUint16(52, 1, true);
+      return bytes.buffer;
+    };
+    callback({ channel, connection, channels, socket, packet });
+  } finally {
+    for (const name of ['window', 'document', 'WebSocket', 'RTCPeerConnection', 'RTCDataChannel']) delete global[name];
+  }
+}
+
+test('generation witness refuses a live replay seen only by the browser observer', () => {
+  withGenerationChannel(({ channel, packet }) => {
+    let entries = 0;
+    channel.onmessage = () => { entries++; };
+    channel.dispatchEvent({ data: packet(0), isTrusted: true });
+    assert.equal(entries, 0);
+    channel.observeOnly = true;
+    assert.equal(window.fortressReleaseLiveInput(), false);
+    assert.equal(entries, 0);
+  });
+});
+
+test('generation witness refuses an open auxiliary socket after the original socket closes', () => {
+  withGenerationChannel(({ socket, connection, channels }) => {
+    const armed = window.fortressArmGeneration?.();
+    const auxiliary = new window.WebSocket();
+    connection.connectionState = 'closed';
+    for (const channel of channels) channel.close();
+    socket.readyState = WebSocket.CLOSING;
+    assert.equal(auxiliary.readyState, WebSocket.OPEN);
+    assert.equal(window.fortressGenerationChannelsClosed(), false);
+    assert.equal(armed, true);
+  });
+});
+
+test('generation witness requires the captured Godot callback to detach before native close', () => {
+  for (const detachBeforeClose of [true, false]) {
+    withGenerationChannel(({ channel, connection, channels, packet }) => {
+      const entries = [];
+      channel.onmessage = event => entries.push(event.data);
+      channel.dispatchEvent({ data: packet(0), isTrusted: true });
+      assert.equal(window.fortressReleaseLiveInput(), true);
+      assert.equal(entries.length, 1);
+      assert.equal(window.fortressRtc.lateInput.liveHandler, window.fortressRtc.lateInput.original);
+      assert.equal(window.fortressArmGeneration(), true);
+      channel.dispatchEvent({ data: packet(40), isTrusted: true });
+      assert.equal(entries.length, 1);
+      connection.connectionState = 'closed';
+      if (detachBeforeClose) {
+        channel.onmessage = null;
+        channel.readyState = 'closing';
+      }
+      for (const link of channels) link.close();
+      if (!detachBeforeClose) channel.onmessage = null;
+      assert.equal(window.fortressReleaseRetiredInput(), detachBeforeClose);
+      assert.equal(window.fortressRtc.generationInput.handlerFence, detachBeforeClose);
+      assert.equal(entries.length, 1);
+    });
+  }
+});
+
+test('generation witness preserves the live handler identity and first close receipt', async t => {
+  for (const defect of ['replacement handler', 'second close', 'already closed', 'closing before detachment']) {
+    await t.test(defect, () => withGenerationChannel(({ channel, connection, channels, packet }) => {
+      channel.onmessage = () => {};
+      channel.dispatchEvent({ data: packet(0), isTrusted: true });
+      assert.equal(window.fortressReleaseLiveInput(), true);
+      assert.equal(window.fortressArmGeneration(), true);
+      if (defect === 'replacement handler') channel.onmessage = () => {};
+      channel.dispatchEvent({ data: packet(40), isTrusted: true });
+      connection.connectionState = 'closed';
+      if (defect === 'second close') channel.close();
+      if (defect === 'already closed') channel.readyState = 'closed';
+      if (defect === 'closing before detachment') channel.readyState = 'closing';
+      channel.onmessage = null;
+      for (const link of channels) link.close();
+      assert.equal(window.fortressReleaseRetiredInput(), false, defect);
+      assert.equal(window.fortressRtc.generationInput.handlerFence, false, defect);
+    }));
+  }
+});

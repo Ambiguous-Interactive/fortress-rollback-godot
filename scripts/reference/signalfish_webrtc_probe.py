@@ -157,7 +157,7 @@ def validate_repeated_polls(peers):
         if codes != [2, 2, 2] or any(type(code) is not int for code in codes):
             raise ValueError(f'{label} must refuse closed work')
         teardown = peer['rtc']['teardown']
-        if any(type(teardown.get(key)) is not int or teardown[key] != 1 for key in ('websockets', 'websockets_created')):
+        if any(type(teardown.get(key)) is not int or teardown[key] != (2 if index == 0 else 1) for key in ('websockets', 'websockets_created')):
             raise ValueError(f'{label} signaling teardown missing')
         channel = next(channel for channel in peer['rtc']['channels'] if channel['id'] == 3)
         buffered = channel.get('maximumBuffered')
@@ -173,9 +173,51 @@ def validate_repeated_polls(peers):
         validate_original_input(bytes.fromhex(payload), 2, uuid, sorted(uuids).index(uuid), source, 40, window, label)
         if index == 1:
             validate_live_repeated_polls(row, late, uuid, label)
+    validate_retired_generation(peers, rows, uuids)
+
+
+def validate_retired_generation(peers, rows, uuids):
+    label = 'retired WebRTC generation'
+    generations = [row.get('generation') for row in rows]
+    if any(not isinstance(row, dict) for row in generations):
+        raise ValueError(f'{label} evidence missing')
+    first, second = generations
+    uuid_pattern = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+    shared = ('room', 'initial', 'replacement', 'joined')
+    if (any(not isinstance(first.get(key), str) or not re.fullmatch(uuid_pattern, first[key]) for key in shared)
+            or any(first[key] != second.get(key) for key in shared)
+            or first['initial'] == first['replacement'] or first['joined'] in uuids):
+        raise ValueError(f'{label} room or plan identity invalid')
+    roster = sorted([*uuids, first['joined']])
+    for index, row in enumerate(generations):
+        codes = row.get('retired_codes')
+        if (row.get('roster') != roster or row.get('plan_peers') != sorted(set(roster) - {uuids[index]})
+                or codes != [2, 2, 2] or any(type(code) is not int for code in codes) or row.get('signaling_open') is not True
+                or any(type(row.get(key)) is not int for key in ('initial_revision', 'retired_revision', 'frame', 'confirmed', 'latest_remote'))
+                or not 0 < row['initial_revision'] < row['retired_revision']
+                or row['frame'] != 41 - index or not 38 <= row['confirmed'] <= row['latest_remote'] < 40
+                or not isinstance(row.get('state'), str) or not re.fullmatch(r'(?:[0-9a-f]{2}){12}', row['state'])
+                or int.from_bytes(bytes.fromhex(row['state'])[:4], 'little') != row['frame']):
+            raise ValueError(f'{label} retirement or state invalid')
+    sent, received = [peer['rtc'].get('generationInput') for peer in peers]
+    packets = sent.get('sent') if isinstance(sent, dict) else None
+    held = received.get('held') if isinstance(received, dict) else None
+    if (not isinstance(packets, list) or not 1 <= len(packets) <= 8
+            or any(not isinstance(packet, str) or not re.fullmatch(r'(?:[0-9a-f]{2}){45,1024}', packet) for packet in packets)
+            or len(set(packets)) != len(packets) or not isinstance(held, str) or held not in packets or received.get('released') != held
+            or received.get('sent') != [] or sent.get('held') is not None or sent.get('released') is not None
+            or received.get('handlerFence') is not True or sent.get('handlerFence') is not False):
+        raise ValueError(f'{label} physical send, hold or replay invalid')
+    for packet in packets:
+        payload = bytes.fromhex(packet)
+        start = validate_original_input(payload, 2, uuids[0], sorted(uuids).index(uuids[0]), 0, 41, (0, 41), label)
+        if start + int.from_bytes(payload[52:54], 'little') != 41:
+            raise ValueError(f'{label} packet lacks the held frame')
 
 
 def validate_live_repeated_polls(row, late, sender, label):
+    if late.get('liveHandler') != late['original']:
+        raise ValueError(f'{label} exact input must enter the live Godot handler')
     if type(row.get('frame')) is not int or row['frame'] != 1:
         raise ValueError(f'{label} must start during prediction')
     for key in ('sent', 'received', 'consumed'):
@@ -518,6 +560,7 @@ def main():
                         help='draw the recording fixture with the official Web template in the pinned profile')
     parser.add_argument('--online-example', action='store_true', help='export and drive the shipped two-player online example')
     parser.add_argument('--ice-failure', action='store_true', help='exercise the selected ICE route and its independent controls using local coturn')
+    parser.add_argument('--ice-turn-protocol', choices=('udp', 'tcp'), help='browser connection to coturn for --ice-failure (default: udp)')
     parser.add_argument('--label', action='append', choices=LABELS, help='transport witness label to run; defaults to all, in order')
     parser.add_argument('--performance', action='store_true', help='measure clean Chromium gameplay after eight warmup frames')
     args = parser.parse_args()
@@ -528,6 +571,9 @@ def main():
         parser.error('--label applies to the transport witness')
     if args.ice_failure and (args.online_example or args.label or args.browser_pair != 'chromium' or args.render_profile != 'default'):
         parser.error('--ice-failure requires standalone headless Chromium')
+    if args.ice_turn_protocol and not args.ice_failure:
+        parser.error('--ice-turn-protocol requires --ice-failure')
+    ice_turn_protocol = args.ice_turn_protocol or 'udp'
     turn_tool = shutil.which('turnserver') if args.ice_failure else None
     if args.ice_failure and not turn_tool:
         parser.error('--ice-failure requires coturn on PATH')
@@ -605,6 +651,7 @@ def main():
                'native_launcher': ROOT / 'scripts/reference/signalfish_live_probe.py', 'sdk_launcher': ROOT / 'scripts/reference/signalfish_probe.py',
                'cargo': cargo, 'rustc': cargo.with_name('rustc'), 'launcher': Path(__file__).resolve(),
                'clock_test': ROOT / 'scripts/reference/signalfish_webrtc_probe_clock_test.gd', 'clock_fixture': ROOT / 'tests/unit/test_input_endpoint.gd',
+               'generation': ROOT / 'scripts/reference/browser/webrtc_generation.gd',
                'host': ROOT / 'scripts/reference/signalfish_webrtc_probe.gd', 'setup': ROOT / 'scripts/reference/browser/webrtc_setup.gd',
                'game': ROOT / 'scripts/reference/browser/webrtc_game.gd',
                'timed_game': ROOT / 'scripts/reference/browser/webrtc_performance.gd',
@@ -690,7 +737,8 @@ def main():
                        FORTRESS_BROWSER_PAIR=json.dumps(pair), FORTRESS_WEBRTC_RENDER_PROFILE=args.render_profile,
                        FORTRESS_WEBRTC_PERFORMANCE=str(int(args.performance)))
     if args.ice_failure:
-        environment.update(FORTRESS_ICE_ADDRESS=stun_address(), FORTRESS_ICE_TURN=str(sources['turn']))
+        environment.update(FORTRESS_ICE_ADDRESS=stun_address(), FORTRESS_ICE_TURN=str(sources['turn']),
+                           FORTRESS_ICE_TURN_PROTOCOL=ice_turn_protocol)
     browser_versions = {name: pins['browser'][name + '_version'] for name in ('chromium', 'firefox')}
     if 'webkit' in pair:
         browser_versions['webkit'] = prepare_webkit(pins, sources, environment)
@@ -800,7 +848,7 @@ def main():
                     project.mkdir()
                     shutil.copytree(sources['addon'], project / 'addons/fortress_rollback')
                     shutil.copytree(sdk / 'addons/signal_fish', project / 'addons/signal_fish')
-                    for key, filename in [('host', 'host.gd'), ('game', 'webrtc_game.gd'), ('setup', 'webrtc_setup.gd'),
+                    for key, filename in [('host', 'host.gd'), ('generation', 'webrtc_generation.gd'), ('game', 'webrtc_game.gd'), ('setup', 'webrtc_setup.gd'),
                                           ('timed_game', 'webrtc_performance.gd'),
                                           ('mixed', 'webrtc_mixed.gd'), ('recording', 'webrtc_recording.gd'), ('asymmetric', 'webrtc_asymmetric.gd'),
                                           ('rendered_scene', 'webrtc_rendered.gd'), ('drop', 'webrtc_drop.gd'),
@@ -818,7 +866,7 @@ def main():
                     export = root / ('export-' + version)
                     export.mkdir()
                     executed = {'addon': project / 'addons/fortress_rollback', 'sdk': project / 'addons/signal_fish',
-                                'timed_game': project / 'webrtc_performance.gd',
+                                'timed_game': project / 'webrtc_performance.gd', 'generation': project / 'webrtc_generation.gd',
                                 'host': project / 'host.gd', 'game': project / 'webrtc_game.gd', 'setup': project / 'webrtc_setup.gd', 'project': project / 'project.godot',
                                 'mixed': project / 'webrtc_mixed.gd', 'recording': project / 'webrtc_recording.gd', 'drop': project / 'webrtc_drop.gd',
                                 'asymmetric': project / 'webrtc_asymmetric.gd',
@@ -859,7 +907,7 @@ def main():
                             validate_identity(json.loads(output), pair, browser_versions)
                             if label == 'ice-failure':
                                 result = json.loads(output)
-                                result['ice_verdict'] = validate_ice_witness(result)
+                                result['ice_verdict'] = validate_ice_witness(result, ice_turn_protocol)
                             elif label == 'peer-drop-overlap':
                                 result = validate_drop_overlap(json.loads(output))
                                 control = check_overlap_order_controls(result)
@@ -940,6 +988,8 @@ def main():
                         'The Chromium–Firefox and WebKit pairs use a local STUN-only listener. '
                         'Ordinary labels use 2/4/8 peers, 40 submitted frames and 38 corrected canonical prefixes per peer. '
                         'Repeated polling and late-message checks run in the clean two-peer Chromium/Chromium room. '
+                        'A public late join changes the server WebRTC generation while both original SDK clients remain signed in. '
+                        'The old channel clears its Godot handler before close and the frozen adapters require a restart. '
                         'Recording-pressure uses two peers and 257 original frames across queue reuse with repeated synthetic direct/socket buffer refusal, '
                         'post-wrap exact-byte relay retries, real addressed server receipts and decoded original final-state recordings. '
                         'Ordinary peer-drop labels use three peers: one stops protocol service after seven inputs, while two certify a frozen sample '
@@ -1004,7 +1054,7 @@ def main():
                         'The mixed-restore label verifies original input over relay during the outage and on fresh reciprocal direct channels after replacement. '
                         'Healthy links remain direct in both labels. '
                         'Disabled fallback fails the gameplay watchdog. Send drops/delays and pressure are synthetic; no WAN/NAT/TURN, '
-                        'native WebRTC, unselected browsers, in-place ICE restart, sustained relay congestion or reconnect/replan claim.'}
+                        'native WebRTC, unselected browsers, in-place ICE restart, same-roster generation replacement or sustained relay congestion claim.'}
     if 'webkit' in pair:
         report['webkit_runtime'] = {'registry_revision': pins['browser']['webkit_revision'], 'playwright_version': browser_versions['webkit'],
                                     'gtk_version': gtk_version, 'gtk_runtime_sha256': gtk_fingerprint}
@@ -1022,7 +1072,8 @@ def main():
                             'or ICE restoration claim.')
     if args.ice_failure:
         report['passed'] = all(record['result']['ice_verdict']['passed'] for record in records)
-        report['limits'] = ('Three independent two-player rooms use the same fixture-owned UDP TURN listener. '
+        report['turn_protocol'] = ice_turn_protocol
+        report['limits'] = ('Three independent two-player rooms use the same fixture-owned TURN listener. '
                             'The cut room stops the TURN process during a pending correction. '
                             'Qualification requires ICE failure, lost readiness, and adapter refusal before session expiry on both links. '
                             'Local TURN is outside the SignalFish game-data route.')

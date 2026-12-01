@@ -2,6 +2,7 @@
 const { spawn } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
 const { createSocket } = require('node:dgram');
+const { createServer } = require('node:net');
 const fs = require('node:fs');
 const path = require('node:path');
 const { boundedRoom } = require('./webrtc_watchdog.cjs');
@@ -9,14 +10,19 @@ const { boundedRoom } = require('./webrtc_watchdog.cjs');
 async function startTurn(root, diagnostic) {
   const address = process.env.FORTRESS_ICE_ADDRESS;
   const executable = process.env.FORTRESS_ICE_TURN;
-  if (!address || !executable || !diagnostic) throw new Error('missing TURN fixture arguments');
-  const probe = createSocket('udp4');
-  await new Promise((resolve, reject) => { probe.once('error', reject); probe.bind(0, address, resolve); });
+  const protocol = process.env.FORTRESS_ICE_TURN_PROTOCOL;
+  if (!address || !executable || !diagnostic || !['udp', 'tcp'].includes(protocol)) throw new Error('invalid TURN fixture arguments');
+  const probe = protocol === 'tcp' ? createServer() : createSocket('udp4');
+  await new Promise((resolve, reject) => {
+    probe.once('error', reject);
+    if (protocol === 'tcp') probe.listen(0, address, resolve);
+    else probe.bind(0, address, resolve);
+  });
   const port = probe.address().port;
   await new Promise(resolve => probe.close(resolve));
-  const url = `turn:${address}:${port}?transport=udp`;
+  const url = `turn:${address}:${port}?transport=${protocol}`;
   const password = randomBytes(16).toString('hex');
-  const args = ['-n', '--no-cli', '--no-tcp', '--no-tls', '--no-dtls', '--lt-cred-mech', '--realm=fortress.local',
+  const args = ['-n', '--no-cli', protocol === 'tcp' ? '--no-udp' : '--no-tcp', '--no-tls', '--no-dtls', '--lt-cred-mech', '--realm=fortress.local',
     `--user=fixture:${password}`, `--listening-ip=${address}`, `--relay-ip=${address}`, '--relay-threads=1',
     `--listening-port=${port}`, `--allowed-peer-ip=${address}`, '--denied-peer-ip=0.0.0.0-255.255.255.255',
     '--no-multicast-peers', `--pidfile=${path.join(root, 'turn.pid')}`, `--userdb=${path.join(root, 'turn.sqlite')}`, '--log-file=stdout', '--simple-log'];
@@ -30,7 +36,7 @@ async function startTurn(root, diagnostic) {
     child.once('exit', (code, signal) => { exit = { code, signal }; resolve(exit); });
   });
   let killed = false;
-  return { url, address, configuration: { urls: url, username: 'fixture', credential: password },
+  return { url, address, protocol, configuration: { urls: url, username: 'fixture', credential: password },
     assertLive() { if (exit || !child.pid) throw new Error('owned TURN fixture exited: ' + JSON.stringify(exit)); },
     async stop() {
       if (!killed && !exit) {
@@ -50,7 +56,8 @@ function instrumentIce({ mode, configuration }) {
   const now = () => Math.floor(performance.now() * 1000);
   const sockets = () => window.fortressSockets.map(record => record.socket.readyState);
   const peers = window.fortressResources;
-  const connectionState = connection => ({ ice: connection.iceConnectionState, connection: connection.connectionState });
+  const connectionState = connection => ({ ice: connection.iceConnectionState, connection: connection.connectionState,
+    transportIce: connection.sctp?.transport?.iceTransport?.state });
   const event = (kind, connection, detail) => {
     if (evidence.events.length >= 32) { evidence.overflow = true; return; }
     evidence.events.push({ kind, connection_index: peers.connections.indexOf(connection), us: now(),
@@ -60,6 +67,7 @@ function instrumentIce({ mode, configuration }) {
   window.RTCPeerConnection = new Proxy(NativeConnection, { construct(target, args, newTarget) {
     const connection = Reflect.construct(target, [{ ...args[0], iceTransportPolicy: 'relay', iceServers: [configuration] }], newTarget);
     connection.addEventListener('iceconnectionstatechange', observation => event('ice', connection, { trusted: observation.isTrusted }));
+    connection.addEventListener('connectionstatechange', observation => event('connection', connection, { trusted: observation.isTrusted }));
     return connection;
   } });
   const create = RTCPeerConnection.prototype.createDataChannel;
@@ -81,13 +89,15 @@ function instrumentIce({ mode, configuration }) {
     if (indices.length !== 1) throw new Error('expected a single connection with gameplay channels');
     const [index] = indices;
     const connection = peers.connections[index];
+    const iceTransport = connection.sctp.transport.iceTransport;
+    iceTransport.addEventListener('statechange', observation => event('transport', connection, { trusted: observation.isTrusted }));
     const stats = await connection.getStats();
     const transports = [...stats.values()].filter(row => row.type === 'transport' && row.selectedCandidatePairId);
     if (transports.length !== 1) throw new Error('selected ICE pair missing');
     const pair = stats.get(transports[0].selectedCandidatePairId);
     const candidate = id => {
-      const { address, port, candidateType, protocol, url, usernameFragment } = stats.get(id);
-      return { address, port, candidateType, protocol, url, usernameFragment };
+      const { address, port, candidateType, protocol, relayProtocol, url, usernameFragment } = stats.get(id);
+      return { address, port, candidateType, protocol, relayProtocol, url, usernameFragment };
     };
     return { us: now(), index, id: pair.id, state: pair.state, nominated: pair.nominated,
       sent: pair.bytesSent, received: pair.bytesReceived, local: candidate(pair.localCandidateId), remote: candidate(pair.remoteCandidateId),
@@ -128,7 +138,8 @@ async function interruptIce(pages, turn, mode) {
   const ordered = rows => JSON.stringify(rows.map(({ id, state }) => [id, state]));
   routes.forEach(({ local, remote, ice, connection, nominated, state, sent, received, sockets, channels }, index) => {
     const other = routes[1 - index].local;
-    if (local.url !== turn.url || local.address !== turn.address || remote.address !== other.address || remote.port !== other.port
+    if (local.url !== turn.url || local.relayProtocol !== turn.protocol
+        || local.address !== turn.address || remote.address !== other.address || remote.port !== other.port
         || remote.usernameFragment !== other.usernameFragment || local.port === remote.port
         || ![local, remote].every(candidate => candidate.candidateType === 'relay' && candidate.protocol === 'udp')
         || !['connected', 'completed'].includes(ice) || connection !== 'connected' || !nominated || state !== 'succeeded' || sent <= 0 || received <= 0

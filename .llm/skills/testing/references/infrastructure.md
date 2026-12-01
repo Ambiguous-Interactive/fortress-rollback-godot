@@ -13,6 +13,8 @@ Scope diagnostic environment variables to their intended child process; unrelate
 helpers can interpret the same variable differently and corrupt structured output.
 Keep the browser's temporary directory short enough for its generated Unix
 socket paths. Store full logs and exported projects under a separate output root.
+Give concurrent Godot exports separate `XDG_CACHE_HOME` directories. Fresh
+projects still use the same `godot/packtmp` with a shared cache root.
 
 Tool probes must check process exit status before accepting version text or a
 completion marker. Test both empty failures and plausible output followed by
@@ -66,6 +68,8 @@ metadata. A new hardlink can change the original tool's change time during a run
 Inventory-contract tests also need frozen declarations and registries; importing expected cases before an author adds cases creates a mixed-source failure.
 Read actual runtime settings after automation initializes; requested profile
 values can be overridden before the behavior under test executes.
+Use observable session behavior and a contrasting control when no getter exists.
+Name helper-derived settings and trace where production installs them.
 Validate fresh service startup as well as warm state: asynchronous catalogs may
 need bounded readiness polling rather than one successful configuration read.
 
