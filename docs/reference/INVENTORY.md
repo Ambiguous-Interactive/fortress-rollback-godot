@@ -172,6 +172,29 @@ the dense byte-backed path and its request acknowledgement. Sparse saves,
 shared Rust cells, threaded lock behavior and the wider session families
 remain outside these three scopes.
 
+### Distance-one comparison
+
+The pinned Rust [advance](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/sync_test_session.rs#L215)
+and [rewind](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/sync_test_session.rs#L599)
+paths first save the current boundary after replay when the distance is one.
+There is no interior replayed save at that distance. Godot saves the boundary
+before LOAD and compares the two saves before ADVANCE of new input. This uses
+one extra SAVE and the existing two comparison and history slots at the
+minimum window. The divergence is local to the sync-test request sequence.
+
+In the delayed two-player case, operation 13 starts at frame two. Rust issues
+`LOAD(1), ADVANCE(1), SAVE(2), ADVANCE(2)`. Godot first issues `SAVE(2)` with
+bytes `02000000ffffffffffffffff`, matching both the subsequent SAVE and the
+independent history. `scripts/oracle/launch.py --offline --godot "$editor"`
+runs this comparison for two through eight players and both state formats.
+An omitted pre-rewind SAVE must fail at that operation.
+
+The `test_diagnostic_trace.gd::distance_one` driver test holds both checksums
+constant and changes the restored value. On the original code, the first
+rewind returns `OK` and advances to frame three. The fixed contract requires
+`DESYNC` at frame two before applying input two. The test also crosses ring
+wrap and checks a healthy control against uninterrupted simulation.
+
 ## Scoped wire fixture audit
 
 The pinned Rust decoder accepts protocol v6. The active v6 fixture suite pins

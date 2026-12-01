@@ -557,6 +557,9 @@ func _begin_advance(allow_advance: bool, admission_confirmed: int) -> Types.Resu
 		for player: int in range(_queues.size()):
 			if _received[player] >= rollback and _queues[player].retained_confirmed_input(rollback).code != Queue.Code.OK:
 				return _fatal(Code.HISTORY_UNAVAILABLE, rollback, Kind.LOAD)
+		if _config.sync_test and _config.check_distance == 1:
+			# A one-frame rewind has no intermediate SAVE to compare.
+			_plan.append(Vector2i(Kind.SAVE, _current))
 		_plan.append(Vector2i(Kind.LOAD, rollback))
 		# Prediction markers reset before callbacks, but the replay tail stays
 		# provisional until the complete repair batch succeeds.
@@ -624,8 +627,11 @@ func complete_request(batch_id: int, request_id: int, callback_ok: bool, checksu
 			_statistics.resimulated_frames = _increment(_statistics.resimulated_frames)
 		else:
 			_statistics.advanced_frames = _increment(_statistics.advanced_frames)
-	if kind == Kind.SAVE and _config.sync_test and not _originals.has(frame):
-		_originals[frame] = _history.inspect(frame)
+	if kind == Kind.SAVE and _config.sync_test:
+		if not _originals.has(frame):
+			_originals[frame] = _history.inspect(frame)
+		elif _config.check_distance == 1 and _index > 0 and not _consistent_snapshot(frame):
+			return _fatal(Code.DESYNC)
 	_expire_request()
 	_index += 1
 	if _index == _plan.size():
@@ -816,14 +822,19 @@ func _consistent() -> bool:
 	for frame: int in frames:
 		if frame < floor:
 			_originals.erase(frame)
-		else:
-			var saved: History.Inspection = _history.inspect(frame)
-			var original: History.Inspection = _originals[frame]
-			if saved.code != History.Code.OK or saved.bytes != original.bytes or (_config.checksums_enabled and saved.checksum != original.checksum):
-				_failure_frame = frame
-				_trace.freeze_sync_test(frame, saved, original)
-				return false
+		elif not _consistent_snapshot(frame):
+			return false
 	return true
+
+
+func _consistent_snapshot(frame: int) -> bool:
+	var saved: History.Inspection = _history.inspect(frame)
+	var original: History.Inspection = _originals[frame]
+	if saved.code == History.Code.OK and saved.bytes == original.bytes and (not _config.checksums_enabled or saved.checksum == original.checksum):
+		return true
+	_failure_frame = frame
+	_trace.freeze_sync_test(frame, saved, original)
+	return false
 
 
 func _can_advance(confirmed: int) -> bool:

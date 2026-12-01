@@ -49,7 +49,9 @@ class EmptySnapshotGame:
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["owned_window", "disabled_equality", "bounds", "failed_callback", "local_divergence", "rollback_window", "driver_export"])
+	return PackedStringArray([
+		"owned_window", "disabled_equality", "bounds", "failed_callback", "local_divergence", "distance_one", "rollback_window", "driver_export",
+	])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -64,6 +66,8 @@ func run_case(name: String, context: RefCounted) -> void:
 		_bounds(context)
 	elif name == "local_divergence":
 		_local_divergence(context)
+	elif name == "distance_one":
+		_distance_one(context)
 	elif name == "rollback_window":
 		_rollback_window(context)
 		_empty_rollback_window(context)
@@ -183,6 +187,54 @@ func _local_divergence(context: RefCounted) -> void:
 				context.equal(prefix.inputs[1].bytes.hex_decode(), fixture._samples(1)[1].bytes, "original input to the differing save is retained")
 			divergence.original_state = "edited"
 			context.equal(driver.diagnostic_trace().first_divergence.get("original_state"), original.hex_encode(), "caller cannot mutate the pair")
+
+
+# Value: protects=one-frame comparison before forward simulation; fails_when=both saves occur after rewind;
+# why_new=distance two has an interior resave; seam=none
+func _distance_one(context: RefCounted) -> void:
+	var fixture: RefCounted = Fixture.new()
+	var config: Config = _config(true)
+	config.check_distance = 1
+	config.max_prediction_frames = 1
+	config.history_slots = 2
+	config.diagnostic_trace_frames = 2
+	var reference_config: Config = _config(false)
+	reference_config.check_distance = 0
+	var reference: Fixture.Game = Fixture.Game.new()
+	var reference_session: Session = Session.new()
+	context.equal(reference_session.configure(reference_config), Types.Code.OK, "configure uninterrupted reference")
+	var reference_driver: Driver = Driver.new(reference_session, reference)
+	var canonical: Array[int] = [reference.value]
+	for frame: int in range(9):
+		context.equal(reference_driver.step(frame, fixture._samples(frame)).code, Types.Code.OK, "uninterrupted advance")
+		canonical.append(reference.value)
+	for corrupt_frame: int in [-1, 2, 8]:
+		var session: Session = Session.new()
+		context.equal(session.configure(config), Types.Code.OK, "configure one-frame comparison with two snapshot slots")
+		var game: SyncRestoreGame = SyncRestoreGame.new()
+		var driver: Driver = Driver.new(session, game)
+		for frame: int in range(9):
+			var prior_callbacks: int = game.trace.size()
+			game.restore_delta = int(frame == corrupt_frame)
+			var result: Driver.StepResult = driver.step(frame, fixture._samples(frame))
+			if frame == corrupt_frame:
+				context.equal(result.code, Types.Code.DESYNC, "distance one detects the mismatching restore in the same step")
+				context.equal(result.failure_frame, frame, "failure names the compared boundary")
+				context.equal(session.status().current_frame, frame, "the failed batch publishes no forward frame")
+				context.equal(game.trace.slice(prior_callbacks), PackedStringArray([
+					"save:%d" % frame, "load:%d" % (frame - 1), "advance:%d" % (frame - 1), "save:%d" % frame,
+				]), "compare before applying the new input")
+				var report: Dictionary = driver.diagnostic_trace()
+				var divergence: Dictionary = report.first_divergence
+				context.equal(divergence.get("local_checksum"), "00".repeat(16), "replayed checksum is constant")
+				context.equal(divergence.get("remote_checksum"), "00".repeat(16), "original checksum collides")
+				context.equal(divergence.get("original_state"), game.snapshots[-2].hex_encode() if game.snapshots.size() >= 2 else "", "first SAVE is preserved")
+				context.equal(divergence.get("resimulated_state"), game.snapshots[-1].hex_encode(), "second SAVE is preserved")
+				context.equal(game.value, canonical[frame] + 9, "exact canonical difference from the LOAD")
+				context.equal(report.retained_payload_bytes <= report.max_payload_bytes, true, "comparison reuses the existing storage bound")
+				break
+			context.equal(result.code, Types.Code.OK, "complete restore passes one-frame comparison")
+			context.equal(game.value, canonical[frame + 1], "canonical state matches the uninterrupted run after every step")
 
 
 ## A rollback that rewinds past the trace window must not blind the trace. The window follows the
