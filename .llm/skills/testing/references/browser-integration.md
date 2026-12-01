@@ -100,8 +100,8 @@ Exercise missing-input feedback after actual playback as well as at startup; dis
 To qualify immediate disconnect callbacks, attempt buffered gameplay before explicit adapter polling;
 polling can repair a missing callback and hide the lifetime defect. Disable that callback alone as a control.
 
-Engine doubles expose only public methods; verify the real method list and exported interface.
-Inspect browser constructor options and resulting properties; ignored options can violate channel policy.
+Verify the real method list and exported interface before writing engine doubles. Inspect browser options and resulting channel properties.
+For a route cut, record aggregate ICE, selected transport ICE and peer-connection state independently.
 Group dependent browser observers in one init script; separate registration calls do not define execution order.
 Retain RefCounted targets when replaying captured old callbacks; select only bindings from the original owner.
 Challenge foreign packet rejection at a later clock through the shared session; same-time samples can hide clock mutation.
