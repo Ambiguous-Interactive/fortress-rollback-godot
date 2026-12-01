@@ -53,7 +53,7 @@ static func _supported_profile(native: RefCounted) -> String:
 
 
 func configure(endpoints: PackedInt32Array, game: RefCounted, snapshot_limit: int, save_succeeded: Callable, sync_test: bool = false) -> int:
-	if sync_test and endpoints.is_empty():
+	if sync_test and (endpoints.size() < 2 or endpoints.size() > 8 or endpoints.count(0) != endpoints.size()):
 		return Types.Code.INVALID_CONFIGURATION
 	var native: RefCounted = _instantiate()
 	if _supported_profile(native).is_empty():

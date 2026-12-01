@@ -31,7 +31,7 @@ class CheckedGame extends Simulation:
 			var driver: Driver = owner.get_ref()
 			driver.terminate()
 			expired_inside_cancel = reader.read_bytes(1).code == Reader.Code.EXPIRED_VIEW
-			return false
+			return true
 		if control == "load":
 			return false
 		if not super(saved_frame, reader):
@@ -69,6 +69,13 @@ func _initialize() -> void:
 			return
 		print("Legacy native addon refused sync and retained peer configuration")
 		quit(0)
+		return
+	var adapter: Driver.Native = Driver.Native.new()
+	var game: CheckedGame = CheckedGame.new(2, Driver.Native.INPUT_BYTES)
+	var mixed_roster: int = adapter.configure(PackedInt32Array([0, 1]), game, game.snapshot_bytes(), Callable(), true)
+	if mixed_roster != Types.Code.INVALID_CONFIGURATION:
+		printerr("Sync accepted a remote endpoint with code %d" % mixed_roster)
+		quit(1)
 		return
 	for players: int in range(2, 9):
 		var expected: Array[PackedByteArray] = _expected(players)
