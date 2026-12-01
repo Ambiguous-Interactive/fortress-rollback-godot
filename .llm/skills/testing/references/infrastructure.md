@@ -62,6 +62,9 @@ verdict validator on it before deciding which failure came first.
 Checkpoint replay instructions before each timed workload. If the workflow
 can kill the workload, seal available artifacts in a separate always-running
 step with time reserved before the job deadline.
+Use a distinct exit status for an intentionally failing hosted control.
+Confirm the exact diagnostic on fresh runs before using that status. Verify the
+uploaded ZIP against the service digest before checking its unpacked manifest.
 Finalize fixtures before declaring a verification snapshot frozen. An intervening
 edit restarts affected fresh-process and source-inventory checks.
 Coordinate one source freeze across parallel agents when launchers fingerprint an entire

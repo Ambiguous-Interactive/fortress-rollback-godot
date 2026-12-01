@@ -167,8 +167,9 @@ def run_failure_control(args, editor, checkout, output, summary):
     status, _ = capture(command, rust_environment(), directory / 'launch.log', CASE_TIMEOUT, cwd=ROOT)
     receipt = json.loads((directory / 'failure-control.json').read_text(encoding='utf-8'))
     cases = receipt['cases']
+    engine = receipt['engine']
     if (status != 1 or receipt['passed'] is not False or receipt['complete'] is not True
-            or not receipt['engine'].startswith(args.version + '.stable')
+            or not isinstance(engine, str) or not engine.startswith(args.version + '.stable')
             or any(receipt[key] != value for key, value in checkout.items()) or len(cases) != 1):
         raise ValueError('failure control did not produce a complete failed workload')
     case = cases[0]
@@ -192,7 +193,8 @@ def run(args, output, summary):
         raise ValueError('nightly P2P evidence requires a clean checkout')
     pins = load_manifest()
     revision = pins['sources']['fortress']['revision']
-    identities = {path: digest(path) for path in (SEEDS, GENERATOR, MANIFEST)}
+    inputs = (MANIFEST,) if args.failure_control else (SEEDS, GENERATOR, MANIFEST)
+    identities = {path: digest(path) for path in inputs}
     summary.extend((f'Checkout `{checkout["commit"]}`, Fortress `{revision}`.\n',
                     *(f'- `{path.relative_to(ROOT)}` SHA-256 `{value}`' for path, value in identities.items())))
     full = reproduction_command(args, args.players, f'.cache/reference/results/nightly-p2p-{args.version}-reproduction')
@@ -212,7 +214,6 @@ def run(args, output, summary):
     require_unchanged('nightly source manifests', identities, {path: digest(path) for path in identities})
     if args.failure_control:
         summary[-1] = f'\nFailed as intended on both fresh runs. First divergence: `{expected}`.'
-        print(f'{args.version}: {summary[-1].strip()}', flush=True)
         return 1
     print(f'nightly P2P {args.version}: {sum(results)}/{len(results)} reviewed seed workloads verified', flush=True)
     return 0 if all(results) else 1
@@ -240,20 +241,26 @@ def main():
         parser.error('--version is required to run workloads')
     if (args.scenario and not args.failure_control) or (args.failure_control and args.players is not None):
         parser.error('--scenario requires --failure-control, which cannot be combined with --players')
-    output.mkdir(parents=True)
     workload = 'P2P failure control' if args.failure_control else 'rotating-loss P2P'
     summary = [f'## Nightly {workload} on Godot {args.version}\n']
-    checkpoint(output, summary)
     try:
-        return run(args, output, summary)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-        print(f'nightly P2P setup or evidence failed: {error}', file=sys.stderr)
-        summary.append(f'\nSetup or evidence verification failed ({type(error).__name__}). See the job log.')
-        return 2 if args.failure_control else 1
-    finally:
+        output.mkdir(parents=True)
+        checkpoint(output, summary)
+        try:
+            status = run(args, output, summary)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            print(f'nightly P2P setup or evidence failed: {error}', file=sys.stderr)
+            summary.append(f'\nSetup or evidence verification failed ({type(error).__name__}). See the job log.')
+            status = 2 if args.failure_control else 1
         checkpoint(output, summary)
         if not args.defer_seal:
             seal(output)
+    except (OSError, ValueError) as error:
+        print(f'nightly P2P evidence publication failed: {error}', file=sys.stderr)
+        return 2 if args.failure_control else 1
+    if args.failure_control and status == 1:
+        print(f'{args.version}: {summary[-1].strip()}', flush=True)
+    return status
 
 
 if __name__ == '__main__':
