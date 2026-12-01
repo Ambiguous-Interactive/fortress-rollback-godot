@@ -52,6 +52,28 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                 else:
                     self.assertEqual(report, terminal)
 
+    # Value: protects=the first atomic publication has a cancellation owner; fails_when=SIGTERM lands immediately after replace;
+    # why_new=the dispatch control interrupts after preflight; seam=standalone receipt publication
+    def test_standalone_interrupt_after_pending_publication(self):
+        with tempfile.TemporaryDirectory() as directory:
+            receipt = Path(directory) / 'spectator-live.json'
+            argv = ['--godot', 'unused', '--browser-viewer', '--server', 'unused', '--server-source', 'unused',
+                    '--build-receipt', 'unused', '--output', directory]
+            publish_original = launcher.publish
+
+            def publish_and_interrupt(path, evidence):
+                publish_original(path, evidence)
+                if evidence['failure'] == 'in_progress':
+                    signal.raise_signal(signal.SIGTERM)
+
+            with (mock.patch.object(launcher, 'publish', side_effect=publish_and_interrupt),
+                  mock.patch.object(launcher, 'prepare_browser_downloads') as preflight):
+                with self.assertRaisesRegex(SystemExit, '143'):
+                    launcher.main(argv)
+            preflight.assert_not_called()
+            report = json.loads(receipt.read_text())
+            self.assertEqual((report['passed'], report['phase'], report['failure']), (False, 'setup', '143'))
+
     # Value: protects=browser workers never start uncached downloads; fails_when=a missing input reaches HTTP after worker dispatch;
     # why_new=foreground preparation can succeed before a cache entry disappears; seam=real archive fetch
     def test_browser_worker_missing_archive_fails_offline(self):

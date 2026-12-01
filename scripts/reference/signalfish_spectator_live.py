@@ -153,8 +153,8 @@ def main(argv=None):
     receipt = args.output / 'spectator-live.json'
     with parser.claim_output(args.output), cancel_on_interrupt():
         pending = {'passed': False, 'failure': 'in_progress'}
-        publish(receipt, pending)
         try:
+            publish(receipt, pending)
             if not args.offline:
                 prepare_browser_downloads(load_manifest(), godot=args.godot)
             run_waves((('spectator',),), lambda _cell, cancel: run(args, cancel), inline_single=False)
