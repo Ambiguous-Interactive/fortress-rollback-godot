@@ -236,11 +236,12 @@ The normal library test run covers the production representation.
 
 The whole-family decisions record the representation differences. The
 supported scopes bind the shared storage obligations to executed cases.
-The `round_trip` case verifies the three adjacent slot payloads and checksums
-after ten writes to a three-slot ring. The `validation` case starts with a
-one-slot history for zero prediction. It saves frame zero, replaces it with
-an empty snapshot at the largest valid frame, and checks rejection outside
-the signed 32-bit frame domain. The `failures` and `ownership` cases protect
+The `round_trip` case loads all three retained slots by frame and original
+generation after ten writes. It checks each payload and checksum. The
+`validation` case starts with a one-slot history for zero prediction. It
+verifies a save and load at frame zero, replaces it with an empty snapshot at
+the largest valid frame, and checks rejection outside the signed 32-bit frame
+domain. The `failures` and `ownership` cases protect
 atomic publication and owned results.
 
 From the pinned source, the normal library suite reports
@@ -331,8 +332,10 @@ cargo +1.99.1 test --offline --locked --no-default-features --features hot-join 
 cargo +1.99.1 test --offline --locked --no-default-features --test network protocol_version:: -- --test-threads=1
 ```
 
-The Godot `test_handshake.gd::time` case sends otherwise valid replies with
-an earlier layout version, a later layout version, or wrong magic. Each
+The Godot `test_handshake.gd::time` case sends three pinned specimens through
+the byte handshake. It uses the legacy `LEGACY_SYNC_REQUEST`, v1 `SYNC_REPLY`
+and v5 `DROP_PREPARE`. It also sends otherwise valid Godot replies with an
+earlier layout version, a later layout version, or wrong magic. Each
 reply carries the live token. Both fresh Godot 4.3 runs fail the refusal and
 state assertions when the decoder skips header validation. With the decoder
 restored, all three replies are refused before any state or queued work

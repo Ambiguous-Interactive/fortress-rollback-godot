@@ -67,9 +67,11 @@ func _checksum(first_byte: int = 0) -> PackedByteArray:
 
 func _round_trip(context: RefCounted) -> void:
 	var history: RefCounted = _history()
+	var generations: Array[int] = []
 	for frame: int in range(10):
 		var save: RefCounted = history.begin_save(frame)
 		context.equal(save.code, History.Code.OK, "begin save")
+		generations.append(save.generation)
 		context.equal(save.writer.write_bytes(PackedByteArray([frame, 0, 1, 2])), History.Code.OK, "exact capacity")
 		context.equal(history.finish_save(save.writer, true, _checksum(frame)), History.Code.OK, "publish")
 		context.equal(save.writer.status(), History.Code.EXPIRED_VIEW, "writer expires")
@@ -84,10 +86,13 @@ func _round_trip(context: RefCounted) -> void:
 		if frame >= 3:
 			context.equal(history.begin_load(frame - 3).code, History.Code.HISTORY_UNAVAILABLE, "overwritten frame")
 	for retained_frame: int in range(7, 10):
-		var retained: RefCounted = history.inspect(retained_frame)
+		var retained: RefCounted = history.begin_load(retained_frame, generations[retained_frame])
 		context.equal(retained.code, History.Code.OK, "all three adjacent slots remain present after wrap")
-		context.bytes_equal(retained.bytes, PackedByteArray([retained_frame, 0, 1, 2]), retained_frame, "independent slot bytes")
+		if retained.code != History.Code.OK:
+			continue
+		context.bytes_equal(retained.reader.read_bytes(4).bytes, PackedByteArray([retained_frame, 0, 1, 2]), retained_frame, "independent slot bytes")
 		context.bytes_equal(retained.checksum, _checksum(retained_frame), retained_frame, "independent slot checksum")
+		context.equal(history.finish_load(retained.reader, true), History.Code.OK, "consume retained slot")
 
 
 func _failures(context: RefCounted) -> void:
@@ -163,6 +168,12 @@ func _validation(context: RefCounted) -> void:
 	var initial: RefCounted = history.begin_save(0)
 	initial.writer.write_bytes(PackedByteArray([7]))
 	context.equal(history.finish_save(initial.writer, true), History.Code.OK, "initial frame commits")
+	var initial_load: RefCounted = history.begin_load(0, initial.generation)
+	context.equal(initial_load.code, History.Code.OK, "initial frame is loadable")
+	if initial_load.code != History.Code.OK:
+		return
+	context.bytes_equal(initial_load.reader.read_bytes(1).bytes, PackedByteArray([7]), 0, "initial frame payload")
+	context.equal(history.finish_load(initial_load.reader, true), History.Code.OK, "consume initial frame")
 	var save: RefCounted = history.begin_save(2147483647)
 	save.writer.write_bytes(PackedByteArray())
 	context.equal(history.configure(3, 4, 2, 2, 1000), History.Code.BUSY, "configure during view")

@@ -2395,7 +2395,7 @@
     "fortress:src/network/wire_golden_v1.rs": {
       "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "The native codec retains the immutable Rust v1 packet bytes as prior-version rejection cases. The GDScript codec uses its own fixtures and rejects incompatible layouts before handshake processing. The Rust suite also checks generic length and decoding for the compatible subset.",
+      "rationale": "The pinned Rust tests retain immutable v1 packet bytes as prior-version rejection cases. The GDScript codec uses its own fixtures and rejects incompatible layouts before handshake processing. The Rust suite also checks generic length and decoding for the compatible subset.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
         "reviewer": "Codex",
@@ -2406,7 +2406,7 @@
     "fortress:src/network/wire_golden_v2.rs": {
       "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "The native codec retains the immutable Rust v2 packet bytes as prior-version rejection cases. The GDScript codec uses its own fixtures and rejects incompatible layouts before handshake processing.",
+      "rationale": "The pinned Rust tests retain immutable v2 packet bytes as prior-version rejection cases. The GDScript codec uses its own fixtures and rejects incompatible layouts before handshake processing.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
         "reviewer": "Codex",
@@ -2417,7 +2417,7 @@
     "fortress:src/network/wire_golden_v3.rs": {
       "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "The native codec retains the immutable Rust v3 packet bytes as prior-version rejection cases. The GDScript codec uses its own fixtures and rejects incompatible layouts before handshake processing.",
+      "rationale": "The pinned Rust tests retain immutable v3 packet bytes as prior-version rejection cases. The GDScript codec uses its own fixtures and rejects incompatible layouts before handshake processing.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
         "reviewer": "Codex",
@@ -2428,7 +2428,7 @@
     "fortress:src/network/wire_golden_v4.rs": {
       "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "The native codec retains the immutable Rust v4 packet bytes as prior-version rejection cases. The GDScript codec uses its own fixtures and rejects incompatible layouts before handshake processing.",
+      "rationale": "The pinned Rust tests retain immutable v4 packet bytes as prior-version rejection cases. The GDScript codec uses its own fixtures and rejects incompatible layouts before handshake processing.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
         "reviewer": "Codex",
@@ -2439,7 +2439,7 @@
     "fortress:src/network/wire_golden_v5.rs": {
       "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "The native codec retains the immutable Rust v5 packet bytes as prior-version rejection cases. The GDScript codec uses its own fixtures and rejects incompatible layouts before handshake processing.",
+      "rationale": "The pinned Rust tests retain immutable v5 packet bytes as prior-version rejection cases. The GDScript codec uses its own fixtures and rejects incompatible layouts before handshake processing.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
         "reviewer": "Codex",

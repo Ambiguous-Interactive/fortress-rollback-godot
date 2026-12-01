@@ -5,6 +5,12 @@ const Endpoint = preload("res://addons/fortress_rollback/protocol/handshake.gd")
 const H = preload("res://addons/fortress_rollback/protocol/handshake_types.gd")
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
+# Exact bytes from the retired wire fixtures documented in docs/reference/INVENTORY.md.
+const RETIRED_WIRE_PACKETS: Dictionary = {
+	"Rust v0.9.0 SyncRequest": "34120000000040302010",
+	"Rust v1 SyncReply": "f55201003412000001000000807060500101000000030004003c0000000800780000001817161514131211",
+	"Rust v5 DropPrepare": "f55205003412000012000000020007004030201008070605040302011817161514131211887766550200000000000000040009000500090004000000000000000000010002000300",
+}
 
 
 class CountingEndpoint:
@@ -183,6 +189,9 @@ func _time(context: RefCounted) -> void:
 	endpoint.begin(10, _id(1, 16))
 	endpoint.drain_outbox()
 	var waiting: Dictionary = endpoint.status()
+	for specimen: String in RETIRED_WIRE_PACKETS:
+		var archived: PackedByteArray = RETIRED_WIRE_PACKETS[specimen].hex_decode()
+		context.equal(endpoint.receive(archived, _id(2), 209, _id(2, 16)), H.Code.INVALID_PACKET, specimen + " is refused")
 	var reply: PackedByteArray = _packet(T.Kind.SYNC_REPLY, 1)
 	for wrong_version: int in [Codec.VERSION - 1, Codec.VERSION + 1]:
 		var unsupported: PackedByteArray = reply.duplicate()
