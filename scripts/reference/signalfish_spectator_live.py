@@ -218,6 +218,9 @@ def run(args, cancel=None, *, shared_host=False):
         for name in LOGS:
             (args.output / name).unlink(missing_ok=True)
             started_logs.append(name)
+        membership_log = args.output / spectator_browser.MEMBERSHIP_LOG
+        membership_log.unlink(missing_ok=True)
+        started_logs.append(membership_log.name)
         with ExitStack() as scratch:
             if not shared_host:
                 scratch.callback(retire, cleanup_failures, 'host_capacity', host_capacity.release)
@@ -231,6 +234,8 @@ def run(args, cancel=None, *, shared_host=False):
         evidence['phase'] = 'publication'
         evidence['logs'] = {name: digest(args.output / name) for name in LOGS
                             if name == 'server.log' or name.startswith('browser') == args.browser_viewer}
+        if membership_log.is_file():
+            evidence['logs'][membership_log.name] = digest(membership_log)
         if args.browser_viewer:
             evidence['witness_wall_us'] = elapsed_us(started)
         report = {'passed': True, **{key: value for key, value in evidence.items() if key != 'phase'}}
@@ -429,6 +434,8 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
         elif inventory(authored_paths) != staged_authored:
             raise ValueError('staged native sources changed')
         environment = {'PATH': os.environ.get('PATH', ''), 'SIGNAL_FISH_CONFIG_JSON': json.dumps(config), 'RUST_LOG': 'error'}
+        if args.browser_viewer and not (args.browser_fault or args.late_signal or args.acceptance_delay_ms):
+            environment['RUST_LOG'] = 'error,signal_fish_server::server::room_service=info'
         server_log = (args.output / 'server.log').open('wb')
         resources.callback(retire, cleanup_failures, 'relay_log', server_log.close)
         with _RELAY_PORT_LOCK:
