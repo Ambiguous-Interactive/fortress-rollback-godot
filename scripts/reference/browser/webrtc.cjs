@@ -519,6 +519,8 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
       } else {
         if (channels.length !== 3 * stage || connections.length <= connectionCount)
           return false;
+        if (channels.slice(0, -3).some(channel => channel.readyState !== 'closed')
+          || connections.slice(0, connectionCount).some(connection => connection.connectionState !== 'closed')) return false;
         replacementChannels = channels.slice(-3);
         connectionCount = connections.length;
       }

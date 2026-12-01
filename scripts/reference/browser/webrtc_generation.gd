@@ -160,7 +160,9 @@ func _run_retained(host: Node, evidence: Dictionary, mode: String, initial: Dict
 		return _fail(host, "retained_poll")
 	if host.local_index == 0:
 		var reclaimed: Array[Peer.Packet] = direct.reclaim_pending()
-		if reclaimed.size() != 1 or reclaimed[0].to != host.memberships[0].identity(remote) or reclaimed[0].bytes != pending:
+		var reclaimed_status: Dictionary = direct.status()
+		if reclaimed.size() != 1 or reclaimed[0].to != host.memberships[0].identity(remote) or reclaimed[0].bytes != pending \
+			or reclaimed_status.pending_packets != 0 or reclaimed_status.pending_bytes != 0:
 			return _fail(host, "retained_reclaim")
 	var after: Dictionary = _snapshot(host)
 	if before != after:
