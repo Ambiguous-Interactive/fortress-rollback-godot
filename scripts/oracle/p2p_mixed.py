@@ -114,7 +114,7 @@ def evidence(name, trace, scenario, *, seed=None):
 
     received = [[-1] * players for _ in machines]
     pending = [[set() for _ in range(players)] for _ in machines]
-    boundaries = [{0: canonical[0]} for _ in machines]
+    applied = [{} for _ in machines]
     saved = [{} for _ in machines]
     verified = [0] * len(machines)
     confirmed = [-1] * len(machines)
@@ -197,14 +197,21 @@ def evidence(name, trace, scenario, *, seed=None):
                     raise ValueError(f'operation {index}: mixed fault LOAD lacks immediate replay of frame {frame}')
                 loads[endpoint].setdefault(frame, []).append((index, replay['state_bytes']))
             else:
-                boundaries[endpoint][frame + 1] = state
+                input_samples = [sample['bytes'] for sample in request['inputs']]
+                observed = input_samples, state
+                if frame < verified[endpoint] and observed != applied[endpoint][frame]:
+                    raise ValueError(f'operation {index}: mixed fault rewrote confirmed frame {frame}')
+                applied[endpoint][frame] = observed
         if op['kind'] == 'step' and record['frame_after'] == round_ + 1:
             # A late delivery can unlock confirmation before its next advance
-            # repairs speculative state. Check every newly confirmed boundary
-            # on that advance, while its requests still carry the corrected bytes.
-            for boundary in range(verified[endpoint] + 1, frontier + 2):
-                if boundaries[endpoint].get(boundary) != canonical[boundary]:
-                    raise ValueError(f'operation {index}: mixed fault canonical confirmed boundary {boundary}')
+            # repairs speculative state. Check original inputs as well as game
+            # state, since two different wide inputs can give the same fold.
+            for frame in range(verified[endpoint], frontier + 1):
+                input_samples, state = applied[endpoint].get(frame, (None, None))
+                if input_samples != original[frame]:
+                    raise ValueError(f'operation {index}: mixed fault confirmed input row {frame}')
+                if state != canonical[frame + 1]:
+                    raise ValueError(f'operation {index}: mixed fault canonical confirmed boundary {frame + 1}')
             verified[endpoint] = frontier + 1
         if op['kind'] == 'step' and slot == players - 1:
             fault = round_ - RELEASE - PROGRESS_BOUND
@@ -339,4 +346,32 @@ def controls(name, trace, scenario, *, seed=None):
 
     rejects('post_wrap_skipped_load', f"mixed fault round {wrapped['round']}: missing correction of the lost row",
             skip_load)
+    if name == WIDE_CASE:
+        slot = slots_of(scenario)[wrapped['from']][0]
+        advance_index = next(index for index, row in enumerate(repair['requests']) if row['kind'] == 'advance' and row['frame'] == frame)
+        certification = next(record['index'] for record in records[repair['index']:] if record['peer'] == target
+                             and record['frame_after'] > record['frame_before'] and record['confirmed_frame'] >= frame)
+
+        def same_fold(request):
+            original = request['inputs'][slot]['bytes']
+            changed = bytearray.fromhex(original)
+            changed[-1] ^= 1
+            changed[-5] ^= 1
+            changed_hex = changed.hex()
+            if original == changed_hex or fold_input(original) != fold_input(changed_hex):
+                raise ValueError('input collision control must preserve the game fold')
+            request['inputs'][slot]['bytes'] = changed_hex
+
+        rejects('post_wrap_fold_collision', f'operation {certification}: mixed fault confirmed input row {frame}',
+                lambda mutated: same_fold(mutated['records'][repair['index']]['requests'][advance_index]))
+
+        later = next(record['index'] for record in records[certification + 1:] if record['peer'] == target
+                     and record['frame_after'] > record['frame_before'])
+
+        def rewrite_confirmed(mutated):
+            replay = deepcopy(repair['requests'][advance_index])
+            same_fold(replay)
+            mutated['records'][later]['requests'].insert(0, replay)
+
+        rejects('post_wrap_rewritten_input', f'operation {later}: mixed fault rewrote confirmed frame {frame}', rewrite_confirmed)
     return declared
