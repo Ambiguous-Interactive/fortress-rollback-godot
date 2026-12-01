@@ -2,7 +2,7 @@ use crate::{
     peer::{Peer, ReceiveCode},
     Game,
 };
-use fortress_rollback::{FortressRequest, InputStatus, PlayerHandle, SessionBuilder};
+use fortress_rollback::{FortressError, FortressRequest, InputStatus, PlayerHandle, SessionBuilder};
 use godot::prelude::*;
 
 include!(concat!(env!("OUT_DIR"), "/native_wire.rs"));
@@ -20,6 +20,7 @@ struct FortressNativeSession {
     sync: Option<fortress_rollback::SyncTestSession<Game>>,
     players: usize,
     sync_checksums: bool,
+    sync_mismatch: Option<i32>,
 }
 
 #[godot_api]
@@ -105,6 +106,9 @@ impl FortressNativeSession {
 
     #[func]
     fn current_frame(&self) -> i32 {
+        if let Some(sync) = &self.sync {
+            return sync.current_frame().as_i32();
+        }
         self.peer.as_ref().map_or(-1, Peer::current_frame)
     }
 
@@ -198,12 +202,18 @@ impl FortressNativeSession {
         }
         self.players = players as usize;
         self.sync_checksums = checksums;
+        self.sync_mismatch = None;
         self.sync = SessionBuilder::<Game>::new()
             .with_num_players(self.players)
             .and_then(|b| b.with_input_delay(0))
             .and_then(|b| b.with_check_distance(2).start_synctest_session())
             .ok();
         self.sync.is_some()
+    }
+
+    #[func]
+    fn sync_mismatch_frame(&self) -> i32 {
+        self.sync_mismatch.unwrap_or(-1)
     }
 
     #[func]
@@ -224,9 +234,14 @@ impl FortressNativeSession {
                 return false;
             }
         }
-        let success = session
-            .advance_frame()
-            .is_ok_and(|requests| dispatch(requests, game, self.sync_checksums));
+        let success = match session.advance_frame() {
+            Ok(requests) => dispatch(requests, game, self.sync_checksums),
+            Err(FortressError::MismatchedChecksum { mismatched_frames, .. }) => {
+                self.sync_mismatch = mismatched_frames.iter().map(|frame| frame.as_i32()).min();
+                false
+            }
+            Err(_) => false,
+        };
         if !success {
             self.sync = None
         }

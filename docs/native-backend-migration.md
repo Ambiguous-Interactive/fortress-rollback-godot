@@ -45,6 +45,22 @@ including after a room departure or when running with an older native addon.
 The driver uses the existing `save_state`, `load_state` and
 `simulate_frame` callbacks and expires views when each callback returns.
 
+For a local check, use `configure_native_sync_test(players, game, snapshot_limit)`
+with the matching native addon. It accepts 2–8 local slots, four bytes per slot,
+zero input delay and an upstream check distance of two. Call `step_local()` with
+one sample per slot. No datagrams are exchanged. The confirmed frame is the
+last completed local input frame. A step can replay earlier frames before advancing.
+The binding hashes saved bytes inside upstream Fortress. A mismatch stops the
+driver with `DESYNC` and the earliest mismatched frame reported by upstream. A
+failed game callback gives `CALLBACK_FAILED` with the callback frame and kind.
+Older addon binaries that lack the mismatch query return `UNSUPPORTED` at setup.
+
+The installed Linux package witness runs each roster twice with the same 48
+input rows. It compares saved and completed state bytes against uninterrupted
+execution, requires two-frame restores and detects separately omitted PRNG and
+pending-event state. It also checks failure and cancellation during a restore.
+Use the [platform qualification command](../experiments/gdextension/README.md#reproduce).
+
 The [playable example](online-example.md#try-the-native-backend) selects the
 backend explicitly and uses one local slot per participant. The SignalFish
 room namespace includes the pinned backend, input and game schema, room size

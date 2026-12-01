@@ -85,12 +85,24 @@ func configure(session: Session, game: RefCounted) -> int:
 ## Select the optional native backend. Endpoint zero marks a local slot.
 ## Supply four bytes per local slot through step_local(). The caller authenticates and routes native datagrams.
 func configure_native(endpoints: PackedInt32Array, game: RefCounted, snapshot_limit: int) -> int:
+	return _configure_native(endpoints, game, snapshot_limit, false)
+
+
+## Run an upstream local sync test with 2–8 local slots, four-byte rows and check distance two.
+func configure_native_sync_test(players: int, game: RefCounted, snapshot_limit: int) -> int:
+	var endpoints: PackedInt32Array = PackedInt32Array()
+	if players >= 2 and players <= 8:
+		endpoints.resize(players)
+	return _configure_native(endpoints, game, snapshot_limit, true)
+
+
+func _configure_native(endpoints: PackedInt32Array, game: RefCounted, snapshot_limit: int, sync_test: bool) -> int:
 	if _is_stepping or (_session != null and _session._mutation_code() == Types.Code.BUSY):
 		return Types.Code.BUSY
 	if not _valid_game(game):
 		return Types.Code.INVALID_CONFIGURATION
 	var backend: Native = Native.new()
-	var code: int = backend.configure(endpoints, game, snapshot_limit, _native_save_succeeded)
+	var code: int = backend.configure(endpoints, game, snapshot_limit, _native_save_succeeded, sync_test)
 	if code == Types.Code.OK:
 		_session = null
 		_game = null

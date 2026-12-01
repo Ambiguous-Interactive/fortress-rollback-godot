@@ -11,6 +11,7 @@ const INPUT_BYTES: int = 4
 const WIRE_PROFILES: Dictionary = {"fortress-native-d124c890-v1-u32": 2, "fortress-native-25e8020d-v6-u32": 6}
 
 var _native: RefCounted
+var _sync_test: bool = false
 var _game: RefCounted
 var _local_players: PackedInt32Array
 var _snapshot_limit: int
@@ -51,18 +52,24 @@ static func _supported_profile(native: RefCounted) -> String:
 	return profile if profile is String and WIRE_PROFILES.has(profile) else ""
 
 
-func configure(endpoints: PackedInt32Array, game: RefCounted, snapshot_limit: int, save_succeeded: Callable) -> int:
+func configure(endpoints: PackedInt32Array, game: RefCounted, snapshot_limit: int, save_succeeded: Callable, sync_test: bool = false) -> int:
+	if sync_test and endpoints.is_empty():
+		return Types.Code.INVALID_CONFIGURATION
 	var native: RefCounted = _instantiate()
 	if _supported_profile(native).is_empty():
 		return Types.Code.UNSUPPORTED
 	if _native != null or game == null or snapshot_limit < 1 or snapshot_limit > 16777216:
 		return Types.Code.INVALID_CONFIGURATION
-	if not native.call("start_roster", endpoints):
+	if sync_test and (not native.has_method(&"sync_mismatch_frame") or not native.has_method(&"start_sync") or not native.has_method(&"step_sync")):
+		return Types.Code.UNSUPPORTED
+	var started: bool = native.call(&"start_sync", endpoints.size()) if sync_test else native.call(&"start_roster", endpoints)
+	if not started:
 		return Types.Code.INVALID_CONFIGURATION
 	for slot: int in endpoints.size():
 		if endpoints[slot] == 0:
 			_local_players.append(slot)
 	_native = native
+	_sync_test = sync_test
 	_game = game
 	_snapshot_limit = snapshot_limit
 	_save_succeeded = save_succeeded
@@ -92,12 +99,24 @@ func _step(now_us: int, samples: Array[PackedByteArray]) -> int:
 	_last_now = now_us
 	_retained = row
 	_busy = true
-	var code: int = _native.call("step_roster", _retained, self)
+	var code: int = _dispatch_step()
 	_busy = false
 	if _status.lifecycle == Types.Lifecycle.TERMINATED:
 		_native = null
 		return _status.reason
 	if code < 0:
+		if _sync_test:
+			var mismatch: int = _native.call(&"sync_mismatch_frame")
+			if mismatch >= 0:
+				_terminal_detail = "desync"
+				_terminate_at(Types.Code.DESYNC, mismatch)
+			elif _request_kind >= 0:
+				_terminal_detail = "callback_failed"
+				terminate(Types.Code.CALLBACK_FAILED)
+			else:
+				_terminal_detail = "sync_failed"
+				terminate(Types.Code.PROTOCOL_FAILED)
+			return _status.reason
 		_terminal_detail = _native.call("terminal_reason")
 		if _terminal_detail == "disconnected" and _native.has_method(&"terminal_endpoint"):
 			_terminal_endpoint = _native.call(&"terminal_endpoint")
@@ -110,7 +129,8 @@ func _step(now_us: int, samples: Array[PackedByteArray]) -> int:
 				terminate(Types.Code.PROTOCOL_FAILED)
 		return _status.reason
 	_status.current_frame = _native.call("current_frame")
-	_status.confirmed_frame = mini(int(_native.call("confirmed_frame")), _status.current_frame - 1)
+	var last_input: int = _status.current_frame - 1
+	_status.confirmed_frame = last_input if _sync_test else mini(int(_native.call("confirmed_frame")), last_input)
 	if code == 0:
 		_stats.advanced_frames += 1
 		_retained.clear()
@@ -119,6 +139,12 @@ func _step(now_us: int, samples: Array[PackedByteArray]) -> int:
 		return Types.Code.NOT_SYNCHRONIZED
 	_stats.prediction_stalls += 1
 	return Types.Code.PREDICTION_STALL
+
+
+func _dispatch_step() -> int:
+	if _sync_test:
+		return 0 if _native.call(&"step_sync", _retained, self) else -1
+	return _native.call(&"step_roster", _retained, self)
 
 
 func receive_result(endpoint: int, bytes: PackedByteArray) -> int:
@@ -188,10 +214,14 @@ func scheduled_local_input(slot: int) -> Types.InputResult:
 
 
 func terminate(reason: int) -> void:
+	_terminate_at(reason, _request_frame if _request_kind >= 0 else _status.current_frame)
+
+
+func _terminate_at(reason: int, frame: int) -> void:
 	if _status.lifecycle == Types.Lifecycle.RUNNING:
 		_status.lifecycle = Types.Lifecycle.TERMINATED
 		_status.reason = reason if reason != Types.Code.OK else Types.Code.TERMINATED
-		_status.failure_frame = _request_frame if _request_kind >= 0 else _status.current_frame
+		_status.failure_frame = frame
 		_status.failure_kind = _request_kind
 		_retained.clear()
 		if _active_view != null:

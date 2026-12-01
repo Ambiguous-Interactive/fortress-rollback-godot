@@ -4,6 +4,8 @@
 
 ### Added
 
+- Add local sync tests to the optional upstream Fortress driver and report the first mismatched frame. [Native driver guide](docs/native-backend-migration.md#session-boundary)
+
 - Exercise skipped repair, early confirmation and missing checksum notifications after the input ring wraps. [P2P oracle](docs/oracle-p2p.md#lifecycle-observations)
 
 - Explore a second prediction cut after input and snapshot slots have been reused. [Prediction oracle](docs/oracle.md#bounded-runtime-prediction-exploration)
