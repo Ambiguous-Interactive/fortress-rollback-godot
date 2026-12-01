@@ -430,8 +430,12 @@
     "fortress:Cargo.toml": {
       "applicability": "unknown",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "Reviewed the pinned feature map for configuration effects. Hot join adds opt-in startup guards. Other build and dependency behavior remains pending.",
+      "review": {
+        "evidence": "docs/reference/session-configuration.md#feature-effects",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
       "status": "pending"
     },
     "fortress:README.md": {
@@ -660,6 +664,27 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "example-profile-policy": {
+          "applicability": "excluded",
+          "port_test_ids": [],
+          "rationale": "Example profiles choose settings for applications and do not set runtime defaults. GDScript callers supply their own policy.",
+          "review": {
+            "evidence": "docs/reference/session-configuration.md#reviewed-source-identities",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            61,
+            100,
+            230,
+            262,
+            351
+          ],
+          "source_sha256": "61bd281c9184bbe565e314fb04cc6c7a91ce6e73d3ae3f334a98fe4cd7a7071e",
+          "status": "not-applicable"
+        }
+      },
       "status": "pending"
     },
     "fortress:examples/custom_socket.rs": {
@@ -765,6 +790,25 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "bounded-configuration-rejection": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_session_config.gd::bounds"
+          ],
+          "rationale": "The fuzz wrapper clamps queue and builder delay and skips startup. The native boundary case checks the resulting safe-error obligation on exact edges.",
+          "review": {
+            "evidence": "docs/reference/session-configuration.md#reviewed-source-identities",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            36
+          ],
+          "source_sha256": "606bc54e1a73341a7ff38abddbb7c0396fb49da7718098e8b628c046f43bbc3e",
+          "status": "covered"
+        }
+      },
       "status": "pending"
     },
     "fortress:fuzz/fuzz_targets/fuzz_sync_layer_direct.rs": {
@@ -2408,6 +2452,102 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "hot-join-configuration-guards": {
+          "applicability": "deferred",
+          "port_test_ids": [],
+          "rationale": "Only opt-in hot join changes admissible delay, prediction and save combinations. Reserved-slot activation belongs to #50.",
+          "review": {
+            "evidence": "docs/reference/session-configuration.md#feature-effects",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            1491,
+            1512,
+            1748
+          ],
+          "source_sha256": "b88bb88dbbe584bc624317b0a786f12d75061b7c0512a42d6e389bf59fc86eb0",
+          "status": "deferred"
+        },
+        "queue-headroom-and-prediction-cap": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_session_config.gd::bounds"
+          ],
+          "rationale": "Godot reserves one extra queue slot, bounds prediction to 128 and sizes peer delay for two directions. Rust uses the configured queue span.",
+          "review": {
+            "evidence": "docs/reference/session-configuration.md#effective-defaults-and-validation",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            683,
+            732,
+            1355,
+            1405
+          ],
+          "source_sha256": "b88bb88dbbe584bc624317b0a786f12d75061b7c0512a42d6e389bf59fc86eb0",
+          "status": "intentional-divergence"
+        },
+        "rollback-and-sync-defaults": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_session_config.gd::defaults"
+          ],
+          "rationale": "Default roster, input delay, prediction window, sync-test distance and enabled 60-frame checksum cadence agree.",
+          "review": {
+            "evidence": "docs/reference/session-configuration.md#effective-defaults-and-validation",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            23,
+            36,
+            38,
+            57,
+            58,
+            2241
+          ],
+          "source_sha256": "b88bb88dbbe584bc624317b0a786f12d75061b7c0512a42d6e389bf59fc86eb0",
+          "status": "covered"
+        },
+        "sync-check-distance-equality": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_session_config.gd::bounds"
+          ],
+          "rationale": "Rust rejects equality with CheckDistanceTooLarge. Godot accepts it with a dedicated slot for the current frame in the ring.",
+          "review": {
+            "evidence": "docs/reference/session-configuration.md#effective-defaults-and-validation",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            2241
+          ],
+          "source_sha256": "b88bb88dbbe584bc624317b0a786f12d75061b7c0512a42d6e389bf59fc86eb0",
+          "status": "intentional-divergence"
+        },
+        "zero-interval-checksum-mode": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_session_config.gd::bounds"
+          ],
+          "rationale": "Rust rejects On with interval zero. Godot encodes the disabled mode as interval zero.",
+          "review": {
+            "evidence": "docs/reference/session-configuration.md#effective-defaults-and-validation",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            36,
+            1381
+          ],
+          "source_sha256": "b88bb88dbbe584bc624317b0a786f12d75061b7c0512a42d6e389bf59fc86eb0",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/sessions/checksum_basis.rs": {
@@ -2422,6 +2562,101 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "checksum-history-default-and-upper-bound": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_session_config.gd::defaults",
+            "res://tests/unit/test_session_config.gd::bounds"
+          ],
+          "rationale": "Rust defaults to 32 entries and allows 4097. Godot defaults to 128 and caps options at 4096 to bound scheduled local and remote observations.",
+          "review": {
+            "evidence": "docs/reference/session-configuration.md#effective-defaults-and-validation",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            712,
+            895,
+            2320
+          ],
+          "source_sha256": "887ee9ca471499c62663ee76371699199014fb7a4d41c6fbbd9e2d1b3ec86e75",
+          "status": "intentional-divergence"
+        },
+        "checksum-history-minimum": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_session_config.gd::bounds"
+          ],
+          "rationale": "History length one is accepted and length zero is rejected by the respective production validators.",
+          "review": {
+            "evidence": "docs/reference/session-configuration.md#effective-defaults-and-validation",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            895,
+            2273,
+            2297
+          ],
+          "source_sha256": "887ee9ca471499c62663ee76371699199014fb7a4d41c6fbbd9e2d1b3ec86e75",
+          "status": "covered"
+        },
+        "dense-save-default": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_session_config.gd::defaults"
+          ],
+          "rationale": "Both default rollback paths use dense saves. The Godot sync-test submits inputs and completes consecutive save requests.",
+          "review": {
+            "evidence": "docs/reference/session-configuration.md#effective-defaults-and-validation",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            1429,
+            1583
+          ],
+          "source_sha256": "887ee9ca471499c62663ee76371699199014fb7a4d41c6fbbd9e2d1b3ec86e75",
+          "status": "covered"
+        },
+        "input-queue-default-and-minimum": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_session_config.gd::defaults",
+            "res://tests/unit/test_session_config.gd::bounds"
+          ],
+          "rationale": "The production queue capacity is 128. Both raw queues require two slots and accept delay one below their capacity.",
+          "review": {
+            "evidence": "docs/reference/session-configuration.md#effective-defaults-and-validation",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            1306,
+            1355,
+            1364,
+            1380
+          ],
+          "source_sha256": "887ee9ca471499c62663ee76371699199014fb7a4d41c6fbbd9e2d1b3ec86e75",
+          "status": "covered"
+        },
+        "sparse-save-mode": {
+          "applicability": "excluded",
+          "port_test_ids": [],
+          "rationale": "Godot uses dense snapshots for its rollback protocol and has no option to save only the minimum confirmed state.",
+          "review": {
+            "evidence": "docs/reference/session-configuration.md#effective-defaults-and-validation",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            1429
+          ],
+          "source_sha256": "887ee9ca471499c62663ee76371699199014fb7a4d41c6fbbd9e2d1b3ec86e75",
+          "status": "not-applicable"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/sessions/event_drain.rs": {
@@ -2554,6 +2789,26 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "prediction-sized-snapshot-ring": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_session_config.gd::defaults",
+            "res://tests/unit/test_session_config.gd::bounds"
+          ],
+          "rationale": "The default prediction window of eight needs nine slots and zero prediction needs one. Godot also checks the explicit reserved byte budget.",
+          "review": {
+            "evidence": "docs/reference/session-configuration.md#effective-defaults-and-validation",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            60
+          ],
+          "source_sha256": "5417b2a84c8b49b5a699d8f4ceebc3f59ce3b0100a6daf496c59bd260aa0d94a",
+          "status": "covered"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/telemetry.rs": {
@@ -2564,11 +2819,15 @@
       "status": "pending"
     },
     "fortress:src/test_config.rs": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "This module selects Rust property test counts under Miri and normal builds. Its case count never configures gameplay.",
+      "review": {
+        "evidence": "docs/reference/session-configuration.md#reviewed-source-identities",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:src/time_sync.rs": {
       "applicability": "unknown",
@@ -2677,6 +2936,27 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "startup-with-effective-defaults": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_session_config.gd::defaults"
+          ],
+          "rationale": "The selected Rust tests and native case exercise the effective default session settings. Rust trait ergonomics are language-specific.",
+          "review": {
+            "evidence": "docs/reference/session-configuration.md#reviewed-source-identities",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            196,
+            374,
+            497
+          ],
+          "source_sha256": "9874a1e637e25925bddfe2594a8adabf718229a5761388833871647fdfd2fdf4",
+          "status": "covered"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/godot-emscripten/.cargo/config.toml": {

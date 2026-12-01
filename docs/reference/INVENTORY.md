@@ -117,6 +117,15 @@ prediction, custom strategies and Rust trait behavior. Both family decisions
 remain pending. Freeze, membership recovery, the rest of the prediction
 lifecycle and formal obligations belong to the wider audit.
 
+## Scoped configuration audit
+
+The [pinned session configuration audit](session-configuration.md) traces the
+six configuration sources, their effective builder defaults and feature guards.
+Two native cases bind the Godot defaults and boundaries to actual Rust
+observations. The ledger records the common behavior and the reviewed
+differences in queue headroom, check distance, prediction cap and checksum
+configuration. Other source families still need semantic review.
+
 ## Scoped wire fixture audit
 
 The pinned Rust decoder accepts protocol v6. The active v6 fixture suite pins
