@@ -385,7 +385,12 @@ jobs:
         env:
           GODOT_VERSION: ${{ matrix.version }}
         run: |
-          python3 scripts/oracle/nightly_p2p.py --version "$GODOT_VERSION" --output .cache/reference/results/nightly-p2p
+          python3 scripts/oracle/nightly_p2p.py --version "$GODOT_VERSION" --output .cache/reference/results/nightly-p2p --defer-seal
+      - name: Seal nightly P2P evidence
+        if: always()
+        timeout-minutes: 3
+        run: |
+          python3 scripts/oracle/nightly_p2p.py --seal-only --output .cache/reference/results/nightly-p2p
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

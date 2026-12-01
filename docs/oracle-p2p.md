@@ -606,8 +606,10 @@ Nightly runs the [reviewed seed inventory](../scripts/oracle/nightly_p2p_seeds.j
 on both Godot pins. The inventory selects one generated workload per player
 count from two through eight. The nightly seeds fit the exact JSON integer
 range because the launcher receipt stores the seed as a number. Each workload
-has an 11-minute limit, and a
-failed workload leaves its logs and any generated schedule in the artifact.
+has an 11-minute limit. A failed workload leaves its logs and any generated
+schedule in the artifact. The job saves the summary before preparing tools and
+starting each workload. A separate step seals the retained files after the run,
+including when the workflow stops the workload process.
 The summary records the checkout, pin and generator digests, and the commands
 to regenerate the inputs or replay a saved schedule. Verify the downloaded
 `SHA256SUMS` against the digest in the job summary before checking its entries

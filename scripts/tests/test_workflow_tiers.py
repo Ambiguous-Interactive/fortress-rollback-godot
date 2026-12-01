@@ -467,6 +467,8 @@ xvfb-run() {
         self.assertIn('nightly_p2p.py --version "$GODOT_VERSION"', block)
         self.assertNotIn('--players', block)
         self.assertIn('timeout-minutes: 100', block)
+        self.assertIn('--defer-seal', block)
+        self.assertRegex(block, r'(?s)Seal nightly P2P evidence\s+if: always\(\).*nightly_p2p.py --seal-only')
         self.assertRegex(block, r'(?s)actions/upload-artifact@[^\n]+\s+if: always\(\).*nightly-p2p-')
 
     def test_nightly_mixed_browser_jobs_run_asymmetric_recording(self):
