@@ -150,7 +150,7 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
   let gameplayStarted, viewerReady, closing, browserCloseUs, seatedReady=0, sessionSetupUs=0;
   let seats,replacement,tearingDown=false,phase='startup',result,state,departureClosed=false,viewerSocketClosed=false,published=false,version='unknown';
   let donePostCount,retainedWire,closeFailure;
-  let viewerSocketWaitUs=0,seatedSocketWaitUs=0;
+  let viewerSocketWaitUs=0,seatedSocketWaitUs=null;
   const errors=[],requestFailures=[],seatedRequestFailures={host:[],remote:[]},progress={},applicationFailures={};
   const observeProgress=(page,role)=>page.on('console', message=>{
     const label=message.text().match(/^FORTRESS_SPECTATOR_STAGE ([a-z][a-z_0-9]{0,52})$/);

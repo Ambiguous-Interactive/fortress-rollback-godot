@@ -36,11 +36,11 @@ def summarize(wall, labels):
     """Add child and measured room wall times, in microseconds."""
     elapsed = duration(wall)
     child_sum = 0
-    room_sum = 0
+    room_walls = []
     for child, rooms in labels:
         if duration(child) > elapsed or (rooms is not None and duration(rooms) > child):
             raise ValueError('browser room, label and wave walls are inconsistent')
         child_sum += child
         if rooms is not None:
-            room_sum += rooms
-    return {'wall_us': elapsed, 'summed_label_us': child_sum, 'summed_room_us': room_sum}
+            room_walls.append(rooms)
+    return {'wall_us': elapsed, 'summed_label_us': child_sum, 'summed_room_us': sum(room_walls) if room_walls else None}

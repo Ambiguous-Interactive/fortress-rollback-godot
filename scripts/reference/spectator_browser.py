@@ -330,9 +330,14 @@ def _execute(runtime, url, environment, output, control, fault=None, acceptance_
             if not isinstance(socket_waits, dict) or set(socket_waits) != {'viewer', 'seated'}:
                 raise ValueError('spectator socket waits missing')
             browser_elapsed, room_elapsed = browser_walls(timing['browser'], 1)
-            for wait in socket_waits.values():
-                if duration(wait) > room_elapsed:
-                    raise ValueError('spectator socket wait exceeds the room wall')
+            seated_wait = socket_waits['seated']
+            if (seated_wait is None) != (fault in ADMISSION_FAILURES):
+                raise ValueError('spectator seated socket wait differs from the admission mode')
+            waits = [duration(socket_waits['viewer'])]
+            if seated_wait is not None:
+                waits.append(duration(seated_wait))
+            if max(waits) > room_elapsed:
+                raise ValueError('spectator socket wait exceeds the room wall')
             measured_us += browser_elapsed
             room_us += room_elapsed
         if measured_us > browser_us:

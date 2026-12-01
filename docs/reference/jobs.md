@@ -213,8 +213,11 @@ with the sums `summed_label_us` and `summed_room_us`. Labels can overlap.
 Each label's ordered `result.phase_timings.rooms` corresponds to its
 gameplay records. Browser launch and close count once per label, and
 `executed[].export_preparation_us` counts the shared export once per pin.
+Its elapsed interval includes the native clock check before release export.
+Use the same phase definition for comparisons within each lane.
 The disabled-fallback watchdog control has label wall time only. Its room
 sum is null, and `label_waves.unmeasured_room_labels` names the omitted label.
+An all-unmeasured wave also reports a null room sum.
 
 Each spectator cell publishes its own `export_preparation_us`,
 `witness_wall_us` and `result.phase_timings`. The six cells run in series.
@@ -228,7 +231,8 @@ host publishing its room code between page navigations. Gameplay ends when
 the controller observes the required gameplay verdicts or the expected
 control boundary. The spectator interval includes any seat work that continues
 after the viewer reports. The spectator receipt shows viewer and seated socket
-observer waits in `room_socket_wait_us`. Those waits can overlap the room's
+observer waits in `room_socket_wait_us`. Admission rejection controls skip
+the seated observer and report a null wait. The waits can overlap the room's
 gameplay or teardown, so they stay outside the phase sum. The WebRTC teardown
 includes explicit context close. In the spectator witness, `browser_close_us`
 includes implicit context and page disposal. Browser and server preparation
