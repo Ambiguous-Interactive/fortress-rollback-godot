@@ -24,11 +24,18 @@ FILES = ['spectator_browser_scene.gd', 'spectator_browser_host.gd', 'spectator_b
          'spectator_browser_viewer.gd', 'spectator_browser_remote.gd', 'spectator_browser_replacement.gd']
 
 
-def prepare(project, engine, version, data, arch, offline, output, authored_paths, authored_before, evidence, *, cancel=None):
+def browser_archives(data, version, arch, offline):
     from web_templates import web_template_archive
 
     templates_name = f'Godot_v{version}-stable_export_templates.tpz'
     templates = web_template_archive(data['artifacts'][templates_name], templates_name, offline, CACHE, fetch)
+    browser_name = f"chromium-{data['browser']['chromium_revision']}-{arch}.zip"
+    browser = fetch(data['artifacts'][browser_name], browser_name, offline)
+    return templates, browser
+
+
+def prepare(project, engine, version, data, arch, offline, output, authored_paths, authored_before, evidence, *, cancel=None):
+    templates, browser_archive = browser_archives(data, version, arch, offline)
     environment = os.environ.copy()
     environment['XDG_CACHE_HOME'] = str(project / 'engine-cache')
     environment['XDG_CONFIG_HOME'] = str(project / 'engine-config')
@@ -42,8 +49,6 @@ def prepare(project, engine, version, data, arch, offline, output, authored_path
         for member in package.namelist():
             if Path(member).name.startswith('web_'):
                 (directory / Path(member).name).write_bytes(package.read(member))
-    browser_name = f"chromium-{data['browser']['chromium_revision']}-{arch}.zip"
-    browser_archive = fetch(data['artifacts'][browser_name], browser_name, offline)
     browser_dir = CACHE / 'verified-browser' / arch
     browser_dir.mkdir(parents=True, exist_ok=True)
     prepare_zip(browser_archive, browser_dir)

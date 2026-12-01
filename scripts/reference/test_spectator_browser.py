@@ -93,7 +93,7 @@ class SpectatorBrowserTests(unittest.TestCase):
                     (Path(folder) / 'spectator-live.json').write_text('{}')
                     return {}
                 with (mock.patch.object(sys, 'argv', arguments), mock.patch.object(launcher, 'run', side_effect=publish_test_receipt) as run,
-                      mock.patch('sys.stderr', io.StringIO())):
+                      mock.patch.object(launcher, 'prepare_browser_downloads'), mock.patch('sys.stderr', io.StringIO())):
                     if fault in ['initial-state', 'room-identity']:
                         with self.assertRaisesRegex(SystemExit, '2'):
                             launcher.main()

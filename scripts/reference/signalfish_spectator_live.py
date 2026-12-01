@@ -79,10 +79,15 @@ def validate_departure(returncode, output, departure):
     return result
 
 
-def verify_engine(engine, data, offline):
+def linux_architecture():
     arch = {'aarch64': 'arm64', 'x86_64': 'x86_64'}.get(platform.machine())
     if platform.system() != 'Linux' or arch is None:
-        raise ValueError('native spectator witness supports Linux arm64/x86_64')
+        raise ValueError('spectator witness supports Linux arm64/x86_64')
+    return arch
+
+
+def verify_engine(engine, data, offline):
+    arch = linux_architecture()
     actual = digest(engine)
     versions = [data['godot']['minimum'], data['godot']['current_stable']]
     # Try the editor's own archive first. The digest comparison below decides its identity.
@@ -125,13 +130,36 @@ def parse_args(argv):
     return parser, args
 
 
+def prepare_browser_downloads(data, version=None, *, godot=None):
+    for name in ('sdk', 'server'):
+        fetch(data['sources'][name]['archive'], name + '.tar.gz')
+    if version is None:
+        _, version = verify_engine(resolve_engine(godot), data, False)
+    spectator_browser.browser_archives(data, version, linux_architecture(), False)
+
+
+def attempt_evidence(args):
+    return {'schema_version': 1, 'negative_control': args.late_signal, 'departure': args.departure,
+            'browser_viewer': args.browser_viewer, 'browser_fault': args.browser_fault,
+            'acceptance_delay_ms': args.acceptance_delay_ms, 'python_version': sys.version, 'phase': 'setup'}
+
+
 def main(argv=None):
     parser, args = parse_args(argv)
     if not args.browser_viewer:
         run_claimed(parser, args)
         return
-    with cancel_on_interrupt():
-        run_waves((('spectator',),), lambda _cell, cancel: run_claimed(parser, args, cancel), inline_single=False)
+    args.output.mkdir(parents=True, exist_ok=True)
+    receipt = args.output / 'spectator-live.json'
+    with parser.claim_output(args.output), cancel_on_interrupt():
+        publish(receipt, {'passed': False, 'failure': 'in_progress'})
+        if not args.offline:
+            try:
+                prepare_browser_downloads(load_manifest(), godot=args.godot)
+            except BaseException as failure:
+                publish(receipt, {'passed': False, 'failure': str(failure) or type(failure).__name__, **attempt_evidence(args), 'logs': {}})
+                raise
+        run_waves((('spectator',),), lambda _cell, cancel: run(args, cancel), inline_single=False)
 
 
 def run_cell(argv, cancel, *, shared_host=False):
@@ -178,9 +206,7 @@ def run(args, cancel=None, *, shared_host=False):
     started = time.monotonic_ns()
     receipt = args.output / 'spectator-live.json'
     publish(receipt, {'passed': False, 'failure': 'in_progress'})
-    evidence = {'schema_version': 1, 'negative_control': args.late_signal, 'departure': args.departure,
-                'browser_viewer': args.browser_viewer, 'browser_fault': args.browser_fault,
-                'acceptance_delay_ms': args.acceptance_delay_ms, 'python_version': sys.version, 'phase': 'setup'}
+    evidence = attempt_evidence(args)
     cleanup_failures = []
     started_logs = []
     try:
@@ -242,10 +268,11 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
     sdk = data['sources']['sdk']
     server_pin = data['sources']['server']
     evidence.update(sdk_revision=sdk['revision'], server_revision=server_pin['revision'])
-    sdk_archive = fetch(sdk['archive'], 'sdk.tar.gz', args.offline)
-    server_archive = fetch(server_pin['archive'], 'server.tar.gz', args.offline)
+    offline = args.offline or args.browser_viewer
+    sdk_archive = fetch(sdk['archive'], 'sdk.tar.gz', offline)
+    server_archive = fetch(server_pin['archive'], 'server.tar.gz', offline)
     engine = resolve_engine(args.godot)
-    engine_archive, engine_version = verify_engine(engine, data, args.offline)
+    engine_archive, engine_version = verify_engine(engine, data, offline)
     evidence['engine_version'] = engine_version
     server_binary = args.server.resolve()
     builder_files = {'builder': ROOT / 'scripts/reference/signalfish_build_server.py', 'fetch': ROOT / 'scripts/reference/fetch.py',
@@ -326,13 +353,13 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
     with ExitStack() as resources:
         if args.browser_viewer:
             evidence['phase'] = 'export'
-            arch = {'aarch64': 'arm64', 'x86_64': 'x86_64'}[platform.machine()]
+            arch = linux_architecture()
             template_name = f'Godot_v{engine_version}-stable_export_templates.tpz'
             template_artifacts[template_name] = data['artifacts'][template_name]
             evidence['template_artifacts'] = template_artifacts
             try:
                 exported, browser_environment, browser_sources = spectator_browser.prepare(
-                    project, engine, engine_version, data, arch, args.offline, args.output, authored_paths, staged_authored, evidence, cancel=cancel)
+                    project, engine, engine_version, data, arch, offline, args.output, authored_paths, staged_authored, evidence, cancel=cancel)
             except Exception as failure:
                 partial_export = project / 'export'
                 if partial_export.is_dir():

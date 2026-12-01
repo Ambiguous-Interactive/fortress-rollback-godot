@@ -1,5 +1,6 @@
 """Failure receipts for the exported spectator launcher."""
 from contextlib import ExitStack
+from functools import partial
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from fetch import digest
+from fetch import digest, fetch
 from signalfish_probe import inventory as inventory_files
 
 import signalfish_spectator_live as launcher
@@ -17,6 +18,25 @@ import spectator_browser
 
 
 class SpectatorFailureReceiptTests(unittest.TestCase):
+    # Value: protects=browser workers never start uncached downloads; fails_when=a missing input reaches HTTP after worker dispatch;
+    # why_new=foreground preparation can succeed before a cache entry disappears; seam=real archive fetch
+    def test_browser_worker_missing_archive_fails_offline(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            root = Path(directory)
+            args = SimpleNamespace(output=root, offline=False, browser_viewer=True, browser_fault=None,
+                                   late_signal=None, departure=None, acceptance_delay_ms=None)
+            pin = {'url': 'http://127.0.0.1:1/must-not-connect', 'algorithm': 'sha256', 'digest': 'a' * 64}
+            manifest = {'sources': {name: {'archive': pin, 'revision': name} for name in ('sdk', 'server')}}
+            stack.enter_context(mock.patch.object(launcher, 'load_manifest', return_value=manifest))
+            stack.enter_context(mock.patch.object(launcher, 'fetch', partial(fetch, cache=root)))
+            network = stack.enter_context(mock.patch('urllib.request.urlopen', side_effect=AssertionError('worker attempted network I/O')))
+            with self.assertRaisesRegex(FileNotFoundError, 'offline cache miss.*sdk.tar.gz'):
+                launcher.run(args, launcher.owned_process.CancelHandle(), shared_host=True)
+            network.assert_not_called()
+            report = json.loads((root / 'spectator-live.json').read_text())
+            self.assertFalse(report['passed'])
+            self.assertEqual(report['phase'], 'setup')
+
     # Value: protects=terminal receipts and exact attempt evidence; fails_when=cleanup loses the primary error or stale logs recur;
     # why_new=browser validator tests do not cover launcher publication; seam=pinned setup and browser process outcomes.
     def test_failed_browser_attempt_finalizes_after_cleanup(self):

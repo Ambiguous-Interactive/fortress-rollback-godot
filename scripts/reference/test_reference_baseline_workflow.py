@@ -228,7 +228,8 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
                 commands = [call.args[0] for call in run.call_args_list]
                 if part == 'spectator-late':
                     spectator.assert_called_once()
-                    arguments, results, pin, jobs = spectator.call_args.args
+                    arguments, results, pin, jobs, data = spectator.call_args.args
+                    self.assertIs(data, manifest)
                     self.assertEqual((results, pin, jobs), (Path(temporary) / 'results', version, 1))
                     commands.extend([sys.executable, str(transport.REFERENCE / launcher), *command] for command in arguments.values())
                 self.assertEqual(len(commands), count)
@@ -280,6 +281,27 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
         self.assertEqual(transport.spectator_waves(cells, 2), (cells[:2], cells[2:4], cells[4:]))
         self.assertEqual(transport.peak_pages([(1, 3), (2, 4), (2, 3), (3, 5)]), 3)
 
+
+    # Value: protects=qualification prefetch precedes the leased wave; fails_when=download failure keeps a prior successful lane or dispatches workers;
+    # why_new=the mocked CLI inventory only checks lane selection; seam=qualification receipt
+    def test_spectator_lane_records_foreground_download_failure(self):
+        import json
+        import qualification_transport as transport
+
+        with tempfile.TemporaryDirectory() as temporary:
+            results = Path(temporary)
+            output = results / 'spectator-late-4.3'
+            output.mkdir()
+            receipt = output / 'spectator-lane.json'
+            receipt.write_text('{"passed": true}')
+            manifest = transport.load_manifest()
+            with (patch.object(transport, 'prepare_browser_downloads', side_effect=FileNotFoundError('template unavailable')) as prepare,
+                  patch.object(transport, '_run_spectator_lane') as wave):
+                with self.assertRaisesRegex(FileNotFoundError, 'template unavailable'):
+                    transport.run_spectator_lane({}, results, '4.3', 2, manifest)
+            prepare.assert_called_once_with(manifest, '4.3')
+            wave.assert_not_called()
+            self.assertEqual(json.loads(receipt.read_text()), {'passed': False, 'failure': 'template unavailable'})
 
     def test_parallel_browser_preparation_requires_each_pinned_archive(self):
         import qualification_transport as transport

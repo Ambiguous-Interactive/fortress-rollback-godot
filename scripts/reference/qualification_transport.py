@@ -14,7 +14,7 @@ from signalfish_live_probe import extract
 from signalfish_webrtc_probe import LABELS
 from web_templates import web_template_archive
 from spectator_browser import LATE_SIGNALS, LIFECYCLE
-from signalfish_spectator_live import host_capacity, publish, run_cell
+from signalfish_spectator_live import host_capacity, prepare_browser_downloads, publish, run_cell
 from local_ownership import claim
 from browser.phase_timings import elapsed_us
 from browser.webrtc_runner import MAX_CONCURRENT_PLAYERS, cancel_on_interrupt, run_waves
@@ -78,7 +78,7 @@ def peak_pages(lifetimes):
     return maximum
 
 
-def run_spectator_lane(arguments, results, version, jobs):
+def run_spectator_lane(arguments, results, version, jobs, data):
     output = results / f'spectator-late-{version}'
     output.mkdir(parents=True, exist_ok=True)
     receipt = output / 'spectator-lane.json'
@@ -86,6 +86,7 @@ def run_spectator_lane(arguments, results, version, jobs):
         publish(receipt, {'passed': False, 'failure': 'in_progress'})
         try:
             with cancel_on_interrupt():
+                prepare_browser_downloads(data, version)
                 _run_spectator_lane(arguments, receipt, version, jobs)
         except BaseException as failure:
             publish(receipt, {'passed': False, 'failure': str(failure) or type(failure).__name__})
@@ -133,7 +134,7 @@ def run_lanes(args, data, server_source):
         editor = str(prepare_editor(data, args.version))
         arguments = spectator_arguments(SPECTATORS.get(args.part, ()), args.version, editor, server, results)
         if args.part == 'spectator-late':
-            run_spectator_lane(arguments, results, args.version, args.spectator_jobs)
+            run_spectator_lane(arguments, results, args.version, args.spectator_jobs, data)
         for command in arguments.values() if args.part == 'admission' else ():
             subprocess.run([sys.executable, str(REFERENCE / 'signalfish_spectator_live.py'), *command], check=True)
         if args.part == 'native':
