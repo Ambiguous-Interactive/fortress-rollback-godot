@@ -128,7 +128,7 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                 staged = {'launcher': identity, 'web_export/index.pck': identity}
                 sources = {**staged, 'server': identity, 'build_log': identity}
 
-                def prepare(project, *_arguments):
+                def prepare(project, *_arguments, cancel=None):
                     if outcome == 'partial-export':
                         (project / 'export').mkdir()
                         (project / 'export' / 'index.pck').write_text('partial pack')

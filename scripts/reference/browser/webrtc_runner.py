@@ -61,8 +61,12 @@ def label_waves(labels, overlap):
     return waves
 
 
-def run_wave(labels, overlap, operation, *, plan=label_waves):
-    """Run label waves concurrently, joining every member before naming failures.
+def run_wave(labels, overlap, operation):
+    return run_waves(label_waves(labels, overlap), operation)
+
+
+def run_waves(waves, operation):
+    """Run planned browser waves, joining every member before naming failures.
 
     Single-label waves call the operation inline with no handle, so a serial
     plan keeps the historical raw-exception behavior exactly: an interrupt
@@ -74,7 +78,7 @@ def run_wave(labels, overlap, operation, *, plan=label_waves):
     the caller's label order. Returns one result per label under its name.
     """
     results = {}
-    for wave in plan(labels, overlap):
+    for wave in waves:
         if len(wave) == 1:
             results[wave[0]] = operation(wave[0], None)
             continue
@@ -85,7 +89,13 @@ def run_wave(labels, overlap, operation, *, plan=label_waves):
                 waits = [pool.submit(_guarded, operation, label, handles[label], results, failures)
                          for label in wave]
                 for wait in waits:
-                    wait.result()
+                    while True:
+                        # A signal delivered to a worker can leave the joining thread asleep.
+                        try:
+                            wait.result(timeout=0.1)
+                            break
+                        except TimeoutError:
+                            continue
             except BaseException:
                 # Cancel first: every active tree terminates now, so the join
                 # below waits for the workers' cleanup, never for a deadline.
@@ -109,7 +119,7 @@ def run_wave(labels, overlap, operation, *, plan=label_waves):
                 raise
         if failures:
             named = '; '.join(f'{label}: {type(failures[label]).__name__}: {failures[label]}'
-                              for label in labels if label in failures)
+                              for label in wave if label in failures)
             raise ValueError(f'browser witness label failed: {named}')
     return results
 

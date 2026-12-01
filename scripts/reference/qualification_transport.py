@@ -18,7 +18,7 @@ from spectator_browser import LATE_SIGNALS, LIFECYCLE
 from signalfish_spectator_live import host_capacity, publish, run_cell
 from local_ownership import claim
 from browser.phase_timings import elapsed_us
-from browser.webrtc_runner import MAX_CONCURRENT_PLAYERS, run_wave
+from browser.webrtc_runner import MAX_CONCURRENT_PLAYERS, run_waves
 
 # Balance both pins with the probe's eight-live-page packing.
 TRANSPORT = {
@@ -80,7 +80,8 @@ def peak_pages(lifetimes):
 
 
 def _terminate(signum, _frame):
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    for interruption in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(interruption, signal.SIG_IGN)
     raise SystemExit(128 + signum)
 
 
@@ -98,16 +99,14 @@ def run_spectator_lane(arguments, results, version, jobs):
 
 
 def _run_spectator_lane(arguments, receipt, version, jobs):
-    previous_handler = signal.signal(signal.SIGTERM, _terminate)
+    previous_handlers = {interruption: signal.signal(interruption, _terminate) for interruption in (signal.SIGINT, signal.SIGTERM)}
     try:
         if not host_capacity.acquire_when_free('spectator-qualification-lane', 900):
             raise ValueError('development host stayed busy before spectator qualification')
         waves = spectator_waves(tuple(arguments), jobs)
         started = time.monotonic_ns()
         usage_before = os.times()
-        reports = run_wave(arguments, jobs == 2,
-                           lambda cell, cancel: run_cell(arguments[cell], cancel, shared_host=True),
-                           plan=lambda _cells, _overlap: waves)
+        reports = run_waves(waves, lambda cell, cancel: run_cell(arguments[cell], cancel, shared_host=True))
         wall = elapsed_us(started)
         usage_after = os.times()
         cpu_us = round(sum(usage_after[index] - usage_before[index] for index in range(4)) * 1_000_000)
@@ -124,7 +123,8 @@ def _run_spectator_lane(arguments, receipt, version, jobs):
         print(lane, flush=True)
     finally:
         host_capacity.release()
-        signal.signal(signal.SIGTERM, previous_handler)
+        for interruption, handler in previous_handlers.items():
+            signal.signal(interruption, handler)
 
 
 def run_lanes(args, data, server_source):
