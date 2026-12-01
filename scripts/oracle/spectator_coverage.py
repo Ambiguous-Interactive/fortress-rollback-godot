@@ -1,14 +1,12 @@
 """Bind the spectator coverage receipt to the actual model, tools and observations."""
 import hashlib
 import re
-import subprocess
 
 import spectator_host_loss
 
 from engine_path import resolve_engine
 from fetch import digest
-from launch import executable_fingerprint
-from replay_launch import compare, verified_engine
+from replay_launch import compare, pinned_editor
 from spectator_model import CONFIG, REQUIRED_INVARIANTS, SPEC, _read_outcome, mutate
 from spectator_runtime import TRACE_CONFIG, illegal_advance, projected_module, validate_bundle
 from spectator_startup import expected_rust, repair_model, validate_delay_bundle
@@ -174,15 +172,6 @@ def verify_formal_evidence(formal, runtime, observations, model_sha256):
             verify_projection(observations, prefix, recorded[name], trace, model, name, accepted)
 
 
-def validated_engine(godot, manifest, cache):
-    path = resolve_engine(godot)
-    pin, fingerprint = verified_engine(path, manifest, True, cache=cache)
-    version = subprocess.check_output([str(path), '--version'], encoding='utf-8', timeout=30).strip()
-    if not version.startswith(pin + '.stable') or executable_fingerprint(path) != fingerprint:
-        raise ValueError('spectator verifier engine changed or reported a version other than its pin')
-    return version, fingerprint['sha256']
-
-
 def completed_report(report):
     return (type(report) is dict and report.get('complete') is True
             and type(report.get('repetitions')) is int and report['repetitions'] == 2)
@@ -222,6 +211,7 @@ def receipt_error(receipt, root, manifest, pinned_files, godot, engine, cache, o
         verify_formal_evidence(formal, runtime, observations, model_sha256)
     except (OSError, ValueError, TypeError, KeyError) as error:
         return f'spectator receipt formal evidence differs: {error}'
-    if (engine, runtime.get('engine_sha256')) != validated_engine(godot, manifest, cache):
+    version, fingerprint = pinned_editor(resolve_engine(godot), manifest, cache)
+    if (engine, runtime.get('engine_sha256')) != (version, fingerprint['sha256']):
         return 'spectator receipt engine bytes differ from the verifying pinned executable'
     return None

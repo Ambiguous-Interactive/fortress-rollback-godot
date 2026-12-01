@@ -28,14 +28,16 @@ class CoverageBundleTests(unittest.TestCase):
         self.output = self.root / 'published'
         self.engine = self.root / 'godot'
         self.engine.write_bytes(b'engine')
-        self.engine_digest = coverage.digest_bytes(self.engine.read_bytes())
+        self.engine.chmod(0o700)
+        fingerprint = coverage.executable_fingerprint(self.engine)
+        self.engine_digest = fingerprint['sha256']
         self.pins = coverage.digest_bytes(coverage.fetch.MANIFEST.read_bytes())
         for target, result in (
             ('coverage.checkout_commit', COMMIT),
             ('coverage.fetch.parse_manifest', {'sources': {'fortress': {'revision': REVISION}}}),
             ('coverage.registered_suite_cases', {SUITE: ['loss_ack', 'ownership']}),
             ('coverage_bundle.resolve_engine', self.engine),
-            ('coverage_bundle.validated_engine', (ENGINE, self.engine_digest)),
+            ('coverage.pinned_editor', (ENGINE, fingerprint)),
         ):
             patcher = patch(target, return_value=result)
             patcher.start()

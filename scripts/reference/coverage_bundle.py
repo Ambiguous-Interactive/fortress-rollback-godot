@@ -15,12 +15,8 @@ import tempfile
 import coverage
 import fetch
 import python_coverage
-from engine_path import resolve_engine
+from engine_path import executable_fingerprint, resolve_engine
 from inventory import IDENTITY_PATTERN, executed_suite_cases, result_bundle_errors, scoped_decisions
-
-sys.path.insert(0, str(coverage.REPO / 'scripts/oracle'))
-from spectator_coverage import validated_engine
-
 
 def write_json(path, value):
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + '\n', encoding='utf-8')
@@ -143,7 +139,8 @@ def produce(args):
     manifest = fetch.parse_manifest(manifest_bytes)
     pins = coverage.digest_bytes(manifest_bytes)
     editor = resolve_engine(args.godot)
-    engine, engine_digest = validated_engine(editor, manifest, args.cache)
+    engine, fingerprint = coverage.pinned_editor(editor, manifest, args.cache)
+    engine_digest = fingerprint['sha256']
     ledger_bytes = args.ledger.read_bytes()
     ledger = coverage.parse_json(ledger_bytes)
     audit_complete = ledger.get('semantic_audit_complete') is True
@@ -195,7 +192,7 @@ def produce(args):
                                                'bundle_sha256': fetch.digest(bundle_path), 'artifacts': artifact_digests,
                                                'launcher_commands': commands, 'verify_command': verify_command})
         if (coverage.checkout_commit() != commit or fetch.MANIFEST.read_bytes() != manifest_bytes
-                or fetch.digest(editor) != engine_digest or args.ledger.read_bytes() != ledger_bytes):
+                or executable_fingerprint(editor) != fingerprint or args.ledger.read_bytes() != ledger_bytes):
             raise ValueError('coverage inputs changed during assembly')
         publish_directory(stage, output)
     print(coverage.summarize(True, [], sum(len(identities) for _, identities in supported), count, release=args.release))

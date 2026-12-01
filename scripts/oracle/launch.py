@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Compare pinned upstream requests with the production Godot session and independent game."""
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-import hashlib
 import json
 from multiprocessing import get_context
 import os
@@ -20,7 +19,7 @@ from source_wire import decode_trace  # noqa: E402
 from corpus import scenarios, validate_history  # noqa: E402
 from controls import negative_controls  # noqa: E402
 from session_compare import compare_result, negative_controls as session_negative_controls  # noqa: E402
-from engine_path import resolve_engine  # noqa: E402
+from engine_path import executable_fingerprint, resolve_engine  # noqa: E402
 from fetch import CACHE, digest, load_manifest, sources  # noqa: E402
 from receipt_arguments import OwnedReceiptParser  # noqa: E402
 from run import rust_environment, setup_rust  # noqa: E402
@@ -38,20 +37,6 @@ def require_unchanged(label, original, current):
     """Reject a run whose evidence inputs changed between capture and publication."""
     if original != current:
         raise ValueError('evidence identity changed: ' + label + '; rerun')
-
-
-def executable_fingerprint(path):
-    """Compare the bytes and file identity across an oracle run."""
-    def identity(status):
-        return status.st_dev, status.st_ino, status.st_ctime_ns, status.st_mode
-
-    with path.open('rb') as executable:
-        original = identity(os.fstat(executable.fileno()))
-        sha256 = hashlib.file_digest(executable, 'sha256').hexdigest()
-        label = f'executable while hashing ({path})'
-        require_unchanged(label, original, identity(os.fstat(executable.fileno())))
-        require_unchanged(label, original, identity(path.stat()))
-    return {'sha256': sha256, 'file': original}
 
 
 def execute(command, log, input_text=None, timeout=120, *, environment=None):

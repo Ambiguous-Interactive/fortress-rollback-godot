@@ -21,6 +21,8 @@ from inventory import scan
 
 
 REVISION = 'c' * 40
+EDITOR_BYTES = b'pinned editor fixture'
+EDITOR_DIGEST = hashlib.sha256(EDITOR_BYTES).hexdigest()
 SUITE = 'res://tests/unit/test_input_endpoint.gd'
 IDENTITY = SUITE + '::loss_ack'
 
@@ -30,6 +32,10 @@ class CoverageVerifierTests(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.cache = Path(work.name)
+        self.editor = self.cache / 'godot'
+        self.editor.write_bytes(EDITOR_BYTES)
+        self.editor.chmod(0o700)
+        fingerprint = coverage.executable_fingerprint(self.editor)
         downloads = self.cache / 'downloads'
         downloads.mkdir()
         pinned_root = self.cache / 'fortress-test-pin'
@@ -46,12 +52,18 @@ class CoverageVerifierTests(unittest.TestCase):
         cases = patch.object(coverage, 'registered_suite_cases', side_effect=lambda suites, *_: {
             suite: ['loss_ack', 'ownership'] for suite in suites})
         checkout = patch.object(coverage, 'checkout_commit', return_value=self.commit)
+        editor = patch.object(coverage, 'pinned_editor', return_value=('4.3.stable.official.77dcf97d8', fingerprint))
+        resolver = patch.object(coverage, 'resolve_engine', return_value=self.editor)
         manifest.start()
         cases.start()
         checkout.start()
+        editor.start()
+        resolver.start()
         self.addCleanup(manifest.stop)
         self.addCleanup(cases.stop)
         self.addCleanup(checkout.stop)
+        self.addCleanup(editor.stop)
+        self.addCleanup(resolver.stop)
 
     def test_checkout_change_invalidates_passed_receipt(self):
         artifact = self.receipt_bytes()
@@ -82,7 +94,7 @@ class CoverageVerifierTests(unittest.TestCase):
         run = {'shards': [shard], 'result': result}
         receipt = {'format': 1, 'passed': True, 'working_tree_dirty': False, 'commit': self.commit,
                    'pin_manifest_sha256': self.pins_digest, 'engine': '4.3.stable.official.77dcf97d8', 'seed': '1234',
-                   'platform': 'Linux', 'machine': 'arm64', 'runs': [run, run]}
+                   'platform': 'Linux', 'machine': 'arm64', 'engine_sha256': EDITOR_DIGEST, 'runs': [run, run]}
         return json.dumps(dict(receipt, **overrides)).encode()
 
     def make_ledger(self, folder, decisions=None, audit_complete=False, drop_source=False):
@@ -152,6 +164,39 @@ class CoverageVerifierTests(unittest.TestCase):
             self.assertTrue(verified, reasons)
             self.assertEqual(reasons, [])
             self.assertEqual(count, 1)
+
+    def test_native_receipt_requires_matching_editor_bytes(self):
+        for editor_digest in (None, 'f' * 64):
+            with self.subTest(editor_digest=editor_digest), tempfile.TemporaryDirectory() as folder:
+                receipt = json.loads(self.receipt_bytes())
+                if editor_digest is None:
+                    del receipt['engine_sha256']
+                else:
+                    receipt['engine_sha256'] = editor_digest
+                artifact = json.dumps(receipt).encode()
+                ledger, bundle, artifacts = self.make_bundle(folder, results=[self.result(artifact_bytes=artifact)])
+                (artifacts / 'run-queue.json').write_bytes(artifact)
+                verified, reasons, count = self.verify(ledger, bundle, artifacts)
+                self.assertFalse(verified, reasons)
+                self.assertEqual(count, 0)
+                self.assertTrue(any('native receipt editor digest differs' in reason for reason in reasons), reasons)
+
+    def test_case_listing_rechecks_the_resolved_editor(self):
+        artifact = self.receipt_bytes()
+        with tempfile.TemporaryDirectory() as folder:
+            ledger, bundle, artifacts = self.make_bundle(folder, results=[self.result(artifact_bytes=artifact)])
+
+            def list_cases(_suites, editor, _version):
+                self.assertEqual(editor, self.editor)
+                candidate = self.editor.with_suffix('.replacement')
+                candidate.write_bytes(EDITOR_BYTES)
+                candidate.chmod(0o700)
+                candidate.replace(self.editor)
+                return {SUITE: ['loss_ack', 'ownership']}
+
+            with (patch.object(coverage, 'registered_suite_cases', side_effect=list_cases),
+                  self.assertRaisesRegex(ValueError, 'pinned editor changed during native case discovery')):
+                self.verify(ledger, bundle, artifacts)
 
     def test_partial_native_receipt_cannot_certify(self):
         for change, mutate, expected in (
@@ -349,9 +394,9 @@ class CoverageVerifierTests(unittest.TestCase):
             self.assertFalse(verified)
             self.assertIn('parity ledger source revision differs from the checkout pin manifest', reasons)
 
-    def test_spectator_engine_replacement_with_same_bytes_fails_qualification(self):
+    def test_editor_replacement_with_same_bytes_fails_qualification(self):
         with patch.object(sys, 'path', [str(coverage.REPO / 'scripts/oracle'), *sys.path]):
-            import spectator_coverage as spectator
+            import replay_launch
             from launch import executable_fingerprint
 
         engine = self.cache / 'godot'
@@ -364,10 +409,10 @@ class CoverageVerifierTests(unittest.TestCase):
             replacement.replace(engine)
             return '4.3.stable.official'
 
-        with (patch.object(spectator, 'verified_engine', return_value=('4.3', executable_fingerprint(engine))),
-              patch.object(spectator.subprocess, 'check_output', side_effect=replace_after_probe),
+        with (patch.object(replay_launch, 'verified_engine', return_value=('4.3', executable_fingerprint(engine))),
+              patch.object(replay_launch.subprocess, 'check_output', side_effect=replace_after_probe),
               self.assertRaisesRegex(ValueError, 'verifier engine changed')):
-            spectator.validated_engine(engine, {}, self.cache)
+            replay_launch.pinned_editor(engine, {}, self.cache)
 
     def test_python_worker_runs_actual_registered_cases(self):
         scratch = coverage.REPO / '.cache/scratch'
