@@ -185,9 +185,8 @@ Use the room's readiness samples for the correction baseline. One peer's
 release can correct another peer before its own release snapshot runs.
 Retain release and first-correction checkpoints in the controller while the
 room is live. A failed final page read can hide even a successful drain.
-Before expiry cleanup, capture queue depth, last accepted packet and
-current and peak Godot service intervals. For attachment, join server acceptance
-to the SDK roster by room and player, and keep service gaps on the page clock.
+Before expiry cleanup, capture queue depth, last accepted packet and Godot service intervals. Expiry can precede the SDK poll.
+Join server acceptance to the SDK roster by room and player, and keep service gaps on the page clock.
 Use the frozen roster to join the reporter to the sender. Join the sender's
 sampled release position by controller receipt order, including equal clock
 values. Keep transport acceptance on the reporter's clock.
