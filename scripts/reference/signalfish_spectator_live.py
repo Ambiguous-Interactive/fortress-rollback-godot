@@ -13,6 +13,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 
 from fetch import CACHE, ROOT, digest, fetch, load_manifest
@@ -32,6 +33,7 @@ FAILURE = 'FORTRESS_LIVE_SPECTATOR_FAILED '
 DEPARTURE = 'FORTRESS_LIVE_SPECTATOR_DEPARTURE '
 LATE_SIGNALS = spectator_browser.LATE_SIGNALS
 LOGS = ['server.log', 'native.log', 'browser-import.log', 'browser-export.log', 'browser.log']
+_RELAY_PORT_LOCK = threading.Lock()
 
 
 def validate_result(returncode, output):
@@ -92,7 +94,7 @@ def verify_engine(engine, data, offline):
     raise ValueError('supplied Godot bytes do not match either pinned editor')
 
 
-def main():
+def parse_args(argv):
     parser = OwnedReceiptParser(description=__doc__, receipt='spectator-live.json')
     parser.add_argument('--godot', required=True)
     parser.add_argument('--server', required=True, type=Path)
@@ -107,7 +109,7 @@ def main():
     parser.add_argument('--acceptance-delay-ms', type=int)
     parser.add_argument('--browser-fault', choices=[*spectator_browser.ADMISSION_FAILURES, 'viewer-departure', 'host-departure',
                                                      *spectator_browser.REPLACEMENTS, spectator_browser.LIFECYCLE])
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.acceptance_delay_ms is not None and (not args.browser_viewer or not 1 <= args.acceptance_delay_ms <= 5000):
         parser.error('--acceptance-delay-ms requires browser viewing and a hold from 1 through 5000 ms')
     if args.acceptance_delay_ms is not None and args.browser_fault in [*spectator_browser.ADMISSION_FAILURES, spectator_browser.LIFECYCLE]:
@@ -118,9 +120,18 @@ def main():
         parser.error('--late-signal cannot be combined with --browser-fault')
     if args.browser_fault and not args.browser_viewer:
         parser.error('--browser-fault requires --browser-viewer')
+    return parser, args
+
+
+def main(argv=None):
+    return run_cell(argv)
+
+
+def run_cell(argv, cancel=None, *, shared_host=False):
+    parser, args = parse_args(argv)
     args.output.mkdir(parents=True, exist_ok=True)
     with parser.claim_output(args.output):
-        run(args)
+        return run(args, cancel, shared_host=shared_host)
 
 
 def publish(receipt, report):
@@ -151,7 +162,7 @@ def retire(failures, owner, close):
         failures.append((owner, failure))
 
 
-def run(args):
+def run(args, cancel=None, *, shared_host=False):
     started = time.monotonic_ns()
     receipt = args.output / 'spectator-live.json'
     publish(receipt, {'passed': False, 'failure': 'in_progress'})
@@ -165,8 +176,11 @@ def run(args):
             (args.output / name).unlink(missing_ok=True)
             started_logs.append(name)
         with ExitStack() as scratch:
-            scratch.callback(retire, cleanup_failures, 'host_capacity', host_capacity.release)
-            witness(args, evidence, cleanup_failures, scratch)
+            if not shared_host:
+                scratch.callback(retire, cleanup_failures, 'host_capacity', host_capacity.release)
+                if not host_capacity.acquire_when_free('live-spectator-witness', 900):
+                    raise ValueError('development host stayed busy before spectator witness')
+            witness(args, evidence, cleanup_failures, scratch, cancel)
         evidence['phase'] = 'cleanup'
         if cleanup_failures:
             raise cleanup_failures[0][1]
@@ -175,7 +189,8 @@ def run(args):
                             if name == 'server.log' or name.startswith('browser') == args.browser_viewer}
         if args.browser_viewer:
             evidence['witness_wall_us'] = elapsed_us(started)
-        publish(receipt, {'passed': True, **{key: value for key, value in evidence.items() if key != 'phase'}})
+        report = {'passed': True, **{key: value for key, value in evidence.items() if key != 'phase'}}
+        publish(receipt, report)
     except BaseException as failure:
         summary = {'passed': False, 'failure': str(failure) or type(failure).__name__, **evidence}
         if isinstance(failure, spectator_browser.BrowserFailure):
@@ -203,12 +218,13 @@ def run(args):
         except Exception as error:
             failure.add_note(f'could not publish terminal spectator receipt: {error}')
         raise
-    print(json.dumps({'passed': True, 'receipt': str(receipt), 'result': evidence['result']}))
+    print(json.dumps({'passed': True, 'receipt': str(receipt), 'result': evidence['result']}), flush=True)
+    return report
 
 
-def witness(args, evidence, cleanup_failures, scratch):
-    if not host_capacity.acquire_when_free('live-spectator-witness', 900):
-        raise ValueError('development host stayed busy before spectator witness')
+def witness(args, evidence, cleanup_failures, scratch, cancel=None):
+    if cancel is not None:
+        cancel.refuse_cancelled()
     data = load_manifest()
     sdk = data['sources']['sdk']
     server_pin = data['sources']['server']
@@ -272,7 +288,8 @@ def witness(args, evidence, cleanup_failures, scratch):
         evidence['export_preparation_us'] = elapsed_us(preparing_export)
     (project / 'project.godot').write_text('config_version=5\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
     config = json.loads((server_source / 'config.example.json').read_text())
-    with socket.socket() as selection:
+    selection = scratch.enter_context(socket.socket())
+    with _RELAY_PORT_LOCK:
         selection.bind(('127.0.0.1', 0))
         port = selection.getsockname()[1]
     config['port'] = port
@@ -302,7 +319,7 @@ def witness(args, evidence, cleanup_failures, scratch):
             evidence['template_artifacts'] = template_artifacts
             try:
                 exported, browser_environment, browser_sources = spectator_browser.prepare(
-                    project, engine, engine_version, data, arch, args.offline, args.output, authored_paths, staged_authored, evidence)
+                    project, engine, engine_version, data, arch, args.offline, args.output, authored_paths, staged_authored, evidence, cancel=cancel)
             except Exception as failure:
                 partial_export = project / 'export'
                 if partial_export.is_dir():
@@ -324,6 +341,8 @@ def witness(args, evidence, cleanup_failures, scratch):
             export_server = spectator_browser.ExportServer(exported)
             resources.callback(retire, cleanup_failures, 'export', export_server.close)
             export_server.start()
+        if cancel is not None:
+            cancel.refuse_cancelled()
         evidence['phase'] = 'startup'
         control = Control(allowed_origin=export_server.url if export_server else None)
         resources.callback(retire, cleanup_failures, 'control', control.close)
@@ -364,14 +383,18 @@ def witness(args, evidence, cleanup_failures, scratch):
         environment = {'PATH': os.environ.get('PATH', ''), 'SIGNAL_FISH_CONFIG_JSON': json.dumps(config), 'RUST_LOG': 'error'}
         server_log = (args.output / 'server.log').open('wb')
         resources.callback(retire, cleanup_failures, 'relay_log', server_log.close)
-        server = subprocess.Popen([str(server_binary)], env=environment, stdout=server_log, stderr=subprocess.STDOUT)
-        resources.callback(retire, cleanup_failures, 'relay', lambda: retire_server(server))
-        wait_ready(server, port)
+        with _RELAY_PORT_LOCK:
+            if cancel is not None:
+                cancel.refuse_cancelled()
+            selection.close()
+            server = subprocess.Popen([str(server_binary)], env=environment, stdout=server_log, stderr=subprocess.STDOUT)
+            resources.callback(retire, cleanup_failures, 'relay', lambda: retire_server(server))
+            wait_ready(server, port)
         evidence['phase'] = 'browser' if args.browser_viewer else 'native'
         if args.browser_viewer:
             result = spectator_browser.execute(
                 runtime_path, export_server.url, browser_environment, args.output, control,
-                args.browser_fault or args.late_signal, args.acceptance_delay_ms, restart_control=restart_control)
+                args.browser_fault or args.late_signal, args.acceptance_delay_ms, restart_control=restart_control, cancel=cancel)
             if (not args.late_signal and args.browser_fault not in [*spectator_browser.ADMISSION_FAILURES, spectator_browser.LIFECYCLE]
                     and (control.received < 1 or control.done is None)):
                 raise ValueError('browser authenticated acceptance or completion missing')

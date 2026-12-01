@@ -147,6 +147,18 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
   const browser = await chromium.launch({headless:true, executablePath:process.env.FORTRESS_CHROMIUM_EXECUTABLE,
     args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   const opening=clock();
+  const timingOutput=process.env.FORTRESS_SPECTATOR_TIMING_OUTPUT;
+  const nowUs=()=>Number(process.hrtime.bigint()/1000n);
+  const pageLifetimes=[];
+  const newPage=async context=>{
+    const page=await context.newPage();
+    if(timingOutput){
+      const life=[nowUs()];
+      pageLifetimes.push(life);
+      page.once('close',()=>life.push(nowUs()));
+    }
+    return page;
+  };
   let gameplayStarted, viewerReady, closing, browserCloseUs, seatedReady=0, sessionSetupUs=0;
   let seats,replacement,tearingDown=false,phase='startup',result,state,departureClosed=false,viewerSocketClosed=false,published=false,version='unknown';
   let donePostCount,retainedWire,closeFailure;
@@ -193,7 +205,7 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
   };
   try {
     const context = await wait(()=>browser.newContext());
-    const page = await wait(()=>context.newPage());
+    const page = await wait(()=>newPage(context));
     observeErrors(page,errors,()=>tearingDown,{requestFailures,phase:()=>phase,
       expectedConsole:message=>phase==='replacement' && runtime.replacement==='host' && controlRejection(message,runtime.control+'/accept',403)});
     observeProgress(page,'viewer');
@@ -208,7 +220,7 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     let replacementPage;
     if(runtime.replacement){
       phase='replacement-bootstrap';
-      replacementPage=await prepareReplacement({browser,runtime,wait,observeProgress,isTearingDown:()=>tearingDown});
+      replacementPage=await prepareReplacement({browser,runtime,wait,newPage,observeProgress,isTearingDown:()=>tearingDown});
     }
     let host,remote,seatWork,roomCode;
     const seatErrors={host:[],remote:[]};
@@ -217,7 +229,7 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
         replacement:runtime.replacement,late_signal:runtime.late_signal};
       const openSeat=async(role,data)=>{
         const seatContext=await wait(()=>browser.newContext());
-        const seat=await wait(()=>seatContext.newPage());
+        const seat=await wait(()=>newPage(seatContext));
         observeErrors(seat,seatErrors[role],()=>tearingDown,{requestFailures:seatedRequestFailures[role],phase:()=>phase,
           expectedConsole:message=>phase==='replacement' && role==='host' && controlRejection(message,runtime.control+'/admit',400)});
         observeProgress(seat,role);
@@ -365,14 +377,13 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
 
   if(closeFailure) throw new BrowserCloseFailure(failures,closeFailure);
   if(failures.length)throw failures.length===1?failures[0]:new AggregateError(failures,'browser operations failed');
-  const timingOutput=process.env.FORTRESS_SPECTATOR_TIMING_OUTPUT;
   if(timingOutput){
     const teardownStarted=Math.max(viewerReady,seatedReady);
     const rooms=[{page_startup_us:gameplayStarted-opening-sessionSetupUs, session_setup_us:sessionSetupUs,
       gameplay_us:teardownStarted-gameplayStarted,teardown_us:closing-teardownStarted}];
     const browser={browser_launch_us:opening-launchStarted,browser_close_us:browserCloseUs,rooms};
     const socket_wait_us={viewer:viewerSocketWaitUs,seated:seatedSocketWaitUs};
-    fs.appendFileSync(timingOutput,JSON.stringify({browser,socket_wait_us})+'\n');
+    fs.appendFileSync(timingOutput,JSON.stringify({browser,socket_wait_us,page_lifetimes_us:pageLifetimes})+'\n');
   }
   return retainedWire;
 }
@@ -413,11 +424,11 @@ function controlRejection(message,url,status){
   const reason={400:'Bad Request',403:'Forbidden',409:'Conflict'}[status];
   return message.location().url===url && (message.text()===text || message.text()===text+' ('+reason+')');
 }
-async function prepareReplacement({browser,runtime,wait,observeProgress,isTearingDown}){
+async function prepareReplacement({browser,runtime,wait,newPage,observeProgress,isTearingDown}){
   const role=runtime.replacement;
   const hostReplacement=role==='host';
   const context=await wait(()=>browser.newContext());
-  const tab=await wait(()=>context.newPage());
+  const tab=await wait(()=>newPage(context));
   const errors=[];
   const path=hostReplacement?'/room':'/viewer';
   observeErrors(tab,errors,isTearingDown,{expectedConsole:message=>controlRejection(message,runtime.control+path,409)

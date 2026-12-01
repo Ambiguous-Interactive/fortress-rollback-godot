@@ -61,7 +61,7 @@ def label_waves(labels, overlap):
     return waves
 
 
-def run_wave(labels, overlap, operation):
+def run_wave(labels, overlap, operation, *, plan=label_waves):
     """Run label waves concurrently, joining every member before naming failures.
 
     Single-label waves call the operation inline with no handle, so a serial
@@ -74,7 +74,7 @@ def run_wave(labels, overlap, operation):
     the caller's label order. Returns one result per label under its name.
     """
     results = {}
-    for wave in label_waves(labels, overlap):
+    for wave in plan(labels, overlap):
         if len(wave) == 1:
             results[wave[0]] = operation(wave[0], None)
             continue

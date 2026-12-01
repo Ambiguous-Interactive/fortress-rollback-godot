@@ -9,6 +9,7 @@ import shutil
 import json
 import os
 import tempfile
+import time
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,7 +32,10 @@ class SpectatorBrowserExecutionDiagnosticsTests(unittest.TestCase):
                 output = Path(folder)
 
                 def controller(_command, environment, _log, _timeout):
-                    timing = {'browser': browser, 'socket_wait_us': {'viewer': 0, 'seated': seated}}
+                    opened = time.monotonic_ns() // 1000
+                    closed = opened + 1
+                    timing = {'browser': browser, 'socket_wait_us': {'viewer': 0, 'seated': seated},
+                              'page_lifetimes_us': [[opened, closed]] * 3}
                     Path(environment['FORTRESS_SPECTATOR_TIMING_OUTPUT']).write_text(json.dumps(timing) + '\n')
                     return 0, '{}', ''
 
