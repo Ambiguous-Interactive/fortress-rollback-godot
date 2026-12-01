@@ -303,8 +303,10 @@ engine gate, with its cited artifact present in the evidence directory and
 byte-identical to its recorded digest. The artifact must be a passing launcher
 receipt for the checkout commit and pins. Verify it from a clean checkout of
 the recorded commit. For native Godot tests, the receipt
-must include the mapped case or every case independently listed for the mapped
-suite at the declared engine and seed. Pass
+must show two matching fresh runs on the declared engine and seed. Each run
+must include the mapped case or every independently listed case in a mapped
+suite. The producer and verifier check every shard’s completion marker against
+the stored results. Pass
 `--godot` for the executable that lists native cases on that engine gate.
 
 A Python unittest mapping names a tracked test file or an exact

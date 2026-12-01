@@ -250,8 +250,9 @@ python3 -m unittest discover -s scripts/oracle -p test_contract.py -v
 
 The inventory tests reject fabricated mappings and a false claim of audit
 completion. The coverage tests accept a complete fixture bundle and reject
-altered artifacts, stale evidence and incomplete results. The trace tests
-reject a removed operation. Swapping two input frames preserves the final
+altered artifacts, stale evidence and incomplete results. Removing one of two
+fresh native runs fails even when the bundle records the changed artifact digest.
+The trace tests reject a removed operation. Swapping two input frames preserves the final
 state and schema, and the independent invariant rejects the resulting
 `submitted history` mismatch. Each negative control checks the specific
 reason for rejection.
