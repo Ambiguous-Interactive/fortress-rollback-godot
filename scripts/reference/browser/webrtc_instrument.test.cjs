@@ -1526,7 +1526,10 @@ test('generation witness requires the captured Godot callback to detach before n
       channel.dispatchEvent({ data: packet(40), isTrusted: true });
       assert.equal(entries.length, 1);
       connection.connectionState = 'closed';
-      if (detachBeforeClose) channel.onmessage = null;
+      if (detachBeforeClose) {
+        channel.onmessage = null;
+        channel.readyState = 'closing';
+      }
       for (const link of channels) link.close();
       if (!detachBeforeClose) channel.onmessage = null;
       assert.equal(window.fortressReleaseRetiredInput(), detachBeforeClose);
@@ -1537,7 +1540,7 @@ test('generation witness requires the captured Godot callback to detach before n
 });
 
 test('generation witness preserves the live handler identity and first close receipt', async t => {
-  for (const defect of ['replacement handler', 'second close', 'already closed']) {
+  for (const defect of ['replacement handler', 'second close', 'already closed', 'closing before detachment']) {
     await t.test(defect, () => withGenerationChannel(({ channel, connection, channels, packet }) => {
       channel.onmessage = () => {};
       channel.dispatchEvent({ data: packet(0), isTrusted: true });
@@ -1548,6 +1551,7 @@ test('generation witness preserves the live handler identity and first close rec
       connection.connectionState = 'closed';
       if (defect === 'second close') channel.close();
       if (defect === 'already closed') channel.readyState = 'closed';
+      if (defect === 'closing before detachment') channel.readyState = 'closing';
       channel.onmessage = null;
       for (const link of channels) link.close();
       assert.equal(window.fortressReleaseRetiredInput(), false, defect);

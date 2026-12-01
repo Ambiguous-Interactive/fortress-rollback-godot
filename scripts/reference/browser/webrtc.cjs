@@ -370,7 +370,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     // They clear it before calling close. Preserve the browser's native setter.
     const property = Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, 'onmessage');
     let installed = null;
-    let detached = null;
+    let detachedWhileOpen = null;
     let closed = null;
     let closeObserved = false;
     let eventBeingReplayed = null;
@@ -391,14 +391,15 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
         }
         const previous = property.get.call(this);
         property.set.call(this, handler);
-        if (handler === null && installed !== null && previous === installed && property.get.call(this) === null) detached = installed;
+        if (handler === null && installed !== null && previous === installed
+          && property.get.call(this) === null && this.readyState === 'open') detachedWhileOpen = installed;
       },
     });
     const nativeClose = channel.close;
     channel.close = function() {
       if (this === channel && !closeObserved) {
         closeObserved = true;
-        if (this.readyState !== 'closed' && detached === installed && this.onmessage === null) closed = detached;
+        if (this.readyState !== 'closed' && detachedWhileOpen === installed && this.onmessage === null) closed = detachedWhileOpen;
       }
       return nativeClose.call(this);
     };

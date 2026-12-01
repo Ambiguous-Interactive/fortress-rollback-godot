@@ -256,8 +256,8 @@ listener. A third SDK client joins the finalized room through the public
 join-only operation. Both original clients stay signed in and receive the
 new server generation on their original sockets. The fixed roster requires
 an explicit restart. The recipient verifies that Godot clears the receive
-callback observed during the live control before the first channel close
-call. Dispatching the exact
+callback observed during the live control while the channel remains open
+and before the first channel close call. Dispatching the exact
 held bytes on the retired channel yields zero calls to that callback. Three
 polls refuse service with empty queues and preserve the endpoint frontiers,
 confirmed history and game state. The earlier live control dispatches its
