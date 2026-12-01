@@ -1440,18 +1440,26 @@
       "status": "pending"
     },
     "fortress:specs/tla/FrameAdvantageAggregation.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The bounded model checks three remotes and two handles on its first endpoint. Its invariant suite checks fold equivalence, idempotence, empty-set fallback and recommendation threshold. Runtime evidence does not replay the modeled transitions.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#scoped-pacing-and-network-statistics-audit",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/FrameAdvantageAggregation.tla": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The model abstracts per-endpoint averages, models per-handle disconnection, and omits recommendation cooldown. Signed-max and final-departure witnesses exercise production Godot separately. Port model refinement remains open.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#scoped-pacing-and-network-statistics-audit",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/FreezeConvergence.cfg": {
       "applicability": "unknown",
@@ -1724,18 +1732,26 @@
       "status": "deferred"
     },
     "fortress:specs/tla/TimeSync.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The bounded configuration checks two isolated peer windows of length two up to frame three and advantages of magnitude at most one. It leaves convergence disabled. The Godot witness exercises selected window cases independently.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#scoped-pacing-and-network-statistics-audit",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/TimeSync.tla": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Window shape, bounded averages and repeatability apply to Godot. TLC integer division floors negative fractions, while the pinned runtime and Godot truncate toward zero. The source model is not an exact signed runtime projection.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#scoped-pacing-and-network-statistics-audit",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/traces/sync-handshake-v1/README.md": {
       "applicability": "unknown",
@@ -2239,11 +2255,35 @@
       "status": "pending"
     },
     "fortress:src/network/network_stats.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "The offered UDP-equivalent demand and Rust display layout are not Godot gauges. Godot separates retained inputs, checksum verification and owned diagnostics, and exposes RTT and skew without the Rust first-second availability rule.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#scoped-pacing-and-network-statistics-audit",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "scopes": {
+        "quality-rtt-observation": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_endpoint_lifecycle.gd::quality",
+            "res://tests/unit/test_peer_lifecycle.gd::statistics"
+          ],
+          "rationale": "The public endpoint status and owned diagnostic view report the latest measured integer quality-report round trip.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-pacing-and-network-statistics-audit",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            6
+          ],
+          "source_sha256": "745779f084a8b1e6d6f71eafac24bfcb57de684e19b4ed61dd4bbeb9d4540de9",
+          "status": "covered"
+        }
+      },
+      "status": "intentional-divergence"
     },
     "fortress:src/network/protocol/event.rs": {
       "applicability": "unknown",
@@ -2760,6 +2800,27 @@
       "rationale": "Scoped confirmed-frontier reconciliation resolved in #373: the reported frontier follows the pinned upstream's lazily folded connect statuses, a runtime raise stamps the local slot to its padded last_added frame, and the mesh confirmation limit re-derives after every fold-input mutation; docs/peer-session.md records the contract and names the out-of-scope relay-floor round and pending-reactivation qualifications. Whole-family semantic audit remains pending.",
       "review": null,
       "scopes": {
+        "connected-pacing-maximum": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_drop.gd::continue",
+            "res://tests/unit/test_peer_lifecycle.gd::pacing_aggregate"
+          ],
+          "rationale": "The aggregate uses the greatest signed average among remaining endpoints without double-counting endpoint handles. A continuing match with no remotes has zero advantage.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-pacing-and-network-statistics-audit",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            13072,
+            16276,
+            37572,
+            37636
+          ],
+          "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
+          "status": "covered"
+        },
         "default-player-timeout": {
           "applicability": "supported",
           "port_test_ids": [
@@ -2800,6 +2861,23 @@
           ],
           "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
           "status": "not-applicable"
+        },
+        "wait-advice-is-informational": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_lifecycle.gd::statistics"
+          ],
+          "rationale": "A positive recommendation at or above the minimum threshold leaves normal gameplay advancement under caller control. This witness does not cover every cooldown boundary.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-pacing-and-network-statistics-audit",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            16303
+          ],
+          "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
+          "status": "covered"
         }
       },
       "status": "pending"
@@ -3145,11 +3223,42 @@
       "status": "not-applicable"
     },
     "fortress:src/time_sync.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Rust presets and allocation fallback are part of its own configuration API. Godot uses a bounded 64-bit accumulator and rejects zero or excessive window capacity during configuration. Shared signed-window behavior has an executed scope.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#scoped-pacing-and-network-statistics-audit",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "scopes": {
+        "fixed-size-signed-window": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_endpoint_lifecycle.gd::pacing",
+            "res://tests/unit/test_peer_lifecycle.gd::pacing_aggregate"
+          ],
+          "rationale": "A zero-filled sliding window replaces the slot selected by the input frame and averages both signed sums with truncation toward zero.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-pacing-and-network-statistics-audit",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            7,
+            130,
+            168,
+            192,
+            224,
+            349,
+            621,
+            911
+          ],
+          "source_sha256": "2f1a48145033092b7fb06819ce93813ffda4f8709d4b7ea981cc1026f70f13ea",
+          "status": "covered"
+        }
+      },
+      "status": "intentional-divergence"
     },
     "fortress:supply-chain/config.toml": {
       "applicability": "unknown",

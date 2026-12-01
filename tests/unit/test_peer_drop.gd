@@ -6,6 +6,7 @@ const Config = preload("res://addons/fortress_rollback/core/config.gd")
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
+const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
 const H = preload("res://addons/fortress_rollback/protocol/handshake_types.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
 const L = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
@@ -170,17 +171,41 @@ func _continue(context: RefCounted) -> void:
 	_play(context, mesh, 6)
 	# The survivor is the second peer, so the departed player owns the first slot.
 	var survivor: Peer = mesh.peers[1]
+	mesh.now += 1001
+	context.equal(mesh.peers[0].poll(mesh.now), I.Code.OK, "departing peer queues a real quality report")
+	var limits: T.Limits = T.Limits.new()
+	limits.input_width = 4
+	var reported: bool = false
+	for packet: Dictionary in _drain(mesh):
+		if packet.from == 0:
+			var decoded: T.Result = Codec.decode(packet.bytes, limits)
+			context.equal(decoded.code, T.Code.OK, "decode departing peer's packet")
+			if decoded.code == T.Code.OK and decoded.message.kind == T.Kind.QUALITY_REPORT:
+				decoded.message.frame_advantage = 30000
+				packet.bytes = Codec.encode(decoded.message, limits).bytes
+				reported = true
+		_deliver(context, mesh, [packet])
+	context.equal(reported, true, "positive quality estimate goes through the real packet path")
+	_play(context, mesh, 2)
 	var confirmed_before: int = survivor.status().confirmed_frame
 	var frame_before: int = survivor.status().current_frame
 	_leave(context, mesh, 0, 1)
+	context.equal(survivor.network_status().frames_ahead > 0, true, "live remote leaves positive pacing advice before timeout")
 	var cut: int = _detect(context, mesh, 1)
 	context.equal(cut >= 0, true, "the survivor publishes the drop")
 	context.equal(survivor.status().lifecycle, Types.Lifecycle.RUNNING, "the match survives the departure")
+	context.equal(survivor.network_status().frames_ahead, 0, "expiry poll clears pacing without waiting for a step")
+	context.equal(survivor.diagnostics().frames_ahead, 0, "expiry poll clears diagnostic pacing too")
+	context.equal(survivor.status().current_frame, frame_before, "expiry poll runs without another gameplay step")
 	# More frames than the prediction window, so a frontier that stops moving stalls the match.
 	_play(context, mesh, 16, true)
 	context.equal(survivor.status().current_frame, frame_before + 16, "the survivor keeps advancing")
 	context.equal(survivor.status().confirmed_frame > confirmed_before, true, "the confirmed frontier keeps moving")
 	context.equal(survivor.status().reason, Types.Code.OK, "no terminal cause")
+	context.equal(survivor.network_status().frames_ahead, 0, "no connected remote means zero pacing advantage")
+	context.equal(survivor.diagnostics().frames_ahead, 0, "diagnostics expose the same empty-mesh pacing value")
+	var events: Array[Dictionary] = survivor.drain_events()
+	context.equal(events.any(func(event: Dictionary) -> bool: return event.kind == "wait_recommendation"), false, "solo continuation publishes no pacing recommendation")
 
 
 ## The default policy still ends the match when a peer goes silent.

@@ -294,6 +294,90 @@ rewind returns `OK` and advances to frame three. The fixed contract requires
 `DESYNC` at frame two before applying input two. The test also crosses ring
 wrap and checks a healthy control against uninterrupted simulation.
 
+## Scoped pacing and network statistics audit
+
+The pinned TimeSync source starts both windows with zeros. A valid frame
+replaces the slot at frame modulo window size. A negative or null frame leaves
+the window unchanged and records a Rust violation. The full window contributes
+to the sum even during startup. The signed difference of the two sums divided
+by twice the window size truncates toward zero. Rust uses 128-bit sums, and
+its constructors normalize zero capacity to one. Its convenience constructor
+falls back to one slot on allocation failure. Godot uses 64-bit sums with a
+4,096-slot cap and rejects zero and oversized windows during configuration.
+Both default to 30. Rust also supplies named window-size presets.
+[Pinned TimeSync](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/time_sync.rs).
+
+Pacing selects the maximum average of the connected remote endpoints. Rust's
+per-handle fold repeats a multi-handle endpoint's contribution. Godot folds
+once per retained endpoint. It excludes departed endpoints, preserves negative
+advice when a remote remains, and publishes zero with no remaining remotes.
+A recommendation needs at least three frames of positive advantage and
+a frame strictly beyond the next recommendation boundary. The runtime reports
+advice to the caller and leaves the step cadence under caller control.
+[Pinned aggregation](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L16275-L16315).
+
+The Rust statistics struct exposes UDP-equivalent offered demand, the latest
+integer RTT, local and remote frame skew, and optional compared checksum
+fields. Its display/debug representation is Rust-specific. Godot exposes
+integer RTT and skew through endpoint status. It reports the retained input
+queue and checksum verification separately. Its diagnostic view owns its
+values, omits connection identities, and can show gauges before a whole second
+has elapsed. The Godot facade has no UDP-equivalent demand or optional
+checksum aggregate in the Rust stats layout.
+[Pinned statistics](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/network_stats.rs),
+[Godot statistics](../peer-lifecycle.md#timing-and-interruption),
+[source observation boundaries](../oracle-p2p.md#lifecycle-observations).
+
+The Godot `pacing` case checks zero-filled warmup, frame-slot sampling, and
+numeric/configuration bounds. The `pacing_aggregate` case uses genuine encoded
+quality reports in a six-player room with three endpoints. The two remote
+averages are -4 and -7 after signed integer truncation. Session status and
+diagnostics both publish -4. The `statistics` case observes a 37 ms round trip,
+checks that diagnostic data is detached, and exercises positive advice without
+skipping simulation. The `continue` case crosses a timeout, keeps advancing, and
+checks that both outputs report zero after the last remote has left. On the
+unchanged production code, both editor pins report `-2147483648` for the final
+two fields, with the continuation itself passing. The fixed code preserves the
+pacing and continuation controls.
+
+Run these tests with the matching Godot 4.3 or 4.7.2 editor and distinct receipt
+paths. The [coverage commands](README.md#coverage-certification) bind the outer
+fresh-process repetitions and their inner repeats to the reviewed source.
+
+```sh
+python3 scripts/run_godot_tests.py --godot "$editor" --jobs 1 --seed 1701 \
+    --suite res://tests/unit/test_endpoint_lifecycle.gd \
+    --suite res://tests/unit/test_peer_lifecycle.gd \
+    --suite res://tests/unit/test_peer_drop.gd --results "$evidence/pacing.json"
+```
+
+From the verified archive, the following Rust 1.99.1 filters report
+`31 passed`, `2 passed`, and `10 passed`, respectively, with zero failures.
+The Kani window and arithmetic harnesses remain source-side obligations.
+
+```sh
+for filter in time_sync:: max_frame_advantage network_stats::; do
+    PROPTEST_RNG_SEED=1701 cargo +1.99.1 test --offline --locked --no-default-features --lib "$filter" -- --test-threads=1
+done
+```
+
+The following runs use the committed [TLC jar](../../scripts/oracle/tools/tla2tools-94d0c507.jar)
+and unmodified source models/configurations in a disposable directory.
+
+```sh
+for model in TimeSync FrameAdvantageAggregation; do
+    java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -cleanup -deadlock -workers 1 -config "$model.cfg" "$model.tla"
+done
+```
+
+| Model | Bounds and result | Limits of the runtime correspondence |
+| --- | --- | --- |
+| [TimeSync](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/specs/tla/TimeSync.cfg) | Two independent endpoints, window 2, max frame 3, advantage -1 to 1. TLC reported 104,976 distinct states, 0 queued, and no errors. | The configuration checks invariants and leaves the convergence property disabled. TLC's `(-3) \div 4` is -1. Rust and Godot signed division truncate toward zero. Exact negative fractional averages need a different projection. |
+| [FrameAdvantageAggregation](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/specs/tla/FrameAdvantageAggregation.cfg) | Three abstract remotes, one with two handles, advantage -4 to 4, recommendation threshold 3. TLC reported 26,244 distinct states, 0 queued, and no errors. Replacing the model's zero fallback with `RawAggregate` was rejected with exit 12 at `FoldMatchesMaxSemantic`. | The model allows a subset of an endpoint's handles to disconnect independently. Godot retires the endpoint as a unit in this witness. The model abstracts each window to an average and does not model the recommendation cooldown. |
+
+The four model files have reviewed applicability. An exhaustive check of those
+upstream configurations does not prove a Godot-to-model refinement.
+
 ## Scoped wire fixture audit
 
 The pinned Rust decoder accepts protocol v6. The active v6 fixture suite pins

@@ -93,7 +93,7 @@ EXPECTED.update({
     'res://tests/unit/test_endpoint_lifecycle.gd': {'control_receive', 'strict_timers', 'liveness', 'quality',
         'checksum_goodbye', 'capacity', 'pacing', 'long_running', 'retention_failure', 'status_nudge_capacity'},
     'res://tests/unit/test_peer_lifecycle.gd': {'checksum_export', 'healthy_exchange', 'real_desync', 'terminal_timeout', 'close',
-        'checksum_conflict', 'checksum_future', 'stale_checksum', 'interrupted_resume', 'checksum_capacity', 'event_capacity', 'statistics',
+        'checksum_conflict', 'checksum_future', 'stale_checksum', 'interrupted_resume', 'checksum_capacity', 'event_capacity', 'statistics', 'pacing_aggregate',
         'lockstep_checksums', 'later_peer_expiry', 'minimum_mesh_checksums'},
     'res://tests/unit/test_input_endpoint.gd': {'loss_ack', 'input_gap_regressions', 'delayed_start', 'reference_skip', 'retry', 'validation', 'retention', 'capacity', 'ownership',
         'status_nudge', 'status_nudge_transitions'},

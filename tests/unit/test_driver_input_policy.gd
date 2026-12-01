@@ -57,7 +57,8 @@ func _stalled_retry(context: RefCounted) -> void:
 
 
 func _delay_policy(context: RefCounted) -> void:
-	var driver: RefCounted = Driver.new(Fixture.new()._session(), Fixture.Game.new())
+	var session: Session = Fixture.new()._session()
+	var driver: Driver = Driver.new(session, Fixture.Game.new())
 	context.equal(driver.input_delay(0), 0, "initial local delay")
 	context.equal(driver.input_delay(8), -1, "invalid slot sentinel")
 	context.equal(driver.set_input_delay(0, 1).code, Types.Code.OK, "delay applies before first sample")
@@ -75,8 +76,13 @@ func _delay_policy(context: RefCounted) -> void:
 	context.equal(driver.set_input_delay(0, 0).code, Types.Code.UNSUPPORTED, "decrease after submission refused")
 	context.equal(driver.set_input_delay(0, 2).code, Types.Code.OK, "between-step increase accepted")
 	context.equal(driver.input_delay(0), 2, "accepted increase observable")
-	context.equal(driver.set_input_delay(0, -1).code, Types.Code.INVALID_CONFIGURATION, "invalid delay refused")
-	context.equal(driver.input_delay(0), 2, "invalid update is atomic")
+	for delay: int in [-1, 125, 9223372036854775803, 9223372036854775807]:
+		context.equal(session.set_input_delay(0, delay).code, Types.Code.INVALID_CONFIGURATION, "invalid expert delay %d" % delay)
+		context.equal(driver.set_input_delay(0, delay).code, Types.Code.INVALID_CONFIGURATION, "invalid driver delay %d" % delay)
+		context.equal(driver.input_delay(0), 2, "invalid update preserves delay")
+		context.equal(session.received_frames()[0], 2, "invalid update preserves latest scheduled frame")
+	context.equal(driver.step(1, Fixture.new()._samples(1)).code, Types.Code.OK, "next valid sample advances")
+	context.equal(session.received_frames()[0], 3, "next input retains the accepted delay")
 
 
 func _unconfigured(context: RefCounted) -> void:

@@ -879,9 +879,49 @@ time.sleep(60)
                 self.assertEqual(text.count(f"'pid': {pid}"), 1,
                                  f'{label} must name its escaped carrier exactly once (#381)')
 
+    # Value: protects=the joiner responds to a signal delivered to a worker; fails_when=both children run until natural exit;
+    # why_new=the process-directed test can interrupt the joiner's wait directly; seam=POSIX thread delivery
+    def test_a_signal_delivered_to_a_worker_interrupts_the_joiner(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            worker_ids = {}
+            labels = ('corrupt', 'default')
+            child = 'import pathlib, sys, time; pathlib.Path(sys.argv[1]).touch(); time.sleep(6)'
+            sender_errors = []
+
+            def operation(label, cancel):
+                worker_ids[label] = threading.get_ident()
+                owned_process.run([PYTHON, '-c', child, str(root / (label + '.ready'))],
+                                  {}, root / (label + '.log'), 15, cancel=cancel)
+
+            def signal_worker():
+                deadline = time.monotonic() + 5
+                while not all((root / (label + '.ready')).exists() for label in labels):
+                    if time.monotonic() >= deadline:
+                        sender_errors.append('the two owned children did not start')
+                        return
+                    time.sleep(0.02)
+                signal.pthread_kill(worker_ids['default'], signal.SIGTERM)
+
+            def terminate(_signum, _frame):
+                raise SystemExit(143)
+
+            previous = signal.signal(signal.SIGTERM, terminate)
+            sender = threading.Thread(target=signal_worker)
+            sender.start()
+            try:
+                with self.assertRaisesRegex(SystemExit, '^143$'):
+                    webrtc_runner.run_waves((labels,), operation)
+            finally:
+                sender.join(timeout=5)
+                signal.signal(signal.SIGTERM, previous)
+            self.assertEqual(sender_errors, [])
+            for label in labels:
+                self.assertIn('CANCELLED:', (root / (label + '.log')).read_text())
+
     def test_submission_sits_inside_the_interrupt_handler_that_cancels_the_wave(self):
         """An interrupt landing mid-submission must still cancel every handle (#398 feedback)."""
-        source = ast.parse(inspect.getsource(webrtc_runner.run_wave))
+        source = ast.parse(inspect.getsource(webrtc_runner.run_waves))
         loops = [node for node in ast.walk(source) if isinstance(node, ast.Try)]
         handler = next(node for node in loops
                        if any(isinstance(inner, ast.For) for inner in ast.walk(node))

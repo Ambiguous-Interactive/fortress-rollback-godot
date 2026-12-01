@@ -293,7 +293,8 @@ func set_input_delay(player: int, delay: int) -> Types.Result:
 		return Types.Result.new(code)
 	if player < 0 or player >= _queues.size() or player not in _config.local_players:
 		return Types.Result.new(Code.INVALID_PLAYER)
-	if delay < 0 or delay + maxi(_config.max_prediction_frames, _config.check_distance) + 2 > _config.queue_capacity:
+	var maximum: int = _config.queue_capacity - maxi(_config.max_prediction_frames, _config.check_distance) - 2
+	if delay < 0 or delay > maximum:
 		return Types.Result.new(Code.INVALID_CONFIGURATION)
 	var queue: Queue = _queues[player]
 	var added: int = delay - queue.frame_delay()

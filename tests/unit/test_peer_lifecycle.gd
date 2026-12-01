@@ -28,6 +28,7 @@ func cases() -> PackedStringArray:
 			"checksum_capacity",
 			"event_capacity",
 			"statistics",
+			"pacing_aggregate",
 			"lockstep_checksums",
 			"later_peer_expiry",
 			"minimum_mesh_checksums"
@@ -46,6 +47,10 @@ func run_case(name: String, context: RefCounted) -> void:
 		return
 	if name == "lockstep_checksums":
 		_lockstep(context)
+		context.finish()
+		return
+	if name == "pacing_aggregate":
+		_pacing_aggregate(context)
 		context.finish()
 		return
 	if name == "statistics":
@@ -620,6 +625,47 @@ func _statistics(context: RefCounted) -> void:
 		events.any(func(event: Dictionary) -> bool: return event.kind == "wait_recommendation" and event.skip_frames >= 3), true, "bounded pacing recommendation published"
 	)
 	context.equal(mesh.peers[0].network_status().frames_ahead >= 3, true, "session exposes actual sampled skew")
+
+
+# Value: protects=signed pacing maximum across multi-handle endpoints; fails_when=zero floor, summing or last endpoint wins;
+# why_new=the single-remote positive case cannot distinguish those folds; seam=encoded quality reports
+func _pacing_aggregate(context: RefCounted) -> void:
+	var fixture: RefCounted = Fixture.new()
+	var options: L.Options = L.Options.new()
+	options.time_sync_window = 1
+	var mesh: Dictionary = fixture._build(context, 6, 0, true, 128, true, false, 8, options)
+	mesh.now = 1
+	fixture._tick(context, mesh)
+	fixture._deliver(context, mesh, fixture._drain(mesh))
+	fixture._deliver(context, mesh, fixture._drain(mesh))
+	mesh.now = options.quality_report_interval_us + 1
+	for remote: int in [1, 2]:
+		context.equal(mesh.peers[remote].poll(mesh.now), I.Code.OK, "sample real report from each remote endpoint")
+	var limits: T.Limits = T.Limits.new()
+	limits.player_count = 6
+	limits.input_width = 4
+	var reports: int = 0
+	var host: RefCounted = mesh.peers[0]
+	for packet: Dictionary in fixture._drain(mesh):
+		if packet.to != 0:
+			continue
+		var decoded: T.Result = Codec.decode(packet.bytes, limits)
+		context.equal(decoded.code, T.Code.OK, "decode real report")
+		if decoded.code != T.Code.OK:
+			continue
+		if decoded.message.kind == T.Kind.QUALITY_REPORT:
+			decoded.message.frame_advantage = -10 if packet.from == 1 else -16
+			packet.bytes = Codec.encode(decoded.message, limits).bytes
+			reports += 1
+		context.equal(host.receive(packet.bytes, fixture._id(packet.from), mesh.now), I.Code.OK, "deliver encoded packet")
+	context.equal(reports, 2, "both two-handle endpoints supplied an estimate")
+	context.equal(host.step(mesh.now, fixture._inputs(mesh, 0)).code, Types.Code.OK, "sample advice for both endpoints")
+	var sampled: Dictionary = host.network_status()
+	context.equal(sampled.peers[fixture._id(1).hex_encode()].average_frame_advantage, -4, "first endpoint samples signed advice")
+	context.equal(sampled.peers[fixture._id(2).hex_encode()].average_frame_advantage, -7, "second endpoint samples lower advice")
+	context.equal(host.step(mesh.now + 1, fixture._inputs(mesh, 0)).code, Types.Code.OK, "read cached advice and advance normally")
+	context.equal(host.network_status().frames_ahead, -4, "keep the greater signed advantage without double-counting handles")
+	context.equal(host.diagnostics().frames_ahead, -4, "public projections agree on signed pacing advice")
 
 
 func _lockstep(context: RefCounted) -> void:

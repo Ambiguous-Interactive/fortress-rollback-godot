@@ -475,12 +475,19 @@ confirm through that frame within six rounds of release.
 
 The witness checks the contiguous receipt frontier on every operation. It
 counts the agreed zero-padding prefix after the first stamped sample arrives.
-At the next advance, it checks each newly confirmed boundary against a replay
-of the original rows and checks each LOAD against its saved bytes. The full
-differential comparison independently validates every callback against the
-game state. Post-wrap controls corrupt the dropped row, the released row, and
-the saved-state restore. Other controls inflate confirmation before the release,
-move the repair LOAD after the advance, and suppress it altogether.
+At the next advance, it compares each newly confirmed frame's applied input
+bytes against the original row and its state against independent replay. It
+ignores the original prediction status once the actual bytes agree and
+rejects later changes to the certified input or state. Each LOAD is checked
+against its saved bytes. The full differential comparison checks every
+callback against the actual source session.
+
+Post-wrap controls corrupt the dropped row, the released row, and the saved
+state. Other controls inflate confirmation before release, move the repair
+LOAD after the advance, and suppress it altogether. The 64-byte case also
+flips two input bits that cancel in the reference game's 32-bit fold.
+It rejects the changed bytes when it first certifies the frame and when a
+later correction tries to replace the same certified frame.
 The [wrapped checksum case](#lifecycle-observations) covers lost mismatch events.
 
 | Players and input width | Operations | Packets | Requests (Godot / Rust) | Largest packet row | Largest source compressed flight | Verified rows per endpoint |

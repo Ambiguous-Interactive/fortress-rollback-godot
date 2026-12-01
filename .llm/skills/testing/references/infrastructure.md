@@ -163,6 +163,17 @@ both must fail before constructing a successful candidate.
 Install the shipped archive as the sole source of its addon directories in a
 clean acceptance project. Copying a runtime from the checkout while separately
 installing a native library lets a binary-only package pass the game witness.
+When an installed driver adds an optional binding entry point, qualify its typed
+result with the current package and test the prior binary's capability refusal.
+For callback cancellation, let the callback report success and require dispatch
+to stop anyway. An ordinary callback failure can hide a broken cancellation guard.
+In threaded witness launchers, bound each wait before checking for interruption.
+A signal delivered to a worker can leave the main thread asleep in a long join.
+Register child cleanup before checking readiness. Hash a cell's receipt under
+its output claim, so a later run cannot replace the receipt used by the lane.
+Interrupt a cold download separately from a running browser. If foreground
+setup prepares the verified archives, run workers offline so a cache loss
+cannot start a download under their host lease.
 Exercise serialized corruption through the installed decoder and player. A mutant that
 disables a validation-status getter proves reporting only; bypass the actual comparison
 and require the corrupted-recording check to fail before claiming validation coverage.

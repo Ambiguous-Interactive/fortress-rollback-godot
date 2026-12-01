@@ -48,21 +48,40 @@ def qualify_driver(binary, addon):
         (project / "project.godot").write_text('config_version=5\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
         (project / ".godot").mkdir()
         (project / ".godot/extension_list.cfg").write_text("res://addons/fortress_native/fortress.gdextension\n")
-        script = "qualify_native_driver.gd"
-        shutil.copyfile(ROOT / "scripts" / script, project / script)
+        peer_script = "qualify_native_driver.gd"
+        sync_script = "qualify_native_sync.gd"
+        for script in (peer_script, sync_script):
+            shutil.copyfile(ROOT / "scripts" / script, project / script)
         command = [str(binary), "--headless", "--path", str(project)]
         subprocess.run(command + ["--editor", "--import", "--quit"], check=True, timeout=120)
-        command += ["--script", script]
-        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        peer_command = command + ["--script", peer_script]
+        result = subprocess.run(peer_command, capture_output=True, text=True, timeout=60)
         print(result.stdout, end="")
         if result.returncode != 0:
             raise RuntimeError(result.stderr)
-        control = subprocess.run(command + ["--", "--wrong-sample"], capture_output=True, text=True, timeout=60)
+        control = subprocess.run(peer_command + ["--", "--wrong-sample"], capture_output=True, text=True, timeout=60)
         if control.returncode != 1 or "incorrect confirmed input at frame 12" not in control.stderr:
             raise RuntimeError(f"native driver's wrong-sample control did not fail as expected: {control.stdout}\n{control.stderr}")
         diagnostic = "incorrect confirmed input at frame 12"
         print(f"Native driver control rejected: {diagnostic}")
-        return {"layouts": [line for line in result.stdout.splitlines() if line.startswith("Native driver slots=")], "negative_control": diagnostic}
+        sync = subprocess.run(command + ["--script", sync_script], capture_output=True, text=True, timeout=60)
+        print(sync.stdout, end="")
+        if sync.returncode != 0 or sync.stderr:
+            raise RuntimeError(f"native sync test failed: {sync.stderr}")
+        sync_evidence = [line for line in sync.stdout.splitlines() if line.startswith("Native sync ")]
+        expected_sync = [f"Native sync slots={players} frames=48 canonical=pass repeats=2" for players in range(2, 9)] + [
+            "Native sync control=prng result=state checksum mismatch failure_frame=2 kind=-1 step=4",
+            "Native sync control=event result=state checksum mismatch failure_frame=2 kind=-1 step=4",
+            "Native sync control=load result=game callback failed failure_frame=1 kind=1 step=3",
+            "Native sync control=cancel result=terminated failure_frame=1 kind=1 step=3",
+        ]
+        if sync_evidence != expected_sync:
+            raise RuntimeError(f"incomplete native sync test evidence: {sync_evidence}")
+        return {
+            "layouts": [line for line in result.stdout.splitlines() if line.startswith("Native driver slots=")],
+            "negative_control": diagnostic,
+            "sync_test": sync_evidence,
+        }
 
 
 def main():

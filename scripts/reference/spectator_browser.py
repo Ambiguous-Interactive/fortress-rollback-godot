@@ -2,7 +2,6 @@
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
-import hashlib
 import os
 import re
 from pathlib import Path
@@ -25,23 +24,31 @@ FILES = ['spectator_browser_scene.gd', 'spectator_browser_host.gd', 'spectator_b
          'spectator_browser_viewer.gd', 'spectator_browser_remote.gd', 'spectator_browser_replacement.gd']
 
 
-def prepare(project, engine, version, data, arch, offline, output, authored_paths, authored_before, evidence):
+def browser_archives(data, version, arch, offline):
     from web_templates import web_template_archive
 
     templates_name = f'Godot_v{version}-stable_export_templates.tpz'
     templates = web_template_archive(data['artifacts'][templates_name], templates_name, offline, CACHE, fetch)
+    browser_name = f"chromium-{data['browser']['chromium_revision']}-{arch}.zip"
+    browser = fetch(data['artifacts'][browser_name], browser_name, offline)
+    return templates, browser
+
+
+def prepare(project, engine, version, data, arch, offline, output, authored_paths, authored_before, evidence, *, cancel=None):
+    templates, browser_archive = browser_archives(data, version, arch, offline)
     environment = os.environ.copy()
-    environment['XDG_DATA_HOME'] = str(CACHE / 'godot-data')
+    environment['XDG_CACHE_HOME'] = str(project / 'engine-cache')
+    environment['XDG_CONFIG_HOME'] = str(project / 'engine-config')
+    environment['XDG_DATA_HOME'] = str(project / 'engine-data')
+    for location in ('engine-cache', 'engine-config', 'engine-data'):
+        (project / location).mkdir()
+        (project / location / '.gdignore').touch()
     directory = Path(environment['XDG_DATA_HOME']) / 'godot/export_templates' / (version + '.stable')
     directory.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(templates) as package:
         for member in package.namelist():
             if Path(member).name.startswith('web_'):
-                target = directory / Path(member).name
-                if not target.exists() or digest(target) != hashlib.sha256(package.read(member)).hexdigest():
-                    target.write_bytes(package.read(member))
-    browser_name = f"chromium-{data['browser']['chromium_revision']}-{arch}.zip"
-    browser_archive = fetch(data['artifacts'][browser_name], browser_name, offline)
+                (directory / Path(member).name).write_bytes(package.read(member))
     browser_dir = CACHE / 'verified-browser' / arch
     browser_dir.mkdir(parents=True, exist_ok=True)
     prepare_zip(browser_archive, browser_dir)
@@ -69,11 +76,11 @@ def prepare(project, engine, version, data, arch, offline, output, authored_path
     for extracted in ['sdk', 'server']:
         (project / extracted / '.gdignore').write_text('')
     base = [str(engine), '--headless', '--path', str(project)]
-    run(base + ['--editor', '--import', '--quit'], environment, output / 'browser-import.log')
+    run(base + ['--editor', '--import', '--quit'], environment, output / 'browser-import.log', cancel=cancel)
     imported = freeze_after_import(authored_paths, authored_before)
     exported = project / 'export'
     exported.mkdir()
-    run(base + ['--export-release', 'Web', str(exported / 'index.html')], environment, output / 'browser-export.log')
+    run(base + ['--export-release', 'Web', str(exported / 'index.html')], environment, output / 'browser-export.log', cancel=cancel)
     verified_sources = inventory(authored_paths)
     evidence['export_preparation_us'] += elapsed_us(export_started)
     if imported != verified_sources or tool_inventory != inventory(tools):
@@ -247,11 +254,13 @@ def page_failure(report, fault):
     return None
 
 
-def execute(runtime, url, environment, output, control, fault=None, acceptance_delay_ms=None, *, restart_control=None):
+def execute(runtime, url, environment, output, control, fault=None, acceptance_delay_ms=None, *, restart_control=None, cancel=None):
     """Include the bounded browser log tail in a failed qualification step."""
-    restart = {} if restart_control is None else {'restart_control': restart_control}
+    options = {} if restart_control is None else {'restart_control': restart_control}
+    if cancel is not None:
+        options['cancel'] = cancel
     try:
-        return _execute(runtime, url, environment, output, control, fault, acceptance_delay_ms, **restart)
+        return _execute(runtime, url, environment, output, control, fault, acceptance_delay_ms, **options)
     except ValueError as failure:
         # Escaping doubles newlines, so clipping the front of the representation
         # could discard the failure line at the end of a log: keep the tail.
@@ -287,12 +296,13 @@ def classify_browser_report(returncode, stderr, candidate, control):
     return candidate, None
 
 
-def _execute(runtime, url, environment, output, control, fault=None, acceptance_delay_ms=None, *, restart_control=None):
+def _execute(runtime, url, environment, output, control, fault=None, acceptance_delay_ms=None, *, restart_control=None, cancel=None):
     controller = ROOT / "scripts/reference/browser/spectator.cjs"
     environment = {**environment, "FORTRESS_ACCEPT_DELAY_MS": str(acceptance_delay_ms or 0)}
     if acceptance_delay_ms is not None:
         controller = controller.with_name("spectator_acceptance.cjs")
     browser_log = output / 'browser.log'
+    options = {} if cancel is None else {'cancel': cancel}
     with tempfile.TemporaryDirectory(dir=output, prefix='.phase-timings-') as temporary:
         timing_file = Path(temporary) / 'rooms.jsonl'
         environment['FORTRESS_SPECTATOR_TIMING_OUTPUT'] = str(timing_file)
@@ -300,10 +310,11 @@ def _execute(runtime, url, environment, output, control, fault=None, acceptance_
         try:
             returncode, browser_output, stderr = owned_process.run_split(
                 [environment['FORTRESS_NODE_EXECUTABLE'], str(controller), url, str(runtime)],
-                environment, browser_log, 160 if fault == LIFECYCLE else 80)
+                environment, browser_log, 160 if fault == LIFECYCLE else 80, **options)
         except subprocess.TimeoutExpired:
             raise ValueError('exported spectator browser process deadline') from None
-        browser_us = elapsed_us(started)
+        finished = time.monotonic_ns()
+        browser_us = (finished - started) // 1000
         log_error = None
         try:
             browser_log.write_text(browser_output + stderr)
@@ -323,9 +334,16 @@ def _execute(runtime, url, environment, output, control, fault=None, acceptance_
         if len(timings) != (2 if fault == LIFECYCLE else 1):
             raise ValueError('spectator browser phase room count differs')
         measured_us = room_us = 0
+        page_lifetimes = []
         for timing in timings:
-            if not isinstance(timing, dict) or set(timing) != {'browser', 'socket_wait_us'}:
+            if not isinstance(timing, dict) or set(timing) != {'browser', 'socket_wait_us', 'page_lifetimes_us'}:
                 raise ValueError('spectator timing fields differ')
+            pages = timing['page_lifetimes_us']
+            if (not isinstance(pages, list) or len(pages) != (4 if fault in REPLACEMENTS else 3)
+                    or any(not isinstance(life, list) or len(life) != 2 or any(type(mark) is not int for mark in life)
+                           or not started // 1000 <= life[0] < life[1] <= finished // 1000 for life in pages)):
+                raise ValueError('spectator page lifetimes missing or outside the browser process')
+            page_lifetimes.extend(pages)
             socket_waits = timing['socket_wait_us']
             if not isinstance(socket_waits, dict) or set(socket_waits) != {'viewer', 'seated'}:
                 raise ValueError('spectator socket waits missing')
@@ -344,7 +362,7 @@ def _execute(runtime, url, environment, output, control, fault=None, acceptance_
             raise ValueError('spectator browser phases exceed the measured process wall')
     result['phase_timings'] = {'wall_us': browser_us, 'summed_room_us': room_us,
                                'browsers': [timing['browser'] for timing in timings],
-                               'room_socket_wait_us': [timing['socket_wait_us'] for timing in timings]}
+                               'room_socket_wait_us': [timing['socket_wait_us'] for timing in timings], 'page_lifetimes_us': page_lifetimes}
     return result
 
 

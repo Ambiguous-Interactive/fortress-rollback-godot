@@ -70,8 +70,9 @@ owns the transition. The upstream crate will own the rollback engine and wire pr
 Godot retains game callbacks, the driver, and transport integration.
 
 The [migration contract](docs/native-backend-migration.md) records the native
-API, input schemas and migration paths. Qualify the driver, live transports
-and prebuilt packages before switching the default. Each package installs the
+API, input schemas and migration paths. Use [packaged local sync tests](docs/native-backend-migration.md#session-boundary)
+to verify game state capture. Qualify live transports and prebuilt packages
+before switching the default. Each package installs the
 GDScript runtime and its target-specific extension together. Remove each superseded GDScript
 runtime path when its replacement passes acceptance. Retain the end-to-end
 tests for supported behavior. The epics below track the existing port until
@@ -113,7 +114,7 @@ already implemented but awaiting closure evidence still belongs to its issue.
 
 | Track | Remaining outcome | Issues |
 | --- | --- | --- |
-| Native backend | Qualify live transports and packages, then retire covered runtime paths | [#444](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/444), [#452](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/452) |
+| Native backend | Qualify live transports, exported sync tests and packages, then retire covered runtime paths | [#444](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/444), [#627](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/627), [#452](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/452) |
 | Coordinated drop | Qualify [confirmed-history protection](docs/peer-lifecycle.md#the-coordinated-drop) and satisfy the release, model and simulated-peer prerequisites | [#48](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/48) |
 | Replay and recording | Qualify recording and replay for supported release using the [source and browser witnesses](docs/oracle-replay.md) | [#45](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/45) |
 | Spectators | Finish release and semantic qualification, then add redundant hosts | [#47](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/47), [#49](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/49) |

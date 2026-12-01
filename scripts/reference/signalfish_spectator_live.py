@@ -13,6 +13,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 
 from fetch import CACHE, ROOT, digest, fetch, load_manifest
@@ -22,9 +23,11 @@ from signalfish_probe import inventory
 from signalfish_live_probe import (build_cargo, extract, source_inventory, validate_build_receipt, wait_ready)
 from spectator_control import Control
 import host_capacity
+import owned_process
 import spectator_browser
 from browser.phase_timings import elapsed_us
 from browser.webrtc_import import freeze_after_import
+from browser.webrtc_runner import cancel_on_interrupt, run_waves
 
 FILES = ['signalfish_spectator_live.gd', 'spectator_live_game.gd']
 MARKER = 'FORTRESS_LIVE_SPECTATOR_RESULT '
@@ -32,6 +35,7 @@ FAILURE = 'FORTRESS_LIVE_SPECTATOR_FAILED '
 DEPARTURE = 'FORTRESS_LIVE_SPECTATOR_DEPARTURE '
 LATE_SIGNALS = spectator_browser.LATE_SIGNALS
 LOGS = ['server.log', 'native.log', 'browser-import.log', 'browser-export.log', 'browser.log']
+_RELAY_PORT_LOCK = threading.Lock()
 
 
 def validate_result(returncode, output):
@@ -75,10 +79,15 @@ def validate_departure(returncode, output, departure):
     return result
 
 
-def verify_engine(engine, data, offline):
+def linux_architecture():
     arch = {'aarch64': 'arm64', 'x86_64': 'x86_64'}.get(platform.machine())
     if platform.system() != 'Linux' or arch is None:
-        raise ValueError('native spectator witness supports Linux arm64/x86_64')
+        raise ValueError('spectator witness supports Linux arm64/x86_64')
+    return arch
+
+
+def verify_engine(engine, data, offline):
+    arch = linux_architecture()
     actual = digest(engine)
     versions = [data['godot']['minimum'], data['godot']['current_stable']]
     # Try the editor's own archive first. The digest comparison below decides its identity.
@@ -92,7 +101,7 @@ def verify_engine(engine, data, offline):
     raise ValueError('supplied Godot bytes do not match either pinned editor')
 
 
-def main():
+def parse_args(argv):
     parser = OwnedReceiptParser(description=__doc__, receipt='spectator-live.json')
     parser.add_argument('--godot', required=True)
     parser.add_argument('--server', required=True, type=Path)
@@ -107,7 +116,7 @@ def main():
     parser.add_argument('--acceptance-delay-ms', type=int)
     parser.add_argument('--browser-fault', choices=[*spectator_browser.ADMISSION_FAILURES, 'viewer-departure', 'host-departure',
                                                      *spectator_browser.REPLACEMENTS, spectator_browser.LIFECYCLE])
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.acceptance_delay_ms is not None and (not args.browser_viewer or not 1 <= args.acceptance_delay_ms <= 5000):
         parser.error('--acceptance-delay-ms requires browser viewing and a hold from 1 through 5000 ms')
     if args.acceptance_delay_ms is not None and args.browser_fault in [*spectator_browser.ADMISSION_FAILURES, spectator_browser.LIFECYCLE]:
@@ -118,9 +127,56 @@ def main():
         parser.error('--late-signal cannot be combined with --browser-fault')
     if args.browser_fault and not args.browser_viewer:
         parser.error('--browser-fault requires --browser-viewer')
+    return parser, args
+
+
+def prepare_browser_downloads(data, version=None, *, godot=None):
+    for name in ('sdk', 'server'):
+        fetch(data['sources'][name]['archive'], name + '.tar.gz')
+    if version is None:
+        _, version = verify_engine(resolve_engine(godot), data, False)
+    spectator_browser.browser_archives(data, version, linux_architecture(), False)
+
+
+def attempt_evidence(args):
+    return {'schema_version': 1, 'negative_control': args.late_signal, 'departure': args.departure,
+            'browser_viewer': args.browser_viewer, 'browser_fault': args.browser_fault,
+            'acceptance_delay_ms': args.acceptance_delay_ms, 'python_version': sys.version, 'phase': 'setup'}
+
+
+def main(argv=None):
+    parser, args = parse_args(argv)
+    if not args.browser_viewer:
+        run_claimed(parser, args)
+        return
+    args.output.mkdir(parents=True, exist_ok=True)
+    receipt = args.output / 'spectator-live.json'
+    with parser.claim_output(args.output), cancel_on_interrupt():
+        pending = {'passed': False, 'failure': 'in_progress'}
+        try:
+            publish(receipt, pending)
+            if not args.offline:
+                prepare_browser_downloads(load_manifest(), godot=args.godot)
+            run_waves((('spectator',),), lambda _cell, cancel: run(args, cancel), inline_single=False)
+        except BaseException as failure:
+            try:
+                if json.loads(receipt.read_text()) == pending:
+                    publish(receipt, {'passed': False, 'failure': str(failure) or type(failure).__name__, **attempt_evidence(args), 'logs': {}})
+            except (OSError, ValueError) as diagnostic_failure:
+                failure.add_note(f'could not finalize pending spectator receipt: {diagnostic_failure}')
+            raise
+
+
+def run_cell(argv, cancel, *, shared_host=False):
+    parser, args = parse_args(argv)
+    return run_claimed(parser, args, cancel, shared_host=shared_host)
+
+
+def run_claimed(parser, args, cancel=None, *, shared_host=False):
     args.output.mkdir(parents=True, exist_ok=True)
     with parser.claim_output(args.output):
-        run(args)
+        report = run(args, cancel, shared_host=shared_host)
+        return report, digest(args.output / 'spectator-live.json')
 
 
 def publish(receipt, report):
@@ -135,7 +191,7 @@ def publish(receipt, report):
             pending.unlink(missing_ok=True)
 
 
-def retire_server(server):
+def retire_native_relay(server):
     server.terminate()
     try:
         server.wait(timeout=5)
@@ -151,13 +207,11 @@ def retire(failures, owner, close):
         failures.append((owner, failure))
 
 
-def run(args):
+def run(args, cancel=None, *, shared_host=False):
     started = time.monotonic_ns()
     receipt = args.output / 'spectator-live.json'
     publish(receipt, {'passed': False, 'failure': 'in_progress'})
-    evidence = {'schema_version': 1, 'negative_control': args.late_signal, 'departure': args.departure,
-                'browser_viewer': args.browser_viewer, 'browser_fault': args.browser_fault,
-                'acceptance_delay_ms': args.acceptance_delay_ms, 'python_version': sys.version, 'phase': 'setup'}
+    evidence = attempt_evidence(args)
     cleanup_failures = []
     started_logs = []
     try:
@@ -165,8 +219,12 @@ def run(args):
             (args.output / name).unlink(missing_ok=True)
             started_logs.append(name)
         with ExitStack() as scratch:
-            scratch.callback(retire, cleanup_failures, 'host_capacity', host_capacity.release)
-            witness(args, evidence, cleanup_failures, scratch)
+            if not shared_host:
+                scratch.callback(retire, cleanup_failures, 'host_capacity', host_capacity.release)
+                if not host_capacity.acquire_when_free('live-spectator-witness', 900,
+                                                       check_cancel=cancel.refuse_cancelled if cancel else None):
+                    raise ValueError('development host stayed busy before spectator witness')
+            witness(args, evidence, cleanup_failures, scratch, cancel)
         evidence['phase'] = 'cleanup'
         if cleanup_failures:
             raise cleanup_failures[0][1]
@@ -175,7 +233,8 @@ def run(args):
                             if name == 'server.log' or name.startswith('browser') == args.browser_viewer}
         if args.browser_viewer:
             evidence['witness_wall_us'] = elapsed_us(started)
-        publish(receipt, {'passed': True, **{key: value for key, value in evidence.items() if key != 'phase'}})
+        report = {'passed': True, **{key: value for key, value in evidence.items() if key != 'phase'}}
+        publish(receipt, report)
     except BaseException as failure:
         summary = {'passed': False, 'failure': str(failure) or type(failure).__name__, **evidence}
         if isinstance(failure, spectator_browser.BrowserFailure):
@@ -203,20 +262,22 @@ def run(args):
         except Exception as error:
             failure.add_note(f'could not publish terminal spectator receipt: {error}')
         raise
-    print(json.dumps({'passed': True, 'receipt': str(receipt), 'result': evidence['result']}))
+    print(json.dumps({'passed': True, 'receipt': str(receipt), 'result': evidence['result']}), flush=True)
+    return report
 
 
-def witness(args, evidence, cleanup_failures, scratch):
-    if not host_capacity.acquire_when_free('live-spectator-witness', 900):
-        raise ValueError('development host stayed busy before spectator witness')
+def witness(args, evidence, cleanup_failures, scratch, cancel=None):
+    if cancel is not None:
+        cancel.refuse_cancelled()
     data = load_manifest()
     sdk = data['sources']['sdk']
     server_pin = data['sources']['server']
     evidence.update(sdk_revision=sdk['revision'], server_revision=server_pin['revision'])
-    sdk_archive = fetch(sdk['archive'], 'sdk.tar.gz', args.offline)
-    server_archive = fetch(server_pin['archive'], 'server.tar.gz', args.offline)
+    offline = args.offline or args.browser_viewer
+    sdk_archive = fetch(sdk['archive'], 'sdk.tar.gz', offline)
+    server_archive = fetch(server_pin['archive'], 'server.tar.gz', offline)
     engine = resolve_engine(args.godot)
-    engine_archive, engine_version = verify_engine(engine, data, args.offline)
+    engine_archive, engine_version = verify_engine(engine, data, offline)
     evidence['engine_version'] = engine_version
     server_binary = args.server.resolve()
     builder_files = {'builder': ROOT / 'scripts/reference/signalfish_build_server.py', 'fetch': ROOT / 'scripts/reference/fetch.py',
@@ -227,7 +288,7 @@ def witness(args, evidence, cleanup_failures, scratch):
                'server_archive': server_archive, 'launcher': Path(__file__).resolve(), 'control': ROOT / 'scripts/reference/spectator_control.py',
                'pins': ROOT / 'docs/reference/pins.json', 'engine_archive': engine_archive,
                'python': Path(sys.executable).resolve(), 'build_receipt': args.build_receipt, 'build_log': args.build_receipt.parent / 'build.log',
-               'host_capacity': ROOT / 'scripts/host_capacity.py'}
+               'host_capacity': ROOT / 'scripts/host_capacity.py', 'owned_process': ROOT / 'scripts/reference/owned_process.py'}
     sources.update({'build_' + name: path for name, path in builder_files.items()})
     if args.browser_viewer:
         sources.update({name: ROOT / 'scripts/reference' / name for name in spectator_browser.FILES})
@@ -235,12 +296,12 @@ def witness(args, evidence, cleanup_failures, scratch):
         sources['phase_timings'] = ROOT / 'scripts/reference/browser/phase_timings.py'
         sources['browser_lifecycle'] = ROOT / 'scripts/reference/spectator_lifecycle.py'
         sources['browser_controller'] = ROOT / 'scripts/reference/browser/spectator.cjs'
+        sources['browser_runner'] = ROOT / 'scripts/reference/browser/webrtc_runner.py'
         if args.acceptance_delay_ms is not None:
             sources['acceptance_controller'] = ROOT / 'scripts/reference/browser/spectator_acceptance.cjs'
         sources['import_freezer'] = ROOT / 'scripts/reference/browser/webrtc_import.py'
         sources['godot_smoke'] = ROOT / 'scripts/reference/godot_smoke.py'
         sources['web_templates'] = ROOT / 'scripts/reference/web_templates.py'
-        sources['owned_process'] = ROOT / 'scripts/reference/owned_process.py'
     for helper in ['engine_path.py', 'local_ownership.py', 'receipt_arguments.py', 'signalfish_live_probe.py', 'signalfish_probe.py', 'run.py']:
         sources['helper/' + helper] = ROOT / 'scripts/reference' / helper
     sources.update({name: ROOT / 'scripts/reference' / name for name in FILES})
@@ -272,7 +333,8 @@ def witness(args, evidence, cleanup_failures, scratch):
         evidence['export_preparation_us'] = elapsed_us(preparing_export)
     (project / 'project.godot').write_text('config_version=5\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
     config = json.loads((server_source / 'config.example.json').read_text())
-    with socket.socket() as selection:
+    selection = scratch.enter_context(socket.socket())
+    with _RELAY_PORT_LOCK:
         selection.bind(('127.0.0.1', 0))
         port = selection.getsockname()[1]
     config['port'] = port
@@ -296,13 +358,13 @@ def witness(args, evidence, cleanup_failures, scratch):
     with ExitStack() as resources:
         if args.browser_viewer:
             evidence['phase'] = 'export'
-            arch = {'aarch64': 'arm64', 'x86_64': 'x86_64'}[platform.machine()]
+            arch = linux_architecture()
             template_name = f'Godot_v{engine_version}-stable_export_templates.tpz'
             template_artifacts[template_name] = data['artifacts'][template_name]
             evidence['template_artifacts'] = template_artifacts
             try:
                 exported, browser_environment, browser_sources = spectator_browser.prepare(
-                    project, engine, engine_version, data, arch, args.offline, args.output, authored_paths, staged_authored, evidence)
+                    project, engine, engine_version, data, arch, offline, args.output, authored_paths, staged_authored, evidence, cancel=cancel)
             except Exception as failure:
                 partial_export = project / 'export'
                 if partial_export.is_dir():
@@ -321,11 +383,15 @@ def witness(args, evidence, cleanup_failures, scratch):
             before = expanded
             evidence['sources'] = before
             evidence.pop('browser_tools', None)
-            export_server = spectator_browser.ExportServer(exported)
+            with _RELAY_PORT_LOCK:
+                export_server = spectator_browser.ExportServer(exported)
             resources.callback(retire, cleanup_failures, 'export', export_server.close)
             export_server.start()
+        if cancel is not None:
+            cancel.refuse_cancelled()
         evidence['phase'] = 'startup'
-        control = Control(allowed_origin=export_server.url if export_server else None)
+        with _RELAY_PORT_LOCK:
+            control = Control(allowed_origin=export_server.url if export_server else None)
         resources.callback(retire, cleanup_failures, 'control', control.close)
         url = control.start()
         runtime = {'endpoint': f'ws://127.0.0.1:{port}/v3/ws', 'control': url, 'host_token': control.host_token,
@@ -339,7 +405,8 @@ def witness(args, evidence, cleanup_failures, scratch):
                 runtime['late_signal'] = args.late_signal
         restart_control = None
         if args.browser_fault == spectator_browser.LIFECYCLE:
-            restart_control = Control(allowed_origin=export_server.url)
+            with _RELAY_PORT_LOCK:
+                restart_control = Control(allowed_origin=export_server.url)
             resources.callback(retire, cleanup_failures, 'restart_control', restart_control.close)
             runtime['restart'] = {
                 'endpoint': runtime['endpoint'], 'control': restart_control.start(), 'host_token': restart_control.host_token,
@@ -364,14 +431,24 @@ def witness(args, evidence, cleanup_failures, scratch):
         environment = {'PATH': os.environ.get('PATH', ''), 'SIGNAL_FISH_CONFIG_JSON': json.dumps(config), 'RUST_LOG': 'error'}
         server_log = (args.output / 'server.log').open('wb')
         resources.callback(retire, cleanup_failures, 'relay_log', server_log.close)
-        server = subprocess.Popen([str(server_binary)], env=environment, stdout=server_log, stderr=subprocess.STDOUT)
-        resources.callback(retire, cleanup_failures, 'relay', lambda: retire_server(server))
-        wait_ready(server, port)
+        with _RELAY_PORT_LOCK:
+            if cancel is not None:
+                cancel.refuse_cancelled()
+            selection.close()
+            command = [str(server_binary)]
+            if args.browser_viewer:
+                server, token = owned_process.spawn(command, environment, stdout=server_log, stderr=subprocess.STDOUT)
+                resources.callback(retire, cleanup_failures, 'relay', lambda: owned_process.finish(server, token))
+            else:
+                # The native probe supervisor terminates the shared process group.
+                server = subprocess.Popen(command, env=environment, stdout=server_log, stderr=subprocess.STDOUT)
+                resources.callback(retire, cleanup_failures, 'relay', lambda: retire_native_relay(server))
+            wait_ready(server, port, check_cancel=cancel.refuse_cancelled if cancel is not None else None)
         evidence['phase'] = 'browser' if args.browser_viewer else 'native'
         if args.browser_viewer:
             result = spectator_browser.execute(
                 runtime_path, export_server.url, browser_environment, args.output, control,
-                args.browser_fault or args.late_signal, args.acceptance_delay_ms, restart_control=restart_control)
+                args.browser_fault or args.late_signal, args.acceptance_delay_ms, restart_control=restart_control, cancel=cancel)
             if (not args.late_signal and args.browser_fault not in [*spectator_browser.ADMISSION_FAILURES, spectator_browser.LIFECYCLE]
                     and (control.received < 1 or control.done is None)):
                 raise ValueError('browser authenticated acceptance or completion missing')

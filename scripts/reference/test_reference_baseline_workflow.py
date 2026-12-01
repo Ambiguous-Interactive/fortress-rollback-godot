@@ -221,16 +221,24 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
                   patch.object(transport, 'load_manifest', return_value=manifest), patch.object(transport, 'fetch'),
                   patch.object(transport, 'extract', return_value=Path(temporary) / 'verified-server'),
                   patch.object(transport, 'prepare_editor', return_value=Path(temporary) / 'godot') as prepare,
-                  patch.object(transport.subprocess, 'run') as run):
+                  patch.object(transport.subprocess, 'run') as run,
+                  patch.object(transport, 'run_spectator_lane') as spectator):
                 transport.main()
                 prepare.assert_called_once_with(manifest, version)
-                self.assertEqual(run.call_count, count)
+                commands = [call.args[0] for call in run.call_args_list]
+                if part == 'spectator-late':
+                    spectator.assert_called_once()
+                    arguments, results, pin, jobs, data = spectator.call_args.args
+                    self.assertIs(data, manifest)
+                    self.assertEqual((results, pin, jobs), (Path(temporary) / 'results', version, 1))
+                    commands.extend([sys.executable, str(transport.REFERENCE / launcher), *command] for command in arguments.values())
+                self.assertEqual(len(commands), count)
+                self.assertTrue(all(call.kwargs['check'] for call in run.call_args_list))
                 signals = []
                 replacement_flags = []
                 positive_flags = {}
                 spectator_options = {'--browser-viewer', '--browser-fault', '--acceptance-delay-ms', '--late-signal'}
-                for call in run.call_args_list:
-                    command = call.args[0]
+                for command in commands:
                     if part == 'spectator-late':
                         output = Path(command[command.index('--output') + 1]).name
                         cell = output.removeprefix(f'spectator-browser-{version}-')
@@ -255,7 +263,6 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
                     self.assertEqual(Path(command[1]).name, launcher)
                     self.assertEqual(command[command.index('--godot') + 1], str(Path(temporary) / 'godot'))
                     self.assertEqual(command[command.index('--server-source') + 1], str(Path(temporary) / 'verified-server'))
-                    self.assertTrue(call.kwargs['check'])
                 expected = ['spectator_join_failed', 'spectator_left', 'spectator_disconnected'] if part == 'spectator-late' else []
                 self.assertCountEqual(signals, expected)
                 if part == 'spectator-late':
@@ -264,6 +271,37 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
                                                       'lifecycle': ['--browser-viewer', '--browser-fault', 'lifecycle']})
                 if part == 'admission':
                     self.assertCountEqual(replacement_flags, ['viewer-replacement', 'host-replacement'])
+
+    # Value: protects=the spectator-only experiment runs two whole cells per wave; fails_when=overlap changes the inventory or exceeds two cells;
+    # why_new=the serial entry point does not exercise a wave; seam=lane plan
+    def test_spectator_late_wave_preserves_cell_inventory(self):
+        import qualification_transport as transport
+        cells = transport.SPECTATORS['spectator-late']
+        self.assertEqual(transport.spectator_waves(cells, 1), tuple((cell,) for cell in cells))
+        self.assertEqual(transport.spectator_waves(cells, 2), (cells[:2], cells[2:4], cells[4:]))
+        self.assertEqual(transport.peak_pages([(1, 3), (2, 4), (2, 3), (3, 5)]), 3)
+
+
+    # Value: protects=qualification prefetch precedes the leased wave; fails_when=download failure keeps a prior successful lane or dispatches workers;
+    # why_new=the mocked CLI inventory only checks lane selection; seam=qualification receipt
+    def test_spectator_lane_records_foreground_download_failure(self):
+        import json
+        import qualification_transport as transport
+
+        with tempfile.TemporaryDirectory() as temporary:
+            results = Path(temporary)
+            output = results / 'spectator-late-4.3'
+            output.mkdir()
+            receipt = output / 'spectator-lane.json'
+            receipt.write_text('{"passed": true}')
+            manifest = transport.load_manifest()
+            with (patch.object(transport, 'prepare_browser_downloads', side_effect=FileNotFoundError('template unavailable')) as prepare,
+                  patch.object(transport, '_run_spectator_lane') as wave):
+                with self.assertRaisesRegex(FileNotFoundError, 'template unavailable'):
+                    transport.run_spectator_lane({}, results, '4.3', 2, manifest)
+            prepare.assert_called_once_with(manifest, '4.3')
+            wave.assert_not_called()
+            self.assertEqual(json.loads(receipt.read_text()), {'passed': False, 'failure': 'template unavailable'})
 
     def test_parallel_browser_preparation_requires_each_pinned_archive(self):
         import qualification_transport as transport
