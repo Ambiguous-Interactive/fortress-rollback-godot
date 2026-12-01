@@ -101,8 +101,13 @@ def qualify_case(args, row, editor, pins, checkout, output, summary):
     command = common + ['--seed', seed, '--players', str(players), '--output', str(directory)]
     regenerate = ['python3', 'scripts/oracle/nightly_p2p.py', '--version', args.version, '--players', str(players),
                   '--output', f'{replay_output}-generated']
+    scenario = case_artifacts(directory, f'mesh_{players}_mixed_fault_wrap')['scenario_sha256']
+    replay = shlex.join(['python3', *common[1:]])
+    replay += f' --scenario "$artifact/{scenario.relative_to(output)}" --output {shlex.quote(replay_output)}'
     summary.extend((f'\n### {players} players, seed {seed}\n', 'Regenerate the schedule from the recorded checkout.',
-                    f'\n```sh\n{shlex.join(regenerate)}\n```'))
+                    f'\n```sh\n{shlex.join(regenerate)}\n```',
+                    'If the artifact contains the saved schedule, set `artifact` to its unpacked directory and replay with the pinned tools.',
+                    f'\n```sh\n(cd "$artifact" && sha256sum -c SHA256SUMS) && \\\n  {replay}\n```'))
     status_line = len(summary)
     summary.append(f'\nWorkload started. See `players-{players}/launch.log` for any retained output.')
     checkpoint(output, summary)
@@ -120,14 +125,6 @@ def qualify_case(args, row, editor, pins, checkout, output, summary):
         summary[status_line] = '\nPassed on both fresh Rust and Godot runs.'
         print(f'{players} players, seed {seed}: verified', flush=True)
         passed = True
-    scenario = case_artifacts(directory, f'mesh_{players}_mixed_fault_wrap')['scenario_sha256']
-    if scenario.is_file():
-        # Download and unpack with the manifest intact. The exact observed schedule can be
-        # replayed even if a later generator changes. The CLI consumes two fresh runs.
-        prefix = shlex.join(['python3', *common[1:]])
-        formatted = f'{prefix} --scenario "$artifact/{scenario.relative_to(output)}" --output {shlex.quote(replay_output)}'
-        summary.extend(('Set `artifact` to the unpacked artifact path. After preparing the pinned tools, replay the saved schedule.',
-                        f'\n```sh\n(cd "$artifact" && sha256sum -c SHA256SUMS) && \\\n  {formatted}\n```'))
     checkpoint(output, summary)
     return passed
 

@@ -54,6 +54,7 @@ sys.exit(nightly.main())
             summary = (output / 'summary.md').read_text()
             self.assertIn('2 players, seed 3', summary)
             self.assertIn('--players 2', summary)
+            self.assertIn('--scenario "$artifact/players-2/mesh_2_mixed_fault_wrap-scenario.json"', summary)
             self.assertIn('Workload started.', summary)
             self.assertNotIn('Passed on both fresh', summary)
 

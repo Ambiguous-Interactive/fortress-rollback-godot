@@ -180,10 +180,9 @@ func _operation(op: Dictionary, index: int) -> bool:
 			return false
 		player = packets[op.packet].to
 	var peer: RefCounted = peers[player]
-	var pre_status: Types.Status = peer.status()
-	var before: int = pre_status.current_frame
-	var has_lifecycle: bool = scenario_settings.has("lifecycle")
-	var pre_state: String = games[player].game.bytes().hex_encode() if has_lifecycle else ""
+	var before: int = peer.status().current_frame
+	var pre_state: String = games[player].game.bytes().hex_encode()
+	var pre_confirmed: int = peer.status().confirmed_frame
 	var code: int = 0
 	var error: Variant = null
 	match op.kind:
@@ -231,14 +230,13 @@ func _operation(op: Dictionary, index: int) -> bool:
 	var game: RefCounted = games[player]
 	observed_events.clear()
 	var extensions: Array[Dictionary] = _events(peer)
-	var post_status: Types.Status = peer.status()
 	records.append(
 		{
 			"index": index,
 			"peer": player,
 			"frame_before": before,
-			"frame_after": post_status.current_frame,
-			"confirmed_frame": post_status.confirmed_frame,
+			"frame_after": peer.status().current_frame,
+			"confirmed_frame": peer.status().confirmed_frame,
 			"error": error,
 			"requests": game.requests.duplicate(true),
 			"events": observed_events.duplicate(true),
@@ -247,9 +245,9 @@ func _operation(op: Dictionary, index: int) -> bool:
 			"state": game.game.bytes().hex_encode()
 		}
 	)
-	if has_lifecycle:
+	if scenario_settings.has("lifecycle"):
 		records[-1].pre_state = pre_state
-		records[-1].pre_confirmed = pre_status.confirmed_frame
+		records[-1].pre_confirmed = pre_confirmed
 		records[-1].metrics = Lifecycle.metrics(peer, player, peers.size(), op.now_us)
 	game.requests.clear()
 	# The observer does not export endpoint diagnostics. Release their bounded queue after each operation.
