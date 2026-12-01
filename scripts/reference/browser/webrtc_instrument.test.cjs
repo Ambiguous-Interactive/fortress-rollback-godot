@@ -1497,8 +1497,10 @@ test('each retained plan retires the previous link before acknowledgment', () =>
       const replacement = new window.RTCPeerConnection();
       const links = [1, 2, 3].map(id => replacement.createDataChannel('link', { id }));
       assert.equal(window.fortressObservePlanStage(stage), false);
-      previous.connection.connectionState = 'closed';
+      if (stage === 2) previous.connection.connectionState = 'closed';
+      else for (const channel of previous.channels) channel.close();
       assert.equal(window.fortressObservePlanStage(stage), false);
+      previous.connection.connectionState = 'closed';
       for (const channel of previous.channels) channel.close();
       for (const channel of links) channel.readyState = 'connecting';
       assert.equal(window.fortressObservePlanStage(stage), true);
