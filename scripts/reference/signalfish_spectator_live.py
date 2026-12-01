@@ -126,12 +126,20 @@ def parse_args(argv):
 
 
 def main(argv=None):
-    with cancel_on_interrupt():
-        run_waves((('spectator',),), lambda _cell, cancel: run_cell(argv, cancel), inline_single=False)
-
-
-def run_cell(argv, cancel=None, *, shared_host=False):
     parser, args = parse_args(argv)
+    if not args.browser_viewer:
+        run_claimed(parser, args)
+        return
+    with cancel_on_interrupt():
+        run_waves((('spectator',),), lambda _cell, cancel: run_claimed(parser, args, cancel), inline_single=False)
+
+
+def run_cell(argv, cancel, *, shared_host=False):
+    parser, args = parse_args(argv)
+    return run_claimed(parser, args, cancel, shared_host=shared_host)
+
+
+def run_claimed(parser, args, cancel=None, *, shared_host=False):
     args.output.mkdir(parents=True, exist_ok=True)
     with parser.claim_output(args.output):
         report = run(args, cancel, shared_host=shared_host)
@@ -247,6 +255,7 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
         sources['phase_timings'] = ROOT / 'scripts/reference/browser/phase_timings.py'
         sources['browser_lifecycle'] = ROOT / 'scripts/reference/spectator_lifecycle.py'
         sources['browser_controller'] = ROOT / 'scripts/reference/browser/spectator.cjs'
+        sources['browser_runner'] = ROOT / 'scripts/reference/browser/webrtc_runner.py'
         if args.acceptance_delay_ms is not None:
             sources['acceptance_controller'] = ROOT / 'scripts/reference/browser/spectator_acceptance.cjs'
         sources['import_freezer'] = ROOT / 'scripts/reference/browser/webrtc_import.py'
