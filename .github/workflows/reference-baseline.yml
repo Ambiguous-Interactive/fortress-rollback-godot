@@ -5,6 +5,10 @@ name: Reference Baseline
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      spectator_compare:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,7 +17,7 @@ jobs:
   contracts:
     name: Reference negative controls
     runs-on: ubuntu-24.04
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.spectator_compare
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
@@ -24,6 +28,7 @@ jobs:
       - run: make test-oracle
 
   rust:
+    if: ${{ !inputs.spectator_compare }}
     name: Pinned Rust reference
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -60,6 +65,7 @@ jobs:
           if-no-files-found: error
 
   ownership:
+    if: ${{ !inputs.spectator_compare }}
     name: Native and Chromium snapshot ownership ${{ matrix.version }}${{ matrix.suffix }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -130,6 +136,7 @@ jobs:
           if-no-files-found: error
 
   godot:
+    if: ${{ !inputs.spectator_compare }}
     name: Godot ${{ matrix.version }} and Chromium ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -333,7 +340,9 @@ jobs:
           if-no-files-found: error
 
   signalfish:
-    name: SignalFish relay and Chromium WebRTC ${{ matrix.version }} ${{ matrix.part }}
+    name: >-
+      SignalFish relay and Chromium WebRTC ${{ matrix.version }} ${{ matrix.part }}${{
+      inputs.spectator_compare && format(' width {0}', matrix.spectator_jobs) || '' }}
     needs: server
     runs-on: ubuntu-24.04
     timeout-minutes: 180
@@ -343,6 +352,21 @@ jobs:
         version: ["4.3", "4.7.2"]
         part: [clean, faults, mixed, mixed-default, mixed-close, departures, admission, spectator-late, online, native]
         pair: [chromium]
+        spectator_jobs: [1]
+        exclude:
+          - part: ${{ inputs.spectator_compare && 'clean' || 'unused' }}
+          - part: ${{ inputs.spectator_compare && 'faults' || 'unused' }}
+          - part: ${{ inputs.spectator_compare && 'mixed' || 'unused' }}
+          - part: ${{ inputs.spectator_compare && 'mixed-default' || 'unused' }}
+          - part: ${{ inputs.spectator_compare && 'mixed-close' || 'unused' }}
+          - part: ${{ inputs.spectator_compare && 'departures' || 'unused' }}
+          - part: ${{ inputs.spectator_compare && 'admission' || 'unused' }}
+          - part: ${{ inputs.spectator_compare && 'online' || 'unused' }}
+          - part: ${{ inputs.spectator_compare && 'native' || 'unused' }}
+        include: >-
+          ${{ fromJSON(inputs.spectator_compare &&
+          '[{"version":"4.3","part":"spectator-late","pair":"chromium","spectator_jobs":2},
+          {"version":"4.7.2","part":"spectator-late","pair":"chromium","spectator_jobs":2}]' || '[]') }}
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-python@v7.1.0
@@ -399,18 +423,22 @@ jobs:
           wait "$preparing"
           trap - EXIT
       - name: Verify transport witnesses on the pinned engine
-        run: python3 scripts/reference/qualification_transport.py --version "${{ matrix.version }}" --part "${{ matrix.part }}"
+        run: >-
+          python3 scripts/reference/qualification_transport.py --version "${{ matrix.version }}" --part "${{ matrix.part }}"
+          --spectator-jobs "${{ matrix.spectator_jobs }}"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: signalfish-live-reference-results-${{ matrix.version }}-${{ matrix.part }}
+          name: >-
+            signalfish-live-reference-results-${{ matrix.version }}-${{ matrix.part }}${{
+            inputs.spectator_compare && format('-width-{0}', matrix.spectator_jobs) || '' }}
           path: .cache/reference/results/
           if-no-files-found: error
 
   qualification:
     name: Verify qualification families
     needs: [contracts, rust, ownership, godot, server, signalfish]
-    if: always()
+    if: always() && !inputs.spectator_compare
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
