@@ -158,6 +158,15 @@ def publish(receipt, report):
             pending.unlink(missing_ok=True)
 
 
+def retire_native_relay(server):
+    server.terminate()
+    try:
+        server.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        server.kill()
+        server.wait(timeout=5)
+
+
 def retire(failures, owner, close):
     try:
         close()
@@ -394,8 +403,14 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
             if cancel is not None:
                 cancel.refuse_cancelled()
             selection.close()
-            server, token = owned_process.spawn([str(server_binary)], environment, stdout=server_log, stderr=subprocess.STDOUT)
-            resources.callback(retire, cleanup_failures, 'relay', lambda: owned_process.finish(server, token))
+            command = [str(server_binary)]
+            if args.browser_viewer:
+                server, token = owned_process.spawn(command, environment, stdout=server_log, stderr=subprocess.STDOUT)
+                resources.callback(retire, cleanup_failures, 'relay', lambda: owned_process.finish(server, token))
+            else:
+                # The native probe supervisor terminates the shared process group.
+                server = subprocess.Popen(command, env=environment, stdout=server_log, stderr=subprocess.STDOUT)
+                resources.callback(retire, cleanup_failures, 'relay', lambda: retire_native_relay(server))
             wait_ready(server, port, check_cancel=cancel.refuse_cancelled if cancel is not None else None)
         evidence['phase'] = 'browser' if args.browser_viewer else 'native'
         if args.browser_viewer:

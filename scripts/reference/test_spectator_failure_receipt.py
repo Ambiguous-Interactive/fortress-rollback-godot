@@ -125,6 +125,7 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                 control.close.side_effect = lambda: close('control')
                 relay = mock.Mock()
                 relay.poll.return_value = None
+                relay.wait.side_effect = lambda timeout: close('relay')
                 identity = 'ab' * 32
                 staged = {'launcher': identity, 'web_export/index.pck': identity}
                 sources = {**staged, 'server': identity, 'build_log': identity}
@@ -169,7 +170,8 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                 stack.enter_context(mock.patch.object(launcher.host_capacity, 'release', side_effect=lambda: close('host_capacity')))
                 bind_error = OSError(reason) if outcome == 'control-bind' else None
                 stack.enter_context(mock.patch.object(launcher, 'Control', side_effect=bind_error, return_value=control))
-                stack.enter_context(mock.patch.object(launcher.owned_process, 'spawn', return_value=(relay, 'token')))
+                native_relay = stack.enter_context(mock.patch.object(launcher.subprocess, 'Popen', return_value=relay))
+                browser_relay = stack.enter_context(mock.patch.object(launcher.owned_process, 'spawn', return_value=(relay, 'token')))
                 stack.enter_context(mock.patch.object(launcher.owned_process, 'finish', side_effect=lambda _process, _token: close('relay')))
                 stack.enter_context(mock.patch.object(spectator_browser, 'ExportServer', return_value=export))
                 stack.enter_context(mock.patch.object(spectator_browser, 'prepare', side_effect=prepare))
@@ -201,6 +203,10 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                     'native-log-write': ['relay', 'control'],
                 }.get(outcome, ['relay', 'control', 'export'])
                 self.assertEqual(owned, [*owned_resources, 'host_capacity'])
+                if 'relay' in owned:
+                    self.assertEqual((native_relay.call_count, browser_relay.call_count), (0, 1) if args.browser_viewer else (1, 0))
+                    if not args.browser_viewer:
+                        self.assertNotIn('start_new_session', native_relay.call_args.kwargs)
                 self.assertIs(failure['passed'], False)
                 self.assertIn(reason, failure['failure'])
                 phase = {'cleanup': 'cleanup', 'partial-export': 'export', 'control-bind': 'startup',
