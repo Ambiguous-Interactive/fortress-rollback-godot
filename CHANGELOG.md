@@ -42,6 +42,8 @@
 
 - Fix live input delay updates to report invalid configuration for out-of-range values.
 
+- Fix pacing diagnostics to report zero skew after the last remote player leaves a continuing match.
+
 - Fix sessions attached before configuration to report no confirmed input or completion events. [Session setup](docs/session.md#setup-and-callbacks)
 
 - Fix distance-one sync-test to detect a bad restore before the next forward frame. [Sync-test behavior](docs/session.md#sync-test-behavior-and-verification)

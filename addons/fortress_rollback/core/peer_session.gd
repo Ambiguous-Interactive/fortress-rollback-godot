@@ -1126,12 +1126,12 @@ func _service_controls(now_us: int, send_reports: bool) -> int:
 		return I.Code.TERMINATED
 	var current: int = _core.status().current_frame
 	if send_reports:
-		_frames_ahead = -2147483648
-	for index: int in range(_ids.size()):
-		if _is_gone(index):
-			continue
-		if send_reports:
-			_frames_ahead = maxi(_frames_ahead, _endpoint(index)._average_frame_advantage())
+		const NO_REMOTE_ADVANTAGE: int = -2147483648
+		var greatest_advantage: int = NO_REMOTE_ADVANTAGE
+		for index: int in range(_ids.size()):
+			if not _is_gone(index):
+				greatest_advantage = maxi(greatest_advantage, _endpoint(index)._average_frame_advantage())
+		_frames_ahead = 0 if greatest_advantage == NO_REMOTE_ADVANTAGE else greatest_advantage
 	if send_reports and current > _next_wait and _frames_ahead >= 3:
 		_next_wait = current + 60
 		_publish_event({"kind": "wait_recommendation", "skip_frames": _frames_ahead})

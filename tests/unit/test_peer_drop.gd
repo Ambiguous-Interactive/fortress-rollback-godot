@@ -181,6 +181,10 @@ func _continue(context: RefCounted) -> void:
 	context.equal(survivor.status().current_frame, frame_before + 16, "the survivor keeps advancing")
 	context.equal(survivor.status().confirmed_frame > confirmed_before, true, "the confirmed frontier keeps moving")
 	context.equal(survivor.status().reason, Types.Code.OK, "no terminal cause")
+	context.equal(survivor.network_status().frames_ahead, 0, "no connected remote means zero pacing advantage")
+	context.equal(survivor.diagnostics().frames_ahead, 0, "diagnostics expose the same empty-mesh pacing value")
+	var events: Array[Dictionary] = survivor.drain_events()
+	context.equal(events.any(func(event: Dictionary) -> bool: return event.kind == "wait_recommendation"), false, "solo continuation publishes no pacing recommendation")
 
 
 ## The default policy still ends the match when a peer goes silent.
