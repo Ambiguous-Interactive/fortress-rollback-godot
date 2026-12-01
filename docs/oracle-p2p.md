@@ -602,6 +602,27 @@ The launch writes the seed alongside the runtime receipts and saves the full
 schedule as `mesh_4_mixed_fault_wrap-scenario.json` in this example. Use
 `--scenario` to replay those exact operations later.
 
+Nightly runs the [reviewed seed inventory](../scripts/oracle/nightly_p2p_seeds.json)
+on both Godot pins. The inventory selects one generated workload per player
+count from two through eight. The nightly seeds fit the exact JSON integer
+range because the launcher receipt stores the seed as a number. Each workload
+has an 11-minute limit. A failed workload leaves its logs and any generated
+schedule in the artifact. The job saves the summary before preparing tools and
+starting each workload. A separate step seals the retained files after the run,
+including when the workflow stops the workload process.
+The summary records the checkout, pin and generator digests, and the commands
+to regenerate the inputs or replay a saved schedule. Verify the downloaded
+`SHA256SUMS` against the digest in the job summary before checking its entries
+with `sha256sum -c SHA256SUMS` from the unpacked artifact directory.
+
+Run the same qualification locally from a clean checkout. Add `--players 4`
+to run one workload or `--offline` to require the verified cached tools and
+crates. Use a fresh output directory for each invocation.
+
+```sh
+python3 scripts/oracle/nightly_p2p.py --version 4.3 --output .cache/reference/results/nightly-p2p-4.3
+```
+
 ## Non-power-of-two queue capacity
 
 `mesh_3_capacity9_late_flight` is the first differential case with an explicit

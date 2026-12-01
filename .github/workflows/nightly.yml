@@ -351,3 +351,54 @@ jobs:
           name: nightly-model-results-${{ matrix.version }}
           path: .cache/reference/results/
           if-no-files-found: error
+
+  seeded-p2p:
+    name: Nightly rotating-loss P2P ${{ matrix.version }}
+    if: ${{ !inputs.webkit_recording }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 130
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["4.3", "4.7.2"]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        timeout-minutes: 3
+      - uses: actions/setup-python@v7.1.0
+        timeout-minutes: 5
+        with:
+          python-version: "3.15.2"
+      - name: Restore the pinned editor
+        uses: actions/cache@v6.1.0
+        timeout-minutes: 4
+        with:
+          path: .cache/reference/downloads/Godot_v${{ matrix.version }}-stable_linux.x86_64.zip
+          key: reference-editor-v1-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('docs/reference/pins.json') }}
+      - name: Restore verified oracle downloads and crates
+        uses: actions/cache@v6.1.0
+        timeout-minutes: 4
+        with:
+          path: |
+            .cache/reference/downloads/*.tar.gz
+            .cache/reference/downloads/rust*
+            .cache/reference/cargo/registry/cache
+            .cache/reference/cargo/registry/index
+          key: oracle-v3-${{ runner.arch }}-${{ hashFiles('docs/reference/pins.json', 'scripts/oracle/rust/Cargo.lock') }}
+      - name: Qualify the fixed seed manifest
+        timeout-minutes: 100
+        env:
+          GODOT_VERSION: ${{ matrix.version }}
+        run: |
+          python3 scripts/oracle/nightly_p2p.py --version "$GODOT_VERSION" --output .cache/reference/results/nightly-p2p --defer-seal
+      - name: Seal nightly P2P evidence
+        if: always()
+        timeout-minutes: 3
+        run: |
+          python3 scripts/oracle/nightly_p2p.py --seal-only --output .cache/reference/results/nightly-p2p
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        timeout-minutes: 5
+        with:
+          name: nightly-p2p-${{ matrix.version }}
+          path: .cache/reference/results/nightly-p2p/
+          if-no-files-found: error

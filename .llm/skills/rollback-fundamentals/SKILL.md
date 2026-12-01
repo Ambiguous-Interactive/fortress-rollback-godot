@@ -111,6 +111,8 @@ after complete consumption. The thin driver uses the same engine. Sync-test
 distance zero emits no saves/loads; positive distance rewinds only when current
 is strictly greater than distance. Check canonical bytes as well as checksums
 to catch missing PRNG/pending-event state even with checksum collisions.
+Check the exposed frame during each outstanding request in a correction batch.
+A final frame assertion alone cannot detect premature publication after LOAD.
 Keep both comparison snapshots in the opt-in report. A short trace window may
 already have evicted the original row when resimulation detects the mismatch.
 Track availability separately from size so a validated empty LOAD still

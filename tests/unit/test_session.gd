@@ -8,7 +8,7 @@ const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["first_tick", "validation", "busy", "prediction", "remote_gap", "input_view"])
+	return PackedStringArray(["first_tick", "validation", "busy", "prediction", "remote_gap", "input_view", "wrapped_load"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -112,7 +112,86 @@ func run_case(name: String, context: RefCounted) -> void:
 			context.equal(session.receive_input(1, 0, PackedByteArray([0])).code, Session.Code.OK, "matching remote")
 			context.equal(session.status().confirmed_frame, 0, "global minimum")
 			context.equal(session.begin_advance().code, Session.Code.PREDICTION_STALL, "confirmed zero still stalls")
+		"wrapped_load":
+			_wrapped_load(context)
 	context.finish()
+
+
+# Value: protects=wrapped LOAD ownership; fails_when=stale completion consumes the LOAD or unread bytes allow further requests;
+# why_new=history tests validate readers outside session batches; seam=none
+func _wrapped_load(context: RefCounted) -> void:
+	var settings: Config = Config.new()
+	settings.max_prediction_frames = 3
+	settings.check_distance = 2
+	settings.history_slots = 4
+	settings.max_snapshot_bytes = 8
+	settings.storage_budget_bytes = 65536
+	for incomplete: bool in [false, true]:
+		var session: Session = Session.new()
+		context.equal(session.configure(settings), Types.Code.OK, "configure four-slot history")
+		var state: PackedByteArray = PackedByteArray()
+		var first_batch_id: int = -1
+		for frame: int in range(7):
+			context.equal(session.submit_local_input(0, frame, PackedByteArray([frame + 1])).code, Types.Code.OK, "submit row")
+			context.equal(session.submit_local_input(1, frame, PackedByteArray([0])).code, Types.Code.OK, "submit second slot")
+			var opened: Types.Result = session.begin_advance()
+			context.equal(opened.code, Types.Code.READY, "begin sync-test advance")
+			var requests: Array[Vector2i] = []
+			var request: Types.Request = opened.batch.next_request()
+			while request != null:
+				if frame == 6:
+					context.equal(session.status().current_frame, 6, "outstanding batch keeps the previous frame")
+				requests.append(Vector2i(request.kind, request.frame))
+				if first_batch_id == -1:
+					first_batch_id = request.batch_id
+				var checksum: PackedByteArray = PackedByteArray()
+				var expected_code: int = Types.Code.OK
+				match request.kind:
+					Types.Kind.SAVE:
+						request.writer.write_bytes(state)
+						checksum = _checksum()
+					Types.Kind.LOAD:
+						if frame == 6:
+							context.equal(request.frame, 4, "wrapped LOAD targets S(4)")
+							var stale: Types.Result = session.complete_request(first_batch_id, request.request_id, true)
+							context.equal(stale.code, Types.Code.STALE_REQUEST, "old batch cannot acknowledge LOAD")
+							context.equal(opened.batch.next_request(), request, "LOAD remains active")
+						var read_size: int = request.frame - 1 if incomplete and frame == 6 else request.frame
+						var restored: RefCounted = request.reader.read_bytes(read_size)
+						if incomplete and frame == 6:
+							context.bytes_equal(restored.bytes, PackedByteArray([1, 2, 3]), 4, "read only a prefix of S(4)")
+							expected_code = Types.Code.SNAPSHOT_FAILED
+						else:
+							state = restored.bytes
+							if frame == 6:
+								context.bytes_equal(state, PackedByteArray([1, 2, 3, 4]), 4, "exact wrapped S(4)")
+					Types.Kind.ADVANCE:
+						state.append(request.inputs.read(0).bytes[0])
+				var completed: Types.Result = session.complete_request(request.batch_id, request.request_id, true, checksum)
+				context.equal(completed.code, expected_code, "request acknowledgement")
+				if request.kind == Types.Kind.LOAD:
+					context.equal(request.reader.status(), request.reader.Code.EXPIRED_VIEW, "LOAD reader expires")
+				request = opened.batch.next_request()
+			if frame < 6:
+				context.equal(session.status().current_frame, frame + 1, "warmup publishes one frame")
+				continue
+			var expected_requests: Array[Vector2i] = [Vector2i(Types.Kind.LOAD, 4)]
+			if incomplete:
+				var status: Types.Status = session.status()
+				context.equal(status.lifecycle, Types.Lifecycle.TERMINATED, "incomplete LOAD terminates")
+				context.equal(status.reason, Types.Code.SNAPSHOT_FAILED, "retain snapshot failure")
+				context.equal(status.failure_kind, Types.Kind.LOAD, "retain failed request kind")
+				context.equal(status.failure_frame, 4, "retain failed snapshot frame")
+				context.equal(status.current_frame, 6, "failed batch cannot publish frame 7")
+				context.equal(session.begin_advance().code, Types.Code.TERMINATED, "no retry after partial LOAD")
+			else:
+				expected_requests.append_array([
+					Vector2i(Types.Kind.ADVANCE, 4), Vector2i(Types.Kind.SAVE, 5), Vector2i(Types.Kind.ADVANCE, 5),
+					Vector2i(Types.Kind.SAVE, 6), Vector2i(Types.Kind.ADVANCE, 6),
+				])
+				context.equal(session.status().current_frame, 7, "complete batch publishes frame 7")
+				context.bytes_equal(state, PackedByteArray([1, 2, 3, 4, 5, 6, 7]), 7, "canonical continuation")
+			context.equal(requests, expected_requests, "exact callbacks at reused snapshot slot")
 
 
 func _consume(session: RefCounted, batch: RefCounted, context: RefCounted) -> void:

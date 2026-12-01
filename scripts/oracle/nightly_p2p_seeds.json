@@ -1,0 +1,9 @@
+[
+  {"players": 2, "seed": "3"},
+  {"players": 3, "seed": "5"},
+  {"players": 4, "seed": "7"},
+  {"players": 5, "seed": "11"},
+  {"players": 6, "seed": "13"},
+  {"players": 7, "seed": "17"},
+  {"players": 8, "seed": "9007199254740991"}
+]

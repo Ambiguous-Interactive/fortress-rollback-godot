@@ -287,6 +287,36 @@ check the matched cost in the iteration report. The rollout p95 still
 requires 40 natural revisions per event.
 [Prior grouped Gate](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46319782439)
 
+### Wide-input timing observations
+
+The lifecycle observer reads three endpoint timing values and the peer's
+frame advantage. It previously copied the complete endpoint diagnostics on
+each operation. Three alternating warm pairs per pin replayed the same
+shaped scenario on Linux ARM64 CPUs 10–13 at `7d773c85` and `81f63de2`.
+
+| Godot | Median observer wall time, before → after | Median paired CPU change |
+| --- | ---: | ---: |
+| 4.3 | 33.626 → 25.675 s | −23.71% |
+| 4.7.2 | 24.765 → 18.697 s | −24.80% |
+
+```sh
+time "$editor" --headless --path "$checkout" --script res://tests/oracle/p2p_trace.gd -- --scenario "$scenario"
+```
+
+All 16 full result lines, including warmups, matched byte for byte. Each
+reported 18,609 operations and 17,425 packets. Complete launcher runs with
+`--wide-pressure --case-jobs 2` also matched all 32 case files and both case
+receipts per pin. Each profile confirmed 154 rows. The shaped profile still
+repaired row 144 in 64,000 microseconds, and the omitted delivery still
+reported `operation 17212: confirmed_frame mismatch`.
+
+On Godot 4.7.2, the warm launcher pair took 212.570 and 141.352 seconds
+wall time and 295.333 and 214.759 CPU seconds, respectively. Summed Godot
+replay time fell from 175.039 to 104.720 seconds. Planner, Rust replay,
+raw verification, Python validation and case JSON publication each moved
+by less than 3.2 seconds. Parallel phase times overlap.
+[Wide-input qualification evidence](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/616)
+
 ## Reproducing an experiment
 
 Compare CI layouts at the same revision. Across local revisions, match the edits, engine, host capacity, cases and results. Keep cold and warm

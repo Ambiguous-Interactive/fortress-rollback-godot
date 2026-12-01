@@ -126,6 +126,53 @@ observations. The ledger records the common behavior and the reviewed
 differences in queue headroom, check distance, prediction cap and checksum
 configuration. Other source families still need semantic review.
 
+## Scoped snapshot and sync-test audit
+
+The ledger binds dense snapshot retention, owned state and orderly rewind to
+three sources at the pinned Fortress revision. These scopes advance
+[#13](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13),
+[#27](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/27) and
+[#28](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/28).
+
+| Pinned source | SHA-256 | Behavior |
+| --- | --- | --- |
+| [`saved_states.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sync_layer/saved_states.rs) | `5417b2a84c8b49b5a699d8f4ceebc3f59ce3b0100a6daf496c59bd260aa0d94a` | The bounded ring maps nonnegative frames to reusable cells. The Godot history checks the stored frame and generation when exposing state. |
+| [`game_state_cell.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sync_layer/game_state_cell.rs) | `0367a0bc9c5f29482eb365648be4080be420a945b590e786fe1219631914b6b1` | A successful save replaces the payload and metadata. Godot owns serialized bytes and preserves the previous slot on a failed save. Rust cells share references and can hold an absent payload. |
+| [`sync_test_session.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/sync_test_session.rs) | `1a884a05029ae633c513c5adc339ab43899712123b74ea76923b1057ad9f05d2` | Sync-test issues a LOAD after the check distance and saves before the later resimulated advances. Godot publishes the new frame after the final request acknowledgement. |
+
+With four snapshot slots and check distance two, the public expert test
+reaches frame six and loads `S(4)` from the slot first used for `S(0)`.
+Acknowledging a request from the first batch returns `STALE_REQUEST` and
+leaves LOAD active. The complete reader restores bytes `01020304`.
+The frame stays at six through every outstanding request and reaches seven
+after the final acknowledgement, with bytes `01020304050607`.
+Reading three of the four saved bytes and acknowledging success reports
+`SNAPSHOT_FAILED` at LOAD frame four. The reader expires, the session stays
+at frame six and the batch exposes no further requests.
+[Expert test](../../tests/unit/test_session.gd)
+
+```sh
+python3 scripts/run_godot_tests.py --godot "$editor" --seed 1701 --jobs 4 \
+    --suite res://tests/unit/test_session.gd --suite res://tests/unit/test_snapshot_history.gd \
+    --suite res://tests/unit/test_driver.gd --suite res://tests/unit/test_rollback.gd \
+    --results "$evidence/native.json"
+python3 scripts/reference/inventory.py
+```
+
+Godot 4.3 and 4.7.2 each passed 33 cases in both fresh runs. The wrapped LOAD
+case checked 145 assertions per run. A local control that accepted unread
+bytes returned `OK` at the incomplete LOAD acknowledgement, then published
+frame seven with five additional requests. The test rejected that run.
+
+In the verified upstream source, the no-feature Rust library tests filtered
+to `saved_states::`, `game_state_cell::` and `sync_test_session::` reported
+19, 28 and 51 passes with zero failures. Reproduce with
+`cargo +1.99.1 test --offline --locked --no-default-features --lib "$scope" -- --test-threads=1`
+from the archive checkout for each filter. The scoped Godot evidence covers
+the dense byte-backed path and its request acknowledgement. Sparse saves,
+shared Rust cells, threaded lock behavior and the wider session families
+remain outside these three scopes.
+
 ## Scoped wire fixture audit
 
 The pinned Rust decoder accepts protocol v6. The active v6 fixture suite pins
