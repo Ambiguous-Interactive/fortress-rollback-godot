@@ -330,7 +330,7 @@ contain both pinned Linux editor archives and the verified Fortress archive.
 ```sh
 python3 scripts/run_godot_tests.py --godot "$editor" --jobs 1 --seed 1701 --verify-inventory \
     --suite res://tests/unit/test_input_queue.gd --suite res://tests/unit/test_rollback.gd \
-    --suite res://tests/unit/test_input_endpoint.gd \
+    --suite res://tests/unit/test_input_endpoint.gd --suite res://tests/unit/test_session_config.gd \
     --results "$evidence/native.json"
 python3 scripts/reference/python_coverage.py scripts/oracle/test_spectator_runtime.py --output "$evidence/unit"
 python3 scripts/oracle/spectator_launch.py --godot "$editor" --output "$evidence/model"

@@ -1,6 +1,6 @@
 # Pinned session configuration
 
-This audit advances [#614](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/614)
+This audit covers [#614](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/614)
 and supplies configuration evidence for [#13](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13),
 [#25](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/25) and
 [#26](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/26).
@@ -106,6 +106,8 @@ For configuration-only certification, copy the ledger, retain the whole
 Pass that copy and either `native.json` to
 [the coverage bundle producer](README.md#coverage-certification). It verifies
 the two mapped cases against the recreated archive inventory.
+For the whole ledger, include the remaining receipts shown in the
+[full bundle command](README.md#coverage-certification).
 Running `coverage.py --release` against the full ledger still fails with
 `incomplete semantic audit blocks release coverage certification`.
 The reviewed scopes apply to configuration; the wider source and release audit

@@ -13,6 +13,8 @@ Scope diagnostic environment variables to their intended child process; unrelate
 helpers can interpret the same variable differently and corrupt structured output.
 Keep the browser's temporary directory short enough for its generated Unix
 socket paths. Store full logs and exported projects under a separate output root.
+Give concurrent Godot exports separate `XDG_CACHE_HOME` directories. Fresh
+projects still use the same `godot/packtmp` with a shared cache root.
 
 Tool probes must check process exit status before accepting version text or a
 completion marker. Test both empty failures and plausible output followed by
