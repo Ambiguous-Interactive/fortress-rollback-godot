@@ -148,6 +148,9 @@ Allow only metadata paired with existing inputs, then freeze the complete
 post-import inventory through export and execution.
 Verify supplied pinned executables against bytes extracted from the verified
 archive; a version string and unchanged execution hash do not prove provenance.
+Check recorded executable digests during independent receipt verification as
+well as assembly. A rebuilt manifest can retain a valid version and name a
+different executable.
 When an executable identity helper changes its return shape, exercise each production caller through
 receipt publication. Compare the full fingerprint across tool probes and use its digest in the receipt.
 Replay formal observations against the persisted projection, configuration and

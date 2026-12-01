@@ -109,8 +109,10 @@ external-input correction. Recovery emits `LOAD(R)`, `ADVANCE(R)`, then
 `SAVE(f), ADVANCE(f)` for later resimulated frames. Commit the exposed frame only
 after complete consumption. The thin driver uses the same engine. Sync-test
 distance zero emits no saves/loads; positive distance rewinds only when current
-is strictly greater than distance. Check canonical bytes as well as checksums
-to catch missing PRNG/pending-event state even with checksum collisions.
+is strictly greater than distance. A one-frame rewind has no interior resave.
+Capture its original boundary before LOAD and compare after replay, before the
+next forward ADVANCE. Compare canonical bytes alongside enabled checksums to
+catch missing PRNG and pending-event state even when the checksums match.
 Check the exposed frame during each outstanding request in a correction batch.
 A final frame assertion alone cannot detect premature publication after LOAD.
 Keep both comparison snapshots in the opt-in report. A short trace window may
