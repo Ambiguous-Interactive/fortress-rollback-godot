@@ -92,6 +92,15 @@ def seal(output):
             stream.write(f'\nArtifact SHA256SUMS SHA-256 `{digest(sums)}`\n')
 
 
+def reproduction_command(args, players, output):
+    command = ['python3', 'scripts/oracle/nightly_p2p.py', '--version', args.version, '--output', output]
+    if players is not None:
+        command.extend(('--players', str(players)))
+    if args.offline:
+        command.append('--offline')
+    return shlex.join(command)
+
+
 def qualify_case(args, row, editor, pins, checkout, output, summary):
     players, seed = row['players'], row['seed']
     directory = output / f'players-{players}'
@@ -99,13 +108,12 @@ def qualify_case(args, row, editor, pins, checkout, output, summary):
     directory.mkdir()
     common = [sys.executable, LAUNCHER, '--offline', '--godot', str(editor.relative_to(ROOT))]
     command = common + ['--seed', seed, '--players', str(players), '--output', str(directory)]
-    regenerate = ['python3', 'scripts/oracle/nightly_p2p.py', '--version', args.version, '--players', str(players),
-                  '--output', f'{replay_output}-generated']
+    regenerate = reproduction_command(args, players, f'{replay_output}-generated')
     scenario = case_artifacts(directory, f'mesh_{players}_mixed_fault_wrap')['scenario_sha256']
     replay = shlex.join(['python3', *common[1:]])
     replay += f' --scenario "$artifact/{scenario.relative_to(output)}" --output {shlex.quote(replay_output)}'
     summary.extend((f'\n### {players} players, seed {seed}\n', 'Regenerate the schedule from the recorded checkout.',
-                    f'\n```sh\n{shlex.join(regenerate)}\n```',
+                    f'\n```sh\n{regenerate}\n```',
                     'If the artifact contains the saved schedule, set `artifact` to its unpacked directory and replay with the pinned tools.',
                     f'\n```sh\n(cd "$artifact" && sha256sum -c SHA256SUMS) && \\\n  {replay}\n```'))
     status_line = len(summary)
@@ -139,14 +147,9 @@ def run(args, output, summary):
     summary.extend((f'Checkout `{checkout["commit"]}`, Fortress `{revision}`.\n',
                     *(f'- `{path.relative_to(ROOT)}` SHA-256 `{value}`' for path, value in identities.items())))
     rows = [row for row in reviewed_seeds(SEEDS) if args.players in (None, row['players'])]
-    full = ['python3', 'scripts/oracle/nightly_p2p.py', '--version', args.version,
-            '--output', f'.cache/reference/results/nightly-p2p-{args.version}-reproduction']
-    if args.players is not None:
-        full.extend(('--players', str(args.players)))
-    if args.offline:
-        full.append('--offline')
+    full = reproduction_command(args, args.players, f'.cache/reference/results/nightly-p2p-{args.version}-reproduction')
     summary.extend(('\nOpen a clean checkout at the recorded commit and run this command.',
-                    f'\n```sh\ngit checkout --detach {checkout["commit"]}\n{shlex.join(full)}\n```'))
+                    f'\n```sh\ngit checkout --detach {checkout["commit"]}\n{full}\n```'))
     setup_line = len(summary)
     summary.append('\nPreparing the pinned editor and Rust dependencies.')
     checkpoint(output, summary)

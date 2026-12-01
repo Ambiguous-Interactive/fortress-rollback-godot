@@ -27,7 +27,7 @@ def suspend(_command, _environment, log, _timeout, **_options):
 nightly.git_identity = lambda: {'commit': 'a' * 40, 'working_tree_dirty': False}
 nightly.prepare_editor = lambda *_: nightly.ROOT / 'fixture-editor'
 nightly.capture = suspend
-sys.argv = ['nightly_p2p.py', '--version', '4.3', '--players', '2', '--output', sys.argv[1], '--defer-seal']
+sys.argv = ['nightly_p2p.py', '--version', '4.3', '--players', '2', '--output', sys.argv[1], '--offline', '--defer-seal']
 sys.exit(nightly.main())
 """
         scratch = ROOT / '.cache/scratch'
@@ -54,6 +54,9 @@ sys.exit(nightly.main())
             summary = (output / 'summary.md').read_text()
             self.assertIn('2 players, seed 3', summary)
             self.assertIn('--players 2', summary)
+            regenerate = [line for line in summary.splitlines() if line.startswith('python3 scripts/oracle/nightly_p2p.py')]
+            self.assertEqual(len(regenerate), 2)
+            self.assertTrue(all('--offline' in line for line in regenerate), regenerate)
             self.assertIn('--scenario "$artifact/players-2/mesh_2_mixed_fault_wrap-scenario.json"', summary)
             self.assertIn('Workload started.', summary)
             self.assertNotIn('Passed on both fresh', summary)
