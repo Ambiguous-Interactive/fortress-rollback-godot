@@ -623,6 +623,35 @@ crates. Use a fresh output directory for each invocation.
 python3 scripts/oracle/nightly_p2p.py --version 4.3 --output .cache/reference/results/nightly-p2p-4.3
 ```
 
+### Hosted failure artifact control
+
+Dispatch Nightly Axes with `p2p_failure_control=true` on the revision under
+test. Each Godot pin runs the existing confirmed-prefix mutation in a disposable
+project. The workload step must fail and both the seal and upload steps must
+succeed. The expected first divergence is
+`operation 4: submitted confirmed prefix frame 0 slot 0`.
+
+Read the run's attempt and exact artifact IDs from GitHub. Download by ID and
+verify the ZIP before extracting it. Set `repo` to the repository's owner and
+name, `artifact_id` to one of the recorded IDs and `artifact` to a fresh local
+directory. Run these commands with authenticated `gh`.
+
+```sh
+archive="$artifact.zip"
+digest=$(gh api "repos/$repo/actions/artifacts/$artifact_id" --jq '.digest')
+gh api "repos/$repo/actions/artifacts/$artifact_id/zip" > "$archive"
+printf '%s  %s\n' "${digest#sha256:}" "$archive" | sha256sum --strict -c - &&
+  unzip -q "$archive" -d "$artifact" &&
+  (cd "$artifact" && sha256sum --strict -c SHA256SUMS)
+```
+
+Switch to the detached checkout named in the sealed summary and run its replay
+commands. A reproduced control exits 1 with the exact diagnostic and
+`control/failure-control.json`. Status 2 indicates a setup or verification
+failure. Match the saved scenario, source trace and mutated observation digests
+to the uploaded receipt. Then require the stock replay to match on both fresh
+Rust and Godot runs.
+
 ## Non-power-of-two queue capacity
 
 `mesh_3_capacity9_late_flight` is the first differential case with an explicit
