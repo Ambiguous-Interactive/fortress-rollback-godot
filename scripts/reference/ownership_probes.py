@@ -214,7 +214,7 @@ EXPECTED['res://tests/unit/test_peer_drop_ready_pressure.gd'] = {'partial_ready_
 EXPECTED['res://tests/unit/test_peer_drop_remote_donor_pressure.gd'] = {'refused_ready_preserves_remote_donor', 'remote_donor_ready_control'}
 EXPECTED['res://tests/unit/test_peer_drop_late_ack.gd'] = {'late_ack_recovery', 'late_ack_control', 'late_ack_participant_loss', 'late_ack_terminal', 'late_ack_partial'}
 EXPECTED['res://tests/unit/test_driver_input_policy.gd'] = {'stalled_retry', 'delay_policy', 'unconfigured', 'rejected_input_time'}
-EXPECTED['res://tests/unit/test_driver_termination.gd'] = {'client_stop', 'callbacks', 'completion_handler', 'manual_configuration'}
+EXPECTED['res://tests/unit/test_driver_termination.gd'] = {'client_stop', 'preconfiguration', 'callbacks', 'completion_handler', 'manual_configuration'}
 EXPECTED['res://tests/unit/test_replay_viewer.gd'].update({
     'full_length_recording', 'empty_terminal', 'input_inspection', 'dropped_file', 'recording_metadata',
     'frame_submit', 'repeat_playback', 'repeat_selection'})

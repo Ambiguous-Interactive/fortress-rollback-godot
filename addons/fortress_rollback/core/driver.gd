@@ -478,7 +478,7 @@ func _result(code: int, before: int, completed_status: Types.Status = null) -> S
 func _finish(code: int, before: int, completed_status: Types.Status = null) -> StepResult:
 	var result: StepResult = _result(code, before, completed_status)
 	# An externally opened expert batch owns its events until completion.
-	if code != Types.Code.BUSY:
+	if code != Types.Code.BUSY and code != Types.Code.NOT_CONFIGURED:
 		if _session != null:
 			result.events = _session.drain_events()
 			_session._begin_driver_notification()
