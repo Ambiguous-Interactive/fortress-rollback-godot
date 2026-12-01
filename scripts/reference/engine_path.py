@@ -25,6 +25,7 @@ digest and the receipt, so a run started with `godot` and a run started
 with `/usr/local/bin/godot` use the same bytes.
 """
 
+import hashlib
 import os
 import shutil
 from pathlib import Path
@@ -50,3 +51,16 @@ def resolve_engine(candidate):
     if not os.access(resolved, os.X_OK):
         raise ValueError(f'godot executable is not executable: {resolved}')
     return resolved
+
+
+def executable_fingerprint(path):
+    """Bind executable bytes and file identity across a probe."""
+    def identity(status):
+        return status.st_dev, status.st_ino, status.st_ctime_ns, status.st_mode
+
+    with path.open('rb') as executable:
+        original = identity(os.fstat(executable.fileno()))
+        sha256 = hashlib.file_digest(executable, 'sha256').hexdigest()
+        if original != identity(os.fstat(executable.fileno())) or original != identity(path.stat()):
+            raise ValueError(f'evidence identity changed: executable while hashing ({path}); rerun')
+    return {'sha256': sha256, 'file': original}

@@ -92,8 +92,7 @@ Each accumulator adds its input, the previous pending event, and
 `(rng & 255) * (player + 1)`, modulo 2^32. The next pending event is the weighted
 sum of current inputs, `sum((player + 1) * input[player]) mod 2^32`.
 All fields are restored; both extra fields influence subsequent gameplay.
-The version 1 corpus and serialization remain unchanged. Version 2 runs the same
-21 roster/distance/delay scenarios with this stateful game. A neutral first tick
+Both formats run the same 28 roster, distance and delay scenarios. A neutral first tick
 with two players encodes `0100000068000000d000000068004e6700000000`.
 
 The diagnostic unsigned128 checksum has FNV-1a-64 in its low limb and the
@@ -110,7 +109,7 @@ submitted histories for the fixed corpus, accounting for initial neutral delayed
 frames. A persisted temporal-permutation mutant retains the final sum but fails
 the independent prefix check. Request agreement alone cannot establish correctness.
 
-The corpus covers every player count 2–8, distance/delay pairs 0/0, 2/2 and 7/7,
+The corpus covers every player count 2–8, distance/delay pairs 0/0, 1/1, 2/2 and 7/7,
 twenty successful frames, wraparound sums, distinct histories, missing-input
 errors before and during rollback, recovery retries and invalid handles.
 Each Rust trace, Godot game replay and production Godot session runs twice in
@@ -120,8 +119,11 @@ negative controls stay serial. Each scenario owns its logs and fixtures; final
 receipts retain corpus order. Failed scenarios prevent successful receipt publication.
 Production-session comparison validates its trace independently,
 then compares every ordered request, input status, callback state and frame.
-Only structured invalid-player/missing-local error categories and unavailable
-Rust confirmation are projected. Error projection accepts only the pinned full
+At distance one, Godot adds a SAVE before the rewind. The comparator requires
+that SAVE to match the canonical boundary saved after resimulation in Rust.
+The remaining requests must match in order. A control that removes the extra
+SAVE fails at the first rewind. Other projections cover structured errors and
+unavailable Rust confirmation. Error projection accepts only the pinned full
 `InvalidRequestStructured { kind: MissingLocalInput }` diagnostic or
 `InvalidRequestStructured { kind: InvalidLocalPlayerHandle { handle: PlayerHandle(H), num_players: N } }`.
 `H` must match the submitted player in `N..255`, and `N` must match the configured

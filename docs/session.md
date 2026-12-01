@@ -230,8 +230,10 @@ is a Godot extension, separate from pinned upstream advance-frame observations.
 
 ## Sync-test behavior and verification
 
-Sync-test distance `D>0` loads `current-D` only when `current>D`. It checks
-resimulated snapshots on the next advance against the first saved canonical
+Sync-test distance `D>0` loads `current-D` only when `current>D`. Distances two
+and higher compare resimulated snapshots on the next advance. Distance one saves
+the current boundary before rewinding and compares it after replay, before
+applying any new forward input. Both checks compare the first saved canonical
 bytes and, when enabled, checksums. Byte comparison catches checksum collisions.
 Distance zero emits only advances, matching pinned upstream behavior; it performs
 no save/load nondeterminism detection. Sync-test and the driver share the same

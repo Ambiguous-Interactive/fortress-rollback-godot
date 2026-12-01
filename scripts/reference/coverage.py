@@ -65,6 +65,7 @@ import tarfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fetch
 import python_coverage
+from engine_path import executable_fingerprint, resolve_engine
 from inventory import (
     IDENTITY_PATTERN, REPO, checkout_commit, executed_suite_cases, identity_error, inventory_matches, missing_native_cases, parse_json, registered_suite_cases,
     release_decision_errors, result_bundle_errors, scan_contents, scoped_decisions,
@@ -146,10 +147,10 @@ def archive_contents(source, root):
             yield path.as_posix(), stream.read()
 
 
-def resolve_mappings(supported, godot, gate_engine):
+def resolve_mappings(supported, godot, gate_engine, manifest, cache):
     identities = {identity for _, ids in supported for identity in ids}
     if not identities:
-        return {}, {}
+        return {}, None, {}
     known_suites = {suite for category in ('unit', 'determinism', 'integration') for suite in discover(category)}
     errors, targets = {}, {}
     for identity in sorted(identities):
@@ -167,18 +168,36 @@ def resolve_mappings(supported, godot, gate_engine):
             continue
         targets[identity] = (suite, match.group('case'))
     native_cases = {}
+    engine_digest = None
     if targets:
-        listed = registered_suite_cases(sorted({suite for suite, _ in targets.values()}), godot, gate_engine)
+        editor = resolve_engine(godot)
+        version, fingerprint = pinned_editor(editor, manifest, cache)
+        if version != gate_engine:
+            raise ValueError('pinned editor version differs from the bundle engine gate')
+        listed = registered_suite_cases(sorted({suite for suite, _ in targets.values()}), editor, gate_engine)
+        if executable_fingerprint(editor) != fingerprint:
+            raise ValueError('pinned editor changed during native case discovery')
+        engine_digest = fingerprint['sha256']
         for identity, (suite, case) in targets.items():
             cases = listed.get(suite)
             if not cases or (case is not None and case not in cases):
                 errors[identity] = f'{identity} is absent from the repository test suite case listing'
             else:
                 native_cases[identity] = (suite, cases if case is None else [case])
-    return native_cases, errors
+    return native_cases, engine_digest, errors
 
 
-def receipt_errors(artifact_bytes, origin, identity, commit, pins_digest, engine, seed, *, native_cases, registered, spectator):
+def pinned_editor(godot, manifest, cache):
+    original_path = sys.path[:]
+    sys.path.insert(0, str(REPO / 'scripts/oracle'))
+    try:
+        from replay_launch import pinned_editor as probe
+        return probe(godot, manifest, cache)
+    finally:
+        sys.path[:] = original_path
+
+
+def receipt_errors(artifact_bytes, origin, identity, commit, pins_digest, engine, seed, *, native_cases, engine_digest, registered, spectator):
     try:
         receipt = parse_json(artifact_bytes)
     except ValueError as error:
@@ -193,6 +212,8 @@ def receipt_errors(artifact_bytes, origin, identity, commit, pins_digest, engine
         return errors
     if receipt['engine'] != engine or receipt['seed'] != str(seed):
         return [f'{origin}: native receipt engine or seed differs from the declared result']
+    if receipt.get('engine_sha256') != engine_digest:
+        return [f'{origin}: native receipt editor digest differs from the verified pinned executable']
     executed, errors = executed_suite_cases(receipt, origin)
     if errors:
         return errors
@@ -262,7 +283,7 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
         reasons.append(f'coverage decision without applicable port-test identities: {key}')
     if not supported and not malformed:
         reasons.append('ledger has no supported coverage claims')
-    native_cases, invalid_mappings = resolve_mappings(supported, godot, gate_engine)
+    native_cases, engine_digest, invalid_mappings = resolve_mappings(supported, godot, gate_engine, manifest, cache)
     registered = memoize(python_coverage.registered_cases)
 
     spectator_results = {}
@@ -327,7 +348,7 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
                 return spectator_results[actual]
 
             receipt_failures = receipt_errors(artifact_bytes, f'{key}: {name}', identity, commit, pins_digest, gate_engine, entry['seed'],
-                                              native_cases=native_cases, registered=registered, spectator=spectator)
+                                              native_cases=native_cases, engine_digest=engine_digest, registered=registered, spectator=spectator)
             if receipt_failures:
                 reasons.extend(receipt_failures)
                 continue

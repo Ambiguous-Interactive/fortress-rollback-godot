@@ -2856,6 +2856,25 @@
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
       "scopes": {
+        "distance-one-pre-rewind-comparison": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_diagnostic_trace.gd::distance_one"
+          ],
+          "rationale": "At distance one, Rust saves the comparison boundary only after replay. Godot captures it before LOAD and compares the replayed bytes before the next forward ADVANCE.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#distance-one-comparison",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            215,
+            585,
+            599
+          ],
+          "source_sha256": "1a884a05029ae633c513c5adc339ab43899712123b74ea76923b1057ad9f05d2",
+          "status": "intentional-divergence"
+        },
         "ordered-dense-sync-test-rewind": {
           "applicability": "supported",
           "port_test_ids": [

@@ -38,6 +38,8 @@
 
 ### Fixed
 
+- Fix distance-one sync-test to detect a bad restore before the next forward frame. [Sync-test behavior](docs/session.md#sync-test-behavior-and-verification)
+
 - Fix direct link recovery in the online GDScript example. Matches can continue over relay while a closed WebRTC link returns to direct play. [Recovery guide](docs/signalfish-fallback.md#evidence-and-remaining-work)
 
 - Distinguish incomplete browser trace capture from a missing relay observation when diagnosing an expiry. [Native browser diagnostics](docs/native-backend-migration.md)

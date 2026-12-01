@@ -390,6 +390,14 @@ def verified_engine(engine, manifest, offline, *, cache=CACHE):
     raise ValueError('engine differs from both verified pinned archives')
 
 
+def pinned_editor(path, manifest, cache):
+    pin, fingerprint = verified_engine(path, manifest, True, cache=cache)
+    version = subprocess.check_output([str(path), '--version'], encoding='utf-8', timeout=30).strip()
+    if not version.startswith(pin + '.stable') or executable_fingerprint(path) != fingerprint:
+        raise ValueError('coverage verifier engine changed or reported a version other than its pin')
+    return version, fingerprint
+
+
 def main():
     parser = OwnedReceiptParser(description=__doc__, receipt='replay.json')
     parser.add_argument('--godot', required=True, help='engine name on PATH or a path to it')

@@ -6,7 +6,7 @@ from contract import REVISION
 
 def _scenarios(source_revision):
     for players in range(2, 9):
-        for distance, delay in ((0, 0), (2, 2), (7, 7)):
+        for distance, delay in ((0, 0), (1, 1), (2, 2), (7, 7)):
             operations = [{'kind': 'events'}, {'kind': 'advance'},
                           {'kind': 'input', 'player': 255, 'bytes': '00000000'}]
             for frame in range(20):

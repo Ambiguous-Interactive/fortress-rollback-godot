@@ -1,5 +1,6 @@
 """Value: process failures and incomplete game streams cannot leave oracle success receipts."""
 import copy
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -252,13 +253,13 @@ class SourceIdentityTests(unittest.TestCase):
             for path in (engine, replacement):
                 path.write_bytes(b'#!/bin/sh\n')
                 path.chmod(0o755)
-            file_digest = launch.hashlib.file_digest
+            file_digest = hashlib.file_digest
 
             def replace_during_hash(stream, algorithm):
                 replacement.replace(engine)
                 return file_digest(stream, algorithm)
 
-            with patch.object(launch.hashlib, 'file_digest', side_effect=replace_during_hash):
+            with patch.object(hashlib, 'file_digest', side_effect=replace_during_hash):
                 with self.assertRaisesRegex(ValueError, 'evidence identity changed: executable while hashing'):
                     launch.executable_fingerprint(engine)
 
