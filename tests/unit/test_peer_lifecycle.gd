@@ -134,6 +134,7 @@ func _mesh_case(name: String, context: RefCounted) -> void:
 	if name in ["healthy_exchange", "real_desync"]:
 		_minimum_checksums(context, name == "real_desync")
 	if name == "real_desync":
+		_minimum_checksum_case(context, 3, 8, false, true)
 		_mismatch_with_backpressure(context)
 	var fixture: RefCounted = Fixture.new()
 	var options: L.Options = L.Options.new()
@@ -313,6 +314,7 @@ func _minimum_checksum_case(context: RefCounted, players: int, window: int, dela
 	if divergent:
 		allowed.append(Types.Code.DESYNC)
 	var held: Array[Dictionary] = []
+	var comparisons_at_release: Array[Dictionary] = []
 	var reports: int = 0
 	var detected: Dictionary = {}
 	var last_sender: String = fixture._id(players - 1).hex_encode()
@@ -343,6 +345,8 @@ func _minimum_checksum_case(context: RefCounted, players: int, window: int, dela
 			context.equal(verified.get(first_sender, 0) > 0, true, "prompt remote compares while the other remote is withheld")
 			context.equal(verified.get(last_sender, -1), 0, "withheld remote has no checksum comparisons before delivery")
 		if delayed and tick == 12:
+			for peer: RefCounted in mesh.peers:
+				comparisons_at_release.append(peer.network_status().checksums.verified_reports)
 			context.equal(not held.is_empty(), true, "actual reports wait beyond the retained window")
 			held.reverse()
 			for packet: Dictionary in held:
@@ -372,8 +376,15 @@ func _minimum_checksum_case(context: RefCounted, players: int, window: int, dela
 			context.equal(checksums.local_frames, 1, "local checksum history stays at configured capacity")
 			for remote: int in range(players):
 				if remote != index:
-					var count: int = checksums.verified_reports.get(fixture._id(remote).hex_encode(), 0)
-					context.equal(count > 0, true, "peer %d compares remote %d before eviction" % [index, remote])
+					var remote_id: String = fixture._id(remote).hex_encode()
+					var count: int = checksums.verified_reports.get(remote_id, 0)
+					var label: String = "peer %d compares remote %d" % [index, remote]
+					if delayed:
+						var prior: int = comparisons_at_release[index].get(remote_id, 0)
+						context.equal(prior > 0, true, label + " before stale release")
+						context.equal(count > prior, true, label + " again after stale release")
+					else:
+						context.equal(count > 0, true, label + " before eviction")
 
 
 # Value: protects=known mismatch under report send pressure; fails_when=backpressure hides retained divergence; why_new=minimum test drains every outbox; seam=none

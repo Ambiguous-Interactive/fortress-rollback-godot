@@ -86,8 +86,10 @@ The `minimum_mesh_checksums` case sets interval and capacity to one in
 a three-peer production mesh. It holds one direction's first checksum
 reports while the other remote keeps comparing. It delivers newer reports
 first, then releases the old reports in reverse order after their frames
-expire. The case checks that those receipts leave the comparison inventory
-intact and that every directed link completes real comparisons.
+expire. The case verifies real comparisons on each directed link before and
+after the stale receipts. Those receipts leave the comparison inventory
+intact. The `real_desync` case also gives one of three peers divergent state
+and checks that capacity one still detects the first mismatching frame.
 
 ```sh
 python3 scripts/run_godot_tests.py --godot "$editor" \
