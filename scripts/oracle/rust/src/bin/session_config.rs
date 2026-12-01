@@ -3,7 +3,8 @@ mod source_revision;
 
 use fortress_rollback::{
     __internal::{InputQueue, SavedStates},
-    Config, DesyncDetection, FortressError, InputQueueConfig, InvalidRequestKind, Message, NonBlockingSocket, PlayerHandle, PlayerType, ProtocolConfig, SaveMode, SessionBuilder,
+    Config, DesyncDetection, FortressError, FortressRequest, InputQueueConfig, InvalidRequestKind, Message, NonBlockingSocket, PlayerHandle, PlayerType, ProtocolConfig, SaveMode,
+    SessionBuilder,
 };
 use serde_json::json;
 
@@ -33,11 +34,48 @@ fn peer(builder: SessionBuilder<Game>) -> Result<fortress_rollback::P2PSession<G
         .start_p2p_session(IdleSocket)
 }
 
+fn local_peer(builder: SessionBuilder<Game>) -> Result<fortress_rollback::P2PSession<Game>, FortressError> {
+    builder
+        .add_player(PlayerType::Local, PlayerHandle::new(0))?
+        .add_player(PlayerType::Local, PlayerHandle::new(1))?
+        .start_p2p_session(IdleSocket)
+}
+
+fn first_saved_frames(session: &mut fortress_rollback::P2PSession<Game>) -> Result<Vec<i32>, FortressError> {
+    let mut frames = Vec::new();
+    for sample in [42, 43] {
+        for player in 0..2 {
+            session.add_local_input(PlayerHandle::new(player), sample)?;
+        }
+        let mut advances = 0;
+        for request in session.advance_frame()? {
+            match request {
+                FortressRequest::SaveGameState { cell, frame } => {
+                    assert!(cell.save(frame, Some(sample), Some(u128::from(sample))));
+                    frames.push(frame.as_i32());
+                }
+                FortressRequest::AdvanceFrame { inputs } => {
+                    assert_eq!(inputs.len(), 2);
+                    assert!(inputs.iter().all(|(input, _)| *input == sample));
+                    advances += 1;
+                }
+                FortressRequest::LoadGameState { .. } => panic!("loaded without a rollback"),
+            }
+        }
+        assert_eq!(advances, 1, "advance both local inputs exactly once");
+    }
+    // The first Rust tick may ask for the same initial save cell twice.
+    frames.dedup();
+    Ok(frames)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let revision = source_revision::compiled()?;
     let default_peer = peer(SessionBuilder::new())?;
     let default_sync = SessionBuilder::<Game>::new().start_synctest_session()?;
-    let default_queue = InputQueue::<Game>::new(0).expect("default input queue");
+    let dense = first_saved_frames(&mut local_peer(SessionBuilder::new())?)? == [0, 1];
+    let mut sparse = local_peer(SessionBuilder::new().with_save_mode(SaveMode::Sparse))?;
+    assert_eq!(first_saved_frames(&mut sparse)?, [0], "sparse control skips the frame-1 save");
     let DesyncDetection::On { interval } = default_peer.desync_detection() else {
         panic!("default peer desync detection is disabled");
     };
@@ -63,17 +101,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let session = peer(SessionBuilder::new().with_input_delay(delay)?)?;
         accepted_delay.push(session.input_delay(PlayerHandle::new(0))?);
     }
-    assert!(matches!(
-        peer(SessionBuilder::new().with_input_delay(120)?),
-        Err(FortressError::InvalidRequestStructured {
-            kind: InvalidRequestKind::ConfigValueOutOfRange {
+    let Err(FortressError::InvalidRequestStructured {
+        kind:
+            InvalidRequestKind::ConfigValueOutOfRange {
                 field: "max_prediction + input_delay",
                 min: 0,
-                max: 127,
+                max: queue_bound,
                 actual: 128,
             },
-        })
-    ));
+    }) = peer(SessionBuilder::new().with_input_delay(120)?)
+    else {
+        panic!("delay 120 must reject at the constructor's combined queue bound");
+    };
+    let default_queue = InputQueue::<Game>::new(0).expect("default input queue");
+    assert_eq!(queue_bound + 1, default_queue.queue_length() as u64);
     assert!(matches!(
         SessionBuilder::<Game>::new().with_check_distance(8).start_synctest_session(),
         Err(FortressError::InvalidRequestStructured {
@@ -148,9 +189,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "prediction": default_peer.max_prediction(),
                 "check_distance": default_sync.check_distance(),
                 "input_delay": default_peer.input_delay(PlayerHandle::new(0))?,
-                "queue": default_queue.queue_length(),
+                "queue": queue_bound + 1,
                 "snapshot_slots": SavedStates::<u8>::new(default_peer.max_prediction()).states.len(),
-                "dense_snapshots": SaveMode::default() == SaveMode::EveryFrame,
+                "dense_snapshots": dense,
                 "checksum_interval": interval,
                 "checksum_history": ProtocolConfig::default().max_checksum_history,
             },

@@ -91,6 +91,17 @@ From a clean checkout after installing the pinned reference tools, run both
 editor pins. Each launch builds from the verified Rust source and compares
 two Rust processes with two Godot processes using seed 1701. It retains
 per-field observations, the exact reviewed pairs and the native test receipt.
+The Rust adapter reads the default player count, delay, prediction and
+checksum interval from actual sessions. It derives queue capacity from the
+default session constructor's exact rejection range and confirms it with
+a raw queue. An all-local peer consumes initial dense requests, and an
+explicit sparse control must skip the frame-1 save. Rust exposes no session
+getter for the installed checksum history limit or allocated snapshot slot
+count. Those observations read the production `ProtocolConfig` default and
+`SavedStates` allocation helper. The pinned builder and sync-layer source
+trace their use by the session. [Builder construction][builder-config],
+[P2P construction][peer-config], [ring construction][sync-layer].
+
 The launcher builds with `--no-default-features` and checks that Cargo
 resolved no Fortress features. The adapter uses its own `serde_json`
 dependency to print observations.
@@ -140,3 +151,5 @@ still tracks the remaining families.
 [hot-host]: https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L1483-L1552
 [hot-joiner]: https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L1749-L1778
 [hot-joiner-save]: https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L1865-L1898
+[builder-config]: https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L240-L264
+[peer-config]: https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6269-L6305

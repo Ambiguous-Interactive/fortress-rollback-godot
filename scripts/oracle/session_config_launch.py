@@ -15,7 +15,14 @@ from source_build import prepare_source_build, source_build_environment, upstrea
 from source_wire import decode_trace
 
 SUITE = 'res://tests/unit/test_session_config.gd'
-CASES = {'defaults', 'bounds'}
+OBSERVED_FIELDS = {
+    'defaults': set('players prediction check_distance input_delay queue snapshot_slots dense_snapshots checksum_interval checksum_history'.split()),
+    'bounds': set(('queue_minimum raw_delay_maximum raw_delay_rejection session_delay_118 session_delay_119 session_delay_120 '
+                   'lockstep_prediction lockstep_history prediction_128 prediction_129 check_distance_below_window check_distance_at_window '
+                   'checksum_interval_off checksum_interval_one checksum_interval_zero_as_on checksum_history_zero checksum_history_one '
+                   'checksum_history_4097').split()),
+}
+CASES = OBSERVED_FIELDS.keys()
 SEED = 1701
 # The Rust adapter and Godot suite check the originating codes before this comparison.
 # Keep the two observations for each reviewed difference and each equivalent rejection.
@@ -34,20 +41,20 @@ REVIEWED_PAIRS = {
 
 def compare(rust, godot):
     compared = 0
-    unseen_pairs = set(REVIEWED_PAIRS)
-    for case in sorted(CASES):
-        if type(rust[case]) is not dict or rust[case].keys() != godot[case].keys():
-            raise ValueError(f'{case}: Rust and Godot observation fields differ')
+    for case, fields in OBSERVED_FIELDS.items():
+        for label, observations in [('Rust', rust), ('Godot', godot)]:
+            observed = observations.get(case)
+            if type(observed) is not dict:
+                raise ValueError(f'{label} {case}: missing or invalid configuration observations')
+            if observed.keys() != fields:
+                raise ValueError(f'{label} {case}: missing {sorted(fields - observed.keys())}, unexpected {sorted(observed.keys() - fields)}')
         for field, upstream in sorted(rust[case].items()):
             local = godot[case][field]
-            unseen_pairs.discard((case, field))
             expected = REVIEWED_PAIRS.get((case, field), (upstream, upstream))
             # JSON encodes bool independently of numbers. Python equality alone does not.
             if tuple((type(value), value) for value in (upstream, local)) != tuple((type(value), value) for value in expected):
                 raise ValueError(f'{case}.{field}: got Rust {upstream!r}, Godot {local!r}, expected {expected!r}')
             compared += 1
-    if unseen_pairs:
-        raise ValueError(f'missing reviewed observations: {sorted(unseen_pairs)}')
     return compared
 
 
