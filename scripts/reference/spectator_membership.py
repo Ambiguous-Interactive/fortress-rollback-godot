@@ -1,11 +1,12 @@
 """Verify the server and browser membership observations in one healthy spectator cell."""
 import argparse
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 
 MEMBERSHIP_LOG = 'browser-membership.jsonl'
 JOIN_MESSAGE = 'Player joined room with process-local coordination'
+MAX_BROWSER_INTEGER = (1 << 53) - 1
 
 
 def read_rows(path, *, limit):
@@ -31,6 +32,26 @@ def identity(row):
     return row.get('room_id'), row.get('room_code')
 
 
+def poll_window(row):
+    keys = ('elapsed_us', 'poll_window_start_us', 'last_poll_start_us', 'poll_starts', 'max_poll_gap_us')
+    values = [row.get(key) for key in keys]
+    if any(type(value) is not int or not 0 <= value <= MAX_BROWSER_INTEGER for value in values):
+        raise ValueError('invalid spectator poll counter')
+    elapsed, beginning, last, count, gap = values
+    if (not 0 <= beginning <= last <= elapsed or gap > last - beginning or count > last - beginning + 1
+            or (count == 0 and last != beginning)):
+        raise ValueError('invalid spectator poll window')
+    return elapsed, last, gap
+
+
+def utc_us(timestamp):
+    if type(timestamp) is str:
+        observed = datetime.fromisoformat(timestamp)
+        if observed.utcoffset() == timedelta(0):
+            return round(observed.timestamp() * 1_000_000)
+    raise ValueError('spectator server join timestamp must be UTC')
+
+
 def verify(output):
     trace = read_rows(output / MEMBERSHIP_LOG, limit=128 * 1048)
     server = read_rows(output / 'server.log', limit=256 * 1024)
@@ -49,29 +70,37 @@ def verify(output):
         actual = row.get('roster')
         expected_id = host_id if row['role'] == 'host' else remote_id
         if (identity(row) != (room_id, room_code) or row.get('seat_id') != expected_id or not isinstance(actual, list)
-                or len(actual) != len(expected) or any(seat not in actual for seat in expected) or row.get('roster_count') != len(expected)):
+                or len(actual) != len(expected) or any(seat not in actual for seat in expected)
+                or type(row.get('roster_count')) is not int or row['roster_count'] != len(expected)):
             raise ValueError('spectator membership roster differs from its room and seats')
     joins = {}
     for row in server:
         fields = row.get('fields')
         if (isinstance(fields, dict) and fields.get('message') == JOIN_MESSAGE and fields.get('game_name') == 'fortress-spectator-browser'
-                and identity(fields) == (room_id, room_code) and isinstance(fields.get('player_id'), str)):
-            joins[fields['player_id']] = row.get('timestamp')
+                and fields.get('room_id') == room_id):
+            seat = fields.get('player_id')
+            if not isinstance(seat, str) or fields.get('room_code') != room_code or seat in joins:
+                raise ValueError('invalid or duplicate server admission in the spectator room')
+            joins[seat] = utc_us(row.get('timestamp'))
     if sorted(joins) != expected_roster:
         raise ValueError('server accepted seats differ from the browser membership roster')
     observed, completed = observations[2:4]
-    host_times = [row.get('elapsed_us') for row in (host, observed, completed)]
-    gaps = [row.get('max_poll_gap_us') for row in trace if row['role'] == 'host']
-    if (any(type(value) is not int or value < 0 for value in [*host_times, *gaps])
-            or host_times != sorted(host_times) or not any(row.get('poll_starts') for row in (host, observed, completed))):
-        raise ValueError('invalid host membership poll evidence')
-    server_timestamp = joins[remote_id]
-    if type(server_timestamp) is not str or type(observed.get('unix_us')) is not int:
-        raise ValueError('missing server or browser membership timestamp')
-    server_join_us = round(datetime.fromisoformat(server_timestamp).timestamp() * 1_000_000)
+    host_windows = [poll_window(row) for row in trace if row['role'] == 'host']
+    joined_us, joined_poll_us, _ = poll_window(host)
+    updated_us, updated_poll_us, _ = poll_window(observed)
+    completed_us, completed_poll_us, _ = poll_window(completed)
+    if not joined_poll_us <= joined_us <= updated_poll_us <= updated_us <= completed_us or updated_poll_us > completed_poll_us:
+        raise ValueError('host membership events are outside their poll intervals')
+    for row in trace:
+        if row['role'] == 'remote':
+            poll_window(row)
+    browser_wall_us = observed.get('unix_us')
+    if type(browser_wall_us) is not int or not 0 < browser_wall_us <= MAX_BROWSER_INTEGER:
+        raise ValueError('invalid browser membership timestamp')
     return {'room_id': room_id, 'room_code': room_code, 'host_seat': host_id, 'remote_seat': remote_id, 'trace_rows': len(trace),
-            'host_room_to_roster_us': host_times[2] - host_times[0], 'host_update_to_roster_us': host_times[2] - host_times[1],
-            'server_remote_join_to_host_update_us': observed['unix_us'] - server_join_us, 'max_host_poll_gap_us': max(gaps)}
+            'host_room_to_roster_us': completed_us - joined_us, 'host_update_to_roster_us': completed_us - updated_us,
+            'server_remote_join_to_host_update_us': browser_wall_us - joins[remote_id],
+            'max_host_poll_gap_us': max(window[2] for window in host_windows)}
 
 
 if __name__ == '__main__':
