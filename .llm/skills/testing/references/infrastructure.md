@@ -68,6 +68,8 @@ metadata. A new hardlink can change the original tool's change time during a run
 Inventory-contract tests also need frozen declarations and registries; importing expected cases before an author adds cases creates a mixed-source failure.
 Read actual runtime settings after automation initializes; requested profile
 values can be overridden before the behavior under test executes.
+Use observable session behavior and a contrasting control when no getter exists.
+Name helper-derived settings and trace where production installs them.
 Validate fresh service startup as well as warm state: asynchronous catalogs may
 need bounded readiness polling rather than one successful configuration read.
 

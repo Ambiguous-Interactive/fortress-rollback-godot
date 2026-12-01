@@ -101,7 +101,7 @@ To qualify immediate disconnect callbacks, attempt buffered gameplay before expl
 polling can repair a missing callback and hide the lifetime defect. Disable that callback alone as a control.
 
 Verify the real method list and exported interface before writing engine doubles. Inspect browser options and resulting channel properties.
-For a route cut, record aggregate ICE, selected transport ICE and peer-connection state independently.
+For a route cut, verify trusted failure from either ICE API on the selected connection. Verify peer-connection failure separately.
 Group dependent browser observers in one init script; separate registration calls do not define execution order.
 Retain RefCounted targets when replaying captured old callbacks; select only bindings from the original owner.
 Challenge foreign packet rejection at a later clock through the shared session; same-time samples can hide clock mutation.
