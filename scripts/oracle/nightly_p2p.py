@@ -15,6 +15,7 @@ from launch import CACHE, ROOT, digest, git_identity, require_unchanged
 from fetch import MANIFEST, load_manifest, sources, fetch, prepare_zip
 from parallel_launchers import prefetch_oracle_crates
 from run import capture, rust_environment, setup_rust
+from p2p_mutation_controls import CONTROLS, bracketed_scenario
 
 SEEDS = ROOT / 'scripts/oracle/nightly_p2p_seeds.json'
 GENERATOR = ROOT / 'scripts/oracle/p2p_mixed.py'
@@ -137,6 +138,45 @@ def qualify_case(args, row, editor, pins, checkout, output, summary):
     return passed
 
 
+def run_failure_control(args, editor, checkout, output, summary):
+    control = CONTROLS['confirmed-prefix']
+    expected = f'operation {len(control.operations)}: {control.diagnostic}'
+    scenario = args.scenario
+    if scenario is None:
+        scenario = output / 'control-scenario.json'
+        scenario.write_text(json.dumps(bracketed_scenario(control), indent=2) + '\n', encoding='utf-8')
+    scenario = scenario.resolve(strict=True)
+    directory = output / 'control'
+    directory.mkdir()
+    common = [LAUNCHER, '--offline', '--godot', str(editor.relative_to(ROOT))]
+    command = [sys.executable, *common, '--confirmed-prefix-control', '--scenario', str(scenario), '--output', str(directory)]
+    replay = f'{reproduction_command(args, None, f".cache/reference/results/nightly-p2p-{args.version}-control-replay")} --failure-control'
+    stock = shlex.join(['python3', *common])
+    summary.extend((
+        f'\nThe confirmed-prefix control must fail at `{expected}` on both fresh runs.',
+        'Set `artifact` to the unpacked artifact directory. The first command runs the control and is expected to exit 1. The second must pass.',
+        f'\n```sh\n(cd "$artifact" && sha256sum --strict -c SHA256SUMS)\n'
+        f'{replay} --scenario "$artifact/control/artifact-scenario.json"\n'
+        f'{stock} --scenario "$artifact/control/artifact-scenario.json" --output .cache/reference/results/nightly-p2p-{args.version}-stock\n```',
+        '\nFailure control started. See `control/launch.log` for any retained output.',
+    ))
+    checkpoint(output, summary)
+    status, _ = capture(command, rust_environment(), directory / 'launch.log', CASE_TIMEOUT, cwd=ROOT)
+    receipt = json.loads((directory / 'failure-control.json').read_text(encoding='utf-8'))
+    cases = receipt['cases']
+    if (status != 1 or receipt['passed'] is not False or receipt['complete'] is not True
+            or not receipt['engine'].startswith(args.version + '.stable')
+            or any(receipt[key] != value for key, value in checkout.items()) or len(cases) != 1):
+        raise ValueError('failure control did not produce a complete failed workload')
+    case = cases[0]
+    if (case['outcome'] != 'reproduced' or case['diagnostic'] != expected
+            or case['fresh_process_repeat_equal'] is not True or case['artifact_sha256'] != digest(scenario)):
+        raise ValueError('failure control did not reproduce the intended divergence')
+    summary[-1] = f'\nFailed as intended on both fresh runs. First divergence: `{expected}`.'
+    print(f'{args.version}: {summary[-1].strip()}', flush=True)
+    return 1
+
+
 def run(args, output, summary):
     checkout = git_identity()
     if checkout['working_tree_dirty']:
@@ -148,6 +188,8 @@ def run(args, output, summary):
                     *(f'- `{path.relative_to(ROOT)}` SHA-256 `{value}`' for path, value in identities.items())))
     rows = [row for row in reviewed_seeds(SEEDS) if args.players in (None, row['players'])]
     full = reproduction_command(args, args.players, f'.cache/reference/results/nightly-p2p-{args.version}-reproduction')
+    if args.failure_control:
+        full += ' --failure-control'
     summary.extend(('\nOpen a clean checkout at the recorded commit and run this command.',
                     f'\n```sh\ngit checkout --detach {checkout["commit"]}\n{full}\n```'))
     setup_line = len(summary)
@@ -155,11 +197,15 @@ def run(args, output, summary):
     checkpoint(output, summary)
     editor = prepare_editor(args.version, args.offline, pins, output / 'cargo-fetch.log')
     summary[setup_line] = '\nPrepared the pinned editor and Rust dependencies.'
-    results = [qualify_case(args, row, editor, pins, checkout, output, summary) for row in rows]
+    if args.failure_control:
+        status = run_failure_control(args, editor, checkout, output, summary)
+    else:
+        results = [qualify_case(args, row, editor, pins, checkout, output, summary) for row in rows]
+        print(f'nightly P2P {args.version}: {sum(results)}/{len(results)} reviewed seed workloads verified', flush=True)
+        status = 0 if all(results) else 1
     require_unchanged('checkout', checkout, git_identity())
     require_unchanged('nightly source manifests', identities, {path: digest(path) for path in identities})
-    print(f'nightly P2P {args.version}: {sum(results)}/{len(results)} reviewed seed workloads verified', flush=True)
-    return 0 if all(results) else 1
+    return status
 
 
 def main():
@@ -167,6 +213,8 @@ def main():
     parser.add_argument('--version', choices=('4.3', '4.7.2'))
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--players', type=int, choices=range(2, 9), help='reproduce a single workload')
+    parser.add_argument('--failure-control', action='store_true', help='run the intentionally failing confirmed-prefix control')
+    parser.add_argument('--scenario', type=Path, help='replay a saved failure-control schedule')
     parser.add_argument('--offline', action='store_true')
     sealing = parser.add_mutually_exclusive_group()
     sealing.add_argument('--defer-seal', action='store_true', help='leave final artifact publication to a later workflow step')
@@ -174,14 +222,17 @@ def main():
     args = parser.parse_args()
     output = args.output.resolve()
     if args.seal_only:
-        if args.version or args.players or args.offline:
+        if args.version or args.players or args.offline or args.failure_control or args.scenario:
             parser.error('--seal-only accepts only --output')
         seal(output)
         return 0
     if not args.version:
         parser.error('--version is required to run workloads')
+    if args.scenario and not args.failure_control or args.failure_control and args.players is not None:
+        parser.error('--scenario requires --failure-control, which cannot be combined with --players')
     output.mkdir(parents=True)
-    summary = [f'## Nightly rotating-loss P2P on Godot {args.version}\n']
+    workload = 'P2P failure control' if args.failure_control else 'rotating-loss P2P'
+    summary = [f'## Nightly {workload} on Godot {args.version}\n']
     checkpoint(output, summary)
     try:
         return run(args, output, summary)

@@ -479,6 +479,27 @@ xvfb-run() {
             step_minutes += int(bound[1])
         self.assertGreater(job_minutes, step_minutes, 'Job deadline must leave room for all bounded steps')
 
+    # Value: protects=focused dispatch and shared sealing; fails_when=the control enables normal axes or masks its exit; why_new=manual control; seam=workflow shell
+    def test_nightly_p2p_failure_dispatch_keeps_the_workload_red(self):
+        text = active_lines(read(NIGHTLY))
+        jobs = {name: '\n'.join(lines) for name, lines in job_blocks(text).items()}
+        self.assertRegex(text, r'(?m)^      p2p_failure_control:\n        description: .*\n        type: boolean\n        default: false$')
+        for name in ('ownership', 'models', 'signalfish'):
+            self.assertIn('!inputs.p2p_failure_control', jobs[name])
+        workload = jobs['seeded-p2p']
+        self.assertIn('inputs.p2p_failure_control || !inputs.webkit_recording', workload)
+        self.assertIn('P2P_FAILURE_CONTROL: ${{ inputs.p2p_failure_control }}', workload)
+        commands = workload.split('          P2P_FAILURE_CONTROL:', 1)[1].split('        run: |\n', 1)[1].split('\n      - name:', 1)[0]
+        for enabled in ('true', 'false', ''):
+            with self.subTest(enabled=enabled):
+                mock = 'python3() { printf "%s\\n" "$@"; return 7; }\n'
+                result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', mock + commands],
+                                        env={'P2P_FAILURE_CONTROL': enabled, 'GODOT_VERSION': '4.3'}, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 7, result.stderr)
+                flags = result.stdout.splitlines()
+                self.assertEqual('--failure-control' in flags, enabled == 'true')
+                self.assertIn('--defer-seal', flags)
+
     def test_nightly_mixed_browser_jobs_run_asymmetric_recording(self):
         transport = '\n'.join(job_blocks(active_lines(read(NIGHTLY)))['signalfish'])
         step = transport.split('      - name: Verify real browser WebRTC on the pinned engine\n', 1)[1].split('      - name:', 1)[0]
@@ -519,7 +540,7 @@ xvfb-run() {
         jobs = {name: '\n'.join(lines) for name, lines in job_blocks(text).items()}
         self.assertRegex(text, r'(?m)^      webkit_recording:\n        description: .*\n        type: boolean\n        default: false$')
         for name in ('ownership', 'models'):
-            self.assertIn('if: ${{ !inputs.webkit_recording }}', jobs[name])
+            self.assertIn('if: ${{ !inputs.webkit_recording && !inputs.p2p_failure_control }}', jobs[name])
         transport = jobs['signalfish']
         self.assertEqual(self.recording_axes(transport), {
             'part': (['recording'], ['direct', 'mixed']),

@@ -72,9 +72,8 @@ CONTROLS = {
 }
 
 
-def verify_control(binary, engine, project, output, control, source_revision):
-    observer = project / 'tests/oracle/p2p_trace.gd'
-    options = dict(source_revision=source_revision, observer=observer, project=project)
+@contextmanager
+def apply_control(project, control, output):
     path = 'addons/fortress_rollback/' + control.path
     target = project / path
     original = target.read_text(encoding='utf-8')
@@ -85,21 +84,31 @@ def verify_control(binary, engine, project, output, control, source_revision):
     patch.write_text(''.join(unified_diff(original.splitlines(keepends=True), mutant.splitlines(keepends=True),
                                          fromfile='a/' + path, tofile='b/' + path)), encoding='utf-8')
     original_hash = artifact.digest(target)
+    target.write_text(mutant, encoding='utf-8')
+    try:
+        yield dict(boundary=control.boundary, path=path, patch=patch.name, patch_sha256=artifact.digest(patch),
+                   original_sha256=original_hash, mutated_sha256=artifact.digest(target))
+    finally:
+        target.write_text(original, encoding='utf-8')
 
+
+def bracketed_scenario(control):
     # Idle polls bracket the smallest intended witness and must disappear.
-    last = len(control.operations)
     operations = [poll(1), *control.operations, poll(control.operations[-1]['now_us'] + 1)]
-    scenario = dict(format=1, players=2, input_delay=0, max_prediction=2, operations=operations)
+    return dict(format=1, players=2, input_delay=0, max_prediction=2, operations=operations)
+
+
+def verify_control(binary, engine, project, output, control, source_revision):
+    observer = project / 'tests/oracle/p2p_trace.gd'
+    options = dict(source_revision=source_revision, observer=observer, project=project)
+    last = len(control.operations)
+    scenario = bracketed_scenario(control)
     unmutated = output / 'unmutated'
     unmutated.mkdir(exist_ok=True)
     matched = artifact.replay(binary, engine, scenario, unmutated, None, False, **options)
-    target.write_text(mutant, encoding='utf-8')
-    try:
-        mutated_hash = artifact.digest(target)
+    with apply_control(project, control, output) as mutation:
         failure = f'operation {last}: {control.diagnostic}'
         reproduced = artifact.replay(binary, engine, scenario, output, failure, True, **options)
-    finally:
-        target.write_text(original, encoding='utf-8')
     if reproduced['source_sha256'] != matched['source_sha256'] or reproduced['actual_sha256'] == matched['actual_sha256']:
         raise ValueError(f'mutation did not isolate Godot observation: {control.boundary}')
 
@@ -118,8 +127,7 @@ def verify_control(binary, engine, project, output, control, source_revision):
     deliveries = {str(position): origins[op['packet']] for position, op in zip(retained, reduced['operations'], strict=True) if op['kind'] == 'deliver'}
     diagnostic_index = retained.index(minimized['original_diagnostic_operation'])
     outgoing = [origins[packet] for packet in expected['records'][diagnostic_index]['outgoing']]
-    return dict(boundary=control.boundary, path=path, patch=patch.name, patch_sha256=artifact.digest(patch),
-                original_sha256=original_hash, mutated_sha256=mutated_hash, delivery_origins=deliveries,
+    return dict(**mutation, delivery_origins=deliveries,
                 diagnostic_outgoing_origins=outgoing, unmutated=matched, minimized_unmutated=matched_minimized, mutant=reproduced)
 
 
@@ -133,6 +141,17 @@ def disposable_project():
         for relative in ('addons/fortress_rollback', 'tests/oracle'):
             copytree(artifact.ROOT / relative, project / relative)
         yield project
+
+
+def replay_confirmed_prefix_control(binary, engine, scenario, output, *, source_revision):
+    control = CONTROLS['confirmed-prefix']
+    if scenario != bracketed_scenario(control):
+        raise ValueError('confirmed-prefix control requires its fixed scenario')
+    failure = f'operation {len(control.operations)}: {control.diagnostic}'
+    with disposable_project() as project, apply_control(project, control, output) as mutation:
+        result = artifact.replay(binary, engine, scenario, output, failure, False, source_revision=source_revision,
+                                 observer=project / 'tests/oracle/p2p_trace.gd', project=project)
+    return dict(result, mutation=mutation)
 
 
 def qualify(binary, engine, output, *, source_revision):
