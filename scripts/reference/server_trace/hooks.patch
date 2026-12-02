@@ -100,7 +100,20 @@ diff --git a/src/websocket/connection.rs b/src/websocket/connection.rs
 index 3f19c88..2bd1394 100644
 --- a/src/websocket/connection.rs
 +++ b/src/websocket/connection.rs
-@@ -2265,6 +2265,8 @@ async fn handle_socket_supervised(
+@@ -2158,8 +2158,12 @@
+                                 // messages outside the queue: keyed-latest
+                                 // coalescing and exact gap reporting must still
+                                 // see every item not actively being written.
++                                let dequeued_at = std::time::Instant::now();
+                                 batcher.queue(message);
+                                 let current_player_id = *effective_player_id_for_send.read().await;
++                                if let Some(queued) = batcher.queued_tail() {
++                                    crate::relay_packet_trace::record_dequeue(queued, current_player_id, dequeued_at);
++                                }
+                                 if send_batch(
+                                     &mut sender,
+                                     &mut batcher,
+@@ -2265,6 +2269,8 @@ async fn handle_socket_supervised(
          // Every inbound WebSocket frame — Text, Binary, Ping, Pong, Close —
          // counts as received activity (it also resets the idle window).
          let mut received_frames: u64 = 0;
@@ -109,7 +122,7 @@ index 3f19c88..2bd1394 100644
 
          // Post-handshake idle timeout (0 = disabled). Wrapping each `receiver.next()`
          // means ANY inbound frame — Text, Binary, Ping, Pong, Close — counts as
-@@ -3068,6 +3070,9 @@ async fn handle_socket_supervised(
+@@ -3068,6 +3074,9 @@ async fn handle_socket_supervised(
                      }
                  }
                  Message::Binary(payload) => {
@@ -119,7 +132,7 @@ index 3f19c88..2bd1394 100644
                      let payload = if let Some(binding) = token_binding.as_ref() {
                          match parse_binary_message(&payload, binding) {
                              Ok(payload) => bytes::Bytes::from(payload),
-@@ -3141,24 +3146,22 @@ async fn handle_socket_supervised(
+@@ -3141,24 +3150,22 @@ async fn handle_socket_supervised(
                              Some((None, payload))
                          };
                      match decoded {
@@ -231,3 +244,17 @@ index 7acbf85..c99bccd 100644
                  }
                  Err(GameDataMaterializationError::InvalidV3Stamp) => {
                      tracing::error!(
+diff --git a/src/websocket/batching.rs b/src/websocket/batching.rs
+--- a/src/websocket/batching.rs
++++ b/src/websocket/batching.rs
+@@ -51,6 +51,10 @@
+     /// Queue a message for batching
+     pub(super) fn queue(&mut self, message: impl Into<QueuedOutbound>) {
+         self.pending.push_back(message.into());
++    }
++
++    pub(super) fn queued_tail(&self) -> Option<&QueuedOutbound> {
++        self.pending.back()
+     }
+
+     /// Check if batch should be flushed

@@ -27,7 +27,7 @@ static func reason_text(code: int) -> String:
 		Code.NOT_RECIPIENT:
 			return "packet addressed to another peer"
 		Code.TOO_LARGE:
-			return "packet exceeds an agreed size bound"
+			return "packet or batch exceeds an agreed size bound"
 		Code.BACKPRESSURE:
 			return "transport queues are full"
 		Code.RECEIVE_OVERFLOW:

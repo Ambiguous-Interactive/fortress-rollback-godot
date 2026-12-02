@@ -149,6 +149,37 @@ with Firefox when you only need Gecko observations. The default
 `relay_receive=none` keeps the wire-only trace. Use the CPU affinity in the
 room receipt when comparing with a local expiry on a fixed mask.
 
+On Linux, run a matched four-seat Chromium pair to qualify a slow addressed
+recipient. `TRACE_BUILD_RECEIPT` names the receipt from
+`scripts/reference/signalfish_build_trace_server.py`. `ADDON` names the complete
+pinned Web addon archive. Use a fresh `OUTPUT` directory.
+
+```sh
+for version in 4.3 4.7.2; do
+  for mode in healthy held; do
+    python3 scripts/reference/native_online_probe.py --version "$version" --cell relay:4 \
+      --browser-pair chromium --trace-chromium-socket --physical-relay "$mode" \
+      --relay-trace-server "$TRACE_BUILD_RECEIPT" --addon "$ADDON" --output "$OUTPUT/$version/$mode"
+  done
+  python3 scripts/reference/validate_physical_relay.py \
+    "$OUTPUT/$version/healthy/native-online.json" "$OUTPUT/$version/held/native-online.json"
+done
+```
+
+The validator binds the proxy socket to its seated UUID and the exact addressed
+carrier. The proxy holds that carrier after reading it. Repeated TCP samples
+measure later bytes queued behind the hold. The validator requires an unaffected
+link to admit input during the hold and measures browser message to native
+admission separately from server queue residence. It counts sender attempts and
+requires zero local refusals for this scenario. The separate `partitioned_batch`
+control checks the refused destination, exact bytes, FIFO ownership, and
+successful retry. [Online example test](../tests/unit/test_online_example.gd)
+
+The validator checks the corrective LOAD
+and full ADVANCE snapshot before the later input hold against an independent
+replay of the original inputs. The healthy room, wrong UUID, and wrong proxy
+socket must all fail the congestion check.
+
 The traced run builds the pinned server with receipt hooks on each Godot pin.
 Its build command sets optimization level 1 for the instrumented server crate
 to reduce the time spent encoding a full receipt.

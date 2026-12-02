@@ -29,6 +29,8 @@ and checks the frozen room and roster tag before handing any datagram to Rust.
 are still unavailable after three seconds, native synchronization begins and
 the transport can send to those peers through relay. **Native / relay** starts
 over relay, including when the server explicitly falls back to it.
+Native synchronization has 30 seconds from transport startup. At that deadline,
+the example stops before processing buffered traffic.
 For the local server command below, pass `--max-players 8` to allow larger rooms
 and add `--route relay` to host a relay-only room.
 

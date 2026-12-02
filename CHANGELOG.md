@@ -42,6 +42,12 @@
 
 ### Fixed
 
+- Fix online matches to deliver drained packets in order when the transport queue is smaller than the drain.
+
+- Fix native online matches to enforce the synchronization deadline before buffered traffic can complete an expired startup.
+
+- Fix SignalFish batch admission to report when the batch exceeds the queue's total capacity.
+
 - Fix WebRTC recovery so a ready peer can resume direct play while relay packets for another peer remain queued.
 
 - Fix native driver completion after callback cancellation. Steps on a stopped match return `TERMINATED` and retain the original cause in `StepResult.reason`.

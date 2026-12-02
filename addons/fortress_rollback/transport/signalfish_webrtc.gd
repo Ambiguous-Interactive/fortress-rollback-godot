@@ -88,14 +88,15 @@ func _configure(mesh: Object, membership: Membership, adapter: Adapter, peer: Pe
 
 
 ## Atomic ownership: caller retains the entire drained batch until OK.
+## TOO_LARGE means the batch cannot fit even when the queue is empty.
 func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 	if _busy:
 		return Code.WRONG_STATE
 	var gate: int = _gate()
 	if gate != Code.OK:
 		return gate
-	if packets.size() > _options.max_pending_packets - _pending.size():
-		return Code.BACKPRESSURE
+	if packets.size() > _options.max_pending_packets:
+		return Code.TOO_LARGE
 	var needed: int = 0
 	var destinations: Array[int] = []
 	for packet: Peer.Packet in packets:
@@ -104,8 +105,8 @@ func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 		if packet.bytes.size() > _options.max_packet_bytes:
 			return Code.TOO_LARGE
 		needed += packet.bytes.size()
-		if needed > _options.max_pending_bytes - _pending_bytes:
-			return Code.BACKPRESSURE
+		if needed > _options.max_pending_bytes:
+			return Code.TOO_LARGE
 		var destination: int = 0
 		for uuid: String in _membership.roster():
 			if uuid != _membership.local_uuid() and _membership.identity(uuid) == packet.to:
@@ -113,6 +114,8 @@ func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 		if destination == 0:
 			return Code.WRONG_SOURCE
 		destinations.append(destination)
+	if packets.size() > _options.max_pending_packets - _pending.size() or needed > _options.max_pending_bytes - _pending_bytes:
+		return Code.BACKPRESSURE
 	for index: int in packets.size():
 		_pending.append(Peer.Packet.new(PackedByteArray(), packets[index].bytes.duplicate()))
 		# Packet destination bytes store a private fixed-width Godot peer ID.

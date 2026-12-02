@@ -113,7 +113,7 @@ function createRelayProxyTrace(socketAddress) {
   let refused = 0;
   const hash = bytes => createHash('sha256').update(bytes).digest('hex');
   const trace = {
-    open(address) {
+    open(address, inspect) {
       if (sockets.length === SOCKET_CAP) {
         refused++;
         return null;
@@ -138,6 +138,7 @@ function createRelayProxyTrace(socketAddress) {
           const event = { ordinal: ++count, inlet_ms: at_ms, outlet_ms: null, room: envelope.subarray(5, 21).toString('hex'),
             sender, recipient: envelope.subarray(37, 53).toString('hex'), epoch: delivery.epoch, seq: delivery.seq, lane: 'addressed',
             envelope_bytes: envelope.length, envelope_sha256: hash(envelope), carrier_sha256: hash(bytes) };
+          inspect?.(event, envelope);
           events[(count - 1) % EVENT_CAP] = event;
           return [event];
         });

@@ -86,12 +86,13 @@ func _configure(direct: Direct, relay: Relay, membership: Membership, adapter: A
 
 
 ## Atomic ownership: retain the entire drained batch until OK.
+## TOO_LARGE means the batch cannot fit even when the queue is empty.
 func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 	var gate: int = _gate()
 	if gate != Code.OK or _busy:
 		return gate if gate != Code.OK else Code.WRONG_STATE
-	if packets.size() > _options.max_pending_packets - _pending.size():
-		return Code.BACKPRESSURE
+	if packets.size() > _options.max_pending_packets:
+		return Code.TOO_LARGE
 	var needed: int = 0
 	for packet: Peer.Packet in packets:
 		if packet == null or packet.bytes.is_empty():
@@ -101,8 +102,10 @@ func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 		if _uuid(packet.to).is_empty():
 			return Code.WRONG_SOURCE
 		needed += packet.bytes.size()
-		if needed > _options.max_pending_bytes - _pending_bytes:
-			return Code.BACKPRESSURE
+		if needed > _options.max_pending_bytes:
+			return Code.TOO_LARGE
+	if packets.size() > _options.max_pending_packets - _pending.size() or needed > _options.max_pending_bytes - _pending_bytes:
+		return Code.BACKPRESSURE
 	for packet: Peer.Packet in packets:
 		_pending.append(Peer.Packet.new(packet.to.duplicate(), packet.bytes.duplicate()))
 	_pending_bytes += needed

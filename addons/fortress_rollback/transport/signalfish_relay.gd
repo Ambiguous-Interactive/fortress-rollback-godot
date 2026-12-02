@@ -145,14 +145,15 @@ func _configure(client: Object, sdk_config: Object, protocol_info: Object, membe
 
 ## Atomic batch ownership: retain the caller's drained batch until this returns OK.
 ## Every accepted packet is copied. A refusal leaves the caller's batch unchanged.
+## TOO_LARGE means the batch cannot fit even when the queue is empty.
 func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 	var gate: int = _gate()
 	if gate != Code.OK:
 		return gate
 	if _busy:
 		return Code.WRONG_STATE
-	if packets.size() > _options.max_pending_packets or packets.size() + _pending.size() > _options.max_pending_packets:
-		return Code.BACKPRESSURE
+	if packets.size() > _options.max_pending_packets:
+		return Code.TOO_LARGE
 	var needed: int = 0
 	var destinations: Array[String] = []
 	for packet: Peer.Packet in packets:
@@ -161,8 +162,8 @@ func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 		if packet.bytes.size() > _options.max_packet_bytes:
 			return Code.TOO_LARGE
 		needed += Envelope.HEADER_BYTES + packet.bytes.size() + _wire_overhead
-		if needed > _options.max_pending_bytes - _pending_bytes:
-			return Code.BACKPRESSURE
+		if needed > _options.max_pending_bytes:
+			return Code.TOO_LARGE
 		var uuid: String = ""
 		for member: String in _membership.roster():
 			if _membership.identity(member) == packet.to:
@@ -170,6 +171,8 @@ func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 		if uuid.is_empty() or uuid == _membership.local_uuid():
 			return Code.WRONG_SOURCE
 		destinations.append(uuid)
+	if packets.size() > _options.max_pending_packets - _pending.size() or needed > _options.max_pending_bytes - _pending_bytes:
+		return Code.BACKPRESSURE
 	for index: int in packets.size():
 		var recipient: String = destinations[index]
 		_pending.append(Outgoing.new(recipient, Envelope.encode(_session, _membership.local_uuid(), recipient, packets[index].bytes)))

@@ -12,7 +12,8 @@ const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd
 
 func cases() -> PackedStringArray:
 	return PackedStringArray([
-		"asymmetric_direct", "asymmetric_relay", "early_validation", "native_relay_plan", "native_ingress_pressure", "native_terminal_endpoint"
+		"asymmetric_direct", "asymmetric_relay", "early_validation", "native_relay_plan", "native_ingress_pressure", "native_terminal_endpoint",
+		"native_sync_deadline"
 	])
 
 
@@ -31,6 +32,10 @@ func run_case(name: String, context: RefCounted) -> void:
 		return
 	if name == "native_terminal_endpoint":
 		_native_terminal_endpoint(context)
+		context.finish()
+		return
+	if name == "native_sync_deadline":
+		_native_sync_deadline(context)
 		context.finish()
 		return
 	var helper: RefCounted = Example.new()
@@ -366,6 +371,83 @@ class NativeIngress:
 		accepted.append(bytes)
 		return Match.Driver.Native.ReceiveCode.ACCEPTED
 
+
+
+class NativeSyncBinding:
+	extends NativeIngress
+
+	var steps: int = 0
+
+	func step_roster(_sample: PackedByteArray, _callbacks: RefCounted) -> int:
+		steps += 1
+		return 1
+
+	func current_frame() -> int:
+		return 0
+
+	func confirmed_frame() -> int:
+		return -1
+
+	func is_running() -> bool:
+		return not accepted.is_empty()
+
+	func interrupted_endpoints() -> PackedInt32Array:
+		return PackedInt32Array()
+
+	func drain_routed_packets() -> Array[Dictionary]:
+		return []
+
+
+# Value: protects=native sync expiry before socket ingress; fails_when=late buffered sync data wins expiry; seam=production lobby and match
+func _native_sync_deadline(context: RefCounted) -> void:
+	for row: Array in [[-1, false], [0, false], [1, false], [-1, true]]:
+		var receive_offset: int = row[0]
+		var wide_clock: bool = row[1]
+		var client: LobbyClient = LobbyClient.new()
+		var mesh: LobbyMesh = LobbyMesh.new()
+		var lobby: Lobby = Lobby.new()
+		var game: Match = lobby.game_match
+		var config: RelayFixture.SDKConfig = RelayFixture.SDKConfig.new()
+		config.max_buffered_bytes = 4096
+		config.max_outbound_frame_bytes = 4096
+		lobby.client = client
+		lobby.mesh = mesh
+		lobby.backend = "native"
+		lobby.state = "playing"
+		var incarnation: PackedByteArray = PackedByteArray([1, 2, 3, 4, 5, 6, 7, 8])
+		context.equal(game.freeze(client, mesh, PackedStringArray([Example.U, Example.V]), incarnation), OK, "freeze room")
+		var native: NativeSyncBinding = NativeSyncBinding.new()
+		native.full = false
+		var backend: Match.Driver.Native = Match.Driver.Native.new()
+		backend._native = native
+		backend._local_players = PackedInt32Array([game.local_slot])
+		game.driver._native_backend = backend
+		game._native_identity = game.membership.handshake_message().session_id
+		var plan: MembershipFixture.Plan = MembershipFixture.Plan.new()
+		plan.data.topology = "relay"
+		plan.data.transport = "relay"
+		plan.data.peers.clear()
+		client.session_plan.emit(plan)
+		var start: int = 9223372036824775808 if wide_clock else 12345
+		context.equal(game.start_transport(client, mesh, config, RelayFixture.Info.new(), start), OK, "start the transport clock")
+		lobby.tick(start, 0)
+		context.equal(game.latest_event, "synchronizing", "native binding initially waits for a datagram")
+		client.incoming.append(_native_envelope(game, PackedByteArray([91, 72])))
+		lobby.tick(start + (30000000 + receive_offset), 0)
+		if receive_offset < 0:
+			context.equal(native.accepted, [PackedByteArray([91, 72])], "pre-deadline bytes reach native")
+			context.equal(game.latest_event, "running", "a prediction stall can follow successful synchronization")
+			if not wide_clock:
+				lobby.tick(start + 30000001, 0)
+				context.equal(native.steps, 3, "normal step service continues after the former deadline")
+			context.equal(lobby.state, "playing", "synchronized match remains live")
+		else:
+			context.equal(lobby.state, "failed", "expiry wins at and after the deadline")
+			context.equal(game.failure, "Native rollback synchronization timed out.", "the startup cause survives cleanup")
+			context.equal(client.incoming.size(), 1, "expiry leaves the SDK FIFO untouched")
+			context.equal(native.accepted.size(), 0, "expired bytes never reach the backend")
+			context.equal(native.steps, 1, "expiry never dispatches another native step")
+		lobby.disconnect_room()
 
 
 class LegacyTerminal:

@@ -53,6 +53,10 @@ func service_direct(now_us: int) -> void:
         handle_transport_failure(result.code)
 ```
 
+An outgoing batch larger than the empty queue's packet or byte capacity returns
+`TOO_LARGE`. Split it in order if each packet fits on its own. A fitting batch
+that must wait for current output to drain returns `BACKPRESSURE`.
+
 `Peer` is the `FortressPeerSession` preload from the membership guide.
 `next_handshake_token(from_uuid)` supplies unique owned 16-byte tokens for
 multi-round handshakes; a single-round handshake can omit the callback.

@@ -98,8 +98,13 @@ their clean delivery timing. All eight peers must confirm the missing row
 within six visits (96 ms of protocol time).
 
 Every source frame and player has a fixed 64-byte sample. Both runtimes
-compare applied bytes with the independently rebuilt confirmed history. The
-unlimited control uses the same samples and is ahead when healing begins.
+compare applied bytes with the independently rebuilt confirmed history.
+At every step, delivery, and poll, confirmation must stay within the
+endpoint's contiguous original-input receipt prefix. Deliveries must succeed,
+and each input must produce the expected acknowledgement on the reverse
+route. Two trace controls raise only confirmation, once before a recipient's first step and again
+during post-wrap recovery. The unlimited control uses the same samples
+and is ahead when healing begins.
 The two runs confirm the same prefix. The omission control replaces the first
 post-heal delivery that raises the target's confirmation with a poll at the
 same endpoint and clock. The first difference must occur at that operation

@@ -1,5 +1,6 @@
 // Compiled only into the instrumented local qualification server.
-use crate::protocol::{PlayerId, RoomId};
+use crate::coordination::outbound_queue::{OutboundPayload, QueuedOutbound};
+use crate::protocol::{GameDataEncoding, PlayerId, RoomId, ServerMessage};
 use serde::{ser::SerializeStruct, Deserialize, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
@@ -84,6 +85,8 @@ fn valid_hex(value: &str) -> bool {
 struct Event {
     ordinal: u64,
     at_ns: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    enqueued_at_ns: Option<u64>,
     sender: String,
     recipient: String,
     actual_recipient: Option<String>,
@@ -166,6 +169,7 @@ impl Families {
 #[derive(Default, Serialize)]
 struct Streams {
     ingress: Families,
+    dequeue: Families,
     write: Families,
     unaddressed_writes: u64,
 }
@@ -174,6 +178,7 @@ impl Streams {
     fn snapshot(&self, selected: &[Link]) -> Self {
         Self {
             ingress: self.ingress.snapshot(selected),
+            dequeue: self.dequeue.snapshot(selected),
             write: self.write.snapshot(selected),
             unaddressed_writes: self.unaddressed_writes,
         }
@@ -372,12 +377,31 @@ pub(crate) fn enabled() -> bool {
 
 pub(crate) enum Boundary {
     Ingress { socket_ordinal: u64, received_at: Instant, addressed_to: Option<PlayerId> },
+    Dequeue { recipient: PlayerId, enqueued_at: Instant, dequeued_at: Instant },
     Write { recipient: PlayerId, written_at: Instant, addressed: bool },
 }
 
 pub(crate) fn record(boundary: Boundary, room_id: RoomId, sender: PlayerId, seq: u64, epoch: u32, envelope: &[u8]) {
     let Some(trace) = trace() else { return };
     record_packet(trace, boundary, room_id, sender, seq, epoch, envelope);
+}
+
+pub(crate) fn record_dequeue(queued: &QueuedOutbound, writer: PlayerId, dequeued_at: Instant) {
+    let Some(trace) = trace() else { return };
+    let message = match &queued.payload {
+        OutboundPayload::Data(delivery) => delivery.message(),
+        OutboundPayload::Message(message) => message.as_ref(),
+        OutboundPayload::DeliveryReport(_) => return,
+    };
+    if let ServerMessage::AddressedGameDataBinary {
+        from_player, recipient, room_id, encoding: GameDataEncoding::MessagePack, payload, receipt, epoch,
+    } = message {
+        if *recipient != writer {
+            return;
+        }
+        let boundary = Boundary::Dequeue { recipient: writer, enqueued_at: queued.enqueued_at.into_std(), dequeued_at };
+        record_packet(trace, boundary, *room_id, *from_player, *receipt, *epoch, payload);
+    }
 }
 
 fn record_packet(trace: &Trace, boundary: Boundary, room_id: RoomId, sender: PlayerId, seq: u64, epoch: u32, envelope: &[u8]) {
@@ -403,13 +427,19 @@ fn record_packet(trace: &Trace, boundary: Boundary, room_id: RoomId, sender: Pla
     let recipient = hex(&envelope[37..53]);
     let Some(link) = scope.link(&sender, &recipient) else { return };
 
-    let (at, socket_ordinal, actual_recipient, addressed) = match boundary {
+    let (at, enqueued_at, socket_ordinal, actual_recipient, addressed) = match boundary {
         Boundary::Ingress { socket_ordinal, received_at, addressed_to } => {
             if addressed_to.is_some_and(|actual| envelope[37..53] != *actual.as_bytes()) {
                 return;
             }
-            (received_at, Some(socket_ordinal), None, addressed_to.is_some())
+            (received_at, None, Some(socket_ordinal), None, addressed_to.is_some())
         },
+        Boundary::Dequeue { recipient: actual, enqueued_at, dequeued_at } => {
+            if envelope[37..53] != *actual.as_bytes() {
+                return;
+            }
+            (dequeued_at, Some(enqueued_at), None, Some(actual.simple().to_string()), true)
+        }
         Boundary::Write {
             recipient: actual,
             written_at,
@@ -424,12 +454,14 @@ fn record_packet(trace: &Trace, boundary: Boundary, room_id: RoomId, sender: Pla
                 }
                 return;
             }
-            (written_at, None, Some(actual.simple().to_string()), addressed)
+            (written_at, None, None, Some(actual.simple().to_string()), addressed)
         }
     };
+    let timestamp = |at: Instant| at.saturating_duration_since(trace.origin).as_nanos() as u64;
     let event = Event {
         ordinal: 0,
-        at_ns: at.saturating_duration_since(trace.origin).as_nanos() as u64,
+        at_ns: timestamp(at),
+        enqueued_at_ns: enqueued_at.map(timestamp),
         sender,
         recipient,
         actual_recipient,
@@ -445,6 +477,8 @@ fn record_packet(trace: &Trace, boundary: Boundary, room_id: RoomId, sender: Pla
     if let Ok(mut state) = trace.state.lock() {
         let families = if socket_ordinal.is_some() {
             &mut state.ingress
+        } else if enqueued_at.is_some() {
+            &mut state.dequeue
         } else {
             &mut state.write
         };
@@ -530,7 +564,17 @@ mod tests {
                 room, sender, 1, 7, &envelope);
             record_packet(&trace, Boundary::Write { recipient: target, written_at: trace.origin, addressed: true }, room, sender, 1, 7, &envelope);
         }
+        let enqueued_at = trace.origin + Duration::from_micros(10);
+        let dequeued_at = enqueued_at + Duration::from_micros(20);
+        for target in [recipient, bystander] {
+            record_packet(&trace, Boundary::Dequeue { recipient: target, enqueued_at, dequeued_at }, room, sender, 1, 7, &envelope);
+        }
         let streams = serde_json::to_value(&*trace.state.lock().unwrap()).unwrap();
+        let queued = streams["dequeue"]["quality"]["events"].as_array().unwrap();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0]["enqueued_at_ns"], 10_000);
+        assert_eq!(queued[0]["at_ns"], 30_000);
+        assert_eq!(queued[0]["actual_recipient"], recipient.simple().to_string());
         for stage in ["ingress", "write"] {
             let events = streams[stage]["quality"]["events"].as_array().unwrap();
             assert_eq!(events.len(), 2, "{stage} must ignore the mismatched target");
@@ -538,6 +582,7 @@ mod tests {
             assert_eq!(events[1]["lane"], "addressed");
             for field in ["sender", "recipient", "epoch", "seq", "envelope_sha256", "payload_sha256"] {
                 assert_eq!(events[0][field], events[1][field], "{field}");
+                assert_eq!(queued[0][field], events[1][field], "{field}");
             }
         }
         assert_eq!(streams["unaddressed_writes"], 1, "only ordinary room fan-out is counted");
