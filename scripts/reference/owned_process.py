@@ -235,11 +235,16 @@ def _owned_process_note(named, *, expanded=False, deadline=None):
     pending = [(item, state) for item, state in pending if state not in _TERMINAL_STATES]
     unconfirmed = {item['pid'] for item, _ in pending}
     stopped = _strip_starts(item for item in named if item['pid'] not in unconfirmed)
+    summary = []
     note = ''
     if stopped:
         rendered = _named_all(stopped) if expanded else stopped
-        note = f'OWNED_PROCESSES: terminated {rendered}\n'
+        summary.append(f'terminated {rendered}')
     if pending:
+        still_live = _strip_starts(item for item, _ in pending)
+        rendered = _named_all(still_live) if expanded else still_live
+        summary.append(f'unconfirmed {rendered}')
+
         def describe(pair):
             item, state = pair
             return f'{_member_details(item, state)} signal={item.outcome.syscall}'
@@ -249,7 +254,7 @@ def _owned_process_note(named, *, expanded=False, deadline=None):
     if observed:
         details = _cleanup_details(observed, _observed_cleanup)
         note += f'OWNED_PROCESS_CLEANUP_OBSERVED: {details}\n'
-    return note
+    return f"OWNED_PROCESSES: {' '.join(summary)}\n" + note
 
 
 def _observed_cleanup(pair):

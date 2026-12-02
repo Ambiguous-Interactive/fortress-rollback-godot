@@ -68,6 +68,24 @@ while not os.path.exists(sys.argv[1]):
 
 
 class OwnedProcessTests(unittest.TestCase):
+    # Value: protects=once-only cleanup summaries; fails_when=an accepted signal's still-live target is omitted or called terminated; seam=proc states
+    def test_cleanup_summary_names_live_accepted_targets_once(self):
+        members = [owned_process._ReportedMember({'pid': pid, 'name': name, 'start': 10},
+                                                 owned_process._SignalOutcome.PIDFD_ACCEPTED)
+                   for pid, name in ((11, 'stopped'), (12, 'pending'))]
+        with mock.patch.object(owned_process, '_member_state', side_effect=lambda item: {11: 'Z', 12: 'R'}[item['pid']]):
+            for expanded, stopped, pending in ((False, "'pid': 11", "'pid': 12"), (True, 'pid 11 ', 'pid 12 ')):
+                with self.subTest(expanded=expanded):
+                    text = owned_process._owned_process_note(members, expanded=expanded)
+                    summary, = (line for line in text.splitlines() if line.startswith('OWNED_PROCESSES:'))
+                    terminated, label, unconfirmed = summary.partition(' unconfirmed ')
+                    self.assertEqual(label, ' unconfirmed ')
+                    self.assertEqual(terminated.count(stopped), 1)
+                    self.assertNotIn(pending, terminated)
+                    self.assertEqual(unconfirmed.count(pending), 1)
+                    self.assertNotIn(stopped, unconfirmed)
+                    self.assertIn('termination=unconfirmed pid=12 start=10 state=R signal=pidfd_send_signal', text)
+
     def test_healthy_command_passes_with_output_and_without_survivors(self):
         with tempfile.TemporaryDirectory() as folder:
             log = Path(folder) / 'healthy.log'

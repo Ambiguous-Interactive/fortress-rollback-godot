@@ -111,8 +111,10 @@ class OwnershipRejectionDiagnosisTests(OwnershipRejectionFixture):
                     self.assertRegex(text, rf'pid={pid} start={start} state=[A-Z]')
                     if accepted:
                         self.assertRegex(text, rf'attempted=yes accepted=yes termination=unconfirmed[^\n]*signal={syscall}')
+                        self.assertIn(f"OWNED_PROCESSES: unconfirmed [{{'pid': {pid}", text)
                     else:
                         self.assertIn(f'signal={syscall} errno=EPERM attempted=yes accepted=no termination=unconfirmed', text)
+                        self.assertNotIn('OWNED_PROCESSES:', text)
                     cleanup = [line for line in text.splitlines() if 'termination=unconfirmed' in line]
                     self.assertEqual(len(cleanup), 1)
                     self.assertLess(len(cleanup[0]), 512)
