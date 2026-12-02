@@ -134,6 +134,7 @@ async function runRelayReconnect({ pages, proxyPairs, socketEndpoint, command, w
     for (const row of gate.held.splice(0)) gate.deliver(row.socket, row.carrier);
   })));
   await confirmed();
+  await both('pause_lobby');
   const fresh = await observe();
   await Promise.all([pages[0].keyboard.up('KeyD'), pages[1].keyboard.up('KeyW')]);
   await both('leave');

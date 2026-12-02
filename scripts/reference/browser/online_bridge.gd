@@ -303,6 +303,7 @@ func _process(_delta: float) -> void:
 		result["reconnect"] = reconnect_result
 		result["reconnect_observer_active"] = is_instance_valid(reconnected_client)
 		result["relay_sample"] = relay_sample
+		result["physics_paused"] = not scene.is_physics_processing()
 		result["prediction_save"] = observed.saves.get(observed.predicted_frame + 1, "") if observed != null else ""
 	JavaScriptBridge.eval("window.fortressOnline = " + JSON.stringify(result))
 

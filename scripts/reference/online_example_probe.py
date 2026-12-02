@@ -336,6 +336,8 @@ def validate_relay_reconnect(result):
     roles = (before, terminal, retired, prediction, corrected, fresh, result['released'])
     if any(not isinstance(peers, list) or len(peers) != 2 for peers in roles):
         raise ValueError('relay reconnect evidence requires two browser seats')
+    if any(peer.get('physics_paused') is not True for peers in (before, prediction, fresh) for peer in peers):
+        raise ValueError('relay receipt sampled an unfrozen input history')
     queues = ('pending_packets', 'pending_bytes', 'received_packets', 'received_bytes', 'caller_pending', 'coordinator_pending')
     identity = ('room', 'room_id', 'session_id', 'uuid', 'slot', 'game_lifetime')
     for original, final in ((before, before), (prediction, fresh)):
@@ -404,6 +406,7 @@ def validate_relay_reconnect(result):
 
 def validate_relay_reconnect_controls(result):
     controls = (
+        ('unfrozen_history', ('fresh', 0, 'physics_paused'), False, 'unfrozen input history'),
         ('reused_epoch', ('reconnect', 'epoch'), result['before'][1]['wire']['epoch'], 'new epoch'),
         ('retained_output', ('retired', 0, 'relay_boundary', 'pending_bytes'), 1, 'retained state'),
         ('missing_old_delivery', ('stale', 'after'), result['stale']['before'], 'exactly one old delivery'),
