@@ -109,6 +109,36 @@ test('expiry follow-up preserves ambiguous writes and tolerates incomplete page 
   assert.deepEqual(ambiguous.following_writes[0].before_expiry.raw, []);
 });
 
+// Value: protects=expiry message retention; fails_when=complete decoder rings hide missing message coverage; why_new=the rings have independent bounds; seam=none
+test('expiry follow-up reports independent WebSocket message coverage', () => {
+  const accepted = { sender: 'sender', recipient: 'recipient', family: 'input', kind: 2, epoch: 3, seq: '42',
+    envelope_sha256: 'one', envelope_bytes: 116, lane: 'addressed', write: [20], raw: [], sdk: [], native: [] };
+  const later = { ...accepted, seq: '43', envelope_sha256: 'two', write: [21] };
+  const expiry = { page_ms: 20, frontier: { room: 'room', sender: accepted.sender, recipient: accepted.recipient, packets: [accepted] } };
+  const stream = { input: { events: [], evicted_through_ms: { sender: null } } };
+  const page = { room: 'room', local: accepted.recipient, clock: 'page.performance.now', capture_at_ms: 30,
+    streams: { raw: stream, sdk: stream, native: stream } };
+  const complete = { capture_at_ms: 30, omitted: 0, skipped: 0 };
+  const cases = [
+    [{ ...complete, omitted: 1 }, 'partial'],
+    [complete, 'retained'],
+    [{ ...complete, skipped: 1 }, 'partial'],
+    [{ ...complete, capture_at_ms: 20 }, 'partial'],
+    [{ ...complete, capture_at_ms: undefined }, 'partial'],
+    [undefined, 'unavailable'],
+  ];
+  for (const [coverage, status] of cases) {
+    const receive = { room: 'room', pages: { recipient: coverage },
+      rows: [{ ...later, message: [{ ordinal: 8, at_ms: 20 }] }] };
+    const receipt = relayExpiryTraffic([expiry], { rows: [accepted, later] }, [page], receive);
+    const [result] = JSON.parse(JSON.stringify(receipt));
+    assert.equal(result.page_coverage, 'retained');
+    assert.deepEqual(result.message_coverage, JSON.parse(JSON.stringify({ status, ...coverage })));
+    assert.deepEqual(result.following_writes[0].before_expiry.message, []);
+    assert.deepEqual(result.following_writes[0].at_or_after_expiry.message, [8]);
+  }
+});
+
 function deliveryWire(sender, recipient, room) {
   const envelope = Buffer.alloc(103);
   envelope.write('FSR1');

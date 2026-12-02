@@ -317,6 +317,10 @@ function relayExpiryTraffic(expiries, joined, pages, receive) {
     const { room, sender, recipient } = frontier;
     const matchedPages = (pages ?? []).filter(page => page?.room === room && page.local === recipient && page.clock === 'page.performance.now');
     const page = matchedPages.length === 1 ? matchedPages[0] : null;
+    const messageCapture = page && receive?.room === room ? receive.pages?.[recipient] : undefined;
+    const { capture_at_ms, omitted, skipped } = messageCapture ?? {};
+    const messagesRetained = Number.isFinite(capture_at_ms) && capture_at_ms > page_ms && omitted === 0 && skipped === 0;
+    const message_coverage = { status: messagesRetained ? 'retained' : messageCapture ? 'partial' : 'unavailable', capture_at_ms, omitted, skipped };
     return frontier.packets.map(packet => {
       const family = packet.kind === 2 ? 'input' : 'quality';
       const link = rows.filter(row => row.sender === sender && row.recipient === recipient && row.family === family);
@@ -349,7 +353,7 @@ function relayExpiryTraffic(expiries, joined, pages, receive) {
       following_writes.sort((a, b) => a.write[0] - b.write[0]);
       const { lane, epoch, seq, envelope_sha256 } = packet;
       return { room, sender, recipient, family, page_ms, controller_ms, lane, epoch, seq, envelope_sha256, anchor_candidates, anchor_write,
-        page_coverage, page_stage_coverage: page_stage_coverage ?? undefined, following_writes };
+        page_coverage, page_stage_coverage: page_stage_coverage ?? undefined, message_coverage, following_writes };
     });
   });
 }

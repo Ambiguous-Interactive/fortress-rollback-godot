@@ -455,6 +455,13 @@ lost observations, its retention is unknown, or the sample cutoff does
 not strictly follow expiry. Retained observations still support positive
 matches in a partial capture.
 
+`relayExpiryTraffic.message_coverage` describes the independent WebSocket
+message ring. Its status is `retained` when the page sample followed
+expiry with zero omitted or skipped messages. A missing page sample or
+incomplete capture leaves a missing WebSocket message unresolved. Use the
+exact proxy carrier join and browser clock interval to place a carrier
+before expiry before interpreting an empty `before_expiry.message` list.
+
 A missing observation can reflect sampling, eviction,
 or the end of observation. Identical repeated bytes can obscure per-packet
 latency. Native enqueue represents accepted input to the native socket queue.
