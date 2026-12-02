@@ -1,9 +1,17 @@
 # Retrospective for relay pressure, recovery and admission
 
-Main began at `d8907d82` with no open PRs. Grouped Gate 46944786857
-passed. The x64 push job timed out during a native package download.
-The unchanged second attempt passed. This session reproduced the failure
-mechanism and repaired three production lifecycle boundaries.
+Main began at `d8907d82` with no open PRs. Grouped Gate 46944786857 passed.
+The x64 push job selected OpenCode 2.4.3 on npm 11.20.0 and logged
+`CLI installation command timed out during native archive for @opencode/cli-linux-x64@2.4.3`
+at 121.1 seconds. The unchanged second attempt passed on the same main SHA.
+[Natural timeout](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46946043468/attempts/1) ·
+[Unchanged retry](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46946043468/attempts/2)
+
+This natural failure supplies the pending phase receipt for #249. It occurred
+during archive acquisition, before npm entered wrapper installation. The
+specific request that stalled and the cause of older hangs remain unknown.
+The loopback probe independently reproduced a stalled archive response and
+showed that npm could recover under the existing installer deadlines.
 
 | Finding | Evidence | Action |
 | --- | --- | --- |

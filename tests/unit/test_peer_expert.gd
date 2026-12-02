@@ -9,6 +9,7 @@ const Fixture = preload("res://tests/unit/test_peer_session.gd")
 const Parity = preload("res://tests/unit/test_driver_peer_parity.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
 const L = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
+const Protocol = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 const Snapshot = preload("res://addons/fortress_rollback/core/snapshot_status.gd")
 
 
@@ -140,6 +141,15 @@ func _callback_failures(context: RefCounted) -> void:
 			context.equal(notices.size(), 1, "repeated close cannot complete the batch again")
 			context.equal(peer.complete_request(request.batch_id, request.request_id, true).code, Types.Code.STALE_REQUEST, "cancelled request cannot be acknowledged")
 			context.equal(peer.begin_recovery(2).code, Types.Code.TERMINATED, "cancelled peer cannot recover")
+			var remote: Peer = mesh.peers[1]
+			var goodbyes: int = 0
+			for packet: Peer.Packet in peer.drain_outbox():
+				if packet.bytes.decode_u16(6) == Protocol.Kind.GOODBYE:
+					if goodbyes == 0:
+						context.equal(remote.receive(packet.bytes, fixture._id(0), 2), I.Code.OK, "remote accepts the pending-close goodbye")
+					goodbyes += 1
+			context.equal(goodbyes, 3, "pending close sends one goodbye burst")
+			context.equal(remote.status().lifecycle, Types.Lifecycle.TERMINATED, "pending close is observed by the remote peer")
 			continue
 		if failure == "advance":
 			context.equal(_ack(peer, mesh.games[0], request).code, Types.Code.READY, "failure control first saves normally")
