@@ -238,12 +238,11 @@ func _tokens() -> Array[PackedByteArray]:
 
 func _opening_confirmed(service_viewer: Callable = Callable()) -> bool:
 	print("FORTRESS_SPECTATOR_STAGE drop_opening_confirmation")
+	var service_opening: Callable = func() -> bool:
+		var recovered: bool = _recover()
+		return (not service_viewer.is_valid() or service_viewer.call()) and recovered
 	if not await _wait(
-		func() -> bool:
-			var recovered: bool = _recover()
-			if service_viewer.is_valid() and not service_viewer.call():
-				return false
-			return recovered and peer.status().confirmed_frame == Drop.OPENING_ROWS - 1,
+		func() -> bool: return service_opening.call() and peer.status().confirmed_frame == Drop.OPENING_ROWS - 1,
 		"drop opening confirmation"
 	):
 		return false
@@ -251,7 +250,8 @@ func _opening_confirmed(service_viewer: Callable = Callable()) -> bool:
 		return false
 	print("FORTRESS_SPECTATOR_STAGE drop_opening_confirmed")
 	JavaScriptBridge.eval("window.fortressDropReady=true")
-	return await _wait(func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressDropGo===true"), "drop opening handoff")
+	# Ready seats keep sharing their final receipts until every seat reaches the cut.
+	return await _wait(func() -> bool: return service_opening.call() and JavaScriptBridge.eval("window.fortressDropGo===true"), "drop opening handoff")
 
 
 func _observe_drop_wire(sender: String, encoding: int, bytes: PackedByteArray) -> void:
