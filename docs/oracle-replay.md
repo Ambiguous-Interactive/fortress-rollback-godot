@@ -621,4 +621,5 @@ could consume it, even though protocol retries let the game finish. The producti
 [socket factory](signalfish-relay.md#configure-the-sdk-and-relay) reserves a bounded
 1 MiB receive buffer. The witness uses the same factory and fails on engine
 payload drops. The shipped-example export also verifies its actual socket
-reservation at connect time. Reconnect qualification stays separate.
+reservation at connect time. The separate [reconnect witness](signalfish-relay.md#browser-reconnect-qualification)
+cuts a live socket and checks the old and fresh match lifetimes.

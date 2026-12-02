@@ -37,7 +37,7 @@ async function createHost(root, endpoint, certificate, privateKey, port = 0, han
       else upstream.pipe(socket);
       socket.pipe(upstream);
     });
-    const pair = { socket, upstream };
+    const pair = { socket, upstream, requestUrl: request.url };
     proxyPairs.add(pair);
     upstream.on('close', () => { socket.destroy(); proxyPairs.delete(pair); });
     upstream.on('error', () => socket.destroy());

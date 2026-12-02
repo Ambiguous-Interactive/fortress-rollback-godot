@@ -189,6 +189,26 @@ remove head-of-line latency. The [fallback coordinator](signalfish-fallback.md)
 accepts authenticated relay overlap under mesh plans and switches individual links.
 Live browser path recovery remains a separate gate.
 
+## Browser reconnect qualification
+
+Run the [pinned fallback launcher](signalfish-fallback.md) with
+`--relay-reconnect` to export the ordinary online example and run two
+independent Chromium players on each selected Godot pin. The server selects
+relay for both games.
+
+The fixture interrupts one real signaling connection after a confirmed prefix
+and a retained send. The SignalFish SDK reconnects the same player to the same
+room on a new socket. The example retires the old match and releases its
+queues. The players then create, join, and start a fresh room. The browser
+fixture feeds the exact captured old delivery to the new SDK's WebSocket
+receive handler and checks the relay adapter's rejection before releasing the
+held inputs for the new match.
+
+The verdict checks the old confirmed prefix, both directions of original
+relay input, corrected canonical state on both players, and clean socket
+closure. The example requires a fresh room for a new match after disconnect.
+The same-room reconnect in this witness is a SignalFish observation.
+
 ## Evidence limits
 
 Unit tests cover independent envelope bytes, queue ownership, atomic batch

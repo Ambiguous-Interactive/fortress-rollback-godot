@@ -1,4 +1,5 @@
 """Export the shipped online scene and validate original local input prefixes."""
+from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
@@ -18,10 +19,12 @@ from browser.webrtc_import import freeze_after_import
 from browser.webrtc_runner import run_browser
 from godot_smoke import run
 from signalfish_probe import inventory
-from wire import INPUT_HEADER
+from wire import INPUT_HEADER, decode_relay_carrier
 
 DESYNC_REASON = 18
 TERMINATED_REASON = 19
+RELAY_WRONG_SOURCE = 5
+RELAY_WRONG_SESSION = 6
 # The witness owns the development host while it runs.
 HOST_LEASE_NAME = "online-witness"
 HOST_WAIT_SECONDS = 900.0
@@ -304,7 +307,7 @@ def validate_socket_loss(record):
     validate_resources(loss.get('resources'), 2)
 
 
-def validate_held_input(payload, before, peer):
+def validate_held_input(payload, before, peer, minimum_inputs=100):
     raw = bytes.fromhex(payload)
     if (len(raw) < 76 or raw[:8] != INPUT_HEADER
             or raw[8:24].hex() != before['session_id'] or raw[24:32] != hashlib.sha256(peer['uuid'].encode('ascii')).digest()[:8]
@@ -313,7 +316,7 @@ def validate_held_input(payload, before, peer):
         raise ValueError('online example delayed original input header invalid')
     start, ack, count = struct.unpack('<iiH', raw[44:54])
     histories = before.get('inputs')
-    if (not isinstance(histories, list) or not 100 <= len(histories) <= 256
+    if (not isinstance(histories, list) or not minimum_inputs <= len(histories) <= 256
             or any(type(value) is not int or not 0 <= value <= 15 for value in histories)
             or not 0 <= start < len(histories) or not 1 <= count <= len(histories) - start or not -1 <= ack <= 255
             or len(raw) != 75 + count or int.from_bytes(raw[71:75], 'little') != count
@@ -323,6 +326,109 @@ def validate_held_input(payload, before, peer):
         status, received, flags = struct.unpack('<BiH', raw[offset:offset + 7])
         if status != 0 or not -1 <= received <= 255 or flags != 0:
             raise ValueError('online example delayed input status invalid')
+
+
+def validate_relay_reconnect(result):
+    if result.get('passed') is not True or result.get('errors') != []:
+        raise ValueError('relay reconnect browser flow failed')
+    before, terminal, retired = (result[key] for key in ('before', 'terminal', 'retired'))
+    prediction, corrected, fresh = (result[key] for key in ('prediction', 'corrected', 'fresh'))
+    roles = (before, terminal, retired, prediction, corrected, fresh, result['released'])
+    if any(not isinstance(peers, list) or len(peers) != 2 for peers in roles):
+        raise ValueError('relay reconnect evidence requires two browser seats')
+    if any(peer.get('physics_paused') is not True for peers in (before, prediction, fresh) for peer in peers):
+        raise ValueError('relay receipt sampled an unfrozen input history')
+    queues = ('pending_packets', 'pending_bytes', 'received_packets', 'received_bytes', 'caller_pending', 'coordinator_pending')
+    identity = ('room', 'room_id', 'session_id', 'uuid', 'slot', 'game_lifetime')
+    for original, final in ((before, before), (prediction, fresh)):
+        if sorted(peer['slot'] for peer in final) != [0, 1] or len({peer['uuid'] for peer in final}) != 2:
+            raise ValueError('relay roster did not resolve to two distinct slots')
+        for index, peer in enumerate(final):
+            other = final[1 - index]
+            if (any(peer[key] != original[index][key] for key in identity)
+                    or peer['room_id'] != other['room_id'] or peer['session_id'] != other['session_id']
+                    or peer['state'] != 'playing' or peer['relay_route'] not in ('relay', 'relay_required') or not peer['deliveries']):
+                raise ValueError('relay room changed match identity or did not play over relay')
+            wire = peer['wire']
+            sender, envelope, epoch, seq = decode_relay_carrier(bytes.fromhex(wire['carrier']))
+            if (sender, envelope, epoch, str(seq)) != (wire['from'], wire['envelope'], wire['epoch'], wire['seq']):
+                raise ValueError('captured relay delivery does not match the original carrier')
+            expected_header = '4653523101' + peer['session_id'] + other['uuid'].replace('-', '') + peer['uuid'].replace('-', '')
+            if sender != other['uuid'].replace('-', '') or envelope[:106] != expected_header or int.from_bytes(
+                    bytes.fromhex(envelope[106:114]), 'little') != len(envelope[114:]) // 2:
+                raise ValueError('relay envelope does not match the original sender, recipient and match')
+            validate_held_input(envelope[114:], other, other, minimum_inputs=24)
+        by_slot = sorted(final, key=lambda peer: peer['slot'])
+        states = expected_states([peer['inputs'] for peer in by_slot], 24)
+        if any(peer['confirmed'] < 24 or any(peer['snapshots'].get(str(frame)) != state for frame, state in states.items()) for peer in final):
+            raise ValueError('relay confirmed prefix differs from original inputs')
+    reconnect = result['reconnect']
+    if (any(reconnect[key] != before[0][key] for key in ('room_id', 'uuid'))
+            or not before[1]['wire']['epoch'] < reconnect['epoch'] <= 0xffffffff):
+        raise ValueError('reconnect did not reclaim the original SignalFish seat with a new epoch')
+    if before[0]['relay_boundary']['pending_packets'] <= 0:
+        raise ValueError('interrupted relay never owned a pending send')
+    for index, (live, stopped, after) in enumerate(zip(before, terminal, retired, strict=True)):
+        snapshot = stopped['relay_boundary']
+        retained_identity = ('session_id', 'uuid', 'slot', 'game_lifetime')
+        if (any(peer['state'] != 'failed' or peer['room'] or peer['room_id'] or peer['ready_enabled'] or peer['start_enabled']
+                or any(peer[key] != live[key] for key in retained_identity) for peer in (stopped, after))
+                or after['reconnect_observer_active'] or stopped['confirmed'] < live['confirmed']
+                or any(stopped['snapshots'].get(key) != canonical for key, canonical in live['snapshots'].items())
+                or stopped['snapshots'] != after['snapshots'] or any(snapshot[key] for key in queues) or snapshot != after['relay_boundary']
+                or (index == 0 and (stopped['frame'], stopped['confirmed']) != (live['frame'], live['confirmed']))):
+            raise ValueError('old relay match advanced or retained state across retirement')
+    stale = result['stale']
+    # A retained sender identity reaches the match check. An absent sender is refused first.
+    stale_code = RELAY_WRONG_SESSION if before[1]['uuid'] == fresh[1]['uuid'] else RELAY_WRONG_SOURCE
+    expected = stale['before'] | {'rejected': stale['before']['rejected'] + 1, 'last_receive_code': stale_code}
+    if stale['after'] != expected or stale['before'] != prediction[0]['relay_boundary']:
+        raise ValueError('fresh adapter did not reject exactly one old delivery without queue or state changes')
+    histories = [peer['inputs'] for peer in sorted(fresh, key=lambda peer: peer['slot'])]
+    states = expected_states(histories, 24)
+    for old, predicted, repaired, released, current in zip(before, prediction, corrected, result['released'], fresh, strict=True):
+        if (any(old[key] == current[key] for key in ('room_id', 'session_id'))
+                or current['game_lifetime'] <= old['game_lifetime'] or any(repaired[key] != current[key] for key in identity)
+                or predicted['predicted_frame'] < 2 or not predicted['prediction_save'] or repaired['restores'] <= predicted['restores']
+                or repaired['prediction_save'] != states.get(predicted['predicted_frame'] + 1)
+                or repaired['prediction_save'] == predicted['prediction_save']
+                or not 1 <= len(released) <= 128 or predicted['wire']['carrier'] not in released):
+            raise ValueError('explicit restart did not create a freshly corrected match')
+    for name, counts in (('oldResources', [2, 1]), ('teardown', [3, 2])):
+        if len(result[name]) != 2:
+            raise ValueError('relay close evidence is incomplete')
+        for resources, expected_sockets in zip(result[name], counts, strict=True):
+            if resources['websockets'] != expected_sockets or resources['websockets_closed'] != expected_sockets or any(
+                    resources[key] for key in ('channels', 'channels_closed', 'connections', 'connections_closed', 'ice_closed')):
+                raise ValueError('relay restart left an open signaling socket or created an RTC route')
+    return result
+
+
+def validate_relay_reconnect_controls(result):
+    controls = (
+        ('unfrozen_history', ('fresh', 0, 'physics_paused'), False, 'unfrozen input history'),
+        ('reused_epoch', ('reconnect', 'epoch'), result['before'][1]['wire']['epoch'], 'new epoch'),
+        ('retained_output', ('retired', 0, 'relay_boundary', 'pending_bytes'), 1, 'retained state'),
+        ('missing_old_delivery', ('stale', 'after'), result['stale']['before'], 'exactly one old delivery'),
+        ('missing_correction', ('corrected', 0, 'restores'), result['prediction'][0]['restores'], 'freshly corrected'),
+        ('open_socket', ('teardown', 0, 'websockets_closed'), 2, 'open signaling socket'),
+    )
+    outcomes = {}
+    for name, path, replacement, message in controls:
+        changed = deepcopy(result)
+        row = changed
+        for key in path[:-1]:
+            row = row[key]
+        row[path[-1]] = replacement
+        try:
+            validate_relay_reconnect(changed)
+        except ValueError as error:
+            if message not in str(error):
+                raise
+            outcomes[name] = str(error)
+        else:
+            raise ValueError(f'relay reconnect accepted its {name} control')
+    return outcomes
 
 
 def validate_server_restart(record):
@@ -741,7 +847,15 @@ def run_clean_install(command, environment, log):
     return command, no_sdk
 
 
-def run_online(root, version, engine, sdk, sources, environment, output, certificate, private_key, port, server):
+def run_relay_reconnect(browser, environment, output, version, timings):
+    command = browser + ['relay-reconnect', str(output / f'{version}-online-events.log')]
+    with timings.measure('relay_reconnect'):
+        result = validate_relay_reconnect(json.loads(run_browser(command, environment, output / f'{version}-online.log', rooms=2)))
+        result['negative_controls'] = validate_relay_reconnect_controls(result)
+    return command, result
+
+
+def run_online(root, version, engine, sdk, sources, environment, output, certificate, private_key, port, server, *, relay_reconnect=False):
     # The browser witness needs a responsive host. It waits for a local probe to finish and then holds
     # the host, so a native suite that starts meanwhile runs its wave serially instead of starving it.
     if not host_capacity.acquire_when_free(HOST_LEASE_NAME, HOST_WAIT_SECONDS):
@@ -817,6 +931,14 @@ def run_online(root, version, engine, sdk, sources, environment, output, certifi
         run(command + ['--export-release', 'Web', str(export / 'index.html')], environment, output / f'{version}-export.log')
     exported = inventory({'export': export})
     browser = [str(sources['node']), str(sources['online_browser']), str(export), f'ws://127.0.0.1:{port}/v3/ws']
+    if relay_reconnect:
+        relay_command, result = run_relay_reconnect(browser, environment, output, version, timings)
+        server.verify_live()
+        if inventory(executed) != frozen or inventory({'export': export}) != exported or inventory({'export': documented_export}) != documented_inventory:
+            raise ValueError('online example executed sources changed')
+        host_capacity.release()
+        return ({'engine': actual, 'command': relay_command, 'result': result, 'steps': timings.summary()},
+                {'engine': actual, 'source_inventory': frozen, 'export_inventory': exported})
     clean_command = browser + ['clean', str(output / f'{version}-online-events.log')]
     offset = len(server.events)
     with timings.measure('browser_flow'):
