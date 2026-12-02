@@ -267,6 +267,87 @@ The removed allocation and queue scan are deterministic work reductions,
 not a promise of faster frames on every host. These measurements cover native
 steady steps, not browser performance, rollback bursts or total allocation counts.
 
+### Byte-only step status reuse
+
+`step_local()` passes its captured starting frame to the shared step operation.
+Each status read creates an owned snapshot and walks the player queues. A
+test session that counts calls to `status()` before delegating to the base
+method measured four reads before the change and three after it on both pins.
+The metadata-based `step()` measured three reads in both revisions. To repeat
+the count, configure that session for two players with local slot zero, disable
+sync-test and use check distance zero. Attach the benchmark's `DriverGame`.
+Supply remote bytes `[1]` at frame zero and `[2]` at frame one. Drive each frame
+with local bytes `[7]`, using `step_local(0, ...)` first and `step(1, ...)` with
+`Driver.LocalInput.new(0, 1, ...)` second. Both calls must return `OK` and
+advance one frame. Read the counter before any other status queries.
+
+Run the existing benchmark on baseline `c3da483c` and the candidate with each
+pinned editor. Use three fresh processes per checkout and alternate run order.
+
+```sh
+taskset -c 13 "$editor" --headless --path "$checkout" --script scripts/benchmark_session_hot_path.gd
+```
+
+Every `driver_local` sample advances 400 frames. Each roster reports 15
+samples and checks the published expert checksum. The table shows the median
+of the three process p50 values in microseconds per frame on a shared Linux
+ARM64 host.
+
+| Editor | 2 players | 4 players | 8 players |
+| --- | ---: | ---: | ---: |
+| 4.3 | 101.287 → 83.397 | 114.203 → 135.768 | 169.507 → 166.825 |
+| 4.7.2 | 76.400 → 63.102 | 80.433 → 76.170 | 158.678 → 132.748 |
+
+For process CPU time, save this launcher as `driver_workload.gd` under the
+repository's scratch directory. It uses the same benchmark method and checksum
+for 72,000 frames per process.
+
+```gdscript
+extends "res://scripts/benchmark_session_hot_path.gd"
+
+
+func _initialize() -> void:
+	var workloads: Array[Dictionary] = []
+	for repetition: int in range(4):
+		for players: int in PLAYER_COUNTS:
+			var result: Dictionary = _driver(players, true)
+			if result.get("checksum") != BASELINE.steady[players]:
+				quit(1)
+				return
+			workloads.append(result)
+	print(JSON.stringify({"workloads": workloads, "frames": 4 * PLAYER_COUNTS.size() * FRAMES * SAMPLES}))
+	quit()
+```
+
+Set `workload` to the absolute path of that launcher and run one process per
+checkout and editor. Run the baseline first on 4.3 and the candidate first on
+4.7.2.
+
+```sh
+python3 - "$editor" "$checkout" "$workload" <<'PY'
+import resource
+import subprocess
+import sys
+
+editor, checkout, workload = sys.argv[1:]
+before = resource.getrusage(resource.RUSAGE_CHILDREN)
+result = subprocess.run(
+    ["taskset", "-c", "12", editor, "--headless", "--path", checkout, "--script", workload],
+    text=True, capture_output=True,
+)
+after = resource.getrusage(resource.RUSAGE_CHILDREN)
+result.check_returncode()
+print(result.stdout, end="")
+cpu = (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
+print(f"Child CPU seconds {cpu:.6f}")
+PY
+```
+
+Child CPU totals recorded with `getrusage(RUSAGE_CHILDREN)` were 10.498974 to
+10.068471 seconds on 4.3 and 8.325176 to 7.674530 seconds on 4.7.2. These
+measurements cover confirmed native steps. The four-player 4.3 wall time
+increased on this host. The status-read count measures saved work per step.
+
 ## Local sample preflight
 
 Peer preflight now validates supplied samples through the shared session validator.

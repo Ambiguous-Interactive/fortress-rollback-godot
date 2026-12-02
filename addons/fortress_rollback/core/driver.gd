@@ -198,7 +198,8 @@ static func _accepts_view_class(view_class: StringName, method: String) -> bool:
 func step(now_us: int, local_inputs: Array[LocalInput]) -> StepResult:
 	if _native_backend != null:
 		return _native_unsupported()
-	return _step(now_us, local_inputs, true)
+	var before: int = _session.status().current_frame if _session != null else 0
+	return _step(now_us, local_inputs, true, before)
 
 
 ## Supply fixed-width bytes in ascending local-player order; frame metadata is inferred.
@@ -247,7 +248,7 @@ func step_local(now_us: int, local_inputs: Array[PackedByteArray]) -> StepResult
 		var sample: LocalInput = _local_samples[slot]
 		if not sample.bytes.is_empty():
 			_local_supplied.append(sample)
-	var result: StepResult = _step(now_us, _local_supplied, true)
+	var result: StepResult = _step(now_us, _local_supplied, true, before)
 	_local_supplied.clear()
 	for sample: LocalInput in _local_samples:
 		sample.bytes = PackedByteArray()
@@ -260,7 +261,8 @@ func recover(now_us: int) -> StepResult:
 	if _native_backend != null:
 		return _native_unsupported()
 	var empty: Array[LocalInput] = []
-	return _step(now_us, empty, false)
+	var before: int = _session.status().current_frame if _session != null else 0
+	return _step(now_us, empty, false, before)
 
 
 ## Save the finalized replay boundary without a new sample or simulation frame. Read replay() after OK.
@@ -379,8 +381,7 @@ func _native_unsupported() -> StepResult:
 	return _result(Types.Code.BUSY if _is_stepping else Types.Code.UNSUPPORTED, current.current_frame, current)
 
 
-func _step(now_us: int, local_inputs: Array[LocalInput], allow_advance: bool) -> StepResult:
-	var before: int = _session.status().current_frame if _session != null else 0
+func _step(now_us: int, local_inputs: Array[LocalInput], allow_advance: bool, before: int) -> StepResult:
 	if _is_stepping:
 		return _result(Types.Code.BUSY, before)
 	if _session == null or _game == null:
