@@ -746,3 +746,45 @@ The receipt SHA-256 is `ece1e9a6112e09c6c56c79f7831780aca7510a7938abd6c327ebba43
 
 The measured interval is queue ordering. Complete frame latency and allocation
 counts require their own measurements.
+
+## Admission with retained snapshots and recordings
+
+Rollback planning now checks the exact saved frame without constructing a
+snapshot inspection. The ensuing LOAD still returns the same recorded bytes.
+Replay capture checks the confirmed prefix and skipped count before opening its
+single SAVE. It no longer builds and scans a separate replay. The completed SAVE
+publishes its validated checksum without reading the entire snapshot back.
+
+Run the public expert API benchmark against both revisions. Use the same
+[benchmark script](../../scripts/benchmark_session_admission.gd) in the baseline
+worktree and candidate, alternating their order in four pairs per editor.
+
+```sh
+taskset -c 15 "$editor" --headless --path "$worktree" --script res://scripts/benchmark_session_admission.gd
+```
+
+The replay workload retains 16,000 confirmed-input rows with two 512-byte
+inputs per row. It measures admission first behind a fixed mesh confirmation
+limit and again after the full prefix becomes final. The correction workload
+measures opening one recovery batch with a 1 MiB retained snapshot and one
+late original input. It reads the exact restored bytes and checks that the
+correction uses the actual input. The measured interval excludes execution of
+the requested callbacks and final replay encoding.
+
+| Linux ARM64 editor | Operation | Baseline p50 / p95 / p99 (µs) | Candidate p50 / p95 / p99 (µs) |
+| --- | --- | ---: | ---: |
+| 4.3 | Finalized capture admission | 14 / 18 / 23 | 4 / 5 / 8 |
+| 4.3 | Unconfirmed capture refusal | 6 / 29 / 89 | 2 / 5 / 9 |
+| 4.3 | Recovery admission | 18 / 27 / 34 | 15 / 24 / 135 |
+| 4.7.2 | Finalized capture admission | 12 / 19 / 25 | 4 / 5 / 8 |
+| 4.7.2 | Unconfirmed capture refusal | 6 / 235 / 3099 | 1 / 4 / 5 |
+| 4.7.2 | Recovery admission | 11 / 18 / 50 | 9 / 16 / 65 |
+
+Each capture row has 48 observations and each recovery row has 192. The
+high percentiles include shared host scheduling noise. The capture median
+improved on both editors. The recovery tail figures vary across samples.
+
+The emitted `replay_digest` matched before and after on each editor.
+`e682d5dd8409a794f67583bd17a55cd456dc15ca567a930b9cc1bd0d0b73cde2`
+on 4.3 and `a5226616ffe579affaec961b023cf5694b4799eb848e76a4e7510037f7487cae`
+on 4.7.2. The file includes editor version metadata.

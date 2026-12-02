@@ -480,12 +480,13 @@ func begin_capture_replay_boundary() -> Types.Result:
 		return Types.Result.new(Code.UNSUPPORTED)
 	if _current > _config.replay_max_frames:
 		return Types.Result.new(Code.HISTORY_UNAVAILABLE)
-	var prefix: Replay = replay()
-	if prefix.frame_count() != _current:
+	if _replay_prefix_frames() != _current:
 		return Types.Result.new(Code.PREDICTION_STALL)
-	if not Replay.valid_shape(prefix.player_count(), prefix.input_width(), prefix.frame_count(), Replay.TERMINAL_VERSION):
+	if not Replay.valid_shape(_replay.player_count(), _replay.input_width(), _current, Replay.TERMINAL_VERSION):
 		return Types.Result.new(Code.INVALID_CONFIGURATION)
-	if prefix.skipped_frames() > 0:
+	# Recording never stages rows beyond the current simulated frame. The
+	# finalized prefix above therefore covers the entire stored recording.
+	if _replay.skipped_frames() > 0:
 		return Types.Result.new(Code.HISTORY_UNAVAILABLE)
 	if _batch_id == 9223372036854775807:
 		return _fatal(Code.FRAME_EXHAUSTED)
@@ -554,7 +555,7 @@ func _begin_advance(allow_advance: bool, admission_confirmed: int) -> Types.Resu
 	_capturing_replay_boundary = false
 	_plan.clear()
 	if rollback != -1:
-		if _current - rollback > _config.max_prediction_frames or _history.inspect(rollback).code != History.Code.OK:
+		if _current - rollback > _config.max_prediction_frames or not _history.has_snapshot(rollback):
 			return _fatal(Code.HISTORY_UNAVAILABLE, rollback, Kind.LOAD)
 		for player: int in range(_queues.size()):
 			if _received[player] >= rollback and _queues[player].retained_confirmed_input(rollback).code != Queue.Code.OK:
@@ -650,7 +651,7 @@ func complete_request(batch_id: int, request_id: int, callback_ok: bool, checksu
 		_record_replay()
 		_replay_repair_frame = -1
 		if _capturing_replay_boundary:
-			_replay._terminal_checksum = _history.inspect(_current).checksum
+			_replay._terminal_checksum = checksum.duplicate()
 			_replay._format_version = Replay.TERMINAL_VERSION
 			_capturing_replay_boundary = false
 		for queue: Queue in _queues:

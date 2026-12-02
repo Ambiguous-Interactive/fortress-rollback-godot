@@ -151,6 +151,11 @@ func finish_load(reader: Reader, callback_ok: bool) -> int:
 	return code
 
 
+## Check the exact frame without opening a view or copying the snapshot.
+func has_snapshot(frame: int) -> bool:
+	return _access_code(frame) == Code.OK and _slot_for(frame, -1) != null
+
+
 func inspect(frame: int, generation: int = -1) -> Inspection:
 	var code: int = _access_code(frame)
 	if code != Code.OK:
