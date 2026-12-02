@@ -66,6 +66,14 @@ class Result:
 		code = value
 
 
+## Stock Godot web sockets reject sends that reach their outbound capacity.
+static func stock_web_socket_budget() -> int:
+	if not OS.has_feature("web"):
+		return 0
+	var capacity: int = int(ClassDB.class_get_property_default_value("WebSocketPeer", "outbound_buffer_size"))
+	return maxi(0, capacity - 1)
+
+
 static func valid_options(options: Options) -> bool:
 	return options != null and options.max_packet_bytes >= 44 and options.max_packet_bytes <= 65479 \
 		and options.max_pending_packets >= 1 and options.max_pending_packets <= 4096 \

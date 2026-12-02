@@ -33,6 +33,7 @@ var _viewer: String
 var _options: Options
 var _callbacks: Dictionary = {}
 var _failure: int = Code.OK
+var _web_socket_budget: int = Types.stock_web_socket_budget()
 var _busy: bool = false
 var _checking: bool = false
 var _revision: int = 0
@@ -314,6 +315,8 @@ func _send(packet: PackedByteArray) -> int:
 	if not buffered is int or buffered < 0:
 		return Code.SDK_FAILURE
 	var socket_budget: int = mini(_options.max_socket_buffered_bytes, snapshot.config.max_buffered_bytes)
+	if _web_socket_budget > 0:
+		socket_budget = mini(socket_budget, _web_socket_budget)
 	var send_size: int = packet.size() + snapshot.wire_overhead
 	if buffered > socket_budget - send_size:
 		return Code.BACKPRESSURE
@@ -388,7 +391,7 @@ func _read_observation(client: Object, config: Object, revision: int) -> Diction
 	return {"config": sdk, "client": observed, "wire_overhead": int(carrier)}
 
 
-static func _send_limits_fit(snapshot: Dictionary, controls: Options) -> bool:
+func _send_limits_fit(snapshot: Dictionary, controls: Options) -> bool:
 	var sdk: Dictionary = snapshot.config
 	var size: int = controls.max_packet_bytes + snapshot.wire_overhead
 	return (
@@ -397,6 +400,7 @@ static func _send_limits_fit(snapshot: Dictionary, controls: Options) -> bool:
 		and sdk.max_buffered_bytes is int
 		and sdk.max_buffered_bytes >= size
 		and controls.max_socket_buffered_bytes >= size
+		and (_web_socket_budget <= 0 or _web_socket_budget >= size)
 	)
 
 

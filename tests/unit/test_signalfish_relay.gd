@@ -15,7 +15,7 @@ const W: String = Fixtures.W
 
 func cases() -> PackedStringArray:
 	return PackedStringArray(["golden", "negotiation", "pressure", "atomic", "ingress", "receive_budget", "fences", "overflow", "traffic",
-		"sdk_socket_budget", "addressed_plan", "addressed_wire_caps", "addressed_fences", "addressed_reentry"])
+		"sdk_socket_budget", "web_socket_budget", "addressed_plan", "addressed_wire_caps", "addressed_fences", "addressed_reentry"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -28,6 +28,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_pressure(context)
 		"sdk_socket_budget":
 			_sdk_socket_budget(context)
+		"web_socket_budget":
+			_web_socket_budget(context)
 		"atomic":
 			_atomic(context)
 		"ingress":
@@ -179,6 +181,32 @@ func _sdk_socket_budget(context: RefCounted) -> void:
 	context.equal(relay.poll(2).code, Relay.Code.BACKPRESSURE, "live SDK cap applies to the next send")
 	client.transport.buffered -= 1
 	context.equal(relay.poll(3).sent, 1, "the newly available space allows the exact retry")
+	_destroy(fixture)
+
+
+# Value: protects=Godot WebSocket strict send boundary; fails_when=engine capacity is treated as SDK capacity; why_new=SDK cap is higher; seam=stock web socket
+func _web_socket_budget(context: RefCounted) -> void:
+	var fixture: Dictionary = _build(context, 1048576, 262144)
+	var relay: Relay = fixture.relay
+	var client: Client = fixture.client
+	fixture.config.max_buffered_bytes = 262144
+	var capacity: int = int(ClassDB.class_get_property_default_value("WebSocketPeer", "outbound_buffer_size"))
+	relay.set("_web_socket_budget", capacity - 1)
+	var packet: Peer.Packet = _packet(fixture, 17)
+	var width: int = Envelope.HEADER_BYTES + packet.bytes.size()
+	context.equal(relay.enqueue_batch([packet]), Relay.Code.OK, "own bytes before checking the live socket")
+	client.transport.buffered = capacity - width
+	context.equal(relay.poll(0).code, Relay.Code.BACKPRESSURE, "Godot web rejects equality before send")
+	context.equal(relay.status().pending_bytes, width, "refusal retains the exact envelope")
+	context.equal(client.sent.size(), 0, "no send at the strict engine limit")
+	client.transport.buffered -= 1
+	context.equal(relay.poll(1).sent, 1, "one free byte allows the retained envelope to send")
+	if client.sent.size() == 1:
+		context.bytes_equal(Envelope.decode(client.sent[0], 512).payload, packet.bytes, 0, "retry sends the original payload")
+	relay.set("_web_socket_budget", width - 1)
+	context.equal(relay.packet_limit(), 0, "the coordinator also sees the effective web packet limit")
+	context.equal(relay.enqueue_batch([packet]), Relay.Code.TOO_LARGE, "an impossible web frame stays with the caller")
+	context.equal(relay.status().pending_bytes, 0, "refused admission owns no bytes")
 	_destroy(fixture)
 
 

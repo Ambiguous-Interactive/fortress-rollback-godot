@@ -97,6 +97,7 @@ func cases() -> PackedStringArray:
 			"canonical_playback",
 			"corrected_drop_history",
 			"pressure",
+			"web_socket_budget",
 			"lifetimes",
 			"configuration",
 			"sdk_numbers",
@@ -522,6 +523,26 @@ func _socket_budget(context: RefCounted, kind: int, carrier: bool) -> void:
 	context.equal(fixture.client.attempted[-1], original, "socket pressure preserves the original packet")
 	fixture.config.max_buffered_bytes -= 1
 	context.equal(fixture.relay.poll(2).code, HostRelay.Code.TOO_LARGE, "an SDK cap below the configured wire size keeps the capacity error")
+	_stop(fixture)
+
+
+# Value: protects=stock web send headroom for spectator offers; fails_when=SDK cap is the only guard; why_new=the engine cap is strict; seam=SDK send
+func _web_socket_budget(context: RefCounted) -> void:
+	var fixture: Dictionary = _fixture(context, false, 1, false, false, true)
+	fixture.client.outcome = ERR_BUSY
+	context.equal(fixture.relay.poll(0).code, HostRelay.Code.BACKPRESSURE, "stage the original offer")
+	var original: PackedByteArray = fixture.client.attempted[-1]
+	var capacity: int = fixture.options.max_socket_buffered_bytes
+	fixture.relay.set("_web_socket_budget", capacity - 1)
+	fixture.client.buffered = capacity - original.size() - 1
+	fixture.client.outcome = OK
+	context.equal(fixture.relay.poll(1).code, HostRelay.Code.BACKPRESSURE, "strict browser cap includes the carrier")
+	context.equal(fixture.client.attempted.size(), 1, "equality never calls the SDK")
+	fixture.client.buffered -= 1
+	context.equal(fixture.relay.poll(1).sent, 1, "available buffer sends the retained offer")
+	context.equal(fixture.client.attempted[-1], original, "browser pressure preserves exact offer bytes")
+	fixture.relay.set("_web_socket_budget", fixture.options.max_packet_bytes)
+	context.equal(fixture.relay.status().code, HostRelay.Code.TOO_LARGE, "the configured message and carrier must fit an empty browser socket")
 	_stop(fixture)
 
 

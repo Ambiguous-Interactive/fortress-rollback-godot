@@ -50,6 +50,7 @@ var _remote_wire_uuids: Dictionary = {}
 var _pending: Array[Outgoing] = []
 var _addressed_revision: int = -1
 var _wire_overhead: int = 0
+var _web_socket_budget: int = Types.stock_web_socket_budget()
 var _received: Array[Incoming] = []
 var _pending_bytes: int = 0
 var _received_bytes: int = 0
@@ -156,10 +157,11 @@ func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 		return Code.TOO_LARGE
 	var needed: int = 0
 	var destinations: Array[String] = []
+	var limit: int = packet_limit()
 	for packet: Peer.Packet in packets:
 		if packet == null or packet.bytes.is_empty():
 			return Code.INVALID_ARGUMENT
-		if packet.bytes.size() > _options.max_packet_bytes:
+		if packet.bytes.size() > limit:
 			return Code.TOO_LARGE
 		needed += Envelope.HEADER_BYTES + packet.bytes.size() + _wire_overhead
 		if needed > _options.max_pending_bytes:
@@ -259,6 +261,8 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 				result.code = Code.INCOMPATIBLE_MODE
 				break
 			var socket_budget: int = mini(_options.max_socket_buffered_bytes, config.get("max_buffered_bytes"))
+			if _web_socket_budget > 0:
+				socket_budget = mini(socket_budget, _web_socket_budget)
 			if buffered < 0 or socket_budget < send_size or buffered > socket_budget - send_size:
 				result.code = Code.BACKPRESSURE
 				break
@@ -437,4 +441,8 @@ func matches_packet_receiver(membership: Membership, adapter: Adapter, receive_p
 
 
 func packet_limit() -> int:
-	return 0 if _options == null else _options.max_packet_bytes
+	if _options == null:
+		return 0
+	if _web_socket_budget > 0:
+		return clampi(_web_socket_budget - Envelope.HEADER_BYTES - _wire_overhead, 0, _options.max_packet_bytes)
+	return _options.max_packet_bytes
