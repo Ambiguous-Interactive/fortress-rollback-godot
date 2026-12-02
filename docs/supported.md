@@ -83,8 +83,7 @@ work, so a reader can tell an unfinished feature from an unsupported one.
 
 | Feature | Issue |
 | --- | --- |
-| Live spectator networking over SignalFish | [#131](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/131) |
-| Live SignalFish spectator identity and routing | [#47](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/47) |
+| Live SignalFish spectator networking, identity and routing | [#47](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/47) |
 | Redundant spectator hosts and failover | [#49](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/49) |
 | Hot join and session reactivation | [#50](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/50) |
 | Automatic coordinator takeover during peer drop | [#48](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/48) |

@@ -4,6 +4,8 @@
 
 ### Added
 
+- Verify that an exported spectator receives the finalized disconnected inputs after a coordinated peer drop. [Browser qualification](docs/reference/spectator-relay-qualification.md#coordinated-peer-drop)
+
 - Add local sync tests to the optional upstream Fortress driver and report the first mismatched frame. [Native driver guide](docs/native-backend-migration.md#session-boundary)
 
 - Exercise skipped repair, early confirmation and missing checksum notifications after the input ring wraps. [P2P oracle](docs/oracle-p2p.md#lifecycle-observations)

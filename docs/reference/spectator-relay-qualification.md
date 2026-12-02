@@ -285,6 +285,29 @@ observes each participating WebSocket close before publishing a successful room 
 The receipt binds the SDK, server, engine, Web template, Chromium, launched
 scripts, export and retained logs to the result.
 
+### Coordinated peer drop
+
+Run the same launcher and server arguments with `--browser-viewer --browser-fault coordinated-drop`
+on both pinned Godot editors. A fourth context supplies a third seated player.
+All three seats confirm the same first seven original rows, then the third seat
+stops rollback traffic. Its original SDK socket and roster entry stay present.
+The two surviving seats exchange the ready certificate and commit over SignalFish
+relay, agree cut frame 6, and finish with confirmation 47.
+
+The production host publishes all 48 rows to the viewer. The viewer checks the
+authenticated stream identity, original input bytes, and finalized status of each
+row. The departed slot repeats its input at the cut with `DISCONNECTED` status
+starting at frame 7. Independent canonical state checks run at each playback
+boundary. The viewer consumes END before the completion POST, and the
+controller verifies closure of all four sockets.
+
+Repeat with `--browser-fault coordinated-drop-status-control`. This changes
+only the 41 disconnected statuses to confirmed and signs the altered rows for the
+same stream. The first wire mismatch must be row 7 and the first canonical
+mismatch boundary 8. Every altered playback checkpoint must match the separate
+reference for those statuses. The expected rejection sends no completion POST.
+These cells are opt-in.
+
 Add `--browser-fault initial-state` for a controlled altered admission state,
 or `--browser-fault room-identity` for admission naming a foreign room.
 Both must reach the exported viewer's state/membership rejection before ACCEPT or
