@@ -123,6 +123,8 @@ test('expiry follow-up reports independent WebSocket message coverage', () => {
     [complete, 'partial', 0, 15],
     [complete, 'partial', 2, 15],
     [complete, 'partial', 1, null],
+    [complete, 'partial', 1, -1],
+    [complete, 'partial', 1, 15, 0],
     [complete, 'partial', 1, 20],
     [complete, 'partial', 1, 25],
     [{ ...complete, omitted: 1 }, 'partial'],
@@ -132,9 +134,9 @@ test('expiry follow-up reports independent WebSocket message coverage', () => {
     [{ ...complete, capture_at_ms: undefined }, 'partial'],
     [undefined, 'unavailable'],
   ];
-  for (const [coverage, status, sockets = 1, accepted_at_ms = 15] of cases) {
+  for (const [coverage, status, sockets = 1, accepted_at_ms = 15, ordinal = 7] of cases) {
     const receive = { room: 'room', pages: { recipient: coverage },
-      rows: [{ ...accepted, message: accepted_at_ms === null ? [] : [{ ordinal: 7, at_ms: accepted_at_ms }] },
+      rows: [{ ...accepted, message: accepted_at_ms === null ? [] : [{ ordinal, at_ms: accepted_at_ms }] },
         { ...later, message: [{ ordinal: 8, at_ms: 20 }] }] };
     const receipt = relayExpiryTraffic([expiry], { rows: [accepted, later] }, [{ ...page, sockets }], receive);
     const [result] = JSON.parse(JSON.stringify(receipt));

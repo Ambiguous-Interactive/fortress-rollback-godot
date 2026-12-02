@@ -328,7 +328,8 @@ function relayExpiryTraffic(expiries, joined, pages, receive) {
       const anchor_candidates = anchor?.write ?? [];
       const anchor_write = anchor_candidates.length === 1 ? anchor_candidates[0] : null;
       const anchorObserved = anchor_write !== null && anchor.lane === 'addressed'
-        && messages.get(packetKey(anchor))?.some(mark => Number.isFinite(mark.at_ms) && mark.at_ms < page_ms);
+        && messages.get(packetKey(anchor))?.some(mark => Number.isSafeInteger(mark?.ordinal) && mark.ordinal > 0
+          && withinCapture(mark.at_ms, page_ms) && mark.at_ms < page_ms);
       const message_coverage = { status: completeMessageCapture && anchorObserved ? 'retained' : messageCapture ? 'partial' : 'unavailable',
         capture_at_ms: messageCutoff, omitted, skipped, sockets };
       const stages = ['raw', 'sdk', 'native'];
