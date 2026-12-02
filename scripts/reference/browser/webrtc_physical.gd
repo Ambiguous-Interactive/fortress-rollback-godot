@@ -1,0 +1,188 @@
+extends RefCounted
+
+# gdlint: disable=max-returns
+const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
+const S = preload("res://addons/fortress_rollback/core/session_types.gd")
+const Relay = preload("res://addons/fortress_rollback/transport/signalfish_relay.gd")
+const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
+const BASE: int = 8
+const LIMIT: int = 13
+
+var enabled: bool = false
+var relay_only: bool = false
+var active: bool = false
+var period: String = "downstream"
+var cursor: int = 0
+var first: Dictionary = {}
+var held: Dictionary = {}
+var recovered: Dictionary = {}
+var sender_after: Dictionary = {}
+var observed: Array[Dictionary] = []
+var poll_ordinal: int = 0
+var caller_before: Array[int] = []
+var inbox_before: Array[int] = []
+
+
+class ObservedRelay extends Relay:
+	var poll_code: int = Relay.Code.OK
+
+	func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Result:
+		var result: Relay.Result = super.poll(now_us, next_token_factory)
+		poll_code = result.code
+		return result
+
+
+func close_pair(host: Node) -> bool:
+	if relay_only or host.local_index > 1: return true
+	var remote: String = JavaScriptBridge.eval("window.fortressPhysicalRemote || ''")
+	var id: int = host.memberships[0].uuid_to_peer_id(remote)
+	var mesh: Object = host.meshes[0].get_multiplayer_peer()
+	if not mesh.has_peer(id):
+		host.errors.append("physical_route_pair_missing")
+		return false
+	mesh.get_peer(id).channels[2].close()
+	return true
+
+
+func _received(peer: Peer, frame: int) -> bool:
+	for remote: Dictionary in peer.network_status().peers.values():
+		if remote.last_received_frame < frame:
+			return false
+	return true
+
+
+func run(host: Node) -> bool:
+	var peer: Peer = host.peers[0]
+	if not await host._wait(func() -> bool: return _received(peer, BASE - 1), true): return false
+	var before: Driver.StepResult = peer.recover(host.transport_us)
+	if before.code != S.Code.OK or not _canonical(host, BASE):
+		host.errors.append("physical_original_prefix_before")
+		return false
+	first = _snapshot(host, peer.status().confirmed_frame + 1)
+	active = true
+	JavaScriptBridge.eval("document.body.dataset.fortressPhysicalIdentity = " + JSON.stringify(JSON.stringify(first.identity)))
+	_mark("Ready")
+	var predicts: bool = host.local_index == 0
+	if predicts:
+		if not await host._wait_passive(func() -> bool: return _command("Predict"), 3000000): return false
+		if not host._step_frame(BASE) or host.games[0].bytes() == host._expected(BASE + 1, host.player_count):
+			host.errors.append("physical_prediction_missing")
+			return false
+		_mark("Predicted")
+	if not await host._wait_passive(func() -> bool: return _command("Go"), 3000000): return false
+	if not predicts and not host._step_frame(BASE): return false
+	if not await host._wait(func() -> bool: return _command("Live"), true): return false
+	for frame: int in range(BASE + 1, LIMIT):
+		if not host._step_frame(frame) or not host._service_batch(): return false
+		await host._wait_turn()
+	var during: Driver.StepResult = peer.recover(host.transport_us)
+	if during.code != S.Code.OK or during.frame_before != LIMIT or during.frame_after != LIMIT:
+		host.errors.append("physical_hold_recovery")
+		return false
+	held = _snapshot(host, peer.status().confirmed_frame + 1)
+	_mark("Held")
+	if not await host._wait(func() -> bool: return _command("Release"), true): return false
+	if not await host._wait(func() -> bool: return _received(peer, LIMIT - 1), true): return false
+	var correction: Driver.StepResult = peer.recover(host.transport_us)
+	if correction.code != S.Code.OK or correction.frame_before != LIMIT or correction.frame_after != LIMIT or not _canonical(host, LIMIT):
+		host.errors.append("physical_original_prefix_after")
+		return false
+	recovered = _snapshot(host, peer.status().confirmed_frame + 1)
+	if first.identity != held.identity or first.identity != recovered.identity:
+		host.errors.append("physical_frozen_identity_changed")
+		return false
+	cursor = LIMIT
+	if _command("SenderCase") and not await _sender_case(host): return false
+	active = false
+	_mark("Done")
+	return true
+
+
+func _sender_case(host: Node) -> bool:
+	var peer: Peer = host.peers[0]
+	period = "sender"
+	_mark("SenderReady")
+	if not await host._wait_passive(func() -> bool: return _command("SenderGo"), 3000000): return false
+	if not host._step_frame(LIMIT) or not host._service_batch(): return false
+	if not await host._wait(func() -> bool: return _command("SenderRelease"), true): return false
+	if not await host._wait(func() -> bool:
+		return peer.status().confirmed_frame >= LIMIT and host.mixed.relay.status().pending_packets == 0 and not host.mixed.has_pending(), true):
+		return false
+	var correction: Driver.StepResult = peer.recover(host.transport_us)
+	if correction.code != S.Code.OK or not _canonical(host, LIMIT + 1):
+		host.errors.append("physical_sender_original_prefix")
+		return false
+	sender_after = _snapshot(host, LIMIT + 1)
+	cursor = LIMIT + 1
+	return true
+
+
+func before_enqueue(workload: Object) -> void:
+	caller_before = _caller_queue(workload.pending)
+	var queue: Dictionary = workload.relay.status()
+	inbox_before = [queue.received_packets, queue.received_bytes]
+
+
+func poll_observed(host: Node, result: Relay.Result) -> void:
+	var relay: ObservedRelay = host.mixed.relay
+	var fallback: Dictionary = {} if relay_only else host.mixed.fallback.status()
+	var envelope: PackedByteArray = PackedByteArray() if relay._pending.is_empty() else relay._pending[0].envelope
+	var head: String = envelope.hex_encode()
+	var send_size: int = 0 if envelope.is_empty() else envelope.size() + relay._wire_overhead
+	var queue: Dictionary = relay.status()
+	var sample: Dictionary = {"period": period, "released": _command("SenderRelease" if period == "sender" else "Release"),
+		"caller_before": caller_before, "inbox_before": inbox_before, "caller": _caller_queue(host.mixed.pending), "relay_out": [queue.pending_packets, queue.pending_bytes],
+		"relay_in": [queue.received_packets, queue.received_bytes], "coordinator": [fallback.get("pending_packets", 0), fallback.get("pending_bytes", 0)],
+		"routes": fallback.get("relay_peers", []), "buffered": host.clients[0].transport.get_buffered_amount(),
+		"code": result.code, "relay_code": relay.poll_code, "relay_sent": relay._sent, "head": head, "send_size": send_size,
+		"wire_overhead": relay._wire_overhead, "socket_budget": relay._web_socket_budget}
+	if period == "sender" and host.local_index == 1 and relay.poll_code == Relay.Code.BACKPRESSURE and send_size > 0 and sample.buffered + send_size > relay._web_socket_budget:
+		_mark("SenderRefused")
+	poll_ordinal += 1
+	if not observed.is_empty() and sample == observed[-1].sample:
+		observed[-1].last = poll_ordinal
+	elif observed.size() < 512:
+		observed.append({"first": poll_ordinal, "last": poll_ordinal, "sample": sample})
+	else:
+		host.errors.append("physical_ownership_capture_overflow")
+
+
+func _caller_queue(pending: Array[Peer.Packet]) -> Array[int]:
+	var bytes: int = 0
+	for packet: Peer.Packet in pending: bytes += packet.bytes.size()
+	return [pending.size(), bytes]
+
+
+func report(host: Node) -> Dictionary:
+	return {"first": first, "held": held, "recovered": recovered, "end_identity": host.mixed._room_identity(host),
+		"sender_after": sender_after, "observed": observed, "polls": poll_ordinal, "history": _history(host, host.frame_count - 2),
+		"callbacks": host.games[0].callbacks}
+
+
+func _canonical(host: Node, limit: int) -> bool:
+	for boundary: int in range(1, limit + 1):
+		if host.games[0].history.get(boundary) != host._expected(boundary, host.player_count): return false
+	return true
+
+
+func _snapshot(host: Node, limit: int) -> Dictionary:
+	var status: S.Status = host.peers[0].status()
+	return {"current": status.current_frame, "confirmed": status.confirmed_frame, "loads": host.games[0].loads,
+		"state": host.games[0].bytes().hex_encode(), "prefix": _history(host, limit),
+		"identity": host.mixed._room_identity(host), "slot": host.memberships[0].slot(host.local_uuid)}
+
+
+func _history(host: Node, limit: int) -> Array[String]:
+	var prefix: Array[String] = []
+	for boundary: int in range(1, limit + 1):
+		var value: PackedByteArray = host.games[0].history[boundary]
+		prefix.append(value.hex_encode())
+	return prefix
+
+
+func _mark(key: String) -> void:
+	JavaScriptBridge.eval("document.body.dataset.fortressPhysical%s = 'true'" % key)
+
+
+func _command(key: String) -> bool:
+	return JavaScriptBridge.eval("window.fortressPhysical%s === true" % key)

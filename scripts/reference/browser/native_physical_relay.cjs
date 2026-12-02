@@ -186,4 +186,4 @@ async function collectPhysicalPages(pages, timeout) {
     .map(result => result.status === 'fulfilled' ? result.value ?? null : { error: String(result.reason) });
 }
 
-module.exports = { collectPhysicalPages, createPhysicalRelay, instrumentPhysicalRelay };
+module.exports = { readTcpQueues, collectPhysicalPages, createPhysicalRelay, instrumentPhysicalRelay };

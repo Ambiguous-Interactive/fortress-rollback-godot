@@ -28,12 +28,15 @@ ROOM_COUNTS = {'clean': 3, 'faults': 3, 'mixed': 3, 'mixed-default': 3, 'mixed-c
                'peer-drop-rollback': 1, 'peer-drop-foreign': 1, 'peer-drop-room': 1, 'peer-drop-room-continue': 1,
                'peer-drop-process': 1, 'peer-drop-process-missing': 1, 'peer-drop-room-after-drop': 1,
                'peer-drop-room-before-drop': 1}
+PHYSICAL_LABELS = ('relay-physical', 'relay-physical-healthy')
 # Overlapping labels never hold more live pages than one eight-player room, the
 # busiest shape a hosted runner already proves (#104's runner-contention budget).
 MAX_CONCURRENT_PLAYERS = 8
 
 
 def room_count(label):
+    if label in PHYSICAL_LABELS:
+        return 3
     if label not in ROOM_COUNTS:
         raise ValueError(f'unknown browser witness label: {label}')
     return ROOM_COUNTS[label]
@@ -48,14 +51,17 @@ def label_waves(labels, overlap):
     its literal source by the probe suite, so the two cannot drift apart.
     """
     waves = []
+    def peak_players(label):
+        return 8 if label in PHYSICAL_LABELS else PEAK_PLAYERS[label]
+
     for label in labels:
         room_count(label)
-        peak = PEAK_PLAYERS[label]
+        peak = peak_players(label)
         if not overlap:
             waves.append([label])
             continue
         for wave in waves:
-            if peak + sum(PEAK_PLAYERS[member] for member in wave) <= MAX_CONCURRENT_PLAYERS:
+            if peak + sum(peak_players(member) for member in wave) <= MAX_CONCURRENT_PLAYERS:
                 wave.append(label)
                 break
         else:

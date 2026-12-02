@@ -8,6 +8,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { waitGameplay, waitDefaultSetup, boundedRoom } = require('./webrtc_watchdog.cjs');
 const { placeFirefox } = require('./webrtc_display.cjs');
+const { bindPhysical, openPhysicalSocket, runPhysical, verifyPhysicalClosed } = require('./webrtc_physical.cjs');
 const { proxyRecordingSocket, runAsymmetric } = require('./webrtc_asymmetric.cjs');
 const { decodeRelayDelivery } = require('./native_relay_trace.cjs');
 const { startTurn, instrumentIce, interruptIce } = require('./webrtc_ice.cjs');
@@ -159,7 +160,8 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   dropRoom = false, dropRoomContinue = false, dropProcess = false, dropProcessMissing = false,
   dropRoomAfterDrop = false, dropRoomBeforeDrop = false, dropOverlap = false, recordingPressure = false, recordingMode = '',
   secondBoundary = '', disableRenderLoop = false, rendered = false, repeatPolls = false, iceMode = '', measurePerformance = false,
-  planReplacement = '' }, decodeRelayCarrier = null) {
+  planReplacement = '', physicalRelay = false }, decodeRelayCarrier = null) {
+  window.fortressPhysicalRelay = physicalRelay;
   window.fortressPlanReplacement = planReplacement;
   window.fortressRecordingAsymmetric = recordingMode;
   window.fortressRecordingPressure = recordingPressure;
@@ -178,7 +180,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     const frame = Number(document.body?.dataset.fortressFrame ?? -1);
     return frame >= 4 && frame < (recordingPressure ? 257 : 16);
   };
-  const residualDirectPressure = mixed && !peerDrop && !physicalClose && !recordingPressure && !disableFallback && index === 0;
+  const residualDirectPressure = !physicalRelay && mixed && !peerDrop && !physicalClose && !recordingPressure && !disableFallback && index === 0;
   if (residualDirectPressure) window.fortressResidualDirectPressure = directSendPressured;
   window.fortressDisableFallback = disableFallback;
   window.fortressPhysicalClose = physicalClose;
@@ -227,6 +229,12 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   };
   let wireOrdinal = 0;
   if (restorePair) evidence.restorationRelay = [];
+  if (physicalRelay) evidence.physicalRelay = { sent: [], received: [], beforeRelease: [], senderSends: [], senderReceived: [] };
+  const physicalWindow = () => physicalRelay && window.fortressPhysicalGo && !window.fortressPhysicalRelease;
+  const physicalBytes = (samples, bytes) => {
+    if (samples.length >= 256) evidence.captureError = true;
+    else samples.push(hex(bytes));
+  };
   evidence.answerLoss = { dropped: 0, retries: 0, packet: null };
   evidence.binarySent = 0;
   evidence.relayBlockedReads = 0;
@@ -295,11 +303,19 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
         const plan = JSON.parse(event.data);
         if (plan.type === 'SessionPlan') record.plan = plan;
       }
-      if ((!recordingMode && !restorePair) || typeof event.data === 'string') return;
+      if ((!recordingMode && !restorePair && !physicalRelay) || typeof event.data === 'string') return;
       const bytes = binaryView(event.data);
       if (!bytes) { evidence.captureError = true; return; }
       const delivery = decodeRelayCarrier(bytes);
       if (!delivery) return;
+      if (physicalRelay) {
+        if (event.isTrusted && window.fortressPhysicalGo && document.body.dataset.fortressPhysicalDone !== 'true') {
+          physicalBytes(evidence.physicalRelay.received, bytes);
+          if (!window.fortressPhysicalRelease) physicalBytes(evidence.physicalRelay.beforeRelease, bytes);
+          if (window.fortressPhysicalSenderRelease) physicalBytes(evidence.physicalRelay.senderReceived, bytes);
+        }
+        return;
+      }
       if (restorePair) {
         const envelope = delivery.envelope;
         const uuid = document.body?.dataset.fortressUuid?.replaceAll('-', '');
@@ -343,6 +359,15 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   const websocketSend = WebSocket.prototype.send;
   WebSocket.prototype.send = function(bytes) {
     if (typeof bytes !== 'string') evidence.binarySent++;
+    if (physicalWindow() && this.readyState === nativeSocket.OPEN && typeof bytes !== 'string') {
+      const view = binaryView(bytes);
+      if (view) physicalBytes(evidence.physicalRelay.sent, view);
+    }
+    if (physicalRelay && window.fortressPhysicalSenderGo && document.body.dataset.fortressPhysicalDone !== 'true' && typeof bytes !== 'string') {
+      const view = binaryView(bytes);
+      if (evidence.physicalRelay.senderSends.length === 256) evidence.captureError = true;
+      else if (view) evidence.physicalRelay.senderSends.push({ released: window.fortressPhysicalSenderRelease === true, wire: hex(view) });
+    }
     const track = recordingPressure && this.readyState === nativeSocket.OPEN && typeof bytes !== 'string';
     const trackRetry = track && evidence.recordingRelaySends.length < 2;
     const trackTail = track && evidence.recordingFinalRelaySend === null && Number(document.body?.dataset.fortressFrame) >= 255;
@@ -405,14 +430,18 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   };
   const iceUfrag = description => description?.sdp.match(/^a=ice-ufrag:([\w+/]+)\r?$/m)?.[1] ?? null;
   const captureInput = (record, connection, direction, bytes) => {
-    if (!restorePair || record.id !== 3) return;
+    if ((!restorePair && !(physicalWindow() && window.fortressPhysicalLive)) || record.id !== 3) return;
     const payload = readInput(bytes);
     if (!payload) return;
+    if (!record.input.local) record.input.local = iceUfrag(connection.localDescription);
+    if (!record.input.remote) record.input.remote = iceUfrag(connection.remoteDescription);
+    if (physicalRelay) {
+      physicalBytes(record.input[direction], payload);
+      return;
+    }
     const samples = record.input[direction];
     if (samples.length >= 256) evidence.captureError = true;
     else samples.push([++wireOrdinal, hex(payload)]);
-    if (!record.input.local) record.input.local = iceUfrag(connection.localDescription);
-    if (!record.input.remote) record.input.remote = iceUfrag(connection.remoteDescription);
   };
   const inputMessage = payload => new MessageEvent('message', { data: payload.buffer.slice(0) });
   const observeInputHandler = channel => {
@@ -553,7 +582,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     window.fortressResources.channels.push(channel);
     const record = { options, label, id: channel.id, ordered: channel.ordered, maxPacketLifeTime: channel.maxPacketLifeTime,
       maxRetransmits: channel.maxRetransmits, negotiated: channel.negotiated, sent: 0, received: 0, closed: false };
-    if (restorePair && channel.id === 3) {
+    if ((restorePair || physicalRelay) && channel.id === 3) {
       record.input = { sent: [], received: [], local: null, remote: null, open: null, close: null };
       channel.addEventListener('open', () => { record.input.open = ++wireOrdinal; });
       channel.addEventListener('close', () => { record.input.close = ++wireOrdinal; });
@@ -570,7 +599,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     if (measurePerformance && channel.id === 3) record.performance = { sent: [], received: [] };
     const buffered = (mixed || repeatPolls || iceMode || measurePerformance) ? Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, 'bufferedAmount').get : null;
     const unreliableIndex = evidence.channels.filter(value => value.id === 3).length;
-    record.blockedLink = Boolean(mixed && !peerDrop && !physicalClose && (recordingPressure || index === 0) && channel.id === 3 && unreliableIndex === 0);
+    record.blockedLink = Boolean(!physicalRelay && mixed && !peerDrop && !physicalClose && (recordingPressure || index === 0) && channel.id === 3 && unreliableIndex === 0);
     // Inject send pressure on one live channel; all bytes still use real sockets.
     if (record.blockedLink) {
       if (residualDirectPressure) Object.defineProperty(channel, 'label', { value: 'fortress-residual-pressure' });
@@ -652,7 +681,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
         evidence.performance.receivedBytes += event.data.byteLength;
         evidence.performance.receivedPackets++;
       }
-      captureInput(record, this, 'received', event.data);
+      if (!physicalRelay || event.isTrusted) captureInput(record, this, 'received', event.data);
       if (peerDrop && Number(document.body?.dataset.fortressFrame ?? -1) >= 8) record.postDropReceived++;
       if (channel.id === 3) remember(record.earlyReceived, event.data);
     });
@@ -883,6 +912,7 @@ async function main() {
   const restorePair = process.argv[4] === 'mixed-restore';
   const physicalClose = restorePair || process.argv[4] === 'mixed-close';
   const recordingAsymmetric = process.argv[4] === 'recording-asymmetric';
+  const physicalRelay = ['relay-physical', 'relay-physical-healthy'].includes(process.argv[4]);
   if (browserPair.includes('webkit') && (!recordingAsymmetric || browserPair.some(name => name !== 'webkit')))
     throw new Error('WebKit requires an asymmetric recording room with two WebKit endpoints');
   const renderProfile = process.env.FORTRESS_WEBRTC_RENDER_PROFILE || 'default';
@@ -899,7 +929,7 @@ async function main() {
       return Array.from(frame.data.subarray(start, start + 4));
     });
   };
-  const mixed = recordingAsymmetric || ['mixed', 'mixed-default', 'mixed-disabled', 'mixed-close', 'mixed-restore',
+  const mixed = physicalRelay || recordingAsymmetric || ['mixed', 'mixed-default', 'mixed-disabled', 'mixed-close', 'mixed-restore',
     'peer-drop-close', 'peer-drop-relay', 'recording-pressure'].includes(process.argv[4]);
   const recordingPressure = recordingAsymmetric || process.argv[4] === 'recording-pressure';
   const mixedDefault = process.argv[4] === 'mixed-default';
@@ -926,14 +956,14 @@ async function main() {
         headers += `${request.rawHeaders[index]}: ${request.rawHeaders[index + 1]}\r\n`;
       upstream.write(headers + '\r\n');
       if (head.length) upstream.write(head);
-      if (recordingAsymmetric) {
-        const page = /^\/v3\/ws\?recording_page=([01])$/.exec(request.url);
+      if (physicalRelay || recordingAsymmetric) {
+        const page = /^\/v3\/ws\?recording_page=([0-7])$/.exec(request.url);
         if (!page || recordingSockets.has(Number(page[1]))) {
           upstream.destroy();
           socket.destroy();
           return;
         }
-        recordingSockets.set(Number(page[1]), proxyRecordingSocket(upstream, socket));
+        recordingSockets.set(Number(page[1]), physicalRelay ? openPhysicalSocket(upstream, socket) : proxyRecordingSocket(upstream, socket));
       } else upstream.pipe(socket);
       socket.pipe(upstream);
     });
@@ -981,6 +1011,8 @@ async function main() {
       let serialDispatch;
       let donorHistory;
       let recordingHolds;
+      let physicalReceipt;
+      let physicalUuids;
       let initialCanvas;
       let iceRoute;
       const opening = clock();
@@ -1003,17 +1035,18 @@ async function main() {
             }
             if (message.type() === 'error') errors.push({ count, index, error: message.text() });
           });
-          const route = recordingMode ? `/v3/ws?recording_page=${index}` : '/v3/ws';
+          const route = recordingMode || physicalRelay ? `/v3/ws?recording_page=${index}` : '/v3/ws';
           const options = { endpoint: `wss://127.0.0.1:${server.address().port}${route}`, count, index,
             faults, corrupt, defaultFactory, mixed, mixedDefault, disableFallback, physicalClose, restorePair, peerDrop, iceMode, measurePerformance,
             repeatPolls, planReplacement: repeatPolls ? planReplacement : '',
             disableRenderLoop: !rendered && browserPair[index % 2] === 'webkit', rendered, dropCorrupt, dropClose, dropAnswer, dropRelay, dropMissing, dropHistoryLost,
             dropDonorProcess, dropCommit, dropSecond, dropRollback, dropForeign,
-            dropRoom, dropRoomContinue, dropProcess, dropProcessMissing, dropRoomAfterDrop, dropRoomBeforeDrop, dropOverlap, recordingPressure, recordingMode, secondBoundary };
+            dropRoom, dropRoomContinue, dropProcess, dropProcessMissing, dropRoomAfterDrop, dropRoomBeforeDrop, dropOverlap, recordingPressure, recordingMode,
+            secondBoundary, physicalRelay };
           if (iceMode) {
             const iceOptions = { mode: iceMode, configuration: turn.configuration };
             await page.addInitScript({ content: `(${instrument})(${JSON.stringify(options)}); (${instrumentIce})(${JSON.stringify(iceOptions)});` });
-          } else if (recordingMode || restorePair) {
+          } else if (recordingMode || restorePair || physicalRelay) {
             await page.addInitScript({ content: `(${instrument})(${JSON.stringify(options)}, (${decodeRelayDelivery}));` });
           } else await page.addInitScript(instrument, options);
           await page.goto(`https://127.0.0.1:${server.address().port}/index.html`);
@@ -1033,6 +1066,7 @@ async function main() {
               await Promise.all(pages.map(page => page.evaluate(value => { window.fortressSecondUuid = value; }, second)));
             }
           }
+          if (physicalRelay) physicalUuids = await bindPhysical(pages);
           if (rendered) initialCanvas = await Promise.all(pages.map(sampleCanvas));
           await Promise.all(pages.map(page => page.evaluate(() => { window.fortressFirstStepReady = true; })));
           await Promise.all(pages.map(page => page.waitForFunction(() => document.body.dataset.fortressFrame === '0' || document.body.dataset.fortressGameplayDone === 'true'
@@ -1175,6 +1209,8 @@ async function main() {
           if (!dropRoom && !dropRoomContinue && !dropRoomAfterDrop && !dropRoomBeforeDrop && !dropProcess && !dropProcessMissing && !dropDonorProcess) {
             const gameplay = waitGameplay(pages, undefined, undefined, recordingPressure ? 256 : secondBoundary ? 43 : 39);
             const operations = [gameplay];
+            if (physicalRelay) operations.push(runPhysical(pages, recordingSockets, physicalUuids, process.argv[4] === 'relay-physical')
+              .then(value => { physicalReceipt = value; }));
             if (repeatPolls) operations.push(replaceSdkGeneration(pages, planReplacement));
             if (iceMode) operations.push(interruptIce(pages, turn, iceMode).then(value => { iceRoute = value; }));
             if (recordingPressure && recordingMode !== 'withheld') operations.push(releaseRecordingTail(pages));
@@ -1194,7 +1230,7 @@ async function main() {
         await Promise.all(evidencePages.map(page => page.waitForFunction(() => document.body.dataset.fortressWebrtc !== undefined,
           null, { timeout: 10000 })));
         try {
-          await Promise.all(evidencePages.map(page => page.waitForFunction(resourcesClosed, peerDrop || recordingPressure || iceFailure, { timeout: 10000 })));
+          await Promise.all(evidencePages.map(page => page.waitForFunction(resourcesClosed, peerDrop || recordingPressure || iceFailure || physicalRelay, { timeout: 10000 })));
         } catch (error) {
           const causes=[error];
           teardown={resources:null};
@@ -1211,6 +1247,7 @@ async function main() {
           } catch(diagnosticError) {causes.push(diagnosticError);}
           throw causes.length===1?error:new AggregateError(causes,'resource closure and diagnostics failed');
         }
+        if (physicalRelay) physicalReceipt.connections = await verifyPhysicalClosed(recordingSockets);
         const peers = await Promise.all(evidencePages.map(page => page.evaluate(() => ({
           result: JSON.parse(document.body.dataset.fortressWebrtc), rtc: { ...window.fortressRtc, teardown: {
             channels: window.fortressResources.channels.filter(channel => channel.readyState === 'closed').length,
@@ -1249,7 +1286,7 @@ async function main() {
           peer.canvas = { initial: initialCanvas[index], final: await sampleCanvas(evidencePages[index]) };
         }));
         records.push({ players: count, peers, iceMode, iceRoute, departedUuid, processClosed, processHeld, survivorUuids, serialDispatch,
-          donorHistory, recordingMode, recordingHolds });
+          donorHistory, recordingMode, recordingHolds, physicalReceipt });
         });
       } catch (error) {
         roomFailures.push(error);

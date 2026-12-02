@@ -14,11 +14,12 @@ def original_sample(frame, slot, neutral=False):
     return 0 if neutral else (frame * 17 + slot * 31 + 1) & 255
 
 
-def validate_original_input(raw, count, sender, slot, source_index, match_frames, window, label, neutral=False):
+def validate_original_input(raw, count, sender, slot, source_index, match_frames, window, label, neutral=False, *, session=None):
     size_offset = 57 + 7 * count
+    session = bytes([count]) * 16 if session is None else session
     if (len(raw) < size_offset + 5 or raw[:8] != INPUT_HEADER
             or int.from_bytes(raw[40:44], 'little') != len(raw) - 44
-            or raw[8:24] != bytes([count]) * 16 or raw[24:32] != hashlib.sha256(sender.encode('ascii')).digest()[:8]
+            or raw[8:24] != session or raw[24:32] != hashlib.sha256(sender.encode('ascii')).digest()[:8]
             or raw[32:40] != (source_index + 1).to_bytes(8, 'little')):
         raise ValueError(f'{label} protocol header or identity invalid')
     start = int.from_bytes(raw[44:48], 'little', signed=True)

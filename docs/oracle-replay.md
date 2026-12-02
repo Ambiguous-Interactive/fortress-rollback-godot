@@ -583,3 +583,26 @@ For Linux WebKit, use `--browser-pair webkit --label recording-asymmetric`
 with the [headed WebKit setup](signalfish-webrtc.md). The same three rooms,
 hold boundaries and receipt controls apply. The receipt also captures the
 installed Playwright wrapper and GTK browser file hashes.
+
+### Physical relay socket pressure
+
+Run the exported Chromium witness on both pinned editors with
+`--label relay-physical --label relay-physical-healthy`. Use the pinned
+server build and SDK from the [fallback launcher](signalfish-fallback.md).
+Each label runs a two-seat relay room and four- and eight-seat mixed rooms.
+Mixed rooms close the unreliable channel on one pair and keep the other
+direct links alive.
+
+The fixture pauses its recipient's TCP stream after the game actually predicts
+an original remote input. It joins the held WebSocket carrier to the frozen
+sender and recipient, records kernel queue bytes and adapter ownership, and
+compares corrected state with the original inputs. A reciprocal direct pair
+continues carrying original inputs during the mixed-room hold. The healthy
+control sends over the same routes without a socket hold.
+
+The two-seat sender trial separately pauses its own socket reader and queues
+bounded Ping traffic to fill Chromium's real send buffer. It verifies that
+the adapter keeps the refused head until the same bytes can reach its
+recipient. The stock Godot WebSocket limit applies before an engine send
+can terminate the SDK. Missing throttles, throttles moved to a different
+socket, and captures with erased queue ownership fail the receipt checks.

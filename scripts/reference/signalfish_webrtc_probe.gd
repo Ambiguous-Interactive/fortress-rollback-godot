@@ -21,6 +21,7 @@ const DropWitness = preload("res://webrtc_drop.gd")
 const Recording = preload("res://webrtc_recording.gd")
 const Asymmetric = preload("res://webrtc_asymmetric.gd")
 const Ice = preload("res://webrtc_ice.gd")
+const Physical = preload("res://webrtc_physical.gd")
 const Rendered = preload("res://webrtc_rendered.gd")
 const Generation = preload("res://webrtc_generation.gd")
 const FAILURE_SIGNALS: PackedStringArray = ["protocol_error", "server_error", "room_join_failed", "authentication_error", "connection_failed",
@@ -64,6 +65,7 @@ var generation: Generation = Generation.new()
 var frame_count: int = 40
 var recording_pressure: bool = false
 var ice: Ice = Ice.new()
+var physical: Physical = Physical.new()
 var asymmetric: Asymmetric = Asymmetric.new()
 var pressure_service_turn: int = 0
 var mixed: Mixed = Mixed.new()
@@ -98,6 +100,7 @@ func _ready() -> void:
 		_rendered = Rendered.new()
 		_rendered.attach(self)
 	recording_pressure = JavaScriptBridge.eval("window.fortressRecordingPressure || false")
+	physical.enabled = bool(JavaScriptBridge.eval("window.fortressPhysicalRelay || false"))
 	ice.mode = JavaScriptBridge.eval("window.fortressIceMode || ''")
 	asymmetric.mode = JavaScriptBridge.eval("window.fortressRecordingAsymmetric || ''")
 	frame_count = 257 if recording_pressure else 40
@@ -116,6 +119,7 @@ func _ready() -> void:
 	endpoint = JavaScriptBridge.eval("window.fortressEndpoint")
 	player_count = int(JavaScriptBridge.eval("window.fortressPlayers"))
 	local_index = int(JavaScriptBridge.eval("window.fortressLocal"))
+	physical.relay_only = physical.enabled and player_count == 2
 	_run.call_deferred()
 
 func _publish(value: Dictionary) -> void:
@@ -127,7 +131,7 @@ func _run() -> void:
 		local_uuid = clients[0].get_player_id()
 	if repeat_polls_enabled:
 		_repeat_poll_evidence = {"uuid": local_uuid}
-	if restore_pair or not asymmetric.mode.is_empty():
+	if restore_pair or not asymmetric.mode.is_empty() or physical.enabled:
 		JavaScriptBridge.eval("document.body.dataset.fortressUuid = " + JSON.stringify(local_uuid))
 	if ok: ok = await _play(player_count)
 	if ok and _rendered != null:
@@ -208,10 +212,14 @@ func _play(count: int) -> bool:
 	JavaScriptBridge.eval("document.body.dataset.fortressHandshakeReady = 'true'")
 	if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressFirstStepReady || false"), true): return false
 	stage = "gameplay"
-	games[0].capture_callbacks = not asymmetric.mode.is_empty()
+	games[0].capture_callbacks = physical.enabled or not asymmetric.mode.is_empty()
 	JavaScriptBridge.eval("window.fortressFaultActive = true")
 	for frame: int in frame_count:
-		if frame < asymmetric.cursor: continue
+		if frame < asymmetric.cursor or frame < physical.cursor: continue
+		if physical.enabled and frame == 4 and not physical.close_pair(self): return false
+		if physical.enabled and frame == Physical.BASE:
+			if not await physical.run(self): return false
+			continue
 		if restore_pair and frame == 16 and not await mixed.wait_for_restoration(self):
 			return false
 		if asymmetric.is_phase(frame):
@@ -279,7 +287,7 @@ func _play(count: int) -> bool:
 			comparisons += 1
 	if not _healthy(true): return false
 	var recording: Dictionary = {}
-	if mixed_enabled:
+	if mixed_enabled and not physical.enabled:
 		recording = await Recording.new().run(self, count)
 		if recording.is_empty() or not _healthy(true): return false
 	if restore_pair and not mixed.check_restoration_identity(self): return false
@@ -290,7 +298,9 @@ func _play(count: int) -> bool:
 		row["ice_confirmed"] = ice.canonical_history(self, frame_count - 2)
 	if not _repeat_poll_evidence.is_empty():
 		row["repeat_polls"] = _repeat_poll_evidence
-	if mixed_enabled:
+	if physical.enabled:
+		row["physical"] = physical.report(self)
+	elif mixed_enabled:
 		row["recording"] = recording
 	if not asymmetric.mode.is_empty():
 		row["asymmetric"] = asymmetric.phases
@@ -476,11 +486,11 @@ func _service() -> bool:
 				errors.append("recording_service_recovery_%d" % recovery.code)
 				return false
 		if mixed_enabled:
-			var routes: Array = mixed.fallback.status().relay_peers
+			var routes: Array = mixed.routes()
 			var traffic: int = sent_packets + received_packets
 			if not mixed.service(self): return false
 			# A refused packet is still traffic, so a busy route keeps the whole bounded batch.
-			_service_had_work = _service_had_work or not mixed.idle() or mixed.fallback.status().relay_peers != routes \
+			_service_had_work = _service_had_work or not mixed.idle() or mixed.routes() != routes \
 				or sent_packets + received_packets > traffic
 		else:
 			var measured: bool = not _performance_row.is_empty()
@@ -563,7 +573,11 @@ func _healthy(final: bool = false) -> bool:
 		if clients[index].get_player_id() != memberships[index].local_uuid() or clients[index].get_room_id() != room_infos[index].room_id:
 			errors.append("sdk_identity_lifetime")
 			return false
-		if adapters[index].status().route != "mesh" or transports[index].status().code != 0:
+		if physical.relay_only:
+			if adapters[index].status().route != "relay" or mixed.relay.status().code != 0:
+				errors.append("relay_status")
+				return false
+		elif adapters[index].status().route != "mesh" or transports[index].status().code != 0:
 			errors.append("direct_status_%s_%d" % [adapters[index].status().route, transports[index].status().code])
 			return false
 		if final and peers[index].network_status().state != "running":
