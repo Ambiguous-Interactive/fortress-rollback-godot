@@ -28,6 +28,7 @@ class ObservedGame:
 	var first_prediction: int = -1
 	var movement_errors: int = 0
 	var history_limit: int
+	var physical_wire: JavaScriptObject
 
 	func _init(players: int, limit: int) -> void:
 		super(players, Driver.Native.INPUT_BYTES)
@@ -39,7 +40,10 @@ class ObservedGame:
 
 	func load_state(saved_frame: int, reader: Reader) -> bool:
 		restores += 1
-		return super.load_state(saved_frame, reader)
+		var loaded: bool = super.load_state(saved_frame, reader)
+		if physical_wire != null:
+			physical_wire.load(saved_frame, loaded)
+		return loaded
 
 	func simulate_frame(input_frame: int, inputs: Types.FrameInputs) -> bool:
 		var positions_x: PackedInt32Array = x.duplicate()
@@ -49,10 +53,13 @@ class ObservedGame:
 		if not accepted:
 			return false
 		var row: Array[int] = []
+		var statuses: Array[int] = []
 		for player: int in inputs.player_count():
 			var sample: Types.InputResult = inputs.read(player)
 			var buttons: int = sample.bytes.decode_u32(0) if sample.bytes.size() == Driver.Native.INPUT_BYTES else -1
 			row.append(buttons)
+			if physical_wire != null:
+				statuses.append(sample.status)
 			if first_prediction == -1 and input_frame >= GATE_FRAME and sample.status == Queue.Status.PREDICTED:
 				first_prediction = input_frame
 			var dx: int = int(bool(buttons & RIGHT)) - int(bool(buttons & LEFT))
@@ -62,13 +69,47 @@ class ObservedGame:
 		if input_frame < history_limit:
 			rows[str(input_frame)] = row
 			snapshots[str(frame)] = canonical_bytes().hex_encode()
+			if physical_wire != null:
+				physical_wire.advance(input_frame, JSON.stringify(row), JSON.stringify(statuses), snapshots[str(frame)])
 		return true
+
+
+class ObservedRelay:
+	extends "res://addons/fortress_rollback/transport/signalfish_relay.gd"
+
+	var physical_wire: JavaScriptObject
+
+	func enqueue_batch(packets: Array[Match.Peer.Packet]) -> int:
+		var code: int = super.enqueue_batch(packets)
+		if packets.size() != 1:
+			physical_wire.unexpectedBatch(packets.size(), code)
+			return code
+		var packet: Match.Peer.Packet = packets[0]
+		var envelope: String = _pending.back().envelope.hex_encode() if code == Code.OK else ""
+		physical_wire.enqueue(code, packet.to.hex_encode(), packet.bytes.hex_encode(), envelope, _pending.size(), _pending_bytes)
+		return code
+
+	func poll(now_us: int, next_token_factory: Callable = Callable()) -> Match.RelayTypes.Result:
+		var before_packets: int = _pending.size()
+		var before_bytes: int = _pending_bytes
+		var before_head: String = _head()
+		var client: Object = _client.get_ref() if _client != null else null
+		var transport: Object = client.get("transport") if client != null else null
+		var buffered: int = transport.call("get_buffered_amount") if transport != null else -1
+		var result: Match.RelayTypes.Result = super.poll(now_us, next_token_factory)
+		physical_wire.poll(result.code, result.peer_code, result.sent, buffered, before_packets, before_bytes, before_head,
+			_pending.size(), _pending_bytes, _head())
+		return result
+
+	func _head() -> String:
+		return "" if _pending.is_empty() else _pending[0].envelope.hex_encode()
 
 
 class ObservedMatch:
 	extends Match
 
 	var warmup_wire: JavaScriptObject
+	var physical_wire: JavaScriptObject
 	var warmup_header: int
 	var warmup_session: PackedByteArray
 	var warmup_recipient: PackedByteArray
@@ -88,8 +129,18 @@ class ObservedMatch:
 		if envelope.code == RelayEnvelope.R.Code.OK and envelope.sender == sender and envelope.session == warmup_session:
 			_record("sdk", sender, envelope.payload, -1)
 
+	func _service_native(now_us: int) -> bool:
+		if physical_wire == null:
+			return super._service_native(now_us)
+		physical_wire.caller("before", _pending.size(), _pending[0].bytes.hex_encode() if not _pending.is_empty() else "")
+		var healthy: bool = super._service_native(now_us)
+		physical_wire.caller("after", _pending.size(), _pending[0].bytes.hex_encode() if not _pending.is_empty() else "")
+		return healthy
+
 	func _receive_native(sender: String, bytes: PackedByteArray) -> int:
 		var code: int = super._receive_native(sender, bytes)
+		if physical_wire != null:
+			physical_wire.native(sender, bytes.hex_encode(), code)
 		if code == Inputs.Code.OK:
 			last_native_acceptances[sender] = {
 				"accepted_us": Time.get_ticks_usec(),
@@ -551,7 +602,13 @@ func _command(value: Dictionary) -> void:
 				command_code = ERR_UNAVAILABLE
 				return
 			if lobby.relay_trace != null:
-				lobby.game_match = ObservedMatch.new()
+				var observed: ObservedMatch = ObservedMatch.new()
+				lobby.game_match = observed
+				observed.physical_wire = JavaScriptBridge.get_interface("fortressPhysical")
+				if observed.physical_wire != null:
+					var observed_relay: ObservedRelay = ObservedRelay.new()
+					observed_relay.physical_wire = observed.physical_wire
+					observed.relay = observed_relay
 				if bool(value.get("trace_warmup", false)):
 					warmup_match = lobby.game_match
 					lobby.warmup_wire = JavaScriptBridge.get_interface("fortressNativeWire")
@@ -562,6 +619,8 @@ func _command(value: Dictionary) -> void:
 			var history_limit: int = RECOVERY_HISTORY_LIMIT if lobby.observe_recovery else HISTORY_LIMIT
 			lobby.observations = ObservedGame.new(int(value.players), history_limit)
 			lobby.game_match.game = lobby.observations
+			if lobby.game_match is ObservedMatch:
+				lobby.observations.physical_wire = lobby.game_match.physical_wire
 		"ready":
 			scene.ready_button.pressed.emit()
 			if not lobby.has_readied:

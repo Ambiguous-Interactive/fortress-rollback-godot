@@ -4,7 +4,7 @@ const path = require('node:path');
 const https = require('node:https');
 const net = require('node:net');
 
-async function createHost(root, endpoint, certificate, privateKey, port = 0, handleRequest, forwardUpstream) {
+async function createHost(root, endpoint, certificate, privateKey, port = 0, handleRequest, forwardUpstream, upstreamHighWaterMark) {
   root = path.resolve(root);
   const backend = new URL(endpoint);
   if (backend.protocol !== 'ws:' || backend.hostname !== '127.0.0.1' || !backend.port)
@@ -27,7 +27,7 @@ async function createHost(root, endpoint, certificate, privateKey, port = 0, han
   server.on('upgrade', (request, socket, head) => {
     if (proxy.refuseUpgrades) { proxy.refusedUpgrades++; socket.destroy(); return; }
     const backend = new URL(endpoint);
-    const upstream = net.connect(Number(backend.port), '127.0.0.1', () => {
+    const upstream = net.connect({ port: Number(backend.port), host: '127.0.0.1', highWaterMark: upstreamHighWaterMark }, () => {
       let headers = `${request.method} ${backend.pathname} HTTP/${request.httpVersion}\r\n`;
       for (let index = 0; index < request.rawHeaders.length; index += 2)
         headers += `${request.rawHeaders[index]}: ${request.rawHeaders[index + 1]}\r\n`;

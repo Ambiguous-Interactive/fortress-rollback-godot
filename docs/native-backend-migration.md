@@ -149,6 +149,29 @@ with Firefox when you only need Gecko observations. The default
 `relay_receive=none` keeps the wire-only trace. Use the CPU affinity in the
 room receipt when comparing with a local expiry on a fixed mask.
 
+On Linux, run a matched four-seat Chromium pair to qualify a slow addressed
+recipient. `TRACE_BUILD_RECEIPT` names the receipt from
+`scripts/reference/signalfish_build_trace_server.py`. `ADDON` names the complete
+pinned Web addon archive. Use a fresh `OUTPUT` directory.
+
+```sh
+for version in 4.3 4.7.2; do
+  for mode in healthy held; do
+    python3 scripts/reference/native_online_probe.py --version "$version" --cell relay:4 \
+      --browser-pair chromium --trace-chromium-socket --physical-relay "$mode" \
+      --relay-trace-server "$TRACE_BUILD_RECEIPT" --addon "$ADDON" --output "$OUTPUT/$version/$mode"
+  done
+  python3 scripts/reference/validate_physical_relay.py \
+    "$OUTPUT/$version/healthy/native-online.json" "$OUTPUT/$version/held/native-online.json"
+done
+```
+
+The validator binds the selected TCP socket to its seated UUID and the exact
+addressed carrier. It checks caller and adapter ownership, server queue timing,
+and a corrected row before the later input-hold phase. It also compares the
+confirmed snapshots with independently replayed original inputs. Both the
+healthy room and a wrong-seat claim must fail the congestion check.
+
 The traced run builds the pinned server with receipt hooks on each Godot pin.
 Its build command sets optimization level 1 for the instrumented server crate
 to reduce the time spent encoding a full receipt.

@@ -1,3 +1,4 @@
+const { createPhysicalRelay, instrumentPhysicalRelay } = require('./native_physical_relay.cjs');
 const { observeChromiumFrames } = require('./native_chromium_frames.cjs');
 const { calibrateChromiumClock, chromiumServiceSamples, createChromiumCapture, proxySocketAddress, readChromiumClock } =
   require('./native_chromium_socket.cjs');
@@ -2070,6 +2071,8 @@ async function run(root, endpoint, mode, players, browserPair, control) {
     || (traceChromiumFrames && browserPair.includes('firefox'));
   const traceBrowserReceive = traceChromiumSocket || traceFirefoxFrames;
   const traceRelayWire = control === '--trace-relay-wire' || traceRetention || traceSameLink || traceBrowserReceive;
+  const physicalRelayMode = process.env.FORTRESS_NATIVE_PHYSICAL_RELAY;
+  assert.ok(!physicalRelayMode || traceChromiumSocket && mode === 'relay' && players === 4 && wireVersion === 6);
   const traceScopePath = traceRelayWire && process.env.FORTRESS_RELAY_TRACE_SCOPE;
   const traceReceiptPath = traceScopePath && process.env.FORTRESS_RELAY_TRACE_OUTPUT;
   const cleanupReceiptPath = traceRelayWire && process.env.FORTRESS_NATIVE_CLEANUP_RECEIPT;
@@ -2079,6 +2082,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
   if (traceChromiumSocket && !readRelayServer) throw new Error('Chromium socket tracing requires a relay trace server');
   if (traceFirefoxFrames && !readRelayServer) throw new Error('Firefox frame tracing requires a relay trace server');
   const relayProxy = readRelayServer ? createRelayProxyTrace(traceBrowserReceive ? proxySocketAddress : undefined) : undefined;
+  const physical = physicalRelayMode && createPhysicalRelay(physicalRelayMode, proxySocketAddress, relayProxy);
   const mixed = startup || liveClose || recovery;
   const route = mixed ? 'mesh' : mode;
   const traceWarmup = route === 'relay' && players === 8;
@@ -2091,7 +2095,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
   const webkitMesh = route === 'mesh' && browserPair.includes('webkit');
   const departureClock = webkitMesh && !liveClose ? createDepartureClock() : null;
   const { server, proxyPairs } = await createHost(root, endpoint, process.env.FORTRESS_TLS_CERT, process.env.FORTRESS_TLS_KEY, 0,
-    departureClock?.handle ?? releaseSignal?.handle, relayProxy?.forward);
+    departureClock?.handle ?? releaseSignal?.handle, physical?.forward ?? relayProxy?.forward, physical?.highWaterMark);
   const origin = `https://127.0.0.1:${server.address().port}`;
   const socketEndpoint = `wss://127.0.0.1:${server.address().port}/v3/ws`;
   const pageEndpoint = (index, name) => (traceChromiumSocket && name === 'chromium') || (traceFirefoxFrames && name === 'firefox')
@@ -2249,7 +2253,8 @@ async function run(root, endpoint, mode, players, browserPair, control) {
       const postReleaseScript = postRelease
         ? `(${instrumentPostRelease})(${JSON.stringify(POST_RELEASE_CHECKPOINT)}, ${HISTORY_FRAMES}, ${expiryClock}, '${expiryClockField}');`
         : '';
-      await page.addInitScript(wireScript + postReleaseScript);
+      const physicalRelayScript = physical ? `(${instrumentPhysicalRelay})();` : '';
+      await page.addInitScript(wireScript + postReleaseScript + physicalRelayScript);
       await page.goto(`${origin}/index.html`);
       await wait(page, () => window.fortressNativeReady === true, null, PAGE_BOOT_MS);
       assert.equal(await page.evaluate(() => window.fortressNativeProfile), nativeProfile, 'installed native profile differs from source revision');
@@ -2288,6 +2293,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
       }
     }
     if (readRelayServer) await bindRelayServer(ready, traceScopePath, readRelayServer, sourceRevision, wireVersion);
+    physical?.bind(ready);
     await wait(pages[0], () => window.fortressNative.start_enabled);
     await Promise.all(pages.map(async (page, index) => {
       for (const key of INPUTS[index][1]) await page.keyboard.down(key);
@@ -2322,7 +2328,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
       assert.ok(readRelayServer, 'same-link relay retention control requires a trace server');
       sameLinkRetention = await exerciseSameLinkRetention(pages, ready, readRelayServer, wireVersion);
     }
-    let atClose, afterClose, restored, recoveryEvidence, closeLinks;
+    let atClose, afterClose, restored, recoveryEvidence, closeLinks, physicalRelay;
     const physicalCloseSenders = pages.filter((_, index) => physicalClosers.has(index) && browserPeers[index].name === 'webkit');
     if (liveClose || recovery) {
       direct = await observe();
@@ -2368,6 +2374,14 @@ async function run(root, endpoint, mode, players, browserPair, control) {
             releaseDelay === 'continuation' ? RELEASE_DELAY_MS : 0);
         }));
         await boundedRoom(() => Promise.race([releaseSignal.ready, relayRelease]), PAGE_WAIT_MS, 'native relay release preparation');
+      }
+      if (physical) {
+        phase = 'physical relay recovery';
+        await Promise.all(pages.map(page => wait(page, () => window.fortressNative.state === 'playing'
+          && window.fortressNative.confirmed >= 28, null, WARMUP_WAIT_MS)));
+        await boundedRoom(() => physical.verifyDrained(), DIAGNOSTIC_MS, 'physical relay window');
+        physicalRelay = await Promise.all(pages.map(page => page.evaluate(() => window.fortressPhysical.finish())));
+        assert.ok(physicalRelay.every(sample => !sample.overflow && sample.events.length));
       }
       phase = 'prediction stall';
       // Arming on each local frame can strand a slower peer before its own
@@ -2565,6 +2579,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
       return window.fortressNative.state === 'offline' && sockets.every(state => state === WebSocket.CLOSED)
         && rtc.every(([, state]) => state === 'closed');
     })));
+    if (physical) await boundedRoom(physical.waitClosed, CLOSE_MS, 'physical relay sockets closed');
     let relayWire;
     let relayServer;
     let relayJoined;
@@ -2593,7 +2608,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
       holdReadyReceived: mixed ? undefined : holdReadyReceived, postRelease, correctionDeadline, engineTurns, relayWire, relayControl,
       relayServer, relayJoined, relayReceive, relayRetention, sameLinkRetention, relayHold: relayHold && await relayHoldReceipt(),
       releaseEvidence: postRelease && relayReleaseEvidence(postRelease, roomIdentities?.uuids, false, { frames: comparedFrames, departureCommands }),
-      departureCommands, roomIdentities,
+      departureCommands, roomIdentities, physicalRelay, physicalSocket: physical?.snapshot(),
       releaseTiming: releaseTiming?.map((receipt, index) => ({ ...receipt, ...releaseDeliveryTiming(receipt, postRelease?.[index].hold_cap) })),
       direct, atClose, afterClose, restored, recoveryEvidence, peers, interruption, terminal, after, closeErrors: [...physicalCloseErrors, ...departureErrors], closeLinks,
       departureClocks: closeReport.clocks, departureClockSamples: closeReport.clockSamples, departureHttpsClockSamples: closeReport.httpsClockSamples, ...closeReceipts(),

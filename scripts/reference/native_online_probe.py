@@ -222,6 +222,7 @@ def main():
     parser.add_argument('--relay-trace-server', type=Path, help='build receipt for the optional instrumented local relay server')
     parser.add_argument('--hold-browser-close', choices=('chromium', 'firefox'),
                         help='negative control that holds one process past close in a completed traced relay cell')
+    parser.add_argument('--physical-relay', choices=('healthy', 'held'), help='measure a real slow recipient in a Linux Chromium relay:4 room')
     parser.add_argument('--release-delay', choices=('delivery', 'continuation'), help='delay one boundary in a Firefox relay:8 room')
     retention = parser.add_mutually_exclusive_group()
     retention.add_argument('--trace-chromium-socket', action='store_const', dest='receive_trace', const='--trace-chromium-socket',
@@ -262,6 +263,7 @@ def main():
     environment = os.environ.copy()
     environment['FORTRESS_NATIVE_SOURCE_REVISION'] = source_revision
     environment.pop('FORTRESS_NATIVE_CLOSE_HOLD', None)
+    environment.pop('FORTRESS_NATIVE_PHYSICAL_RELAY', None)
     browser_pair = tuple(args.browser_pair.split('-'))
     tools = {name: f'FORTRESS_{name.upper()}_EXECUTABLE' for name in browser_pair}
     if 'firefox' in browser_pair:
@@ -281,6 +283,10 @@ def main():
         environment['FORTRESS_NATIVE_CLOSE_HOLD'] = args.hold_browser_close
     if args.receive_trace == '--trace-chromium-socket' and (not args.relay_trace_server or browser_pair != ('chromium',)):
         parser.error('--trace-chromium-socket requires --relay-trace-server and --browser-pair chromium')
+    if args.physical_relay:
+        if args.receive_trace != '--trace-chromium-socket' or cells != ('relay:4',) or not sys.platform.startswith('linux') or wire != 6:
+            parser.error('--physical-relay requires Linux, wire 6, --trace-chromium-socket and --cell relay:4')
+        environment['FORTRESS_NATIVE_PHYSICAL_RELAY'] = args.physical_relay
     if args.receive_trace == '--trace-chromium-frames' and (not args.relay_trace_server or args.browser_pair not in ('chromium', 'chromium-firefox')):
         parser.error('--trace-chromium-frames requires --relay-trace-server and a Chromium or chromium-firefox browser profile')
     if args.receive_trace == '--trace-firefox-frames' and (not args.relay_trace_server or 'firefox' not in browser_pair):
@@ -318,7 +324,7 @@ def main():
              'inventory_helper': BROWSER.parent / 'signalfish_probe.py',
              'client': BROWSER / 'native_online.cjs', 'host': BROWSER / 'online_host.cjs', 'display': BROWSER / 'webrtc_display.cjs',
              'watchdog': BROWSER / 'webrtc_watchdog.cjs', 'recovery': BROWSER / 'native_recovery.cjs', 'local_stun': BROWSER / 'local_stun.py',
-             'relay_proxy': BROWSER / 'native_relay_proxy.cjs', 'chromium_socket': BROWSER / 'native_chromium_socket.cjs',
+             'physical_relay': BROWSER / 'native_physical_relay.cjs', 'relay_proxy': BROWSER / 'native_relay_proxy.cjs', 'chromium_socket': BROWSER / 'native_chromium_socket.cjs',
              'chromium_frames': BROWSER / 'native_chromium_frames.cjs', 'firefox_frames': BROWSER / 'native_firefox_frames.cjs',
              'bridge': BROWSER / 'native_online_bridge.gd', 'sdk': sdk / 'addons/signal_fish', 'relay_wire_trace': BROWSER / 'native_relay_trace.cjs',
              'relay_stage': BROWSER / 'native_relay_stage.py', 'relay_control': BROWSER / 'native_relay_control.cjs',

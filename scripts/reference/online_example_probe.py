@@ -93,20 +93,23 @@ def browser_step_durations(result):
 def expected_states(histories, count):
     """Independent integer game, fed sender-owned input queues, never remote callbacks."""
     frame, rng = 0, 1701
-    x, y = [120, 360], [160, 160]
-    pending, pending_color, event_id, event_frame, color = [-1, -1], [0, 0], [0, 0], [-1, -1], [0, 1]
+    players = len(histories)
+    x = [120, 360] if players == 2 else [70 + (slot % 4) * 110 for slot in range(players)]
+    y = [160, 160] if players == 2 else [80 + (slot >> 2) * 150 for slot in range(players)]
+    pending, pending_color, event_id, event_frame = [-1] * players, [0] * players, [0] * players, [-1] * players
+    color = [slot % 4 for slot in range(players)]
     states = {}
     for _ in range(count):
         fields = [1, frame, rng]
-        for player in range(2):
+        for player in range(players):
             fields.extend((x[player], y[player], pending[player], pending_color[player], event_id[player], event_frame[player], color[player]))
-        states[frame] = struct.pack('<17q', *fields).hex()
-        for player in range(2):
+        states[frame] = struct.pack(f'<{len(fields)}q', *fields).hex()
+        for player in range(players):
             buttons = histories[player][frame]
             x[player] = min(460, max(20, x[player] + 2 * (bool(buttons & 2) - bool(buttons & 1))))
             y[player] = min(280, max(20, y[player] + 2 * (bool(buttons & 8) - bool(buttons & 4))))
             if pending[player] == frame:
-                color[player], event_id[player], event_frame[player], pending[player] = pending_color[player], frame * 2 + player + 1, frame, -1
+                color[player], event_id[player], event_frame[player], pending[player] = pending_color[player], frame * players + player + 1, frame, -1
             rng = (rng * 1103515245 + 12345) & 0x7fffffff
             if frame % 20 == 0:
                 pending_color[player], pending[player] = (rng >> 16) % 4, frame + 3

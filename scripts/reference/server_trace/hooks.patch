@@ -100,7 +100,15 @@ diff --git a/src/websocket/connection.rs b/src/websocket/connection.rs
 index 3f19c88..2bd1394 100644
 --- a/src/websocket/connection.rs
 +++ b/src/websocket/connection.rs
-@@ -2265,6 +2265,8 @@ async fn handle_socket_supervised(
+@@ -2158,6 +2158,7 @@ async fn handle_socket_supervised(
+                                 // messages outside the queue: keyed-latest
+                                 // coalescing and exact gap reporting must still
+                                 // see every item not actively being written.
++                                crate::relay_packet_trace::record_dequeue(&message);
+                                 batcher.queue(message);
+                                 let current_player_id = *effective_player_id_for_send.read().await;
+                                 if send_batch(
+@@ -2265,6 +2266,8 @@ async fn handle_socket_supervised(
          // Every inbound WebSocket frame — Text, Binary, Ping, Pong, Close —
          // counts as received activity (it also resets the idle window).
          let mut received_frames: u64 = 0;
@@ -109,7 +117,7 @@ index 3f19c88..2bd1394 100644
 
          // Post-handshake idle timeout (0 = disabled). Wrapping each `receiver.next()`
          // means ANY inbound frame — Text, Binary, Ping, Pong, Close — counts as
-@@ -3068,6 +3070,9 @@ async fn handle_socket_supervised(
+@@ -3068,6 +3071,9 @@ async fn handle_socket_supervised(
                      }
                  }
                  Message::Binary(payload) => {
@@ -119,7 +127,7 @@ index 3f19c88..2bd1394 100644
                      let payload = if let Some(binding) = token_binding.as_ref() {
                          match parse_binary_message(&payload, binding) {
                              Ok(payload) => bytes::Bytes::from(payload),
-@@ -3141,24 +3146,22 @@ async fn handle_socket_supervised(
+@@ -3141,24 +3147,22 @@ async fn handle_socket_supervised(
                              Some((None, payload))
                          };
                      match decoded {
