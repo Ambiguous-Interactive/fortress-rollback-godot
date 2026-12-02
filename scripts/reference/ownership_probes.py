@@ -175,7 +175,8 @@ EXPECTED['res://tests/unit/test_replay_expert.gd'] = {
     'canonical_parity', 'request_lifetime', 'save_failures', 'callback_guards', 'paused_termination', 'paused_termination_bad_result'}
 EXPECTED['res://tests/unit/test_replay_terminal.gd'] = {
     'capture_final_boundary', 'terminal_validation', 'expert_terminal', 'capture_refusals', 'terminal_golden', 'capture_lifetime', 'recording_cap'}
-EXPECTED['res://tests/unit/test_replay_terminal_recovery.gd'] = {'corrected_terminal', 'retained_drop_terminal', 'certified_drop_terminal'}
+EXPECTED['res://tests/unit/test_replay_terminal_recovery.gd'] = {
+    'corrected_terminal', 'retained_drop_terminal', 'certified_drop_terminal', 'certified_cut_requires_receipts'}
 EXPECTED['res://tests/unit/test_replay_validation.gd'] = {'paused_parity', 'paused_integrity', 'paused_lifetime'}
 EXPECTED['res://tests/unit/test_replay_expert_navigation.gd'] = {'navigation_parity', 'restore_integrity', 'restore_lifetime', 'checkpoint_revalidation'}
 EXPECTED['res://tests/unit/test_peer_drop_inventory.gd'] = {
@@ -220,7 +221,7 @@ EXPECTED['res://tests/unit/test_replay_viewer.gd'].update({
     'frame_submit', 'repeat_playback', 'repeat_selection'})
 EXPECTED['res://tests/unit/test_signalfish_relay.gd'] = {
     'golden', 'negotiation', 'pressure', 'atomic', 'ingress', 'receive_budget', 'fences', 'overflow', 'traffic',
-    'addressed_plan', 'addressed_wire_caps', 'addressed_fences', 'addressed_reentry'}
+    'sdk_socket_budget', 'addressed_plan', 'addressed_wire_caps', 'addressed_fences', 'addressed_reentry'}
 EXPECTED['res://tests/unit/test_signalfish_spectator_relay.gd'] = {
     'startup', 'playback', 'refusal', 'queue_pressure', 'expiry', 'lifetimes', 'configuration', 'busy',
     'blocked_liveness', 'retained_callbacks', 'busy_deadline', 'control_retry', 'control_invalid',
