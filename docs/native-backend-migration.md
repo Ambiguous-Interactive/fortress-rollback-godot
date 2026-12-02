@@ -312,6 +312,19 @@ Use `--trace-mixed-receive` to repeat the mixed profile without the additional
 DevTools observer.
 [Chromium's Blink receive path](https://github.com/chromium/chromium/blob/156.0.8078.4/third_party/blink/renderer/modules/websockets/websocket_channel_impl.cc#L1058-L1087)
 
+The archived Godot 4.3 mixed warmup failure reported expiry on Chromium page
+2 for traffic from Firefox page 5. The page observed one traced WebSocket
+with 520 binary messages and zero omissions or skips. After the last exact
+message from the failed link, quality sequence 515 at 78375.015 ms, the page
+recorded 44 distinct message digests. The last arrived 610.200 ms before
+the expiry callback on the page clock. Using the recorded clock bracket
+with 2 ms of page-clock allowance and 1 ms of NetLog quantization, 31
+callbacks occurred after the first affected TLS read in each packet family.
+The final callback followed that first read by at least 1,077.580 ms. The
+server snapshot covers the failed link, so the senders and TLS order of
+the other messages remain unresolved. The archive predates the Blink observer.
+[Warmup incident and archive hashes](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/561)
+
 Add `--trace-firefox-frames` to an instrumented relay cell with Firefox
 to collect Gecko frame timestamps through the pinned Playwright debugger.
 Each Firefox page retains 8,192 addressed carrier digests. Each match requires

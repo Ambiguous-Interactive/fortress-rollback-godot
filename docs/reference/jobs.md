@@ -220,7 +220,8 @@ sum is null, and `label_waves.unmeasured_room_labels` names the omitted label.
 An all-unmeasured wave also reports a null room sum.
 
 Each spectator cell publishes its own `export_preparation_us`,
-`witness_wall_us` and `result.phase_timings`. The six cells run in series.
+`witness_wall_us` and `result.phase_timings`. Each lane binds its six cell
+receipts by digest and reports wall and CPU time for the selected width.
 The lifecycle cell reports two ordered rooms, expiry and restart, with a
 separate launch and close for each. Add `summed_room_us` across the cells
 to compare their room work against the lane wall.

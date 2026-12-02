@@ -236,7 +236,7 @@ single WebSocket, and verify the addressed bytes at each join. Repeated
 bytes can earn distinct stamps. Link an echoed quality token to all retained
 accepted candidates when their bytes match. Partition retention by directed
 link, stage and packet family so unrelated traffic cannot evict the quiet
-link. Report omitted records and preserve ambiguous stages. Capture the
+link. Report omissions per observer and preserve ambiguous stages. Capture the
 same acceptance across quiet-link pressure. For same-link pressure, freeze the
 accepted stamp in the gate-resume turn and require raw arrival before gate entry.
 Join new sends through raw, check SDK and native absence, and keep original ordinals and full-stream omissions for the selected link.
