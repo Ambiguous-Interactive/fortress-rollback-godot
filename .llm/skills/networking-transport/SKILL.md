@@ -98,7 +98,7 @@ outgoing and incoming work across those transitions; repeated identical plans
 must not fabricate a replacement. Reserve PacketPeer reads for one consumer and
 capture sender/channel/mode before get_packet advances to the next packet.
 Inspect actual browser data channels, not just Godot option dictionaries.
-Composed routing preserves terminal SDK failures and lifetime fences even at zero or expired grace.
+Relay availability cannot authorize moving queued bytes off a failed or replaced direct adapter, even at zero or expired grace.
 Test send/read and prelatched errors through configuration, status, enqueue and polling, separately from retryable busy sends.
 Clear a pre-fallback timer on a successful direct send. During restoration grace,
 sample headroom for the largest accepted packet even on idle polls. Bind the
