@@ -841,7 +841,10 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         with patch.object(webrtc_runner, 'capture', return_value=(0, 'ok')) as capture:
             self.assertEqual(webrtc_runner.run_browser(['node', 'online'], {}, Path('owned.log'), 5), 'ok')
             capture.assert_called_once_with(['node', 'online'], {}, Path('owned.log'), timeout=2460, cancel=None)
-        for rooms in (True, 2, 6):
+        with patch.object(webrtc_runner, 'capture', return_value=(0, 'ok')) as capture:
+            self.assertEqual(webrtc_runner.run_browser(['node', 'relay-reconnect'], {}, Path('owned.log'), 2), 'ok')
+            capture.assert_called_once_with(['node', 'relay-reconnect'], {}, Path('owned.log'), timeout=1020, cancel=None)
+        for rooms in (True, 0, 6):
             with self.subTest(rooms=rooms), patch.object(webrtc_runner, 'capture') as capture:
                 with self.assertRaises(ValueError):
                     webrtc_runner.run_browser(['node'], {}, Path('owned.log'), rooms)
