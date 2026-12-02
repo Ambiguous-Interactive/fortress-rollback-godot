@@ -1,18 +1,23 @@
 extends RefCounted
 
+const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 var frame: int = 0
-var sums: PackedInt64Array = PackedInt64Array([0, 0])
+var sums: PackedInt64Array = PackedInt64Array()
 # Observer count deliberately survives game save/restore.
 var simulation_calls: int = 0
 
 
+func _init(player_count: int = 2) -> void:
+	sums.resize(player_count)
+
+
 func canonical_bytes() -> PackedByteArray:
 	var bytes: PackedByteArray = PackedByteArray()
-	bytes.resize(24)
+	bytes.resize(8 * (sums.size() + 1))
 	bytes.encode_s64(0, frame)
-	bytes.encode_s64(8, sums[0])
-	bytes.encode_s64(16, sums[1])
+	for player: int in sums.size():
+		bytes.encode_s64(8 * (player + 1), sums[player])
 	return bytes
 
 
@@ -29,12 +34,12 @@ func save_state(saved_frame: int, writer: RefCounted) -> Driver.SaveResult:
 
 
 func load_state(saved_frame: int, reader: RefCounted) -> bool:
-	var result: RefCounted = reader.read_bytes(24)
+	var result: RefCounted = reader.read_bytes(8 * (sums.size() + 1))
 	if result.code != 0 or result.bytes.decode_s64(0) != saved_frame:
 		return false
 	frame = saved_frame
-	sums[0] = result.bytes.decode_s64(8)
-	sums[1] = result.bytes.decode_s64(16)
+	for player: int in sums.size():
+		sums[player] = result.bytes.decode_s64(8 * (player + 1))
 	return true
 
 
@@ -42,8 +47,9 @@ func simulate_frame(current_frame: int, inputs: RefCounted) -> bool:
 	simulation_calls += 1
 	if current_frame != frame:
 		return false
-	for player: int in 2:
+	for player: int in sums.size():
 		var sample: RefCounted = inputs.read(player)
-		sums[player] += sample.bytes[0] * (frame + 1)
+		var marker: int = 256 if sample.status == Queue.Status.DISCONNECTED else 0
+		sums[player] += (sample.bytes[0] + marker) * (frame + 1)
 	frame += 1
 	return true

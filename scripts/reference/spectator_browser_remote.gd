@@ -14,7 +14,7 @@ func _run() -> void:
 	if not await _join(room_code) or not await _attach():
 		return
 	for player: RefCounted in client.get_players():
-		if player.id != client.get_player_id():
+		if player.name == "host":
 			host_uuid = player.id
 	client.player_left.connect(
 		func(uuid: String) -> void:
@@ -34,17 +34,17 @@ func _run() -> void:
 		return
 	var host_departure: bool = runtime.browser_fault == "host-departure"
 	var boundary: int = DEPARTURE_FRAME if host_departure else FRAMES
-	while game.frame < boundary and errors.is_empty() and not completed:
-		if not _service():
-			break
-		var allowance: int = int(JavaScriptBridge.eval("window.fortressRemoteAllowance || 0"))
-		if game.frame < allowance:
-			var code: int = _step()
-			if code not in [S.Code.OK, S.Code.PREDICTION_STALL, S.Code.NETWORK_BACKPRESSURE]:
-				_error("remote step %d on frame %d" % [code, game.frame])
-		await get_tree().process_frame
-	if not errors.is_empty():
-		_fail("remote gameplay")
+	if player_count == Drop.PLAYERS:
+		if not await _play_until(Drop.OPENING_ROWS) or not await _opening_confirmed():
+			return
+		if runtime.role == "departing":
+			JavaScriptBridge.eval("window.fortressSilentSeat=true")
+			if await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressHostComplete===true"), "silent seat teardown"):
+				_emit({"passed": true, "slot": slot, "frames": game.frame, "confirmed": peer.status().confirmed_frame})
+			return
+		if not await _wait_for_drop():
+			return
+	if not await _play_until(boundary):
 		return
 	if not await _wait(func() -> bool: return _recover() and peer.status().confirmed_frame == boundary - 1, "remote final confirmation"):
 		return
@@ -72,6 +72,22 @@ func _run() -> void:
 	receipt["remote_host_departure_observed"] = host_left
 	receipt["player_uuid"] = client.get_player_id()
 	_emit(receipt)
+
+
+func _play_until(boundary: int) -> bool:
+	while game.frame < boundary and errors.is_empty() and not completed:
+		if not _service():
+			break
+		var allowance: int = int(JavaScriptBridge.eval("window.fortressRemoteAllowance || 0"))
+		if game.frame < allowance:
+			var code: int = _step()
+			if code not in [S.Code.OK, S.Code.PREDICTION_STALL, S.Code.NETWORK_BACKPRESSURE]:
+				_error("remote step %d on frame %d" % [code, game.frame])
+		await get_tree().process_frame
+	if not errors.is_empty() or completed:
+		_fail("remote gameplay")
+		return false
+	return game.frame == boundary
 
 
 func _host_fenced(expected_departure: bool) -> bool:

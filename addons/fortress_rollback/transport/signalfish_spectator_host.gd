@@ -125,9 +125,8 @@ func _configure(
 		return Code.INCOMPATIBLE_MODE
 	if not info.get("game_data_formats") is Array or info.game_data_formats.size() > 16 or "message_pack" not in info.game_data_formats:
 		return Code.INCOMPATIBLE_MODE
-	for field: String in ["max_outbound_frame_bytes", "max_buffered_bytes"]:
-		if not sdk[field] is int or sdk[field] < controls.max_packet_bytes:
-			return Code.TOO_LARGE
+	if not _send_limits_fit(snapshot, controls):
+		return Code.TOO_LARGE
 	if not server_limit is int or server_limit < controls.max_packet_bytes + 128:
 		return Code.TOO_LARGE
 	if snapshot != _read_observation(client, sdk_config, revision) or revision != _revision:
@@ -176,7 +175,7 @@ func _configure(
 ## Deliver ACCEPT only after a separate service authenticates the pre-admitted viewer UUID.
 ## SDK spectator game-data sends are forbidden; packet authentication alone does not admit a viewer.
 func receive_accept(authenticated_viewer_uuid: String, packet: PackedByteArray) -> Types.Result:
-	var gate: int = _gate()
+	var gate: int = _gate().code
 	if gate != Code.OK or _busy:
 		return Types.Result.new(gate if gate != Code.OK else Code.WRONG_STATE)
 	if authenticated_viewer_uuid != _viewer:
@@ -185,8 +184,9 @@ func receive_accept(authenticated_viewer_uuid: String, packet: PackedByteArray) 
 
 
 ## Bounded SDK sends retain exact refused rows. Time is monotonic, injected microseconds.
+## Socket headroom is capped by both the adapter and the current SDK configuration.
 func poll(now_us: int) -> Types.Result:
-	var result: Types.Result = Types.Result.new(_gate())
+	var result: Types.Result = Types.Result.new(_gate().code)
 	if result.code != Code.OK:
 		return result
 	if _busy or now_us < 0 or now_us < _last_poll:
@@ -259,14 +259,14 @@ func poll(now_us: int) -> Types.Result:
 
 ## Freeze the fully confirmed exclusive end; poll sends the remaining rows, then END.
 func finish_host() -> Types.Result:
-	var gate: int = _gate()
+	var gate: int = _gate().code
 	if gate != Code.OK or _busy:
 		return Types.Result.new(gate if gate != Code.OK else Code.WRONG_STATE)
 	return _peer_result(_publisher.finish_host())
 
 
 func status() -> Dictionary:
-	return {"code": _gate(), "next_frame": _publisher.next_frame() if _publisher != null else 0, "agreed_version": _publisher.agreement_version() if _publisher != null else 0}
+	return {"code": _gate().code, "next_frame": _publisher.next_frame() if _publisher != null else 0, "agreed_version": _publisher.agreement_version() if _publisher != null else 0}
 
 
 ## Detach publication only; player gameplay and confirmation remain owned by the caller.
@@ -297,7 +297,7 @@ func _heartbeat(now_us: int) -> PackedByteArray:
 
 
 func _send(packet: PackedByteArray) -> int:
-	var gate: int = _gate()
+	var gate: int = _gate().code
 	if gate != Code.OK:
 		return gate
 	var client: Object = _client.get_ref()
@@ -306,19 +306,21 @@ func _send(packet: PackedByteArray) -> int:
 	var buffered: Variant = client.call("get_buffered_amount")
 	if revision != _revision:
 		return Code.WRONG_STATE
-	gate = _gate()
-	if gate != Code.OK:
-		return gate
+	var snapshot: Dictionary = _gate()
+	if snapshot.code != Code.OK:
+		return snapshot.code
 	if _host._mutation_code() == S.Code.BUSY:
 		return Code.BACKPRESSURE
 	if not buffered is int or buffered < 0:
 		return Code.SDK_FAILURE
-	if buffered > _options.max_socket_buffered_bytes - packet.size():
+	var socket_budget: int = mini(_options.max_socket_buffered_bytes, snapshot.config.max_buffered_bytes)
+	var send_size: int = packet.size() + snapshot.wire_overhead
+	if buffered > socket_budget - send_size:
 		return Code.BACKPRESSURE
 	var sent: Variant = client.call("send_game_data_binary", packet.duplicate())
 	if revision != _revision:
 		return Code.WRONG_STATE
-	gate = _gate()
+	gate = _gate().code
 	if gate != Code.OK:
 		return gate
 	if not sent is int:
@@ -326,11 +328,11 @@ func _send(packet: PackedByteArray) -> int:
 	return Code.OK if sent == OK else (Code.BACKPRESSURE if sent in [ERR_BUSY, ERR_OUT_OF_MEMORY] else Code.SDK_FAILURE)
 
 
-func _gate() -> int:
+func _gate() -> Dictionary:
 	if _client == null or _checking:
-		return Code.WRONG_STATE
+		return {"code": Code.WRONG_STATE}
 	if _failure != Code.OK:
-		return _failure
+		return {"code": _failure}
 	_checking = true
 	var revision: int = _revision
 	var client: Object = _client.get_ref()
@@ -343,12 +345,7 @@ func _gate() -> int:
 		failure = Code.WRONG_STATE
 	elif not ViewerRelay._raw_snapshot(snapshot.config):
 		failure = Code.INCOMPATIBLE_MODE
-	elif (
-		not snapshot.config.max_outbound_frame_bytes is int
-		or snapshot.config.max_outbound_frame_bytes < _options.max_packet_bytes
-		or not snapshot.config.max_buffered_bytes is int
-		or snapshot.config.max_buffered_bytes < _options.max_packet_bytes
-	):
+	elif not _send_limits_fit(snapshot, _options):
 		failure = Code.TOO_LARGE
 	elif (
 		snapshot.client.get_connection_state != ViewerRelay.CONNECTED
@@ -362,24 +359,45 @@ func _gate() -> int:
 		failure = Code.PEER_FAILURE
 	_checking = false
 	if revision != _revision:
-		return Code.WRONG_STATE
+		return {"code": Code.WRONG_STATE}
 	if _failure == Code.OK:
 		_failure = failure
-	return _failure
+	snapshot["code"] = _failure
+	return snapshot
 
 
 func _read_observation(client: Object, config: Object, revision: int) -> Dictionary:
+	if revision != _revision or _failure != Code.OK or not is_instance_valid(client) or not is_instance_valid(config):
+		return {}
+	# Read the negotiated broadcast carrier before the identity and limits its getter can change.
+	var carrier: Variant = client.call("has_addressed_binary_game_data") if client.has_method("has_addressed_binary_game_data") else false
+	if not carrier is bool:
+		return {}
 	var sdk: Dictionary = {}
-	var observed: Dictionary = {}
 	for field: String in ["game_data_format", "decode_msgpack_payloads", "max_outbound_frame_bytes", "max_buffered_bytes"]:
 		if revision != _revision or _failure != Code.OK or not is_instance_valid(config):
 			return {}
 		sdk[field] = config.get(field)
+	var observed: Dictionary = {}
 	for method: String in ["get_connection_state", "get_session_state", "get_player_id", "get_room_id"]:
 		if revision != _revision or _failure != Code.OK or not is_instance_valid(client):
 			return {}
 		observed[method] = client.call(method)
-	return {"config": sdk, "client": observed} if revision == _revision and _failure == Code.OK else {}
+	if revision != _revision or _failure != Code.OK or not is_instance_valid(client) or not is_instance_valid(config):
+		return {}
+	return {"config": sdk, "client": observed, "wire_overhead": int(carrier)}
+
+
+static func _send_limits_fit(snapshot: Dictionary, controls: Options) -> bool:
+	var sdk: Dictionary = snapshot.config
+	var size: int = controls.max_packet_bytes + snapshot.wire_overhead
+	return (
+		sdk.max_outbound_frame_bytes is int
+		and sdk.max_outbound_frame_bytes >= size
+		and sdk.max_buffered_bytes is int
+		and sdk.max_buffered_bytes >= size
+		and controls.max_socket_buffered_bytes >= size
+	)
 
 
 static func _valid_options(options: Options) -> bool:

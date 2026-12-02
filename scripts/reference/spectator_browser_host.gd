@@ -14,6 +14,7 @@ class RefusingHost:
 	var refused: Dictionary = {}
 	var retried: Dictionary = {}
 	var hold_tail: bool = false
+	var status_control_key: PackedByteArray
 	var held_tail: PackedByteArray
 
 	func send_game_data_binary(bytes: PackedByteArray) -> Error:
@@ -26,6 +27,14 @@ class RefusingHost:
 				held_tail = bytes.duplicate()
 				_show_held_tail()
 				return OK
+		if lane == "spectator" and not status_control_key.is_empty():
+			var edited: PackedByteArray = bytes.slice(0, Stream.HEADER_BYTES - Stream.TAG_BYTES)
+			var body: PackedByteArray = bytes.slice(Stream.HEADER_BYTES)
+			for index: int in range(Drop.PLAYERS, body.size()):
+				if body[index] == Session.Queue.Status.DISCONNECTED:
+					body[index] = Session.Queue.Status.CONFIRMED
+			edited.append_array(body)
+			bytes = Stream.authenticate(edited, status_control_key)
 		if lane.is_empty() or retried.has(lane):
 			return super.send_game_data_binary(bytes)
 		if not refused.has(lane):
@@ -81,7 +90,7 @@ func _run() -> void:
 	if client.set_ready() != OK:
 		_fail("browser host readiness")
 		return
-	if not await _wait(func() -> bool: return lobby_ready, "both seats ready"):
+	if not await _wait(func() -> bool: return lobby_ready, "all seats ready"):
 		return
 	if client.start_game() != OK:
 		_fail("browser start game")
@@ -93,10 +102,17 @@ func _run() -> void:
 		return
 	var lifecycle: bool = runtime.browser_fault == "lifecycle"
 	host_client.hold_tail = lifecycle
+	var status_control: bool = runtime.browser_fault == "coordinated-drop-status-control"
+	if status_control:
+		host_client.status_control_key = String(runtime.key).hex_decode()
 	var host_departure: bool = runtime.browser_fault == "host-departure"
 	var viewer_departure: bool = runtime.browser_fault == "viewer-departure"
 	var boundary: int = DEPARTURE_FRAME if host_departure else FRAMES
 	for frame: int in boundary:
+		if player_count == Drop.PLAYERS and frame == Drop.OPENING_ROWS:
+			_allow_remote(frame)
+			if not await _opening_confirmed(_publish) or not await _wait_for_drop(_publish):
+				return
 		if viewer_departure and frame == DEPARTURE_FRAME:
 			JavaScriptBridge.eval("window.fortressHostAwaitingViewerDeparture=true")
 			if not await _wait(func() -> bool: return viewer_left_frame >= 0, "viewer socket departure"):
@@ -135,6 +151,12 @@ func _run() -> void:
 	if lifecycle:
 		if not await _exercise_tail(receipt):
 			return
+	elif status_control:
+		if not await _wait(
+			func() -> bool: return JavaScriptBridge.eval("window.fortressDropStatusRejected===true") or (viewer_left_frame < 0 and not _publish()),
+			"viewer status control rejection"
+		) or not errors.is_empty():
+			return
 	elif late_signal.is_empty():
 		response = await _until("/done", not host_departure and not viewer_departure)
 		if response.status != 200:
@@ -152,7 +174,7 @@ func _run() -> void:
 		and not await _wait(func() -> bool: return not client.get_spectators().any(func(info: RefCounted) -> bool: return info.id == viewer_uuid), "viewer socket teardown")
 	):
 		return
-	if not errors.is_empty() or (not host_departure and client.get_players().size() != 2) or not host_client.verified_retries():
+	if not errors.is_empty() or (not host_departure and client.get_players().size() != player_count) or not host_client.verified_retries():
 		_fail("browser final host audit")
 		return
 	receipt["exact_first_row_retry"] = true
@@ -177,7 +199,7 @@ func _provision() -> bool:
 		"key": runtime.key,
 		"digest": digest.hex_encode(),
 		"initial_state": initial.hex_encode(),
-		"players": 2,
+		"players": player_count,
 		"width": 1,
 		"neutral": "00",
 		"seed": "1701",

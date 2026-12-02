@@ -8,7 +8,16 @@ const S = preload("res://addons/fortress_rollback/core/session_types.gd")
 const T = preload("res://addons/fortress_rollback/transport/signalfish_relay_types.gd")
 const Stream = preload("res://addons/fortress_rollback/core/spectator_stream.gd")
 const Relay = preload("res://addons/fortress_rollback/transport/signalfish_spectator_relay.gd")
+const Drop = preload("res://spectator_drop_witness.gd")
 const Game = preload("res://spectator_live_game.gd")
+var player_count: int = 2
+var departing_slot: int = -1
+var verified_wire_rows: Dictionary = {}
+var changed_status_rows: Dictionary = {}
+var first_status_mismatch: int = -1
+var first_state_mismatch: int = -1
+var status_control: bool = false
+
 const HOST_TIMEOUT_US: int = 10000000
 const GAP_FRAME: int = 44
 const GAP_PLAYBACK_FRAME: int = 42
@@ -119,6 +128,9 @@ func _run() -> void:
 		return
 	admission = response.body
 	var playback: Config = Config.new()
+	player_count = Drop.PLAYERS if Drop.active(str(runtime.browser_fault)) else 2
+	status_control = runtime.browser_fault == "coordinated-drop-status-control"
+	playback.player_count = player_count
 	playback.spectator = true
 	playback.sync_test = false
 	playback.input_delay = 0
@@ -127,25 +139,31 @@ func _run() -> void:
 	playback.check_distance = 0
 	playback.queue_capacity = 64
 	playback.history_slots = 1
-	playback.max_snapshot_bytes = 24
+	playback.max_snapshot_bytes = 8 * (player_count + 1)
 	playback.storage_budget_bytes = playback.required_storage_bytes()
 	var initial_state: String = _expected(0).hex_encode()
 	var digest: PackedByteArray = Stream.configuration_digest_with_state(playback, "1701", "live-spectator-v1", _expected(0))
 	var matching_state: bool = admission.initial_state == initial_state
 	var matching_room: bool = admission.room == client.get_room_id()
 	var other_players: PackedStringArray = PackedStringArray()
+	var departing_uuid: String = ""
 	for player: RefCounted in client.get_players():
 		other_players.append(player.id)
+		if player.name == "departing":
+			departing_uuid = player.id
+	other_players.sort()
+	departing_slot = other_players.find(departing_uuid)
 	if (
 		admission.viewer != viewer_uuid
 		or admission.digest != digest.hex_encode()
-		or admission.players != 2
+		or admission.players != player_count
 		or admission.width != 1
 		or admission.neutral != "00"
 		or admission.seed != "1701"
 		or admission.rules != "live-spectator-v1"
 		or client.get_player_id() != ""
-		or other_players.size() != 2
+		or other_players.size() != player_count
+		or (player_count == Drop.PLAYERS and departing_slot < 0)
 		or not other_players.has(admission.host)
 		or (not matching_room and not matching_state)
 	):
@@ -162,7 +180,7 @@ func _run() -> void:
 		_fail("browser stream configuration")
 		return
 	stream.playback_session().set_playback(2, 3, 4)
-	game = Game.new()
+	game = Game.new(player_count)
 	driver = Driver.new(stream.playback_session(), game)
 	relay = Relay.new()
 	var options: Relay.Options = Relay.Options.new()
@@ -172,12 +190,20 @@ func _run() -> void:
 		return
 	var lifecycle: bool = runtime.get("browser_fault") == "lifecycle"
 	var stale_row: String = runtime.get("stale_row", "")
+	if player_count == Drop.PLAYERS:
+		client.game_data_binary_received.connect(_observe_drop_row)
 	if lifecycle or not stale_row.is_empty():
 		client.game_data_binary_received.connect(_observe_lifecycle_row)
 	while not stream.playback_session().is_complete() and errors.is_empty():
 		var polled: RefCounted = relay.poll(_now(), _accept)
 		if polled.code not in [T.Code.OK, T.Code.BACKPRESSURE]:
-			_fail("browser relay poll")
+			_fail("browser relay poll", {
+				"relay_code": polled.code,
+				"peer_code": polled.peer_code,
+				"host_frontier": stream.playback_session().host_frontier(),
+				"host_status": stream.host_status(),
+				"last_receive_code": relay.status().last_receive_code
+			})
 			return
 		if not accept_delivered:
 			await get_tree().process_frame
@@ -213,10 +239,26 @@ func _run() -> void:
 					return
 				if result.code == S.Code.OK:
 					compared += 1
-					if game.canonical_bytes() != _expected(game.frame):
-						_fail("browser original canonical history")
+					var actual: PackedByteArray = game.canonical_bytes()
+					var original: PackedByteArray = _expected(game.frame)
+					if actual != original and first_state_mismatch < 0:
+						first_state_mismatch = game.frame
+					var expected: PackedByteArray = Drop.expected(game.frame, player_count, departing_slot, false) if status_control else original
+					if actual != expected:
+						_fail("browser status control canonical history" if status_control else "browser original canonical history")
 						return
 		await get_tree().process_frame
+	if status_control:
+		var receipt: Dictionary = _history_receipt()
+		if (
+			stream.playback_session().is_complete() and errors.is_empty() and compared == 48 and verified_wire_rows.size() == Drop.OPENING_ROWS
+			and changed_status_rows.size() == 48 - Drop.OPENING_ROWS and first_status_mismatch == Drop.OPENING_ROWS
+			and first_state_mismatch == Drop.OPENING_ROWS + 1
+		):
+			_fail("coordinated drop status mismatch", receipt)
+		else:
+			_fail("invalid coordinated drop status control", receipt)
+		return
 	var late_signal: String = runtime.get("late_signal", "")
 	var host_drain_rejected: bool = false
 	if not late_signal.is_empty():
@@ -270,7 +312,10 @@ func _run() -> void:
 
 
 func _final_history_verified() -> bool:
-	return compared == 48 and game.frame == 48 and receives >= 1 and catchup >= 2 and paused_turns == 12 and paused_rows >= 2 and game.canonical_bytes() == _expected(48)
+	return (
+		(player_count != Drop.PLAYERS or verified_wire_rows.size() == 48) and compared == 48 and game.frame == 48 and receives >= 1
+		and catchup >= 2 and paused_turns == 12 and paused_rows >= 2 and game.canonical_bytes() == _expected(48)
+	)
 
 
 func _history_receipt() -> Dictionary:
@@ -281,7 +326,13 @@ func _history_receipt() -> Dictionary:
 		"catchup_steps": catchup,
 		"paused_turns": paused_turns,
 		"paused_rows": paused_rows,
-		"viewer_seated": client.get_player_id() != ""
+		"viewer_seated": client.get_player_id() != "",
+		"departing_slot": departing_slot,
+		"coordinated_drop_wire_rows": verified_wire_rows.size(),
+		"wire_status_mismatches": changed_status_rows.size(),
+		"first_status_mismatch": first_status_mismatch,
+		"first_state_mismatch": first_state_mismatch,
+		"canonical": game.canonical_bytes().hex_encode()
 	}
 
 
@@ -299,6 +350,40 @@ func _observe_binary(sender: String, encoding: int, bytes: PackedByteArray) -> v
 		var frame: int = bytes.decode_u32(60)
 		if frame < 48:
 			retained_rows[frame] = bytes.duplicate()
+
+
+func _observe_drop_row(sender: String, encoding: int, bytes: PackedByteArray) -> void:
+	if sender != admission.host or encoding != 1 or bytes.size() != Stream.HEADER_BYTES + 2 * player_count or bytes[5] != Stream.ROW:
+		return
+	var identity: PackedByteArray = String(admission.identity).hex_decode()
+	var digest: PackedByteArray = String(admission.digest).hex_decode()
+	if (
+		not Stream.header_matches(bytes, Stream.ROW, identity, digest, player_count, 1)
+		or bytes[4] != stream.agreement_version()
+		or not Stream.tag_matches(bytes, String(admission.key).hex_decode())
+	):
+		return
+	var frame: int = bytes.decode_u32(60)
+	if frame >= 48:
+		_error("unexpected coordinated drop row frame")
+		return
+	for player: int in player_count:
+		var expected: PackedByteArray = Drop.row(frame, player, departing_slot)
+		if bytes[Stream.HEADER_BYTES + player] != expected[0]:
+			_error("incorrect carried coordinated drop input %d slot %d" % [frame, player])
+			return
+		var status: int = bytes[Stream.HEADER_BYTES + player_count + player]
+		var expected_status: int = Drop.status_at(frame, player, departing_slot)
+		if status != expected_status:
+			if status_control and expected_status == Drop.Queue.Status.DISCONNECTED and status == Drop.Queue.Status.CONFIRMED:
+				if first_status_mismatch < 0:
+					first_status_mismatch = frame
+				changed_status_rows[frame] = true
+			else:
+				_error("incorrect carried coordinated drop status %d slot %d" % [frame, player])
+				return
+	if not changed_status_rows.has(frame):
+		verified_wire_rows[frame] = true
 
 
 func _observe_lifecycle_row(sender: String, encoding: int, bytes: PackedByteArray) -> void:
@@ -446,16 +531,7 @@ func _wait(condition: Callable, timeout_us: int = 15000000, reason: String = "br
 
 
 func _expected(frame: int) -> PackedByteArray:
-	var bytes: PackedByteArray = PackedByteArray()
-	bytes.resize(24)
-	bytes.encode_s64(0, frame)
-	for player: int in 2:
-		var total: int = 0
-		for tick: int in frame:
-			total += (((tick * (3 if player == 0 else 7)) % 8) + 1) * (tick + 1)
-		bytes.encode_s64(8 + player * 8, total)
-	return bytes
-
+	return Drop.expected(frame, player_count, departing_slot)
 
 func _now() -> int:
 	return Time.get_ticks_usec() - started

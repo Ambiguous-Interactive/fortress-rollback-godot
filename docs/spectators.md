@@ -725,7 +725,9 @@ carrying the publisher's specific validation result. The SDK spectator role neve
 sends game data.
 
 Call `publication.poll(now_us)` with monotonic microseconds. Each poll bounds SDK
-send attempts and socket buffering. Refused rows retain their exact bytes until
+send attempts. Each send must fit both `max_socket_buffered_bytes` and the SDK's
+current `max_buffered_bytes`, including the one-byte broadcast carrier when
+negotiated. Refused rows retain their exact bytes until
 transport acceptance; missing overwritten history reports `HISTORY_UNAVAILABLE`
 in `peer_code`. A host request already active at entry returns `BACKPRESSURE`
 without accepting the supplied clock; complete it and resume from the last accepted service time.
@@ -757,8 +759,11 @@ Deterministic SDK doubles cover canonical playback through ring reuse, bounded
 pressure, explicit receipt, clean end and shared player traffic. The native witness
 adds actual SDK/server publication, receipt and authenticated control delivery.
 The [exported Chromium room](reference/spectator-relay-qualification.md#exported-chromium-spectator-room)
-qualifies two seats and one viewer on both pinned Godot versions. Issue #131
-tracks broader live lifecycle acceptance, and #39 owns the browser and player-count matrix.
+qualifies two seats and one viewer on both pinned Godot versions. Its
+[coordinated-drop case](reference/spectator-relay-qualification.md#coordinated-peer-drop)
+adds a third seat and verifies the original authenticated disconnected suffix and
+viewer state while the survivors keep playing. Issue #47 tracks spectator release
+acceptance, and #39 owns the browser and player-count matrix.
 
 The scripted SDK case `corrected_drop_history` crosses both production adapters
 with a status-sensitive game. The host repairs a predicted tail after freezing a

@@ -138,7 +138,7 @@ def validate_browser(result, faults, mixed=False, default_budgets=False, physica
         if mixed and sum(peer['result']['records'][0]['mixed']['accepted_binary'] for peer in record['peers']) < 2:
             raise ValueError('addressed relay packets and overlapping delivery missing')
         if mixed:
-            validate_overlap(record['peers'])
+            validate_overlap(record['peers'], require_pressure=not physical_close)
         if physical_close:
             validate_physical_close(record['peers'], restore_pair)
         if restore_pair:
@@ -467,13 +467,16 @@ def validate_payloads(values, max_bytes=1024):
             or not 2 <= len(value) <= max_bytes * 2 or len(value) % 2 or not re.fullmatch('[0-9a-f]+', value) for value in values)):
         raise ValueError('bounded physical packet inventory invalid')
 
-def validate_overlap(peers):
+def validate_overlap(peers, require_pressure=False):
     identities = [peer['result']['records'][0]['mixed'].get('uuid') for peer in peers]
     if (any(not isinstance(identity, str) or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', identity)
             for identity in identities) or len(set(identities)) != len(peers)):
         raise ValueError('mixed physical peer identities invalid')
     source = peers[0]
-    overlap = source['result']['records'][0]['mixed'].get('overlap', {})
+    state = source['result']['records'][0]['mixed']
+    if require_pressure and state.get('pressured_peer') not in identities[1:]:
+        raise ValueError('pressured direct channel was not attributed to a relayed peer')
+    overlap = state.get('overlap', {})
     if not isinstance(overlap, dict) or overlap.get('recipient') not in identities[1:]:
         raise ValueError('overlap recipient missing from the remote roster')
     payload = overlap.get('payload')

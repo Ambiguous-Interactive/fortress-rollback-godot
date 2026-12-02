@@ -36,7 +36,7 @@ class DeadlineServer(HTTPServer):
 
 
 class Control:
-    def __init__(self, allowed_origin=None):
+    def __init__(self, allowed_origin=None, player_count=2):
         if allowed_origin is not None:
             parsed = urlsplit(allowed_origin)
             if (not allowed_origin.isascii() or parsed.scheme not in ['http', 'https'] or not parsed.hostname
@@ -45,6 +45,7 @@ class Control:
                 raise ValueError('browser origin must be an exact HTTP(S) origin')
             parsed.port  # Validate a declared port before starting a server.
         self.allowed_origin = allowed_origin
+        self.player_count = player_count
         self.host_token = secrets.token_hex(32)
         self.viewer_token = secrets.token_hex(32)
         self.lock = threading.Lock()
@@ -181,9 +182,9 @@ class Control:
                     if (state.admission is not None or not isinstance(body, dict) or set(body) != required
                             or (state.viewer is not None and body.get('viewer') != state.viewer['viewer'])
                             or any(type(body[key]) is not str or not body[key] for key in required - {'players', 'width'})
-                            or type(body['players']) is not int or body['players'] != 2 or type(body['width']) is not int or body['width'] != 1
+                            or type(body['players']) is not int or body['players'] != state.player_count or type(body['width']) is not int or body['width'] != 1
                             or any(len(body[key]) != size or any(c not in '0123456789abcdef' for c in body[key])
-                                   for key, size in [('identity', 64), ('key', 64), ('digest', 32), ('initial_state', 48), ('neutral', 2)])):
+                                   for key, size in [('identity', 64), ('key', 64), ('digest', 32), ('initial_state', 16 * (state.player_count + 1)), ('neutral', 2)])):
                         return 400, {'error': 'invalid_admission'}
                     state.admission = body.copy()
                     return 200, {'admitted': body['viewer']}

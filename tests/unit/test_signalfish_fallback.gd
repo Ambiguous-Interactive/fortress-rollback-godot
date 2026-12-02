@@ -14,7 +14,7 @@ const E = preload("res://addons/fortress_rollback/transport/signalfish_relay_env
 
 func cases() -> PackedStringArray:
 	return PackedStringArray(["overlap", "unready", "busy", "atomic", "clock", "relay_plan", "plan_fence", "room_fence", "reentry", "fatal_relay",
-		"fairness", "restore", "readiness_gap", "transport_replacement", "timer_recovery", "routing_lifetime", "untried_tail"])
+		"fairness", "restore", "readiness_gap", "restoration_headroom", "transport_replacement", "timer_recovery", "routing_lifetime", "untried_tail"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -43,6 +43,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_restore(context, fixture)
 		"readiness_gap":
 			_readiness_gap(context, fixture)
+		"restoration_headroom":
+			_restoration_headroom(context, fixture)
 		"transport_replacement":
 			(fixture.fallback as F).enqueue_batch([packet(fixture, 9)])
 			fixture.mesh.transport = SelectiveTransport.new()
@@ -234,6 +236,42 @@ func _readiness_gap(context: RefCounted, fixture: Dictionary) -> void:
 	context.equal(fixture.fallback.status().relay_peers, [M.V], "restoration refuses one tick early")
 	fixture.fallback.poll(21)
 	context.equal(fixture.fallback.status().relay_peers.is_empty(), true, "idle healthy polls restore at exact grace deadline")
+
+
+# Value: protects=continued relay traffic under residual direct pressure; fails_when=one free byte starts restoration; why_new=readiness gap closes the channel; seam=buffered bytes
+func _restoration_headroom(context: RefCounted, fixture: Dictionary) -> void:
+	var fallback: F = fixture.fallback
+	var transport: SelectiveTransport = fixture.mesh.transport
+	transport.connected = false
+	fallback.enqueue_batch([packet(fixture, 1)])
+	fallback.poll(0)
+	fallback.poll(10)
+	context.equal(fallback.status().relay_peers, [M.V], "outage selects relay")
+
+	transport.connected = true
+	transport.channel.buffered = Direct.Options.new().max_socket_buffered_bytes - 1
+	fallback.poll(11)
+	var input: P.Packet = P.Packet.new(fixture.membership.identity(M.V), PackedByteArray([2, 3]))
+	fallback.enqueue_batch([input])
+	context.equal(fallback.poll(16).sent, 1, "partially pressured direct keeps sending on relay")
+	context.equal(fallback.status().relay_peers, [M.V], "one free byte cannot qualify restoration")
+	var sent: Array = fixture.client.sent
+	if sent.size() == 2:
+		context.bytes_equal(E.decode(sent[1], 512).payload, input.bytes, 0, "relay publishes original bytes")
+	context.equal(sent.size(), 2, "relay publishes both packets")
+
+	transport.channel.buffered = Direct.Options.new().max_socket_buffered_bytes - 511
+	fallback.poll(17)
+	fallback.poll(22)
+	context.equal(fallback.status().relay_peers, [M.V], "one byte short of the packet limit cannot qualify restoration")
+	transport.channel.buffered -= 1
+	fallback.poll(23)
+	fallback.poll(27)
+	context.equal(fallback.status().relay_peers, [M.V], "full headroom must last the entire grace")
+	input.bytes.resize(512)
+	fallback.enqueue_batch([input])
+	context.equal(fallback.poll(28).sent, 1, "exact headroom and grace boundaries permit a maximum-size direct send")
+	context.equal(transport.sent, [input.bytes], "restoration sends original bytes through direct")
 
 
 func _timer_recovery(context: RefCounted, fixture: Dictionary) -> void:

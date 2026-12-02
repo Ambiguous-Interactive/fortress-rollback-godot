@@ -1,6 +1,7 @@
 """Stage and own an exported spectator room with independent Chromium contexts."""
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
 import json
 import os
 import re
@@ -22,7 +23,7 @@ from browser.phase_timings import browser_walls, duration, elapsed_us
 from browser.webrtc_import import freeze_after_import
 
 FILES = ['spectator_browser_scene.gd', 'spectator_browser_host.gd', 'spectator_browser_player.gd',
-         'spectator_browser_viewer.gd', 'spectator_browser_remote.gd', 'spectator_browser_replacement.gd']
+         'spectator_browser_viewer.gd', 'spectator_browser_remote.gd', 'spectator_browser_replacement.gd', 'spectator_drop_witness.gd']
 
 
 def browser_archives(data, version, arch, offline):
@@ -130,6 +131,7 @@ DISPOSAL_ABORT_PATHS = ('/done', '/viewer')
 DISPOSAL_ABORT = {'method': 'POST', 'resourceType': 'fetch', 'failure': 'net::ERR_ABORTED', 'phase': 'result'}
 LATE_SIGNALS = ('spectator_join_failed', 'spectator_left', 'spectator_disconnected')
 REPLACEMENTS = {role + '-replacement': role + '-departure' for role in ['host', 'viewer']}
+COORDINATED_DROP = ('coordinated-drop', 'coordinated-drop-status-control')
 ADMISSION_FAILURES = {'initial-state': 'browser initial-state binding', 'room-identity': 'browser room identity binding'}
 
 
@@ -344,7 +346,7 @@ def _execute(runtime, url, environment, output, control, fault=None, acceptance_
             if not isinstance(timing, dict) or set(timing) != {'browser', 'socket_wait_us', 'page_lifetimes_us'}:
                 raise ValueError('spectator timing fields differ')
             pages = timing['page_lifetimes_us']
-            if (not isinstance(pages, list) or len(pages) != (4 if fault in REPLACEMENTS else 3)
+            if (not isinstance(pages, list) or len(pages) != (4 if fault in (*REPLACEMENTS, *COORDINATED_DROP) else 3)
                     or any(not isinstance(life, list) or len(life) != 2 or any(type(mark) is not int for mark in life)
                            or not started // 1000 <= life[0] < life[1] <= finished // 1000 for life in pages)):
                 raise ValueError('spectator page lifetimes missing or outside the browser process')
@@ -410,6 +412,8 @@ def validate_browser_execution(returncode, stderr, candidate, control, fault, re
         return {'fault': fault, 'rejected': True, 'viewer': browser}
     if fault in LATE_SIGNALS:
         return validate_late_failure(returncode, browser, control, fault, stderr)
+    if fault in COORDINATED_DROP:
+        return validate_coordinated_drop(returncode, browser, control, fault, stderr, failure)
     if failure is not None:
         raise ValueError(failure)
     seats = browser.pop('seats', None)
@@ -505,6 +509,73 @@ def validate_replacement(browser, seats, control, role):
         raise ValueError('surviving seat did not observe the rejected replacement member')
 
 
+def validate_coordinated_drop(returncode, browser, control, fault, stderr, failure):
+    negative = fault == COORDINATED_DROP[1]
+    if (stderr or browser is None or browser.get('runnerFailurePhase') is not None
+            or browser.get('errors') != [] or (negative and returncode != 1)
+            or (not negative and failure is not None)):
+        raise ValueError('coordinated drop browser did not reach the expected verdict')
+    seats = browser.get('seats')
+    validate_seats(seats, fault)
+    host, remote, departing = (seats[role] for role in ('host', 'remote', 'departing'))
+    slot = departing.get('slot')
+    if (type(slot) is not int or sorted([host['slot'], remote['slot'], slot]) != [0, 1, 2]
+            or departing.get('passed') is not True or departing.get('frames') != 7 or departing.get('confirmed') != 6
+            or seats.get('silentSeatLive') is not True or seats.get('silentSeatClosed') is not True):
+        raise ValueError('coordinated drop did not preserve the silent SDK seat')
+    canonical = drop_canonical_state(slot, include_status=True)
+    for survivor, other in ((host, remote), (remote, host)):
+        if any(survivor.get(key) != value for key, value in
+               {'drop_frame': 6, 'departing_slot': slot, 'canonical': canonical}.items()):
+            raise ValueError('survivor did not prove the certified cut and original final state')
+        verify_drop_relay(survivor.get('drop_wire'), other.get('player_uuid'), slot)
+    if sorted(row['drop_wire']['role'] for row in (host, remote)) != [0, 1]:
+        raise ValueError('survivors did not exchange the certificate and commit')
+    viewer = browser.get('result')
+    expected = {'passed': not negative, 'frames': 48, 'compared': 48, 'viewer_seated': False, 'departing_slot': slot,
+                'coordinated_drop_wire_rows': 7 if negative else 48, 'wire_status_mismatches': 41 if negative else 0,
+                'first_status_mismatch': 7 if negative else -1, 'first_state_mismatch': 8 if negative else -1}
+    if (not isinstance(viewer, dict) or any(type(viewer.get(key)) is not type(value) or viewer[key] != value
+                                            for key, value in expected.items())
+            or browser.get('viewerSocketClosed') is not True or control.received < 1):
+        raise ValueError('viewer did not prove the original carried rows or the exact status rejection')
+    if negative:
+        if (viewer.get('reason') != 'coordinated drop status mismatch' or viewer.get('errors') != []
+                or control.done is not None or browser.get('donePostCount') != 0
+                or viewer.get('canonical') != drop_canonical_state(slot, include_status=False)):
+            raise ValueError('coordinated drop status control did not falsify playback')
+    elif viewer.get('canonical') != canonical or control.done is None or browser.get('donePostCount') != 1:
+        raise ValueError('coordinated drop viewer missed the original canonical state or clean END')
+    return {'host': host, 'remote': remote, 'departing': departing, 'viewer': browser, 'seated_sockets_closed': seats['socketsClosed']}
+
+
+def drop_canonical_state(slot, *, include_status):
+    sums = [0, 0, 0]
+    for player in range(3):
+        for frame in range(48):
+            source = min(frame, 6) if player == slot else frame
+            sample = (source * [3, 7, 5][player]) % 8 + 1
+            marker = 256 if include_status and player == slot and frame >= 7 else 0
+            sums[player] += (sample + marker) * (frame + 1)
+    return b''.join(value.to_bytes(8, 'little') for value in (48, *sums)).hex()
+
+
+def verify_drop_relay(receipt, other_uuid, departed_slot):
+    if (not isinstance(receipt, dict) or type(receipt.get('role')) is not int or receipt['role'] not in (0, 1)
+            or not isinstance(other_uuid, str) or receipt.get('sender') != other_uuid
+            or not isinstance(receipt.get('payload'), str) or not re.fullmatch(r'[0-9a-f]{202,2048}', receipt['payload'])
+            or len(receipt['payload']) % 2 or type(receipt.get('operation')) is not int):
+        raise ValueError('coordinated drop relay receipt is malformed')
+    packet = bytes.fromhex(receipt['payload'])
+    required = (2, 2) if receipt['role'] == 1 else (4, 0)
+    if (packet[:8] != b'FRGP\x03\x00\x0c\x00' or packet[24:32] != hashlib.sha256(other_uuid.encode()).digest()[:8]
+            or tuple(packet[44:46]) != required or int.from_bytes(packet[52:56], 'little') != receipt['operation']
+            or int.from_bytes(packet[64:68], 'little', signed=True) != 6
+            or f"{int.from_bytes(packet[76:84], 'little'):016x}" != receipt.get('digest')
+            or int.from_bytes(packet[90:94], 'little') != 3 or packet[94] != departed_slot):
+        raise ValueError('coordinated drop relay packet differs from the agreed cut')
+
+
 def validate_seats(seats, fault):
     if not isinstance(seats, dict) or seats.get('socketsClosed') is not True:
         raise ValueError('missing independent seated socket teardown')
@@ -512,14 +583,14 @@ def validate_seats(seats, fault):
     slots = []
     for role in ['host', 'remote']:
         row = seats.get(role)
-        expected = {'passed': True, 'frames': frames, 'seated_rows': frames, 'seated_players': 2, 'confirmed': frames - 1}
+        expected = {'passed': True, 'frames': frames, 'seated_rows': frames, 'seated_players': 3 if fault in COORDINATED_DROP else 2, 'confirmed': frames - 1}
         if not isinstance(row, dict) or any(type(row.get(key)) is not type(value) or row[key] != value for key, value in expected.items()):
             raise ValueError('missing verified seated history: ' + role)
         receives, slot = row.get('seated_relay_receives'), row.get('slot')
         if type(receives) is not int or receives < 1 or type(slot) is not int:
             raise ValueError('missing admitted seated traffic or slot: ' + role)
         slots.append(slot)
-    if sorted(slots) != [0, 1]:
+    if fault not in COORDINATED_DROP and sorted(slots) != [0, 1]:
         raise ValueError('seated browser players did not cover distinct agreed slots')
     if seats['host'].get('exact_first_row_retry') is not True or seats['host'].get('exact_first_seated_retry') is not True:
         raise ValueError('missing exact spectator or seated retry')

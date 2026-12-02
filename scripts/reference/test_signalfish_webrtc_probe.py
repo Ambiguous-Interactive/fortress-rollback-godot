@@ -105,6 +105,7 @@ def mixed_evidence():
                 'maximum_relay_pending': 7, 'maximum_relay_received': 7, 'accepted_binary': 5 if index == 1 else 0,
                 'overlap_packets': 1 if index == 0 else 0, 'caller_pending': 0, 'route_budget': 8,
                 'send_budget': 32, 'receive_budget': 32, 'uuid': f'00000000-0000-0000-0000-{index:012x}',
+                'pressured_peer': '00000000-0000-0000-0000-000000000001' if index == 0 else '',
                 'relay_payloads': [payload] if index == 1 else [],
                 'overlap': {'recipient': '00000000-0000-0000-0000-000000000001', 'payload': payload} if index == 0 else {}}
             peer['rtc']['binarySent'] = 5 if index == 0 else 0
@@ -119,6 +120,13 @@ def mixed_evidence():
 
 
 class BrowserWebRtcEvidenceControls(unittest.TestCase):
+    def test_mixed_pressure_requires_a_remote_seated_identity(self):
+        for attributed_peer in ('', '00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000009'):
+            result = mixed_evidence()
+            result['records'][0]['peers'][0]['result']['records'][0]['mixed']['pressured_peer'] = attributed_peer
+            with self.subTest(attributed_peer=attributed_peer), self.assertRaisesRegex(ValueError, 'pressured direct channel'):
+                probe.validate_browser(result, False, mixed=True)
+
     def test_mixed_delivery_requires_real_paths_restoration_healthy_links_and_bounded_ownership(self):
         original = mixed_evidence()
         self.assertEqual(probe.validate_browser(original, False, mixed=True), original)

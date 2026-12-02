@@ -11,7 +11,7 @@ func _ready() -> void:
 	match role:
 		"host":
 			add_child(Host.new())
-		"remote":
+		"remote", "departing":
 			add_child(Remote.new())
 		"viewer":
 			add_child(Viewer.new())

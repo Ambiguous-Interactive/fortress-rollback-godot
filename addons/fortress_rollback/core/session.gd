@@ -334,9 +334,8 @@ func frozen_frame(player: int) -> int:
 	return _frozen_frames[player]
 
 
-## Freeze a dropped slot with an explicit certified value. The value replaces the
-## retained row, so a survivor that already released the row still freezes on the
-## same bytes as the other survivors.
+## Freeze a dropped slot with a certified value for the disconnected tail, even if the cut row was released.
+## HISTORY_UNAVAILABLE means the slot has not received inputs through the cut. Receive or backfill those inputs before retrying.
 func freeze_player_with_value(player: int, frame: int, bytes: PackedByteArray) -> int:
 	var code: int = validate_player_freeze(player, frame)
 	if code != Code.OK:
@@ -346,6 +345,8 @@ func freeze_player_with_value(player: int, frame: int, bytes: PackedByteArray) -
 	if _frozen_frames[player] != -1:
 		return Code.OK
 	var result: int = _queues[player].freeze_with_value(frame, bytes)
+	if result == Queue.Code.NO_CONFIRMED_INPUT:
+		return Code.HISTORY_UNAVAILABLE
 	if result != Queue.Code.OK:
 		return Code.INPUT_FAILED
 	_frozen_frames[player] = frame
