@@ -150,7 +150,6 @@ func _attach() -> bool:
 
 
 func _begin() -> bool:
-	print("FORTRESS_SPECTATOR_STAGE waiting_for_relay_plan")
 	if not await _wait(func() -> bool: return adapter.status().route == "relay", "seated relay plan"):
 		return false
 	var handshake: H.Options = H.Options.new()
@@ -304,7 +303,6 @@ func _trace_membership(event: String, detail: String = "") -> void:
 
 
 func _fail(reason: String) -> void:
-	print("FORTRESS_SPECTATOR_FAILURE ", JSON.stringify({"reason": reason, "errors": errors}))
 	_trace_membership("failed", reason)
 	_emit({"passed": false, "reason": reason, "errors": errors})
 
