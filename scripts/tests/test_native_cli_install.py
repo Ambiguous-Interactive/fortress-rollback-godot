@@ -556,6 +556,21 @@ class NativeCliInstallTests(unittest.TestCase):
                 self.assertIn('--prefer-offline', installs[0])
                 self.assertIn('final runtime version', result.stdout)
 
+    def test_registry_retries_fit_within_the_command_deadline(self):
+        result, calls = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        commands = [call for call in calls if call[0] in ('view', 'cache', 'install')]
+        self.assertEqual({call[0] for call in commands}, {'view', 'cache', 'install'})
+        for call in commands:
+            with self.subTest(command=call[0]):
+                settings = dict(argument[2:].split('=', 1) for argument in call if argument.startswith('--fetch-'))
+                attempts = 1 + int(settings.get('fetch-retries', '2'))
+                timeout_ms = int(settings.get('fetch-timeout', '300000'))
+                max_delay_ms = int(settings.get('fetch-retry-maxtimeout', '60000'))
+                self.assertGreaterEqual(attempts, 2)
+                self.assertGreater(timeout_ms, 0)
+                self.assertLessEqual(timeout_ms * attempts + max_delay_ms * (attempts - 1), 90000)
+
     def test_native_archive_access_errors_do_not_retry(self):
         for code in ('E401', 'EACCES'):
             with self.subTest(code=code):
