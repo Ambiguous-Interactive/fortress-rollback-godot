@@ -19,6 +19,7 @@ const S = preload("res://addons/fortress_rollback/core/session_types.gd")
 const FRAMES: int = 48
 const DEPARTURE_FRAME: int = 20
 const GAME_NAME: String = "fortress-spectator-browser"
+const BROWSER_HANDOFF_US: int = 30000000
 
 var runtime: Dictionary
 var started: int
@@ -99,6 +100,7 @@ func _connect_seat(connection: SDK) -> bool:
 	if not await _wait(func() -> bool: return protocol != null and client.is_authenticated(), "seated login"):
 		return false
 	print("FORTRESS_SPECTATOR_STAGE authenticated")
+	_trace_membership("authenticated")
 	return true
 
 
@@ -260,8 +262,8 @@ func _now() -> int:
 	return Time.get_ticks_usec() - started
 
 
-func _wait(condition: Callable, label: String) -> bool:
-	var deadline: int = _now() + 15000000
+func _wait(condition: Callable, label: String, timeout_us: int = 15000000) -> bool:
+	var deadline: int = _now() + timeout_us
 	while _now() < deadline and errors.is_empty() and not completed:
 		if condition.call():
 			return true

@@ -204,12 +204,12 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
   let watchdog;
   const deadline=new Promise(resolve=>{watchdog=setTimeout(()=>{stop(deadlineError);resolve();},70000);});
   // The owner can stop between an awaited result and the next RPC.
-  const wait=async operation=>{
+  const wait=async(operation, recordFailure=error=>failures.push(error))=>{
     const pending=Promise.resolve().then(async()=>{
       checkStopped();
       try {return await operation();}
       catch(error){
-        if(!stopState.retired){failures.push(error);stopState.forwarded=true;}
+        if(!stopState.retired){recordFailure(error);stopState.forwarded=true;}
         throw error;
       }
     });
@@ -242,23 +242,28 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
       const seating={endpoint:runtime.endpoint,browser_fault:fault,session:runtime.session,
         replacement:runtime.replacement,late_signal:runtime.late_signal,trace_membership:!!membershipOutput};
       const openSeat=async(role,data)=>{
-        const seatContext=await wait(()=>browser.newContext());
-        const seat=await wait(()=>newPage(seatContext));
+        const seatContext=await wait(()=>browser.newContext(),stop);
+        const seat=await wait(()=>newPage(seatContext),stop);
         observeErrors(seat,seatErrors[role],()=>tearingDown,{requestFailures:seatedRequestFailures[role],phase:()=>phase,
           expectedConsole:message=>phase==='replacement' && role==='host' && controlRejection(message,runtime.control+'/admit',400)});
         observeProgress(seat,role);
-        await wait(()=>seat.addInitScript(installViewerBridge,{...seating,...data,role}));
-        await wait(()=>seat.goto(process.argv[2]+'/index.html'));
+        await wait(()=>seat.addInitScript(installViewerBridge,{...seating,...data,role}),stop);
+        await wait(()=>seat.goto(process.argv[2]+'/index.html'),stop);
         return seat;
       };
       phase='navigation';
-      host=await openSeat('host',{control:runtime.control,key:runtime.key,identity:runtime.identity,host_token:runtime.host_token,stale_row:runtime.stale_row});
+      const hostData={control:runtime.control,key:runtime.key,identity:runtime.identity,host_token:runtime.host_token,stale_row:runtime.stale_row};
+      [host,remote]=await Promise.all([openSeat('host',hostData),openSeat('remote',{})]);
       const waitingForRoom=clock();
+      await wait(()=>remote.waitForFunction(()=>window.fortressRemoteReady===true || window.fortressSeatedResult!==undefined,null,{timeout:30000}));
+      const remoteReady=await wait(()=>remote.evaluate(()=>window.fortressRemoteReady===true && window.fortressSeatedResult===undefined));
+      if(!remoteReady) throw new Error('Remote seat unavailable for room handoff.');
+      await wait(()=>host.evaluate(()=>{window.fortressRemoteReady=true;}));
       await wait(()=>host.waitForFunction(()=>window.fortressHostedRoom!==undefined || window.fortressSeatedResult!==undefined,null,{timeout:30000}));
       roomCode=await wait(()=>host.evaluate(()=>window.fortressHostedRoom));
       sessionSetupUs=clock()-waitingForRoom;
       if(typeof roomCode!=='string' || !roomCode) throw new Error('Hosted seat did not publish its room.');
-      remote=await openSeat('remote',{room_code:roomCode});
+      await wait(()=>remote.evaluate(code=>{window.fortressSeatRoom=code;},roomCode));
       if(!rejection){
         seatWork=serviceSeats(host,remote,seatErrors,wait).then(outcome=>{
           seatedReady=clock();
