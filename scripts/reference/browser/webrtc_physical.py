@@ -80,11 +80,29 @@ def _queues(receipt, count, held):
         raise ValueError('physical legacy relay proxy connection closure missing')
 
 
+def _head(sample):
+    head, overhead, size = (sample[key] for key in ('head', 'wire_overhead', 'send_size'))
+    packets, queued = sample['relay_out']
+    header = PROTOCOL_HEADER_BYTES + RELAY_HEADER_BYTES
+    if (type(overhead) is not int or overhead not in (0, 1) or type(size) is not int
+            or type(head) is not str or bool(head) != bool(packets)):
+        raise ValueError('physical legacy relay head byte count disagrees with ownership')
+    if packets:
+        if (not 2 * header <= len(head) <= 2 * (1024 + RELAY_HEADER_BYTES) or len(head) % 2 or not re.fullmatch('[0-9a-f]+', head)
+                or size != len(head) // 2 + overhead or queued < size + (packets - 1) * (header + overhead)
+                or (packets == 1 and queued != size)):
+            raise ValueError('physical legacy relay head byte count disagrees with ownership')
+    elif size:
+        raise ValueError('physical legacy relay head byte count disagrees with ownership')
+    return head, overhead
+
+
 def _ownership(row, *, relay_seat, sender_trial=False):
     cursor = 0
     refusal = None
     retries = []
-    sent_in_trial = 0
+    sender_sends = []
+    period, released = "downstream", False
     held_refusal = False
     caller_transfer = False
     relay_delivery = False
@@ -110,39 +128,43 @@ def _ownership(row, *, relay_seat, sender_trial=False):
         received = sample['relay_received']
         inbox_packets = sample['inbox_before'][0] - sample['relay_in'][0]
         inbox_bytes = sample['inbox_before'][1] - sample['relay_in'][1]
-        if (not 0 <= received <= min(8, inbox_packets) or inbox_bytes < inbox_packets * (PROTOCOL_HEADER_BYTES + RELAY_HEADER_BYTES)
+        if (type(received) is not int or not 0 <= received <= min(8, inbox_packets) or inbox_bytes < inbox_packets * (PROTOCOL_HEADER_BYTES + RELAY_HEADER_BYTES)
                 or (inbox_packets == 0 and inbox_bytes != 0)):
             raise ValueError('physical legacy relay inbox ownership disagrees with receive disposition')
         relay_delivery |= received > 0
         if sample['code'] == 9 and sample['relay_code'] == 0 and sample['coordinator'][0] == 0:
             raise ValueError('physical legacy relay coordinator refusal lacks owned bytes')
-        if (sample['socket_budget'] != 65534 or not 0 <= sample['buffered'] <= (96 * 65536 if sender_trial else 65534)
-                or type(sent) is not int or not 0 <= sent <= 8 or sample['wire_overhead'] not in (0, 1)
-                or bool(sample['relay_out'][0]) != bool(sample['head']) or sample['code'] not in (0, 9)
+        if (type(sample['socket_budget']) is not int or sample['socket_budget'] != 65534
+                or not 0 <= sample['buffered'] <= (96 * 65536 if sender_trial else 65534)
+                or type(sent) is not int or not 0 <= sent <= 8 or sample['code'] not in (0, 9)
                 or sample['relay_code'] not in (0, 9) or sample['period'] not in ('downstream', 'sender') or type(sample['released']) is not bool):
             raise ValueError('physical legacy relay sender queue or ownership evidence invalid')
+        if ((period == 'sender' and sample['period'] != 'sender')
+                or (period == sample['period'] and released and not sample['released'])
+                or (period != sample['period'] and not released)):
+            raise ValueError('physical legacy relay stage or release regressed')
+        period, released = sample['period'], sample['released']
         receive_blocked, send_blocked_at = sample['receive_blocked'], sample['send_blocked_at']
         if (type(receive_blocked) is not bool or (receive_blocked and not sample['relay_in'][0])
-                or type(send_blocked_at) is not int or not -1 <= send_blocked_at <= 96 * 65536
-                or (sample['relay_code'] == 9) != (receive_blocked or send_blocked_at >= 0)):
+                or (sample['relay_code'] == 9) != (receive_blocked or send_blocked_at is not None)):
             raise ValueError('physical legacy relay backpressure cause is unexplained')
-        observed = (sample['head'], sample['wire_overhead'])
+        observed = _head(sample)
         if refusal is not None:
             if sent:
                 if sample['period'] != 'sender' or not sample['released']:
                     raise ValueError('physical legacy relay retried before release')
-                retries.append((sent_in_trial, *refusal))
+                retries.append((len(sender_sends), *refusal))
                 refusal = None
             elif observed != refusal or not sample['relay_out'][0]:
                 raise ValueError('physical legacy relay refused head changed without sending')
-        if sample['period'] == 'sender':
-            sent_in_trial += sent
-        if send_blocked_at >= 0:
-            if (not sender_trial or sample['period'] != 'sender' or not sample['head']
-                    or sample['send_size'] != len(bytes.fromhex(sample['head'])) + sample['wire_overhead']
+        if period == 'sender':
+            sender_sends.extend([(released, observed[1])] * sent)
+        if send_blocked_at is not None:
+            if (not sender_trial or period != 'sender' or not observed[0]
+                    or type(send_blocked_at) is not int or not 0 <= send_blocked_at <= 96 * 65536
                     or send_blocked_at + sample['send_size'] <= sample['socket_budget']):
                 raise ValueError('physical legacy relay refusal lacks measured sender pressure')
-            held_refusal |= not sample['released']
+            held_refusal |= not released
             refusal = observed
     if not 0 < cursor == row['polls'] or len(row['observed']) > 512:
         raise ValueError('physical legacy relay ownership capture incomplete')
@@ -150,10 +172,10 @@ def _ownership(row, *, relay_seat, sender_trial=False):
         raise ValueError('physical legacy relay lacks observed caller transfer or relay admission')
     if sender_trial and (not held_refusal or refusal is not None):
         raise ValueError('physical legacy relay never released the refused send')
-    return retries, sent_in_trial
+    return retries, sender_sends
 
 
-def _sender_trial(receipt, refused, sent, records, uuids, session):
+def _sender_trial(receipt, refused, sends, records, uuids, session):
     trial = receipt['senderTrial']
     fill, measured = trial['fill'], trial['observed']
     seat_ports = next(row['ports'] for row in receipt['samples'][0]['sockets'] if row['page'] == 1)
@@ -162,9 +184,6 @@ def _sender_trial(receipt, refused, sent, records, uuids, session):
             or measured['browser']['send'] + measured['proxy_browser']['receive'] + measured['sender_readable'] <= 0):
         raise ValueError('physical legacy relay sender-side socket did not accumulate measured traffic')
     attempts = records[1]['senderSends']
-    if len(attempts) != sent or any(row['released'] is not True for row in attempts[refused[0][0]:]):
-        raise ValueError('physical legacy relay retry bytes were missing or sent before release')
-    received = (decode_relay_carrier(bytes.fromhex(wire))[1] for wire in records[0]['senderReceived'])
     original = False
     for ordinal, head, prefix_bytes in refused:
         if ordinal >= len(attempts) or attempts[ordinal] != {'wire': '00' * prefix_bytes + head, 'released': True}:
@@ -172,10 +191,27 @@ def _sender_trial(receipt, refused, sent, records, uuids, session):
         payload = _envelope(bytes.fromhex(head), uuids, 1, 0, session)
         if payload.startswith(INPUT_HEADER):
             original |= bool(set(_packet(payload, uuids, 1, session, during=False)).intersection(range(BASE, LIMIT + 1)))
-        if not any(envelope == head for envelope in received):
-            raise ValueError('physical legacy relay retried bytes did not arrive at their frozen recipient')
     if not original:
         raise ValueError('physical legacy relay refused payload did not contain the original sample')
+    _sender_deliveries(attempts, sends, records[0]['senderReceived'], uuids, session)
+
+
+def _sender_deliveries(attempts, sends, received, uuids, session):
+    if len(attempts) != len(sends):
+        raise ValueError('physical legacy relay retry bytes were missing or sent before release')
+    if len(received) < len(sends):
+        raise ValueError('physical legacy relay accepted sends lack ordered recipient deliveries')
+    previous_epoch = None
+    previous_sequence = 0
+    for attempt, (released, overhead), wire in zip(attempts, sends, received):
+        if attempt['released'] is not released or not attempt['wire'].startswith('00' * overhead):
+            raise ValueError('physical legacy relay retry bytes were missing or sent before release')
+        sender, envelope, epoch, sequence = decode_relay_carrier(bytes.fromhex(wire))
+        if (sender != uuids[1].replace('-', '') or envelope != attempt['wire'][2 * overhead:]
+                or (previous_epoch is not None and epoch != previous_epoch) or sequence <= previous_sequence):
+            raise ValueError('physical legacy relay accepted sends lack ordered recipient deliveries')
+        _envelope(bytes.fromhex(envelope), uuids, 1, 0, session)
+        previous_epoch, previous_sequence = epoch, sequence
 
 
 def _validate_room(room, count, held):
@@ -194,7 +230,7 @@ def _validate_room(room, count, held):
         raise ValueError('physical legacy relay lacks the frozen room and slots')
     trial = held and count == 2
     retries = []
-    sender_sent = 0
+    sender_sends = []
     for index, (peer, row) in enumerate(zip(peers, rows)):
         rtc = peer['rtc']
         transport = rtc['teardown']
@@ -227,9 +263,9 @@ def _validate_room(room, count, held):
             if held and (not before['confirmed'] <= waiting['confirmed'] <= BASE - 1
                          or recovery['confirmed'] < BASE or recovery['loads'] <= waiting['loads']):
                 raise ValueError('physical legacy relay did not preserve the stalled prefix through correction')
-        refused, sent = _ownership(row, relay_seat=index < 2, sender_trial=trial and index == 1)
+        refused, sends = _ownership(row, relay_seat=index < 2, sender_trial=trial and index == 1)
         if refused:
-            retries, sender_sent = refused, sent
+            retries, sender_sends = refused, sends
         sender_after = row['sender_after']
         if trial:
             if (sender_after['current'] != LIMIT + 1 or sender_after['confirmed'] != LIMIT or sender_after['identity'] != row['end_identity']
@@ -254,7 +290,7 @@ def _validate_room(room, count, held):
     if trial:
         if not retries:
             raise ValueError('physical legacy relay is missing the refused sender bytes')
-        _sender_trial(receipt, retries, sender_sent, records, uuids, session)
+        _sender_trial(receipt, retries, sender_sends, records, uuids, session)
     elif receipt['senderTrial'] is not None:
         raise ValueError('physical legacy relay unexpected sender socket hold')
     if count > 2:

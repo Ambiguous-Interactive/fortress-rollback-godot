@@ -236,9 +236,16 @@ func _poll_pressure_causes(context: RefCounted) -> void:
 		context.equal(result.code, Relay.Code.BACKPRESSURE, "both causes produce backpressure")
 		context.equal(result.sent, 1 if socket_pressure else 2, "accepted sends count even under pressure")
 		context.equal(result.receive_blocked, not socket_pressure, "receive pressure leaves its FIFO head")
-		context.equal(result.send_blocked_at, socket_limit if socket_pressure else -1, "only the capacity guard records the observed buffer")
+		context.equal(result.send_capacity_blocked, socket_pressure, "only the capacity guard records an outgoing refusal")
+		context.equal(result.send_blocked_at, socket_limit if socket_pressure else 0, "the observed buffer explains the outgoing refusal")
 		context.equal(relay.status().pending_packets, int(socket_pressure), "the refusal leaves only the second send")
 		context.equal(relay.status().received_packets, int(not socket_pressure), "the blocked receive remains owned")
+		if socket_pressure:
+			client.transport.buffered = -47
+			var invalid_read: Relay.Result = relay.poll(1)
+			context.equal(invalid_read.send_capacity_blocked, true, "invalid negative buffer reading is an observed refusal")
+			context.equal(invalid_read.send_blocked_at, -47, "the refusal preserves the invalid reading")
+			context.equal(relay.status().pending_packets, 1, "invalid headroom retains the same FIFO head")
 		_destroy(fixture)
 
 

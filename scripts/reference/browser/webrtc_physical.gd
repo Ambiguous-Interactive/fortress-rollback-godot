@@ -28,14 +28,22 @@ class ObservedRelay extends Relay:
 	var poll_code: int = Relay.Code.OK
 	var poll_received: int = 0
 	var receive_blocked: bool = false
-	var send_blocked_at: int = -1
+	var send_capacity_blocked: bool = false
+	var send_blocked_at: int = 0
+	var head: String = ""
+	var send_size: int = 0
 
 	func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Result:
 		var result: Relay.Result = super.poll(now_us, next_token_factory)
 		poll_code = result.code
 		poll_received = result.received
 		receive_blocked = result.receive_blocked
+		send_capacity_blocked = result.send_capacity_blocked
 		send_blocked_at = result.send_blocked_at
+		# The capacity check leaves this exact head in place when the poll returns.
+		var envelope: PackedByteArray = PackedByteArray() if _pending.is_empty() else _pending[0].envelope
+		head = envelope.hex_encode()
+		send_size = 0 if envelope.is_empty() else envelope.size() + _wire_overhead
 		return result
 
 
@@ -156,18 +164,16 @@ func before_enqueue(workload: Object) -> void:
 func poll_observed(host: Node, result: Relay.Result, enqueue_code: int) -> void:
 	var relay: ObservedRelay = host.mixed.relay
 	var fallback: Dictionary = {} if relay_only else host.mixed.fallback.status()
-	var envelope: PackedByteArray = PackedByteArray() if relay._pending.is_empty() else relay._pending[0].envelope
-	var head: String = envelope.hex_encode()
-	var send_size: int = 0 if envelope.is_empty() else envelope.size() + relay._wire_overhead
 	var queue: Dictionary = relay.status()
 	var sample: Dictionary = {"period": period, "released": _command("SenderRelease" if period == "sender" else "Release"),
 		"caller_before": caller_before, "inbox_before": inbox_before, "caller": _caller_queue(host.mixed.pending), "relay_out": [queue.pending_packets, queue.pending_bytes],
 		"relay_in": [queue.received_packets, queue.received_bytes], "coordinator": [fallback.get("pending_packets", 0), fallback.get("pending_bytes", 0)],
 		"routes": fallback.get("relay_peers", []), "buffered": host.clients[0].transport.get_buffered_amount(),
 		"code": result.code, "enqueue_code": enqueue_code, "relay_code": relay.poll_code, "relay_sent": relay._sent,
-		"relay_received": relay.poll_received, "head": head, "send_size": send_size, "receive_blocked": relay.receive_blocked,
-		"send_blocked_at": relay.send_blocked_at, "wire_overhead": relay._wire_overhead, "socket_budget": relay._web_socket_budget}
-	if period == "sender" and host.local_index == 1 and relay.send_blocked_at >= 0:
+		"relay_received": relay.poll_received, "head": relay.head, "send_size": relay.send_size, "receive_blocked": relay.receive_blocked,
+		"send_blocked_at": relay.send_blocked_at if relay.send_capacity_blocked else null,
+		"wire_overhead": relay._wire_overhead, "socket_budget": relay._web_socket_budget}
+	if period == "sender" and host.local_index == 1 and relay.send_capacity_blocked and relay.send_blocked_at >= 0:
 		_mark("SenderRefused")
 	poll_ordinal += 1
 	if relay._sent == 0 and not observed.is_empty() and sample == observed[-1].sample:

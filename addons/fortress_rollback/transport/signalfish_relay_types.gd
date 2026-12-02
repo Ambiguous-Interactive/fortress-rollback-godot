@@ -63,8 +63,10 @@ class Result:
 	var peer_code: int = 0
 	## The receiver kept its current head when it hit backpressure.
 	var receive_blocked: bool = false
-	## Buffered bytes observed at the send-capacity refusal, or -1 when absent.
-	var send_blocked_at: int = -1
+	## True when the current send head failed the capacity check.
+	var send_capacity_blocked: bool = false
+	## Buffered byte reading at that check, including invalid negative readings.
+	var send_blocked_at: int = 0
 
 	func _init(value: int = Code.OK) -> void:
 		code = value

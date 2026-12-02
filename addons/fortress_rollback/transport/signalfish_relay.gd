@@ -264,7 +264,8 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 			if _web_socket_budget > 0:
 				socket_budget = mini(socket_budget, _web_socket_budget)
 			if buffered < 0 or socket_budget < send_size or buffered > socket_budget - send_size:
-				result.send_blocked_at = maxi(-1, buffered)
+				result.send_capacity_blocked = true
+				result.send_blocked_at = buffered
 				result.code = Code.BACKPRESSURE
 				break
 			var bytes: PackedByteArray = pending.envelope.duplicate()
