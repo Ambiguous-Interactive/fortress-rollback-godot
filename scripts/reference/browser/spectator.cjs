@@ -99,7 +99,17 @@ function installViewerBridge(data) {
   window.fortressSpectatorSockets=[];
   window.fortressCompletionPostCount=0;
   window.WebSocket=new Proxy(window.WebSocket,{construct(target,args,newTarget) {
-    const socket=Reflect.construct(target,args,newTarget); window.fortressSpectatorSockets.push(socket); return socket;
+    const socket=Reflect.construct(target,args,newTarget);
+    window.fortressSpectatorSockets.push(socket);
+    if(data.role==='departing' && !window.fortressSilentSocket){
+      window.fortressSilentSocket={socket,released:false,earlyClose:false,closed:false};
+      socket.addEventListener('close',()=>{
+        const observed=window.fortressSilentSocket;
+        observed.closed=true;
+        observed.earlyClose=!observed.released;
+      });
+    }
+    return socket;
   }});
   window.fortressSpectatorRequest=async(path,body,complete)=>{
     if(path==='/done' && body) window.fortressCompletionPostCount++;
@@ -164,7 +174,7 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
   let seats,replacement,tearingDown=false,phase='startup',result,state,departureClosed=false,viewerSocketClosed=false,published=false,version='unknown';
   let donePostCount,retainedWire,closeFailure;
   let viewerSocketWaitUs=0,seatedSocketWaitUs=null;
-  const errors=[],requestFailures=[],seatedRequestFailures={host:[],remote:[]},progress={},applicationFailures={};
+  const errors=[],requestFailures=[],seatedRequestFailures={host:[],remote:[],departing:[]},progress={},applicationFailures={};
   const membershipOutput=process.env.FORTRESS_SPECTATOR_MEMBERSHIP_OUTPUT;
   const membershipRows={host:0,remote:0};
   const observeProgress=(page,role)=>page.on('console', message=>{
@@ -194,8 +204,10 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
       report.stages=progress;
       report.applicationFailures=applicationFailures;
     }
-    if(seatedRequestFailures.host.length || seatedRequestFailures.remote.length) report.seatedRequestFailures=seatedRequestFailures;
-    if(runtime.late_signal || lifecycle) report.donePostCount=donePostCount;
+    if(Object.values(seatedRequestFailures).some(rows=>rows.length)){
+      report.seatedRequestFailures=Object.fromEntries(Object.entries(seatedRequestFailures).filter(([role,rows])=>role!=='departing' || rows.length));
+    }
+    if(runtime.late_signal || lifecycle || runtime.browser_fault?.startsWith('coordinated-drop')) report.donePostCount=donePostCount;
     const output=JSON.stringify(report,(_key,value)=>typeof value==='string'?redact(value):value);
     published=true;
     write(output);
@@ -224,6 +236,7 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
       expectedConsole:message=>phase==='replacement' && runtime.replacement==='host' && controlRejection(message,runtime.control+'/accept',403)});
     observeProgress(page,'viewer');
     const fault=runtime.browser_fault;
+    const coordinatedDrop=['coordinated-drop','coordinated-drop-status-control'].includes(fault);
     const rejection=['initial-state','room-identity'].includes(fault);
     const hold=Number(process.env.FORTRESS_ACCEPT_DELAY_MS ?? 0);
     const acceptanceDelayMs=Number.isSafeInteger(hold) && hold>=1 && hold<=5000 ? hold : 0;
@@ -236,8 +249,8 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
       phase='replacement-bootstrap';
       replacementPage=await prepareReplacement({browser,runtime,wait,newPage,observeProgress,isTearingDown:()=>tearingDown});
     }
-    let host,remote,seatWork,roomCode;
-    const seatErrors={host:[],remote:[]};
+    let host,remote,departing,seatWork,roomCode;
+    const seatErrors={host:[],remote:[],departing:[]};
     const openViewer=()=>page.goto(process.argv[2]+'/index.html');
     phase='navigation';
     if(runtime.session){
@@ -267,7 +280,9 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
         return waitForStartup(()=>tab.evaluate(key=>window.fortressStartupAuthenticated===true && window[key]===undefined,resultKey));
       };
       const bootAndAuthenticate=async()=>{
-        [host,remote]=await Promise.all([openSeat('host',hostData),openSeat('remote',{}),waitForStartup(openViewer)]);
+        [host,remote,,departing]=await Promise.all([openSeat('host',hostData),openSeat('remote',{}),waitForStartup(openViewer),
+          ...(coordinatedDrop?[openSeat('departing',{})]:[])]);
+        if(departing && !await authenticated(departing,'fortressSeatedResult')) throw new Error('Departing seat unavailable for room handoff.');
         if(!await authenticated(remote,'fortressSeatedResult')) throw new Error('Remote seat unavailable for room handoff.');
         if(!await authenticated(page,'fortressSpectatorResult')) throw new Error('Viewer unavailable for room handoff.');
         if(!await authenticated(host,'fortressSeatedResult')) throw new Error('Host seat unavailable for room handoff.');
@@ -293,15 +308,17 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
       roomCode=await wait(()=>host.evaluate(()=>window.fortressSeatedResult===undefined ? window.fortressHostedRoom : undefined));
       sessionSetupUs=clock()-waitingForRoom;
       if(typeof roomCode!=='string' || !roomCode) throw new Error('Hosted seat did not publish its room.');
-      const roomDelivered=await wait(()=>remote.evaluate(code=>{
-        if(window.fortressSeatedResult!==undefined) return false;
-        window.fortressSeatRoom=code;
-        return true;
-      },roomCode));
-      if(!roomDelivered) throw new Error('Remote seat unavailable for room handoff.');
+      for(const seat of departing?[remote,departing]:[remote]){
+        const roomDelivered=await wait(()=>seat.evaluate(code=>{
+          if(window.fortressSeatedResult!==undefined) return false;
+          window.fortressSeatRoom=code;
+          return true;
+        },roomCode));
+        if(!roomDelivered) throw new Error('Remote seat unavailable for room handoff.');
+      }
       if(!await releaseRoomStart(page,'fortressSpectatorResult')) throw new Error('Viewer unavailable for room handoff.');
       if(!rejection){
-        seatWork=serviceSeats(host,remote,seatErrors,wait).then(outcome=>{
+        seatWork=serviceSeats(host,remote,seatErrors,wait,departing).then(outcome=>{
           seatedReady=clock();
           return outcome;
         });
@@ -363,7 +380,7 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     await wait(()=>page.waitForFunction(()=>window.fortressSpectatorResult!==undefined,null,{timeout:60000}));
     result=await wait(()=>page.evaluate(()=>window.fortressSpectatorResult));
     viewerReady=clock();
-    if(runtime.late_signal || lifecycle) donePostCount=await wait(()=>page.evaluate(()=>window.fortressCompletionPostCount));
+    if(runtime.late_signal || lifecycle || coordinatedDrop) donePostCount=await wait(()=>page.evaluate(()=>window.fortressCompletionPostCount));
     phase='state';
     state=await wait(()=>page.evaluate(()=>window.fortressSpectatorState));
     phase='socket-drain';
@@ -380,12 +397,26 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
       if(result?.passed!==true) throw Error('Viewer did not verify the strict expiry boundary.');
       await wait(()=>host.evaluate(()=>{window.fortressGapViewerAudited=true;}));
     }
+    if(fault==='coordinated-drop-status-control'){
+      if(result?.passed!==false || result?.reason!=='coordinated drop status mismatch'){
+        throw new Error('Viewer did not reject the status control: '+JSON.stringify(result));
+      }
+      await wait(()=>host.evaluate(()=>{window.fortressDropStatusRejected=true;}));
+    }
     if(seatWork){
       seats=await wait(()=>seatWork);
       const waitingSeats=clock();
       for(const seat of [host,remote]){
         await wait(()=>seat.waitForFunction(()=>window.fortressSpectatorSockets.length===1
           && window.fortressSpectatorSockets[0].readyState===3,null,{timeout:5000}));
+      }
+      if(departing){
+        await wait(()=>departing.waitForFunction(()=>{
+          const observed=window.fortressSilentSocket;
+          return window.fortressSpectatorSockets.length===1 && window.fortressSpectatorSockets[0]===observed.socket
+            && observed.released && observed.closed && !observed.earlyClose && observed.socket.readyState===WebSocket.CLOSED;
+        },null,{timeout:5000}));
+        seats.silentSeatClosed=true;
       }
       seatedSocketWaitUs=clock()-waitingSeats;
       seats.socketsClosed=true;
@@ -401,9 +432,9 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
       seats={hostLive:h.open && h.result===undefined,remoteLive:r.open && r.result===undefined};
       if(h.result || r.result) seats.unexpectedResult={host:h.result,remote:r.result};
     }
-    if(seatErrors.host.length || seatErrors.remote.length) errors.push('seated browser errors',...seatErrors.host,...seatErrors.remote);
+    if(Object.values(seatErrors).some(rows=>rows.length)) errors.push('seated browser errors',...Object.values(seatErrors).flat());
     phase='final';
-    if(runtime.late_signal || lifecycle) donePostCount=await wait(()=>page.evaluate(()=>window.fortressCompletionPostCount));
+    if(runtime.late_signal || lifecycle || coordinatedDrop) donePostCount=await wait(()=>page.evaluate(()=>window.fortressCompletionPostCount));
     checkStopped();
     version=browser.version();
     await wait(()=>Promise.resolve());
@@ -586,20 +617,38 @@ async function replaceParticipant({replacementPage,page,host,remote,roomCode,run
     replayedAccept:{status:stale.status,error:stale.body.error},...(hostReplacement?{takeEmpty:true}:{}),
     row:{frame:state.frame,sender:observed,sha256:createHash('sha256').update(Buffer.from(state.row,'hex')).digest('hex')}};
 }
-async function serviceSeats(host,remote,errors,wait){
-  let allowance=-1,confirmed=false,hostComplete=false;
+async function serviceSeats(host,remote,errors,wait,departing){
+  let allowance=-1,confirmed=false,hostComplete=false,dropReleased=false;
+  const state=tab=>wait(()=>tab.evaluate(()=>({
+    allowance:window.fortressRemoteAllowance??0,
+    confirmed:window.fortressRemoteConfirmed===true,
+    ready:window.fortressDropReady===true,
+    silent:window.fortressSilentSeat===true,
+    earlyClose:window.fortressSilentSocket?.earlyClose,
+    socketLive:window.fortressSpectatorSockets.length===1 && window.fortressSpectatorSockets[0]===window.fortressSilentSocket?.socket
+      && window.fortressSilentSocket.socket.readyState===WebSocket.OPEN,
+    result:window.fortressSeatedResult
+  })));
+  let silentSeatLive=false;
   for(;;){
-    const [h,r]=await Promise.all([
-      wait(()=>host.evaluate(()=>({allowance:window.fortressRemoteAllowance??0,result:window.fortressSeatedResult}))),
-      wait(()=>remote.evaluate(()=>({confirmed:window.fortressRemoteConfirmed===true,result:window.fortressSeatedResult})))
-    ]);
-    if(h.result?.passed===false || r.result?.passed===false || errors.host.length || errors.remote.length){
-      throw new Error('Seated browser failed: '+JSON.stringify({host:h.result,remote:r.result,errors}));
+    const [h,r,d]=await Promise.all([state(host),state(remote),departing?state(departing):null]);
+    if(h.result?.passed===false || r.result?.passed===false || d?.result?.passed===false || Object.values(errors).some(rows=>rows.length)){
+      throw new Error('Seated browser failed: '+JSON.stringify({host:h.result,remote:r.result,departing:d?.result,errors}));
     }
-    if(h.result && r.result) return {host:h.result,remote:r.result};
+    if(d?.earlyClose) throw Error('Silent seat socket closed before release.');
+    if(d?.silent && d.socketLive && r.confirmed) silentSeatLive=true;
+    if(h.result && r.result && (!departing || d.result)){
+      return {host:h.result,remote:r.result,...(departing?{departing:d.result,silentSeatLive}:{})};
+    }
     if(!r.result && h.allowance!==allowance){
       allowance=h.allowance;
-      await wait(()=>remote.evaluate(value=>{window.fortressRemoteAllowance=value;},allowance));
+      for(const seat of departing && !dropReleased?[remote,departing]:[remote]){
+        await wait(()=>seat.evaluate(value=>{window.fortressRemoteAllowance=value;},allowance));
+      }
+    }
+    if(departing && h.ready && r.ready && d.ready && !dropReleased){
+      dropReleased=true;
+      for(const seat of [departing,remote,host]) await wait(()=>seat.evaluate(()=>{window.fortressDropGo=true;}));
     }
     if(r.confirmed && !confirmed && !h.result){
       confirmed=true;
@@ -607,6 +656,17 @@ async function serviceSeats(host,remote,errors,wait){
     }
     if(h.result && !hostComplete){
       hostComplete=true;
+      if(departing){
+        const released=await wait(()=>departing.evaluate(()=>{
+          const observed=window.fortressSilentSocket;
+          if(window.fortressSpectatorSockets.length!==1 || window.fortressSpectatorSockets[0]!==observed.socket
+            || observed.earlyClose || observed.closed || observed.socket.readyState!==WebSocket.OPEN) return false;
+          observed.released=true;
+          window.fortressHostComplete=true;
+          return true;
+        }));
+        if(!silentSeatLive || !released) throw Error('Silent seat socket did not survive to explicit release.');
+      }
       await wait(()=>remote.evaluate(()=>{window.fortressHostComplete=true;}));
     }
     await wait(()=>new Promise(resolve=>setTimeout(resolve,20)));

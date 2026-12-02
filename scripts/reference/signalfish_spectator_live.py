@@ -116,7 +116,8 @@ def parse_args(argv):
     parser.add_argument('--browser-viewer', action='store_true')
     parser.add_argument('--acceptance-delay-ms', type=int)
     parser.add_argument('--browser-fault', choices=[*spectator_browser.ADMISSION_FAILURES, 'viewer-departure', 'host-departure',
-                                                     *spectator_browser.REPLACEMENTS, spectator_browser.LIFECYCLE])
+                                                     *spectator_browser.REPLACEMENTS, spectator_browser.LIFECYCLE,
+                                                     *spectator_browser.COORDINATED_DROP])
     args = parser.parse_args(argv)
     if args.acceptance_delay_ms is not None and (not args.browser_viewer or not 1 <= args.acceptance_delay_ms <= 5000):
         parser.error('--acceptance-delay-ms requires browser viewing and a hold from 1 through 5000 ms')
@@ -403,7 +404,8 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
             cancel.refuse_cancelled()
         evidence['phase'] = 'startup'
         with _RELAY_PORT_LOCK:
-            control = Control(allowed_origin=export_server.url if export_server else None)
+            control = Control(allowed_origin=export_server.url if export_server else None,
+                              player_count=3 if args.browser_fault in spectator_browser.COORDINATED_DROP else 2)
         resources.callback(retire, cleanup_failures, 'control', control.close)
         url = control.start()
         runtime = {'endpoint': f'ws://127.0.0.1:{port}/v3/ws', 'control': url, 'host_token': control.host_token,
@@ -463,7 +465,8 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
             result = spectator_browser.execute(
                 runtime_path, export_server.url, browser_environment, args.output, control,
                 args.browser_fault or args.late_signal, args.acceptance_delay_ms, restart_control=restart_control, cancel=cancel)
-            if (not args.late_signal and args.browser_fault not in [*spectator_browser.ADMISSION_FAILURES, spectator_browser.LIFECYCLE]
+            if (not args.late_signal and args.browser_fault not in [*spectator_browser.ADMISSION_FAILURES, spectator_browser.LIFECYCLE,
+                                                                      spectator_browser.COORDINATED_DROP[1]]
                     and (control.received < 1 or control.done is None)):
                 raise ValueError('browser authenticated acceptance or completion missing')
         else:
