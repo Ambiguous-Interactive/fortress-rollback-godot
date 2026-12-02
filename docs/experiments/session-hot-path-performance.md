@@ -691,3 +691,41 @@ The [modeled fleet pressure workload](../reference/p2p-fleet.md#eight-independen
 provides the separate bandwidth-limited stall and retention comparison.
 It reaches the same 154-row canonical prefix with or without the shaped
 link. The live receipt waits and modeled pressure cover different workloads.
+
+## Frozen destination lookup under pressure
+
+The transport coordinator orders queued packets by a rotating roster cursor.
+The direct, relay and fallback paths resolve outgoing identities through the
+same frozen membership index. The index reuses the complete eight-byte
+identity checked for collisions at configuration. Its integer keys are local
+to the process. Packets still carry the original bytes. [Godot byte-array API](https://docs.godotengine.org/en/4.3/classes/class_packedbytearray.html#class-packedbytearray-method-decode-s64)
+
+Compare with baseline `f1999203055a037a250388e67f49cdd6424442c7`. Use the same
+[benchmark](../../scripts/benchmark_signalfish_fallback.gd) for both checkouts.
+Choose an available CPU on the same host and run both Godot pins.
+
+```sh
+root=$PWD
+git worktree add --detach .cache/worktrees/fallback-lookup-base f1999203
+for checkout in "$root/.cache/worktrees/fallback-lookup-base" "$root"; do
+  taskset -c 13 "$editor" --headless --path "$checkout" \
+    --script "$root/scripts/benchmark_signalfish_fallback.gd"
+done
+```
+
+The benchmark fills the default 128-packet coordinator queue. Each measured
+sample spans 256 roster rotations after 32 warm-up turns. It verifies 32,768
+ordered packet values outside every timed sample. These ARM64 data report the
+median of seven samples. Lower is better.
+
+| Godot | Room size | Baseline µs | Indexed µs | Ordered sequence SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| 4.3 | 2 | 59,870 | 20,449 | `1cf81ed555ba2620a42b553c1a1f5cdde505a625fdd2eb43042500fc2ed63f6f` |
+| 4.3 | 4 | 169,092 | 38,617 | `beae96b71d81576f97aa9b50c5557325fda9a34cc9a0493d4f3dec5658e432fc` |
+| 4.3 | 8 | 540,778 | 78,390 | `f949ed5471a4e6294135dcc724feb04839687289dd66577c3e6bd7382670fa5f` |
+| 4.7.2 | 2 | 48,376 | 18,354 | `1cf81ed555ba2620a42b553c1a1f5cdde505a625fdd2eb43042500fc2ed63f6f` |
+| 4.7.2 | 4 | 143,935 | 34,883 | `beae96b71d81576f97aa9b50c5557325fda9a34cc9a0493d4f3dec5658e432fc` |
+| 4.7.2 | 8 | 466,259 | 67,360 | `f949ed5471a4e6294135dcc724feb04839687289dd66577c3e6bd7382670fa5f` |
+
+The measured interval is queue ordering. Complete frame latency and allocation
+counts require their own measurements.

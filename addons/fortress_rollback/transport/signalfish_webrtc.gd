@@ -107,13 +107,10 @@ func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 		needed += packet.bytes.size()
 		if needed > _options.max_pending_bytes:
 			return Code.TOO_LARGE
-		var destination: int = 0
-		for uuid: String in _membership.roster():
-			if uuid != _membership.local_uuid() and _membership.identity(uuid) == packet.to:
-				destination = Membership.uuid_to_peer_id(uuid)
-		if destination == 0:
+		var uuid: String = _membership.uuid_for_remote_identity(packet.to)
+		if uuid.is_empty():
 			return Code.WRONG_SOURCE
-		destinations.append(destination)
+		destinations.append(Membership.uuid_to_peer_id(uuid))
 	if packets.size() > _options.max_pending_packets - _pending.size() or needed > _options.max_pending_bytes - _pending_bytes:
 		return Code.BACKPRESSURE
 	for index: int in packets.size():
@@ -361,12 +358,12 @@ func send_readiness(identity: PackedByteArray, size: int) -> int:
 	var gate: int = _gate()
 	if gate != Code.OK:
 		return gate
-	for uuid: String in _membership.roster():
-		if uuid != _membership.local_uuid() and _membership.identity(uuid) == identity:
-			var readiness: int = _channel_gate(_transport.get_ref(), Membership.uuid_to_peer_id(uuid), size)
-			gate = _gate()
-			return readiness if gate == Code.OK else gate
-	return Code.WRONG_SOURCE
+	var uuid: String = _membership.uuid_for_remote_identity(identity)
+	if uuid.is_empty():
+		return Code.WRONG_SOURCE
+	var readiness: int = _channel_gate(_transport.get_ref(), Membership.uuid_to_peer_id(uuid), size)
+	gate = _gate()
+	return readiness if gate == Code.OK else gate
 
 
 func matches_session(membership: Membership, adapter: Adapter, peer: Peer) -> bool:

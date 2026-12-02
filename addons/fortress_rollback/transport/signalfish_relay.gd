@@ -164,11 +164,8 @@ func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 		needed += Envelope.HEADER_BYTES + packet.bytes.size() + _wire_overhead
 		if needed > _options.max_pending_bytes:
 			return Code.TOO_LARGE
-		var uuid: String = ""
-		for member: String in _membership.roster():
-			if _membership.identity(member) == packet.to:
-				uuid = member
-		if uuid.is_empty() or uuid == _membership.local_uuid():
+		var uuid: String = _membership.uuid_for_remote_identity(packet.to)
+		if uuid.is_empty():
 			return Code.WRONG_SOURCE
 		destinations.append(uuid)
 	if packets.size() > _options.max_pending_packets - _pending.size() or needed > _options.max_pending_bytes - _pending_bytes:
