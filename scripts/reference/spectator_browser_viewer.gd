@@ -12,6 +12,7 @@ const Game = preload("res://spectator_live_game.gd")
 const HOST_TIMEOUT_US: int = 10000000
 const GAP_FRAME: int = 44
 const GAP_PLAYBACK_FRAME: int = 42
+const BROWSER_WATCHDOG_US: int = 55000000
 var client: SDK
 var config: SDKConfig
 var protocol: RefCounted
@@ -55,7 +56,7 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if client != null:
 		client.poll()
-	if not completed and Time.get_ticks_usec() - started >= 55000000:
+	if not completed and _now() >= BROWSER_WATCHDOG_US:
 		_fail("browser absolute watchdog")
 
 
@@ -98,7 +99,7 @@ func _run() -> void:
 	print("FORTRESS_SPECTATOR_STAGE authenticated")
 	if runtime.get("wait_for_room_start", false):
 		JavaScriptBridge.eval("window.fortressStartupAuthenticated=true")
-		if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressRoomStart === true"), 30000000, "browser room startup handoff"):
+		if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressRoomStart === true"), BROWSER_WATCHDOG_US - _now(), "browser room startup handoff"):
 			return
 	var response: Dictionary = await _until("/room")
 	if response.status != 200:

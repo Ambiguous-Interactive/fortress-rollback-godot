@@ -19,7 +19,7 @@ const S = preload("res://addons/fortress_rollback/core/session_types.gd")
 const FRAMES: int = 48
 const DEPARTURE_FRAME: int = 20
 const GAME_NAME: String = "fortress-spectator-browser"
-const BROWSER_HANDOFF_US: int = 30000000
+const BROWSER_WATCHDOG_US: int = 55000000
 
 var runtime: Dictionary
 var started: int
@@ -71,7 +71,7 @@ func _process(_delta: float) -> void:
 			trace_window_us = trace_previous_poll_us
 			trace_polls = 0
 			trace_max_gap_us = 0
-	if not completed and _now() >= 55000000:
+	if not completed and _now() >= BROWSER_WATCHDOG_US:
 		_fail("seated browser absolute watchdog")
 
 
@@ -100,6 +100,7 @@ func _connect_seat(connection: SDK) -> bool:
 	if not await _wait(func() -> bool: return protocol != null and client.is_authenticated(), "seated login"):
 		return false
 	print("FORTRESS_SPECTATOR_STAGE authenticated")
+	JavaScriptBridge.eval("window.fortressStartupAuthenticated=true")
 	_trace_membership("authenticated")
 	return true
 

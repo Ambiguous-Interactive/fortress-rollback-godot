@@ -8,8 +8,7 @@ var replacement_uuid: String = ""
 func _run() -> void:
 	if not await _connect_seat(SDK.new()):
 		return
-	JavaScriptBridge.eval("window.fortressStartupAuthenticated=true")
-	if not await _wait(func() -> bool: return JavaScriptBridge.eval("typeof window.fortressSeatRoom === 'string'"), "seated room code", BROWSER_HANDOFF_US):
+	if not await _wait(func() -> bool: return JavaScriptBridge.eval("typeof window.fortressSeatRoom === 'string'"), "seated room code", BROWSER_WATCHDOG_US - _now()):
 		return
 	var room_code: String = JavaScriptBridge.eval("window.fortressSeatRoom")
 	if not await _join(room_code) or not await _attach():

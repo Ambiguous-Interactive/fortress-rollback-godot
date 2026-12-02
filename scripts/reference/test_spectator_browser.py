@@ -444,10 +444,14 @@ class Page extends EventEmitter {
       }
       if(this.role==='remote') events.push('unexpected remote navigation');
     }
-    if(this.role==='viewer') events.push('viewer opened');
+    if(this.role==='viewer'){
+      events.push('viewer opened');
+      if(mode==='navigation-stalls') await new Promise(()=>{});
+    }
   }
   async waitForFunction(predicate,key) {
     if(this.role==='remote') {
+      if(mode.startsWith('auth-')) global.startupNow=15000;
       Object.assign(this.window,mode==='remote-rejected'?{fortressSeatedResult:{passed:false}}:{fortressStartupAuthenticated:true});
       events.push('remote observed');
     } else if(this.role==='viewer'){
@@ -455,9 +459,13 @@ class Page extends EventEmitter {
         assert.equal(this.window.fortressRoomStart,true);
         throw global.finished;
       }
+      if(mode.startsWith('auth-')) global.startupNow=mode==='auth-late'?30000:29999;
       Object.assign(this.window,mode==='viewer-rejected'?{fortressSpectatorResult:{passed:false}}:{fortressStartupAuthenticated:true});
       events.push('viewer observed');
+    } else if(key){
+      Object.assign(this.window,mode==='host-auth-rejected'?{fortressSeatedResult:{passed:false}}:{fortressStartupAuthenticated:true});
     } else {
+      if(mode==='auth-near-edge') global.startupNow=44000;
       assert(events.includes('viewer observed'),'host room must wait for the authenticated viewer');
       assert.equal(this.window.fortressRoomStart,true);
       this.window.fortressHostedRoom='ABC123';
@@ -493,7 +501,12 @@ const browser={newContext:async()=>({newPage:async()=>new Page()}),close:async()
 module.exports={chromium:{launch:async()=>browser}};
 """
         script = """
-global.events=[];global.finished=new Error('viewer result wait reached');
+global.events=[];global.finished=new Error('viewer result wait reached');global.startupNow=0;
+Object.defineProperty(require('node:perf_hooks').performance,'now',{value:()=>global.startupNow});
+if(process.env.SEAT_STARTUP_CASE==='navigation-stalls'){
+  const timer=global.setTimeout;
+  global.setTimeout=(callback,ms,...args)=>timer(callback,ms===30000?5:ms,...args);
+}
 const source=process.argv[1];
 process.argv=['node',source,'http://fixture.invalid','unused'];
 require(source).run(undefined,undefined,{session:'seated',browser_fault:'initial-state'},()=>{}).catch(error=>{
@@ -510,6 +523,10 @@ require(source).run(undefined,undefined,{session:'seated',browser_fault:'initial
             delivered = [*room, 'room delivered']
             for case, events, reason in (
                 ('ready', [*delivered, 'viewer released'], 'viewer result wait reached'),
+                ('auth-near-edge', [*delivered, 'viewer released'], 'viewer result wait reached'),
+                ('auth-late', ready, 'Spectator browser authentication deadline exceeded.'),
+                ('navigation-stalls', booted, 'Spectator browser authentication deadline exceeded.'),
+                ('host-auth-rejected', ready, 'Host seat unavailable for room handoff.'),
                 ('remote-rejected', [*booted, 'remote observed'], 'Remote seat unavailable for room handoff.'),
                 ('viewer-rejected', ready, 'Viewer unavailable for room handoff.'),
                 ('host-rejected', booted, 'host navigation rejected'),
