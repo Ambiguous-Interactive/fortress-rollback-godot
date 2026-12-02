@@ -1151,8 +1151,12 @@ def main():
                         'The mixed-close label closes a real unreliable channel at frame four and keeps the affected pair on relay through final confirmation. '
                         'The mixed-restore label verifies original input over relay during the outage and on fresh reciprocal direct channels after replacement. '
                         'Healthy links remain direct in both labels. '
-                        'Disabled fallback fails the gameplay watchdog. Send drops/delays and pressure are synthetic; no WAN/NAT/TURN, '
-                        'native WebRTC, unselected browsers, in-place ICE restart, same-roster generation replacement or sustained relay congestion claim.'}
+                        'Disabled fallback fails the gameplay watchdog. Injected send drops, delays, and buffer pressure apply to their named labels. '
+                        'The matrix does not cover WAN/NAT/TURN, native WebRTC, unselected browsers, in-place ICE restart or same-roster generation replacement.'}
+    if set(PHYSICAL_LABELS).issubset(labels):
+        report['limits'] += (' The paired physical labels measure fixture-owned local TCP holds and healthy controls in the selected Chromium rooms. '
+                             'The held runs track physical socket queues and relay ownership, including a separate sender hold with exact-byte retry. '
+                             'Longer congestion on external networks remains unmeasured.')
     if 'webkit' in pair:
         report['webkit_runtime'] = {'registry_revision': pins['browser']['webkit_revision'], 'playwright_version': browser_versions['webkit'],
                                     'gtk_version': gtk_version, 'gtk_runtime_sha256': gtk_fingerprint}
