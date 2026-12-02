@@ -297,6 +297,15 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 func idle() -> bool:
 	return _activity == 0 and _sent == 0 and _pending.is_empty() and _received.is_empty()
 
+
+## True while the relay owns unsent output for this destination UUID.
+func has_pending_for(recipient: String) -> bool:
+	for outgoing: Outgoing in _pending:
+		if outgoing.recipient == recipient:
+			return true
+	return false
+
+
 func status() -> Dictionary:
 	return {
 		"code": _gate(),

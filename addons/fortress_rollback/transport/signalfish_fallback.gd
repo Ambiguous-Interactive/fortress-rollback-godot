@@ -110,7 +110,7 @@ func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 
 
 ## Monotonic injected time decides per-peer fallback; simulation history is untouched.
-## Direct restoration waits for readiness and all accepted relay output to drain.
+## Direct restoration waits for readiness and the destination's relay output to drain.
 func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Result:
 	var gate: int = _gate()
 	if gate != Code.OK:
@@ -285,7 +285,7 @@ func _observe_readiness(now_us: int) -> void:
 			continue
 		if not _ready_since.has(uuid):
 			_ready_since[uuid] = now_us
-		if now_us - int(_ready_since[uuid]) >= _options.restore_after_us and _relay.status().pending_packets == 0:
+		if now_us - int(_ready_since[uuid]) >= _options.restore_after_us and not _relay.has_pending_for(uuid):
 			_relay_peers.erase(uuid)
 			_unavailable_since.erase(uuid)
 			_ready_since.erase(uuid)

@@ -14,7 +14,8 @@ const E = preload("res://addons/fortress_rollback/transport/signalfish_relay_env
 
 func cases() -> PackedStringArray:
 	return PackedStringArray(["overlap", "unready", "busy", "atomic", "clock", "relay_plan", "plan_fence", "room_fence", "reentry", "fatal_relay",
-		"fairness", "restore", "readiness_gap", "restoration_headroom", "transport_replacement", "timer_recovery", "routing_lifetime", "untried_tail"])
+		"fairness", "restore", "readiness_gap", "restoration_headroom", "transport_replacement", "timer_recovery", "routing_lifetime", "untried_tail",
+		"restore_with_other_relay_backlog"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -25,7 +26,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_untried_tail(context)
 		context.finish()
 		return
-	var fixture: Dictionary = build(context, name == "fairness")
+	var fixture: Dictionary = build(context, name in ["fairness", "restore_with_other_relay_backlog"], 10,
+		2 if name == "restore_with_other_relay_backlog" else -1)
 	match name:
 		"overlap":
 			context.equal(fixture.relay.poll(0).code, F.Code.OK, "relay serviceable during mesh plan")
@@ -45,6 +47,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_readiness_gap(context, fixture)
 		"restoration_headroom":
 			_restoration_headroom(context, fixture)
+		"restore_with_other_relay_backlog":
+			_restore_with_other_relay_backlog(context, fixture)
 		"transport_replacement":
 			(fixture.fallback as F).enqueue_batch([packet(fixture, 9)])
 			fixture.mesh.transport = SelectiveTransport.new()
@@ -207,6 +211,39 @@ func _restore(context: RefCounted, fixture: Dictionary) -> void:
 	fixture.fallback.poll(19)
 	context.equal(fixture.mesh.transport.sent, [PackedByteArray([4])], "ready direct resumes only after older relay sends")
 	context.equal(fixture.fallback.status().relay_peers.is_empty(), true, "direct route restored")
+
+
+# Value: protects=per-destination restoration and FIFO; fails_when=unrelated relay output blocks a ready link; why_new=existing restore has one remote; seam=SDK refusal
+func _restore_with_other_relay_backlog(context: RefCounted, fixture: Dictionary) -> void:
+	var fallback: F = fixture.fallback
+	var transport: SelectiveTransport = fixture.mesh.transport
+	var other: P.Packet = P.Packet.new(fixture.membership.identity(M.W), PackedByteArray([2, 3]))
+	transport.connected = false
+	fallback.enqueue_batch([packet(fixture, 1)])
+	fallback.poll(0)
+	transport.busy_target = M.M.uuid_to_peer_id(M.W)
+	fallback.enqueue_batch([other])
+	fallback.poll(1)
+	fixture.client.busy = true
+	fallback.poll(10)
+	context.equal(fallback.status().relay_peers, [M.V], "first destination owns one relay packet")
+	transport.connected = true
+	fixture.client.busy = false
+	context.equal(fallback.poll(11).sent, 1, "relay publishes the older packet for the recovering destination")
+	context.equal(fixture.relay.status().pending_packets, 1, "relay still owns the other destination's packet")
+	fixture.client.busy = true
+	fallback.poll(15)
+	context.equal(fallback.status().relay_peers, [M.V, M.W], "restoration still requires the full grace")
+	fallback.enqueue_batch([packet(fixture, 4)])
+	fallback.poll(16)
+	context.equal(transport.sent, [PackedByteArray([4])], "direct publication resumes at exact grace despite unrelated relay refusal")
+	context.equal(fallback.status().relay_peers, [M.W], "only the destination with older relay output stays on relay")
+	context.equal(fixture.relay.status().pending_packets, 1, "restoration preserves unrelated relay ownership")
+	fixture.client.busy = false
+	fallback.poll(17)
+	var session_id: PackedByteArray = fixture.membership.handshake_message().session_id
+	context.equal(fixture.client.sent, [E.encode(session_id, M.U, M.V, PackedByteArray([1])),
+		E.encode(session_id, M.U, M.W, other.bytes)], "relay publishes both original envelopes in FIFO order")
 
 
 class SelectiveTransport:

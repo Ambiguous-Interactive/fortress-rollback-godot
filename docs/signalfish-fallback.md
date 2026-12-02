@@ -119,9 +119,9 @@ destination; inbound pressure and untried send-budget tails do not arm timers.
 
 The direct channel must have buffer space for the coordinator's largest
 accepted packet at every poll during `restore_after_us`, including polls with
-no queued output. Restoration waits for all accepted relay output to drain before sending
-new work directly. This conservative drain gate also prevents older relay work
-from being overtaken locally. In-flight network packets may still overlap.
+no queued output. Restoration waits for the destination's accepted relay output
+to drain before sending new work directly. A backlog for another destination
+can remain in the relay FIFO. In-flight network packets may still overlap.
 Both timers accept zero through 60 seconds and remain valid near `INT64_MAX`.
 A backward clock is refused before servicing queues.
 

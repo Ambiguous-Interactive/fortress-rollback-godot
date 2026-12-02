@@ -42,6 +42,8 @@
 
 ### Fixed
 
+- Fix WebRTC recovery so a ready peer can resume direct play while relay packets for another peer remain queued.
+
 - Reject certified peer drops while inputs through the agreed cut are missing. Later input and donor backfill can still complete the history.
 
 - Keep sending over relay until the recovering WebRTC link can fit a full packet throughout the recovery grace period.
