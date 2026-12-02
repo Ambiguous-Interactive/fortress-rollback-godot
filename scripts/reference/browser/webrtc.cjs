@@ -567,9 +567,14 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     record.blockedLink = Boolean(mixed && !peerDrop && !physicalClose && (recordingPressure || index === 0) && channel.id === 3 && unreliableIndex === 0);
     // Inject send pressure on one live channel; all bytes still use real sockets.
     if (record.blockedLink) {
-      Object.defineProperty(channel, 'bufferedAmount', { get() {
+      const pressured = () => {
         const frame = Number(document.body?.dataset.fortressFrame ?? -1);
-        if (frame >= 4 && frame < (recordingPressure ? 257 : 16)) { record.blockedReads++; return 262144; }
+        return frame >= 4 && frame < (recordingPressure ? 257 : 16);
+      };
+      const residual = !recordingPressure && !disableFallback;
+      if (residual) window.fortressResidualDirectPressure = () => pressured() ? 262143 : 0;
+      Object.defineProperty(channel, 'bufferedAmount', { get() {
+        if (pressured()) { record.blockedReads++; return residual ? 262143 : 262144; }
         return buffered.call(channel);
       } });
     }

@@ -103,7 +103,8 @@ accepted bytes. A refused batch remains entirely caller-owned. Never discard a
 batch after backpressure, or drain another peer batch over it.
 
 The adapter retains the exact FIFO head when the SDK returns `ERR_BUSY` or when
-socket backlog plus the next envelope exceeds the configured budget. Later
+socket backlog plus the next envelope exceeds the smaller of the adapter
+budget and the current SDK buffer limit. Later
 polls retry it before newer packets. No retry copies accumulate. Other SDK errors
 latch `SDK_FAILURE` and preserve pending output for diagnostics until detach.
 Protocol input history and retransmission remain owned by the peer session.

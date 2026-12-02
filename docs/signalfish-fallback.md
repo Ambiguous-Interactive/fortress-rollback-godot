@@ -117,8 +117,9 @@ Successful direct publication resets that peer's failure timer, including when
 the send-work limit retains a healthy tail. A refused send arms only its actual
 destination; inbound pressure and untried send-budget tails do not arm timers.
 
-After direct readiness recovers, `restore_after_us` measures a second grace
-period. Restoration waits for all accepted relay output to drain before sending
+The direct channel must have buffer space for the coordinator's largest
+accepted packet at every poll during `restore_after_us`, including polls with
+no queued output. Restoration waits for all accepted relay output to drain before sending
 new work directly. This conservative drain gate also prevents older relay work
 from being overtaken locally. In-flight network packets may still overlap.
 Both timers accept zero through 60 seconds and remain valid near `INT64_MAX`.
@@ -160,7 +161,8 @@ queues, clock exhaustion, accepted relay plans, callback teardown and lifetime f
 
 The exported Chromium witness also runs the coordinator over actual WebRTC and
 raw MessagePack relay sockets on both pinned engines with 2, 4 and 8 peers.
-It injects send pressure on one outgoing data channel during frames 4–15.
+It leaves one byte of reported send-buffer headroom on one outgoing data
+channel during frames 4–15 and fails if it restores that route in this interval.
 Other links keep direct service; the pressured link uses relay, then returns
 to the same direct channel. This models channel pressure without closing ICE.
 

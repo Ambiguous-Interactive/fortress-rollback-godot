@@ -17,6 +17,7 @@ var maximum_relay_pending: int = 0
 var maximum_relay_received: int = 0
 var previous_confirmed: int = -1
 var previous_frame: int = 0
+var pressured_peer: String = ""
 var accepted_binary: int = 0
 var overlap_packets: int = 0
 var overlap: Peer.Packet
@@ -197,6 +198,8 @@ func service(host: Node) -> bool:
 	var state: Dictionary = fallback.status()
 	_record_bounds()
 	if not state.relay_peers.is_empty(): switched = true
+	if switched and host.local_index == 0 and not _steady_under_direct_pressure(host, state.relay_peers):
+		return false
 	if switched and state.relay_peers.is_empty(): restored = true
 	var core: RefCounted = host.peers[0].status()
 	if core.confirmed_frame < previous_confirmed or core.current_frame < previous_frame:
@@ -204,6 +207,22 @@ func service(host: Node) -> bool:
 		return false
 	previous_confirmed = core.confirmed_frame
 	previous_frame = core.current_frame
+	return true
+
+func _steady_under_direct_pressure(host: Node, relayed: Array) -> bool:
+	var buffered: int = int(JavaScriptBridge.eval("window.fortressResidualDirectPressure?.() || 0"))
+	if buffered == 0:
+		return true
+	if pressured_peer.is_empty():
+		var transport: Object = host.meshes[0].get_multiplayer_peer()
+		for remote: String in relayed:
+			var id: int = host.memberships[0].uuid_to_peer_id(remote)
+			if transport.has_peer(id) and transport.get_peer(id).channels[2].get_buffered_amount() == buffered:
+				pressured_peer = remote
+				break
+	if not pressured_peer.is_empty() and not relayed.has(pressured_peer):
+		host.errors.append("mixed_restored_under_direct_pressure")
+		return false
 	return true
 
 func _capture_refused_input(host: Node, blocked_read: int) -> void:
@@ -264,6 +283,7 @@ func _room_identity(host: Node) -> Dictionary:
 
 func report(host: Node = null) -> Dictionary:
 	var value: Dictionary = {"switched": switched, "restored": restored, "relay_peers": fallback.status().relay_peers.size(),
+		"pressured_peer": pressured_peer,
 		"maximum_pending": maximum_pending, "maximum_relay_pending": maximum_relay_pending,
 		"maximum_relay_received": maximum_relay_received, "accepted_binary": accepted_binary, "overlap_packets": overlap_packets,
 		"caller_pending": pending.size(), "route_budget": route_budget, "send_budget": send_budget, "receive_budget": receive_budget,

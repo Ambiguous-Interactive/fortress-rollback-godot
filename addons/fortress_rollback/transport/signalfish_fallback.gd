@@ -278,8 +278,9 @@ func _fair_pending() -> Array[Peer.Packet]:
 
 
 func _observe_readiness(now_us: int) -> void:
+	var packet_limit: int = mini(_direct.packet_limit(), _relay.packet_limit())
 	for uuid: String in _relay_peers.keys():
-		if _adapter.status().route != "mesh" or _direct.send_readiness(_membership.identity(uuid), 1) != Code.OK:
+		if _adapter.status().route != "mesh" or _direct.send_readiness(_membership.identity(uuid), packet_limit) != Code.OK:
 			_ready_since.erase(uuid)
 			continue
 		if not _ready_since.has(uuid):

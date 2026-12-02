@@ -15,7 +15,7 @@ const W: String = Fixtures.W
 
 func cases() -> PackedStringArray:
 	return PackedStringArray(["golden", "negotiation", "pressure", "atomic", "ingress", "receive_budget", "fences", "overflow", "traffic",
-		"addressed_plan", "addressed_wire_caps", "addressed_fences", "addressed_reentry"])
+		"sdk_socket_budget", "addressed_plan", "addressed_wire_caps", "addressed_fences", "addressed_reentry"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -26,6 +26,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_negotiation(context)
 		"pressure":
 			_pressure(context)
+		"sdk_socket_budget":
+			_sdk_socket_budget(context)
 		"atomic":
 			_atomic(context)
 		"ingress":
@@ -49,7 +51,7 @@ func run_case(name: String, context: RefCounted) -> void:
 	context.finish()
 
 
-func _build(context: RefCounted, max_received_bytes: int = 1048576) -> Dictionary:
+func _build(context: RefCounted, max_received_bytes: int = 1048576, socket_budget: int = 1024) -> Dictionary:
 	var fixture: RefCounted = Fixtures.new()
 	var membership: Membership = fixture._membership(context, U, PackedStringArray([U, V]))
 	var peer: Peer = fixture._peer(context, membership)
@@ -71,7 +73,7 @@ func _build(context: RefCounted, max_received_bytes: int = 1048576) -> Dictionar
 	options.max_received_bytes = max_received_bytes
 	options.max_sends_per_poll = 1
 	options.max_receives_per_poll = 1
-	options.max_socket_buffered_bytes = 1024
+	options.max_socket_buffered_bytes = socket_budget
 	var relay: Relay = Relay.new()
 	context.equal(relay.configure(client, config, info, membership, adapter, peer, options), Relay.Code.OK, "binary relay configured")
 	return {"relay": relay, "client": client, "mesh": mesh, "adapter": adapter, "membership": membership, "peer": peer, "config": config, "info": info}
@@ -152,6 +154,31 @@ func _pressure(context: RefCounted) -> void:
 	context.equal(fixture.relay.configure(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, fixture.peer, options),
 		Relay.Code.OK, "reconfigure after deferred relay detach")
 
+	_destroy(fixture)
+
+
+# Value: protects=relay send budget respects the SDK cap; fails_when=looser relay option bypasses it; why_new=existing pressure case uses equal caps; seam=SDK socket backlog
+func _sdk_socket_budget(context: RefCounted) -> void:
+	var fixture: Dictionary = _build(context, 1048576, 2048)
+	var relay: Relay = fixture.relay
+	var client: Client = fixture.client
+	var packet: Peer.Packet = _packet(fixture, 17)
+	var available: int = fixture.config.max_buffered_bytes - Envelope.HEADER_BYTES - packet.bytes.size()
+	context.equal(relay.enqueue_batch([packet]), Relay.Code.OK, "own original relay input")
+	client.transport.buffered = available + 1
+	context.equal(relay.poll(0).code, Relay.Code.BACKPRESSURE, "stricter SDK cap retains the head")
+	context.equal(client.sent.size(), 0, "SDK send stays below the physical budget")
+	context.equal(relay.status().pending_packets, 1, "pressured input remains owned")
+	client.transport.buffered = available
+	context.equal(relay.poll(1).sent, 1, "exact remaining space allows the retry")
+	context.equal(client.sent.size(), 1, "original input sent exactly once")
+	if client.sent.size() == 1:
+		context.bytes_equal(Envelope.decode(client.sent[0], 512).payload, packet.bytes, 0, "retry preserves the input")
+	context.equal(relay.enqueue_batch([_packet(fixture, 18)]), Relay.Code.OK, "own the next input")
+	fixture.config.max_buffered_bytes -= 1
+	context.equal(relay.poll(2).code, Relay.Code.BACKPRESSURE, "live SDK cap applies to the next send")
+	client.transport.buffered -= 1
+	context.equal(relay.poll(3).sent, 1, "the newly available space allows the exact retry")
 	_destroy(fixture)
 
 
@@ -398,6 +425,12 @@ func _addressed_wire_caps(context: RefCounted) -> void:
 		client.transport.buffered = 0
 		context.equal(fixture.relay.poll(1).sent, 1, "exact buffered cap sends")
 		context.equal(fixture.relay.status().pending_bytes, 0, "drain returns exact wire occupancy")
+		context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.OK, "queue a second maximum wire frame")
+		fixture.config.max_buffered_bytes = frame - 1
+		context.equal(fixture.relay.poll(2).code, Relay.Code.BACKPRESSURE, "lowered SDK budget includes negotiated wire overhead")
+		context.equal(fixture.relay.status().pending_bytes, frame, "wire frame remains owned until the SDK cap can fit it")
+		fixture.config.max_buffered_bytes = frame
+		context.equal(fixture.relay.poll(3).sent, 1, "a fitting SDK cap permits the original frame")
 		_destroy(fixture)
 
 
