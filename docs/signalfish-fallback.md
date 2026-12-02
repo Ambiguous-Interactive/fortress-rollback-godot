@@ -207,11 +207,13 @@ terminal checksum with the declared original game. Native engine identity binds
 recording metadata to the verified engine, separately from its CLI version text.
 The receipt retains the exported bytes and decoded playback result.
 
-This short-match recording check does not establish input-ring reuse, sustained
-relay send refusal or unchanged-source recording parity. Those remain in
-[recording acceptance](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/256).
+The [257-frame recording witness](oracle-replay.md#exported-mixed-path-recordings)
+also checks input-ring reuse, injected send refusal and a bounded hold on the
+server-to-browser TCP stream. The source recovery witness exercises the pinned
+upstream recording API separately.
 
-In-place ICE restart, [physical relay congestion](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/636), relay-to-mesh server replans
+[In-place ICE restart](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/638),
+[physical relay congestion](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/636), relay-to-mesh server replans
 and browser lifecycle qualification remain
 [S4 follow-up work](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38)
 and [live recovery acceptance](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75).
