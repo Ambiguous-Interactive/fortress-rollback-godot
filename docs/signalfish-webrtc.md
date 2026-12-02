@@ -247,7 +247,31 @@ Both editor legs printed `session_expired_before_ice_failed` for UDP and
 | UDP | `5f188cb811d17ce10f2bd2c367a36766eb6cf5b96be94fdae4c77f8330bace5d` |
 | TCP | `470859f6c6e2d2382617e3c987a76d6f248882707cd6a8d1775ca7d28279bd20` |
 
-Issue #612 remains open for a trusted ICE `failed` event before teardown.
+Chromium 156.0.8078.4 reports revision `f842f52ef39fd97b449eb27cff414bf05a98ddce`.
+At that revision, Blink maps every native ICE `failed` notification to
+`disconnected` before updating the public transport state. The peer
+connection's public ICE state derives from those transport states during
+route loss. A route cut on this pin cannot expose `failed` on the selected
+public `RTCIceTransport`.
+[Transport state mapping](https://chromium.googlesource.com/chromium/src/+/f842f52ef39fd97b449eb27cff414bf05a98ddce/third_party/blink/renderer/modules/peerconnection/rtc_ice_transport.cc#220) ·
+[Peer connection ICE state](https://chromium.googlesource.com/chromium/src/+/f842f52ef39fd97b449eb27cff414bf05a98ddce/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.cc#3014)
+
+A separate browser-only run selected the same local TURN TCP route type and
+exchanged data after end-of-candidates. After the fixture cut, Chromium
+logged the remap twice. The selected transports emitted trusted public
+`disconnected` events 18.7 and 20.0 ms after the cut mark. Both still
+reported `disconnected` after 23 seconds.
+
+Pinned Firefox 157.0 also missed the existing two-second game deadline for
+both route cuts in a browser-only run with ongoing channel sends. TCP
+reported DTLS failure and channel closure about 6 ms after the cut mark.
+Both public ICE APIs still reported `connected` after 23 seconds. UDP
+first reported public ICE `disconnected` about 9.62 seconds after the cut
+mark. Neither Firefox route produced a public ICE `failed` event.
+
+Issue #612 remains open for a trusted public ICE `failed` event before
+teardown. These browser observations leave the launcher qualification and
+session deadline intact.
 
 The clean Chromium pair also covers one real SDK generation change in the
 same room. After the match confirms frame 38, one page sends an
