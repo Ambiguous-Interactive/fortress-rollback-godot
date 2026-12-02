@@ -132,7 +132,8 @@ attempt, acceptance and observed retirement separately, with the syscall and the
 last matching PID, start tick and process state. Repeated signals must not interrupt
 retirement. Verify queued work stays fenced and unresolved cleanup produces a
 failed receipt. Exercise both a rejected signal and an accepted send that leaves
-the owned process alive.
+the owned process alive. An unconfirmed target still belongs in the once-only
+cleanup summary with its observed status.
 Linux process-stat reads can raise `ProcessLookupError` after opening a disappearing process. Treat it and `FileNotFoundError` as absence; propagate unrelated errors.
 Parse process-stat metadata as bytes; process command names can contain non-UTF-8 bytes and closing parentheses.
 On Linux, inspect child lists across every `/proc/<pid>/task/*/children`; the main thread's list omits worker-thread launches.
