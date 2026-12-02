@@ -55,6 +55,7 @@ func build(context: RefCounted) -> Dictionary:
 	var options: W.Options = W.Options.new()
 	options.max_packet_bytes = 512
 	options.max_pending_packets = 2
+	options.max_pending_bytes = 512
 	options.max_sends_per_poll = 1
 	options.max_receives_per_poll = 1
 	var direct: W = W.new()
@@ -106,6 +107,20 @@ func _atomic(context: RefCounted, fixture: Dictionary) -> void:
 	var packets: Array[P.Packet] = [packet(fixture, 1), P.Packet.new(PackedByteArray([1]), PackedByteArray([2]))]
 	context.equal(fixture.direct.enqueue_batch(packets), W.Code.WRONG_SOURCE, "invalid destination refuses whole batch")
 	context.equal(fixture.direct.status().pending_packets, 0, "no partial ownership")
+	packets = [packet(fixture, 1), packet(fixture, 2), packet(fixture, 3)]
+	context.equal(fixture.direct.enqueue_batch(packets), W.Code.TOO_LARGE, "even an empty direct queue cannot own three packets")
+	context.equal(fixture.direct.status().pending_packets, 0, "oversized batch leaves the queue empty")
+	packets = [packet(fixture, 1), packet(fixture, 2)]
+	packets[0].bytes.resize(512)
+	context.equal(fixture.direct.enqueue_batch(packets), W.Code.TOO_LARGE, "combined payload exceeds empty direct byte capacity")
+	context.equal(fixture.direct.status().pending_bytes, 0, "oversized direct batch leaves no owned bytes")
+	var full_bytes: Array[P.Packet] = [packets[0]]
+	var retry: Array[P.Packet] = [packets[1]]
+	context.equal(fixture.direct.enqueue_batch(full_bytes), W.Code.OK, "one packet fits at byte capacity")
+	context.equal(fixture.direct.enqueue_batch(retry), W.Code.BACKPRESSURE, "byte pressure clears when owned bytes drain")
+	context.equal(fixture.direct.poll(0).sent, 1, "owned packet drains")
+	context.equal(fixture.direct.enqueue_batch(retry), W.Code.OK, "the caller can retry the unchanged smaller batch")
+	context.equal(fixture.direct.poll(0).sent, 1, "retry drains")
 	packets = [packet(fixture, 1), packet(fixture, 2)]
 	context.equal(fixture.direct.enqueue_batch(packets), W.Code.OK, "fill capacity")
 	packets = [packet(fixture, 3)]

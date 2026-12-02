@@ -113,6 +113,7 @@ func build(context: RefCounted, three_peers: bool = false, grace: int = 10, rout
 	var options: F.Options = F.Options.new()
 	options.fallback_after_us = grace
 	options.max_pending_packets = 2
+	options.max_pending_bytes = 512
 	options.max_routes_per_poll = route_budget if route_budget > 0 else (1 if three_peers else 2)
 	options.restore_after_us = 5
 	var fallback: F = F.new()
@@ -165,6 +166,20 @@ func _atomic(context: RefCounted, fixture: Dictionary) -> void:
 	var packets: Array[P.Packet] = [packet(fixture, 1), P.Packet.new(PackedByteArray([1]), PackedByteArray([2]))]
 	context.equal((fixture.fallback as F).enqueue_batch(packets), F.Code.WRONG_SOURCE, "invalid member refuses entire batch")
 	context.equal(fixture.fallback.status().pending_packets, 0, "no partial ownership")
+	var oversized: Array[P.Packet] = [packet(fixture, 1), packet(fixture, 2), packet(fixture, 3)]
+	context.equal((fixture.fallback as F).enqueue_batch(oversized), F.Code.TOO_LARGE, "even an empty coordinator cannot own three packets")
+	context.equal(fixture.fallback.status().pending_packets, 0, "oversized batch leaves the queue empty")
+	var full_bytes: P.Packet = packet(fixture, 1)
+	full_bytes.bytes.resize(512)
+	context.equal((fixture.fallback as F).enqueue_batch([full_bytes, packet(fixture, 2)]), F.Code.TOO_LARGE,
+		"combined payload exceeds empty coordinator byte capacity")
+	context.equal(fixture.fallback.status().pending_bytes, 0, "oversized coordinator batch leaves no owned bytes")
+	var retry: Array[P.Packet] = [packet(fixture, 2)]
+	context.equal((fixture.fallback as F).enqueue_batch([full_bytes]), F.Code.OK, "one packet fits at byte capacity")
+	context.equal((fixture.fallback as F).enqueue_batch(retry), F.Code.BACKPRESSURE, "byte pressure clears when owned bytes drain")
+	context.equal(fixture.fallback.poll(0).sent, 1, "owned packet drains")
+	context.equal((fixture.fallback as F).enqueue_batch(retry), F.Code.OK, "the caller can retry the unchanged smaller batch")
+	context.equal(fixture.fallback.poll(0).sent, 1, "retry drains")
 	context.equal((fixture.fallback as F).enqueue_batch([packet(fixture, 1), packet(fixture, 2)]), F.Code.OK, "fill bounded queue")
 	context.equal((fixture.fallback as F).enqueue_batch([packet(fixture, 3)]), F.Code.BACKPRESSURE, "capacity enforced")
 	context.equal(fixture.fallback.status().pending_bytes, 2, "exact accounting")

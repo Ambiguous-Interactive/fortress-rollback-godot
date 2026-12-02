@@ -188,6 +188,9 @@ func _atomic(context: RefCounted) -> void:
 	var packets: Array[Peer.Packet] = [_packet(fixture, 1), invalid]
 	context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.WRONG_SOURCE, "batch refuses invalid destination")
 	context.equal(fixture.relay.status().pending_packets, 0, "validation never partially consumes")
+	packets = [_packet(fixture, 1), _packet(fixture, 2), _packet(fixture, 3)]
+	context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.TOO_LARGE, "even an empty relay queue cannot own three packets")
+	context.equal(fixture.relay.status().pending_packets, 0, "oversized batch leaves the queue empty")
 	packets = [_packet(fixture, 1), _packet(fixture, 2)]
 	context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.OK, "fill pending capacity")
 	var retry: Array[Peer.Packet] = [_packet(fixture, 3)]
@@ -417,6 +420,9 @@ func _addressed_wire_caps(context: RefCounted) -> void:
 			Relay.Code.OK, "exact lane cap accepted")
 		var packets: Array[Peer.Packet] = [_packet(fixture, 9)]
 		packets[0].bytes.resize(44)
+		var oversized: Array[Peer.Packet] = [packets[0], _packet(fixture, 10)]
+		context.equal(fixture.relay.enqueue_batch(oversized), Relay.Code.TOO_LARGE, "even an empty relay queue cannot own both wire frames")
+		context.equal(fixture.relay.status().pending_bytes, 0, "oversized wire batch leaves no owned bytes")
 		context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.OK, "queue owns exact wire cap")
 		context.equal(fixture.relay.status().pending_bytes, frame, "queued wire occupancy")
 		context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.BACKPRESSURE, "no queue growth after full wire cap")

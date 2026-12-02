@@ -42,6 +42,8 @@
 
 ### Fixed
 
+- Fix SignalFish batch admission to report when the batch exceeds the queue's total capacity.
+
 - Fix WebRTC recovery so a ready peer can resume direct play while relay packets for another peer remain queued.
 
 - Fix native driver completion after callback cancellation. Steps on a stopped match return `TERMINATED` and retain the original cause in `StepResult.reason`.
