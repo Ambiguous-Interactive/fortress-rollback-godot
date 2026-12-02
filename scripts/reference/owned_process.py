@@ -1875,9 +1875,8 @@ class CancelHandle:
             # Stored under the lock with the flip, so a reader never sees one
             # flag without the other (#399 review round).
             self._stopped_run = process is not None
-        fresh = []
         try:
-            candidates = []
+            candidates, stop_anomaly = [], None
             if process is not None:
                 # A cancel flipping before the owning call observed an exit
                 # reads no boundary — and at that point the child is alive or
@@ -1902,14 +1901,11 @@ class CancelHandle:
                     boundary = _boot_ticks()
                 if pinned is not None or process.poll() is None:
                     candidates, stop_anomaly = _terminate_tree(process, token_value, pinned, boundary)
-                    if stop_anomaly is not None:
-                        # The report is published before the anomaly resurfaces,
-                        # so the names the sweeps earned are never discarded.
-                        fresh = self._publish(candidates)
-                        raise stop_anomaly
                 else:
-                    candidates = terminate(token_value)
+                    candidates, stop_anomaly = _contained_sweeps((lambda: terminate(token_value),))
             fresh = self._publish(candidates)
+            if stop_anomaly is not None:
+                raise stop_anomaly
         finally:
             if pinned is not None:
                 try:

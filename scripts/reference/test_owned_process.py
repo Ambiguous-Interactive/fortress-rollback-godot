@@ -1804,6 +1804,33 @@ time.sleep(60)
                 process.kill()
                 process.wait(timeout=10)
 
+    # Value: protects=partial cleanup evidence after a pinless leader exits; fails_when=a denied member erases its stopped sibling; seam=signal results
+    def test_pinless_cancel_after_reap_keeps_partial_signal_results(self):
+        for emitted in (False, True):
+            with self.subTest(emitted=emitted), tempfile.TemporaryDirectory() as folder:
+                handle = owned_process.CancelHandle()
+                process = mock.Mock(pid=41)
+                process.poll.return_value = 0
+                log = Path(folder) / 'pinless.log'
+                with mock.patch.object(owned_process.os, 'pidfd_open', side_effect=OSError(errno.ENOSYS, 'pidfd unavailable')):
+                    self.assertTrue(handle.register(process, 'token', log))
+                if emitted:
+                    handle.emit('TIMEOUT: owning call finished\n')
+                members = [{'pid': 42, 'name': 'stopped', 'start': 12}, {'pid': 43, 'name': 'denied', 'start': 13}]
+                denial = owned_process._SignalError('kill', errno.EPERM)
+                states = {42: 'Z', 43: 'R'}
+                with mock.patch.object(owned_process, 'identities', return_value=members), \
+                        mock.patch.object(owned_process, '_send_kill', side_effect=[owned_process._SignalOutcome.NUMERIC_ACCEPTED, denial]), \
+                        mock.patch.object(owned_process, '_member_state', side_effect=lambda member, proc=None: states[member['pid']]):
+                    with self.assertRaisesRegex(owned_process._MemberSignalFailure, 'pid=43 .* errno=EPERM'):
+                        handle.cancel()
+                    self.assertTrue(handle._done.is_set())
+                    if not emitted:
+                        handle.emit('CANCELLED: owner received the partial report\n')
+                text = log.read_text()
+                self.assertEqual(text.count('OWNED_PROCESSES: terminated pid 42 (stopped)'), 1)
+                self.assertNotIn('pid 43 (denied)', text)
+
     # Value: protects=the log handoff after the owning call's final write (#399, both windows);
     # fails_when=a cancel naming a survivor after emit() leaves the log without the name;
     # seam=owned_process.CancelHandle.emit and the append door
