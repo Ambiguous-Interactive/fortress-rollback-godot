@@ -18,9 +18,9 @@ server-reflexive discovery in the local browser matrix.
 Record the listener and verify its UDP Binding response before opening rooms.
 [Firefox candidate registration report](https://bugzilla.mozilla.org/show_bug.cgi?id=1605815)
 
-Start timed checks after both views are ready in direct rooms or both seats authenticate in seated rooms. Preserve browser-open timing.
-Join remote requests, admissions and roster updates by room and seat. Hold the remote export response to test startup ordering.
-Check terminal state in the operation that releases the host or delivers the room code. Test failures during navigation and after readiness.
+Start room-relative checks after the participants are ready or authenticated, including the viewer. Preserve browser-open timing and the absolute watchdog.
+Join requests, admissions and rosters by room and seat. Match HTTP responses to the consuming scene stages. Hold each export separately to test startup.
+Check terminal state when releasing a page or delivering a code. Confirm the controller and scene use the same flag in a real export.
 
 Withhold native input datagrams to force a prediction stall while the link
 can still carry control traffic. Match each player's quality reply to a report

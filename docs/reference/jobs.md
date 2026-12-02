@@ -384,22 +384,32 @@ and each seat's SDK roster contained only itself. The host had opened
 the room while the remote was still starting.
 [Reproduction and receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46779156320/artifacts/15556685431)
 
-The browser driver now opens both seated pages before requesting a room.
-It waits for remote SDK authentication and fences room handoff if either
-seat has failed. The attachment deadline stays at 15 seconds. In a local
-Godot 4.3 control, holding only the remote's WebAssembly response for
-17 seconds timed out on the original schedule. The revised schedule
-passed with 48 viewer comparisons, both seats confirmed at frame 47,
-the exact retry checks and closed sockets. It reached the full host
-roster 108.555 ms after room join.
+The first repair opened both seated pages before requesting a room.
+Its paired Godot 4.3 cells reached the two-seat roster, then stopped
+at the seated relay-plan wait. A hosted Godot 4.7.2 paired repeat
+recorded the later boundary. The remote began waiting at 6.348 seconds.
+The viewer authenticated at 20.620 seconds. The host received an HTTP
+200 for viewer registration at 21.211 seconds and reported observing
+the registration at 21.434 seconds. The remote deadline fell between
+those observations at 21.365 seconds.
+[Seated readiness run](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46780776109) ·
+[Viewer timing trace](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46781393780/artifacts/15557646332)
 
-The reviewed hosted run again reached the two-seat roster in paired
-Godot 4.3. The healthy and delayed-accept cells then stopped at the
-seated relay-plan wait. The viewer reported registration before its
-admission wait failed. Serial execution remains the CI default while
-the later boundary is investigated.
-[Reviewed run](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46780776109) ·
-[Relay-plan follow-up](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/632)
+The browser driver now starts the host, remote and viewer pages before
+requesting a room. It gates room work on SDK authentication and checks
+terminal status when it releases a page or delivers the room code. The
+attachment, provisioning and relay-plan deadlines stay at 15 seconds,
+and the existing process watchdog still covers startup.
+
+Two local Godot 4.3 controls held the WebAssembly response for one page
+for 17 seconds. The original schedule failed at the roster deadline for
+the remote hold and the first repair failed at the relay-plan deadline
+for the viewer hold. The final schedule passed each case with 48 viewer
+comparisons, both seats confirmed at frame 47, the exact retry checks
+and closed sockets. With the viewer held, admission succeeded at
+20.693 seconds, 0.541 seconds after viewer authentication. With the
+remote held, the full roster followed room join by 100.664 ms.
+[Final hosted comparison](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46782422075)
 
 ## Chromium transport lane balance
 
