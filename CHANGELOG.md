@@ -46,7 +46,7 @@
 
 - Keep sending over relay until the recovering WebRTC link can fit a full packet throughout the recovery grace period.
 
-- Keep queued SignalFish relay sends within both the adapter and SDK socket limits.
+- Keep queued player and spectator relay sends within both the adapter and SDK socket limits.
 
 - Fix live input delay updates to report invalid configuration for out-of-range values.
 
