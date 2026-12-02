@@ -258,12 +258,22 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
       await wait(()=>remote.waitForFunction(()=>window.fortressRemoteReady===true || window.fortressSeatedResult!==undefined,null,{timeout:30000}));
       const remoteReady=await wait(()=>remote.evaluate(()=>window.fortressRemoteReady===true && window.fortressSeatedResult===undefined));
       if(!remoteReady) throw new Error('Remote seat unavailable for room handoff.');
-      await wait(()=>host.evaluate(()=>{window.fortressRemoteReady=true;}));
+      const hostReleased=await wait(()=>host.evaluate(()=>{
+        if(window.fortressSeatedResult!==undefined) return false;
+        window.fortressRemoteReady=true;
+        return true;
+      }));
+      if(!hostReleased) throw new Error('Host seat unavailable for room handoff.');
       await wait(()=>host.waitForFunction(()=>window.fortressHostedRoom!==undefined || window.fortressSeatedResult!==undefined,null,{timeout:30000}));
-      roomCode=await wait(()=>host.evaluate(()=>window.fortressHostedRoom));
+      roomCode=await wait(()=>host.evaluate(()=>window.fortressSeatedResult===undefined ? window.fortressHostedRoom : undefined));
       sessionSetupUs=clock()-waitingForRoom;
       if(typeof roomCode!=='string' || !roomCode) throw new Error('Hosted seat did not publish its room.');
-      await wait(()=>remote.evaluate(code=>{window.fortressSeatRoom=code;},roomCode));
+      const roomDelivered=await wait(()=>remote.evaluate(code=>{
+        if(window.fortressSeatedResult!==undefined) return false;
+        window.fortressSeatRoom=code;
+        return true;
+      },roomCode));
+      if(!roomDelivered) throw new Error('Remote seat unavailable for room handoff.');
       if(!rejection){
         seatWork=serviceSeats(host,remote,seatErrors,wait).then(outcome=>{
           seatedReady=clock();

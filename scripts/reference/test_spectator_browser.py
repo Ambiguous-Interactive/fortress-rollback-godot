@@ -457,6 +457,7 @@ class Page extends EventEmitter {
     } else {
       assert.equal(this.window.fortressRemoteReady,true,'host room must wait for the authenticated remote');
       this.window.fortressHostedRoom='ABC123';
+      if(mode==='host-terminal-with-room') this.window.fortressSeatedResult={passed:false};
       events.push('room published');
     }
     assert.equal(await this.evaluate(predicate),true);
@@ -464,10 +465,12 @@ class Page extends EventEmitter {
   async evaluate(action,...args) {
     global.window=this.window;
     const before=this.window.fortressRemoteReady;
+    if(this.role==='host' && !before && mode==='host-terminal-before-release') this.window.fortressSeatedResult={passed:false};
+    if(this.role==='remote' && args.length && mode==='remote-terminal-before-room') this.window.fortressSeatedResult={passed:false};
     try {
       const result=action(...args);
       if(this.role==='host' && !before && this.window.fortressRemoteReady) events.push('host released');
-      if(this.role==='remote' && args.length) {
+      if(this.role==='remote' && args.length && this.window.fortressSeatRoom!==undefined) {
         assert.equal(this.window.fortressSeatRoom,'ABC123');
         events.push('room delivered');
       }
@@ -500,6 +503,10 @@ require(source).run(undefined,undefined,{session:'seated',browser_fault:'initial
                 ('ready', ['remote observed', 'host released', 'room published', 'room delivered', 'viewer opened', 'closed'], 'viewer navigation reached'),
                 ('remote-rejected', ['remote observed', 'closed'], 'Remote seat unavailable for room handoff.'),
                 ('host-rejected', ['closed'], 'host navigation rejected'),
+                ('host-terminal-before-release', ['remote observed', 'closed'], 'Host seat unavailable for room handoff.'),
+                ('host-terminal-with-room', ['remote observed', 'host released', 'room published', 'closed'], 'Hosted seat did not publish its room.'),
+                ('remote-terminal-before-room', ['remote observed', 'host released', 'room published', 'closed'],
+                 'Remote seat unavailable for room handoff.'),
             ):
                 with self.subTest(case=case):
                     environment = {**os.environ, 'FORTRESS_PLAYWRIGHT_PACKAGE': str(package), 'SEAT_STARTUP_CASE': case}
