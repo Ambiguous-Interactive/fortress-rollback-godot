@@ -607,3 +607,7 @@ recipient. The stock Godot WebSocket limit applies before an engine send
 can terminate the SDK. The launcher requires both labels. Its controls
 reject absent or wrong-seat throttles, erased queue ownership, confirmation
 that stops before the held input, and a retry with altered wire framing.
+The validator follows the refused head on each service turn and verifies its
+socket send and addressed receive in order. On failure, the browser harness
+preserves observed socket samples and the exported probe records the phase,
+cause, confirmed frontier and retained relay bytes before teardown.
