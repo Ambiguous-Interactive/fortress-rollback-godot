@@ -31,11 +31,42 @@ class Scene:
 	var controller: Lobby = Lobby.new()
 
 
+class JoiningClient:
+	extends Client
+	var polls: int = 0
+	var closes: int = 0
+	var deliver_room: bool = false
+
+	func poll() -> void:
+		polls += 1
+		if deliver_room:
+			room_joined.emit(RefCounted.new())
+
+	func is_authenticated() -> bool:
+		return false
+
+	func close(_code: int, _reason: String) -> Error:
+		closes += 1
+		return OK
+
+
+class JoiningMesh:
+	extends Node
+	var polls: int = 0
+
+	func poll() -> void:
+		polls += 1
+
+
 func cases() -> PackedStringArray:
-	return PackedStringArray(["stale_callbacks", "current_failure_payloads", "released_owner", "captured_target", "terminal_input_capture"])
+	return PackedStringArray(["stale_callbacks", "current_failure_payloads", "released_owner", "captured_target", "terminal_input_capture", "join_deadline"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
+	if name == "join_deadline":
+		_join_deadline(context)
+		context.finish()
+		return
 	if name == "terminal_input_capture":
 		_terminal_input_capture(context)
 		context.finish()
@@ -122,6 +153,39 @@ func run_case(name: String, context: RefCounted) -> void:
 			context.equal(lobby.state, "failed", "current SDK failure preserves arity %d" % count)
 			lobby.disconnect_room()
 	context.finish()
+
+
+# Value: protects=connection expiry before buffered SDK work; fails_when=RoomJoined wins on an expired turn; seam=production lobby service and callbacks
+func _join_deadline(context: RefCounted) -> void:
+	for phase: String in ["connecting", "joining"]:
+		for offset: int in [-1, 0, 1]:
+			var lobby: Lobby = Lobby.new()
+			var client: JoiningClient = JoiningClient.new()
+			var mesh: JoiningMesh = JoiningMesh.new()
+			lobby.client = client
+			lobby.mesh = mesh
+			lobby._connect_callbacks()
+			lobby.state = phase
+			lobby._deadline = Lobby.JOIN_TIMEOUT_US
+			client.deliver_room = phase == "joining"
+
+			lobby.tick(lobby._deadline + offset, 0)
+
+			var label: String = "%s at deadline offset %d" % [phase, offset]
+			var live: bool = offset < 0
+			context.equal(lobby.state, ("lobby" if client.deliver_room else phase) if live else "failed", label)
+			context.equal(lobby._joined, live and client.deliver_room, "accepted room: " + label)
+			context.equal(client.polls, int(live), "SDK polls: " + label)
+			context.equal(mesh.polls, int(live), "mesh polls: " + label)
+			context.equal(client.closes, int(not live), "socket close requests: " + label)
+			if not live:
+				context.equal(lobby.message.begins_with("Connection or room join timed out."), true, label)
+				lobby.tick(lobby._deadline + offset + 1, 0)
+				context.equal(lobby.state, "failed", "close polling preserves failure: " + label)
+				context.equal(lobby._joined, false, "close polling cannot accept a late room: " + label)
+				context.equal(client.polls, 1, "close polling still services the socket: " + label)
+				context.equal(client.closes, 1, "close polling leaves the original close request in place: " + label)
+			lobby.disconnect_room()
 
 
 # Value: protects=last sender input survives shutdown before render capture; fails_when=observer requires a live transport; seam=actual observer boundary.

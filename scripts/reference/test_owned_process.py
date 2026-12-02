@@ -68,6 +68,24 @@ while not os.path.exists(sys.argv[1]):
 
 
 class OwnedProcessTests(unittest.TestCase):
+    # Value: protects=once-only cleanup summaries; fails_when=an accepted signal's still-live target is omitted or called terminated; seam=proc states
+    def test_cleanup_summary_names_live_accepted_targets_once(self):
+        members = [owned_process._ReportedMember({'pid': pid, 'name': name, 'start': 10},
+                                                 owned_process._SignalOutcome.PIDFD_ACCEPTED)
+                   for pid, name in ((11, 'stopped'), (12, 'pending'))]
+        with mock.patch.object(owned_process, '_member_state', side_effect=lambda item: {11: 'Z', 12: 'R'}[item['pid']]):
+            for expanded, stopped, pending in ((False, "'pid': 11", "'pid': 12"), (True, 'pid 11 ', 'pid 12 ')):
+                with self.subTest(expanded=expanded):
+                    text = owned_process._owned_process_note(members, expanded=expanded)
+                    summary, = (line for line in text.splitlines() if line.startswith('OWNED_PROCESSES:'))
+                    terminated, label, unconfirmed = summary.partition(' unconfirmed ')
+                    self.assertEqual(label, ' unconfirmed ')
+                    self.assertEqual(terminated.count(stopped), 1)
+                    self.assertNotIn(pending, terminated)
+                    self.assertEqual(unconfirmed.count(pending), 1)
+                    self.assertNotIn(stopped, unconfirmed)
+                    self.assertIn('termination=unconfirmed pid=12 start=10 state=R signal=pidfd_send_signal', text)
+
     def test_healthy_command_passes_with_output_and_without_survivors(self):
         with tempfile.TemporaryDirectory() as folder:
             log = Path(folder) / 'healthy.log'
@@ -592,6 +610,15 @@ time.sleep(0.2)
                 if process.poll() is None:
                     process.kill()
                 process.wait(timeout=10)
+
+    def test_proc_state_reports_lowercase_tracing_stop_and_dead(self):
+        member = {'pid': 83, 'start': 11}
+        for state, expected_live in (('t', True), ('x', False)):
+            with self.subTest(state=state):
+                record = (f'83 (owned) {state} ' + '0 ' * 18 + '11').encode()
+                with mock.patch.object(owned_process.Path, 'read_bytes', return_value=record):
+                    self.assertEqual(owned_process._member_state(member), state)
+                    self.assertEqual(owned_process._observed_member_is_live(member), expected_live)
 
     def test_finish_after_clean_exit_keeps_only_the_sweep_checks(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -1777,6 +1804,33 @@ time.sleep(60)
                 process.kill()
                 process.wait(timeout=10)
 
+    # Value: protects=partial cleanup evidence after a pinless leader exits; fails_when=a denied member erases its stopped sibling; seam=signal results
+    def test_pinless_cancel_after_reap_keeps_partial_signal_results(self):
+        for emitted in (False, True):
+            with self.subTest(emitted=emitted), tempfile.TemporaryDirectory() as folder:
+                handle = owned_process.CancelHandle()
+                process = mock.Mock(pid=41)
+                process.poll.return_value = 0
+                log = Path(folder) / 'pinless.log'
+                with mock.patch.object(owned_process.os, 'pidfd_open', side_effect=OSError(errno.ENOSYS, 'pidfd unavailable')):
+                    self.assertTrue(handle.register(process, 'token', log))
+                if emitted:
+                    handle.emit('TIMEOUT: owning call finished\n')
+                members = [{'pid': 42, 'name': 'stopped', 'start': 12}, {'pid': 43, 'name': 'denied', 'start': 13}]
+                denial = owned_process._SignalError('kill', errno.EPERM)
+                states = {42: 'Z', 43: 'R'}
+                with mock.patch.object(owned_process, 'identities', return_value=members), \
+                        mock.patch.object(owned_process, '_send_kill', side_effect=[owned_process._SignalOutcome.NUMERIC_ACCEPTED, denial]), \
+                        mock.patch.object(owned_process, '_member_state', side_effect=lambda member, proc=None: states[member['pid']]):
+                    with self.assertRaisesRegex(owned_process._MemberSignalFailure, 'pid=43 .* errno=EPERM'):
+                        handle.cancel()
+                    self.assertTrue(handle._done.is_set())
+                    if not emitted:
+                        handle.emit('CANCELLED: owner received the partial report\n')
+                text = log.read_text()
+                self.assertEqual(text.count('OWNED_PROCESSES: terminated pid 42 (stopped)'), 1)
+                self.assertNotIn('pid 43 (denied)', text)
+
     # Value: protects=the log handoff after the owning call's final write (#399, both windows);
     # fails_when=a cancel naming a survivor after emit() leaves the log without the name;
     # seam=owned_process.CancelHandle.emit and the append door
@@ -1992,6 +2046,26 @@ time.sleep(60)
             self.assertTrue(owned_process._send_kill(4242, belongs=None),
                             'a verifiably gone carrier stays named as self-terminated')
             self.assertEqual(delivered, [], 'no numeric kill may follow a proven-gone open')
+
+    def test_cleanup_distinguishes_esrch_before_and_during_the_send(self):
+        member = {'pid': 4242, 'name': 'owned', 'start': 11}
+        missing = ProcessLookupError(errno.ESRCH, 'injected disappearance')
+        for at_open in (True, False):
+            with self.subTest(at_open=at_open), \
+                    mock.patch.object(owned_process, 'identities', return_value=[member]), \
+                    mock.patch.object(owned_process, '_identity_check', return_value=lambda _pid: True), \
+                    mock.patch.object(owned_process.os, 'pidfd_open', return_value=7, side_effect=missing if at_open else None), \
+                    mock.patch.object(owned_process.os, 'close'), \
+                    mock.patch.object(owned_process.signal, 'pidfd_send_signal', side_effect=missing) as send, \
+                    mock.patch.object(owned_process.os, 'kill') as numeric:
+                named = owned_process.terminate('token')
+                text = owned_process._owned_process_note(named)
+                syscall = 'pidfd_open' if at_open else 'pidfd_send_signal'
+                attempted = 'no' if at_open else 'yes'
+                self.assertIn(f'syscall={syscall} errno=ESRCH attempted={attempted} accepted=no termination=observed', text)
+                self.assertEqual(named, [{'pid': 4242, 'name': 'owned'}])
+                self.assertEqual(send.call_count, 0 if at_open else 1)
+                numeric.assert_not_called()
 
     # Value: protects=the kill-time identity recheck (#404 review);
     # fails_when=a recycled pid receives a signal meant for an owned tree, or a

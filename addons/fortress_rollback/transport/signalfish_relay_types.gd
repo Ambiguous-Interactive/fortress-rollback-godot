@@ -61,9 +61,23 @@ class Result:
 	## A refused item is still traffic: valid work can sit behind it.
 	var activity: int = 0
 	var peer_code: int = 0
+	## The receiver kept its current head when it hit backpressure.
+	var receive_blocked: bool = false
+	## True when the current send head failed the capacity check.
+	var send_capacity_blocked: bool = false
+	## Buffered byte reading at that check, including invalid negative readings.
+	var send_blocked_at: int = 0
 
 	func _init(value: int = Code.OK) -> void:
 		code = value
+
+
+## Stock Godot web sockets reject sends that reach their outbound capacity.
+static func stock_web_socket_budget() -> int:
+	if not OS.has_feature("web"):
+		return 0
+	var capacity: int = int(ClassDB.class_get_property_default_value("WebSocketPeer", "outbound_buffer_size"))
+	return maxi(0, capacity - 1)
 
 
 static func valid_options(options: Options) -> bool:

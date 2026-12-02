@@ -49,6 +49,9 @@ func run(host: Node, count: int) -> bool:
 	client.room_joined.connect(func(info: RefCounted) -> void: host.room_infos[0] = info)
 	client.game_data_binary_received.connect(func(_sender: String, _encoding: int, _bytes: PackedByteArray) -> void: host.received_binary += 1)
 	var mode: SDKConfig = client_config(host.endpoint)
+	if host.physical.relay_only:
+		mode.supported_transports = PackedStringArray(["relay"])
+		mode.supported_topologies = PackedStringArray(["relay"])
 	if client.configure(mode) != OK or client.connect_to_server() != OK:
 		return false
 	if not await host._wait(func() -> bool: return client.is_authenticated() and host.infos.size() == 1):
@@ -78,6 +81,7 @@ func run(host: Node, count: int) -> bool:
 	var session: PackedByteArray = PackedByteArray()
 	session.resize(16)
 	session.fill(count)
+	if host.physical.enabled: session = host.clients[0].get_room_id().replace("-", "").hex_decode()
 	for index: int in host.clients.size():
 		var profile: T.Config = T.Config.new()
 		profile.player_count = count
@@ -113,11 +117,69 @@ func run(host: Node, count: int) -> bool:
 	if not await host._wait(
 		func() -> bool:
 			for adapter: Adapter in host.adapters:
-				if adapter.status().route != "mesh":
+				if adapter.status().route != ("relay" if host.physical.relay_only else "mesh"):
 					return false
 			return true
 	):
 		return false
+	if not host.physical.relay_only and not await _connect_mesh(host, count):
+		return false
+	host.stage = "configure_rollback"
+	var observe_donor_history: bool = bool(JavaScriptBridge.eval("window.fortressDropMissing && !window.fortressDropHistoryLost"))
+	for index: int in host.clients.size():
+		var config: Config = Config.new()
+		config.player_count = count
+		config.sync_test = false
+		config.check_distance = 0
+		config.max_snapshot_bytes = 4 + 4 * count
+		if (host.mixed_enabled and not host.physical.enabled) or observe_donor_history:
+			config.replay_max_frames = host.frame_count
+			config.diagnostic_version = "fortress-webrtc-integer-v1"
+			config.diagnostic_seed = "0"
+		config.storage_budget_bytes = 1048576
+		var game: Game = host.timed_game if host.timed_game != null else Game.new(count, JavaScriptBridge.eval("window.fortressCorrupt || false"), 8 if observe_donor_history else 0)
+		host.games.append(game)
+		var peer: Peer = Peer.new()
+		host.peers.append(peer)
+		var handshake: H.Options = H.Options.new()
+		handshake.roundtrips = 1
+		var lifecycle: L.Options = L.Options.new()
+		lifecycle.enabled = host.drop_enabled or not host.ice.mode.is_empty()
+		if host.drop_enabled:
+			lifecycle.disconnect_behavior = L.Disconnect.CONTINUE
+			lifecycle.disconnect_notify_us = 2000000
+			lifecycle.disconnect_timeout_us = 5000000
+			lifecycle.drop_barrier_timeout_us = 4000000
+		var configured: int = host.memberships[index].configure_peer(peer, config, game, handshake, I.Options.new(), lifecycle)
+		if configured != I.Code.OK:
+			host.errors.append("configure_peer_%d" % configured)
+			return false
+		var tokens: Array[PackedByteArray] = []
+		for remote: int in count - 1:
+			tokens.append(host._next_token())
+		host._reset_transport_clock()
+		var begun: int = peer.begin(0, tokens)
+		if begun != I.Code.OK:
+			host.errors.append("begin_%d" % begun)
+			return false
+		if host.physical.relay_only: continue
+		var control_drop: bool = bool(JavaScriptBridge.eval("window.fortressDropMissing || false")) \
+			or bool(JavaScriptBridge.eval("window.fortressDropCommit || false"))
+		var direct: Direct = DropDirect.new() if control_drop else Direct.new()
+		if host.drop_overlap:
+			direct = Overlap.new()
+		host.transports.append(direct)
+		var options: Direct.Options = host._direct_options()
+		var connected_code: int = direct.configure(host.meshes[index], host.memberships[index], host.adapters[index], peer, options)
+		if connected_code != 0:
+			host.errors.append("configure_direct_%d" % connected_code)
+			return false
+	if host.mixed_enabled and not host.mixed.configure(host, mode):
+		return false
+	return true
+
+
+func _connect_mesh(host: Node, count: int) -> bool:
 	host.stage = "connect_mesh"
 	if not await host._wait(
 		func() -> bool:
@@ -149,57 +211,6 @@ func run(host: Node, count: int) -> bool:
 					}
 				)
 			)
-	host.stage = "configure_rollback"
-	var observe_donor_history: bool = bool(JavaScriptBridge.eval("window.fortressDropMissing && !window.fortressDropHistoryLost"))
-	for index: int in host.clients.size():
-		var config: Config = Config.new()
-		config.player_count = count
-		config.sync_test = false
-		config.check_distance = 0
-		config.max_snapshot_bytes = 4 + 4 * count
-		if host.mixed_enabled or observe_donor_history:
-			config.replay_max_frames = host.frame_count
-			config.diagnostic_version = "fortress-webrtc-integer-v1"
-			config.diagnostic_seed = "0"
-		config.storage_budget_bytes = 1048576
-		var game: Game = host.timed_game if host.timed_game != null else Game.new(count, JavaScriptBridge.eval("window.fortressCorrupt || false"), 8 if observe_donor_history else 0)
-		host.games.append(game)
-		var peer: Peer = Peer.new()
-		host.peers.append(peer)
-		var handshake: H.Options = H.Options.new()
-		handshake.roundtrips = 1
-		var lifecycle: L.Options = L.Options.new()
-		lifecycle.enabled = host.drop_enabled or not host.ice.mode.is_empty()
-		if host.drop_enabled:
-			lifecycle.disconnect_behavior = L.Disconnect.CONTINUE
-			lifecycle.disconnect_notify_us = 2000000
-			lifecycle.disconnect_timeout_us = 5000000
-			lifecycle.drop_barrier_timeout_us = 4000000
-		var configured: int = host.memberships[index].configure_peer(peer, config, game, handshake, I.Options.new(), lifecycle)
-		if configured != I.Code.OK:
-			host.errors.append("configure_peer_%d" % configured)
-			return false
-		var tokens: Array[PackedByteArray] = []
-		for remote: int in count - 1:
-			tokens.append(host._next_token())
-		host._reset_transport_clock()
-		var begun: int = peer.begin(0, tokens)
-		if begun != I.Code.OK:
-			host.errors.append("begin_%d" % begun)
-			return false
-		var control_drop: bool = bool(JavaScriptBridge.eval("window.fortressDropMissing || false")) \
-			or bool(JavaScriptBridge.eval("window.fortressDropCommit || false"))
-		var direct: Direct = DropDirect.new() if control_drop else Direct.new()
-		if host.drop_overlap:
-			direct = Overlap.new()
-		host.transports.append(direct)
-		var options: Direct.Options = host._direct_options()
-		var connected_code: int = direct.configure(host.meshes[index], host.memberships[index], host.adapters[index], peer, options)
-		if connected_code != 0:
-			host.errors.append("configure_direct_%d" % connected_code)
-			return false
-	if host.mixed_enabled and not host.mixed.configure(host, mode):
-		return false
 	return true
 
 

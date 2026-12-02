@@ -221,7 +221,7 @@ EXPECTED['res://tests/unit/test_replay_viewer.gd'].update({
     'frame_submit', 'repeat_playback', 'repeat_selection'})
 EXPECTED['res://tests/unit/test_signalfish_relay.gd'] = {
     'golden', 'negotiation', 'pressure', 'atomic', 'ingress', 'receive_budget', 'fences', 'overflow', 'traffic',
-    'sdk_socket_budget', 'addressed_plan', 'addressed_wire_caps', 'addressed_fences', 'addressed_reentry'}
+    'sdk_socket_budget', 'web_socket_budget', 'poll_pressure_causes', 'addressed_plan', 'addressed_wire_caps', 'addressed_fences', 'addressed_reentry'}
 EXPECTED['res://tests/unit/test_signalfish_spectator_relay.gd'] = {
     'startup', 'playback', 'refusal', 'queue_pressure', 'expiry', 'lifetimes', 'configuration', 'busy',
     'blocked_liveness', 'retained_callbacks', 'busy_deadline', 'control_retry', 'control_invalid',
@@ -229,7 +229,7 @@ EXPECTED['res://tests/unit/test_signalfish_spectator_relay.gd'] = {
     'heartbeat_fairness', 'clean_tail_retries', 'post_completion', 'terminal_failures', 'getter_lifetime', 'configure_lifetime', 'obsolete_rows'}
 EXPECTED['res://tests/unit/test_signalfish_spectator_host.gd'] = {
     'startup', 'canonical_playback', 'corrected_drop_history', 'pressure', 'lifetimes', 'configuration', 'reentry', 'history_loss', 'player_coexistence', 'active_requests',
-    'fair_liveness', 'finish_retry', 'callback_lifetimes', 'setup_callbacks'}
+    'fair_liveness', 'finish_retry', 'callback_lifetimes', 'setup_callbacks', 'web_socket_budget'}
 EXPECTED['res://tests/unit/test_peer_session.gd'].add('scheduled_inputs')
 EXPECTED['res://tests/unit/test_peer_session.gd'].add('raised_frontier')
 EXPECTED['res://tests/unit/test_replay_callbacks.gd'].add('failure_kinds')

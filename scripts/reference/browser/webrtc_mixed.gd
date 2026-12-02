@@ -5,8 +5,11 @@ const Relay = preload("res://addons/fortress_rollback/transport/signalfish_relay
 const Fallback = preload("res://addons/fortress_rollback/transport/signalfish_fallback.gd")
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
 const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
+const Physical = preload("webrtc_physical.gd")
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 
+var physical: Physical = Physical.new()
+var relay_only: bool = false
 var relay: Relay = Relay.new()
 var fallback: Fallback = Fallback.new()
 var pending: Array[Peer.Packet] = []
@@ -44,10 +47,12 @@ var final_input: Dictionary = {}
 
 func configure(host: Node, mode: Object) -> bool:
 	uuid = host.memberships[0].local_uuid()
+	relay_only = physical.relay_only
+	if physical.enabled: relay = Physical.ObservedRelay.new()
 	check_residual_pressure = JavaScriptBridge.eval("typeof window.fortressResidualDirectPressure === 'function'")
 	var options: Relay.Options = Relay.Options.new()
 	options.max_packet_bytes = 1024
-	if not JavaScriptBridge.eval("window.fortressMixedDefault || false"):
+	if not physical.enabled and not JavaScriptBridge.eval("window.fortressMixedDefault || false"):
 		options.max_sends_per_poll = 32
 		options.max_receives_per_poll = 32
 	send_budget = options.max_sends_per_poll
@@ -55,9 +60,13 @@ func configure(host: Node, mode: Object) -> bool:
 	if relay.configure(host.clients[0], mode, host.infos[0], host.memberships[0], host.adapters[0], host.peers[0], options) != 0:
 		host.errors.append("mixed_relay_configure")
 		return false
+	if relay_only:
+		_observe_relay(host)
+		return true
 	var controls: Fallback.Options = Fallback.Options.new()
-	controls.fallback_after_us = 50000
-	controls.restore_after_us = 50000
+	if not physical.enabled:
+		controls.fallback_after_us = 50000
+		controls.restore_after_us = 50000
 	if JavaScriptBridge.eval("window.fortressDisableFallback || false"): controls.fallback_after_us = 60000000
 	route_budget = controls.max_routes_per_poll
 	if fallback.configure(host.transports[0], relay, host.memberships[0], host.adapters[0], host.peers[0], controls) != 0:
@@ -133,7 +142,11 @@ func has_pending() -> bool:
 
 ## True when the composed routes hold no queued work and took nothing off the wire.
 func idle() -> bool:
-	return pending.is_empty() and fallback.idle()
+	return pending.is_empty() and (relay.idle() if relay_only else fallback.idle())
+
+
+func routes() -> Array:
+	return [] if relay_only else fallback.status().relay_peers
 
 func service(host: Node) -> bool:
 	_record_bounds()
@@ -151,14 +164,16 @@ func service(host: Node) -> bool:
 		entry.channels[2].close()
 		physical_closed = true
 	if pending.is_empty(): pending = host.peers[0].drain_outbox()
+	if physical.active: physical.before_enqueue(self)
+	var enqueue_code: int = -1
 	if not pending.is_empty():
-		var code: int = fallback.enqueue_batch(pending)
-		if code == Relay.Code.OK:
-			if not host.drop_enabled and host.local_index == 0 and overlap == null and host.peers[0].status().current_frame == 3:
+		enqueue_code = relay.enqueue_batch(pending) if relay_only else fallback.enqueue_batch(pending)
+		if enqueue_code == Relay.Code.OK:
+			if not physical.enabled and not host.drop_enabled and host.local_index == 0 and overlap == null and host.peers[0].status().current_frame == 3:
 				_capture_overlap(host)
 			pending = []
-		elif code != Relay.Code.BACKPRESSURE:
-			host.errors.append("mixed_enqueue_%d" % code)
+		elif enqueue_code != Relay.Code.BACKPRESSURE:
+			host.errors.append("mixed_enqueue_%d" % enqueue_code)
 			return false
 	if overlap != null and not duplicated and host.peers[0].status().current_frame >= 8:
 		var duplicate: Array[Peer.Packet] = [overlap]
@@ -176,7 +191,8 @@ func service(host: Node) -> bool:
 	var blocked_reads: int = -1
 	if host.recording_pressure and retried_inputs.size() < 2 and refused_input.is_empty() and host.peers[0].status().current_frame > 129:
 		blocked_reads = int(JavaScriptBridge.eval("window.fortressRtc.relayPostWrapBlockedReads"))
-	var result: Relay.Result = fallback.poll(host.transport_us, host._next_token)
+	var result: Relay.Result = relay.poll(host.transport_us, host._next_token) if relay_only else fallback.poll(host.transport_us, host._next_token)
+	if physical.active: physical.poll_observed(host, result, enqueue_code)
 	if result.code not in [Relay.Code.OK, Relay.Code.BACKPRESSURE]:
 		host.errors.append("mixed_poll_%d_peer_%d" % [result.code, result.peer_code])
 		return false
@@ -198,12 +214,12 @@ func service(host: Node) -> bool:
 				if current_reads == blocked_reads + 1: _capture_refused_input(host, current_reads)
 	host.sent_packets += result.sent
 	host.received_packets += result.received
-	var state: Dictionary = fallback.status()
+	var relayed: Array = routes()
 	_record_bounds()
-	if not state.relay_peers.is_empty(): switched = true
-	if check_residual_pressure and not _steady_under_direct_pressure(host, state.relay_peers):
+	if not relayed.is_empty(): switched = true
+	if check_residual_pressure and not _steady_under_direct_pressure(host, relayed):
 		return false
-	if switched and state.relay_peers.is_empty(): restored = true
+	if switched and relayed.is_empty(): restored = true
 	var core: RefCounted = host.peers[0].status()
 	if core.confirmed_frame < previous_confirmed or core.current_frame < previous_frame:
 		host.errors.append("mixed_history_reset")
@@ -249,6 +265,11 @@ func _capture_refused_input(host: Node, blocked_read: int) -> void:
 
 
 func _record_bounds() -> void:
+	if relay_only:
+		var queue: Dictionary = relay.status()
+		maximum_relay_pending = maxi(maximum_relay_pending, queue.pending_packets)
+		maximum_relay_received = maxi(maximum_relay_received, queue.received_packets)
+		return
 	var state: Dictionary = fallback.status()
 	maximum_pending = maxi(maximum_pending, state.pending_packets)
 	maximum_relay_pending = maxi(maximum_relay_pending, state.relay.pending_packets)
@@ -290,7 +311,7 @@ func _room_identity(host: Node) -> Dictionary:
 
 
 func report(host: Node = null) -> Dictionary:
-	var value: Dictionary = {"switched": switched, "restored": restored, "relay_peers": fallback.status().relay_peers.size(),
+	var value: Dictionary = {"switched": switched, "restored": restored, "relay_peers": routes().size(),
 		"pressured_peer": pressured_peer if pressured_peer_used_relay else "",
 		"maximum_pending": maximum_pending, "maximum_relay_pending": maximum_relay_pending,
 		"maximum_relay_received": maximum_relay_received, "accepted_binary": accepted_binary, "overlap_packets": overlap_packets,

@@ -25,7 +25,8 @@ from browser.webrtc_drop import check_serial_controls, validate_drop_browser
 from browser.webrtc_drop_donor import check_donor_history_controls, validate_donor_history
 from browser.webrtc_drop_overlap import check_overlap_order_controls, validate_drop_overlap
 from browser.webrtc_recording import engine_identity, validate_recording, validate_pressure
-from browser.webrtc_runner import room_count, run_browser, run_wave
+from browser.webrtc_runner import PHYSICAL_LABELS, room_count, run_browser, run_wave
+from browser.webrtc_physical import validate_physical
 from browser.webrtc_asymmetric import check_asymmetric_controls, validate_asymmetric
 from browser.webrtc_rendered import validate_rendering, validate_stock_template
 from browser.webrtc_matrix import (PAIRS, prepare_firefox, prepare_webkit, validate_identity, validate_webkit_gtk_inputs,
@@ -621,7 +622,7 @@ def main():
     parser.add_argument('--online-example', action='store_true', help='export and drive the shipped two-player online example')
     parser.add_argument('--ice-failure', action='store_true', help='exercise the selected ICE route and its independent controls using local coturn')
     parser.add_argument('--ice-turn-protocol', choices=('udp', 'tcp'), help='browser connection to coturn for --ice-failure (default: udp)')
-    parser.add_argument('--label', action='append', choices=LABELS, help='transport witness label to run; defaults to all, in order')
+    parser.add_argument('--label', action='append', choices=LABELS + PHYSICAL_LABELS, help='transport witness label to run; the physical relay labels are opt-in')
     parser.add_argument('--performance', action='store_true', help='measure clean Chromium gameplay after eight warmup frames')
     parser.add_argument('--plan-replacement', choices=('roundtrip', 'offerer'), help='replace the live two-player plan while retaining its peer object')
     args = parser.parse_args()
@@ -638,7 +639,13 @@ def main():
     turn_tool = shutil.which('turnserver') if args.ice_failure else None
     if args.ice_failure and not turn_tool:
         parser.error('--ice-failure requires coturn on PATH')
-    labels = ['ice-failure'] if args.ice_failure else [label for label in LABELS if label in (args.label or LABELS)]
+    labels = ['ice-failure'] if args.ice_failure else [label for label in LABELS + PHYSICAL_LABELS if label in (args.label or LABELS)]
+    physical = set(PHYSICAL_LABELS).intersection(labels)
+    if physical:
+        if len(physical) != len(PHYSICAL_LABELS):
+            parser.error('physical relay qualification requires held and unthrottled labels together')
+        if args.browser_pair != 'chromium':
+            parser.error('physical relay qualification requires Chromium')
     if args.performance and (args.online_example or args.browser_pair != 'chromium' or labels != ['clean']):
         parser.error('--performance requires --label clean with Chromium')
     if args.plan_replacement and (args.online_example or args.browser_pair != 'chromium' or labels != ['clean'] or args.performance):
@@ -693,7 +700,8 @@ def main():
     serial_labels = {'peer-drop-second-after-ack': 'after-ack', 'peer-drop-second-last-turn': 'last-turn'}
     owned_logs += [f'{version}-{label}-{kind}' for version in versions for label in serial_labels
                    for kind in ('control.json', 'events.log')]
-    owned_logs += [f'{version}-{label}.log' for version in versions for label in serial_labels]
+    owned_logs += [f'{version}-{label}{suffix}.log' for version in versions
+                   for label in (*serial_labels, *PHYSICAL_LABELS) for suffix in ('', '-events')]
     owned_logs += [f'{version}-{label}-control.json' for version in versions
                    for label in ('peer-drop-overlap', 'peer-drop-donor-process', 'recording-asymmetric')]
     if args.ice_failure:
@@ -721,6 +729,10 @@ def main():
                'performance_report': ROOT / 'scripts/reference/browser/webrtc_performance.py', 'import_helper': ROOT / 'scripts/reference/browser/webrtc_import.py',
                'mixed': ROOT / 'scripts/reference/browser/webrtc_mixed.gd',
                'recording': ROOT / 'scripts/reference/browser/webrtc_recording.gd',
+               'physical': ROOT / 'scripts/reference/browser/webrtc_physical.gd',
+               'physical_validator': ROOT / 'scripts/reference/browser/webrtc_physical.py',
+               'physical_controller': ROOT / 'scripts/reference/browser/webrtc_physical.cjs',
+               'relay_queues': ROOT / 'scripts/reference/browser/native_physical_relay.cjs',
                'asymmetric': ROOT / 'scripts/reference/browser/webrtc_asymmetric.gd',
                'asymmetric_validator': ROOT / 'scripts/reference/browser/webrtc_asymmetric.py',
                'asymmetric_controller': ROOT / 'scripts/reference/browser/webrtc_asymmetric.cjs',
@@ -915,7 +927,8 @@ def main():
                     shutil.copytree(sdk / 'addons/signal_fish', project / 'addons/signal_fish')
                     for key, filename in [('host', 'host.gd'), ('generation', 'webrtc_generation.gd'), ('game', 'webrtc_game.gd'), ('setup', 'webrtc_setup.gd'),
                                           ('timed_game', 'webrtc_performance.gd'),
-                                          ('mixed', 'webrtc_mixed.gd'), ('recording', 'webrtc_recording.gd'), ('asymmetric', 'webrtc_asymmetric.gd'),
+                                          ('mixed', 'webrtc_mixed.gd'), ('physical', 'webrtc_physical.gd'), ('recording', 'webrtc_recording.gd'),
+                                          ('asymmetric', 'webrtc_asymmetric.gd'),
                                           ('rendered_scene', 'webrtc_rendered.gd'), ('drop', 'webrtc_drop.gd'),
                                           ('drop_overlap', 'webrtc_drop_overlap.gd'), ('drop_donor', 'webrtc_drop_donor.gd'),
                                           ('clock_test', 'clock_test.gd'), ('clock_fixture', 'clock_fixture.gd'), ('ice_game', 'webrtc_ice.gd')]:
@@ -934,6 +947,7 @@ def main():
                                 'timed_game': project / 'webrtc_performance.gd', 'generation': project / 'webrtc_generation.gd',
                                 'host': project / 'host.gd', 'game': project / 'webrtc_game.gd', 'setup': project / 'webrtc_setup.gd', 'project': project / 'project.godot',
                                 'mixed': project / 'webrtc_mixed.gd', 'recording': project / 'webrtc_recording.gd', 'drop': project / 'webrtc_drop.gd',
+                                'physical': project / 'webrtc_physical.gd',
                                 'asymmetric': project / 'webrtc_asymmetric.gd',
                                 'drop_overlap': project / 'webrtc_drop_overlap.gd', 'drop_donor': project / 'webrtc_drop_donor.gd',
                                 'clock_test': project / 'clock_test.gd', 'clock_fixture': project / 'clock_fixture.gd', 'ice_game': project / 'webrtc_ice.gd',
@@ -1003,6 +1017,8 @@ def main():
                                 if label in serial_labels:
                                     control = check_serial_controls(result, serial_labels[label])
                                     (args.output / f'{version}-{label}-control.json').write_text(json.dumps(control) + '\n')
+                            elif label in PHYSICAL_LABELS:
+                                result = validate_physical(json.loads(output), held=label == 'relay-physical')
                             elif label == 'recording-asymmetric':
                                 result = validate_asymmetric(json.loads(output), recording_engine, pair=pair)
                                 validate_rendering(result, args.render_profile)
@@ -1135,8 +1151,12 @@ def main():
                         'The mixed-close label closes a real unreliable channel at frame four and keeps the affected pair on relay through final confirmation. '
                         'The mixed-restore label verifies original input over relay during the outage and on fresh reciprocal direct channels after replacement. '
                         'Healthy links remain direct in both labels. '
-                        'Disabled fallback fails the gameplay watchdog. Send drops/delays and pressure are synthetic; no WAN/NAT/TURN, '
-                        'native WebRTC, unselected browsers, in-place ICE restart, same-roster generation replacement or sustained relay congestion claim.'}
+                        'Disabled fallback fails the gameplay watchdog. Injected send drops, delays, and buffer pressure apply to their named labels. '
+                        'The matrix does not cover WAN/NAT/TURN, native WebRTC, unselected browsers, in-place ICE restart or same-roster generation replacement.'}
+    if set(PHYSICAL_LABELS).issubset(labels):
+        report['limits'] += (' The paired physical labels measure fixture-owned local TCP holds and healthy controls in the selected Chromium rooms. '
+                             'The held runs track physical socket queues and relay ownership, including a separate sender hold with exact-byte retry. '
+                             'Longer congestion on external networks remains unmeasured.')
     if 'webkit' in pair:
         report['webkit_runtime'] = {'registry_revision': pins['browser']['webkit_revision'], 'playwright_version': browser_versions['webkit'],
                                     'gtk_version': gtk_version, 'gtk_runtime_sha256': gtk_fingerprint}

@@ -77,6 +77,16 @@ func _ownership(context: RefCounted) -> void:
 	context.equal(membership.handshake_message().config.roster, other.handshake_message().config.roster, "canonical core roster")
 	context.equal(membership.handshake_message().config_digest.hex_encode(), "27d8470a909b9d1d", "independent Python SHA256 full-roster/config golden")
 	context.equal(membership.slot(U), 0, "stable UUID order")
+	var remote_identity: PackedByteArray = membership.identity(V)
+	context.equal(membership.uuid_for_remote_identity(remote_identity), V, "reverse lookup uses all eight identity bytes")
+	context.equal(other.uuid_for_remote_identity(remote_identity), "", "local identity cannot route to itself")
+	var extended_identity: PackedByteArray = remote_identity.duplicate()
+	extended_identity.append(0)
+	for invalid_identity: PackedByteArray in [remote_identity.slice(0, 7), extended_identity, other.identity(U)]:
+		context.equal(membership.uuid_for_remote_identity(invalid_identity), "", "wrong width or local identity cannot alias a remote")
+	remote_identity[7] ^= 255
+	context.equal(membership.uuid_for_remote_identity(remote_identity), "", "a changed final byte cannot route")
+	context.equal(membership.uuid_for_remote_identity(membership.identity(V)), V, "a caller cannot rewrite the reverse index")
 	roster[0] = W
 	var exposed: T.Message = membership.handshake_message()
 	exposed.config.roster[0][0] ^= 255

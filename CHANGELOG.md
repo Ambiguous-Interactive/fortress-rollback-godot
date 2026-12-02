@@ -42,6 +42,10 @@
 
 ### Fixed
 
+- Close expired SignalFish room joins before processing buffered room responses.
+
+- Retain SignalFish gameplay and spectator packets until the stock Godot WebSocket has room to send them. [Browser qualification](docs/oracle-replay.md#physical-relay-socket-pressure)
+
 - Fix GDScript online rooms to start over a negotiated relay route or when the direct link is still connecting. [Online setup](docs/online-example.md)
 
 - Fix online room startup to reject a transport that becomes ready at or after the connection deadline.

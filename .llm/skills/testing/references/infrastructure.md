@@ -127,10 +127,13 @@ child to test both checks.
 Exercise cancellation while waiting, during an active worker wave, between process
 spawn and ownership registration, and immediately after registration before body entry.
 Acquisition, registration and body entry must share the cleanup scope. Reap leaders
-and observe descendant retirement before returning host capacity; sending a kill
-signal alone does not prove cleanup. Repeated signals must not interrupt retirement.
-Verify queued work stays fenced and unresolved cleanup produces a failed receipt.
-A negative control that removes retirement observation must fail.
+and observe descendant retirement before returning host capacity. Report signal
+attempt, acceptance and observed retirement separately, with the syscall and the
+last matching PID, start tick and process state. Repeated signals must not interrupt
+retirement. Verify queued work stays fenced and unresolved cleanup produces a
+failed receipt. Exercise both a rejected signal and an accepted send that leaves
+the owned process alive. An unconfirmed target still belongs in the once-only
+cleanup summary with its observed status.
 Linux process-stat reads can raise `ProcessLookupError` after opening a disappearing process. Treat it and `FileNotFoundError` as absence; propagate unrelated errors.
 Parse process-stat metadata as bytes; process command names can contain non-UTF-8 bytes and closing parentheses.
 On Linux, inspect child lists across every `/proc/<pid>/task/*/children`; the main thread's list omits worker-thread launches.
@@ -139,6 +142,8 @@ Keep a copied probe's exact case inventory, native selection, Web host selection
 aligned when extending a shared suite. Platform-specific I/O must assert equivalent
 contracts with equal assertion counts when full native/Web records are compared. Verify preload dependencies are copied;
 exercise the affected probe, since the root unit runner cannot prove its staging.
+Use a relative sibling preload when a fixture runs in both the repository and
+a staged project that moves both scripts to its root. Verify both layouts.
 Before adding arguments to an inherited fixture helper, inspect every override. A signature change can pass the new suite
 while making a different descendant fail to parse; use a separately named helper when call contracts differ.
 Freeze source/helper hashes before staging; verify copied and relocated authored bytes before adapting them.

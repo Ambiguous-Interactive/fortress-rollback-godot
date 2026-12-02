@@ -9,6 +9,7 @@ const SDKMesh = preload("res://addons/signal_fish/webrtc/sf_webrtc_mesh.gd")
 const Membership = preload("res://addons/fortress_rollback/transport/signalfish_membership.gd")
 const Adapter = preload("res://addons/fortress_rollback/transport/signalfish_adapter.gd")
 const Direct = preload("res://addons/fortress_rollback/transport/signalfish_webrtc.gd")
+const Relay = preload("res://addons/fortress_rollback/transport/signalfish_relay.gd")
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
@@ -21,6 +22,7 @@ const DropWitness = preload("res://webrtc_drop.gd")
 const Recording = preload("res://webrtc_recording.gd")
 const Asymmetric = preload("res://webrtc_asymmetric.gd")
 const Ice = preload("res://webrtc_ice.gd")
+const Physical = preload("res://webrtc_physical.gd")
 const Rendered = preload("res://webrtc_rendered.gd")
 const Generation = preload("res://webrtc_generation.gd")
 const FAILURE_SIGNALS: PackedStringArray = ["protocol_error", "server_error", "room_join_failed", "authentication_error", "connection_failed",
@@ -67,6 +69,7 @@ var ice: Ice = Ice.new()
 var asymmetric: Asymmetric = Asymmetric.new()
 var pressure_service_turn: int = 0
 var mixed: Mixed = Mixed.new()
+var physical: Physical = mixed.physical
 var drop_enabled: bool = false
 var history_lost: bool = false
 var history_donor_process: bool = false
@@ -83,6 +86,7 @@ var drop_witness: DropWitness = DropWitness.new()
 # The last service round moved bytes, sent bytes or still holds queued work.
 var _service_had_work: bool = false
 var _rendered: Rendered
+var _physical_snapshot_callback: JavaScriptObject
 var _repeat_poll_evidence: Dictionary = {}
 var _repeat_admitted: Array[Dictionary] = []
 var _capture_repeat_input: bool = false
@@ -98,6 +102,10 @@ func _ready() -> void:
 		_rendered = Rendered.new()
 		_rendered.attach(self)
 	recording_pressure = JavaScriptBridge.eval("window.fortressRecordingPressure || false")
+	physical.enabled = bool(JavaScriptBridge.eval("window.fortressPhysicalRelay || false"))
+	if physical.enabled:
+		_physical_snapshot_callback = JavaScriptBridge.create_callback(_publish_physical_snapshot)
+		JavaScriptBridge.get_interface("window").fortressCapturePhysical = _physical_snapshot_callback
 	ice.mode = JavaScriptBridge.eval("window.fortressIceMode || ''")
 	asymmetric.mode = JavaScriptBridge.eval("window.fortressRecordingAsymmetric || ''")
 	frame_count = 257 if recording_pressure else 40
@@ -116,10 +124,29 @@ func _ready() -> void:
 	endpoint = JavaScriptBridge.eval("window.fortressEndpoint")
 	player_count = int(JavaScriptBridge.eval("window.fortressPlayers"))
 	local_index = int(JavaScriptBridge.eval("window.fortressLocal"))
+	physical.relay_only = physical.enabled and player_count == 2
 	_run.call_deferred()
 
-func _publish(value: Dictionary) -> void:
-	JavaScriptBridge.eval("document.body.dataset.fortressWebrtc = " + JSON.stringify(JSON.stringify(value)))
+func _publish(value: Dictionary, field: String = "fortressWebrtc") -> void:
+	JavaScriptBridge.eval("document.body.dataset.%s = %s" % [field, JSON.stringify(JSON.stringify(value))])
+
+func _publish_physical_snapshot(_arguments: Array) -> void:
+	_publish(_physical_snapshot(), "fortressPhysicalSnapshot")
+
+
+func _physical_snapshot() -> Dictionary:
+	var outbound: Array[Dictionary] = []
+	var inbound: Array[Dictionary] = []
+	for packet: Relay.Outgoing in mixed.relay._pending:
+		outbound.append({"recipient": packet.recipient, "envelope": packet.envelope.hex_encode()})
+	for packet: Relay.Incoming in mixed.relay._received:
+		inbound.append({"sender": packet.sender, "payload": packet.payload.hex_encode()})
+	return {"phase": stage if physical.phase.is_empty() else physical.phase,
+		"cause": null if errors.is_empty() else errors[0], "period": physical.period,
+		"first": physical.first, "held": physical.held, "recovered": physical.recovered, "sender_after": physical.sender_after,
+		"observed": physical.observed, "polls": physical.poll_ordinal, "caller": physical._caller_queue(mixed.pending),
+		"relay": {"status": mixed.relay.status(), "outbound": outbound, "inbound": inbound, "wire_overhead": mixed.relay._wire_overhead}}
+
 
 func _run() -> void:
 	var ok: bool = await Setup.new().run(self, player_count)
@@ -127,7 +154,7 @@ func _run() -> void:
 		local_uuid = clients[0].get_player_id()
 	if repeat_polls_enabled:
 		_repeat_poll_evidence = {"uuid": local_uuid}
-	if restore_pair or not asymmetric.mode.is_empty():
+	if restore_pair or not asymmetric.mode.is_empty() or physical.enabled:
 		JavaScriptBridge.eval("document.body.dataset.fortressUuid = " + JSON.stringify(local_uuid))
 	if ok: ok = await _play(player_count)
 	if ok and _rendered != null:
@@ -151,6 +178,7 @@ func _run() -> void:
 			if ok and (not await _wait_room_teardown() or (drop_overlap and not _healthy())):
 				ok = false
 	elif ok or control:
+		if physical.enabled: stage = "teardown"
 		JavaScriptBridge.eval("document.body.dataset.fortressGameplayDone = 'true'")
 		# The departing pages stop servicing their endpoint so the survivor's
 		# disconnect timer sees the loss; they still wait for the shared teardown.
@@ -171,11 +199,18 @@ func _run() -> void:
 	if not records.is_empty() and not asymmetric.mode.is_empty():
 		# The healthy endpoint may admit another relay input while waiting for teardown.
 		records[0]["mixed"] = mixed.report()
+	var terminal_physical: Dictionary = {}
+	if physical.enabled:
+		terminal_physical = _physical_snapshot()
+		_publish(terminal_physical, "fortressPhysicalSnapshot")
+		JavaScriptBridge.eval("window.fortressCapturePhysical = null")
 	await _cleanup(ok and not _repeat_poll_evidence.is_empty())
 	if not ok or not errors.is_empty():
-		_publish({"passed": false, "failure": {"players": player_count, "stage": stage, "local_index": local_index,
-			"hold_ms": hold_ms, "uuid": local_uuid,
-			"errors": errors, "peer_failures": peer_failures, "records": records}})
+		var failure: Dictionary = {"players": player_count, "stage": stage, "local_index": local_index,
+			"hold_ms": hold_ms, "uuid": local_uuid, "errors": errors, "peer_failures": peer_failures, "records": records}
+		if not terminal_physical.is_empty():
+			failure["physical"] = terminal_physical
+		_publish({"passed": false, "failure": failure})
 		return
 	_publish({"passed": true, "records": records, "binary_receives": received_binary})
 
@@ -208,10 +243,17 @@ func _play(count: int) -> bool:
 	JavaScriptBridge.eval("document.body.dataset.fortressHandshakeReady = 'true'")
 	if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressFirstStepReady || false"), true): return false
 	stage = "gameplay"
-	games[0].capture_callbacks = not asymmetric.mode.is_empty()
+	games[0].capture_callbacks = physical.enabled or not asymmetric.mode.is_empty()
 	JavaScriptBridge.eval("window.fortressFaultActive = true")
 	for frame: int in frame_count:
-		if frame < asymmetric.cursor: continue
+		if frame < asymmetric.cursor or frame < physical.cursor: continue
+		if physical.enabled and frame == 4:
+			physical.phase = "close_direct_pair"
+			if not physical.close_pair(self): return false
+			physical.phase = ""
+		if physical.enabled and frame == Physical.BASE:
+			if not await physical.run(self): return false
+			continue
 		if restore_pair and frame == 16 and not await mixed.wait_for_restoration(self):
 			return false
 		if asymmetric.is_phase(frame):
@@ -272,14 +314,18 @@ func _play(count: int) -> bool:
 	var minimum_confirmed: int = 2147483647
 	for index: int in clients.size():
 		minimum_confirmed = mini(minimum_confirmed, peers[index].status().confirmed_frame)
-		if peers[index].status().confirmed_frame < frame_count - 2: return false
+		if peers[index].status().confirmed_frame < frame_count - 2:
+			if physical.enabled: errors.append("physical_final_confirmation")
+			return false
 		for frame: int in range(1, frame_count - 1):
 			var expected: PackedByteArray = _expected(frame, count)
-			if games[index].history.get(frame) != expected: return false
+			if games[index].history.get(frame) != expected:
+				if physical.enabled: errors.append("physical_final_prefix_%d" % frame)
+				return false
 			comparisons += 1
 	if not _healthy(true): return false
 	var recording: Dictionary = {}
-	if mixed_enabled:
+	if mixed_enabled and not physical.enabled:
 		recording = await Recording.new().run(self, count)
 		if recording.is_empty() or not _healthy(true): return false
 	if restore_pair and not mixed.check_restoration_identity(self): return false
@@ -290,7 +336,9 @@ func _play(count: int) -> bool:
 		row["ice_confirmed"] = ice.canonical_history(self, frame_count - 2)
 	if not _repeat_poll_evidence.is_empty():
 		row["repeat_polls"] = _repeat_poll_evidence
-	if mixed_enabled:
+	if physical.enabled:
+		row["physical"] = physical.report(self)
+	elif mixed_enabled:
 		row["recording"] = recording
 	if not asymmetric.mode.is_empty():
 		row["asymmetric"] = asymmetric.phases
@@ -476,11 +524,11 @@ func _service() -> bool:
 				errors.append("recording_service_recovery_%d" % recovery.code)
 				return false
 		if mixed_enabled:
-			var routes: Array = mixed.fallback.status().relay_peers
+			var routes: Array = mixed.routes()
 			var traffic: int = sent_packets + received_packets
 			if not mixed.service(self): return false
 			# A refused packet is still traffic, so a busy route keeps the whole bounded batch.
-			_service_had_work = _service_had_work or not mixed.idle() or mixed.fallback.status().relay_peers != routes \
+			_service_had_work = _service_had_work or not mixed.idle() or mixed.routes() != routes \
 				or sent_packets + received_packets > traffic
 		else:
 			var measured: bool = not _performance_row.is_empty()
@@ -563,7 +611,11 @@ func _healthy(final: bool = false) -> bool:
 		if clients[index].get_player_id() != memberships[index].local_uuid() or clients[index].get_room_id() != room_infos[index].room_id:
 			errors.append("sdk_identity_lifetime")
 			return false
-		if adapters[index].status().route != "mesh" or transports[index].status().code != 0:
+		if physical.relay_only:
+			if adapters[index].status().route != "relay" or mixed.relay.status().code != 0:
+				errors.append("relay_status")
+				return false
+		elif adapters[index].status().route != "mesh" or transports[index].status().code != 0:
 			errors.append("direct_status_%s_%d" % [adapters[index].status().route, transports[index].status().code])
 			return false
 		if final and peers[index].network_status().state != "running":

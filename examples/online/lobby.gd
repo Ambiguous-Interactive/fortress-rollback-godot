@@ -10,6 +10,7 @@ const SDK_PATH: String = "res://addons/signal_fish/signal_fish_client.gd"
 const SDK_ERROR_CODES_PATH: String = "res://addons/signal_fish/protocol/sf_error_codes.gd"
 const CONFIG_PATH: String = "res://addons/signal_fish/signal_fish_config.gd"
 const MESH_PATH: String = "res://addons/signal_fish/webrtc/sf_webrtc_mesh.gd"
+const JOIN_TIMEOUT_US: int = 30_000_000
 const START_TIMEOUT_US: int = 30_000_000
 const MESH_START_GRACE_US: int = 3_000_000
 const MESH_LEAVE_WAIT_US: int = 2_000_000
@@ -151,7 +152,7 @@ func _connect_room(endpoint: String, player_name: String, room: String, now_us: 
 	_info = null
 	_epoch = now_us
 	_last_now = now_us
-	_deadline = now_us + 30000000
+	_deadline = now_us + JOIN_TIMEOUT_US
 	_mesh_start_after = -1
 	_connect_callbacks()
 	var revision: int = _connection_revision
@@ -286,9 +287,14 @@ func _tick(now_us: int, buttons: int) -> void:
 		_fail(game_match.failure)
 		_finish_cleanup()
 		return
-	if state == "starting" and now_us >= _deadline:
-		_fail("Transport connection timed out. Check your endpoint and ICE configuration.")
-		return
+	if now_us >= _deadline:
+		match state:
+			"connecting", "joining":
+				_fail("Connection or room join timed out.")
+				return
+			"starting":
+				_fail("Transport connection timed out. Check your endpoint and ICE configuration.")
+				return
 	var revision: int = _connection_revision
 	_poll_client()
 	if revision != _connection_revision or state in ["failed", "quiesced"]:
@@ -316,9 +322,6 @@ func _tick(now_us: int, buttons: int) -> void:
 			_fail("Room join failed (%d)." % code)
 		if state == "failed":
 			return
-	if state in ["connecting", "joining"] and now_us >= _deadline:
-		_fail("Connection or room join timed out.")
-		return
 	if has_readied:
 		var route: String = game_match.adapter.status().route
 		if revision != _connection_revision:

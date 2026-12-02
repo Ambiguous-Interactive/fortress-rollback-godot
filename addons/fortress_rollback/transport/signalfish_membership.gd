@@ -7,6 +7,7 @@ const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd
 const Config = preload("res://addons/fortress_rollback/core/config.gd")
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
+const IDENTITY_BYTES: int = 8
 
 var _local: String = ""
 var _roster: PackedStringArray = PackedStringArray()
@@ -15,6 +16,7 @@ var _incarnation: PackedByteArray = PackedByteArray()
 var _profile: T.Config = null
 var _digest: PackedByteArray = PackedByteArray()
 var _ids: Dictionary = {}
+var _identity_uuids: Dictionary = {}
 var _godot_ids: Dictionary = {}
 
 
@@ -35,13 +37,14 @@ func configure(local_uuid: String, roster: PackedStringArray, session_id: Packed
 	for uuid: String in sorted:
 		if not valid_uuid(uuid) or identities.has(uuid):
 			return ERR_INVALID_DATA
-		var identity: PackedByteArray = uuid.sha256_buffer().slice(0, 8)
+		var identity: PackedByteArray = uuid.sha256_buffer().slice(0, IDENTITY_BYTES)
 		var godot_id: int = uuid_to_peer_id(uuid)
-		if numeric.has(godot_id) or core.has(identity.hex_encode()):
+		var identity_key: int = identity.decode_s64(0)
+		if numeric.has(godot_id) or core.has(identity_key):
 			return ERR_ALREADY_EXISTS
 		identities[uuid] = identity
 		numeric[godot_id] = uuid
-		core[identity.hex_encode()] = uuid
+		core[identity_key] = uuid
 	if not identities.has(local_uuid):
 		return ERR_INVALID_DATA
 	var owned: T.Config = _copy_profile(profile)
@@ -73,6 +76,7 @@ func configure(local_uuid: String, roster: PackedStringArray, session_id: Packed
 	_profile = owned
 	_digest = _sha256(canonical).slice(0, 8)
 	_ids = identities
+	_identity_uuids = core
 	_godot_ids = numeric
 	return OK
 
@@ -115,6 +119,13 @@ func slot(uuid: String) -> int:
 
 func identity(uuid: String) -> PackedByteArray:
 	return _ids[uuid].duplicate() if _ids.has(uuid) else PackedByteArray()
+
+
+func uuid_for_remote_identity(identity_bytes: PackedByteArray) -> String:
+	if identity_bytes.size() != IDENTITY_BYTES:
+		return ""
+	var uuid: String = _identity_uuids.get(identity_bytes.decode_s64(0), "")
+	return "" if uuid == _local else uuid
 
 
 func uuid_for_peer_id(peer_id: int) -> String:

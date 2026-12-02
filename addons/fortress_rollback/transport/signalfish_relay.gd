@@ -50,6 +50,7 @@ var _remote_wire_uuids: Dictionary = {}
 var _pending: Array[Outgoing] = []
 var _addressed_revision: int = -1
 var _wire_overhead: int = 0
+var _web_socket_budget: int = Types.stock_web_socket_budget()
 var _received: Array[Incoming] = []
 var _pending_bytes: int = 0
 var _received_bytes: int = 0
@@ -156,19 +157,17 @@ func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 		return Code.TOO_LARGE
 	var needed: int = 0
 	var destinations: Array[String] = []
+	var limit: int = packet_limit()
 	for packet: Peer.Packet in packets:
 		if packet == null or packet.bytes.is_empty():
 			return Code.INVALID_ARGUMENT
-		if packet.bytes.size() > _options.max_packet_bytes:
+		if packet.bytes.size() > limit:
 			return Code.TOO_LARGE
 		needed += Envelope.HEADER_BYTES + packet.bytes.size() + _wire_overhead
 		if needed > _options.max_pending_bytes:
 			return Code.TOO_LARGE
-		var uuid: String = ""
-		for member: String in _membership.roster():
-			if _membership.identity(member) == packet.to:
-				uuid = member
-		if uuid.is_empty() or uuid == _membership.local_uuid():
+		var uuid: String = _membership.uuid_for_remote_identity(packet.to)
+		if uuid.is_empty():
 			return Code.WRONG_SOURCE
 		destinations.append(uuid)
 	if packets.size() > _options.max_pending_packets - _pending.size() or needed > _options.max_pending_bytes - _pending_bytes:
@@ -234,7 +233,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 		_receive_token = null
 		_receive_token_ready = false
 		result.received += 1
-	var receive_pressure: bool = result.code == Code.BACKPRESSURE
+	result.receive_blocked = result.code == Code.BACKPRESSURE
 	if result.code in [Code.OK, Code.BACKPRESSURE]:
 		for _index: int in mini(_options.max_sends_per_poll, _pending.size()):
 			result.code = _gate()
@@ -262,7 +261,11 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 				result.code = Code.INCOMPATIBLE_MODE
 				break
 			var socket_budget: int = mini(_options.max_socket_buffered_bytes, config.get("max_buffered_bytes"))
+			if _web_socket_budget > 0:
+				socket_budget = mini(socket_budget, _web_socket_budget)
 			if buffered < 0 or socket_budget < send_size or buffered > socket_budget - send_size:
+				result.send_capacity_blocked = true
+				result.send_blocked_at = buffered
 				result.code = Code.BACKPRESSURE
 				break
 			var bytes: PackedByteArray = pending.envelope.duplicate()
@@ -281,7 +284,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 				if sent != ERR_BUSY:
 					_failure = result.code
 				break
-	if receive_pressure and result.code == Code.OK:
+	if result.receive_blocked and result.code == Code.OK:
 		result.code = Code.BACKPRESSURE
 	# The SDK hands frames over between polls, so this poll reports the window's arrivals.
 	result.activity = _traffic
@@ -440,4 +443,8 @@ func matches_packet_receiver(membership: Membership, adapter: Adapter, receive_p
 
 
 func packet_limit() -> int:
-	return 0 if _options == null else _options.max_packet_bytes
+	if _options == null:
+		return 0
+	if _web_socket_budget > 0:
+		return clampi(_web_socket_budget - Envelope.HEADER_BYTES - _wire_overhead, 0, _options.max_packet_bytes)
+	return _options.max_packet_bytes

@@ -4,6 +4,7 @@ import copy
 import inspect
 import json
 import hashlib
+import io
 import os
 from pathlib import Path
 import re
@@ -120,6 +121,17 @@ def mixed_evidence():
 
 
 class BrowserWebRtcEvidenceControls(unittest.TestCase):
+    def test_physical_qualification_requires_the_held_and_unthrottled_pair(self):
+        with tempfile.TemporaryDirectory() as directory:
+            arguments = ['probe', '--server', 'server', '--server-source', 'source',
+                         '--build-receipt', 'build.json', '--output', directory]
+            for label in probe.PHYSICAL_LABELS:
+                with patch.object(sys, 'argv', arguments + ['--label', label]), patch.object(sys, 'stderr', io.StringIO()) as errors:
+                    with self.assertRaises(SystemExit) as stopped:
+                        probe.main()
+                    self.assertEqual(stopped.exception.code, 2)
+                    self.assertIn('requires held and unthrottled labels together', errors.getvalue())
+
     def test_mixed_pressure_requires_a_remote_seated_identity(self):
         for attributed_peer in ('', '00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000009'):
             result = mixed_evidence()

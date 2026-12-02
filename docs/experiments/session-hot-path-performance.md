@@ -691,3 +691,58 @@ The [modeled fleet pressure workload](../reference/p2p-fleet.md#eight-independen
 provides the separate bandwidth-limited stall and retention comparison.
 It reaches the same 154-row canonical prefix with or without the shaped
 link. The live receipt waits and modeled pressure cover different workloads.
+
+## Frozen destination lookup under pressure
+
+The transport coordinator orders queued packets by a rotating roster cursor.
+The direct, relay and fallback paths resolve outgoing identities through the
+same frozen membership index. The index reuses the complete eight-byte
+identity checked for collisions at configuration. Its integer keys are local
+to the process. Packets still carry the original bytes. [Godot byte-array API](https://docs.godotengine.org/en/4.3/classes/class_packedbytearray.html#class-packedbytearray-method-decode-s64)
+
+Compare with baseline `f1999203055a037a250388e67f49cdd6424442c7`. Use the same
+[benchmark](../../scripts/benchmark_signalfish_fallback.gd) for both checkouts.
+Choose an available CPU on the same host and run both Godot pins.
+
+```sh
+root=$PWD
+base=$root/.cache/worktrees/session325-benchmark-base
+git worktree add --detach "$base" f1999203
+mkdir -p progress
+(
+  set -e
+  for pin in 4.3 4.7.2; do
+    editor="$root/.cache/reference/editors/$pin/Godot_v$pin-stable_linux.arm64"
+    for pair in 1 2 3 4; do
+      order=(baseline indexed)
+      if (( pair % 2 == 0 )); then order=(indexed baseline); fi
+      for variant in "${order[@]}"; do
+        checkout=$root
+        if [[ $variant == baseline ]]; then checkout=$base; fi
+        printf 'pin=%s pair=%s variant=%s\n' "$pin" "$pair" "$variant"
+        taskset -c 13 "$editor" --headless --path "$checkout" \
+          --script "$root/scripts/benchmark_signalfish_fallback.gd"
+      done
+    done
+  done
+) > progress/session-325-route-benchmark-alternating.log 2>&1
+```
+
+The benchmark fills the default 128-packet coordinator queue. Each measured
+sample spans 256 roster rotations after 32 warm-up turns. It verifies 32,768
+ordered packet values outside every timed sample. The receipt records the
+execution order and raw timings in capture order. Each variant and room size
+has 28 samples on each engine. The table reports median and range in µs.
+The receipt SHA-256 is `ece1e9a6112e09c6c56c79f7831780aca7510a7938abd6c327ebba433e47368d`.
+
+| Godot | Room size | Baseline µs | Indexed µs | Ordered sequence SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| 4.3 | 2 | 55,191 (53,038–57,633) | 19,030 (18,285–20,990) | `1cf81ed555ba2620a42b553c1a1f5cdde505a625fdd2eb43042500fc2ed63f6f` |
+| 4.3 | 4 | 156,909 (152,236–166,240) | 36,378 (34,554–37,997) | `beae96b71d81576f97aa9b50c5557325fda9a34cc9a0493d4f3dec5658e432fc` |
+| 4.3 | 8 | 500,556 (493,680–516,810) | 66,468 (64,739–70,562) | `f949ed5471a4e6294135dcc724feb04839687289dd66577c3e6bd7382670fa5f` |
+| 4.7.2 | 2 | 46,349 (45,142–48,626) | 17,218 (16,498–18,159) | `1cf81ed555ba2620a42b553c1a1f5cdde505a625fdd2eb43042500fc2ed63f6f` |
+| 4.7.2 | 4 | 134,074 (130,224–139,612) | 32,050 (30,864–32,935) | `beae96b71d81576f97aa9b50c5557325fda9a34cc9a0493d4f3dec5658e432fc` |
+| 4.7.2 | 8 | 433,426 (421,597–446,631) | 60,614 (58,728–63,213) | `f949ed5471a4e6294135dcc724feb04839687289dd66577c3e6bd7382670fa5f` |
+
+The measured interval is queue ordering. Complete frame latency and allocation
+counts require their own measurements.

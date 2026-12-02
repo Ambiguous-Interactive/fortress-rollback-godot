@@ -99,7 +99,7 @@ func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 			return Code.INVALID_ARGUMENT
 		if packet.bytes.size() > mini(_direct.packet_limit(), _relay.packet_limit()):
 			return Code.TOO_LARGE
-		if _uuid(packet.to).is_empty():
+		if _membership.uuid_for_remote_identity(packet.to).is_empty():
 			return Code.WRONG_SOURCE
 		needed += packet.bytes.size()
 		if needed > _options.max_pending_bytes:
@@ -129,7 +129,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 	var direct_batch: Array[Peer.Packet] = []
 	var work: int = 0
 	for packet: Peer.Packet in _fair_pending():
-		var uuid: String = _uuid(packet.to)
+		var uuid: String = _membership.uuid_for_remote_identity(packet.to)
 		if _failure != Code.OK or work >= _options.max_routes_per_poll or blocked.has(uuid):
 			remaining.append(packet)
 			continue
@@ -157,8 +157,8 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 	_pending = remaining
 	var direct_result: Relay.Result = _direct.poll(now_us, next_token_factory)
 	for index: int in direct_result.sent:
-		_unavailable_since.erase(_uuid(direct_batch[index].to))
-	var refused: String = _uuid(_direct.refused_destination())
+		_unavailable_since.erase(_membership.uuid_for_remote_identity(direct_batch[index].to))
+	var refused: String = _membership.uuid_for_remote_identity(_direct.refused_destination())
 	if not refused.is_empty() and not _unavailable_since.has(refused):
 		_unavailable_since[refused] = now_us
 	var reclaimed: Array[Peer.Packet] = _direct.reclaim_pending()
@@ -228,16 +228,9 @@ func _gate() -> int:
 	return _failure
 
 
-func _uuid(identity: PackedByteArray) -> String:
-	for uuid: String in _membership.roster():
-		if uuid != _membership.local_uuid() and _membership.identity(uuid) == identity:
-			return uuid
-	return ""
-
-
 func _has_pending(uuid: String) -> bool:
 	for packet: Peer.Packet in _pending:
-		if _uuid(packet.to) == uuid:
+		if _membership.uuid_for_remote_identity(packet.to) == uuid:
 			return true
 	return false
 
@@ -274,7 +267,7 @@ func _fair_pending() -> Array[Peer.Packet]:
 	for offset: int in roster.size():
 		var uuid: String = roster[(_route_cursor + offset) % roster.size()]
 		for packet: Peer.Packet in _pending:
-			if _uuid(packet.to) == uuid:
+			if _membership.uuid_for_remote_identity(packet.to) == uuid:
 				ordered.append(packet)
 	_route_cursor = (_route_cursor + 1) % roster.size()
 	return ordered
