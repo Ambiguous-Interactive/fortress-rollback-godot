@@ -7,6 +7,7 @@ const Fixtures = preload("res://tests/unit/test_signalfish_membership.gd")
 const Membership = preload("res://addons/fortress_rollback/transport/signalfish_membership.gd")
 const Adapter = preload("res://addons/fortress_rollback/transport/signalfish_adapter.gd")
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
+const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 const U: String = Fixtures.U
 const V: String = Fixtures.V
@@ -15,7 +16,7 @@ const W: String = Fixtures.W
 
 func cases() -> PackedStringArray:
 	return PackedStringArray(["golden", "negotiation", "pressure", "atomic", "ingress", "receive_budget", "fences", "overflow", "traffic",
-		"sdk_socket_budget", "web_socket_budget", "addressed_plan", "addressed_wire_caps", "addressed_fences", "addressed_reentry"])
+		"sdk_socket_budget", "web_socket_budget", "poll_pressure_causes", "addressed_plan", "addressed_wire_caps", "addressed_fences", "addressed_reentry"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -30,6 +31,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_sdk_socket_budget(context)
 		"web_socket_budget":
 			_web_socket_budget(context)
+		"poll_pressure_causes":
+			_poll_pressure_causes(context)
 		"atomic":
 			_atomic(context)
 		"ingress":
@@ -208,6 +211,35 @@ func _web_socket_budget(context: RefCounted) -> void:
 	context.equal(relay.enqueue_batch([packet]), Relay.Code.TOO_LARGE, "an impossible web frame stays with the caller")
 	context.equal(relay.status().pending_bytes, 0, "refused admission owns no bytes")
 	_destroy(fixture)
+
+
+# Value: protects=pressure attribution during partial sends; fails_when=receive pressure or a full second head erases successful sends; seam=SDK poll
+func _poll_pressure_causes(context: RefCounted) -> void:
+	var complete: Array = [{"player_id": V, "epoch": 2}, {"player_id": W, "epoch": 3}]
+	for socket_pressure: bool in [false, true]:
+		var client: AddressedClient = AddressedClient.new()
+		var controls: Relay.Options = _addressed_controls()
+		var fixture: Dictionary = _addressed_fixture(context, client, complete, controls)
+		var relay: Relay = fixture.relay
+		var socket_limit: int = fixture.config.max_buffered_bytes
+		if socket_pressure:
+			client.on_send = func() -> void: client.transport.buffered = socket_limit
+		else:
+			relay.detach()
+			var receive: Callable = func(_sender: String, _bytes: PackedByteArray) -> int: return I.Code.BACKPRESSURE
+			context.equal(relay.configure_packet_receiver(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, receive, controls),
+				Relay.Code.OK, "configure a receiver that retains its input")
+			var session: PackedByteArray = fixture.membership.handshake_message().session_id
+			client.game_data_binary_received.emit(V, 1, Envelope.encode(session, V, U, PackedByteArray([7])))
+		context.equal(relay.enqueue_batch([_packet(fixture, 9), _packet(fixture, 10)]), Relay.Code.OK, "own two sends")
+		var result: Relay.Result = relay.poll(0)
+		context.equal(result.code, Relay.Code.BACKPRESSURE, "both causes produce backpressure")
+		context.equal(result.sent, 1 if socket_pressure else 2, "accepted sends count even under pressure")
+		context.equal(result.receive_blocked, not socket_pressure, "receive pressure leaves its FIFO head")
+		context.equal(result.send_blocked_at, socket_limit if socket_pressure else -1, "only the capacity guard records the observed buffer")
+		context.equal(relay.status().pending_packets, int(socket_pressure), "the refusal leaves only the second send")
+		context.equal(relay.status().received_packets, int(not socket_pressure), "the blocked receive remains owned")
+		_destroy(fixture)
 
 
 func _atomic(context: RefCounted) -> void:

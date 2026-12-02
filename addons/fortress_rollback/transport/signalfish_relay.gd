@@ -233,7 +233,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 		_receive_token = null
 		_receive_token_ready = false
 		result.received += 1
-	var receive_pressure: bool = result.code == Code.BACKPRESSURE
+	result.receive_blocked = result.code == Code.BACKPRESSURE
 	if result.code in [Code.OK, Code.BACKPRESSURE]:
 		for _index: int in mini(_options.max_sends_per_poll, _pending.size()):
 			result.code = _gate()
@@ -264,6 +264,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 			if _web_socket_budget > 0:
 				socket_budget = mini(socket_budget, _web_socket_budget)
 			if buffered < 0 or socket_budget < send_size or buffered > socket_budget - send_size:
+				result.send_blocked_at = maxi(-1, buffered)
 				result.code = Code.BACKPRESSURE
 				break
 			var bytes: PackedByteArray = pending.envelope.duplicate()
@@ -282,7 +283,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 				if sent != ERR_BUSY:
 					_failure = result.code
 				break
-	if receive_pressure and result.code == Code.OK:
+	if result.receive_blocked and result.code == Code.OK:
 		result.code = Code.BACKPRESSURE
 	# The SDK hands frames over between polls, so this poll reports the window's arrivals.
 	result.activity = _traffic

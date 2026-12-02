@@ -61,6 +61,10 @@ class Result:
 	## A refused item is still traffic: valid work can sit behind it.
 	var activity: int = 0
 	var peer_code: int = 0
+	## The receiver kept its current head when it hit backpressure.
+	var receive_blocked: bool = false
+	## Buffered bytes observed at the send-capacity refusal, or -1 when absent.
+	var send_blocked_at: int = -1
 
 	func _init(value: int = Code.OK) -> void:
 		code = value

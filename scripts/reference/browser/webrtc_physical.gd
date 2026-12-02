@@ -26,11 +26,15 @@ var inbox_before: Array[int] = []
 class ObservedRelay extends Relay:
 	var poll_code: int = Relay.Code.OK
 	var poll_received: int = 0
+	var receive_blocked: bool = false
+	var send_blocked_at: int = -1
 
 	func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Result:
 		var result: Relay.Result = super.poll(now_us, next_token_factory)
 		poll_code = result.code
 		poll_received = result.received
+		receive_blocked = result.receive_blocked
+		send_blocked_at = result.send_blocked_at
 		return result
 
 
@@ -139,12 +143,12 @@ func poll_observed(host: Node, result: Relay.Result, enqueue_code: int) -> void:
 		"relay_in": [queue.received_packets, queue.received_bytes], "coordinator": [fallback.get("pending_packets", 0), fallback.get("pending_bytes", 0)],
 		"routes": fallback.get("relay_peers", []), "buffered": host.clients[0].transport.get_buffered_amount(),
 		"code": result.code, "enqueue_code": enqueue_code, "relay_code": relay.poll_code, "relay_sent": relay._sent,
-		"relay_received": relay.poll_received, "head": head, "send_size": send_size,
-		"wire_overhead": relay._wire_overhead, "socket_budget": relay._web_socket_budget}
-	if period == "sender" and host.local_index == 1 and relay.poll_code == Relay.Code.BACKPRESSURE and send_size > 0 and sample.buffered + send_size > relay._web_socket_budget:
+		"relay_received": relay.poll_received, "head": head, "send_size": send_size, "receive_blocked": relay.receive_blocked,
+		"send_blocked_at": relay.send_blocked_at, "wire_overhead": relay._wire_overhead, "socket_budget": relay._web_socket_budget}
+	if period == "sender" and host.local_index == 1 and relay.send_blocked_at >= 0:
 		_mark("SenderRefused")
 	poll_ordinal += 1
-	if not observed.is_empty() and sample == observed[-1].sample:
+	if relay._sent == 0 and not observed.is_empty() and sample == observed[-1].sample:
 		observed[-1].last = poll_ordinal
 	elif observed.size() < 512:
 		observed.append({"first": poll_ordinal, "last": poll_ordinal, "sample": sample})
