@@ -143,6 +143,8 @@ Application presentation hooks can run after driver guards release. Hold shared 
 exercise immediate and delayed final-tail effects, including cancellation followed by reentry, and return the terminal cause.
 Observe reentrant control state inside the callback; an outer reset can erase a transient mutation before the final assertion.
 Destructive event drains share that guard so one completion handler cannot consume cancellation before later handlers observe it.
+Keep a terminated step's result separate from its diagnostic cause. Exercise cancellation with both a dispatch-rejection reason
+and a waiting reason. The recursive attempt remains busy and the outer step publishes its terminal completion.
 Apply callback termination checks to paused validation and checkpoint restoration too.
 Cancellation retains the exposed playback frame as its first-cause diagnostic; a failed checkpoint restore identifies the attempted cached frame.
 Track their active bounded readers/writers so termination expires them. Recheck the

@@ -72,11 +72,13 @@ def validate(result, *, version, editor, browser, module, revision):
             raise ValueError("Web sync lacks the complete forward and two-frame restore evidence")
     expected = []
     for control, reason, failure, kind, step, expired in (
+            ("cancel_busy", "active game work", 1, 1, 3, True),
             ("prng", "state checksum mismatch", 2, -1, 4, False),
             ("event", "state checksum mismatch", 2, -1, 4, False),
             ("load", "game callback failed", 1, 1, 3, False),
             ("cancel", "terminated", 1, 1, 3, True)):
-        expected.append({"control": control, "result": reason, "retry_code": reason, "failure_frame": failure,
+        result_code = "terminated" if control.startswith("cancel") else reason
+        expected.append({"control": control, "result": result_code, "reason": reason, "retry_code": "terminated", "failure_frame": failure,
                          "kind": kind, "step": step, "before": step, "after": step, "confirmed": step - 1,
                          "expired": expired, "loads": [1], "saves": [0, 1, 2, 2, 3] if step == 4 else [0, 1, 2],
                          "advances": [0, 1, 2, 1, 2, 3] if step == 4 else [0, 1, 2]})
@@ -172,7 +174,7 @@ def main():
         partial.replace(receipt)
     runs = result["browser"]["runs"]
     print(f"Godot {args.version} Chromium: 2 and 8 slots twice, {runs[0]['frames']} forward frames and "
-          f"{len(runs[0]['loads'])} restores per run, four terminal controls passed")
+          f"{len(runs[0]['loads'])} restores per run, {len(result['browser']['controls'])} terminal controls passed")
 
 
 if __name__ == "__main__":

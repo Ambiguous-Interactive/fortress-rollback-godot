@@ -644,11 +644,11 @@ func complete_request(batch_id: int, request_id: int, callback_ok: bool, checksu
 		var advanced: bool = _target > _current
 		_current = _target
 		_batch = null
-		_replay_repair_frame = -1
 		if advanced:
 			for player: int in _config.local_players:
 				_samples[player] = PackedByteArray()
 		_record_replay()
+		_replay_repair_frame = -1
 		if _capturing_replay_boundary:
 			_replay._terminal_checksum = _history.inspect(_current).checksum
 			_replay._format_version = Replay.TERMINAL_VERSION
@@ -738,7 +738,12 @@ func _record_replay() -> void:
 	var saved: Dictionary = {}
 	if _config.checksums_enabled:
 		for entry: Dictionary in _history.retained_checksums():
-			saved[entry.frame] = entry.checksum
+			var frame: int = entry.frame
+			if frame >= _replay.frame_count():
+				saved[frame] = entry.checksum
+			elif _replay_repair_frame >= 0 and frame > _replay_repair_frame:
+				# The state at the rollback boundary precedes the first corrected input.
+				_replay._fill_input_checksum(frame, entry.checksum)
 	for frame: int in range(_replay.frame_count(), last + 1):
 		var row: PackedByteArray = PackedByteArray()
 		var neutral: PackedByteArray = PackedByteArray()

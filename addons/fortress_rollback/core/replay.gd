@@ -466,6 +466,14 @@ func _freeze_player(player: int, cut: int, value: PackedByteArray) -> void:
 			_digests[frame * DIGEST_BYTES + index] = digest[index]
 
 
+func _fill_input_checksum(frame: int, checksum_bytes: PackedByteArray) -> void:
+	if _flags[frame] != 0:
+		return
+	for index: int in range(CHECKSUM_BYTES):
+		_checksums[frame * CHECKSUM_BYTES + index] = checksum_bytes[index]
+	_flags[frame] = FLAG_CHECKSUM
+
+
 ## Session recording from a validated FortressConfig: one confirmed row per frame, in frame order,
 ## with neutral rows for skipped frames.
 func _start(config: RefCounted) -> void:

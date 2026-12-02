@@ -371,6 +371,7 @@ format, dimensions or player status. `computed_input_digest(frame)` returns empt
 rejections. Complete earlier rows remain readable after a later row is truncated. Missing metadata
 fields return empty strings, and absent frame flags cannot claim substituted input.
 Predicted input is never recorded. Each frame also keeps the state checksum when the session still had it.
+After a coordinated drop, successful recovery preserves corrected state checksums for existing recorded rows.
 `skipped_frames()` counts frames recorded as neutral input because their real input was unavailable.
 It stays zero in normal play; treat a nonzero count as an incomplete replay.
 

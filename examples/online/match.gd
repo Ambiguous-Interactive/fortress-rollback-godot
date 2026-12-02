@@ -259,7 +259,8 @@ func _tick_native(now_us: int, buttons: int) -> void:
 			stalls += 1
 		_:
 			var detail: String = driver.native_terminal_detail()
-			failure = "Native match ended (%s)." % (Types.reason_text(result.code) if detail.is_empty() else detail)
+			var cause: int = result.reason if result.code == Types.Code.TERMINATED else result.code
+			failure = "Native match ended (%s)." % (Types.reason_text(cause) if detail.is_empty() else detail)
 	if failure.is_empty():
 		latest_event = "interrupted" if not driver.native_interrupted_endpoints().is_empty() else ("synchronizing" if _native_sync_deadline >= 0 else "running")
 		_service_native(now_us)

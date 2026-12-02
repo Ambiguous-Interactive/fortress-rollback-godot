@@ -72,6 +72,7 @@ def qualify_driver(binary, addon):
             raise RuntimeError(f"native sync test failed: {sync.stderr}")
         sync_evidence = [line for line in sync.stdout.splitlines() if line.startswith("Native sync ")]
         expected_sync = [f"Native sync slots={players} frames=48 canonical=pass repeats=2" for players in range(2, 9)] + [
+            "Native sync control=cancel_busy result=terminated failure_frame=1 kind=1 step=3",
             "Native sync control=prng result=state checksum mismatch failure_frame=2 kind=-1 step=4",
             "Native sync control=event result=state checksum mismatch failure_frame=2 kind=-1 step=4",
             "Native sync control=load result=game callback failed failure_frame=1 kind=1 step=3",

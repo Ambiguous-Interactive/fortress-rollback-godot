@@ -100,9 +100,8 @@ capture sender/channel/mode before get_packet advances to the next packet.
 Inspect actual browser data channels, not just Godot option dictionaries.
 Relay availability cannot authorize moving queued bytes off a failed or replaced direct adapter, even at zero or expired grace.
 Test send/read and prelatched errors through configuration, status, enqueue and polling, separately from retryable busy sends.
-Clear a pre-fallback timer on a successful direct send. During restoration grace,
-sample headroom for the largest accepted packet even on idle polls. Bind the
-browser assertion to that destination so another relay route cannot hide a switch.
+Clear a pre-fallback timer on a successful direct send. Check full-packet headroom on idle polls throughout restoration grace.
+Bind the browser assertion to its destination. At exact grace equality, exercise both its own older relay output and an unrelated backlog.
 Arm refusal timers from the actual refused destination, not an aggregate poll
 error: inbound pressure and another peer's refusal do not implicate healthy tails.
 A transport that is polled after the SDK hands frames over must drain its
@@ -165,9 +164,10 @@ Gameplay replays and diagnostic network traces have separate formats. X1 owns
 gameplay replay; there is no released `FRG1` format. The
 [development oracle](../../../docs/oracle.md) owns only its scoped sync-test traces.
 Preserve revisions, wide values and ordering; version released format changes.
-Validate mutable recording dimensions and format before prefix arithmetic or checksum reads. Public row reads also check complete input/status storage before indexing or slicing.
+Validate mutable recording dimensions, format and complete row storage before prefix arithmetic, slicing or checksum reads.
+Refill a rewritten private tail's missing checksums only after successful corrective SAVEs. Compare exact checksums and playback verification counts.
 Keep safe missing-digest and content comparisons at their owning playback boundary.
-Trimmed recordings use their endpoint's own checksum, never later or absent evidence. Prefix copies must only shrink every backing buffer: padding short checksums, digests, flags, inputs or statuses fabricates exportable evidence. Test partial rows and absent storage.
+Trimmed recordings use their endpoint's own checksum. Prefix copies only shrink stored buffers. Test partial rows and absent storage.
 
 ## Desync Detection
 

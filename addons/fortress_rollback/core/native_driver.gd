@@ -80,7 +80,7 @@ func _step(now_us: int, samples: Array[PackedByteArray]) -> int:
 	if _busy:
 		return Types.Code.BUSY
 	if _status.lifecycle == Types.Lifecycle.TERMINATED:
-		return _status.reason
+		return Types.Code.TERMINATED
 	if now_us < 0 or now_us < _last_now:
 		return Types.Code.INVALID_TIME
 	if samples.size() != _local_players.size():
@@ -103,7 +103,7 @@ func _step(now_us: int, samples: Array[PackedByteArray]) -> int:
 	_busy = false
 	if _status.lifecycle == Types.Lifecycle.TERMINATED:
 		_native = null
-		return _status.reason
+		return Types.Code.TERMINATED
 	if code < 0:
 		if _sync_test:
 			var mismatch: int = _native.call(&"sync_mismatch_frame")
