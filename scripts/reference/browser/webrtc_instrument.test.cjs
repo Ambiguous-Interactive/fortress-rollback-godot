@@ -361,11 +361,13 @@ test('mixed pressure keeps unrelated channels healthy and releases the same phys
     instrument({ count: 4, index: 0, mixed: true, mixedDefault: true, faults: false });
     const blocked = new window.RTCPeerConnection().createDataChannel('unreliable', { id: 3 });
     const healthy = new window.RTCPeerConnection().createDataChannel('unreliable', { id: 3 });
+    assert.equal(blocked.label, 'fortress-residual-pressure');
+    assert.equal(healthy.label, 'unreliable');
     assert.equal(blocked.bufferedAmount, 7);
-    assert.equal(window.fortressResidualDirectPressure(), 0);
+    assert.equal(window.fortressResidualDirectPressure(), false);
     document.body.dataset.fortressFrame = '4';
     assert.equal(blocked.bufferedAmount, 262143);
-    assert.equal(window.fortressResidualDirectPressure(), 262143);
+    assert.equal(window.fortressResidualDirectPressure(), true);
     assert.equal(healthy.bufferedAmount, 7);
     assert.equal(blocked.readyState, 'open');
     const bytes = new Uint8Array([1, 2, 3]);
@@ -373,10 +375,10 @@ test('mixed pressure keeps unrelated channels healthy and releases the same phys
     assert.deepEqual(healthy.sent, [bytes]);
     document.body.dataset.fortressFrame = '15';
     assert.equal(blocked.bufferedAmount, 262143);
-    assert.equal(window.fortressResidualDirectPressure(), 262143);
+    assert.equal(window.fortressResidualDirectPressure(), true);
     document.body.dataset.fortressFrame = '16';
     assert.equal(blocked.bufferedAmount, 7);
-    assert.equal(window.fortressResidualDirectPressure(), 0);
+    assert.equal(window.fortressResidualDirectPressure(), false);
     document.body.dataset.fortressFrame = '20';
     blocked.send(bytes);
     assert.deepEqual(blocked.sent, [bytes]);

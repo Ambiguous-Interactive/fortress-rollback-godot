@@ -244,8 +244,6 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 				result.code = _failure
 				break
 			var buffered: int = transport.call("get_buffered_amount")
-			var config: Object = _sdk_config.get_ref()
-			var sdk_budget: int = config.get("max_buffered_bytes") if is_instance_valid(config) else 0
 			result.code = _gate()
 			if result.code != Code.OK:
 				break
@@ -256,7 +254,11 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 				break
 			var pending: Outgoing = _pending[0]
 			var send_size: int = pending.envelope.size() + _wire_overhead
-			var socket_budget: int = mini(_options.max_socket_buffered_bytes, sdk_budget)
+			var config: Object = _sdk_config.get_ref()
+			if not is_instance_valid(config):
+				result.code = Code.INCOMPATIBLE_MODE
+				break
+			var socket_budget: int = mini(_options.max_socket_buffered_bytes, config.get("max_buffered_bytes"))
 			if buffered < 0 or socket_budget < send_size or buffered > socket_budget - send_size:
 				result.code = Code.BACKPRESSURE
 				break

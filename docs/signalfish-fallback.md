@@ -211,7 +211,7 @@ This short-match recording check does not establish input-ring reuse, sustained
 relay send refusal or unchanged-source recording parity. Those remain in
 [recording acceptance](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/256).
 
-In-place ICE restart, sustained relay congestion, relay-to-mesh server replans
+In-place ICE restart, [physical relay congestion](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/636), relay-to-mesh server replans
 and browser lifecycle qualification remain
 [S4 follow-up work](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38)
 and [live recovery acceptance](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75).

@@ -174,6 +174,12 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   window.fortressDefaultFactory = defaultFactory;
   window.fortressMixed = mixed;
   window.fortressMixedDefault = mixedDefault;
+  const directSendPressured = () => {
+    const frame = Number(document.body?.dataset.fortressFrame ?? -1);
+    return frame >= 4 && frame < (recordingPressure ? 257 : 16);
+  };
+  const residualDirectPressure = mixed && !peerDrop && !physicalClose && !recordingPressure && !disableFallback && index === 0;
+  if (residualDirectPressure) window.fortressResidualDirectPressure = directSendPressured;
   window.fortressDisableFallback = disableFallback;
   window.fortressPhysicalClose = physicalClose;
   window.fortressRestorePair = restorePair;
@@ -567,14 +573,9 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     record.blockedLink = Boolean(mixed && !peerDrop && !physicalClose && (recordingPressure || index === 0) && channel.id === 3 && unreliableIndex === 0);
     // Inject send pressure on one live channel; all bytes still use real sockets.
     if (record.blockedLink) {
-      const pressured = () => {
-        const frame = Number(document.body?.dataset.fortressFrame ?? -1);
-        return frame >= 4 && frame < (recordingPressure ? 257 : 16);
-      };
-      const residual = !recordingPressure && !disableFallback;
-      if (residual) window.fortressResidualDirectPressure = () => pressured() ? 262143 : 0;
+      if (residualDirectPressure) Object.defineProperty(channel, 'label', { value: 'fortress-residual-pressure' });
       Object.defineProperty(channel, 'bufferedAmount', { get() {
-        if (pressured()) { record.blockedReads++; return residual ? 262143 : 262144; }
+        if (directSendPressured()) { record.blockedReads++; return residualDirectPressure ? 262143 : 262144; }
         return buffered.call(channel);
       } });
     }

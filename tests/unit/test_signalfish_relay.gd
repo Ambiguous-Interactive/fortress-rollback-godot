@@ -525,6 +525,18 @@ func _addressed_reentry(context: RefCounted) -> void:
 	context.equal(client.get_signal_connection_list("game_data_binary_received").size(), 0, "deferred cleanup releases the signal")
 	_destroy(fixture)
 
+	client = AddressedClient.new()
+	fixture = _addressed_fixture(context, client, complete, _addressed_controls())
+	packets = [_packet(fixture, 12)]
+	context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.OK, "own a frame before the SDK lifetime check")
+	var frame: int = Envelope.HEADER_BYTES + packets[0].bytes.size() + 17
+	var lower_budget: Callable = func() -> void: fixture.config.max_buffered_bytes = frame - 1
+	client.transport.on_buffered = func() -> void: client.on_identity = lower_budget
+	context.equal(fixture.relay.poll(0).code, Relay.Code.BACKPRESSURE, "the new cap applies immediately after the lifetime check")
+	context.equal(client.attempts.size(), 0, "an older budget cannot dispatch the frame")
+	context.equal(fixture.relay.status().pending_packets, 1, "the frame stays owned under the new budget")
+	_destroy(fixture)
+
 
 class Client:
 	extends Fixtures.FakeClient
