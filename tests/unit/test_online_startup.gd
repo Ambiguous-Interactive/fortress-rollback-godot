@@ -182,7 +182,6 @@ func _native_relay_plan(context: RefCounted) -> void:
 		["native", "relay", "host", "direct", "relay", "relay_required", "playing"],
 		["native", "relay", "host", "direct", "direct", "blocked", "failed"],
 		["native", "mesh", "host", "direct", "relay", "relay_required", "failed"],
-		["legacy", "mesh", "host", "direct", "relay", "relay_required", "failed"],
 	]
 	for row: Array in rows:
 		var client: LobbyClient = LobbyClient.new()

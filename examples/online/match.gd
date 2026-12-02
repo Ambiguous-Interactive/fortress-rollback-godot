@@ -62,7 +62,7 @@ var _last_now: int = -1
 var _is_servicing: bool = false
 var _revision: int = 0
 var _native_identity: PackedByteArray
-var _native_relay_only: bool = false
+var _relay_only: bool = false
 var _native_sync_started: int = -1
 
 
@@ -172,23 +172,23 @@ func _start_transport(client: Object, mesh: Object, sdk_config: Object, info: Ob
 	if has_started:
 		return ERR_UNAVAILABLE
 	var route: String = adapter.status().route
+	if revision != _revision or route not in ["mesh", "relay", "relay_required"]:
+		return ERR_UNAVAILABLE
+	_relay_only = route != "mesh"
 	if driver.uses_native_backend():
-		return _start_native_transport(client, mesh, sdk_config, info, now_us, revision, route)
-	if revision != _revision or route != "mesh":
-		return ERR_UNAVAILABLE
-	var options: Direct.Options = Direct.Options.new()
-	options.max_packet_bytes = PACKET_BYTES
-	if direct.configure(mesh, membership, adapter, peer, options) != Direct.Code.OK:
-		return ERR_UNAVAILABLE
-	if revision != _revision:
-		return ERR_UNAVAILABLE
+		return _start_native_transport(client, mesh, sdk_config, info, now_us, revision)
+	if not _relay_only:
+		var options: Direct.Options = Direct.Options.new()
+		options.max_packet_bytes = PACKET_BYTES
+		if direct.configure(mesh, membership, adapter, peer, options) != Direct.Code.OK or revision != _revision:
+			return ERR_UNAVAILABLE
 	var relay_options: Relay.Options = Relay.Options.new()
 	relay_options.max_packet_bytes = PACKET_BYTES
 	if relay.configure(client, sdk_config, info, membership, adapter, peer, relay_options) != Relay.Code.OK:
 		return ERR_UNAVAILABLE
 	if revision != _revision:
 		return ERR_UNAVAILABLE
-	if fallback.configure(direct, relay, membership, adapter, peer) != Fallback.Code.OK:
+	if not _relay_only and fallback.configure(direct, relay, membership, adapter, peer) != Fallback.Code.OK:
 		return ERR_UNAVAILABLE
 	if revision != _revision:
 		return ERR_UNAVAILABLE
@@ -200,19 +200,16 @@ func _start_transport(client: Object, mesh: Object, sdk_config: Object, info: Ob
 	return OK
 
 
-func _start_native_transport(client: Object, mesh: Object, sdk_config: Object, info: Object, now_us: int, revision: int, route: String) -> Error:
+func _start_native_transport(client: Object, mesh: Object, sdk_config: Object, info: Object, now_us: int, revision: int) -> Error:
 	if now_us < 0:
 		return ERR_INVALID_PARAMETER
-	if revision != _revision or route not in ["mesh", "relay", "relay_required"]:
-		return ERR_UNAVAILABLE
 	var relay_options: Relay.Options = Relay.Options.new()
 	relay_options.max_packet_bytes = NATIVE_PACKET_BYTES
 	# The native tick services relay both before and after consuming the inbox.
 	relay_options.max_receives_per_poll = 64
 	if relay.configure_packet_receiver(client, sdk_config, info, membership, adapter, _receive_native, relay_options) != Relay.Code.OK:
 		return ERR_UNAVAILABLE
-	_native_relay_only = route != "mesh"
-	if not _native_relay_only:
+	if not _relay_only:
 		var direct_options: Direct.Options = Direct.Options.new()
 		direct_options.max_packet_bytes = NATIVE_PACKET_BYTES
 		if direct.configure_packet_receiver(mesh, membership, adapter, _receive_native, direct_options) != Direct.Code.OK:
@@ -282,9 +279,9 @@ func _service_native(now_us: int) -> bool:
 		for datagram: Dictionary in driver.drain_native_packets():
 			var bytes: PackedByteArray = _native_identity + datagram.bytes
 			_pending.append(Peer.Packet.new(membership.identity(roster[datagram.endpoint - 1]), bytes))
-	if not _publish_pending(_native_relay_only, "Native transport queue stopped"):
+	if not _publish_pending(_relay_only, "Native transport queue stopped"):
 		return false
-	var result: Relay.Result = relay.poll(now_us) if _native_relay_only else fallback.poll(now_us)
+	var result: Relay.Result = relay.poll(now_us) if _relay_only else fallback.poll(now_us)
 	if not has_started:
 		return false
 	if result.code not in [Relay.Code.OK, Relay.Code.BACKPRESSURE]:
@@ -345,7 +342,7 @@ func _tick(now_us: int, buttons: int) -> void:
 			break
 		# An idle route has nothing to deliver, send or wait for. Stop early and
 		# leave the rest of the frame's budget to the browser and the game.
-		if _pending.is_empty() and fallback.idle():
+		if _pending.is_empty() and (relay.idle() if _relay_only else fallback.idle()):
 			break
 	if not has_started:
 		return
@@ -476,9 +473,9 @@ func _collect_events() -> void:
 func _service(now_us: int) -> bool:
 	if _pending.is_empty():
 		_pending = peer.drain_outbox()
-	if not _publish_pending(false, "Transport queue stopped"):
+	if not _publish_pending(_relay_only, "Transport queue stopped"):
 		return false
-	var result: Fallback.Result = fallback.poll(now_us, next_token)
+	var result: Relay.Result = relay.poll(now_us, next_token) if _relay_only else fallback.poll(now_us, next_token)
 	if not has_started:
 		return false
 	if result.code not in [Fallback.Code.OK, Fallback.Code.BACKPRESSURE]:

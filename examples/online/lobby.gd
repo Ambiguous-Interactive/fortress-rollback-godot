@@ -11,7 +11,7 @@ const SDK_ERROR_CODES_PATH: String = "res://addons/signal_fish/protocol/sf_error
 const CONFIG_PATH: String = "res://addons/signal_fish/signal_fish_config.gd"
 const MESH_PATH: String = "res://addons/signal_fish/webrtc/sf_webrtc_mesh.gd"
 const START_TIMEOUT_US: int = 30_000_000
-const NATIVE_MESH_GRACE_US: int = 3_000_000
+const MESH_START_GRACE_US: int = 3_000_000
 const MESH_LEAVE_WAIT_US: int = 2_000_000
 # Keep an additional second for signaling delivery after the initiator's full wait.
 const MESH_SURVIVOR_WAIT_US: int = MESH_LEAVE_WAIT_US + 1_000_000
@@ -286,6 +286,9 @@ func _tick(now_us: int, buttons: int) -> void:
 		_fail(game_match.failure)
 		_finish_cleanup()
 		return
+	if state == "starting" and now_us >= _deadline:
+		_fail("Transport connection timed out. Check your endpoint and ICE configuration.")
+		return
 	var revision: int = _connection_revision
 	_poll_client()
 	if revision != _connection_revision or state in ["failed", "quiesced"]:
@@ -326,8 +329,6 @@ func _tick(now_us: int, buttons: int) -> void:
 			_maybe_start_transport(route, now_us, revision)
 		if revision != _connection_revision:
 			return
-		if state == "starting" and now_us >= _deadline:
-			_fail("Transport connection timed out. Check your endpoint and ICE configuration.")
 	if state == "playing":
 		game_match.tick(now_us - _epoch, buttons)
 		if not game_match.failure.is_empty():
@@ -349,8 +350,8 @@ func _poll_client() -> int:
 
 
 func _maybe_start_transport(route: String, now_us: int, revision: int) -> void:
-	var relay_fallback: bool = backend == "native" and _requested_route == "relay" and route == "relay_required"
-	if route != _requested_route and not relay_fallback:
+	var relay_fallback: bool = _requested_route == "relay" and route == "relay_required"
+	if backend == "native" and route != _requested_route and not relay_fallback:
 		_fail("The server did not select the room's requested transport.")
 		return
 	if state == "lobby":
@@ -359,8 +360,8 @@ func _maybe_start_transport(route: String, now_us: int, revision: int) -> void:
 	if route == "mesh":
 		# Give direct links time to connect after the accepted mesh plan arrives.
 		if _mesh_start_after < 0:
-			_mesh_start_after = now_us + NATIVE_MESH_GRACE_US
-		if not _mesh_can_start(revision, backend == "native" and now_us >= _mesh_start_after):
+			_mesh_start_after = now_us + MESH_START_GRACE_US
+		if not _mesh_can_start(revision, now_us >= _mesh_start_after):
 			return
 	var started: Error = game_match.start_transport(client, mesh, _config, _info, now_us - _epoch)
 	if revision != _connection_revision:

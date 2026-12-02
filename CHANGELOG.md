@@ -42,6 +42,10 @@
 
 ### Fixed
 
+- Fix GDScript online rooms to start over a negotiated relay route or when the direct link is still connecting. [Online setup](docs/online-example.md)
+
+- Fix online room startup to reject a transport that becomes ready at or after the connection deadline.
+
 - Fix online matches to deliver drained packets in order when the transport queue is smaller than the drain.
 
 - Fix native online matches to enforce the synchronization deadline before buffered traffic can complete an expired startup.
