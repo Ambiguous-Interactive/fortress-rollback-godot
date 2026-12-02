@@ -26,12 +26,14 @@ class StatusGame:
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["corrected_terminal", "retained_drop_terminal", "certified_drop_terminal"])
+	return PackedStringArray(["corrected_terminal", "retained_drop_terminal", "certified_drop_terminal", "certified_cut_requires_receipts"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
 	if name == "corrected_terminal":
 		_corrected(context)
+	elif name == "certified_cut_requires_receipts":
+		_certified_cut_requires_receipts(context)
 	else:
 		_drop(context, name == "certified_drop_terminal")
 	context.finish()
@@ -109,6 +111,46 @@ func _drop(context: RefCounted, certified: bool) -> void:
 		var disconnected: bool = frame > CUT
 		_simulate_expected(context, expected, frame, frozen if disconnected else Game.RIGHT, disconnected)
 		context.equal(session.replay().inputs(frame).read(1).status, Queue.Status.DISCONNECTED if disconnected else Queue.Status.CONFIRMED, "record canonical frozen statuses")
+	_validate_capture(context, session, driver, game, expected)
+
+
+# Value: protects=certified freezes preserve original input through the cut; fails_when=a future cut seals missing rows;
+# why_new=existing certified freezes already have the cut's receipt; seam=public session and replay APIs
+func _certified_cut_requires_receipts(context: RefCounted) -> void:
+	var session: Session = Session.new()
+	context.equal(session.configure(_config()), Types.Code.OK, "configure certified cut recording")
+	var game: StatusGame = StatusGame.new()
+	var driver: Driver = Driver.new(session, game)
+	var remote: PackedByteArray = PackedByteArray([Game.RIGHT, Game.LEFT, Game.RIGHT, Game.RIGHT])
+	var cut: int = 2
+	var frozen: PackedByteArray = PackedByteArray([remote[cut]])
+	context.equal(session.receive_input(1, 0, PackedByteArray([remote[0]])).code, Types.Code.OK, "receive the first remote row")
+	_step(context, driver, 0)
+	_step(context, driver, 1)
+	context.equal(session.freeze_player_with_value(1, cut, frozen), Types.Code.HISTORY_UNAVAILABLE, "refuse a certified cut before receiving its history")
+	context.equal(session.frozen_frame(1), -1, "refusal leaves the remote slot open")
+	context.equal(session.status().confirmed_frame, 0, "refusal leaves only the received input confirmed")
+	context.equal(session.replay().frame_count(), 1, "refusal keeps the finalized recording prefix")
+	for frame: int in range(1, cut + 1):
+		context.equal(session.receive_input(1, frame, PackedByteArray([remote[frame]])).code, Types.Code.OK, "receive missing history after refusal")
+	context.equal(session.received_frames()[1], cut, "late input reaches the certified cut")
+	context.equal(session.status().pending_rollback_frame, 1, "late input identifies the prediction to repair")
+	context.equal(session.freeze_player_with_value(1, cut, frozen), Types.Code.OK, "retry succeeds at a received cut the game has yet to simulate")
+	context.equal(session.freeze_player_with_value(1, cut + 1, frozen), Types.Code.OK, "an already frozen slot keeps its first cut")
+	context.equal(session.frozen_frame(1), cut, "idempotent retry preserves the agreed cut")
+	context.equal(driver.recover(2).code, Types.Code.OK, "repair the late input before continuing")
+	context.equal(session.statistics().resimulated_frames, 1, "certification preserves the earlier correction")
+	for frame: int in range(2, FRAMES):
+		_step(context, driver, frame)
+	var recording: Replay = session.replay()
+	context.equal(recording.skipped_frames(), 0, "all remote rows have actual or disconnected input")
+	var expected: StatusGame = StatusGame.new()
+	for frame: int in FRAMES:
+		var disconnected: bool = frame > cut
+		var recorded: Types.InputResult = recording.inputs(frame).read(1)
+		context.equal(recorded.bytes, PackedByteArray([remote[frame]]), "record original bytes through the cut and frozen bytes afterward")
+		context.equal(recorded.status, Queue.Status.DISCONNECTED if disconnected else Queue.Status.CONFIRMED, "disconnect status starts after the certified cut")
+		_simulate_expected(context, expected, frame, remote[frame], disconnected)
 	_validate_capture(context, session, driver, game, expected)
 
 

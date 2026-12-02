@@ -325,9 +325,8 @@ func freeze_at(frame: int) -> int:
 	return Code.OK
 
 
-## Freeze the slot at an agreed frame with an explicit certified value. The value
-## replaces the retained row, so a survivor that already released the row still
-## freezes on the same bytes as the other survivors.
+## Freeze the slot at a received frame with a certified value for the disconnected tail.
+## A survivor that already released the cut row can use the certified value.
 func freeze_with_value(frame: int, bytes: PackedByteArray) -> int:
 	if _capacity == 0:
 		return Code.NOT_CONFIGURED
@@ -337,6 +336,8 @@ func freeze_with_value(frame: int, bytes: PackedByteArray) -> int:
 		return Code.FRAME_RANGE
 	if bytes.size() != _neutral.size():
 		return Code.INPUT_WIDTH
+	if frame > _last_added:
+		return Code.NO_CONFIRMED_INPUT
 	_frozen = true
 	_frozen_frame = frame
 	_last_actual = bytes.duplicate()
