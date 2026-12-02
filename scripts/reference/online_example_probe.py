@@ -23,6 +23,8 @@ from wire import INPUT_HEADER, decode_relay_carrier
 
 DESYNC_REASON = 18
 TERMINATED_REASON = 19
+RELAY_WRONG_SOURCE = 5
+RELAY_WRONG_SESSION = 6
 # The witness owns the development host while it runs.
 HOST_LEASE_NAME = "online-witness"
 HOST_WAIT_SECONDS = 900.0
@@ -375,13 +377,15 @@ def validate_relay_reconnect(result):
                 or (index == 0 and (stopped['frame'], stopped['confirmed']) != (live['frame'], live['confirmed']))):
             raise ValueError('old relay match advanced or retained state across retirement')
     stale = result['stale']
-    expected = stale['before'] | {'rejected': stale['before']['rejected'] + 1, 'last_receive_code': 5}
+    # A retained sender identity reaches the match check. An absent sender is refused first.
+    stale_code = RELAY_WRONG_SESSION if before[1]['uuid'] == fresh[1]['uuid'] else RELAY_WRONG_SOURCE
+    expected = stale['before'] | {'rejected': stale['before']['rejected'] + 1, 'last_receive_code': stale_code}
     if stale['after'] != expected or stale['before'] != prediction[0]['relay_boundary']:
         raise ValueError('fresh adapter did not reject exactly one old delivery without queue or state changes')
     histories = [peer['inputs'] for peer in sorted(fresh, key=lambda peer: peer['slot'])]
     states = expected_states(histories, 24)
     for old, predicted, repaired, released, current in zip(before, prediction, corrected, result['released'], fresh, strict=True):
-        if (any(old[key] == current[key] for key in ('room_id', 'session_id', 'uuid'))
+        if (any(old[key] == current[key] for key in ('room_id', 'session_id'))
                 or current['game_lifetime'] <= old['game_lifetime'] or any(repaired[key] != current[key] for key in identity)
                 or predicted['predicted_frame'] < 2 or not predicted['prediction_save'] or repaired['restores'] <= predicted['restores']
                 or repaired['prediction_save'] != states.get(predicted['predicted_frame'] + 1)
