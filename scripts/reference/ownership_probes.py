@@ -221,7 +221,7 @@ EXPECTED['res://tests/unit/test_replay_viewer.gd'].update({
     'frame_submit', 'repeat_playback', 'repeat_selection'})
 EXPECTED['res://tests/unit/test_signalfish_relay.gd'] = {
     'golden', 'negotiation', 'pressure', 'atomic', 'ingress', 'receive_budget', 'fences', 'overflow', 'traffic',
-    'sdk_socket_budget', 'web_socket_budget', 'addressed_plan', 'addressed_wire_caps', 'addressed_fences', 'addressed_reentry'}
+    'sdk_socket_budget', 'web_socket_budget', 'poll_pressure_causes', 'addressed_plan', 'addressed_wire_caps', 'addressed_fences', 'addressed_reentry'}
 EXPECTED['res://tests/unit/test_signalfish_spectator_relay.gd'] = {
     'startup', 'playback', 'refusal', 'queue_pressure', 'expiry', 'lifetimes', 'configuration', 'busy',
     'blocked_liveness', 'retained_callbacks', 'busy_deadline', 'control_retry', 'control_invalid',
