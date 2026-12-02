@@ -21,6 +21,7 @@ const PACKET_BYTES: int = 1024
 const NATIVE_TAG_BYTES: int = 16
 # One local slot per room participant fits the direct route's datagram budget.
 const NATIVE_PACKET_BYTES: int = 1200
+const NATIVE_SYNC_TIMEOUT_US: int = 30000000
 ## Frames a suggestion stays on offer. Latency can recover, and a raise cannot be undone.
 const SUGGESTION_FRAMES: int = 600
 const REPLAY_FRAMES: int = 36000
@@ -62,7 +63,7 @@ var _is_servicing: bool = false
 var _revision: int = 0
 var _native_identity: PackedByteArray
 var _native_relay_only: bool = false
-var _native_sync_deadline: int = -1
+var _native_sync_started: int = -1
 
 
 func status() -> Types.Status:
@@ -200,6 +201,8 @@ func _start_transport(client: Object, mesh: Object, sdk_config: Object, info: Ob
 
 
 func _start_native_transport(client: Object, mesh: Object, sdk_config: Object, info: Object, now_us: int, revision: int, route: String) -> Error:
+	if now_us < 0:
+		return ERR_INVALID_PARAMETER
 	if revision != _revision or route not in ["mesh", "relay", "relay_required"]:
 		return ERR_UNAVAILABLE
 	var relay_options: Relay.Options = Relay.Options.new()
@@ -218,7 +221,7 @@ func _start_native_transport(client: Object, mesh: Object, sdk_config: Object, i
 			return ERR_UNAVAILABLE
 	if revision != _revision:
 		return ERR_UNAVAILABLE
-	_native_sync_deadline = now_us + 30000000
+	_native_sync_started = now_us
 	has_started = true
 	return OK
 
@@ -239,7 +242,7 @@ func _receive_native(uuid: String, bytes: PackedByteArray) -> int:
 
 
 func _tick_native(now_us: int, buttons: int) -> void:
-	if not _service_native(now_us):
+	if not _native_sync_is_live(now_us) or not _service_native(now_us):
 		return
 	var sample: PackedByteArray = PackedByteArray()
 	if driver.scheduled_local_input(local_slot).code == Types.Code.MISSING_LOCAL_INPUT:
@@ -251,19 +254,26 @@ func _tick_native(now_us: int, buttons: int) -> void:
 		return
 	match result.code:
 		Types.Code.OK:
-			_native_sync_deadline = -1
+			_native_sync_started = -1
 		Types.Code.NOT_SYNCHRONIZED:
-			if now_us >= _native_sync_deadline:
-				failure = "Native rollback synchronization timed out."
+			pass
 		Types.Code.PREDICTION_STALL:
+			_native_sync_started = -1
 			stalls += 1
 		_:
 			var detail: String = driver.native_terminal_detail()
 			var cause: int = result.reason if result.code == Types.Code.TERMINATED else result.code
 			failure = "Native match ended (%s)." % (Types.reason_text(cause) if detail.is_empty() else detail)
 	if failure.is_empty():
-		latest_event = "interrupted" if not driver.native_interrupted_endpoints().is_empty() else ("synchronizing" if _native_sync_deadline >= 0 else "running")
+		latest_event = "interrupted" if not driver.native_interrupted_endpoints().is_empty() else ("synchronizing" if _native_sync_started >= 0 else "running")
 		_service_native(now_us)
+
+
+func _native_sync_is_live(now_us: int) -> bool:
+	if _native_sync_started >= 0 and now_us - _native_sync_started >= NATIVE_SYNC_TIMEOUT_US:
+		failure = "Native rollback synchronization timed out."
+		return false
+	return true
 
 
 func _service_native(now_us: int) -> bool:
@@ -309,7 +319,7 @@ func poll_protocol_time(now_us: int) -> bool:
 		return false
 	_last_now = now_us
 	_is_servicing = true
-	var healthy: bool = driver.uses_native_backend() or _poll_protocol(now_us)
+	var healthy: bool = _native_sync_is_live(now_us) if driver.uses_native_backend() else _poll_protocol(now_us)
 	_is_servicing = false
 	return healthy
 
