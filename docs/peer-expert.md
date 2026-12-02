@@ -78,9 +78,11 @@ the active request. A completed or cancelled batch returns null forever, even
 when a later batch is active. A failed callback acknowledgement or invalid
 snapshot terminates the match and releases final lifecycle packets.
 
-`close(now_us, reason)` explicitly cancels an outstanding manual batch and
-expires its active view. An invalid close leaves that batch usable. A valid
-close cannot resume the old game; create a fresh peer and game to restart.
+`close(now_us, reason)` explicitly cancels an outstanding manual batch.
+After expiring the active view, it emits one `step_completed` with
+`TERMINATED` and the last committed frame. Status retains the active
+request's frame and kind. An invalid close leaves the batch usable.
+Create a fresh peer and game to restart after a valid close.
 Callback-only `step`, `recover` and `capture_replay_boundary` return `UNSUPPORTED`
 in manual mode. Manual begin/acknowledgement calls return `UNSUPPORTED` in callback
 mode. Modes cannot change after configuration.

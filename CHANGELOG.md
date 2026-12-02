@@ -42,6 +42,8 @@
 
 ### Fixed
 
+- Fix GDScript driver cancellation to report the interrupted request. Closing a pending manual peer batch now emits one terminal completion. [Manual peer guide](docs/peer-expert.md#ownership-and-completion)
+
 - Close expired SignalFish room joins before processing buffered room responses.
 
 - Retain SignalFish gameplay and spectator packets until the stock Godot WebSocket has room to send them. [Browser qualification](docs/oracle-replay.md#physical-relay-socket-pressure)

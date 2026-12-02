@@ -13,13 +13,15 @@ class StoppingGame:
 	extends Fixture.Game
 	var owner_ref: WeakRef
 	var stop_kind: int = -1
+	var stop_frame: int = -1
 	var retained_view: RefCounted
 	var codes: PackedInt32Array = PackedInt32Array()
 
-	func _stop(kind: int, view: RefCounted) -> bool:
+	func _stop(kind: int, frame: int, view: RefCounted) -> bool:
 		if kind != stop_kind:
 			return false
 		retained_view = view
+		stop_frame = frame
 		var target: RefCounted = owner_ref.get_ref()
 		target.terminate(Types.Code.DESYNC)
 		target.terminate(Types.Code.CALLBACK_FAILED)
@@ -30,19 +32,19 @@ class StoppingGame:
 		return true
 
 	func save_state(frame: int, writer: RefCounted) -> Driver.SaveResult:
-		if _stop(Types.Kind.SAVE, writer):
+		if _stop(Types.Kind.SAVE, frame, writer):
 			trace.append("stop_save:%d" % frame)
 			return Driver.SaveResult.new(true, _checksum_bytes())
 		return super.save_state(frame, writer)
 
 	func load_state(frame: int, reader: RefCounted) -> bool:
-		if _stop(Types.Kind.LOAD, reader):
+		if _stop(Types.Kind.LOAD, frame, reader):
 			trace.append("stop_load:%d" % frame)
 			return true
 		return super.load_state(frame, reader)
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
-		if _stop(Types.Kind.ADVANCE, inputs):
+		if _stop(Types.Kind.ADVANCE, frame, inputs):
 			trace.append("stop_advance:%d" % frame)
 			return true
 		return super.simulate_frame(frame, inputs)
@@ -137,6 +139,11 @@ func _callbacks(context: RefCounted) -> void:
 		context.equal(stopped.code, Types.Code.TERMINATED, "callback cancellation aborts the batch")
 		context.equal(stopped.reason, Types.Code.DESYNC, "callback cancellation retains first cause")
 		context.equal(stopped.frame_after, frame, "aborted batch does not publish its frontier")
+		context.equal(stopped.failure_frame, game.stop_frame, "cancellation identifies the active request frame")
+		context.equal(stopped.failure_kind, kind, "cancellation identifies the active request kind")
+		var retry: Driver.StepResult = driver.step(frame, Fixture.new()._samples(frame))
+		context.equal(retry.failure_frame, game.stop_frame, "terminated retry retains the active request frame")
+		context.equal(retry.failure_kind, kind, "terminated retry retains the active request kind")
 		context.equal(game.trace.size() - calls_before, 2 if kind == Types.Kind.ADVANCE else 1, "no later callback after cancellation")
 		context.equal(game.codes, PackedInt32Array([Types.Code.BUSY, Types.Code.BUSY, Types.Code.BUSY]), "cancellation does not reopen reentry guards")
 		if kind == Types.Kind.ADVANCE:

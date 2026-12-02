@@ -776,9 +776,12 @@ func drain_events() -> Array[RefCounted]:
 
 
 ## Termination is final until explicit configure creates a new session. Before configuration this is a no-op.
+## While a request is active, retain its kind and use its frame when the caller supplies no valid frame.
 func terminate(reason: int = Code.TERMINATED, frame: int = -1) -> void:
 	if _config != null and _reason == Code.OK:
-		_fatal(reason if reason != Code.OK else Code.TERMINATED, frame if frame >= 0 and frame <= Queue.FRAME_MAX else -1)
+		var request: Vector2i = _plan[_index] if _active != null else Vector2i(-1, -1)
+		var failure_frame: int = frame if frame >= 0 and frame <= Queue.FRAME_MAX else request.y
+		_fatal(reason if reason != Code.OK else Code.TERMINATED, failure_frame, request.x)
 
 
 func _next_request(batch_id: int) -> Types.Request:

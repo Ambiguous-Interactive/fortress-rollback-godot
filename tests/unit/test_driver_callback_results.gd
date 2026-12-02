@@ -100,7 +100,7 @@ func _local(context: RefCounted, malformed: bool, terminating: bool) -> void:
 			var result: Driver.StepResult = driver.step(frame, fixture._samples(frame))
 			var expected: int = Types.Code.TERMINATED if terminating else (Types.Code.CALLBACK_FAILED if malformed else Types.Code.OK)
 			context.equal(result.code, expected, "dynamic callback outcome")
-			context.equal(result.get("failure_kind"), kind if malformed and not terminating else -1, "step identifies the failed callback")
+			context.equal(result.get("failure_kind"), kind if malformed else -1, "step identifies the failed callback")
 			context.equal(notices, [expected], "one final notification")
 			context.equal(recursive[0].code, Types.Code.BUSY, "completion handlers remain guarded")
 			context.equal(recursive[0].get("failure_kind"), result.get("failure_kind"), "guarded result retains terminal callback identity")
@@ -112,13 +112,12 @@ func _local(context: RefCounted, malformed: bool, terminating: bool) -> void:
 				else:
 					context.equal(game.retained_view.status(), SnapshotStatus.Code.EXPIRED_VIEW, "failed snapshot view expires")
 				context.equal(session.status().lifecycle, Types.Lifecycle.TERMINATED, "session halts")
-				if not terminating:
-					context.equal(session.status().failure_kind, kind, "failure identifies malformed callback")
+				context.equal(session.status().failure_kind, kind, "failure identifies the active callback")
 				var count: int = game.callbacks
 				var retry: Driver.StepResult = driver.step(frame, fixture._samples(frame))
 				context.equal(retry.code, Types.Code.TERMINATED, "failure cannot retry")
-				context.equal(retry.get("failure_kind"), kind if not terminating else -1, "retry preserves the first callback failure")
-				context.equal(driver.recover(frame).get("failure_kind"), kind if not terminating else -1, "recovery preserves the first callback failure")
+				context.equal(retry.get("failure_kind"), kind, "retry preserves the first callback failure")
+				context.equal(driver.recover(frame).get("failure_kind"), kind, "recovery preserves the first callback failure")
 				context.equal(game.callbacks, count, "no callbacks after failure")
 				var replacement: Config = Config.new()
 				replacement.max_snapshot_bytes = 8
