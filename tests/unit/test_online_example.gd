@@ -82,6 +82,18 @@ class RefusedCoordinator:
 		return Result.new(Code.OK)
 
 
+class ObservedCoordinator:
+	extends Fallback
+	var attempts: Array[Dictionary] = []
+
+	func enqueue_batch(packets: Array[Peer.Packet]) -> int:
+		var packet: Peer.Packet = packets[0]
+		var identity: Array[PackedByteArray] = [packet.to.duplicate(), packet.bytes.duplicate()]
+		var code: int = super.enqueue_batch(packets)
+		attempts.append({"code": code, "packet": identity})
+		return code
+
+
 class IdleCoordinator:
 	extends Fallback
 	var polls: int = 0
@@ -429,6 +441,8 @@ func _partitioned_batch(context: RefCounted) -> void:
 	fixture.transport.blocked[endpoint] = true
 	fixture.client.busy = true
 	game_match.fallback.detach()
+	var coordinator: ObservedCoordinator = ObservedCoordinator.new()
+	game_match.fallback = coordinator
 	game_match.relay.detach()
 	var relay_options: Match.Relay.Options = Match.Relay.Options.new()
 	relay_options.max_packet_bytes = Match.PACKET_BYTES
@@ -462,6 +476,14 @@ func _partitioned_batch(context: RefCounted) -> void:
 	game_match.tick(400003, 0)
 	context.equal(game_match._pending.size(), 0, "caller releases the full drain after acceptance")
 	context.equal(fixture.client.sent, expected, "socket accepts each exact envelope in original order")
+	var refusals: int = 0
+	for index: int in coordinator.attempts.size() - 1:
+		var attempt: Dictionary = coordinator.attempts[index]
+		if attempt.code == Fallback.Code.BACKPRESSURE:
+			refusals += 1
+			context.equal(coordinator.attempts[index + 1].packet, attempt.packet, "retry keeps the refused destination and bytes")
+	context.equal(refusals > 0, true, "the caller encountered actual coordinator capacity refusal")
+	context.equal(coordinator.attempts.back().code, Fallback.Code.OK, "the final retry transfers ownership")
 	game_match.detach()
 	fixture.mesh.free()
 	fixture.client.free()
