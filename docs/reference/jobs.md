@@ -397,9 +397,11 @@ those observations at 21.365 seconds.
 
 The browser driver now starts the host, remote and viewer pages before
 requesting a room. It gates room work on SDK authentication and checks
-terminal status when it releases a page or delivers the room code. The
-attachment, provisioning and relay-plan deadlines stay at 15 seconds,
-and the existing process watchdog still covers startup.
+terminal status when it releases a page or delivers the room code.
+Navigation and all three SDK authentications share one 30-second
+controller deadline. Early pages continue polling under their existing
+55-second watchdog. Attachment, provisioning and relay-plan deadlines
+stay at 15 seconds.
 
 Two local Godot 4.3 controls held the WebAssembly response for one page
 for 17 seconds. The original schedule failed at the roster deadline for
