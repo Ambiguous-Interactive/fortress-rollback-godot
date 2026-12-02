@@ -215,6 +215,14 @@ also checks input-ring reuse, injected send refusal and a bounded hold on the
 server-to-browser TCP stream. The source recovery witness exercises the pinned
 upstream recording API separately.
 
+Godot 4.3 and 4.7.2 reject another offer on a connected built-in WebRTC peer.
+The pinned SignalFish SDK also retires the connection during pair recovery.
+A stock Chromium export can restart ICE on a browser connection it created
+through `JavaScriptBridge`. A loopback probe changed both peers' ICE credentials
+and exchanged new bytes on the original channels. Supporting this in a match
+requires a transport that owns the original pair and a signaling path that keeps
+that pair through restart. [SignalFish SDK negotiation](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/issues/594)
+
 [In-place ICE restart](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/638),
 [physical relay congestion](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/636), relay-to-mesh server replans
 and browser lifecycle qualification remain
