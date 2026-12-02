@@ -220,19 +220,22 @@ def native_event(room, socket, row):
     return page, accepted
 
 
-def page_upper_clock(room, page):
-    arm = room['postRelease'][page]['hold_armed']
-    return arm['controller_ms'] - arm['page_ms'] + 2
-
-
-def proxy_message_interval(room, page, proxy, message):
+def page_clock_bounds(room, page):
     received = room['relayReceive']
     lower = max(packet['inlet_ms'] - row['message'][0]['at_ms'] for row in received['rows']
                 if len(row['proxy']) == len(row['message']) == 1 and row['message'][0]['decoded']
                 for packet in row['proxy'] if received['sockets'][packet['socket']]['page_index'] == page
                 and packet['carrier_sha256'] == row['message'][0]['carrier_sha256']) - 2
-    upper = page_upper_clock(room, page)
+    # An exact browser message follows its proxy inlet. The controller receives the later page marker after its page timestamp.
+    # Allow two milliseconds on either side for the Chromium page timer on the shared Linux monotonic clock.
+    arm = room['postRelease'][page]['hold_armed']
+    upper = arm['controller_ms'] - arm['page_ms'] + 2
     require(lower <= upper, 'browser and proxy clock bounds disagree')
+    return lower, upper
+
+
+def proxy_message_interval(room, page, proxy, message):
+    lower, upper = page_clock_bounds(room, page)
     delta = message['at_ms'] - proxy['outlet_ms']
     return [lower + delta, upper + delta]
 
@@ -242,6 +245,7 @@ def healthy_link(room, socket, joined):
     start, stop = socket['start'], socket['stop']
     third = (stop - start) / 3
     coverage = {}
+    clocks = [page_clock_bounds(room, page) for page in range(4)]
     received = room['relayReceive']
     for row in received['rows']:
         complete = joined[stamp(row)]
@@ -256,22 +260,21 @@ def healthy_link(room, socket, joined):
         page, native = native_event(room, socket, complete)
         if received['sockets'][proxy['socket']]['page_index'] != page or message['at_ms'] > native['at_ms']:
             continue
-        # Receipt of the page's later hold marker gives an upper bound in the proxy's clock.
-        # Allow for Chromium page timer precision on the shared Linux monotonic clock.
-        arm = room['postRelease'][page]['hold_armed']
-        latest = page_upper_clock(room, page) + native['at_ms']
-        if native['at_ms'] >= arm['page_ms'] or not proxy['inlet_ms'] <= latest <= stop:
+        lower, upper = clocks[page]
+        earliest = max(proxy['inlet_ms'], lower + native['at_ms'])
+        latest = upper + native['at_ms']
+        if native['at_ms'] >= room['postRelease'][page]['hold_armed']['page_ms'] or not earliest <= latest <= stop:
             continue
         key = (row['sender'], row['recipient'])
-        coverage.setdefault(key, []).append((proxy['inlet_ms'], latest, row['envelope_sha256']))
+        coverage.setdefault(key, []).append((earliest, latest, row['envelope_sha256']))
     for (sender, recipient), observations in coverage.items():
         observations.sort()
-        first, last = observations[0], observations[-1]
         early = min(observations, key=lambda item: item[1])
-        if first[0] <= start + third and last[0] >= stop - third and last[0] - early[1] >= 30:
-            timing_fields = ('proxy_inlet_ms', 'native_at_most_ms', 'envelope_sha256')
-            gaps = [early[1] - start, stop - last[0], *(right[1] - left[0] for left, right in zip(observations, observations[1:]))]
-            return {'sender': sender, 'recipient': recipient, 'first': dict(zip(timing_fields, early)), 'last': dict(zip(timing_fields, last)),
+        late = observations[-1]
+        if early[1] <= start + (stop - start) / 2 and late[0] >= stop - third and late[0] - early[1] >= 30:
+            timing_fields = ('native_at_least_ms', 'native_at_most_ms', 'envelope_sha256')
+            gaps = [early[1] - start, stop - late[0], *(right[1] - left[0] for left, right in zip(observations, observations[1:]))]
+            return {'sender': sender, 'recipient': recipient, 'first': dict(zip(timing_fields, early)), 'last': dict(zip(timing_fields, late)),
                     'native_acceptances': len(observations), 'native_acceptance_gap_upper_bound_ms': max(gaps)}
     raise ValueError('no unaffected directed link serviced inputs across the physical hold')
 
