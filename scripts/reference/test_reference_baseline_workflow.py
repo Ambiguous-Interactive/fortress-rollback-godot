@@ -197,6 +197,7 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
         self.assertIn('needs: server', relay)
         self.assertIn('artifact-ids: ${{ needs.server.outputs.artifact }}', relay)
         self.assertIn('qualification_transport.py --version "${{ matrix.version }}" --part "${{ matrix.part }}"', relay)
+        self.assertIn('--spectator-jobs "${{ matrix.part == \'spectator-late\' && \'2\' || \'1\' }}"', relay)
         self.assertIn('version: ["4.3", "4.7.2"]', relay)
         self.assertCountEqual(re.search(r'part: \[(.*?)\]', relay).group(1).split(', '), transport.PARTS)
         self.assertCountEqual([label for labels in transport.TRANSPORT.values() for label in labels], transport.LABELS)

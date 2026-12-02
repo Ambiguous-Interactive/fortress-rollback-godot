@@ -12,4 +12,6 @@ Main Gate 46776326187 and Devcontainer Verify 46776325992 passed on
 | Public browser ICE states can differ from the underlying transport's notification. | The exact Chromium pin logged two remaps from internal failed to public disconnected after selected TURN TCP loss. Firefox did not expose public failed within 23 seconds of either tested cut. | Keep the trusted public state requirement in the witness and document the measured browser boundary. [WebRTC evidence](../../docs/signalfish-webrtc.md#platform-and-evidence-limits) |
 
 The job inventory records both captured boundaries and the held-page controls.
+Hosted run 46782422075 cleared all seven verdicts in serial and paired modes
+on both editors. CI uses the measured paired width for those two lanes.
 Outcome is `findings-acted`.

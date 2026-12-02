@@ -411,6 +411,21 @@ and closed sockets. With the viewer held, admission succeeded at
 remote held, the full roster followed room join by 100.664 ms.
 [Final hosted comparison](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46782422075)
 
+All four hosted lanes at `9ba04bd4` verified seven room verdicts and six
+cell receipts. The host and both seats matched by room and identity.
+Serial and paired runs restored the same editor, templates, browser and
+npm cache keys within each pin. Paired lanes peaked at six live pages.
+
+| Godot | Serial job (s) | Paired job (s) | Serial witness wall (s) | Paired witness wall (s) | Serial CPU (s) | Paired CPU (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4.3 | 284 | 234 | 245.633 | 198.500 | 144.910 | 180.840 |
+| 4.7.2 | 285 | 191 | 237.415 | 146.987 | 150.490 | 132.280 |
+
+Hosted `spectator-late` now uses width two on both pins. The comparison
+saved 144 seconds of summed job time, with 17.720 more CPU seconds across
+the two witness lanes. The full Reference Baseline timing target remains
+in [#148](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/148).
+
 ## Chromium transport lane balance
 
 In grouped run 46196900734, `recording-asymmetric` took 72 seconds on Godot
