@@ -1,0 +1,25 @@
+# Retrospective for join, routing and process cleanup
+
+The session used exported Chromium rooms, deterministic unit controls and a
+fixed-CPU measurement to verify production admission and routing changes. It
+also addressed a missing diagnosis from a previous merge-group cleanup failure.
+
+| Finding | Evidence | Action |
+| --- | --- | --- |
+| An SDK poll can accept a room after its deadline. | In Chromium 156.0.8078.4, both baseline editors accepted a real buffered `RoomJoined` at deadline equality and one microsecond late. Both repaired exports closed the socket on those turns. Both still joined one microsecond early. | Move connection and join expiry before the SDK and mesh polls. Record the live boundary method in [transport development facts](../knowledge/transport-tooling.md). |
+| Queue ordering repeated identity scans in three transports. | The full eight-player queue took 540,778 to 78,390 µs on Godot 4.3 and 466,259 to 67,360 µs on Godot 4.7.2 over 256 turns. Each repeat matched the original packet-order digest. [Method and results](../../docs/experiments/session-hot-path-performance.md#frozen-destination-lookup-under-pressure) | Keep the collision-checked membership index and share it across the outgoing routes. |
+| A failed cleanup signal could be reported as termination. | Both mocked `EPERM` cases originally reached the escaped-child verdict with false termination evidence. An accepted signal that leaves a child running also needs a separate outcome. [Fixture](../../scripts/reference/test_ownership_rejection_diagnosis.py) | Replace generic send wording in [infrastructure evidence](../skills/testing/references/infrastructure.md) with separate signal and retirement observations. Preserve process identity, ownership guards and deadlines. |
+| Full witnesses bind the test source from start to finish. | An early concurrent reference run rejected edited input as `source_changed`. Its focused controls are useful for diagnosis. Clean-head receipts supply delivery evidence. | Keep the existing immutable-checkout rule and run implementation branches in separate worktrees. |
+
+The [Linux process-state manual](https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html)
+defines `t` as a live tracing stop and `x` as a historical dead state. The cleanup
+controls cover both. The [pidfd manual](https://man7.org/linux/man-pages/man2/pidfd_send_signal.2.html)
+documents syscall results and a separate missing target error. The tests
+preserve the difference between a missing process before the send and a signal
+that observes its target has gone.
+
+The new cleanup guidance replaces the earlier generic description of a
+successful send. Review found no stale pin or release claim in the touched
+sections.
+
+Outcome is `findings-acted`.

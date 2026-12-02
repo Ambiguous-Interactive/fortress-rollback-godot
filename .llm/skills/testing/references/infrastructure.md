@@ -127,10 +127,12 @@ child to test both checks.
 Exercise cancellation while waiting, during an active worker wave, between process
 spawn and ownership registration, and immediately after registration before body entry.
 Acquisition, registration and body entry must share the cleanup scope. Reap leaders
-and observe descendant retirement before returning host capacity; sending a kill
-signal alone does not prove cleanup. Repeated signals must not interrupt retirement.
-Verify queued work stays fenced and unresolved cleanup produces a failed receipt.
-A negative control that removes retirement observation must fail.
+and observe descendant retirement before returning host capacity. Report signal
+attempt, acceptance and observed retirement separately, with the syscall and the
+last matching PID, start tick and process state. Repeated signals must not interrupt
+retirement. Verify queued work stays fenced and unresolved cleanup produces a
+failed receipt. Exercise both a rejected signal and an accepted send that leaves
+the owned process alive.
 Linux process-stat reads can raise `ProcessLookupError` after opening a disappearing process. Treat it and `FileNotFoundError` as absence; propagate unrelated errors.
 Parse process-stat metadata as bytes; process command names can contain non-UTF-8 bytes and closing parentheses.
 On Linux, inspect child lists across every `/proc/<pid>/task/*/children`; the main thread's list omits worker-thread launches.
