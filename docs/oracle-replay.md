@@ -596,7 +596,7 @@ direct links alive.
 The fixture pauses its recipient's TCP stream after the game actually predicts
 an original remote input. It joins the held WebSocket carrier to the frozen
 sender and recipient, records kernel queue bytes and adapter ownership, and
-compares corrected state with the original inputs. A reciprocal direct pair
+requires the recovered prefix to confirm the held original input. A reciprocal direct pair
 continues carrying original inputs during the mixed-room hold. The healthy
 control sends over the same routes without a socket hold.
 
@@ -604,5 +604,6 @@ The two-seat sender trial separately pauses its own socket reader and queues
 bounded Ping traffic to fill Chromium's real send buffer. It verifies that
 the adapter keeps the refused head until the same bytes can reach its
 recipient. The stock Godot WebSocket limit applies before an engine send
-can terminate the SDK. Missing throttles, throttles moved to a different
-socket, and captures with erased queue ownership fail the receipt checks.
+can terminate the SDK. The launcher requires both labels. Its controls
+reject absent or wrong-seat throttles, erased queue ownership, confirmation
+that stops before the held input, and a retry with altered wire framing.

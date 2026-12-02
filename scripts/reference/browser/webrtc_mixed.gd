@@ -164,14 +164,15 @@ func service(host: Node) -> bool:
 		physical_closed = true
 	if pending.is_empty(): pending = host.peers[0].drain_outbox()
 	if host.physical.active: host.physical.before_enqueue(self)
+	var enqueue_code: int = -1
 	if not pending.is_empty():
-		var code: int = relay.enqueue_batch(pending) if relay_only else fallback.enqueue_batch(pending)
-		if code == Relay.Code.OK:
+		enqueue_code = relay.enqueue_batch(pending) if relay_only else fallback.enqueue_batch(pending)
+		if enqueue_code == Relay.Code.OK:
 			if not host.physical.enabled and not host.drop_enabled and host.local_index == 0 and overlap == null and host.peers[0].status().current_frame == 3:
 				_capture_overlap(host)
 			pending = []
-		elif code != Relay.Code.BACKPRESSURE:
-			host.errors.append("mixed_enqueue_%d" % code)
+		elif enqueue_code != Relay.Code.BACKPRESSURE:
+			host.errors.append("mixed_enqueue_%d" % enqueue_code)
 			return false
 	if overlap != null and not duplicated and host.peers[0].status().current_frame >= 8:
 		var duplicate: Array[Peer.Packet] = [overlap]
@@ -190,7 +191,7 @@ func service(host: Node) -> bool:
 	if host.recording_pressure and retried_inputs.size() < 2 and refused_input.is_empty() and host.peers[0].status().current_frame > 129:
 		blocked_reads = int(JavaScriptBridge.eval("window.fortressRtc.relayPostWrapBlockedReads"))
 	var result: Relay.Result = relay.poll(host.transport_us, host._next_token) if relay_only else fallback.poll(host.transport_us, host._next_token)
-	if host.physical.active: host.physical.poll_observed(host, result)
+	if host.physical.active: host.physical.poll_observed(host, result, enqueue_code)
 	if result.code not in [Relay.Code.OK, Relay.Code.BACKPRESSURE]:
 		host.errors.append("mixed_poll_%d_peer_%d" % [result.code, result.peer_code])
 		return false

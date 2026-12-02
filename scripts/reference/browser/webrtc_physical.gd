@@ -25,10 +25,12 @@ var inbox_before: Array[int] = []
 
 class ObservedRelay extends Relay:
 	var poll_code: int = Relay.Code.OK
+	var poll_received: int = 0
 
 	func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Result:
 		var result: Relay.Result = super.poll(now_us, next_token_factory)
 		poll_code = result.code
+		poll_received = result.received
 		return result
 
 
@@ -82,7 +84,9 @@ func run(host: Node) -> bool:
 	held = _snapshot(host, peer.status().confirmed_frame + 1)
 	_mark("Held")
 	if not await host._wait(func() -> bool: return _command("Release"), true): return false
-	if not await host._wait(func() -> bool: return _received(peer, LIMIT - 1), true): return false
+	if not await host._wait(func() -> bool:
+		return _received(peer, LIMIT - 1) and (not predicts or peer.status().confirmed_frame >= BASE), true):
+		return false
 	var correction: Driver.StepResult = peer.recover(host.transport_us)
 	if correction.code != S.Code.OK or correction.frame_before != LIMIT or correction.frame_after != LIMIT or not _canonical(host, LIMIT):
 		host.errors.append("physical_original_prefix_after")
@@ -123,7 +127,7 @@ func before_enqueue(workload: Object) -> void:
 	inbox_before = [queue.received_packets, queue.received_bytes]
 
 
-func poll_observed(host: Node, result: Relay.Result) -> void:
+func poll_observed(host: Node, result: Relay.Result, enqueue_code: int) -> void:
 	var relay: ObservedRelay = host.mixed.relay
 	var fallback: Dictionary = {} if relay_only else host.mixed.fallback.status()
 	var envelope: PackedByteArray = PackedByteArray() if relay._pending.is_empty() else relay._pending[0].envelope
@@ -134,7 +138,8 @@ func poll_observed(host: Node, result: Relay.Result) -> void:
 		"caller_before": caller_before, "inbox_before": inbox_before, "caller": _caller_queue(host.mixed.pending), "relay_out": [queue.pending_packets, queue.pending_bytes],
 		"relay_in": [queue.received_packets, queue.received_bytes], "coordinator": [fallback.get("pending_packets", 0), fallback.get("pending_bytes", 0)],
 		"routes": fallback.get("relay_peers", []), "buffered": host.clients[0].transport.get_buffered_amount(),
-		"code": result.code, "relay_code": relay.poll_code, "relay_sent": relay._sent, "head": head, "send_size": send_size,
+		"code": result.code, "enqueue_code": enqueue_code, "relay_code": relay.poll_code, "relay_sent": relay._sent,
+		"relay_received": relay.poll_received, "head": head, "send_size": send_size,
 		"wire_overhead": relay._wire_overhead, "socket_budget": relay._web_socket_budget}
 	if period == "sender" and host.local_index == 1 and relay.poll_code == Relay.Code.BACKPRESSURE and send_size > 0 and sample.buffered + send_size > relay._web_socket_budget:
 		_mark("SenderRefused")

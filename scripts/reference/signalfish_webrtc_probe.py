@@ -640,8 +640,12 @@ def main():
     if args.ice_failure and not turn_tool:
         parser.error('--ice-failure requires coturn on PATH')
     labels = ['ice-failure'] if args.ice_failure else [label for label in LABELS + PHYSICAL_LABELS if label in (args.label or LABELS)]
-    if args.browser_pair != 'chromium' and any(label in PHYSICAL_LABELS for label in labels):
-        parser.error('physical relay qualification requires Chromium')
+    physical = set(PHYSICAL_LABELS).intersection(labels)
+    if physical:
+        if len(physical) != len(PHYSICAL_LABELS):
+            parser.error('physical relay qualification requires held and unthrottled labels together')
+        if args.browser_pair != 'chromium':
+            parser.error('physical relay qualification requires Chromium')
     if args.performance and (args.online_example or args.browser_pair != 'chromium' or labels != ['clean']):
         parser.error('--performance requires --label clean with Chromium')
     if args.plan_replacement and (args.online_example or args.browser_pair != 'chromium' or labels != ['clean'] or args.performance):
