@@ -264,6 +264,8 @@ def _validate_room(room, count, held):
                          or recovery['confirmed'] < BASE or recovery['loads'] <= waiting['loads']):
                 raise ValueError('physical legacy relay did not preserve the stalled prefix through correction')
         refused, sends = _ownership(row, relay_seat=index < 2, sender_trial=trial and index == 1)
+        if count > 2 and index < 2 and row['observed'][0]['sample']['routes'] != [uuids[1 - index]]:
+            raise ValueError('physical legacy relay pair was not on reciprocal relay routes at the first service turn')
         if refused:
             retries, sender_sends = refused, sends
         sender_after = row['sender_after']

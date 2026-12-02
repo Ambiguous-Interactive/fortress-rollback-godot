@@ -48,7 +48,7 @@ class ObservedRelay extends Relay:
 
 
 func close_pair(host: Node) -> bool:
-	if relay_only or host.local_index > 1: return true
+	if relay_only or host.local_index != 0: return true
 	var remote: String = JavaScriptBridge.eval("window.fortressPhysicalRemote || ''")
 	var id: int = host.memberships[0].uuid_to_peer_id(remote)
 	var mesh: Object = host.meshes[0].get_multiplayer_peer()
