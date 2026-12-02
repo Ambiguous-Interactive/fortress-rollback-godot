@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import p2p_launch
-from p2p_launch import p2p_fleet
+from p2p_launch import p2p_fleet, p2p_wide_pressure
 
 
 class FleetTests(unittest.TestCase):
@@ -90,6 +90,20 @@ class FleetTests(unittest.TestCase):
                 with patch.object(p2p_fleet, 'observe_godot', return_value=earlier), self.assertRaisesRegex(
                         ValueError, 'fleet control first divergence 0, expected 1'):
                     p2p_fleet.delivery_control('fleet', 'godot', trace, trace, 1, output)
+
+    def test_poll_cannot_confirm_before_local_input(self):
+        profile = json.loads(p2p_wide_pressure.FIXTURE.read_text(encoding='utf-8'))
+        trace = {
+            'scenario': {
+                'players': 8, 'input_width': 64, 'max_prediction': 8, 'delays': profile['delays'],
+                'operations': [{'kind': 'poll', 'peer': 0, 'now_us': 0}],
+            },
+            'records': [{'index': 0, 'peer': 0, 'confirmed_frame': -1}],
+        }
+        control = p2p_wide_pressure.confirmation_control(trace, profile, 0, 0)
+        self.assertEqual(control['diagnostic'], 'wide pressure confirmation exceeds contiguous receipt at operation 0')
+        self.assertEqual(control['kind'], 'poll')
+        self.assertEqual(trace['records'][0]['confirmed_frame'], -1)
 
 
 if __name__ == '__main__':

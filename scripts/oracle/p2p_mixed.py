@@ -5,6 +5,7 @@ from hashlib import blake2b, blake2s
 
 from contract import advance_game_state, initial_game_state
 from p2p_contract import fold_input, scenario_delays, slots_of
+from p2p_receipts import InputReceipts
 
 WIDE_CASE = 'mesh_8_mixed_fault_wrap_width_64'
 PROFILES = {
@@ -112,8 +113,7 @@ def evidence(name, trace, scenario, *, seed=None):
     for inputs in original:
         canonical.append(advance_game_state(canonical[-1], list(map(fold_input, inputs)), 2))
 
-    received = [[-1] * players for _ in machines]
-    pending = [[set() for _ in range(players)] for _ in machines]
+    receipts = InputReceipts(len(machines), delays)
     applied = [{} for _ in machines]
     saved = [{} for _ in machines]
     verified = [0] * len(machines)
@@ -138,7 +138,7 @@ def evidence(name, trace, scenario, *, seed=None):
                     or op['bytes'] != original[round_ + delays[slot]][slot]):
                 raise ValueError(f'operation {index}: mixed fault original sample schedule')
             # Only submitted local samples (and their initial delay padding) count as received.
-            received[endpoint][slot] = round_ + delays[slot]
+            receipts.submit(endpoint, slot, round_ + delays[slot])
             steps += 1
         if op['kind'] == 'deliver':
             packet = packets[op['packet']]
@@ -150,22 +150,12 @@ def evidence(name, trace, scenario, *, seed=None):
                     raise ValueError(f'operation {index}: mixed fault input outside round delivery')
                 delivered[round_].append(packet['id'])
                 slots = machines[packet['from']]
-                arrivals.setdefault(packet['id'], (index, received[endpoint][slots[0]]))
-                # The agreed delay pads the startup prefix with zeroes. Bind that
-                # implicit prefix to delivery of the first stamped remote sample.
-                for slot in slots:
-                    if body['start_frame'] == delays[slot] and received[endpoint][slot] == -1:
-                        received[endpoint][slot] = delays[slot] - 1
+                arrivals.setdefault(packet['id'], (index, receipts.frames[endpoint][slots[0]]))
                 for frame, inputs in enumerate(body['frames'], body['start_frame']):
                     if not 0 <= frame < len(original) or inputs != ''.join(original[frame][slot] for slot in slots):
                         raise ValueError(f'operation {index}: mixed fault flight differs from original input')
                     max_row = max(max_row, len(inputs) // 2)
-                    for slot in slots:
-                        if frame > received[endpoint][slot]:
-                            pending[endpoint][slot].add(frame)
-                        while received[endpoint][slot] + 1 in pending[endpoint][slot]:
-                            received[endpoint][slot] += 1
-                            pending[endpoint][slot].remove(received[endpoint][slot])
+                receipts.deliver(endpoint, slots, body['start_frame'], len(body['frames']))
                 if 'raw' in packet:
                     max_compressed = max(max_compressed, len(packet['raw']['body']['Input']['bytes']))
         # Steps emit round r flights; deliveries just after the final step of r
@@ -175,7 +165,7 @@ def evidence(name, trace, scenario, *, seed=None):
             raise ValueError(f'operation {index}: mixed fault input emitted outside step')
         sent[round_].extend(emitted_input)
         frontier = record['confirmed_frame']
-        if frontier > min(received[endpoint]):
+        if frontier > receipts.frontier(endpoint):
             raise ValueError(f'operation {index}: mixed fault confirmation exceeds contiguous receipt')
         if frontier < confirmed[endpoint] or record['frame_after'] - frontier - 1 > WINDOW:
             raise ValueError(f'operation {index}: mixed fault confirmation or prediction bound')

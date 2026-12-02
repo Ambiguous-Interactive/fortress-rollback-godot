@@ -9,6 +9,7 @@ from launch import qualify_cases
 from p2p_artifact import replay_source
 from p2p_contract import compare, fold_input, scenario_delays
 from p2p_fleet import FIXTURE, delivery_control, qualify_plan, write_json
+from p2p_receipts import InputReceipts
 from source_wire import decode_trace
 
 
@@ -37,6 +38,7 @@ def confirmed_history(trace, profile):
     if delays != profile['delays'] or len(set(delays)) < 2 or scenario.get('queue_capacity', RING) != RING:
         raise ValueError('wide pressure delay or history geometry')
     submitted = [{frame: '00' * WIDTH for frame in range(delay)} for delay in delays]
+    receipts = InputReceipts(players, delays)
     applied = [{} for _ in delays]
     checked = [-1] * players
     canonical = []
@@ -44,16 +46,35 @@ def confirmed_history(trace, profile):
     step_count = 0
     for op, record in zip(scenario['operations'], trace['records'], strict=True):
         peer = record['peer']
-        if op['kind'] != 'step':
+        index = record['index']
+        kind = op['kind']
+        if kind == 'step':
+            step, slot = divmod(step_count, players)
+            if peer != slot or op['now_us'] != step * profile['step_us']:
+                raise ValueError(f'wide pressure visit order at operation {index}')
+            source_frame = record['frame_before']
+            frame = source_frame + delays[peer]
+            kept = submitted[peer].setdefault(frame, sample(source_frame, peer))
+            if op['bytes'] != kept:
+                raise ValueError(f'wide pressure original sample at operation {index}')
+            receipts.submit(peer, peer, frame)
+            step_count += 1
+        elif kind == 'deliver':
+            packet = trace['packets'][op['packet']]
+            if packet['to'] != peer:
+                raise ValueError(f'wide pressure packet addressed to another peer at operation {index}')
+            body = packet['semantic']
+            if body['kind'] == 'input':
+                sender = packet['from']
+                start = body['start_frame']
+                for frame, row in enumerate(body['frames'], start=start):
+                    if submitted[sender].get(frame) != row:
+                        raise ValueError(f'wide pressure delivered input differs from original submission at operation {index}')
+                receipts.deliver(peer, (sender,), start, len(body['frames']))
+        if record['confirmed_frame'] > receipts.frontier(peer):
+            raise ValueError(f'wide pressure confirmation exceeds contiguous receipt at operation {index}')
+        if kind != 'step':
             continue
-        step, slot = divmod(step_count, players)
-        if peer != slot or op['now_us'] != step * profile['step_us']:
-            raise ValueError(f'wide pressure visit order at operation {record["index"]}')
-        source_frame = record['frame_before']
-        kept = submitted[peer].setdefault(source_frame + delays[peer], sample(source_frame, peer))
-        if op['bytes'] != kept:
-            raise ValueError(f'wide pressure original sample at operation {record["index"]}')
-        step_count += 1
         frontier = min(record['confirmed_frame'], record['frame_after'] - 1)
         for request in record['requests']:
             if request['kind'] == 'advance':
@@ -80,6 +101,26 @@ def confirmed_history(trace, profile):
     if step_count != profile['steps'] * players or min(checked) < RING:
         raise ValueError('wide pressure incomplete visits or confirmed wrap')
     return canonical[:min(checked) + 1]
+
+
+def confirmation_control(trace, profile, operation, frame):
+    records = trace['records']
+    observed = records[operation]
+    kind = trace['scenario']['operations'][operation]['kind']
+    if kind not in ('deliver', 'poll') or frame <= observed['confirmed_frame']:
+        raise ValueError('wide pressure control requires higher confirmation outside step')
+    modified = dict(observed, confirmed_frame=frame)
+    mutant = dict(trace, records=[*records[:operation], modified, *records[operation + 1:]])
+    expected = f'wide pressure confirmation exceeds contiguous receipt at operation {operation}'
+    try:
+        confirmed_history(mutant, profile)
+    except ValueError as error:
+        if str(error) != expected:
+            raise
+    else:
+        raise ValueError(f'wide pressure confirmation control survived operation {operation}')
+    return {'operation': operation, 'kind': kind, 'peer': observed['peer'], 'confirmed_frame': observed['confirmed_frame'],
+            'claimed_frame': frame, 'diagnostic': expected}
 
 
 def contains_row(packet, frame):
@@ -272,6 +313,16 @@ def qualify_case(binary, planner, engine, source_revision, output, profile, case
         actual_control = decode_trace((output / f'{name}-control-godot.json').read_text(encoding='utf-8'))
         compare(actual_control, source_control, control_input, source_revision=source_revision)
         evidence['control'] = dict(control, diagnostic=f"operation {control['operation']}: confirmed_frame mismatch")
+        operations = observed['scenario']['operations']
+        startup = next(index for index, operation in enumerate(operations) if operation['kind'] == 'deliver')
+        startup_peer = observed['records'][startup]['peer']
+        if any(op['kind'] == 'step' and op['peer'] == startup_peer for op in operations[:startup]):
+            raise ValueError('wide pressure startup delivery followed the first recipient step')
+        post_wrap = recovered['first_recovery_operation']
+        evidence['confirmation_controls'] = {
+            'startup_delivery': confirmation_control(observed, profile, startup, 0),
+            'post_wrap_delivery': confirmation_control(observed, profile, post_wrap, recovered['missing_frame']),
+        }
     else:
         heal = plan['wide_pressure']['heal']['operation']
         recipient = profile['bandwidth']['to']
