@@ -110,10 +110,14 @@ binds the archived one-byte seed and its queue property to the Godot
 case. The pinned differential runner compares distant reads after pruning
 and ring wrap in both queue implementations.
 
+The [pinned frozen-queue audit](../input-queue.md#pinned-frozen-queue-applicability)
+binds the frozen delay no-op and transactional retained-cut lookup to separate
+Godot queue cases. An expert session case checks the rollback floor independently.
+
 The [strategy audit](../input-queue.md#prediction-strategy-applicability)
 records executable repeat-last coverage and reviewed applicability for blank
 prediction, custom strategies and Rust trait behavior. Both family decisions
-remain pending. Freeze, membership recovery, the rest of the prediction
+remain pending. Other freeze behavior, membership recovery, the rest of the prediction
 lifecycle and formal obligations belong to the wider audit.
 
 ## Scoped configuration audit

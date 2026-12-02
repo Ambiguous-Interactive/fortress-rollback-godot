@@ -214,6 +214,24 @@ The pinned differential corpus exercises the same operations in the
 checks floor selection and actual recovery separately. The source scopes cover
 these operations without a freeze or a coordinated backfill.
 
+## Pinned frozen-queue applicability
+
+The source ledger binds both cases to Fortress
+`25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`. The
+[frozen delay check](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L388)
+runs before delay validation. The `frozen_delay` Godot case calls both setters
+with an increase, a decrease, and an oversized delay. It checks the original
+retained range, live delay, exact original receipts, and disconnected value.
+
+The pinned [transactional freeze](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/mod.rs#L817)
+uses `retained_confirmed_input`. The `released_freeze_cut` Godot case still sees
+the released row through raw lookup and verifies that it cannot authorize a
+freeze. A following retained cut produces the expected disconnected bytes.
+The `released_cut_refused` expert session case separately checks both
+freeze APIs when the first affected frame precedes the rollback floor. It
+also verifies that a certified cut at the last simulated frame can continue
+after the ring releases its cut row.
+
 ## Prediction strategy applicability
 
 The [pinned strategy module](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/prediction.rs#L67)
@@ -236,7 +254,7 @@ record the decisions under the prediction task.
 
 ## Deferred modes and acceptance evidence
 
-Frozen queues, agreed freeze frames, thaw/reset-to-frame, coordinated-drop
+Other frozen-queue behavior, thaw/reset-to-frame, coordinated-drop
 backfill, retained-floor recovery and hot-join lifecycle require separate semantic
 entries and session evidence. The ordinary queue corpus below does not establish
 those modes. Bounded donor installation is covered by `test_history_backfill.gd`
