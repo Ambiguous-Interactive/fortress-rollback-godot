@@ -314,7 +314,7 @@ def _relay_pair(records, uuids, session):
     for source, target in ((2, 3), (3, 2)):
         outbound = set(records[source]['sent'])
         transported = set()
-        for wire in records[target]['beforeRelease']:
+        for wire in records[target]['liveReceived']:
             sender, envelope, _, _ = decode_relay_carrier(bytes.fromhex(wire))
             raw = bytes.fromhex(envelope)
             if (sender != uuids[source].replace('-', '') or raw[37:53].hex() != uuids[target].replace('-', '')

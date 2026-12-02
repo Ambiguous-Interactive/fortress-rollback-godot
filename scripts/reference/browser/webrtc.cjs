@@ -230,7 +230,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   };
   let wireOrdinal = 0;
   if (restorePair) evidence.restorationRelay = [];
-  if (physicalRelay) evidence.physicalRelay = { sent: [], received: [], beforeRelease: [], senderSends: [], senderReceived: [] };
+  if (physicalRelay) evidence.physicalRelay = { sent: [], received: [], beforeRelease: [], liveReceived: [], senderSends: [], senderReceived: [] };
   const physicalWindow = () => physicalRelay && window.fortressPhysicalGo && !window.fortressPhysicalRelease;
   const physicalBytes = (samples, bytes) => {
     if (samples.length >= 256) evidence.captureError = true;
@@ -314,7 +314,10 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
         if (event.isTrusted && recipient && hex(delivery.envelope.subarray(37, 53)) === recipient
             && window.fortressPhysicalGo && document.body.dataset.fortressPhysicalDone !== 'true') {
           physicalBytes(evidence.physicalRelay.received, bytes);
-          if (!window.fortressPhysicalRelease) physicalBytes(evidence.physicalRelay.beforeRelease, bytes);
+          if (!window.fortressPhysicalRelease) {
+            physicalBytes(evidence.physicalRelay.beforeRelease, bytes);
+            if (window.fortressPhysicalLive) physicalBytes(evidence.physicalRelay.liveReceived, bytes);
+          }
           if (window.fortressPhysicalSenderRelease) physicalBytes(evidence.physicalRelay.senderReceived, bytes);
         }
         return;
