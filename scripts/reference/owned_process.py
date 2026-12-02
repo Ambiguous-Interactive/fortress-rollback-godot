@@ -67,6 +67,7 @@ import sys
 import threading
 import time
 import uuid
+from enum import IntEnum
 from pathlib import Path
 
 TOKEN_VARIABLE = 'FORTRESS_OWNED_RUN'
@@ -144,6 +145,8 @@ def _undelivered_outcome(contained, confirmed):
     accepted the send without delivering it is exactly the regression the
     verification exists to catch.
     """
+    if contained:
+        contained = _strip_starts(contained)
     if contained and confirmed:
         suffix = f'the boundary sweep stopped and named them: {contained}\n'
     else:
@@ -160,7 +163,7 @@ class EscapedDescendants(ValueError):
 
     def __init__(self, survivors):
         super().__init__(f'owned descendant survived the command: {_named(survivors)}')
-        self.survivors = survivors
+        self.survivors = _strip_starts(survivors)
 
 
 def _named(survivors):
@@ -179,13 +182,84 @@ def _named_all(survivors):
     return ', '.join(f"pid {item['pid']} ({item['name']})" for item in survivors)
 
 
+def _member_state(member, proc=None):
+    root = proc if proc is not None else Path('/proc')
+    try:
+        fields = (root / str(member['pid']) / 'stat').read_bytes().rsplit(b') ', 1)[-1].split()
+        current_start = int(fields[19])
+        state = fields[0]
+    except (FileNotFoundError, ProcessLookupError):
+        return 'gone'
+    except (OSError, IndexError, ValueError):
+        return 'unknown'
+    if member.get('start') is not None and current_start != member['start']:
+        return 'reused'
+    return state.decode('ascii') if len(state) == 1 and b'A' <= state <= b'Z' else 'unknown'
+
+
+_TERMINAL_STATES = ('gone', 'reused', 'Z', 'X')
+
+
+def _cleanup_details(members, describe):
+    shown = members[:MAX_NAMED_SURVIVORS]
+    suffix = f' and {len(members) - len(shown)} more' if len(shown) < len(members) else ''
+    return ', '.join(describe(member) for member in shown) + suffix
+
+
+def _member_details(member, state):
+    return f"pid={member['pid']} start={member.get('start')} state={state}"
+
+
+def _owned_process_note(named, *, expanded=False, deadline=None):
+    """Label accepted signals as terminated only after observing the identity stop."""
+    if not named:
+        return ''
+    pending = [(item, _member_state(item)) for item in named if item.get('accepted')]
+    while deadline is not None and any(state not in _TERMINAL_STATES for _, state in pending):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(GROUP_SIGNAL_VERIFY_POLL, remaining))
+        pending = [(item, _member_state(item)) for item, state in pending]
+    pending = [(item, state) for item, state in pending if state not in _TERMINAL_STATES]
+    unconfirmed = {item['pid'] for item, _ in pending}
+    stopped = _strip_starts(item for item in named if item['pid'] not in unconfirmed)
+    note = ''
+    if stopped:
+        rendered = _named_all(stopped) if expanded else stopped
+        note = f'OWNED_PROCESSES: terminated {rendered}\n'
+    if pending:
+        details = _cleanup_details(pending, lambda pair: _member_details(*pair))
+        note += f'OWNED_PROCESS_CLEANUP_UNCONFIRMED: attempted=yes accepted=yes termination=unconfirmed {details}\n'
+    return note
+
+
+class _SignalError(OSError):
+    def __init__(self, syscall, error_number):
+        super().__init__(error_number, syscall)
+        self.syscall = syscall
+
+
+class _MemberSignalFailure(RuntimeError):
+    def __init__(self, errors, named, proc):
+        def describe(pair):
+            member, error = pair
+            state = _member_state(member, proc)
+            code = errno.errorcode.get(error.errno, error.errno)
+            termination = 'observed' if state in _TERMINAL_STATES else 'unconfirmed'
+            return f'{_member_details(member, state)} signal={error.syscall} errno={code} attempted=yes accepted=no termination={termination}'
+
+        super().__init__('owned process signal failed: ' + _cleanup_details(errors, describe))
+        self.named = named
+
+
 def _append_log(log, named):
     """Append a terminated-survivors note to one log; a failing sink never breaks the stop."""
     if not named or log is None:
         return
     try:
         with log.open('a', encoding='utf-8') as sink:
-            sink.write(f'OWNED_PROCESSES: terminated {_named_all(named)}\n')
+            sink.write(_owned_process_note(named, expanded=True))
     except Exception:
         pass  # The caller's return value still names them; a failing sink must not break the stop.
 
@@ -328,6 +402,12 @@ def _boot_ticks():
         return None
 
 
+class _SignalOutcome(IntEnum):
+    SKIPPED = 0
+    GONE = 1
+    ACCEPTED = 2
+
+
 def _send_kill(pid, belongs=None):
     """SIGKILL one pinned pid; the pidfd keeps the signal off a recycled pid.
 
@@ -351,25 +431,32 @@ def _send_kill(pid, belongs=None):
         descriptor = None  # No pidfd support at all: the gated numeric kill below decides.
     except OSError as error:
         if error.errno == errno.ESRCH:
-            return True  # Verifiably gone between the scan and the open: nothing to kill; keep it named.
+            return _SignalOutcome.GONE  # Verifiably gone between the scan and the open: nothing to kill; keep it named.
         descriptor = None  # A transient open failure keeps the biased numeric kill, with the documented race.
     if descriptor is None:
         if belongs is not None and not belongs(pid):
-            return False
+            return _SignalOutcome.SKIPPED
         try:
             os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
-        return True
+        except OSError as error:
+            if error.errno == errno.ESRCH:
+                return _SignalOutcome.GONE  # The checked identity disappeared before the signal.
+            raise _SignalError('kill', error.errno) from error
+        return _SignalOutcome.ACCEPTED
     try:
         if belongs is not None and not belongs(pid):
-            return False  # Stale attribution: the pinned process is not the one the scan owned.
-        signal.pidfd_send_signal(descriptor, signal.SIGKILL)
-    except (AttributeError, OSError):
-        pass
+            return _SignalOutcome.SKIPPED  # The pinned process is not the one the scan owned.
+        try:
+            signal.pidfd_send_signal(descriptor, signal.SIGKILL)
+        except AttributeError as error:
+            raise _SignalError('pidfd_send_signal', errno.ENOSYS) from error
+        except OSError as error:
+            if error.errno == errno.ESRCH:
+                return _SignalOutcome.GONE  # No living process remains attached to the pin.
+            raise _SignalError('pidfd_send_signal', error.errno) from error
     finally:
         os.close(descriptor)
-    return True
+    return _SignalOutcome.ACCEPTED
 
 
 def _identity_check(start, proc=None):
@@ -408,16 +495,26 @@ def _strip_starts(members):
     return [{'pid': item['pid'], 'name': item['name']} for item in members]
 
 
-def _terminate_members(members, make_identity_check, observed):
+def _terminate_members(members, make_identity_check, observed, proc=None):
     if observed is not None:
         observed.update((member['pid'], member) for member in members)
-    return _strip_starts(
-        member for member in members if _send_kill(member['pid'], make_identity_check(member['start']))
-    )
+    named = []
+    errors = []
+    for member in members:
+        try:
+            outcome = _send_kill(member['pid'], make_identity_check(member['start']))
+        except _SignalError as error:
+            errors.append((member, error))
+        else:
+            if outcome:
+                named.append({**member, 'accepted': True} if outcome is _SignalOutcome.ACCEPTED else member)
+    if errors:
+        raise _MemberSignalFailure(errors, named, proc)
+    return named
 
 
 def terminate(token_value, *, observed=None):
-    """Kill every live token carrier and return their terminal identities."""
+    """Signal every live token carrier and return accepted or completed stops."""
     return _terminate_members(identities(token_value), _identity_check, observed)
 
 
@@ -434,7 +531,7 @@ def terminate_group(group, proc=None, started_before=None, token_value=None, *, 
     scrubs; a recycled pid always reads a new one (#404 review).
     """
     members = group_members(group, proc=proc, started_before=started_before, token_value=token_value)
-    return _terminate_members(members, lambda start: _identity_check(start, proc), observed)
+    return _terminate_members(members, lambda start: _identity_check(start, proc), observed, proc)
 
 
 def cgroup_members(leaf, proc=None):
@@ -515,7 +612,7 @@ def terminate_cgroup(leaf, proc=None, *, observed=None):
     saw and the verification sweeps re-check it.
     """
     members = cgroup_members(leaf, proc)
-    return _terminate_members(members, lambda start: _leaf_member_check(leaf, start, proc), observed)
+    return _terminate_members(members, lambda start: _leaf_member_check(leaf, start, proc), observed, proc)
 
 
 def _leaf_member_check(leaf, start, proc):
@@ -929,6 +1026,7 @@ def _tail_group_signal(process, pinned, group_alive, verify=None, contain=None, 
     # exit that the later send boundary would wrongly admit.
     scan_boundary = send_boundary if outcome == 'delivered' else boundary
     contained = None
+    containment_error = None
     confirmed = False
     grace_expired = False
     if outcome in ('delivered', 'empty') and verify is not None:
@@ -952,6 +1050,9 @@ def _tail_group_signal(process, pinned, group_alive, verify=None, contain=None, 
             # sweep stops and names them, then the scan confirms the outcome.
             try:
                 contained = contain(scan_boundary)
+            except _MemberSignalFailure as error:
+                contained = error.named
+                containment_error = error
             except (OSError, ValueError):
                 contained = None  # The failure verdict continues without the sweep.
             deadline = time.monotonic() + GROUP_SIGNAL_VERIFY_SECONDS
@@ -966,16 +1067,13 @@ def _tail_group_signal(process, pinned, group_alive, verify=None, contain=None, 
                 if time.monotonic() >= deadline:
                     break
                 time.sleep(GROUP_SIGNAL_VERIFY_POLL)
-        if contained:
-            # The sweep's names travel with the verdict; confirmation only
-            # decides whether the wording may claim a completed stop.
-            return _undelivered_outcome(contained, confirmed)
-        if not confirmed or grace_expired:
+        if contained or containment_error is not None or not confirmed or grace_expired:
             # An expired grace is a measured fact: the group stayed non-empty
             # a full window past an accepted send, and a member that exits
             # just before the sweep does not turn that into a delivered
             # signal. Without containment, the members may still be running.
-            return _undelivered_outcome(contained, confirmed)
+            note, error = _undelivered_outcome(contained, confirmed)
+            return note, containment_error or error
     if outcome == 'delivered':
         return ('OWNED_PROCESS_GROUP_SIGNAL: the pinned group signal stopped members the bounded scans had to spare\n',
                 None)
@@ -1315,22 +1413,18 @@ def _terminate_tree(process, token_value, pinned=None, boundary=None):
     else:
         group_sweep = lambda: terminate_group(process.pid, started_before=boundary)
     named = []
+    signal_failure = None
     for sweep in (group_sweep, lambda: terminate(token_value)):
         try:
             named = merged_survivors(named, sweep())
+        except _MemberSignalFailure as error:
+            named = merged_survivors(named, error.named)
+            signal_failure = signal_failure or error
         except Exception:
             continue  # The kill and the second sweep still run and name what remains.
     send_boundary = _boot_ticks() if pinned is not None else None
     signal_outcome = _signal_group(process, pinned)
-    anomaly = None
-    try:
-        named = merged_survivors(named, group_sweep())
-    except Exception as error:
-        anomaly = error  # The final token sweep still runs before the anomaly resurfaces.
-    try:
-        named = merged_survivors(named, terminate(token_value))
-    except Exception as error:
-        anomaly = anomaly or error  # Every sweep ran; the first anomaly is the one reported.
+    sweeps = [group_sweep, lambda: terminate(token_value)]
     if pinned is not None and signal_outcome in ('delivered', 'empty'):
         # The kernel accepted the pinned signal, and kernels whose flag-4
         # semantics predate recycle-proof delivery can leave the class the
@@ -1343,19 +1437,17 @@ def _terminate_tree(process, token_value, pinned=None, boundary=None):
         # unreaped here, so the numeric id is still reserved; under
         # membership containment the boundary is irrelevant and the leaf
         # record decides (#411).
-        try:
-            named = merged_survivors(named, group_sweep() if leaf is not None else
-                                     terminate_group(process.pid, token_value=token_value,
-                                                     started_before=send_boundary if signal_outcome == 'delivered'
-                                                     else boundary))
-        except Exception as error:
-            anomaly = anomaly or error
+        sweeps.append(group_sweep if leaf is not None else
+                      lambda: terminate_group(process.pid, token_value=token_value,
+                                              started_before=send_boundary if signal_outcome == 'delivered' else boundary))
+    stopped, anomaly = _contained_sweeps(sweeps)
+    named = merged_survivors(named, stopped)
     if signal_outcome == 'failed' and anomaly is None:
         # A failed pinned group signal during the tree stop is a tooling
         # failure, never a clean teardown: a same-group member born after the
         # final scan survives it unnamed (#404 review).
         anomaly = RuntimeError('the pinned group signal failed during tree termination')
-    return named, anomaly
+    return named, signal_failure or anomaly
 
 
 def _contained_sweeps(sweeps):
@@ -1372,6 +1464,8 @@ def _contained_sweeps(sweeps):
         try:
             named = merged_survivors(named, sweep())
         except Exception as error:
+            if isinstance(error, _MemberSignalFailure):
+                named = merged_survivors(named, error.named)
             anomaly = anomaly if anomaly is not None else error
     return named, anomaly
 
@@ -1634,8 +1728,8 @@ class CancelHandle:
                 with self._lock:
                     report, self._report = self._report, []
                     self._closed = True
-                    if report:
-                        text = (text or '') + f'OWNED_PROCESSES: terminated {_named_all(report)}\n'
+                if report:
+                    text = (text or '') + _owned_process_note(report, expanded=True)
                 if text and self._log is not None:
                     self._log.write_text(text)
             except OSError:
@@ -1986,7 +2080,7 @@ def _run_until_exit(process, token_value, log, timeout, cancel=None, registratio
                         pass  # The sweeps already killed every group member and carrier.
                     named = merged_survivors(report, fresh)
                     if named:
-                        text += f'OWNED_PROCESSES: terminated {named}\n'
+                        text += _owned_process_note(named)
                     if sweep_anomaly is not None:
                         # Same invariant as the runners' tails: the anomaly line
                         # lands before any classified marker.
@@ -2014,7 +2108,10 @@ def _run_until_exit(process, token_value, log, timeout, cancel=None, registratio
                 text = ''.join(data.decode('utf-8', errors='replace') for data in expired.buffers.values())
                 text += _drain_after_kill(process) + '\n'
                 text += f'TIMEOUT: command exceeded {timeout} seconds\n'
-                text += f'OWNED_PROCESSES: terminated {survivors}\n'
+                if survivors or isinstance(sweep_anomaly, _MemberSignalFailure):
+                    text += _owned_process_note(survivors)
+                else:
+                    text += 'OWNED_PROCESSES: terminated []\n'
                 if sweep_anomaly is not None:
                     text += f'OWNED_PROCESS_SWEEP_ANOMALY: {sweep_anomaly}\n'
                 _write_final(log, cancel, text)
@@ -2045,7 +2142,7 @@ def _run_until_exit(process, token_value, log, timeout, cancel=None, registratio
                 if cancel is not None:
                     candidates = merged_survivors(named, cancel.claim(candidates))
                 if candidates or sweep_anomaly is not None:
-                    note = f'OWNED_PROCESSES: terminated {candidates}\n' if candidates else ''
+                    note = _owned_process_note(candidates)
                     if sweep_anomaly is not None:
                         note += f'OWNED_PROCESS_SWEEP_ANOMALY: {sweep_anomaly}\n'
                     try:
@@ -2151,9 +2248,12 @@ def _refused_run(cancel, process, token_value, log, pinned=None):
         candidates, refused_anomaly = _terminate_tree(process, token_value, pinned)
         if refused_anomaly is not None and cancel is not None:
             candidates = cancel.claim(candidates)
-        if candidates:
+        note = _owned_process_note(candidates)
+        if refused_anomaly is not None:
+            note += f'OWNED_PROCESS_SWEEP_ANOMALY: {refused_anomaly}\n'
+        if note:
             try:
-                log.write_text(f'OWNED_PROCESSES: terminated {candidates}\n')
+                log.write_text(note)
             except OSError:
                 pass  # A failing log sink must not replace the refusal either.
     finally:
@@ -2172,7 +2272,9 @@ def _refused_run(cancel, process, token_value, log, pinned=None):
                 except OSError:
                     pass
         process.poll()
-    raise ValueError(f'{refusal}; the started tree was cleaned up before refusing')
+    if refused_anomaly is not None:
+        raise ValueError(f'{refusal}; {refused_anomaly}') from refused_anomaly
+    raise ValueError(refusal)
 
 
 def _abandon_started_run(cancel, process, token_value, log, registration, pinned=None):
@@ -2189,7 +2291,7 @@ def _abandon_started_run(cancel, process, token_value, log, registration, pinned
         candidates, sweep_anomaly = _terminate_tree(process, token_value, pinned)
         note = f'OWNED_PROCESS_SETUP_FAILED: {sweep_anomaly}\n' if sweep_anomaly is not None else ''
         if candidates:
-            note = f'OWNED_PROCESSES: terminated {candidates}\n' + note
+            note = _owned_process_note(candidates) + note
         if note:
             try:
                 log.write_text(note)
@@ -2302,6 +2404,7 @@ def _run_pinned(process, token_value, pinned, log, timeout, input_text, cancel):
         # (#398 review). Under membership containment the group pass reads the
         # leaf's kernel record; the numeric scan keeps its boundary on the
         # fallback (#411).
+        cleanup_deadline = time.monotonic() + GROUP_SIGNAL_VERIFY_SECONDS
         swept, tail_anomaly = _contained_sweeps([
             lambda: terminate(token_value),
             (lambda: _post_exit_group_sweep(process, exit_ticks, token_value))
@@ -2315,8 +2418,10 @@ def _run_pinned(process, token_value, pinned, log, timeout, input_text, cancel):
             verify=verify, contain=contain)
         if group_note:
             output += group_note
-        if group_error is not None and tail_anomaly is None:
-            tail_anomaly = group_error  # A failed cleanup signal is a tooling failure, never a clean exit.
+        if group_error is not None:
+            if tail_anomaly is not None and isinstance(group_error, _MemberSignalFailure):
+                output += f'OWNED_PROCESS_SWEEP_ANOMALY: {group_error}\n'
+            tail_anomaly = tail_anomaly or group_error
         stopped = cancel is not None and cancel.cancelled and cancel.stopped_run
         if tail_anomaly is not None:
             # The anomaly line lands before any classified raise: a cancellation
@@ -2324,7 +2429,7 @@ def _run_pinned(process, token_value, pinned, log, timeout, input_text, cancel):
             # behind its own marker.
             output += f'OWNED_PROCESS_SWEEP_ANOMALY: {tail_anomaly}\n'
         if candidates:
-            output += f'OWNED_PROCESSES: terminated {candidates}\n'
+            output += _owned_process_note(candidates, deadline=cleanup_deadline)
             if stopped:
                 output += 'CANCELLED: the owning handle stopped this command\n'
             text = _write_final(log, cancel, output)
@@ -2343,7 +2448,7 @@ def _run_pinned(process, token_value, pinned, log, timeout, input_text, cancel):
         late = cancel.settle() if cancel is not None else []
         if late:
             stopped = stopped or (cancel is not None and cancel.cancelled and cancel.stopped_run)
-            output += f'OWNED_PROCESSES: terminated {late}\n'
+            output += _owned_process_note(late)
             if stopped:
                 output += 'CANCELLED: the owning handle stopped this command\n'
             text = _note_final(log, cancel, output)
@@ -2431,6 +2536,7 @@ def _run_split_pinned(process, token_value, pinned, log, timeout, input_text, ca
         if feed_failures:
             stderr += f'\nSTDIN_FEEDER_ERROR: {feed_failures[0]}\n'
         report = cancel.absorb() if cancel is not None else []
+        cleanup_deadline = time.monotonic() + GROUP_SIGNAL_VERIFY_SECONDS
         swept, tail_anomaly = _contained_sweeps([
             lambda: terminate(token_value),
             (lambda: _post_exit_group_sweep(process, exit_ticks, token_value))
@@ -2449,13 +2555,15 @@ def _run_split_pinned(process, token_value, pinned, log, timeout, input_text, ca
             verify=verify, contain=contain)
         if group_note:
             anomaly_note += group_note
-        if group_error is not None and tail_anomaly is None:
-            tail_anomaly = group_error  # A failed cleanup signal is a tooling failure, never a clean exit.
+        if group_error is not None:
+            if tail_anomaly is None or isinstance(group_error, _MemberSignalFailure):
+                anomaly_note += f'OWNED_PROCESS_SWEEP_ANOMALY: {group_error}\n'
+            tail_anomaly = tail_anomaly or group_error
         if candidates:
             # The child's own trusted output stays in the log beside the note,
             # so an escaped or cancelled run keeps its diagnosis where the caller
             # looks, with every terminated pid named exactly once (#381's class).
-            text = ''.join(parts.values()) + f'OWNED_PROCESSES: terminated {candidates}\n' + anomaly_note
+            text = ''.join(parts.values()) + _owned_process_note(candidates, deadline=cleanup_deadline) + anomaly_note
             if stopped:
                 text += 'CANCELLED: the owning handle stopped this command\n'
             _write_final(log, cancel, text)
@@ -2471,7 +2579,7 @@ def _run_split_pinned(process, token_value, pinned, log, timeout, input_text, ca
         late = cancel.settle() if cancel is not None else []
         if late:
             stopped = stopped or (cancel is not None and cancel.cancelled and cancel.stopped_run)
-            text = ''.join(parts.values()) + f'OWNED_PROCESSES: terminated {late}\n' + anomaly_note
+            text = ''.join(parts.values()) + _owned_process_note(late) + anomaly_note
             if stopped:
                 text += 'CANCELLED: the owning handle stopped this command\n'
             _note_final(log, cancel, text)
@@ -2529,13 +2637,7 @@ def spawn(command, environment=None, stdout=None, stderr=None, cwd=None):
 
 
 def _observed_member_is_live(member):
-    try:
-        fields = (Path('/proc') / str(member['pid']) / 'stat').read_bytes().rsplit(b') ', 1)[-1].split()
-    except (FileNotFoundError, ProcessLookupError):
-        return False
-    if fields[0] in (b'Z', b'X'):
-        return False
-    return member['start'] is None or int(fields[19]) == member['start']
+    return _member_state(member) not in _TERMINAL_STATES
 
 
 def _finish_descendants(process, token_value, boundary, grace):
@@ -2570,11 +2672,14 @@ def _finish_descendants(process, token_value, boundary, grace):
             if not pending:
                 return _strip_starts(observed.values()), anomaly
             observed.update((item['pid'], item) for item in pending)
-        if time.monotonic() >= deadline:
-            raise RuntimeError(f'owned processes did not stop during teardown: {_named(pending)}') from anomaly
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            details = _cleanup_details(pending, lambda member: _member_details(member, _member_state(member)))
+            signal_error = f' ({anomaly})' if isinstance(anomaly, _MemberSignalFailure) else ''
+            raise RuntimeError(f'owned processes did not stop during teardown: {_named(pending)} ({details}){signal_error}') from anomaly
         _, retry_anomaly = _contained_sweeps(kill)
         anomaly = anomaly or retry_anomaly
-        time.sleep(GROUP_SIGNAL_VERIFY_POLL)
+        time.sleep(min(GROUP_SIGNAL_VERIFY_POLL, remaining))
 
 
 def finish(process, token_value, grace=5.0):

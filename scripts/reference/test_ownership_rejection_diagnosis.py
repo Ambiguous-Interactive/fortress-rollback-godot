@@ -1,5 +1,7 @@
 """Rejected ownership-run gates split from the original single suite for bounded parallel files."""
 
+import contextlib
+import errno
 import json
 import os
 from pathlib import Path
@@ -12,6 +14,7 @@ from unittest import mock
 
 from godot_smoke import run as run_owned
 from owned_process import EscapedDescendants, _identity_check, _send_kill
+import owned_process
 import ownership_probes as probes
 from ownership_rejection_fixture import BROWSER_DETAIL, BROWSER_LOG, OwnershipRejectionFixture, assert_rejection_observed
 from test_owned_process import terminated
@@ -19,12 +22,7 @@ from test_owned_process import terminated
 DOWNLOAD_PART = next(part for part in ('1', '2', '3', '4') if probes.DOWNLOAD_SUITE in probes.select_suites(part))
 
 
-class OwnershipRejectionDiagnosisTests(OwnershipRejectionFixture):
-    # Value: protects=download success waits for owned process exit; fails_when=an escaped child survives or the launcher accepts success; seam=download command
-    def test_download_rejects_and_reaps_a_child_after_parent_exit(self):
-        with tempfile.TemporaryDirectory() as directory:
-            marker = Path(directory) / 'escaped.pid'
-            code = '''
+ESCAPED_DOWNLOAD_CHILD = '''
 import os
 from pathlib import Path
 import sys
@@ -42,8 +40,15 @@ else:
         time.sleep(0.01)
 '''
 
+
+class OwnershipRejectionDiagnosisTests(OwnershipRejectionFixture):
+    # Value: protects=download success waits for owned process exit; fails_when=an escaped child survives or the launcher accepts success; seam=download command
+    def test_download_rejects_and_reaps_a_child_after_parent_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / 'escaped.pid'
+
             def escape(environment, log):
-                run_owned([sys.executable, '-c', code, str(marker)], environment, log, timeout=10)
+                run_owned([sys.executable, '-c', ESCAPED_DOWNLOAD_CHILD, str(marker)], environment, log, timeout=10)
 
             try:
                 results = self.scenario(expected=EscapedDescendants, expected_diagnostic=r'^owned descendant survived the command: pid \d+ \(.+\)$',
@@ -54,7 +59,11 @@ else:
                 # SIGKILL delivery can precede the terminal state reported by /proc.
                 while not terminated(pid) and same_process(pid) and time.monotonic() < deadline:
                     time.sleep(0.025)
-                self.assertTrue(terminated(pid) or not same_process(pid), f'escaped child {pid} must reach a terminal state')
+                state = owned_process._member_state({'pid': pid, 'start': start})
+                text = (results / 'ownership-4.3-positive-downloads.log').read_text()
+                unconfirmed = next((line for line in text.splitlines() if line.startswith('OWNED_PROCESS_CLEANUP_UNCONFIRMED:')), '')
+                self.assertTrue(terminated(pid) or not same_process(pid),
+                                f'escaped child pid={pid} start={start} state={state} must reach a terminal state. {unconfirmed[:1024]}')
             finally:
                 if marker.is_file():
                     owned_pid, owned_start = map(int, marker.read_text().split())
@@ -64,8 +73,53 @@ else:
             self.assertEqual(entry['outcome'], 'failed')
             self.assertIs(entry['alive'], False)
             self.assertTrue(entry['errors'][0].startswith(f'owned descendant survived the command: pid {pid} ('))
-            self.assertIn(f"OWNED_PROCESSES: terminated [{{'pid': {pid}", (results / 'ownership-4.3-positive-downloads.log').read_text())
+            self.assertIn(f"OWNED_PROCESSES: terminated [{{'pid': {pid}", text)
             self.assertFalse((results / 'ownership.json').exists())
+
+    # Value: protects=cleanup status survives a denied or ineffective signal; fails_when=an active child is logged as terminated; seam=signal syscalls
+    def test_rejected_download_cleanup_records_unconfirmed_signals_before_fixture_cleanup(self):
+        denial = PermissionError(errno.EPERM, 'injected signal denial')
+        for path in ('pidfd', 'numeric', 'accepted'):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as directory:
+                marker = Path(directory) / 'denied.pid'
+
+                def escape(environment, log):
+                    run_owned([sys.executable, '-c', ESCAPED_DOWNLOAD_CHILD, str(marker)], environment, log, timeout=10)
+
+                try:
+                    if path in ('pidfd', 'accepted'):
+                        patches = (mock.patch.object(owned_process.signal, 'pidfd_send_signal',
+                                                     side_effect=denial if path == 'pidfd' else None),)
+                        syscall = 'pidfd_send_signal'
+                    else:
+                        patches = (mock.patch.object(owned_process.os, 'pidfd_open', side_effect=OSError(errno.ENOSYS, 'no pidfds')),
+                                   mock.patch.object(owned_process.os, 'kill', side_effect=denial))
+                        syscall = 'kill'
+                    with contextlib.ExitStack() as stack:
+                        send = [stack.enter_context(patch) for patch in patches][-1]
+                        expected = EscapedDescendants if path == 'accepted' else RuntimeError
+                        diagnostic = r'^owned descendant survived the command' if path == 'accepted' else r'^owned process signal failed'
+                        results = self.scenario(expected=expected, expected_diagnostic=diagnostic,
+                                                version='4.3', phase='positive', suite_part=DOWNLOAD_PART, before_download=escape)
+                    pid, start = map(int, marker.read_text().split())
+                    self.assertGreater(send.call_count, 0)
+                    self.assertFalse(terminated(pid), 'the child must still be live when diagnostics are checked')
+                    text = (results / 'ownership-4.3-positive-downloads.log').read_text()
+                    self.assertRegex(text, rf'pid={pid} start={start} state=[A-Z]')
+                    if path == 'accepted':
+                        self.assertIn('attempted=yes accepted=yes termination=unconfirmed', text)
+                    else:
+                        self.assertIn(f'signal={syscall} errno=EPERM attempted=yes accepted=no termination=unconfirmed', text)
+                    cleanup = [line for line in text.splitlines() if 'termination=unconfirmed' in line]
+                    self.assertEqual(len(cleanup), 1)
+                    self.assertLess(len(cleanup[0]), 512)
+                    self.assertNotIn('OWNED_PROCESSES: terminated', text)
+                    self.assertEqual(self.rounds(results)[0]['outcome'], 'failed')
+                    self.assertFalse((results / 'ownership.json').exists())
+                finally:
+                    if marker.is_file():
+                        pid, start = map(int, marker.read_text().split())
+                        _send_kill(pid, belongs=_identity_check(start))
 
     # Value: protects=interpreter identity at publication; fails_when=changed executable publishes a fresh or stale success; seam=disposable running Python
     def test_download_rejects_interpreter_replacement_before_publishing(self):
