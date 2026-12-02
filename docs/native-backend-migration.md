@@ -312,6 +312,19 @@ Use `--trace-mixed-receive` to repeat the mixed profile without the additional
 DevTools observer.
 [Chromium's Blink receive path](https://github.com/chromium/chromium/blob/156.0.8078.4/third_party/blink/renderer/modules/websockets/websocket_channel_impl.cc#L1058-L1087)
 
+The archived Godot 4.3 mixed warmup failure reported expiry on Chromium page
+2 for traffic from Firefox page 5. The page observed one traced WebSocket
+with 520 binary messages and zero omissions or skips. After the last exact
+message from the failed link, quality sequence 515 at 78375.015 ms, the page
+recorded 44 distinct message digests. The last arrived 610.200 ms before
+the expiry callback on the page clock. Using the recorded clock bracket
+with 2 ms of page-clock allowance and 1 ms of NetLog quantization, 31
+callbacks occurred after the first affected TLS read in each packet family.
+The final callback followed both first reads by at least 1,077.580 ms. The
+server snapshot covers the failed link, so the senders and TLS order of
+the other messages remain unresolved. The archive predates the Blink observer.
+[Warmup incident and archive hashes](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/561)
+
 Add `--trace-firefox-frames` to an instrumented relay cell with Firefox
 to collect Gecko frame timestamps through the pinned Playwright debugger.
 Each Firefox page retains 8,192 addressed carrier digests. Each match requires
@@ -441,6 +454,13 @@ retention unknown. The receipt marks `page_coverage` partial when a stage
 lost observations, its retention is unknown, or the sample cutoff does
 not strictly follow expiry. Retained observations still support positive
 matches in a partial capture.
+
+`relayExpiryTraffic.message_coverage` describes the independent WebSocket
+message ring. A `retained` result requires one observed socket, its exact
+accepted message before expiry, and a post-expiry sample with zero
+omissions or skips. Other coverage states leave a missing WebSocket
+message unresolved. Place each exact proxy carrier before expiry using
+its browser clock interval before interpreting an empty `before_expiry.message` list.
 
 A missing observation can reflect sampling, eviction,
 or the end of observation. Identical repeated bytes can obscure per-packet

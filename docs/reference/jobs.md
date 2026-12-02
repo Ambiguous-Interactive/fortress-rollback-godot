@@ -220,7 +220,8 @@ sum is null, and `label_waves.unmeasured_room_labels` names the omitted label.
 An all-unmeasured wave also reports a null room sum.
 
 Each spectator cell publishes its own `export_preparation_us`,
-`witness_wall_us` and `result.phase_timings`. The six cells run in series.
+`witness_wall_us` and `result.phase_timings`. Each lane binds its six cell
+receipts by digest and reports wall and CPU time for the selected width.
 The lifecycle cell reports two ordered rooms, expiry and restart, with a
 separate launch and close for each. Add `summed_room_us` across the cells
 to compare their room work against the lane wall.
@@ -427,6 +428,54 @@ Hosted `spectator-late` now uses width two on both pins. The comparison
 saved 144 seconds of summed job time, with 17.720 more CPU seconds across
 the two witness lanes. The full Reference Baseline timing target remains
 in [#148](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/148).
+
+#### Serial and paired admission cells
+
+Run the same six admission, departure and replacement verdicts at either
+width. Each cell uses a fresh Godot project, relay and browser. The lane
+receipt records the cell digests and observed page peak.
+
+```sh
+python3 scripts/reference/qualification_transport.py --version "$pin" --part admission \
+  --spectator-jobs "$width" --results "$out"
+jq '{passed, rooms, peak_live_pages, wall_us, cpu_us}' "$out/admission-$pin/spectator-lane.json"
+```
+
+One comparison on Linux ARM64 CPUs 14–15 passed all six verdicts in each
+lane. The serial arm ran first on 4.3 and second on 4.7.2. Results vary
+with the host and run order.
+
+| Godot | Serial wall (s) | Paired wall (s) | Serial CPU (s) | Paired CPU (s) |
+| --- | ---: | ---: | ---: | ---: |
+| 4.3 | 327.203 | 225.834 | 146.900 | 148.540 |
+| 4.7.2 | 235.836 | 355.115 | 106.080 | 162.250 |
+
+[First hosted run](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46791255519)
+and [second hosted run](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46791775994)
+used the same source revision and pinned relay build within each run.
+Each width verified all six verdicts on both pins. The verification read
+the job and witness step durations with `gh run view "$run" --json jobs`,
+verified each artifact ZIP against its GitHub SHA-256, and matched the
+source, tool and cache inventories for each pair. The observed peaks were
+four pages serially and eight pages at width two.
+
+| Run | Godot | Job time serial / paired (s) | Witness wall serial / paired (s) | Witness CPU serial / paired (s) |
+| --- | --- | ---: | ---: | ---: |
+| 46791255519 | 4.3 | 276 / 242 | 234.919 / 181.622 | 145.900 / 173.420 |
+| 46791255519 | 4.7.2 | 269 / 177 | 231.424 / 130.196 | 150.770 / 122.160 |
+| 46791775994 | 4.3 | 286 / 206 | 252.334 / 172.766 | 158.100 / 176.410 |
+| 46791775994 | 4.7.2 | 246 / 207 | 212.403 / 161.326 | 141.490 / 156.880 |
+
+Width two saved 126 and 119 seconds of summed job time in the two
+comparisons. The two-pin witness CPU changed by minus 1.090 and plus
+33.700 seconds. Hosted qualification uses width two for admission.
+The full-workflow runner budget and merge-candidate latency remain in
+[#148](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/148)
+and [#451](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/451).
+
+The unclassified cell time still includes source and tool verification,
+server startup and cleanup. [#634](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/634)
+tracks a disjoint breakdown before sharing those operations across cells.
 
 ## Chromium transport lane balance
 

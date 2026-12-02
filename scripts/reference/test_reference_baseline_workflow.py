@@ -197,7 +197,7 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
         self.assertIn('needs: server', relay)
         self.assertIn('artifact-ids: ${{ needs.server.outputs.artifact }}', relay)
         self.assertIn('qualification_transport.py --version "${{ matrix.version }}" --part "${{ matrix.part }}"', relay)
-        self.assertIn('--spectator-jobs "${{ matrix.part == \'spectator-late\' && \'2\' || \'1\' }}"', relay)
+        self.assertIn('--spectator-jobs "${{ (matrix.part == \'admission\' || matrix.part == \'spectator-late\') && \'2\' || \'1\' }}"', relay)
         self.assertIn('version: ["4.3", "4.7.2"]', relay)
         self.assertCountEqual(re.search(r'part: \[(.*?)\]', relay).group(1).split(', '), transport.PARTS)
         self.assertCountEqual([label for labels in transport.TRANSPORT.values() for label in labels], transport.LABELS)
@@ -227,10 +227,11 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
                 transport.main()
                 prepare.assert_called_once_with(manifest, version)
                 commands = [call.args[0] for call in run.call_args_list]
-                if part == 'spectator-late':
+                if part in transport.SPECTATORS:
                     spectator.assert_called_once()
-                    arguments, results, pin, jobs, data = spectator.call_args.args
+                    lane, arguments, results, pin, jobs, data = spectator.call_args.args
                     self.assertIs(data, manifest)
+                    self.assertEqual(lane, part)
                     self.assertEqual((results, pin, jobs), (Path(temporary) / 'results', version, 1))
                     commands.extend([sys.executable, str(transport.REFERENCE / launcher), *command] for command in arguments.values())
                 self.assertEqual(len(commands), count)
@@ -273,13 +274,14 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
                 if part == 'admission':
                     self.assertCountEqual(replacement_flags, ['viewer-replacement', 'host-replacement'])
 
-    # Value: protects=the spectator-only experiment runs two whole cells per wave; fails_when=overlap changes the inventory or exceeds two cells;
+    # Value: protects=the spectator lanes run two whole cells per wave; fails_when=overlap changes the inventory or exceeds two cells;
     # why_new=the serial entry point does not exercise a wave; seam=lane plan
-    def test_spectator_late_wave_preserves_cell_inventory(self):
+    def test_spectator_waves_preserve_cell_inventory(self):
         import qualification_transport as transport
-        cells = transport.SPECTATORS['spectator-late']
-        self.assertEqual(transport.spectator_waves(cells, 1), tuple((cell,) for cell in cells))
-        self.assertEqual(transport.spectator_waves(cells, 2), (cells[:2], cells[2:4], cells[4:]))
+        for part, cells in transport.SPECTATORS.items():
+            with self.subTest(part=part):
+                self.assertEqual(transport.spectator_waves(cells, 1), tuple((cell,) for cell in cells))
+                self.assertEqual(transport.spectator_waves(cells, 2), (cells[:2], cells[2:4], cells[4:]))
         self.assertEqual(transport.peak_pages([(1, 3), (2, 4), (2, 3), (3, 5)]), 3)
 
 
@@ -299,7 +301,7 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
             with (patch.object(transport, 'prepare_browser_downloads', side_effect=FileNotFoundError('template unavailable')) as prepare,
                   patch.object(transport, '_run_spectator_lane') as wave):
                 with self.assertRaisesRegex(FileNotFoundError, 'template unavailable'):
-                    transport.run_spectator_lane({}, results, '4.3', 2, manifest)
+                    transport.run_spectator_lane('spectator-late', {}, results, '4.3', 2, manifest)
             prepare.assert_called_once_with(manifest, '4.3')
             wave.assert_not_called()
             self.assertEqual(json.loads(receipt.read_text()), {'passed': False, 'failure': 'template unavailable'})

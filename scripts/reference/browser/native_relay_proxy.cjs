@@ -317,12 +317,21 @@ function relayExpiryTraffic(expiries, joined, pages, receive) {
     const { room, sender, recipient } = frontier;
     const matchedPages = (pages ?? []).filter(page => page?.room === room && page.local === recipient && page.clock === 'page.performance.now');
     const page = matchedPages.length === 1 ? matchedPages[0] : null;
+    const messageCapture = page && receive?.room === room ? receive.pages?.[recipient] : undefined;
+    const { capture_at_ms: messageCutoff, omitted, skipped } = messageCapture ?? {};
+    const sockets = page?.sockets;
+    const completeMessageCapture = sockets === 1 && Number.isFinite(messageCutoff) && messageCutoff > page_ms && omitted === 0 && skipped === 0;
     return frontier.packets.map(packet => {
       const family = packet.kind === 2 ? 'input' : 'quality';
       const link = rows.filter(row => row.sender === sender && row.recipient === recipient && row.family === family);
       const anchor = link.find(row => row.lane === packet.lane && packetKey(row) === packetKey(packet));
       const anchor_candidates = anchor?.write ?? [];
       const anchor_write = anchor_candidates.length === 1 ? anchor_candidates[0] : null;
+      const anchorObserved = anchor_write !== null && anchor.lane === 'addressed'
+        && messages.get(packetKey(anchor))?.some(mark => Number.isSafeInteger(mark?.ordinal) && mark.ordinal > 0
+          && withinCapture(mark.at_ms, page_ms) && mark.at_ms < page_ms);
+      const message_coverage = { status: completeMessageCapture && anchorObserved ? 'retained' : messageCapture ? 'partial' : 'unavailable',
+        capture_at_ms: messageCutoff, omitted, skipped, sockets };
       const stages = ['raw', 'sdk', 'native'];
       const streams = stages.map(stage => page?.streams?.[stage]?.[family]);
       const byOrdinal = Object.fromEntries(stages.map((stage, index) => {
@@ -349,7 +358,7 @@ function relayExpiryTraffic(expiries, joined, pages, receive) {
       following_writes.sort((a, b) => a.write[0] - b.write[0]);
       const { lane, epoch, seq, envelope_sha256 } = packet;
       return { room, sender, recipient, family, page_ms, controller_ms, lane, epoch, seq, envelope_sha256, anchor_candidates, anchor_write,
-        page_coverage, page_stage_coverage: page_stage_coverage ?? undefined, following_writes };
+        page_coverage, page_stage_coverage: page_stage_coverage ?? undefined, message_coverage, following_writes };
     });
   });
 }
