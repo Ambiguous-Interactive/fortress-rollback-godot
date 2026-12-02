@@ -165,13 +165,34 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
   let donePostCount,retainedWire,closeFailure;
   let viewerSocketWaitUs=0,seatedSocketWaitUs=null;
   const errors=[],requestFailures=[],seatedRequestFailures={host:[],remote:[]},progress={},applicationFailures={};
+  const startup={stages:{},controls:[]};
+  const seenControls=new Set();
+  const observeControl=(page,role,url)=>{
+    if(!url) return;
+    const origin=new URL(url).origin;
+    page.on('response',response=>{
+      const target=new URL(response.url()),method=response.request().method(),status=response.status();
+      if(target.origin!==origin || !['/room','/viewer','/admit','/admission'].includes(target.pathname) || !['GET','POST'].includes(method)) return;
+      const key=JSON.stringify([role,target.pathname,method,status]);
+      if(seenControls.has(key) || startup.controls.length>=36) return;
+      seenControls.add(key);
+      startup.controls.push({role,path:target.pathname,method,status,elapsed_us:clock()-opening});
+    });
+  };
   const membershipOutput=process.env.FORTRESS_SPECTATOR_MEMBERSHIP_OUTPUT;
   const membershipRows={host:0,remote:0};
   const observeProgress=(page,role)=>page.on('console', message=>{
     const label=message.text().match(/^FORTRESS_SPECTATOR_STAGE ([a-z][a-z_0-9]{0,52})$/);
-    if(label) progress[role]=label[1];
+    if(label) {
+      progress[role]=label[1];
+      const stages=startup.stages[role] ??= {};
+      if(Object.keys(stages).length<24) stages[label[1]] ??= clock()-opening;
+    }
     const failure=message.text().match(/^FORTRESS_SPECTATOR_FAILURE (.{1,256})$/);
-    if(failure) applicationFailures[role]=failure[1];
+    if(failure) {
+      applicationFailures[role]=failure[1];
+      (startup.stages[role] ??= {}).failed ??= clock()-opening;
+    }
     const membership=message.text().match(/^FORTRESS_SPECTATOR_MEMBERSHIP (.{1,1024})$/);
     if(membership && membershipOutput && membershipRows[role]<64){
       membershipRows[role]++;
@@ -193,6 +214,7 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
       report.runnerFailureMessage=describeFailure(failure);
       report.stages=progress;
       report.applicationFailures=applicationFailures;
+      report.startup=startup;
     }
     if(seatedRequestFailures.host.length || seatedRequestFailures.remote.length) report.seatedRequestFailures=seatedRequestFailures;
     if(runtime.late_signal || lifecycle) report.donePostCount=donePostCount;
@@ -223,6 +245,7 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     observeErrors(page,errors,()=>tearingDown,{requestFailures,phase:()=>phase,
       expectedConsole:message=>phase==='replacement' && runtime.replacement==='host' && controlRejection(message,runtime.control+'/accept',403)});
     observeProgress(page,'viewer');
+    observeControl(page,'viewer',runtime.control);
     const fault=runtime.browser_fault;
     const rejection=['initial-state','room-identity'].includes(fault);
     const hold=Number(process.env.FORTRESS_ACCEPT_DELAY_MS ?? 0);
@@ -247,6 +270,7 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
         observeErrors(seat,seatErrors[role],()=>tearingDown,{requestFailures:seatedRequestFailures[role],phase:()=>phase,
           expectedConsole:message=>phase==='replacement' && role==='host' && controlRejection(message,runtime.control+'/admit',400)});
         observeProgress(seat,role);
+        observeControl(seat,role,data.control);
         await wait(()=>seat.addInitScript(installViewerBridge,{...seating,...data,role}),stop);
         await wait(()=>seat.goto(process.argv[2]+'/index.html'),stop);
         return seat;
