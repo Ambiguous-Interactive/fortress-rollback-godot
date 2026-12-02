@@ -9,6 +9,7 @@ const SDKMesh = preload("res://addons/signal_fish/webrtc/sf_webrtc_mesh.gd")
 const Membership = preload("res://addons/fortress_rollback/transport/signalfish_membership.gd")
 const Adapter = preload("res://addons/fortress_rollback/transport/signalfish_adapter.gd")
 const Direct = preload("res://addons/fortress_rollback/transport/signalfish_webrtc.gd")
+const Relay = preload("res://addons/fortress_rollback/transport/signalfish_relay.gd")
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
@@ -85,6 +86,7 @@ var drop_witness: DropWitness = DropWitness.new()
 # The last service round moved bytes, sent bytes or still holds queued work.
 var _service_had_work: bool = false
 var _rendered: Rendered
+var _physical_snapshot_callback: JavaScriptObject
 var _repeat_poll_evidence: Dictionary = {}
 var _repeat_admitted: Array[Dictionary] = []
 var _capture_repeat_input: bool = false
@@ -101,6 +103,9 @@ func _ready() -> void:
 		_rendered.attach(self)
 	recording_pressure = JavaScriptBridge.eval("window.fortressRecordingPressure || false")
 	physical.enabled = bool(JavaScriptBridge.eval("window.fortressPhysicalRelay || false"))
+	if physical.enabled:
+		_physical_snapshot_callback = JavaScriptBridge.create_callback(_publish_physical_snapshot)
+		JavaScriptBridge.get_interface("window").fortressCapturePhysical = _physical_snapshot_callback
 	ice.mode = JavaScriptBridge.eval("window.fortressIceMode || ''")
 	asymmetric.mode = JavaScriptBridge.eval("window.fortressRecordingAsymmetric || ''")
 	frame_count = 257 if recording_pressure else 40
@@ -124,6 +129,24 @@ func _ready() -> void:
 
 func _publish(value: Dictionary) -> void:
 	JavaScriptBridge.eval("document.body.dataset.fortressWebrtc = " + JSON.stringify(JSON.stringify(value)))
+
+func _publish_physical_snapshot(_arguments: Array) -> void:
+	JavaScriptBridge.eval("document.body.dataset.fortressPhysicalSnapshot = " + JSON.stringify(JSON.stringify(_physical_snapshot())))
+
+
+func _physical_snapshot() -> Dictionary:
+	var outbound: Array[Dictionary] = []
+	var inbound: Array[Dictionary] = []
+	for packet: Relay.Outgoing in mixed.relay._pending:
+		outbound.append({"recipient": packet.recipient, "envelope": packet.envelope.hex_encode()})
+	for packet: Relay.Incoming in mixed.relay._received:
+		inbound.append({"sender": packet.sender, "payload": packet.payload.hex_encode()})
+	return {"phase": stage if physical.phase.is_empty() else physical.phase,
+		"cause": null if errors.is_empty() else errors[0], "period": physical.period,
+		"first": physical.first, "held": physical.held, "recovered": physical.recovered, "sender_after": physical.sender_after,
+		"observed": physical.observed, "polls": physical.poll_ordinal, "caller": physical._caller_queue(mixed.pending),
+		"relay": {"status": mixed.relay.status(), "outbound": outbound, "inbound": inbound, "wire_overhead": mixed.relay._wire_overhead}}
+
 
 func _run() -> void:
 	var ok: bool = await Setup.new().run(self, player_count)
@@ -155,6 +178,7 @@ func _run() -> void:
 			if ok and (not await _wait_room_teardown() or (drop_overlap and not _healthy())):
 				ok = false
 	elif ok or control:
+		if physical.enabled: stage = "teardown"
 		JavaScriptBridge.eval("document.body.dataset.fortressGameplayDone = 'true'")
 		# The departing pages stop servicing their endpoint so the survivor's
 		# disconnect timer sees the loss; they still wait for the shared teardown.
@@ -175,11 +199,18 @@ func _run() -> void:
 	if not records.is_empty() and not asymmetric.mode.is_empty():
 		# The healthy endpoint may admit another relay input while waiting for teardown.
 		records[0]["mixed"] = mixed.report()
+	var terminal_physical: Dictionary = {}
+	if physical.enabled:
+		if not ok or not errors.is_empty():
+			terminal_physical = _physical_snapshot()
+		JavaScriptBridge.eval("window.fortressCapturePhysical = null")
 	await _cleanup(ok and not _repeat_poll_evidence.is_empty())
 	if not ok or not errors.is_empty():
-		_publish({"passed": false, "failure": {"players": player_count, "stage": stage, "local_index": local_index,
-			"hold_ms": hold_ms, "uuid": local_uuid,
-			"errors": errors, "peer_failures": peer_failures, "records": records}})
+		var failure: Dictionary = {"players": player_count, "stage": stage, "local_index": local_index,
+			"hold_ms": hold_ms, "uuid": local_uuid, "errors": errors, "peer_failures": peer_failures, "records": records}
+		if not terminal_physical.is_empty():
+			failure["physical"] = terminal_physical
+		_publish({"passed": false, "failure": failure})
 		return
 	_publish({"passed": true, "records": records, "binary_receives": received_binary})
 
@@ -216,7 +247,10 @@ func _play(count: int) -> bool:
 	JavaScriptBridge.eval("window.fortressFaultActive = true")
 	for frame: int in frame_count:
 		if frame < asymmetric.cursor or frame < physical.cursor: continue
-		if physical.enabled and frame == 4 and not physical.close_pair(self): return false
+		if physical.enabled and frame == 4:
+			physical.phase = "close_direct_pair"
+			if not physical.close_pair(self): return false
+			physical.phase = ""
 		if physical.enabled and frame == Physical.BASE:
 			if not await physical.run(self): return false
 			continue
@@ -280,10 +314,14 @@ func _play(count: int) -> bool:
 	var minimum_confirmed: int = 2147483647
 	for index: int in clients.size():
 		minimum_confirmed = mini(minimum_confirmed, peers[index].status().confirmed_frame)
-		if peers[index].status().confirmed_frame < frame_count - 2: return false
+		if peers[index].status().confirmed_frame < frame_count - 2:
+			if physical.enabled: errors.append("physical_final_confirmation")
+			return false
 		for frame: int in range(1, frame_count - 1):
 			var expected: PackedByteArray = _expected(frame, count)
-			if games[index].history.get(frame) != expected: return false
+			if games[index].history.get(frame) != expected:
+				if physical.enabled: errors.append("physical_final_prefix_%d" % frame)
+				return false
 			comparisons += 1
 	if not _healthy(true): return false
 	var recording: Dictionary = {}

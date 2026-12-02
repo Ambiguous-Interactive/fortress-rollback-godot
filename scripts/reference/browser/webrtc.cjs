@@ -8,7 +8,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { waitGameplay, waitDefaultSetup, boundedRoom } = require('./webrtc_watchdog.cjs');
 const { placeFirefox } = require('./webrtc_display.cjs');
-const { bindPhysical, openPhysicalSocket, runPhysical, verifyPhysicalClosed } = require('./webrtc_physical.cjs');
+const { bindPhysical, capturePhysicalFailure, createPhysicalReceipt, openPhysicalSocket, runPhysical, verifyPhysicalClosed } = require('./webrtc_physical.cjs');
 const { proxyRecordingSocket, runAsymmetric } = require('./webrtc_asymmetric.cjs');
 const { decodeRelayDelivery } = require('./native_relay_trace.cjs');
 const { startTurn, instrumentIce, interruptIce } = require('./webrtc_ice.cjs');
@@ -820,8 +820,19 @@ async function captureFailure(pages, players) {
           if (connection.connectionState === 'closed') return null;
           return (connection[field]?.sdp || '').split('\r\n').filter(row => row.startsWith('a=candidate:')).slice(0, 16).map(row => row.slice(0, 512));
         };
+        const witness = document.body.dataset.fortressWebrtc ?? null;
+        let physical;
+        if (evidence.physicalRelay && witness === null) {
+          try {
+            window.fortressCapturePhysical?.();
+            const snapshot = document.body.dataset.fortressPhysicalSnapshot;
+            if (snapshot !== undefined) physical = JSON.parse(snapshot);
+          } catch {
+            physical = { failure: 'physical_snapshot_failed' };
+          }
+        }
         return { index: limit.index, captured_ms: performance.now(), frame: document.body.dataset.fortressFrame,
-          witness: document.body.dataset.fortressWebrtc ?? null,
+          witness, physical,
           markers: { drop_ready: document.body.dataset.fortressDropReady ?? null,
             room_fenced: document.body.dataset.fortressRoomFenced ?? null,
             room_left: document.body.dataset.fortressRoomLeft ?? null,
@@ -831,11 +842,13 @@ async function captureFailure(pages, players) {
             close_code: record.close_code, received: record.received, state: record.socket.readyState, buffered: record.socket.bufferedAmount })),
           rtc: { sent: evidence.sent, received: evidence.received, dropped: evidence.dropped, reordered: evidence.reordered,
             pending: evidence.pending, active: evidence.active, ice: evidence.ice,
+            ...(evidence.physicalRelay && { physicalRelay: evidence.physicalRelay, captureError: evidence.captureError }),
             channels: resources.channels.slice(0, 3 * (limit.players - 1)).map((channel, slot) => ({
               id: channel.id, label: channel.label, ready_state: channel.readyState, buffered_amount: channel.bufferedAmount,
               ordered: channel.ordered, max_packet_life_time: channel.maxPacketLifeTime, max_retransmits: channel.maxRetransmits,
               sent: evidence.channels[slot]?.sent, received: evidence.channels[slot]?.received,
               blocked_reads: evidence.channels[slot]?.blockedReads,
+              ...(evidence.physicalRelay && { input: evidence.channels[slot]?.input }),
             })),
             connections: resources.connections.slice(0, 2 * (limit.players - 1)).map(connection => ({
               state: connection.connectionState, ice: connection.iceConnectionState, signaling: connection.signalingState,
@@ -1011,8 +1024,7 @@ async function main() {
       let serialDispatch;
       let donorHistory;
       let recordingHolds;
-      let physicalReceipt;
-      let physicalUuids;
+      const physicalReceipt = physicalRelay ? createPhysicalReceipt(process.argv[4] === 'relay-physical') : undefined;
       let initialCanvas;
       let iceRoute;
       const opening = clock();
@@ -1066,7 +1078,7 @@ async function main() {
               await Promise.all(pages.map(page => page.evaluate(value => { window.fortressSecondUuid = value; }, second)));
             }
           }
-          if (physicalRelay) physicalUuids = await bindPhysical(pages);
+          if (physicalRelay) physicalReceipt.uuids = await bindPhysical(pages);
           if (rendered) initialCanvas = await Promise.all(pages.map(sampleCanvas));
           await Promise.all(pages.map(page => page.evaluate(() => { window.fortressFirstStepReady = true; })));
           await Promise.all(pages.map(page => page.waitForFunction(() => document.body.dataset.fortressFrame === '0' || document.body.dataset.fortressGameplayDone === 'true'
@@ -1209,8 +1221,7 @@ async function main() {
           if (!dropRoom && !dropRoomContinue && !dropRoomAfterDrop && !dropRoomBeforeDrop && !dropProcess && !dropProcessMissing && !dropDonorProcess) {
             const gameplay = waitGameplay(pages, undefined, undefined, recordingPressure ? 256 : secondBoundary ? 43 : 39);
             const operations = [gameplay];
-            if (physicalRelay) operations.push(runPhysical(pages, recordingSockets, physicalUuids, process.argv[4] === 'relay-physical')
-              .then(value => { physicalReceipt = value; }));
+            if (physicalRelay) operations.push(runPhysical(pages, recordingSockets, physicalReceipt));
             if (repeatPolls) operations.push(replaceSdkGeneration(pages, planReplacement));
             if (iceMode) operations.push(interruptIce(pages, turn, iceMode).then(value => { iceRoute = value; }));
             if (recordingPressure && recordingMode !== 'withheld') operations.push(releaseRecordingTail(pages));
@@ -1221,6 +1232,7 @@ async function main() {
             () => document.body.dataset.fortressGameplayDone === 'true' || document.body.dataset.fortressWebrtc !== undefined,
             null, { timeout: 30000 })));
           teardownStarted = clock();
+          if (physicalRelay) physicalReceipt.phase = 'teardown';
           await Promise.all(evidencePages.map(page => page.evaluate(() => { window.fortressTeardownArmed = true; })));
           await Promise.all(evidencePages.map(page => page.waitForFunction(() => document.body.dataset.fortressTeardownArmed === 'true',
             null, { timeout: 10000 })));
@@ -1247,7 +1259,11 @@ async function main() {
           } catch(diagnosticError) {causes.push(diagnosticError);}
           throw causes.length===1?error:new AggregateError(causes,'resource closure and diagnostics failed');
         }
-        if (physicalRelay) physicalReceipt.connections = await verifyPhysicalClosed(recordingSockets);
+        if (physicalRelay) {
+          physicalReceipt.phase = 'verify_proxy_closure';
+          physicalReceipt.connections = await verifyPhysicalClosed(recordingSockets);
+          physicalReceipt.phase = 'verify_endpoints';
+        }
         const peers = await Promise.all(evidencePages.map(page => page.evaluate(() => ({
           result: JSON.parse(document.body.dataset.fortressWebrtc), rtc: { ...window.fortressRtc, teardown: {
             channels: window.fortressResources.channels.filter(channel => channel.readyState === 'closed').length,
@@ -1285,21 +1301,27 @@ async function main() {
         if (rendered) await Promise.all(peers.map(async (peer, index) => {
           peer.canvas = { initial: initialCanvas[index], final: await sampleCanvas(evidencePages[index]) };
         }));
+        if (physicalRelay) delete physicalReceipt.phase;
         records.push({ players: count, peers, iceMode, iceRoute, departedUuid, processClosed, processHeld, survivorUuids, serialDispatch,
           donorHistory, recordingMode, recordingHolds, physicalReceipt });
         });
       } catch (error) {
         roomFailures.push(error);
-        // Preserve live socket evidence before context.close destroys the failed room.
-        try {
-          const record={players:count,peers:await captureFailure(pages,count)};
-          if(teardown!==undefined)record.teardown=teardown;
-          if (iceMode) {
-            record.iceMode = iceMode;
-            if (iceRoute !== undefined) record.iceRoute = iceRoute;
-          }
-          failed_rooms.push(record);
-        } catch(diagnosticError) {roomFailures.push(diagnosticError);}
+        const record = { players: count };
+        if (physicalRelay) {
+          try {
+            record.physicalReceipt = capturePhysicalFailure(recordingSockets, physicalReceipt);
+            record.physicalReceipt.cause = describeFailure(error, roomFailures, descriptions).slice(0, 4096);
+          } catch (diagnosticError) { roomFailures.push(diagnosticError); }
+        }
+        if (teardown !== undefined) record.teardown = teardown;
+        if (iceMode) {
+          record.iceMode = iceMode;
+          if (iceRoute !== undefined) record.iceRoute = iceRoute;
+        }
+        try { record.peers = await captureFailure(pages, count); }
+        catch (diagnosticError) { roomFailures.push(diagnosticError); }
+        failed_rooms.push(record);
       } finally {
         const closed=await Promise.allSettled(contexts.map(context=>Promise.resolve().then(()=>context.close())));
         for(const result of closed) if(result.status==='rejected') roomFailures.push(result.reason);

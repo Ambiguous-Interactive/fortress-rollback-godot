@@ -81,10 +81,14 @@ async function bindPhysical(pages) {
   return uuids;
 }
 
-async function probeSender(pages, socket) {
+async function probeSender(pages, socket, receipt) {
+  const trial = { page: SENDER };
+  receipt.senderTrial = trial;
+  receipt.phase = 'await_sender_ready';
   await wait(pages, 'SenderReady', 2000);
+  receipt.phase = 'fill_sender';
   socket.holdSender();
-  const fill = await pages[SENDER].evaluate(() => {
+  trial.fill = await pages[SENDER].evaluate(() => {
     const [record] = window.fortressSockets;
     const websocket = record.socket;
     const before = websocket.bufferedAmount;
@@ -97,24 +101,48 @@ async function probeSender(pages, socket) {
     return { before, queued: websocket.bufferedAmount, messages, width: ping.length };
   });
   await mark([pages[RECIPIENT]], 'SenderGo');
+  receipt.phase = 'await_sender_refusal';
   await wait([pages[SENDER]], 'SenderRefused', 1500);
-  const queued = await pages[SENDER].evaluate(() => window.fortressSockets[0].socket.bufferedAmount);
+  trial.queued = await pages[SENDER].evaluate(() => window.fortressSockets[0].socket.bufferedAmount);
   const { trigger, ...observed } = socket.snapshot(readTcpQueues());
+  trial.observed = observed;
+  receipt.phase = 'release_sender';
   await mark(pages, 'SenderRelease');
   socket.releaseSender();
+  receipt.phase = 'await_sender_recovery';
   await wait(pages, 'Done', 2000);
-  return { page: SENDER, fill, queued, observed };
 }
 
-async function runPhysical(pages, sockets, uuids, held) {
+function createPhysicalReceipt(held) {
+  return { held, recipient: RECIPIENT, sender: SENDER, samples: [], senderTrial: null, phase: 'setup' };
+}
+
+function capturePhysicalFailure(sockets, receipt) {
+  let queues;
+  let queue_error;
+  try {
+    queues = readTcpQueues();
+  } catch (error) {
+    queue_error = String(error);
+    queues = () => null;
+  }
+  const proxies = [...sockets].map(([page, socket]) => ({ page, ...socket.snapshot(queues) }));
+  return structuredClone({ ...receipt, proxies, queue_error });
+}
+
+async function runPhysical(pages, sockets, receipt) {
+  const { held, uuids } = receipt;
+  receipt.phase = 'await_downstream_ready';
   const selected = sockets.get(RECIPIENT);
   if (!selected || sockets.size !== pages.length) throw new Error('legacy pressure requires one owned socket per browser');
   await wait(pages, 'Ready', 30000);
   const before = await Promise.all(pages.map(page => page.evaluate(() => JSON.parse(document.body.dataset.fortressPhysicalIdentity))));
   const predicting = [pages[RECIPIENT]];
+  receipt.phase = 'predict';
   await mark(predicting, 'Predict');
   await wait(predicting, 'Predicted', 2000);
-  const selectedAt = performance.now();
+  receipt.phase = 'select_original_carrier';
+  receipt.selectedAt = performance.now();
   const identity = uuids.map(uuid => uuid.replaceAll('-', ''));
   selected.arm(identity[RECIPIENT], identity[SENDER], before[RECIPIENT].session, held);
   await mark(predicting, 'Go');
@@ -124,8 +152,9 @@ async function runPhysical(pages, sockets, uuids, held) {
     if (performance.now() > cutoff) throw new Error('legacy pressure did not observe the selected original relay carrier');
     await pause(5);
   }
+  receipt.trigger = selected.snapshot(() => null).trigger;
+  receipt.phase = 'sample_downstream';
   await mark(pages, 'Live');
-  const samples = [];
   for (let index = 0; index < SAMPLES; index++) {
     if (index > 0) await pause(SAMPLE_INTERVAL_MS);
     const queues = readTcpQueues();
@@ -133,14 +162,16 @@ async function runPhysical(pages, sockets, uuids, held) {
       const { trigger, ...row } = socket.snapshot(queues);
       return { page, ...row };
     });
-    samples.push({ at_ms: performance.now(), sockets: rows });
+    receipt.samples.push({ at_ms: performance.now(), sockets: rows });
   }
+  receipt.phase = 'await_held_endpoints';
   await wait(pages, 'Held', 2000);
+  receipt.phase = 'release_downstream';
   if (held && pages.length === 2) await mark(pages, 'SenderCase');
   await mark(pages, 'Release');
   selected.release();
-  const senderTrial = held && pages.length === 2 ? await probeSender(pages, sockets.get(SENDER)) : null;
-  return { held, uuids, selectedAt, recipient: RECIPIENT, sender: SENDER, samples, senderTrial, trigger: selected.snapshot(() => null).trigger };
+  if (held && pages.length === 2) await probeSender(pages, sockets.get(SENDER), receipt);
+  receipt.phase = 'await_gameplay';
 }
 
 async function verifyPhysicalClosed(sockets) {
@@ -153,4 +184,4 @@ async function verifyPhysicalClosed(sockets) {
   throw new Error('legacy pressure proxy connection closure was not observed');
 }
 
-module.exports = { bindPhysical, openPhysicalSocket, runPhysical, verifyPhysicalClosed };
+module.exports = { bindPhysical, capturePhysicalFailure, createPhysicalReceipt, openPhysicalSocket, runPhysical, verifyPhysicalClosed };

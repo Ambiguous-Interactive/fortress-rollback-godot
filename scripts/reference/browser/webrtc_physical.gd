@@ -12,6 +12,7 @@ var enabled: bool = false
 var relay_only: bool = false
 var active: bool = false
 var period: String = "downstream"
+var phase: String = ""
 var cursor: int = 0
 var first: Dictionary = {}
 var held: Dictionary = {}
@@ -58,8 +59,10 @@ func _received(peer: Peer, frame: int) -> bool:
 
 
 func run(host: Node) -> bool:
+	phase = "await_downstream_prefix"
 	var peer: Peer = host.peers[0]
 	if not await host._wait(func() -> bool: return _received(peer, BASE - 1), true): return false
+	phase = "recover_downstream_prefix"
 	var before: Driver.StepResult = peer.recover(host.transport_us)
 	if before.code != S.Code.OK or not _canonical(host, BASE):
 		host.errors.append("physical_original_prefix_before")
@@ -70,14 +73,24 @@ func run(host: Node) -> bool:
 	_mark("Ready")
 	var predicts: bool = host.local_index == 0
 	if predicts:
-		if not await host._wait_passive(func() -> bool: return _command("Predict"), 3000000): return false
+		phase = "await_prediction"
+		if not await host._wait_passive(func() -> bool: return _command("Predict"), 3000000):
+			host.errors.append("physical_predict_timeout")
+			return false
+		phase = "predict"
 		if not host._step_frame(BASE) or host.games[0].bytes() == host._expected(BASE + 1, host.player_count):
 			host.errors.append("physical_prediction_missing")
 			return false
 		_mark("Predicted")
-	if not await host._wait_passive(func() -> bool: return _command("Go"), 3000000): return false
+	phase = "await_downstream_start"
+	if not await host._wait_passive(func() -> bool: return _command("Go"), 3000000):
+		host.errors.append("physical_downstream_start_timeout")
+		return false
+	phase = "start_downstream"
 	if not predicts and not host._step_frame(BASE): return false
+	phase = "await_downstream_live"
 	if not await host._wait(func() -> bool: return _command("Live"), true): return false
+	phase = "hold_downstream"
 	for frame: int in range(BASE + 1, LIMIT):
 		if not host._step_frame(frame) or not host._service_batch(): return false
 		await host._wait_turn()
@@ -87,7 +100,9 @@ func run(host: Node) -> bool:
 		return false
 	held = _snapshot(host, peer.status().confirmed_frame + 1)
 	_mark("Held")
+	phase = "await_downstream_release"
 	if not await host._wait(func() -> bool: return _command("Release"), true): return false
+	phase = "recover_downstream"
 	if not await host._wait(func() -> bool:
 		return _received(peer, LIMIT - 1) and (not predicts or peer.status().confirmed_frame >= BASE), true):
 		return false
@@ -102,6 +117,7 @@ func run(host: Node) -> bool:
 	cursor = LIMIT
 	if _command("SenderCase") and not await _sender_case(host): return false
 	active = false
+	phase = ""
 	_mark("Done")
 	return true
 
@@ -109,10 +125,16 @@ func run(host: Node) -> bool:
 func _sender_case(host: Node) -> bool:
 	var peer: Peer = host.peers[0]
 	period = "sender"
+	phase = "await_sender_start"
 	_mark("SenderReady")
-	if not await host._wait_passive(func() -> bool: return _command("SenderGo"), 3000000): return false
+	if not await host._wait_passive(func() -> bool: return _command("SenderGo"), 3000000):
+		host.errors.append("physical_sender_start_timeout")
+		return false
+	phase = "start_sender"
 	if not host._step_frame(LIMIT) or not host._service_batch(): return false
+	phase = "await_sender_release"
 	if not await host._wait(func() -> bool: return _command("SenderRelease"), true): return false
+	phase = "recover_sender"
 	if not await host._wait(func() -> bool:
 		return peer.status().confirmed_frame >= LIMIT and host.mixed.relay.status().pending_packets == 0 and not host.mixed.has_pending(), true):
 		return false

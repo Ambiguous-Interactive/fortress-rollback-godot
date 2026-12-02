@@ -9,6 +9,7 @@ const path = require('node:path');
 const { pauseElapsed, registerOnlineInit, collectDiagnostics, measured } = require('./online.cjs');
 const { runAsymmetric } = require('./webrtc_asymmetric.cjs');
 const { interruptIce } = require('./webrtc_ice.cjs');
+const { capturePhysicalFailure, createPhysicalReceipt, runPhysical } = require('./webrtc_physical.cjs');
 
 // A finished page without the marker must stop the controller before it releases inputs.
 test('ICE intervention preserves a premature page result', async () => {
@@ -1585,4 +1586,38 @@ test('generation witness preserves the live handler identity and first close rec
       assert.equal(window.fortressRtc.generationInput.handlerFence, false, defect);
     }));
   }
+});
+
+// Value: protects=terminal relay receipts keep partial samples and live proxy ownership; fails_when=a wait rejects before the success return;
+// why_new=the successful physical witness never enters this failure path; seam=physical controller and proxy snapshot.
+test('a failed hold keeps completed samples and current proxy state', async () => {
+  const terminal = new Error('endpoint disconnected while holding the original carrier');
+  const pages = Array.from({ length: 2 }, () => ({
+    evaluate: async () => ({ session: 'frozen-session' }),
+    waitForFunction: async (_, key) => {
+      if (key === 'Held') throw terminal;
+      return { jsonValue: async () => true, dispose: async () => {} };
+    },
+  }));
+  const trigger = { carrier: 'abcd', envelope: 'bc', chunk: '0123' };
+  let forwarding = 2;
+  const sockets = new Map([
+    [0, { arm() {}, observed: () => true, snapshot: () => ({ forwarding, paused: true, trigger }) }],
+    [1, { snapshot: () => ({ forwarding: 0, paused: false }) }],
+  ]);
+  const receipt = createPhysicalReceipt(true);
+  receipt.uuids = ['recipient', 'sender'];
+
+  await assert.rejects(runPhysical(pages, sockets, receipt), error => error === terminal);
+  forwarding += 3;
+  const failure = capturePhysicalFailure(sockets, receipt);
+
+  assert.equal(failure.phase, 'await_held_endpoints');
+  assert.equal(failure.samples.length, 16);
+  assert.equal(failure.samples[0].sockets[0].forwarding, 2);
+  assert.deepEqual(failure.trigger, trigger);
+  assert.deepEqual(failure.proxies.map(({ page, forwarding, paused }) => ({ page, forwarding, paused })),
+    [{ page: 0, forwarding: 5, paused: true }, { page: 1, forwarding: 0, paused: false }]);
+  receipt.samples[0].sockets[0].forwarding = 0;
+  assert.equal(failure.samples[0].sockets[0].forwarding, 2);
 });
