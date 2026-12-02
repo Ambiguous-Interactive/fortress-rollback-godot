@@ -373,11 +373,33 @@ code was available. The server accepted both seats and the remote SDK
 observed both UUIDs. The host still saw one seat when its 15-second
 membership deadline elapsed. Its last poll was 15.020 seconds earlier.
 The viewer timed out at `/room`, and the failed receipt retained both
-logs. The hosted repeat reached every membership boundary. The cause of
-the original timeout remains undetermined.
+logs. This control established the polling signature.
 
-Serial execution remains the CI default. [Issue #629](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/629)
-tracks the room-membership boundary.
+The next unchanged hosted repeat reproduced the Godot 4.3 paired roster
+timeout with a different signature. The host polled 187 times with a
+maximum gap of 248.800 ms. It hit its membership deadline 567 ms before
+the remote requested entry. The server admitted the remote 5 ms after
+the request. Both admissions and SDK join events name the same room,
+and each seat's SDK roster contained only itself. The host had opened
+the room while the remote was still starting.
+[Reproduction and receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46779156320/artifacts/15556685431)
+
+The browser driver now opens both seated pages before requesting a room.
+It waits for remote SDK authentication and fences room handoff if either
+seat has failed. The attachment deadline stays at 15 seconds. In a local
+Godot 4.3 control, holding only the remote's WebAssembly response for
+17 seconds timed out on the original schedule. The revised schedule
+passed with 48 viewer comparisons, both seats confirmed at frame 47,
+the exact retry checks and closed sockets. It reached the full host
+roster 108.555 ms after room join.
+
+The reviewed hosted run again reached the two-seat roster in paired
+Godot 4.3. The healthy and delayed-accept cells then stopped at the
+seated relay-plan wait. The viewer reported registration before its
+admission wait failed. Serial execution remains the CI default while
+the later boundary is investigated.
+[Reviewed run](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46780776109) ·
+[Relay-plan follow-up](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/632)
 
 ## Chromium transport lane balance
 

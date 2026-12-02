@@ -18,9 +18,9 @@ server-reflexive discovery in the local browser matrix.
 Record the listener and verify its UDP Binding response before opening rooms.
 [Firefox candidate registration report](https://bugzilla.mozilla.org/show_bug.cgi?id=1605815)
 
-Count startup wait ticks only after the engine reports the full mesh ready.
-Retain the earlier browser-open tick count to diagnose event delivery lag.
-Require both views to be ready when a direct-only room starts.
+Start timed checks after both views are ready in direct rooms or both seats authenticate in seated rooms. Preserve browser-open timing.
+Join remote requests, admissions and roster updates by room and seat. Hold the remote export response to test startup ordering.
+Check terminal state in the operation that releases the host or delivers the room code. Test failures during navigation and after readiness.
 
 Withhold native input datagrams to force a prediction stall while the link
 can still carry control traffic. Match each player's quality reply to a report
