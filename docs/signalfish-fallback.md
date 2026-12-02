@@ -223,9 +223,10 @@ and exchanged new bytes on the original channels. Supporting this in a match
 requires a transport that owns the original pair and a signaling path that keeps
 that pair through restart. [SignalFish SDK negotiation](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/issues/594)
 
-[In-place ICE restart](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/638),
-[physical relay congestion](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/636), relay-to-mesh server replans
-and browser lifecycle qualification remain
+The [native relay witness](native-backend-migration.md) covers a physically
+slow recipient in a four-player Chromium relay room on both Godot pins.
+Mixed-route congestion, relay-to-mesh server replans, browser lifecycle
+qualification and [in-place ICE restart](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/638) remain
 [S4 follow-up work](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38)
 and [live recovery acceptance](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75).
 Firefox, WebKit, mixed browsers and sustained release workloads remain in S5.
