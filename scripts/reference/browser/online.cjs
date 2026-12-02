@@ -5,6 +5,8 @@ const https = require('node:https');
 const { createHost } = require('./online_host.cjs');
 const path = require('node:path');
 const { instrument } = require('./webrtc.cjs');
+const { decodeRelayDelivery } = require('./native_relay_trace.cjs');
+const { instrumentRelayReconnect, runRelayReconnect } = require('./online_relay_reconnect.cjs');
 
 function delayedInputs() {
   window.fortressRestartFault = { armed: false, pressure: false, held: [], dropped: 0, pending: 0, reads: 0 };
@@ -119,6 +121,7 @@ async function registerOnlineInit(page, options) {
     (${instrument.toString()})(options);
     (${instrumentSockets.toString()})();
     (${delayedInputs.toString()})();
+    if (options.relayReconnect) (${instrumentRelayReconnect.toString()})(${decodeRelayDelivery.toString()});
     window.fortressOnlineCorrupt = options.onlineCorrupt;
   `);
   await page.addInitScript(initialize, options);
@@ -359,6 +362,7 @@ async function main() {
   const root = path.resolve(process.argv[2]);
   const endpoint = process.argv[3];
   const corrupt = process.argv[4] === 'corrupt';
+  const relayReconnect = process.argv[4] === 'relay-reconnect';
   const diagnostic = process.argv[5];
   const errors = [];
   const logs = [];
@@ -420,13 +424,14 @@ async function main() {
       // Only the joiner corrupts its restored state, so the clean peer stays a healthy observer and the
       // desync between them is a certainty rather than a coincidence of two matching corruptions.
       await registerOnlineInit(page, { endpoint, count: 2, index, faults: false, corrupt: false,
-        defaultFactory: false, mixed: false, mixedDefault: false, disableFallback: false, onlineCorrupt: corrupt && index === 1 });
+        defaultFactory: false, mixed: false, mixedDefault: false, disableFallback: false, onlineCorrupt: corrupt && index === 1, relayReconnect });
       pages.push(page);
       await page.goto(`https://127.0.0.1:${server.address().port}/index.html`);
       await wait(page, () => window.fortressOnlineReady === true);
     }
     const socketEndpoint = `wss://127.0.0.1:${server.address().port}/v3/ws`;
-    for (let round = 0; round < (corrupt ? 1 : 5); round++) {
+    const gameplayRounds = relayReconnect ? 0 : corrupt ? 1 : 5;
+    for (let round = 0; round < gameplayRounds; round++) {
       await command(pages[0], 'create', { endpoint: socketEndpoint, name: 'Creator' });
       await wait(pages[0], () => window.fortressOnline.state === 'lobby' && window.fortressOnline.room !== '');
       const room = await pages[0].evaluate(() => window.fortressOnline.room);
@@ -650,10 +655,16 @@ async function main() {
     }
     if (errors.length) throw new Error(JSON.stringify(errors));
     const timings = {};
-    const viewer = corrupt ? null : await watchReplay(pages[1], command, rounds[0].replay_download, diagnostic, timings);
-    const diagnostic_viewer = corrupt ? null : await inspectDiagnostic(pages[0], command, rounds[0].diagnostics[0].report, diagnostic, timings);
+    let result;
+    if (relayReconnect) {
+      result = await runRelayReconnect({ pages, proxyPairs, socketEndpoint, command, wait, resourceCounts });
+    } else {
+      const viewer = corrupt ? null : await watchReplay(pages[1], command, rounds[0].replay_download, diagnostic, timings);
+      const diagnostic_viewer = corrupt ? null : await inspectDiagnostic(pages[0], command, rounds[0].diagnostics[0].report, diagnostic, timings);
+      result = { passed: true, corrupt, browser_instances: 2, rounds, viewer, diagnostic_viewer, teardown: true };
+    }
     if (errors.length) throw new Error(JSON.stringify(errors));
-    console.log(JSON.stringify({ passed: true, corrupt, browser_instances: 2, rounds, viewer, diagnostic_viewer, timings, errors, teardown: true }));
+    console.log(JSON.stringify({ ...result, timings, errors }));
   } catch (error) {
     failures.push(error);
     try {

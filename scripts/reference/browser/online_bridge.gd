@@ -111,6 +111,8 @@ class ObservedLobby:
 	var scheduling: Scheduling = Scheduling.new()
 
 	var _observed_match: Variant = null
+	var relay_room: bool = false
+	var reconnect_info: RefCounted
 
 	## A new room starts a new summary, so the counters describe one room.
 	func connect_room(endpoint: String, player_name: String, room: String, now_us: int) -> Error:
@@ -129,6 +131,11 @@ class ObservedLobby:
 			_observed_match = game_match
 			scheduling.reset()
 		return code
+
+	func _on_room(info: RefCounted) -> void:
+		super._on_room(info)
+		if relay_room and state == "lobby":
+			reconnect_info = info
 
 	func tick(now_us: int, buttons: int) -> void:
 		# A new room starts a new summary, so the counters describe one room.
@@ -207,6 +214,9 @@ var replay_playback: Dictionary = {}
 var diagnostic_scene: Node2D
 var viewer_scene: Node2D
 var game_lifetime: int = 0
+var reconnected_client: Node
+var reconnect_result: Dictionary = {}
+var relay_sample: Dictionary = {}
 
 
 func _ready() -> void:
@@ -225,6 +235,8 @@ func _process(_delta: float) -> void:
 			command_id = int(value.id)
 			_command(value)
 	var lobby: ObservedLobby = scene.controller as ObservedLobby
+	if is_instance_valid(reconnected_client):
+		reconnected_client.call("poll")
 	if not lobby.has_readied and not lobby.game_match.game is ObservedGame:
 		observed = ObservedGame.new()
 		game_lifetime += 1
@@ -285,6 +297,13 @@ func _process(_delta: float) -> void:
 		"host_now_us": lobby._last_now,
 		"epoch_us": lobby._epoch
 	}
+	if lobby.relay_room:
+		result["relay_route"] = lobby.game_match.adapter.status().route
+		result["relay_boundary"] = _relay_boundary(lobby)
+		result["reconnect"] = reconnect_result
+		result["reconnect_observer_active"] = is_instance_valid(reconnected_client)
+		result["relay_sample"] = relay_sample
+		result["prediction_save"] = observed.saves.get(observed.predicted_frame + 1, "") if observed != null else ""
 	JavaScriptBridge.eval("window.fortressOnline = " + JSON.stringify(result))
 
 
@@ -319,6 +338,7 @@ static func confirmed_snapshots(core: Session, saves: Dictionary) -> Dictionary:
 func _command(value: Dictionary) -> void:
 	match value.get("kind", ""):
 		"create", "join":
+			(scene.controller as ObservedLobby).relay_room = value.get("relay", false)
 			scene.endpoint.text = str(value.get("endpoint", ""))
 			scene.player_name.text = str(value.get("name", "Player"))
 			scene.room_code.text = str(value.get("room", ""))
@@ -396,6 +416,73 @@ func _command(value: Dictionary) -> void:
 		"leave":
 			if not scene.leave_button.disabled:
 				scene.leave_button.pressed.emit()
+		"pause_lobby":
+			scene.set_physics_process(false)
+		"resume_lobby":
+			scene.set_physics_process(true)
+		"reconnect_seat":
+			_reconnect_seat(scene.controller as ObservedLobby)
+		"close_reconnect":
+			if is_instance_valid(reconnected_client):
+				reconnected_client.call("close", 1000, "Reconnect observation finished")
+		"poll_relay_sample":
+			var lobby: ObservedLobby = scene.controller as ObservedLobby
+			var before: Dictionary = _relay_boundary(lobby)
+			lobby.client.call("poll")
+			relay_sample = {"before": before, "after": _relay_boundary(lobby)}
+
+
+func _reconnect_seat(lobby: ObservedLobby) -> void:
+	var info: RefCounted = lobby.reconnect_info
+	lobby.reconnect_info = null
+	if info == null or lobby.state != "failed":
+		reconnect_result = {"error": ERR_UNAVAILABLE}
+		return
+	reconnected_client = lobby.client.get_script().new()
+	add_child(reconnected_client)
+	reconnected_client.set("transport", SocketTransport.create(false))
+	reconnected_client.connect("reconnected", _on_reconnected)
+	reconnected_client.connect("reconnection_failed", _on_reconnect_failed)
+	reconnected_client.connect("disconnected", _release_reconnected_client)
+	var code: Error = reconnected_client.call("configure", lobby._config)
+	if code == OK:
+		code = reconnected_client.call("reconnect", info.get("player_id"), info.get("room_id"), info.get("reconnection_token"))
+	if code != OK:
+		reconnect_result = {"error": code}
+
+
+func _on_reconnected(info: RefCounted, _events: Array) -> void:
+	var uuid: String = info.get("player_id")
+	var epoch: int = -1
+	for player: RefCounted in info.get("current_players"):
+		if player.get("id") == uuid:
+			var raw: Dictionary = player.get("raw")
+			epoch = int(raw.get("epoch", -1))
+			break
+	reconnect_result = {"room_id": info.get("room_id"), "uuid": uuid, "epoch": epoch}
+
+
+func _on_reconnect_failed(_reason: String, code: int) -> void:
+	reconnect_result = {"error": code}
+
+
+func _release_reconnected_client(_code: int, _reason: String) -> void:
+	reconnected_client.queue_free()
+	reconnected_client = null
+
+
+func _relay_boundary(lobby: ObservedLobby) -> Dictionary:
+	var game: RefCounted = lobby.game_match
+	var relay_status: Dictionary = game.relay.status()
+	var status: Types.Status = game.peer.status()
+	return {
+		"frame": status.current_frame, "confirmed": status.confirmed_frame,
+		"canonical": game.game.canonical_bytes().hex_encode(),
+		"pending_packets": relay_status.pending_packets, "pending_bytes": relay_status.pending_bytes,
+		"received_packets": relay_status.received_packets, "received_bytes": relay_status.received_bytes,
+		"rejected": relay_status.rejected, "last_receive_code": relay_status.last_receive_code,
+		"caller_pending": game._pending.size(), "coordinator_pending": game.fallback.status().pending_packets,
+	}
 
 
 func callback_boundary(lobby: Lobby) -> Dictionary:
