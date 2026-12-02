@@ -27,6 +27,7 @@ function createPhysicalRelay(mode, socketAddress, relayProxy, reportFailure) {
   assert.ok(['healthy', 'held'].includes(mode) && process.platform === 'linux');
   const sockets = new Map();
   const samples = [];
+  const sampling = new AbortController();
   let room;
   let uuids;
   let trigger;
@@ -39,6 +40,7 @@ function createPhysicalRelay(mode, socketAddress, relayProxy, reportFailure) {
   const finished = new Promise(resolve => { complete = resolve; });
 
   function sample() {
+    sampling.signal.throwIfAborted();
     const queues = readTcpQueues();
     if (samples.length === MAX_HEALTHY_SAMPLES) samples.shift();
     samples.push({ at_ms: performance.now(), sockets: [...sockets].map(([page, { link, upstream, forwarding }]) => ({
@@ -68,7 +70,7 @@ function createPhysicalRelay(mode, socketAddress, relayProxy, reportFailure) {
       return;
     }
     for (let index = 0; index < SAMPLES; index++) {
-      if (index > 0) await pause(SAMPLE_INTERVAL_MS);
+      if (index > 0) await pause(SAMPLE_INTERVAL_MS, undefined, { signal: sampling.signal });
       sample();
     }
     stop = performance.now();
@@ -80,8 +82,14 @@ function createPhysicalRelay(mode, socketAddress, relayProxy, reportFailure) {
     if (sockets.size === SEATS && [...sockets.values()].every(({ link }) => link.upstream_closed && link.browser_closed)) closed();
   }
 
-  function stopSampling() {
+  function stopHealthySampling() {
     clearInterval(healthyTimer);
+  }
+
+  function stopSampling() {
+    stopHealthySampling();
+    sampling.abort();
+    complete();
   }
 
   return {
@@ -96,7 +104,7 @@ function createPhysicalRelay(mode, socketAddress, relayProxy, reportFailure) {
           try {
             sample();
           } catch (error) {
-            stopSampling();
+            stopHealthySampling();
             reportFailure(error);
           }
         }, SAMPLE_INTERVAL_MS);
@@ -111,8 +119,10 @@ function createPhysicalRelay(mode, socketAddress, relayProxy, reportFailure) {
         const selected = page === SELECTED_PAGE;
         const inlet = relayProxy.open(address, selected ? inspect : undefined);
         const forwarding = traceProxyWrites(upstream, socket, inlet, selected ? events => hold(events).catch(error => {
-          reportFailure(error);
-          throw error;
+          if (!sampling.signal.aborted) {
+            reportFailure(error);
+            throw error;
+          }
         }) : undefined, STREAM_HIGH_WATER_MARK);
         const link = { index: page, local: upstream.localPort, upstream: upstream.remotePort, upstream_closed: false, browser_closed: false };
         sockets.set(page, { link, upstream, forwarding });
@@ -126,9 +136,9 @@ function createPhysicalRelay(mode, socketAddress, relayProxy, reportFailure) {
     },
     async verifyDrained() {
       await finished;
-      stopSampling();
+      stopHealthySampling();
       for (let index = 0; index < 3; index++) {
-        if (index > 0) await pause(SAMPLE_INTERVAL_MS);
+        if (index > 0) await pause(SAMPLE_INTERVAL_MS, undefined, { signal: sampling.signal });
         sample();
       }
       return { page: SELECTED_PAGE, sender: trigger.sender, payload: trigger.envelope.slice(114), first: trigger.first, held: mode === 'held' };
@@ -136,7 +146,7 @@ function createPhysicalRelay(mode, socketAddress, relayProxy, reportFailure) {
     stopSampling,
     waitClosed: () => allClosed,
     snapshot() {
-      return { mode, room, uuids, selectedIndex: SELECTED_PAGE, start, stop, samples, trigger,
+      return { mode, room, uuids, selectedIndex: SELECTED_PAGE, start, stop, samples: [...samples], trigger,
         connections: [...sockets.values()].map(({ link }) => ({ ...link })) };
     },
   };

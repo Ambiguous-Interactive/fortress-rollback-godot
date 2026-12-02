@@ -3,6 +3,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import unittest
 
 from validate_physical_relay import caller_peak, healthy_transport, input_rows
@@ -66,6 +67,52 @@ const { collectPhysicalPages } = require(process.argv[1]);
   assert.match(results[1].error, /peer 1 physical relay diagnostics/);
   assert.match(results[2].error, /already closed/);
   assert.equal(results[3], null);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        subprocess.run(['node', '-e', script, str(ROOT / 'scripts/reference/browser/native_physical_relay.cjs')], check=True, timeout=10)
+
+
+    @unittest.skipUnless(shutil.which('node'), 'Node is required for browser sampling controls')
+    @unittest.skipUnless(sys.platform == 'linux', 'physical socket sampling requires Linux')
+    def test_failure_stops_held_and_drain_sampling_without_mutating_snapshot(self):
+        script = r"""
+const assert = require('node:assert/strict');
+const { PassThrough } = require('node:stream');
+const { setImmediate: turn, setTimeout: pause } = require('node:timers/promises');
+const { createPhysicalRelay } = require(process.argv[1]);
+(async () => {
+  for (const mode of ['held', 'healthy']) {
+    const room = '11'.repeat(16);
+    const players = ['22', '33', '44', '55'].map(byte => ({uuid: byte.repeat(16), session_id: room}));
+    const event = {ordinal: 1, room, recipient: players[3].uuid};
+    const wire = Buffer.alloc(123 + 16);
+    wire.writeUInt32LE(2, 81);
+    wire.writeBigUInt64LE(4n, 85);
+    wire.writeInt32LE(18, 121);
+    wire.writeBigUInt64LE(2n, 129);
+    const proxy = {open: (_, inspect) => () => { inspect(event, wire); return [event]; }};
+    const failures = [];
+    const fixture = createPhysicalRelay(mode, () => ({page_index: 3}), proxy, error => failures.push(error));
+    const upstream = new PassThrough({highWaterMark: 1});
+    const browser = new PassThrough();
+    fixture.bind(players);
+    fixture.forward(upstream, browser, {});
+    upstream.write('x');
+    await turn();
+    const pending = fixture.verifyDrained();
+    await turn();
+    const before = fixture.snapshot();
+    const count = before.samples.length;
+    assert.ok(count > 0);
+    fixture.stopSampling();
+    await assert.rejects(pending, {name: 'AbortError'});
+    await pause(40);
+    assert.equal(before.samples.length, count);
+    assert.equal(fixture.snapshot().samples.length, count);
+    assert.deepEqual(failures, []);
+    upstream.destroy();
+    browser.destroy();
+  }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
         subprocess.run(['node', '-e', script, str(ROOT / 'scripts/reference/browser/native_physical_relay.cjs')], check=True, timeout=10)

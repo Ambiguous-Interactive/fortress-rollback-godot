@@ -2051,6 +2051,7 @@ async function leaveWithReceipt(page, trace) {
 async function run(root, endpoint, mode, players, browserPair, control) {
   const failures = [];
   let physicalRelay;
+  let physicalRelayFailure;
   const reviewedRevision = 'd124c89080004d96971a629bb0427056ee1805e3';
   const sourceRevision = process.env.FORTRESS_NATIVE_SOURCE_REVISION ?? require('../../../docs/reference/pins.json').sources.fortress.revision;
   const wireVersion = new Map([[reviewedRevision, 2], ['25e8020d1a5fd40c4f16b37f97b5ec5329a8566d', 6]]).get(sourceRevision);
@@ -2084,7 +2085,9 @@ async function run(root, endpoint, mode, players, browserPair, control) {
   if (traceChromiumSocket && !readRelayServer) throw new Error('Chromium socket tracing requires a relay trace server');
   if (traceFirefoxFrames && !readRelayServer) throw new Error('Firefox frame tracing requires a relay trace server');
   const relayProxy = readRelayServer ? createRelayProxyTrace(traceBrowserReceive ? proxySocketAddress : undefined) : undefined;
-  const physical = physicalRelayMode && createPhysicalRelay(physicalRelayMode, proxySocketAddress, relayProxy, error => failures.push(error));
+  const physical = physicalRelayMode && createPhysicalRelay(physicalRelayMode, proxySocketAddress, relayProxy, error => {
+    physicalRelayFailure ??= error;
+  });
   const mixed = startup || liveClose || recovery;
   const route = mixed ? 'mesh' : mode;
   const traceWarmup = route === 'relay' && players === 8;
@@ -2380,6 +2383,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
         phase = 'physical relay recovery';
         await Promise.all(pages.map(page => wait(page, () => window.fortressNative.state === 'playing'
           && window.fortressNative.confirmed >= 28, null, WARMUP_WAIT_MS)));
+        if (physicalRelayFailure) throw physicalRelayFailure;
         await boundedRoom(async () => {
           const original = await physical.verifyDrained();
           await wait(pages[original.page], receipt => window.fortressPhysical.observedOriginalRecovery(receipt), original, DIAGNOSTIC_MS);
@@ -2608,6 +2612,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
       }
     }
     if (releaseDelay) assertReleaseDelay(releaseTiming, releaseDelay);
+    if (physicalRelayFailure) throw physicalRelayFailure;
     result = { route: mode, players, compared_frames: comparedFrames, browser_peers: browserPeers, bootstrap_ms, armed, stalled, releaseDelay,
       holdReadyReceived: mixed ? undefined : holdReadyReceived, postRelease, correctionDeadline, engineTurns, relayWire, relayControl,
       relayServer, relayJoined, relayReceive, relayRetention, sameLinkRetention, relayHold: relayHold && await relayHoldReceipt(),
@@ -2629,6 +2634,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
         failures.push(proofError);
       }
     } else failures.push(error);
+    if (physicalRelayFailure && physicalRelayFailure !== error) failures.push(physicalRelayFailure);
     const correctionDeadlineReached = missedCorrectionDeadline(phase, error, correctionDeadline, performance.now());
     const holdServerRead = collectHoldServer();
     physical?.stopSampling();
@@ -2673,6 +2679,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
     const nativeExpiries = traceBrowserReceive ? postRelease?.map(peer => peer.native_expiry) : undefined;
     const failure = JSON.stringify({
       phase, physicalSocket, physicalRelay: await physicalDiagnostics, target_frames: comparedFrames,
+      physicalSamplingError: physicalRelayFailure && String(physicalRelayFailure),
       historyEvidence: historyFailureEvidence(relayHistory, comparedFrames, roomIdentities),
       primary_error: error instanceof Error ? error.message : typeof error === 'string' ? error : undefined,
       browser_peers: browserPeers, chromiumClocks, bootstrap_ms, errors, releaseDelay, closeErrors: [...physicalCloseErrors, ...departureErrors],
