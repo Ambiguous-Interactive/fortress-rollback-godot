@@ -44,6 +44,10 @@ the first native disconnect. It returns zero until an endpoint is known,
 including after a room departure or when running with an older native addon.
 The driver uses the existing `save_state`, `load_state` and
 `simulate_frame` callbacks and expires views when each callback returns.
+Calling `terminate(reason)` during a callback aborts the step with `TERMINATED`
+and emits `step_completed` at the last committed frame after the callback returns.
+Later `step_local()` calls also return `TERMINATED`. Read `StepResult.reason`
+for the original cause, including when a callback or the backend stopped the match.
 
 For a local check, use `configure_native_sync_test(players, game, snapshot_limit)`
 with the matching native addon. It accepts 2–8 local slots, four bytes per slot,

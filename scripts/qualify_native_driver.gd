@@ -25,7 +25,7 @@ class ObservedGame extends Simulation:
 		aborted_save_state = canonical_bytes()
 		aborted_save_calls += 1
 		var owner: Driver = abort_driver.get_ref()
-		owner.terminate()
+		owner.terminate(Types.Code.PREDICTION_STALL)
 		expired_inside_save = writer.write_bytes(PackedByteArray([4])) == Writer.Code.EXPIRED_VIEW
 		return Driver.SaveResult.new(false)
 
@@ -183,7 +183,12 @@ func _qualify_termination(driver: Driver, game: ObservedGame, now_us: int) -> bo
 	var retained: Types.InputResult = driver.scheduled_local_input(0)
 	var row: Array[PackedByteArray] = [PackedByteArray() if retained.code == Types.Code.OK else ObservedGame.sample(0, frontier)]
 	game.abort_driver = weakref(driver)
+	var notices: Array[Vector3i] = []
+	driver.step_completed.connect(func(code: int, before_frame: int, after_frame: int) -> void: notices.append(Vector3i(code, before_frame, after_frame)))
 	var ended: Driver.StepResult = driver.step_local(now_us, row)
+	if notices != [Vector3i(Types.Code.TERMINATED, frontier, frontier)]:
+		printerr("Native corrective cancellation notification differs: %s (reason=%d)" % [notices, ended.reason])
+		return false
 	var later: Driver.StepResult = driver.step_local(now_us + 1, row)
 	var after: Types.Status = driver.status()
 	var saved: int = game.aborted_save_frame
@@ -192,7 +197,7 @@ func _qualify_termination(driver: Driver, game: ObservedGame, now_us: int) -> bo
 	if game.frame != saved or game.canonical_bytes() != game.aborted_save_state:
 		return false
 	for result: Driver.StepResult in [ended, later]:
-		if result.code != Types.Code.TERMINATED or result.reason != Types.Code.TERMINATED or result.failure_kind != Types.Kind.SAVE:
+		if result.code != Types.Code.TERMINATED or result.reason != Types.Code.PREDICTION_STALL or result.failure_kind != Types.Kind.SAVE:
 			return false
 		if result.failure_frame != saved or result.frame_before != frontier or result.frame_after != frontier:
 			return false
