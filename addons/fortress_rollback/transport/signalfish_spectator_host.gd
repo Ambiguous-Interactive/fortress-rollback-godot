@@ -367,21 +367,23 @@ func _gate() -> Dictionary:
 
 
 func _read_observation(client: Object, config: Object, revision: int) -> Dictionary:
-	var sdk: Dictionary = {}
+	if revision != _revision or _failure != Code.OK or not is_instance_valid(client) or not is_instance_valid(config):
+		return {}
+	# Read the negotiated broadcast carrier before the identity and limits its getter can change.
+	var carrier: Variant = client.call("has_addressed_binary_game_data") if client.has_method("has_addressed_binary_game_data") else false
+	if not carrier is bool:
+		return {}
 	var observed: Dictionary = {}
-	for field: String in ["game_data_format", "decode_msgpack_payloads", "max_outbound_frame_bytes", "max_buffered_bytes"]:
-		if revision != _revision or _failure != Code.OK or not is_instance_valid(config):
-			return {}
-		sdk[field] = config.get(field)
 	for method: String in ["get_connection_state", "get_session_state", "get_player_id", "get_room_id"]:
 		if revision != _revision or _failure != Code.OK or not is_instance_valid(client):
 			return {}
 		observed[method] = client.call(method)
-	if revision != _revision or _failure != Code.OK or not is_instance_valid(client):
-		return {}
-	# The optional negotiated carrier adds one opcode byte to SDK broadcasts.
-	var carrier: Variant = client.call("has_addressed_binary_game_data") if client.has_method("has_addressed_binary_game_data") else false
-	if revision != _revision or _failure != Code.OK or not is_instance_valid(client) or not is_instance_valid(config) or not carrier is bool:
+	var sdk: Dictionary = {}
+	for field: String in ["game_data_format", "decode_msgpack_payloads", "max_outbound_frame_bytes", "max_buffered_bytes"]:
+		if revision != _revision or _failure != Code.OK or not is_instance_valid(config):
+			return {}
+		sdk[field] = config.get(field)
+	if revision != _revision or _failure != Code.OK or not is_instance_valid(client) or not is_instance_valid(config):
 		return {}
 	return {"config": sdk, "client": observed, "wire_overhead": int(carrier)}
 

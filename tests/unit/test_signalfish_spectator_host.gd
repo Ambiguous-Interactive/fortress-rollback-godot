@@ -616,6 +616,26 @@ func _reentry(context: RefCounted) -> void:
 		if action == "reenter":
 			context.equal(fixture.relay.status().next_frame, 1, "callback mutation cannot change retained acknowledgement")
 		_stop(fixture)
+	for change: String in ["room", "capacity"]:
+		var fixture: Dictionary = _fixture(context, true, 1, false, false, true)
+		fixture.helper._step(context, fixture.driver, 0)
+		var reads: Array[int] = [0]
+		fixture.client.on_buffered = func() -> void:
+			fixture.client.on_carrier = func() -> void:
+				reads[0] += 1
+				fixture.client.on_carrier = func() -> void:
+					reads[0] += 1
+					if change == "room":
+						fixture.client.room = "replacement"
+					else:
+						fixture.config.max_buffered_bytes = fixture.options.max_packet_bytes
+		var attempts: int = fixture.client.attempted.size()
+		var result: RefCounted = fixture.relay.poll(1)
+		context.equal(reads[0], 2, "SDK changes %s during the second post-buffer observation" % change)
+		context.equal(result.code, HostRelay.Code.WRONG_STATE, "changed observation invalidates publication")
+		context.equal(result.sent, 0, "unstable observation acknowledges no sends")
+		context.equal(fixture.client.attempted.size(), attempts, "changed %s prevents any physical SDK send" % change)
+		_stop(fixture)
 
 
 func _history_loss(context: RefCounted) -> void:
