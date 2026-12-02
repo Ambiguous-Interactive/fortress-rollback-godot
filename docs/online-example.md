@@ -15,6 +15,8 @@ when the direct link connects or after three seconds with a valid mesh still
 waiting for the link. In the latter case, the same rollback session can use
 binary relay while the direct link connects. A pending transport startup
 expires after 30 seconds, before the example processes newly ready routes.
+The initial SignalFish connection and room join share a separate 30-second
+deadline. A buffered room response cannot complete an expired join.
 
 ## Try the native backend
 
