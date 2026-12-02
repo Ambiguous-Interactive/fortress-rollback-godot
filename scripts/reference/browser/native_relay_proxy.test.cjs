@@ -120,6 +120,11 @@ test('expiry follow-up reports independent WebSocket message coverage', () => {
     streams: { raw: stream, sdk: stream, native: stream } };
   const complete = { capture_at_ms: 30, omitted: 0, skipped: 0 };
   const cases = [
+    [complete, 'partial', 0, 15],
+    [complete, 'partial', 2, 15],
+    [complete, 'partial', 1, null],
+    [complete, 'partial', 1, 20],
+    [complete, 'partial', 1, 25],
     [{ ...complete, omitted: 1 }, 'partial'],
     [complete, 'retained'],
     [{ ...complete, skipped: 1 }, 'partial'],
@@ -127,13 +132,15 @@ test('expiry follow-up reports independent WebSocket message coverage', () => {
     [{ ...complete, capture_at_ms: undefined }, 'partial'],
     [undefined, 'unavailable'],
   ];
-  for (const [coverage, status] of cases) {
+  for (const [coverage, status, sockets = 1, accepted_at_ms = 15] of cases) {
     const receive = { room: 'room', pages: { recipient: coverage },
-      rows: [{ ...later, message: [{ ordinal: 8, at_ms: 20 }] }] };
-    const receipt = relayExpiryTraffic([expiry], { rows: [accepted, later] }, [page], receive);
+      rows: [{ ...accepted, message: accepted_at_ms === null ? [] : [{ ordinal: 7, at_ms: accepted_at_ms }] },
+        { ...later, message: [{ ordinal: 8, at_ms: 20 }] }] };
+    const receipt = relayExpiryTraffic([expiry], { rows: [accepted, later] }, [{ ...page, sockets }], receive);
     const [result] = JSON.parse(JSON.stringify(receipt));
     assert.equal(result.page_coverage, 'retained');
-    assert.deepEqual(result.message_coverage, JSON.parse(JSON.stringify({ status, ...coverage })));
+    assert.equal(result.message_coverage.status, status, JSON.stringify({ coverage, sockets, accepted_at_ms }));
+    if (coverage) assert.deepEqual(result.message_coverage, JSON.parse(JSON.stringify({ status, ...coverage, sockets })));
     assert.deepEqual(result.following_writes[0].before_expiry.message, []);
     assert.deepEqual(result.following_writes[0].at_or_after_expiry.message, [8]);
   }

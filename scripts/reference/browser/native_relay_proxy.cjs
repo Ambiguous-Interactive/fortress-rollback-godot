@@ -318,15 +318,19 @@ function relayExpiryTraffic(expiries, joined, pages, receive) {
     const matchedPages = (pages ?? []).filter(page => page?.room === room && page.local === recipient && page.clock === 'page.performance.now');
     const page = matchedPages.length === 1 ? matchedPages[0] : null;
     const messageCapture = page && receive?.room === room ? receive.pages?.[recipient] : undefined;
-    const { capture_at_ms, omitted, skipped } = messageCapture ?? {};
-    const messagesRetained = Number.isFinite(capture_at_ms) && capture_at_ms > page_ms && omitted === 0 && skipped === 0;
-    const message_coverage = { status: messagesRetained ? 'retained' : messageCapture ? 'partial' : 'unavailable', capture_at_ms, omitted, skipped };
+    const { capture_at_ms: messageCutoff, omitted, skipped } = messageCapture ?? {};
+    const sockets = page?.sockets;
+    const completeMessageCapture = sockets === 1 && Number.isFinite(messageCutoff) && messageCutoff > page_ms && omitted === 0 && skipped === 0;
     return frontier.packets.map(packet => {
       const family = packet.kind === 2 ? 'input' : 'quality';
       const link = rows.filter(row => row.sender === sender && row.recipient === recipient && row.family === family);
       const anchor = link.find(row => row.lane === packet.lane && packetKey(row) === packetKey(packet));
       const anchor_candidates = anchor?.write ?? [];
       const anchor_write = anchor_candidates.length === 1 ? anchor_candidates[0] : null;
+      const anchorObserved = anchor_write !== null && anchor.lane === 'addressed'
+        && messages.get(packetKey(anchor))?.some(mark => Number.isFinite(mark.at_ms) && mark.at_ms < page_ms);
+      const message_coverage = { status: completeMessageCapture && anchorObserved ? 'retained' : messageCapture ? 'partial' : 'unavailable',
+        capture_at_ms: messageCutoff, omitted, skipped, sockets };
       const stages = ['raw', 'sdk', 'native'];
       const streams = stages.map(stage => page?.streams?.[stage]?.[family]);
       const byOrdinal = Object.fromEntries(stages.map((stage, index) => {

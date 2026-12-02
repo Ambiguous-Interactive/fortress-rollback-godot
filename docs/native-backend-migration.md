@@ -320,7 +320,7 @@ recorded 44 distinct message digests. The last arrived 610.200 ms before
 the expiry callback on the page clock. Using the recorded clock bracket
 with 2 ms of page-clock allowance and 1 ms of NetLog quantization, 31
 callbacks occurred after the first affected TLS read in each packet family.
-The final callback followed that first read by at least 1,077.580 ms. The
+The final callback followed both first reads by at least 1,077.580 ms. The
 server snapshot covers the failed link, so the senders and TLS order of
 the other messages remain unresolved. The archive predates the Blink observer.
 [Warmup incident and archive hashes](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/561)
@@ -456,11 +456,11 @@ not strictly follow expiry. Retained observations still support positive
 matches in a partial capture.
 
 `relayExpiryTraffic.message_coverage` describes the independent WebSocket
-message ring. Its status is `retained` when the page sample followed
-expiry with zero omitted or skipped messages. A missing page sample or
-incomplete capture leaves a missing WebSocket message unresolved. Use the
-exact proxy carrier join and browser clock interval to place a carrier
-before expiry before interpreting an empty `before_expiry.message` list.
+message ring. A `retained` result requires one observed socket, its exact
+accepted message before expiry, and a post-expiry sample with zero
+omissions or skips. Other coverage states leave a missing WebSocket
+message unresolved. Place each exact proxy carrier before expiry using
+its browser clock interval before interpreting an empty `before_expiry.message` list.
 
 A missing observation can reflect sampling, eviction,
 or the end of observation. Identical repeated bytes can obscure per-packet
