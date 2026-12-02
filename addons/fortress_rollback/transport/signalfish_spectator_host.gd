@@ -373,16 +373,16 @@ func _read_observation(client: Object, config: Object, revision: int) -> Diction
 	var carrier: Variant = client.call("has_addressed_binary_game_data") if client.has_method("has_addressed_binary_game_data") else false
 	if not carrier is bool:
 		return {}
-	var observed: Dictionary = {}
-	for method: String in ["get_connection_state", "get_session_state", "get_player_id", "get_room_id"]:
-		if revision != _revision or _failure != Code.OK or not is_instance_valid(client):
-			return {}
-		observed[method] = client.call(method)
 	var sdk: Dictionary = {}
 	for field: String in ["game_data_format", "decode_msgpack_payloads", "max_outbound_frame_bytes", "max_buffered_bytes"]:
 		if revision != _revision or _failure != Code.OK or not is_instance_valid(config):
 			return {}
 		sdk[field] = config.get(field)
+	var observed: Dictionary = {}
+	for method: String in ["get_connection_state", "get_session_state", "get_player_id", "get_room_id"]:
+		if revision != _revision or _failure != Code.OK or not is_instance_valid(client):
+			return {}
+		observed[method] = client.call(method)
 	if revision != _revision or _failure != Code.OK or not is_instance_valid(client) or not is_instance_valid(config):
 		return {}
 	return {"config": sdk, "client": observed, "wire_overhead": int(carrier)}

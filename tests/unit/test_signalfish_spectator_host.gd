@@ -78,6 +78,18 @@ class CarrierClient:
 		return true
 
 
+class CallbackConfig:
+	extends Viewer.CallbackConfig
+	var on_cap_read: Callable
+
+	func _get(field: StringName) -> Variant:
+		if field == "max_outbound_frame_bytes":
+			return 1024
+		if field == "max_buffered_bytes" and on_cap_read.is_valid():
+			on_cap_read.call()
+		return super._get(field)
+
+
 func cases() -> PackedStringArray:
 	return PackedStringArray(
 		[
@@ -106,7 +118,9 @@ func run_case(name: String, context: RefCounted) -> void:
 	context.finish()
 
 
-func _fixture(context: RefCounted, negotiate: bool = true, sends: int = 2, predicting: bool = false, history: bool = false, carrier: bool = false) -> Dictionary:
+func _fixture(
+	context: RefCounted, negotiate: bool = true, sends: int = 2, predicting: bool = false, history: bool = false, carrier: bool = false, sdk_config: RefCounted = null
+) -> Dictionary:
 	var helper: RefCounted = Helper.new()
 	var host: RefCounted = Session.new()
 	var host_config: RefCounted = helper._config()
@@ -121,7 +135,7 @@ func _fixture(context: RefCounted, negotiate: bool = true, sends: int = 2, predi
 		host_config.storage_budget_bytes = host_config.required_storage_bytes()
 	context.equal(host.configure(host_config), S.Code.OK, "configured unchanged player host")
 	var client: Client = CarrierClient.new() if carrier else Client.new()
-	var config: RefCounted = Viewer.RelayFixture.SDKConfig.new()
+	var config: RefCounted = Viewer.RelayFixture.SDKConfig.new() if sdk_config == null else sdk_config
 	var info: RefCounted = Viewer.Info.new()
 	var options: HostRelay.Options = HostRelay.Options.new()
 	options.max_packet_bytes = 128
@@ -636,6 +650,21 @@ func _reentry(context: RefCounted) -> void:
 		context.equal(result.sent, 0, "unstable observation acknowledges no sends")
 		context.equal(fixture.client.attempted.size(), attempts, "changed %s prevents any physical SDK send" % change)
 		_stop(fixture)
+	var sdk_config: CallbackConfig = CallbackConfig.new()
+	var fixture: Dictionary = _fixture(context, true, 1, false, false, true, sdk_config)
+	fixture.helper._step(context, fixture.driver, 0)
+	var cap_reads: Array[int] = [0]
+	fixture.client.on_buffered = func() -> void:
+		sdk_config.on_cap_read = func() -> void:
+			cap_reads[0] += 1
+			if cap_reads[0] == 2:
+				fixture.client.room = "replacement"
+	var attempts: int = fixture.client.attempted.size()
+	var result: RefCounted = fixture.relay.poll(1)
+	context.equal(result.code, HostRelay.Code.WRONG_STATE, "a room change during configuration sampling fences publication")
+	context.equal(fixture.client.attempted.size(), attempts, "the final configuration getter cannot publish to a replacement room")
+	sdk_config.on_cap_read = Callable()
+	_stop(fixture)
 
 
 func _history_loss(context: RefCounted) -> void:
