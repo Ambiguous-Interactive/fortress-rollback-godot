@@ -100,8 +100,9 @@ within six visits (96 ms of protocol time).
 Every source frame and player has a fixed 64-byte sample. Both runtimes
 compare applied bytes with the independently rebuilt confirmed history.
 At every step, delivery, and poll, confirmation must stay within the
-endpoint's contiguous original-input receipt prefix. Two trace controls
-raise only confirmation, once before a recipient's first step and again
+endpoint's contiguous original-input receipt prefix. Deliveries must succeed,
+and each input must produce the expected acknowledgement on the reverse
+route. Two trace controls raise only confirmation, once before a recipient's first step and again
 during post-wrap recovery. The unlimited control uses the same samples
 and is ahead when healing begins.
 The two runs confirm the same prefix. The omission control replaces the first

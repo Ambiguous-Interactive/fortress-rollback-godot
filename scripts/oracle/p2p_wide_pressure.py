@@ -60,6 +60,8 @@ def confirmed_history(trace, profile):
             receipts.submit(peer, peer, frame)
             step_count += 1
         elif kind == 'deliver':
+            if record['error'] is not None:
+                raise ValueError(f'wide pressure delivery refused at operation {index}')
             packet = trace['packets'][op['packet']]
             if packet['to'] != peer:
                 raise ValueError(f'wide pressure packet addressed to another peer at operation {index}')
@@ -71,6 +73,11 @@ def confirmed_history(trace, profile):
                     if submitted[sender].get(frame) != row:
                         raise ValueError(f'wide pressure delivered input differs from original submission at operation {index}')
                 receipts.deliver(peer, (sender,), start, len(body['frames']))
+                outgoing = (trace['packets'][packet_id] for packet_id in record['outgoing'])
+                acknowledgements = [(reply['from'], reply['to'], reply['semantic']['ack_frame'])
+                                    for reply in outgoing if reply['semantic']['kind'] == 'input_ack']
+                if acknowledgements != [(peer, sender, receipts.frames[peer][sender])]:
+                    raise ValueError(f'wide pressure INPUT acknowledgement differs from receipt at operation {index}')
         if record['confirmed_frame'] > receipts.frontier(peer):
             raise ValueError(f'wide pressure confirmation exceeds contiguous receipt at operation {index}')
         if kind != 'step':
