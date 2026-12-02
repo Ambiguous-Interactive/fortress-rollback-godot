@@ -116,7 +116,7 @@ func _qualify(players: int, expected: Array[PackedByteArray], control: String = 
 			return _failed(players, control, "step notification at frame %d: code=%d reason=%d notifications=%d" % [
 				frame, result.code, result.reason, notices.size()])
 		if result.code != Types.Code.OK:
-			return _terminal(driver, game, result, row, frame, players, control)
+			return _terminal(driver, game, result, row, notices, players, control)
 		if result.frame_after != frame + 1 or driver.status().confirmed_frame != frame:
 			return _failed(players, control, "wrong frame or confirmation at %d" % frame)
 		if control.is_empty() and (game.canonical_bytes() != expected[frame + 1] or game.bad_save_frame >= 0):
@@ -137,7 +137,8 @@ func _qualify(players: int, expected: Array[PackedByteArray], control: String = 
 	return true
 
 
-func _terminal(driver: Driver, game: CheckedGame, result: Driver.StepResult, row: Array[PackedByteArray], frame: int, players: int, control: String) -> bool:
+func _terminal(driver: Driver, game: CheckedGame, result: Driver.StepResult, row: Array[PackedByteArray], notices: Array[Vector3i], players: int, control: String) -> bool:
+	var frame: int = result.frame_before
 	var reason: int = Types.Code.DESYNC
 	var failure_frame: int = game.bad_save_frame
 	var failure_kind: int = -1
@@ -159,9 +160,11 @@ func _terminal(driver: Driver, game: CheckedGame, result: Driver.StepResult, row
 		return _failed(players, control, "canceled load retained its view or allowed reentry")
 	var counts: Array[int] = [game.save_frames.size(), game.load_frames.size(), game.advance_frames.size()]
 	var retry: Driver.StepResult = driver.step_local(frame + 1, row)
-	if retry.code != Types.Code.TERMINATED or Vector3i(retry.reason, retry.failure_frame, retry.failure_kind) != Vector3i(reason, failure_frame, failure_kind) \
+	var retry_notified: bool = notices.size() == frame + 2 and notices[frame + 1] == Vector3i(Types.Code.TERMINATED, frame, frame)
+	if not retry_notified or retry.code != Types.Code.TERMINATED \
+			or Vector3i(retry.reason, retry.failure_frame, retry.failure_kind) != Vector3i(reason, failure_frame, failure_kind) \
 			or retry.frame_before != frame or retry.frame_after != frame or counts != [game.save_frames.size(), game.load_frames.size(), game.advance_frames.size()]:
-		return _failed(players, control, "terminal retry changed the result or ran a callback: code=%d reason=%d" % [retry.code, retry.reason])
+		return _failed(players, control, "terminal retry differs: code=%d reason=%d notifications=%d" % [retry.code, retry.reason, notices.size()])
 	controls.append({
 		"control": control, "result": Types.reason_text(code), "reason": Types.reason_text(reason), "failure_frame": failure_frame,
 		"kind": failure_kind, "step": frame, "before": result.frame_before, "after": result.frame_after,
