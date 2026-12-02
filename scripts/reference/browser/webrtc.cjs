@@ -822,9 +822,9 @@ async function captureFailure(pages, players) {
         };
         const witness = document.body.dataset.fortressWebrtc ?? null;
         let physical;
-        if (evidence.physicalRelay && witness === null) {
+        if (evidence.physicalRelay) {
           try {
-            window.fortressCapturePhysical?.();
+            if (document.body.dataset.fortressPhysicalSnapshot === undefined) window.fortressCapturePhysical?.();
             const snapshot = document.body.dataset.fortressPhysicalSnapshot;
             if (snapshot !== undefined) physical = JSON.parse(snapshot);
           } catch {

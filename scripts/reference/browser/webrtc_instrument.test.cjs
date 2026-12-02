@@ -233,11 +233,11 @@ test('process death routes the room lifecycle and the dedicated hold flag', () =
 });
 
 // Value: protects=failed-room socket evidence; fails_when=context cleanup precedes capture; why_new=successful teardown tests omit rejection; seam=actual main in VM.
-async function failedRoom(hung = false, pair = ['chromium', 'chromium']) {
+async function failedRoom(hung = false, pair = ['chromium', 'chromium'], physical = null) {
   const launches = [];
   const initializers = [];
   const versions = { chromium: '141.0.7390.37', firefox: '142.0.1', webkit: '27.2' };
-  const label = pair[0] === 'webkit' ? 'recording-asymmetric' : 'clean';
+  const label = physical ? 'relay-physical' : pair[0] === 'webkit' ? 'recording-asymmetric' : 'clean';
   const output = [];
   const timers = new Map();
   const delays = [];
@@ -246,6 +246,12 @@ async function failedRoom(hung = false, pair = ['chromium', 'chromium']) {
   const clearTimer = id => timers.delete(id);
   let closed = false;
   const original = new Error('original gameplay refusal');
+  const snapshot = { phase: 'teardown', relay: { outbound: [{ envelope: 'ab' }] } };
+  const dataset = { fortressFrame: '28' };
+  if (physical) {
+    dataset.fortressPhysicalSnapshot = JSON.stringify(snapshot);
+    if (physical.published) dataset.fortressWebrtc = '{"passed":true}';
+  }
   const page = {
     on() {}, async addInitScript(script, options) { initializers.push({ script, options }); },
     async goto() {}, async waitForFunction() {},
@@ -254,8 +260,8 @@ async function failedRoom(hung = false, pair = ['chromium', 'chromium']) {
         assert.equal(closed, false, 'capture must precede context destruction');
         if (hung) return new Promise(() => {});
         return Promise.resolve(vm.runInNewContext(`(${operation.toString()})(argument)`, { argument,
-          performance: { now: () => 123 }, document: { body: { dataset: { fortressFrame: '28' } } },
-          window: { fortressRtc: { sent: 88, received: 77, dropped: 0, reordered: 0, pending: 0, active: 0,
+          performance: { now: () => 123 }, document: { body: { dataset } },
+          window: { fortressRtc: { physicalRelay: physical ? {} : undefined, sent: 88, received: 77, dropped: 0, reordered: 0, pending: 0, active: 0,
             channels: [{ sent: 88, received: 77 }] }, fortressResources: {
             channels: [{ id: 3, label: 'unreliable', readyState: 'open', bufferedAmount: 17,
               ordered: false, maxPacketLifeTime: 1, maxRetransmits: null }],
@@ -279,6 +285,7 @@ async function failedRoom(hung = false, pair = ['chromium', 'chromium']) {
     if (name === './webrtc_display.cjs') return { async placeFirefox() { return { x: 0, y: 0 }; } };
     if (name === './webrtc_watchdog.cjs') return { boundedRoom: operation => operation(), async waitGameplay() { throw original; } };
     if (name === './webrtc_asymmetric.cjs') return { async runAsymmetric() { throw original; } };
+    if (physical && name === './webrtc_physical.cjs') return { ...require(name), async bindPhysical() { return []; }, async runPhysical() {} };
     if (name === 'fake-playwright') return Object.fromEntries(Object.keys(versions).map(engine => [engine, { async launch(options) {
       launches.push({ engine, options });
       return { ...browser, version() { return versions[engine]; } };
@@ -309,6 +316,7 @@ async function failedRoom(hung = false, pair = ['chromium', 'chromium']) {
   assert.equal(initializers.length, pair.length);
   for (const [index, { script, options }] of initializers.entries()) {
     if (pair[index] === 'webkit') assert.match(script.content, /"disableRenderLoop":true/);
+    else if (physical) assert.match(script.content, /"physicalRelay":true/);
     else assert.equal(options.disableRenderLoop, false);
   }
   for (const value of launches) {
@@ -325,6 +333,7 @@ async function failedRoom(hung = false, pair = ['chromium', 'chromium']) {
   const peers = failure.failed_rooms[0].peers;
   assert.equal(peers.length, 2);
   for (const peer of peers) {
+    if (physical) assert.deepEqual(peer.physical, snapshot);
     if (hung) assert.equal(peer.failure, 'diagnostic_timeout');
     else { assert.equal(peer.rtc.sent, 88); assert.equal(peer.rtc.received, 77);
       assert.equal(peer.rtc.connections[0].local_candidates, null);
@@ -334,6 +343,13 @@ async function failedRoom(hung = false, pair = ['chromium', 'chromium']) {
 }
 
 test('failed room captures live RTC counters before closing contexts and preserves the original rejection', () => failedRoom());
+
+// Value: protects=frozen pre-cleanup relay bytes; fails_when=result publication hides the frozen receipt;
+// why_new=live capture has been retired on both paths; seam=the actual browser failure handler.
+for (const published of [false, true]) {
+  test(`failed physical room reads frozen relay evidence with endpoint result=${published}`,
+    () => failedRoom(false, ['chromium', 'chromium'], { published }));
+}
 
 test('browser pair selects independent Firefox launches with an available display', () => failedRoom(false, ['firefox', 'firefox']));
 test('asymmetric recording launches two independent headed WebKit processes', () => failedRoom(false, ['webkit', 'webkit']));

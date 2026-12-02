@@ -127,11 +127,11 @@ func _ready() -> void:
 	physical.relay_only = physical.enabled and player_count == 2
 	_run.call_deferred()
 
-func _publish(value: Dictionary) -> void:
-	JavaScriptBridge.eval("document.body.dataset.fortressWebrtc = " + JSON.stringify(JSON.stringify(value)))
+func _publish(value: Dictionary, field: String = "fortressWebrtc") -> void:
+	JavaScriptBridge.eval("document.body.dataset.%s = %s" % [field, JSON.stringify(JSON.stringify(value))])
 
 func _publish_physical_snapshot(_arguments: Array) -> void:
-	JavaScriptBridge.eval("document.body.dataset.fortressPhysicalSnapshot = " + JSON.stringify(JSON.stringify(_physical_snapshot())))
+	_publish(_physical_snapshot(), "fortressPhysicalSnapshot")
 
 
 func _physical_snapshot() -> Dictionary:
@@ -201,8 +201,8 @@ func _run() -> void:
 		records[0]["mixed"] = mixed.report()
 	var terminal_physical: Dictionary = {}
 	if physical.enabled:
-		if not ok or not errors.is_empty():
-			terminal_physical = _physical_snapshot()
+		terminal_physical = _physical_snapshot()
+		_publish(terminal_physical, "fortressPhysicalSnapshot")
 		JavaScriptBridge.eval("window.fortressCapturePhysical = null")
 	await _cleanup(ok and not _repeat_poll_evidence.is_empty())
 	if not ok or not errors.is_empty():
