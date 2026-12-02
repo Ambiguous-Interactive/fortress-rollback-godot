@@ -98,11 +98,11 @@ outgoing and incoming work across those transitions; repeated identical plans
 must not fabricate a replacement. Reserve PacketPeer reads for one consumer and
 capture sender/channel/mode before get_packet advances to the next packet.
 Inspect actual browser data channels, not just Godot option dictionaries.
-Composed path switching preserves terminal SDK failures and lifetime fences before transferring output,
-including zero or due fallback grace. Relay availability cannot validate a replaced or failed direct adapter.
+Composed routing preserves terminal SDK failures and lifetime fences even at zero or expired grace.
 Test send/read and prelatched errors through configuration, status, enqueue and polling, separately from retryable busy sends.
-Clear a pre-fallback unavailability timer on demonstrated direct recovery, and
-observe restoration readiness even during polls without outgoing packets.
+Clear a pre-fallback timer on a successful direct send. During restoration grace,
+sample headroom for the largest accepted packet even on idle polls. Bind the
+browser assertion to that destination so another relay route cannot hide a switch.
 Arm refusal timers from the actual refused destination, not an aggregate poll
 error: inbound pressure and another peer's refusal do not implicate healthy tails.
 A transport that is polled after the SDK hands frames over must drain its

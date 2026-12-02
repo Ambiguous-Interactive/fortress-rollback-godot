@@ -127,6 +127,8 @@ func _certified_cut_requires_receipts(context: RefCounted) -> void:
 	context.equal(session.receive_input(1, 0, PackedByteArray([remote[0]])).code, Types.Code.OK, "receive the first remote row")
 	_step(context, driver, 0)
 	_step(context, driver, 1)
+	context.equal(session.receive_input(1, cut, frozen).code, Types.Code.INVALID_FRAME, "a future row cannot close a gap in the receipt history")
+	context.equal(session.received_frames()[1], 0, "the receipt frontier remains contiguous")
 	context.equal(session.freeze_player_with_value(1, cut, frozen), Types.Code.HISTORY_UNAVAILABLE, "refuse a certified cut before receiving its history")
 	context.equal(session.frozen_frame(1), -1, "refusal leaves the remote slot open")
 	context.equal(session.status().confirmed_frame, 0, "refusal leaves only the received input confirmed")

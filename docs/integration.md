@@ -144,8 +144,10 @@ func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 `OK`, `EXPIRED_VIEW`, `INVALID_PLAYER`, `INPUT_WIDTH` or `INVALID_CONFIGURATION`; rejection preserves the destination.
 The destination belongs to your game, and changing it cannot modify recorded inputs.
 Reuse only scratch storage that is overwritten before use; authoritative state still belongs in snapshots.
-Use `input_status(player)` alongside `read_into` when simulation depends on confirmed,
-predicted or disconnected status. It returns the same applied status as `read(player).status`,
+Use `input_status(player)` alongside `read_into` to apply disconnected inputs or inspect
+prediction. Treat equal `CONFIRMED` and `PREDICTED` samples identically in canonical state.
+A matching actual input can confirm a prediction without rerunning it. Recordings play
+finalized statuses. The method returns the same applied status as `read(player).status`,
 without copying sample bytes or creating a result wrapper. A value of `-1` means the player
 is invalid, the view expired or any status in the row is invalid; it is never an input status.
 Use `read(player)` when you need an owned result. All input access preserves request lifetimes.
