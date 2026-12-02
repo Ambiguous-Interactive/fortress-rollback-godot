@@ -91,6 +91,7 @@ func configure(capacity: int, neutral: PackedByteArray) -> int:
 
 ## Increase delay by immediately inserting repeat-latest actual frames.
 ## Capacity and frame-range rejection are atomic. Decrease after an add is unsupported.
+## A frozen queue ignores delay changes.
 func set_frame_delay(delay: int) -> int:
 	return _set_frame_delay(delay, -1)
 
@@ -107,6 +108,8 @@ func set_frame_delay_with_reclaim_floor(delay: int, reclaim_floor: int) -> int:
 func _set_frame_delay(delay: int, reclaim_floor: int) -> int:
 	if _capacity == 0:
 		return Code.NOT_CONFIGURED
+	if _frozen:
+		return Code.OK
 	if delay < 0 or delay >= _capacity:
 		return Code.INVALID_CONFIGURATION
 	if delay == _delay or _last_added == -1:
@@ -310,7 +313,7 @@ func freeze_at(frame: int) -> int:
 		return Code.OK
 	if not _valid_frame(frame):
 		return Code.FRAME_RANGE
-	var agreed: Result = confirmed_input(frame)
+	var agreed: Result = retained_confirmed_input(frame)
 	if agreed.code != Code.OK:
 		return Code.NO_CONFIRMED_INPUT
 	_frozen = true

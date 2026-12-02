@@ -44,6 +44,10 @@ input into the newly created gap, then changes the delay. Failed gap insertion
 restores queue state, including prediction fields and delay. A configured neutral
 Godot payload replaces Rust's generic `Input::default()`; neutral need not be zero.
 
+After a freeze, both delay setters keep the live delay, retained actual rows,
+and frozen value. The pinned Rust setter checks the frozen state before
+validating the requested delay.
+
 The ordinary Rust `add_input` path refuses insertion into a full ring rather
 than overwriting retained history. The session's reclaiming path may evict only
 frames at or below a supplied global rollback floor. It preserves the floor
@@ -63,6 +67,11 @@ Both low-level implementations may still find a tagged ring slot outside the
 logical retained interval before reuse. Session callers must validate retained
 history before using this result for recovery. Tests must distinguish physical
 stale bytes from recoverable history; `input` enforces the retained lower bound.
+
+A local freeze requires an exact retained cut row. A certified cut can use an
+externally agreed byte value for a released row after receiving through the cut.
+Both session freeze methods require the first affected frame after the cut to
+fall within the rollback window.
 
 ## Prediction episodes
 

@@ -312,6 +312,7 @@ func set_input_delay(player: int, delay: int) -> Types.Result:
 ## Freeze a remote slot at an agreed frame so the survivors keep playing.
 ## The slot repeats the value confirmed at that frame, stops holding back the confirmed
 ## frontier and reports a disconnected status. Confirmed history before the frame is unchanged.
+## HISTORY_UNAVAILABLE means the cut row or the first affected simulation frame was released.
 func freeze_player(player: int, frame: int) -> int:
 	var code: int = validate_player_freeze(player, frame)
 	if code != Code.OK:
@@ -319,6 +320,8 @@ func freeze_player(player: int, frame: int) -> int:
 	if _frozen_frames[player] != -1:
 		return Code.OK
 	var result: int = _queues[player].freeze_at(frame)
+	if result == Queue.Code.NO_CONFIRMED_INPUT:
+		return Code.HISTORY_UNAVAILABLE
 	if result != Queue.Code.OK:
 		return Code.INPUT_FAILED
 	_frozen_frames[player] = frame
@@ -335,7 +338,7 @@ func frozen_frame(player: int) -> int:
 
 
 ## Freeze a dropped slot with a certified value for the disconnected tail, even if the cut row was released.
-## HISTORY_UNAVAILABLE means the slot has not received inputs through the cut. Receive or backfill those inputs before retrying.
+## HISTORY_UNAVAILABLE means the slot lacks receipts through the cut or cannot repair the affected simulation.
 func freeze_player_with_value(player: int, frame: int, bytes: PackedByteArray) -> int:
 	var code: int = validate_player_freeze(player, frame)
 	if code != Code.OK:
@@ -367,6 +370,8 @@ func validate_player_freeze(player: int, frame: int) -> int:
 		return Code.OK
 	if frame < 0 or frame > Queue.FRAME_MAX or frame < confirmed_freeze_floor():
 		return Code.INVALID_FRAME
+	if frame + 1 < _floor():
+		return Code.HISTORY_UNAVAILABLE
 	return Code.OK
 
 

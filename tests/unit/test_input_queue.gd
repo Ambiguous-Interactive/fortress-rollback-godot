@@ -7,7 +7,8 @@ const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 
 func cases() -> PackedStringArray:
 	return PackedStringArray([
-		"delay", "insertion", "prediction", "prediction_reentry", "repeat_last_after_prune", "ring", "validation", "ownership", "reclaim", "reclaim_delay"
+		"delay", "insertion", "prediction", "prediction_reentry", "repeat_last_after_prune", "ring", "validation", "ownership", "reclaim", "reclaim_delay",
+		"frozen_delay", "released_freeze_cut"
 	])
 
 
@@ -33,6 +34,10 @@ func run_case(name: String, context: RefCounted) -> void:
 			_reclaim(context)
 		"reclaim_delay":
 			_reclaim_delay(context)
+		"frozen_delay":
+			_frozen_delay(context)
+		"released_freeze_cut":
+			_released_freeze_cut(context)
 	context.finish()
 
 
@@ -54,6 +59,47 @@ func _delay(context: RefCounted) -> void:
 			context.bytes_equal(queue.confirmed_input(frame).bytes, PackedByteArray([9]), frame, "repeat gap")
 		context.equal(queue.set_frame_delay(delay), Queue.Code.DELAY_DECREASE_UNSUPPORTED, "decrease")
 		context.equal(queue.add_input(1, PackedByteArray([7])).frame, delay + 3, "sample after increase")
+
+
+# Value: protects=the pinned frozen delay no-op; fails_when=a delay write pads a disconnected queue;
+# why_new=ordinary delay tests use live queues; seam=none
+func _frozen_delay(context: RefCounted) -> void:
+	for reclaim: bool in [false, true]:
+		var queue: Queue = Queue.new()
+		context.equal(queue.configure(4, PackedByteArray([0])), Queue.Code.OK, "configure short input history")
+		context.equal(queue.set_frame_delay(1), Queue.Code.OK, "set the original delay")
+		context.equal(queue.add_input(0, PackedByteArray([7])).frame, 1, "retain the first scheduled input")
+		context.equal(queue.add_input(1, PackedByteArray([8])).frame, 2, "retain a distinct later input")
+		context.equal(queue.freeze_at(1), Queue.Code.OK, "freeze on the earlier retained value")
+		queue.reset_prediction()
+		context.equal(queue.input(3).status, Queue.Status.DISCONNECTED, "the later frame is disconnected")
+		for delay: int in [3, 2, 0, Queue.FRAME_MAX + 1]:
+			var code: int = queue.set_frame_delay_with_reclaim_floor(delay, 1) if reclaim else queue.set_frame_delay(delay)
+			context.equal(code, Queue.Code.OK, "ignore every delay change after freeze")
+			context.equal(queue.frame_delay(), 1, "keep the delay from the live queue")
+			context.equal(queue.retained_frame_range(), PackedInt64Array([0, 2]), "do not append or evict actual rows")
+			context.equal(queue.retained_confirmed_input(2).bytes, PackedByteArray([8]), "preserve the previously accepted later row")
+			context.equal(queue.input(3).bytes, PackedByteArray([7]), "repeat only the original frozen value")
+			context.equal(queue.first_incorrect_frame(), -1, "the ignored change cannot create a new correction")
+
+
+# Value: protects=retained freeze cuts; fails_when=an old physical tag authorizes a rollback operation;
+# why_new=ordinary raw lookups intentionally see older physical tags; seam=none
+func _released_freeze_cut(context: RefCounted) -> void:
+	var queue: Queue = Queue.new()
+	context.equal(queue.configure(4, PackedByteArray([0])), Queue.Code.OK, "configure input history")
+	for frame: int in range(3):
+		context.equal(queue.add_input(frame, PackedByteArray([frame + 7])).frame, frame, "retain distinct actual inputs")
+	context.equal(queue.discard_confirmed_frames(2), Queue.Code.OK, "release two rows before the ring wraps")
+	context.equal(queue.confirmed_input(1).bytes, PackedByteArray([8]), "raw lookup still sees the stale tag")
+	context.equal(queue.retained_confirmed_input(1).code, Queue.Code.BEFORE_RETAINED, "the stale tag is not recoverable")
+	context.equal(queue.freeze_at(1), Queue.Code.NO_CONFIRMED_INPUT, "released history cannot authorize a freeze")
+	context.equal(queue.first_incorrect_frame(), -1, "refusal preserves the correction marker")
+	context.equal(queue.retained_frame_range(), PackedInt64Array([2, 2]), "refusal preserves the retained interval")
+	context.equal(queue.freeze_at(2), Queue.Code.OK, "a retained cut still freezes")
+	queue.reset_prediction()
+	context.equal(queue.input(3).status, Queue.Status.DISCONNECTED, "the accepted cut disconnects the slot")
+	context.equal(queue.input(3).bytes, PackedByteArray([9]), "the disconnected row repeats the retained cut")
 
 
 # Value: protects=accepted delayed bytes and next frame; fails_when=a resend replaces bytes or advances the queue; why_new=validation checks return codes; seam=none
