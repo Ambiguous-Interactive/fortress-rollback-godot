@@ -241,38 +241,43 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     const openViewer=()=>page.goto(process.argv[2]+'/index.html');
     phase='navigation';
     if(runtime.session){
+      const startupBudgetMs=30000;
+      const startupExpires=clock()+startupBudgetMs*1000;
+      const startupError=new Error('Spectator browser authentication deadline exceeded.');
+      const beforeStartupExpiry=()=>{if(clock()>=startupExpires) throw startupError;};
+      const waitForStartup=operation=>wait(()=>{
+        beforeStartupExpiry();
+        return operation();
+      },stop);
       const seating={endpoint:runtime.endpoint,browser_fault:fault,session:runtime.session,
         replacement:runtime.replacement,late_signal:runtime.late_signal,trace_membership:!!membershipOutput};
       const openSeat=async(role,data)=>{
-        const seatContext=await wait(()=>browser.newContext(),stop);
-        const seat=await wait(()=>newPage(seatContext),stop);
+        const seatContext=await waitForStartup(()=>browser.newContext());
+        const seat=await waitForStartup(()=>newPage(seatContext));
         observeErrors(seat,seatErrors[role],()=>tearingDown,{requestFailures:seatedRequestFailures[role],phase:()=>phase,
           expectedConsole:message=>phase==='replacement' && role==='host' && controlRejection(message,runtime.control+'/admit',400)});
         observeProgress(seat,role);
-        await wait(()=>seat.addInitScript(installViewerBridge,{...seating,...data,role}),stop);
-        await wait(()=>seat.goto(process.argv[2]+'/index.html'),stop);
+        await waitForStartup(()=>seat.addInitScript(installViewerBridge,{...seating,...data,role}));
+        await waitForStartup(()=>seat.goto(process.argv[2]+'/index.html'));
         return seat;
       };
       const hostData={control:runtime.control,key:runtime.key,identity:runtime.identity,host_token:runtime.host_token,stale_row:runtime.stale_row};
       const authenticated=async(tab,resultKey)=>{
-        await wait(()=>tab.waitForFunction(key=>window.fortressStartupAuthenticated===true || window[key]!==undefined,resultKey,{timeout:0}));
-        return wait(()=>tab.evaluate(key=>window.fortressStartupAuthenticated===true && window[key]===undefined,resultKey));
+        await waitForStartup(()=>tab.waitForFunction(key=>window.fortressStartupAuthenticated===true || window[key]!==undefined,resultKey,{timeout:0}));
+        return waitForStartup(()=>tab.evaluate(key=>window.fortressStartupAuthenticated===true && window[key]===undefined,resultKey));
       };
       const bootAndAuthenticate=async()=>{
-        [host,remote]=await Promise.all([openSeat('host',hostData),openSeat('remote',{}),wait(openViewer,stop)]);
+        [host,remote]=await Promise.all([openSeat('host',hostData),openSeat('remote',{}),waitForStartup(openViewer)]);
         if(!await authenticated(remote,'fortressSeatedResult')) throw new Error('Remote seat unavailable for room handoff.');
         if(!await authenticated(page,'fortressSpectatorResult')) throw new Error('Viewer unavailable for room handoff.');
         if(!await authenticated(host,'fortressSeatedResult')) throw new Error('Host seat unavailable for room handoff.');
       };
-      const startupBudgetMs=30000;
-      const startupExpires=clock()+startupBudgetMs*1000;
-      const startupError=new Error('Spectator browser authentication deadline exceeded.');
       let startupWatchdog;
       const startupTimeout=new Promise(resolve=>{startupWatchdog=setTimeout(()=>{stop(startupError);resolve();},startupBudgetMs);});
       try {
         await Promise.race([bootAndAuthenticate(),startupTimeout]);
         checkStopped();
-        if(clock()>=startupExpires) throw startupError;
+        beforeStartupExpiry();
       } finally {
         clearTimeout(startupWatchdog);
       }

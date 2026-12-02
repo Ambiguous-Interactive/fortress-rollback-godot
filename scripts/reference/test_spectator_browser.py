@@ -463,6 +463,7 @@ class Page extends EventEmitter {
       Object.assign(this.window,mode==='viewer-rejected'?{fortressSpectatorResult:{passed:false}}:{fortressStartupAuthenticated:true});
       events.push('viewer observed');
     } else if(key){
+      if(mode==='auth-late') events.push('host polled after startup deadline');
       Object.assign(this.window,mode==='host-auth-rejected'?{fortressSeatedResult:{passed:false}}:{fortressStartupAuthenticated:true});
     } else {
       if(mode==='auth-near-edge') global.startupNow=44000;
