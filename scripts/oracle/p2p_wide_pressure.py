@@ -54,6 +54,11 @@ def confirmed_history(trace, profile):
                 raise ValueError(f'wide pressure visit order at operation {index}')
             source_frame = record['frame_before']
             frame = source_frame + delays[peer]
+            previous = receipts.frames[peer][peer]
+            next_frame = delays[peer] if previous == -1 else previous + 1
+            # A stalled step can retry its retained stamp.
+            if frame != next_frame and (previous == -1 or frame != previous):
+                raise ValueError(f'wide pressure local submission is not contiguous at operation {index}')
             kept = submitted[peer].setdefault(frame, sample(source_frame, peer))
             if op['bytes'] != kept:
                 raise ValueError(f'wide pressure original sample at operation {index}')
@@ -69,6 +74,8 @@ def confirmed_history(trace, profile):
             if body['kind'] == 'input':
                 sender = packet['from']
                 start = body['start_frame']
+                if not body['frames']:
+                    raise ValueError(f'wide pressure INPUT has no rows at operation {index}')
                 for frame, row in enumerate(body['frames'], start=start):
                     if submitted[sender].get(frame) != row:
                         raise ValueError(f'wide pressure delivered input differs from original submission at operation {index}')

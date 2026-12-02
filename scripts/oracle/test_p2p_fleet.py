@@ -105,6 +105,33 @@ class FleetTests(unittest.TestCase):
         self.assertEqual(control['kind'], 'poll')
         self.assertEqual(trace['records'][0]['confirmed_frame'], -1)
 
+    def test_wide_pressure_cannot_skip_a_local_input_stamp(self):
+        profile = json.loads(p2p_wide_pressure.FIXTURE.read_text(encoding='utf-8'))
+        operations = [{'kind': 'step', 'peer': peer, 'now_us': 0, 'bytes': p2p_wide_pressure.sample(0, peer)} for peer in range(8)]
+        operations.append({'kind': 'step', 'peer': 0, 'now_us': profile['step_us'], 'bytes': p2p_wide_pressure.sample(2, 0)})
+        records = [{'index': peer, 'peer': peer, 'frame_before': 0, 'frame_after': 1, 'confirmed_frame': -1, 'requests': []}
+                   for peer in range(8)]
+        records.append(dict(records[0], index=8, frame_before=2, frame_after=3))
+        trace = {'scenario': {'players': 8, 'input_width': 64, 'max_prediction': 8, 'delays': profile['delays'],
+                              'operations': operations}, 'records': records}
+        with self.assertRaisesRegex(ValueError, 'wide pressure local submission is not contiguous at operation 8'):
+            p2p_wide_pressure.confirmed_history(trace, profile)
+
+    def test_wide_pressure_empty_input_cannot_credit_delay_padding(self):
+        profile = json.loads(p2p_wide_pressure.FIXTURE.read_text(encoding='utf-8'))
+        sender = next(peer for peer, delay in enumerate(profile['delays']) if delay)
+        recipient = (sender + 1) % 8
+        start = profile['delays'][sender]
+        packets = [
+            {'from': sender, 'to': recipient, 'semantic': {'kind': 'input', 'start_frame': start, 'frames': []}},
+            {'from': recipient, 'to': sender, 'semantic': {'kind': 'input_ack', 'ack_frame': start - 1}},
+        ]
+        trace = {'scenario': {'players': 8, 'input_width': 64, 'max_prediction': 8, 'delays': profile['delays'],
+                              'operations': [{'kind': 'deliver', 'packet': 0, 'now_us': 0}]},
+                 'records': [{'index': 0, 'peer': recipient, 'error': None, 'outgoing': [1], 'confirmed_frame': -1}], 'packets': packets}
+        with self.assertRaisesRegex(ValueError, 'wide pressure INPUT has no rows at operation 0'):
+            p2p_wide_pressure.confirmed_history(trace, profile)
+
 
 if __name__ == '__main__':
     unittest.main()
