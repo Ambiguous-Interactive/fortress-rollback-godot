@@ -61,6 +61,14 @@ execution, requires two-frame restores and detects separately omitted PRNG and
 pending-event state. It also checks failure and cancellation during a restore.
 Use the [platform qualification command](../experiments/gdextension/README.md#reproduce).
 
+On both Godot pins, the Chromium release export runs the same fixture twice
+at two and eight local slots using the installed Web addon. Each run compares
+48 completed frames and 93 saves against uninterrupted state. It records 45
+two-frame restores and 90 resimulated inputs. The separate omission controls
+report `DESYNC` at frame 2 without consuming the next forward input.
+The canceled restore reports frame 1 and expires its reader during the callback.
+The workflow uploads the browser, callback and module evidence per editor.
+
 The [playable example](online-example.md#try-the-native-backend) selects the
 backend explicitly and uses one local slot per participant. The SignalFish
 room namespace includes the pinned backend, input and game schema, room size

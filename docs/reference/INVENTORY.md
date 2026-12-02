@@ -375,8 +375,51 @@ done
 | [TimeSync](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/specs/tla/TimeSync.cfg) | Two independent endpoints, window 2, max frame 3, advantage -1 to 1. TLC reported 104,976 distinct states, 0 queued, and no errors. | The configuration checks invariants and leaves the convergence property disabled. TLC's `(-3) \div 4` is -1. Rust and Godot signed division truncate toward zero. Exact negative fractional averages need a different projection. |
 | [FrameAdvantageAggregation](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/specs/tla/FrameAdvantageAggregation.cfg) | Three abstract remotes, one with two handles, advantage -4 to 4, recommendation threshold 3. TLC reported 26,244 distinct states, 0 queued, and no errors. Replacing the model's zero fallback with `RawAggregate` was rejected with exit 12 at `FoldMatchesMaxSemantic`. | The model allows a subset of an endpoint's handles to disconnect independently. Godot retires the endpoint as a unit in this witness. The model abstracts each window to an average and does not model the recommendation cooldown. |
 
-The four model files have reviewed applicability. An exhaustive check of those
-upstream configurations does not prove a Godot-to-model refinement.
+The four upstream model files above describe the bounded source-side checks.
+The observed Godot pacing check uses the pinned window domain and sum from
+`TimeSync.tla` and the pinned fold from `FrameAdvantageAggregation.tla`. Its
+[adapter](../../scripts/oracle/tla/PacingObservedTrace.tla) adds signed
+truncation, whole-endpoint retirement and the strict recommendation cooldown.
+
+Run the check with Java 17 on Godot 4.3 and 4.7.2, using a distinct output path
+for each version.
+
+```sh
+python3 scripts/oracle/pacing_formal.py --godot "$editor" --output "$evidence/pacing-formal-$version"
+```
+
+The mesh has five player slots and three endpoints. The observed endpoint
+owns slots 0 and 1. The remotes own slots 2–3 and 4, respectively. The two-slot
+windows start at zero. The model admits estimates from −16 to 16 and observes
+the content of every local and remote slot, the last sample frame, and the
+cached average. It consumes the endpoint estimates as inputs. The observer
+supplies the remote estimates by replacing that field in real encoded quality
+reports. The local estimates come from the session. The model omits gameplay
+input values, input acknowledgments, RTT estimation, clock-to-frame
+conversion, packet timing, and the drop agreement's internal rounds and
+retained history. The observer uses zero input delay, bounded packet drains,
+and a synthetic clock that advances 1,001 µs per multiplayer frame. It checks
+the affected handles through the confirmed input row after solo continuation.
+
+The aggregate and advice for a step use the windows before it submits that
+frame's sample. Advice stays quiet at two frames of advantage and first
+publishes three skip frames at simulation frame 4. Frame 64 equals the
+cooldown boundary and stays quiet. Frame 65 publishes three again. Both
+departures finish at simulation frame 66. The final two-slot departure leaves
+the retired endpoint's cached average at three, while both session gauges
+immediately report zero. The solo step advances to frame 67.
+
+| TLC trace on each editor pin | Result |
+| --- | --- |
+| Observed runtime | 69 transitions consumed, 70 distinct states, zero left on queue |
+| Floor the initial negative fraction | Transition 1 rejected. The first endpoint reports −1 from −7 / 4, and the control reports −2. |
+| Include the retired endpoint | Transition 68 rejected. The control reports three with no active remote. |
+| Recommend at the cooldown boundary | Transition 65 rejected. The control emits at simulation frame 64. |
+
+The runner compares two fresh Godot processes on each pin. TLC follows one
+indexed schedule with no fairness assumptions or branching search beyond the
+observed schedule. The receipt binds the trace, checks, model files and tools
+to the run. This check covers the pacing projection of this schedule.
 
 ## Scoped wire fixture audit
 

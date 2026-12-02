@@ -325,10 +325,12 @@ Actions API before reading the receipts.
 | 4.7.2 | Paired | 145 | 179 | 143.824 | 273.893 | 164.271 | 6 | [Receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46748968174/artifacts/15542291882) |
 
 The 4.3 paired healthy cell missed the existing seated room-membership
-deadline. Both seats reported joining, but the host did not observe its
-complete roster. The viewer subsequently timed out waiting for the room
-code. Its delayed-accept sibling passed. The abbreviated failed step
-cannot represent the cost of a qualified lane.
+deadline after both SDK seats reported joining. The viewer timed out
+waiting for the room code from `/room`. The delayed-accept sibling passed.
+The failed ZIP has SHA-256
+`853dbbbbf15e96b843e14f8e4244827e8524f09188ddde76b64947d5c7703a7c`.
+Its empty server log and last-stage markers leave join publication,
+host event delivery, and host poll timing unobserved.
 
 The [unchanged hosted repeat](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46750075952)
 passed all four lanes. The four restored keys and server executable digest
@@ -341,8 +343,40 @@ also matched across the two hosted runs.
 | 4.7.2 | Serial | 246 | 285 | 243.549 | 243.493 | 120.063 | 3 | [Receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46750075952/artifacts/15542771545) |
 | 4.7.2 | Paired | 157 | 200 | 156.009 | 296.180 | 176.006 | 6 | [Receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46750075952/artifacts/15542412995) |
 
-Serial execution remains the CI default because the 4.3 paired run did
-not consistently retain its verdicts. [Issue #629](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/629)
+For the healthy cell, match the SignalFish join records in `server.log`
+to `room_joined` in `browser-membership.jsonl` using room ID, room code
+and seat UUID. The remote UUID then links the host's `player_joined`
+event to its two-player `roster_complete` snapshot. Compare host poll
+windows on the page's monotonic clock. Use the wall clock only to align
+browser events with the server log. The cell receipt binds both files
+by SHA-256, including any trace written before a failed browser exits.
+Run `python3 scripts/reference/spectator_membership.py <healthy-cell-directory>`
+after extracting the cell's receipt and logs.
+
+The [instrumented hosted comparison](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46769875999)
+used Ubuntu 24.04 x64 at `88b4db11`. Each lane matched the corresponding
+original lane's four restored cache keys and 205 pinned tool digests,
+including the verified relay executable. All four lanes passed seven
+rooms. The table reports the host's healthy cell. Poll gaps exclude the
+first poll window. Server-to-SDK is the signed wall-clock delta from the
+server's join log to the host SDK's remote-seat event.
+
+| Godot | Layout | Lane wall (s) | Host join to full roster (s) | Server to SDK (ms) | SDK to full roster (ms) | Max poll gap (ms) | Evidence |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 4.3 | Serial | 309.402 | 8.014 | 73.4 | 13.6 | 228.2 | [Receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46769875999/artifacts/15551956900) |
+| 4.3 | Paired | 181.378 | 11.499 | 87.6 | 113.5 | 296.3 | [Receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46769875999/artifacts/15551473568) |
+| 4.7.2 | Serial | 268.249 | 7.240 | 15.5 | 84.3 | 122.2 | [Receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46769875999/artifacts/15551564846) |
+| 4.7.2 | Paired | 175.689 | 11.625 | 82.9 | 108.5 | 235.9 | [Receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46769875999/artifacts/15552640357) |
+
+A local Godot 4.3 ARM64 control suspended host SDK polling once its room
+code was available. The server accepted both seats and the remote SDK
+observed both UUIDs. The host still saw one seat when its 15-second
+membership deadline elapsed. Its last poll was 15.020 seconds earlier.
+The viewer timed out at `/room`, and the failed receipt retained both
+logs. The hosted repeat reached every membership boundary. The cause of
+the original timeout remains undetermined.
+
+Serial execution remains the CI default. [Issue #629](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/629)
 tracks the room-membership boundary.
 
 ## Chromium transport lane balance

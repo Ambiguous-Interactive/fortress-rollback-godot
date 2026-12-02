@@ -121,10 +121,12 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                 receipt = root / 'spectator-live.json'
                 receipt.write_text('{"passed":true}')
                 (root / 'native.log').write_text('stale prior native run')
+                membership_log = root / 'browser-membership.jsonl'
+                membership_log.write_text('stale prior browser run')
                 args = SimpleNamespace(output=root, offline=True, godot='editor', server=root / 'relay', server_source=root,
                                        build_receipt=root / 'build.json', browser_viewer=True, browser_fault='viewer-replacement',
                                        late_signal=None, departure=None, acceptance_delay_ms=None)
-                if outcome in ['browser-cleanup', 'observer-stderr-and-close', 'native-log-write']:
+                if outcome in ['deadline', 'browser-cleanup', 'observer-stderr-and-close', 'native-log-write']:
                     args.browser_fault = None
                 if outcome == 'native-log-write':
                     args.browser_viewer = False
@@ -154,9 +156,14 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                 def close_marker(status):
                     return '\nFORTRESS_SPECTATOR_CLOSE_ERROR ' + json.dumps({'failure': 'browser close failed', 'exit_before_close': status}) + '\n'
 
-                def child(_command, _env, log, _timeout):
+                def child(_command, env, log, _timeout):
                     still_running()
+                    self.assertFalse(membership_log.exists())
+                    if args.browser_fault is not None:
+                        self.assertNotIn('FORTRESS_SPECTATOR_MEMBERSHIP_OUTPUT', env)
                     if outcome == 'deadline':
+                        self.assertEqual(Path(env['FORTRESS_SPECTATOR_MEMBERSHIP_OUTPUT']), membership_log)
+                        membership_log.write_text('{"role":"host","event":"room_joined"}\n')
                         log.write_text('partial observer log')
                         raise subprocess.TimeoutExpired('browser', 80)
                     if outcome == 'malformed':
@@ -211,7 +218,8 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                         (project / 'export').mkdir()
                         (project / 'export' / 'index.pck').write_text('partial pack')
                         raise ValueError(reason)
-                    return root / 'export', {'FORTRESS_NODE_EXECUTABLE': 'node'}, {}
+                    environment = {'FORTRESS_NODE_EXECUTABLE': 'node', 'FORTRESS_SPECTATOR_MEMBERSHIP_OUTPUT': str(root / 'foreign.jsonl')}
+                    return root / 'export', environment, {}
 
                 for name, value in dict(load_manifest=manifest, fetch=root / 'archive', resolve_engine=root / 'editor',
                                         verify_engine=(root / 'archive', '4.3'), build_cargo=root / 'cargo', source_inventory={'input': identity},
@@ -252,8 +260,8 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                 stack.enter_context(mock.patch.object(spectator_browser, 'ExportServer', return_value=export))
                 stack.enter_context(mock.patch.object(spectator_browser, 'prepare', side_effect=prepare))
                 stack.enter_context(mock.patch.object(spectator_browser.owned_process, 'run_split', side_effect=child))
-                stack.enter_context(mock.patch.object(launcher, 'digest', side_effect=lambda p: digest(p) if p.name.endswith('.log') and p.parent == root
-                                                      and p.name != 'build.log' else identity))
+                stack.enter_context(mock.patch.object(launcher, 'digest', side_effect=lambda p: digest(p) if p.parent == root
+                                                      and p.name in (*launcher.LOGS, membership_log.name) else identity))
                 if outcome == 'cleanup':
                     stack.enter_context(mock.patch.object(spectator_browser, 'execute', return_value={'verified': True}))
                 if outcome == 'browser-log-write':
@@ -300,8 +308,9 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                     self.assertEqual(failure['exported'], {'web_export/index.pck': sha256(b'partial pack').hexdigest()})
                 if outcome in ['browser-log-write', 'native-log-write']:
                     self.assertIn('diagnostic storage unavailable', failure['diagnostics'][0])
+                self.assertIs(membership_log.exists(), outcome == 'deadline')
                 self.assertEqual(failure['logs'], {name: digest(root / name) for name in
-                                                   ['server.log', 'browser.log'] if (root / name).is_file()})
+                                                   ['server.log', 'browser.log', membership_log.name] if (root / name).is_file()})
                 if outcome in ['replacement', 'incomplete-phase', 'browser-log-write']:
                     self.assertEqual(failure['browser_phase'], 'replacement')
                 if outcome in ['page-and-close', 'page-error-and-close', 'observer-stderr-and-close']:

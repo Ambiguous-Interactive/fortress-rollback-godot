@@ -17,6 +17,7 @@ from fetch import CACHE, ROOT, digest, fetch, prepare_zip
 from godot_smoke import run
 from signalfish_probe import inventory
 from spectator_lifecycle import LIFECYCLE, validate_boundaries
+from spectator_membership import MEMBERSHIP_LOG
 from browser.phase_timings import browser_walls, duration, elapsed_us
 from browser.webrtc_import import freeze_after_import
 
@@ -299,6 +300,10 @@ def classify_browser_report(returncode, stderr, candidate, control):
 def _execute(runtime, url, environment, output, control, fault=None, acceptance_delay_ms=None, *, restart_control=None, cancel=None):
     controller = ROOT / "scripts/reference/browser/spectator.cjs"
     environment = {**environment, "FORTRESS_ACCEPT_DELAY_MS": str(acceptance_delay_ms or 0)}
+    if fault is None and acceptance_delay_ms is None:
+        environment['FORTRESS_SPECTATOR_MEMBERSHIP_OUTPUT'] = str((output / MEMBERSHIP_LOG).resolve())
+    else:
+        environment.pop('FORTRESS_SPECTATOR_MEMBERSHIP_OUTPUT', None)
     if acceptance_delay_ms is not None:
         controller = controller.with_name("spectator_acceptance.cjs")
     browser_log = output / 'browser.log'

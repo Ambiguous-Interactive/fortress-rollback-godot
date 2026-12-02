@@ -203,6 +203,13 @@ jobs:
           else
             python experiments/gdextension/platform_test.py "${{ matrix.version }}" "${{ matrix.target }}"
           fi
+      - name: Qualify exported native sync tests in Chromium
+        if: matrix.target == 'web'
+        timeout-minutes: 10
+        run: |
+          output=".cache/native-experiment/${{ matrix.version }}/web"
+          python experiments/gdextension/qualify_sync_web.py "${{ matrix.version }}" \
+            --addon "$output/addon.zip" --output "$output/native-sync"
       - name: Install native SignalFish room dependencies
         if: matrix.target == 'web' && env.BROWSER_PAIR != 'chromium'
         timeout-minutes: 10
@@ -264,6 +271,8 @@ jobs:
             .cache/native-experiment/${{ matrix.version }}/${{ matrix.target }}/qualification.json
             .cache/native-experiment/${{ matrix.version }}/${{ matrix.target }}/benchmark.json
             .cache/native-experiment/${{ matrix.version }}/${{ matrix.target }}/prediction-stall.json
+            .cache/native-experiment/${{ matrix.version }}/${{ matrix.target }}/native-sync/native-sync-web.json
+            .cache/native-experiment/${{ matrix.version }}/${{ matrix.target }}/native-sync/*.log
             .cache/native-experiment/${{ matrix.version }}/${{ matrix.target }}/native-online/*.json
             .cache/native-experiment/${{ matrix.version }}/${{ matrix.target }}/native-online/*.log
             .cache/native-experiment/${{ matrix.version }}/${{ matrix.target }}/native-release-controls/*/*.json

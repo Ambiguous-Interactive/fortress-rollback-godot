@@ -50,6 +50,8 @@ def qualify_driver(binary, addon):
         (project / ".godot/extension_list.cfg").write_text("res://addons/fortress_native/fortress.gdextension\n")
         peer_script = "qualify_native_driver.gd"
         sync_script = "qualify_native_sync.gd"
+        (project / "scripts").mkdir()
+        shutil.copyfile(ROOT / "scripts/native_sync_scenarios.gd", project / "scripts/native_sync_scenarios.gd")
         for script in (peer_script, sync_script):
             shutil.copyfile(ROOT / "scripts" / script, project / script)
         command = [str(binary), "--headless", "--path", str(project)]

@@ -35,9 +35,9 @@ def run_model(directory, jar, module):
     return returncode, output
 
 
-def check_trace(directory, jar, upstream_model, adapter, rows, config, *, consumed, blocked=False):
+def check_trace(directory, jar, upstream_model, adapter, rows, config, *, consumed, blocked=False, dependencies=()):
     directory.mkdir(exist_ok=True)
-    for module in (adapter, upstream_model):
+    for module in (adapter, upstream_model, *dependencies):
         (directory / module.name).write_bytes(module.read_bytes())
     name, contents = rows
     row_module = directory / name

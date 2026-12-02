@@ -165,11 +165,24 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
   let donePostCount,retainedWire,closeFailure;
   let viewerSocketWaitUs=0,seatedSocketWaitUs=null;
   const errors=[],requestFailures=[],seatedRequestFailures={host:[],remote:[]},progress={},applicationFailures={};
+  const membershipOutput=process.env.FORTRESS_SPECTATOR_MEMBERSHIP_OUTPUT;
+  const membershipRows={host:0,remote:0};
   const observeProgress=(page,role)=>page.on('console', message=>{
     const label=message.text().match(/^FORTRESS_SPECTATOR_STAGE ([a-z][a-z_0-9]{0,52})$/);
     if(label) progress[role]=label[1];
     const failure=message.text().match(/^FORTRESS_SPECTATOR_FAILURE (.{1,256})$/);
     if(failure) applicationFailures[role]=failure[1];
+    const membership=message.text().match(/^FORTRESS_SPECTATOR_MEMBERSHIP (.{1,1024})$/);
+    if(membership && membershipOutput && membershipRows[role]<64){
+      membershipRows[role]++;
+      try {
+        const observation=JSON.parse(membership[1]);
+        if(!observation || typeof observation!=='object' || Array.isArray(observation)) throw new Error('Malformed membership observation.');
+        fs.appendFileSync(membershipOutput,JSON.stringify({...observation,role})+'\n');
+      } catch(error) {
+        stop(new Error('Could not record seated membership trace.',{cause:error}));
+      }
+    }
   });
   const publish=(failedPhase,failure)=>{
     if(published) return;
@@ -227,7 +240,7 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     const seatErrors={host:[],remote:[]};
     if(runtime.session){
       const seating={endpoint:runtime.endpoint,browser_fault:fault,session:runtime.session,
-        replacement:runtime.replacement,late_signal:runtime.late_signal};
+        replacement:runtime.replacement,late_signal:runtime.late_signal,trace_membership:!!membershipOutput};
       const openSeat=async(role,data)=>{
         const seatContext=await wait(()=>browser.newContext());
         const seat=await wait(()=>newPage(seatContext));

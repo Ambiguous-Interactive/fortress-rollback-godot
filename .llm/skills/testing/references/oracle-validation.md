@@ -83,6 +83,8 @@ saved boundary followed by an ADVANCE that replays the corrected frame and
 matches independent canonical bytes. Corrupt the retained SAVE and its LOAD
 together to test the independent boundary comparison. Move the LOAD after that
 ADVANCE in a control to test request order even when the final state matches.
+Compare every SAVE's written bytes against uninterrupted state. Corrupt the
+final SAVE to exercise a snapshot the engine may never restore.
 In shared-slot layouts, join lifecycle events and metrics by endpoint.
 Read handle-based source statistics through one registered remote slot per
 endpoint. Record the input receipt frontier and canonical applied frontier
