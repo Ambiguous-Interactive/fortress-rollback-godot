@@ -758,6 +758,8 @@
 
 - Fix replay exports exposing unconfirmed or unrepaired tails. Coordinated drops repair staged rows, including predicted disconnect semantics.
 
+- Fix replay recordings losing state checksum coverage for existing rows after recovery from a coordinated player drop.
+
 - Fix expired peer-drop barriers accepting buffered commits. A pending barrier expires at its exact deadline; an already committed drop remains acknowledged.
 
 - Fix unfinished peer-drop barriers silently omitting a lost survivor. The match now ends with `participant_lost`; an already committed drop remains valid.

@@ -93,6 +93,10 @@ func _staged_drop(context: RefCounted, certified: bool, predicted: bool, failed_
 	var expected: StatusGame = StatusGame.new()
 	var prefixes: Array[PackedByteArray] = []
 	for frame: int in range(FRAMES):
+		var hash: HashingContext = HashingContext.new()
+		hash.start(HashingContext.HASH_MD5)
+		hash.update(expected.canonical_bytes())
+		context.bytes_equal(recording.checksum(frame), hash.finish(), frame, "recording keeps each corrected pre-input checksum")
 		var disconnected: bool = frame > CUT
 		var remote: PackedByteArray = frozen_value if disconnected else _remote(frame)
 		var statuses: PackedInt32Array = PackedInt32Array([Queue.Status.CONFIRMED, Queue.Status.DISCONNECTED if disconnected else Queue.Status.CONFIRMED])
@@ -113,6 +117,7 @@ func _staged_drop(context: RefCounted, certified: bool, predicted: bool, failed_
 		context.bytes_equal(playback.canonical_bytes(), prefixes[frame], frame + 1, "callback replay matches each original status-sensitive prefix")
 		context.state(frame + 1, playback.canonical_bytes())
 	context.equal(player.step(), Types.Code.FRAME_EXHAUSTED, "no stale pre-drop checksum survives playback")
+	context.equal(player.checked_checksum_count(), FRAMES, "callback playback verifies every repaired input boundary")
 	context.bytes_equal(playback.canonical_bytes(), expected.canonical_bytes(), FRAMES, "replay matches independent status-sensitive history")
 	_expert_playback(context, decoded, expected, prefixes)
 	context.state(FRAMES, playback.canonical_bytes())
@@ -166,4 +171,5 @@ func _expert_playback(context: RefCounted, recording: Replay, expected: StatusGa
 		context.bytes_equal(game.canonical_bytes(), prefixes[frame], frame + 1, "expert replay matches each original status-sensitive prefix")
 		context.state(frame + 1, game.canonical_bytes())
 	context.equal(player.begin_advance().code, Types.Code.FRAME_EXHAUSTED, "expert finishes exactly at the recorded tail")
+	context.equal(player.checked_checksum_count(), FRAMES, "expert playback verifies every repaired input boundary")
 	context.bytes_equal(game.canonical_bytes(), expected.canonical_bytes(), FRAMES, "expert matches independent status-sensitive history")
