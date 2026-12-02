@@ -105,6 +105,9 @@ If the batch exceeds the packet or byte capacity of an empty queue, the call
 returns `TOO_LARGE`. Split it in order if each packet fits on its own. Handle
 an oversized individual packet as a packet size error.
 `BACKPRESSURE` means a fitting batch must wait for current output to drain.
+The online example transfers a bounded packet prefix each turn. It retains
+the first refused packet and the rest of the drain while servicing the
+transport. [Online match source](../examples/online/match.gd)
 
 The adapter retains the exact FIFO head when the SDK returns `ERR_BUSY` or when
 socket backlog plus the next envelope exceeds the smaller of the adapter

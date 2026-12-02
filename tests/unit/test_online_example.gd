@@ -124,6 +124,7 @@ func cases() -> PackedStringArray:
 			"optional_scene",
 			"live_driver",
 			"retained_batch",
+			"partitioned_batch",
 			"idle_batch",
 			"terminal_callbacks",
 			"handshake_timeout",
@@ -194,6 +195,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			context.equal(duplicate.state, "failed", "duplicate room baseline refuses old lifetime")
 		"retained_batch":
 			_retained_batch(context)
+		"partitioned_batch":
+			_partitioned_batch(context)
 		"idle_batch":
 			_idle_batch(context)
 		"live_driver":
@@ -416,6 +419,66 @@ func _live_driver(context: RefCounted) -> void:
 		context.equal(fixture.driver.has_started, false, "terminal detach stops game advancement")
 		fixture.mesh.free()
 		fixture.client.free()
+
+
+# Value: protects=caller-owned drain larger than relay capacity; fails_when=whole-batch retries can never fit; seam=real peer and composed adapters
+func _partitioned_batch(context: RefCounted) -> void:
+	var fixture: Dictionary = _fixture(context, U)
+	var game_match: Match = fixture.driver
+	var endpoint: int = Match.Membership.uuid_to_peer_id(V)
+	fixture.transport.blocked[endpoint] = true
+	fixture.client.busy = true
+	game_match.fallback.detach()
+	game_match.relay.detach()
+	var relay_options: Match.Relay.Options = Match.Relay.Options.new()
+	relay_options.max_packet_bytes = Match.PACKET_BYTES
+	relay_options.max_pending_packets = 1
+	relay_options.max_sends_per_poll = 1
+	context.equal(game_match.relay.configure(fixture.client, fixture.config, fixture.info, game_match.membership, game_match.adapter, game_match.peer, relay_options),
+		Match.Relay.Code.OK, "one-packet relay")
+	var options: Fallback.Options = Fallback.Options.new()
+	options.max_pending_packets = 1
+	options.max_routes_per_poll = 1
+	options.fallback_after_us = 0
+	context.equal(game_match.fallback.configure(game_match.direct, game_match.relay, game_match.membership, game_match.adapter, game_match.peer, options),
+		Fallback.Code.OK, "one-packet coordinator")
+	var first: Array[Peer.Packet] = game_match.peer.drain_outbox()
+	context.equal(first.size(), 1, "initial synchronization publishes one packet")
+	context.equal(game_match.fallback.enqueue_batch(first), Fallback.Code.OK, "older packet is coordinator owned")
+	for now_us: int in [200001, 400002]:
+		context.equal(game_match.peer.poll(now_us, [game_match.next_token()]), Match.Inputs.Code.OK, "synchronization retry publishes")
+	game_match._pending = game_match.peer.drain_outbox()
+	context.equal(game_match._pending.size(), 2, "actual caller drain exceeds the queue capacity")
+	var expected: Array[PackedByteArray] = []
+	for packet: Peer.Packet in first + game_match._pending:
+		expected.append(Match.Relay.Envelope.encode(game_match.membership.handshake_message().session_id, U, V, packet.bytes))
+	game_match.tick(400002, 0)
+	context.equal(game_match.failure, "", "the drain can make partial progress under temporary pressure")
+	context.equal(game_match._pending.size(), 1, "caller retains only the unaccepted tail")
+	context.equal(game_match.fallback.status().pending_packets, 1, "coordinator holds one original packet")
+	context.equal(game_match.relay.status().pending_packets, 1, "relay holds the older refused packet")
+	context.equal(fixture.client.sent.size(), 0, "busy socket accepts none")
+	fixture.client.busy = false
+	game_match.tick(400003, 0)
+	context.equal(game_match._pending.size(), 0, "caller releases the full drain after acceptance")
+	context.equal(fixture.client.sent, expected, "socket accepts each exact envelope in original order")
+	game_match.detach()
+	fixture.mesh.free()
+	fixture.client.free()
+
+	fixture = _fixture(context, U)
+	game_match = fixture.driver
+	for retry: int in range(1, 9):
+		context.equal(game_match.peer.poll(retry * 200001, [game_match.next_token()]), Match.Inputs.Code.OK, "queue another real retry")
+	context.equal(game_match._service(1600008), true, "service a drain longer than the per-turn budget")
+	context.equal(fixture.transport.routed.size(), 8, "one service turn publishes eight packets")
+	context.equal(game_match._pending.size(), 1, "caller retains the ninth packet even when the coordinator has room")
+	context.equal(game_match._service(1600008), true, "next service turn publishes the suffix")
+	context.equal(fixture.transport.routed.size(), 9, "all nine packets reach the transport")
+	context.equal(game_match._pending.size(), 0, "no caller packets remain after the second turn")
+	game_match.detach()
+	fixture.mesh.free()
+	fixture.client.free()
 
 
 func _retained_batch(context: RefCounted) -> void:

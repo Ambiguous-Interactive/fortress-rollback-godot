@@ -282,15 +282,8 @@ func _service_native(now_us: int) -> bool:
 		for datagram: Dictionary in driver.drain_native_packets():
 			var bytes: PackedByteArray = _native_identity + datagram.bytes
 			_pending.append(Peer.Packet.new(membership.identity(roster[datagram.endpoint - 1]), bytes))
-	for _index: int in mini(_pending.size(), SERVICE_ROUNDS):
-		var batch: Array[Peer.Packet] = [_pending[0]]
-		var code: int = relay.enqueue_batch(batch) if _native_relay_only else fallback.enqueue_batch(batch)
-		if not has_started or code == Relay.Code.BACKPRESSURE:
-			break
-		if code != Relay.Code.OK:
-			failure = _transport_stopped_text("Native transport queue stopped", code)
-			return false
-		_pending.pop_front()
+	if not _publish_pending(_native_relay_only, "Native transport queue stopped"):
+		return false
 	var result: Relay.Result = relay.poll(now_us) if _native_relay_only else fallback.poll(now_us)
 	if not has_started:
 		return false
@@ -483,21 +476,30 @@ func _collect_events() -> void:
 func _service(now_us: int) -> bool:
 	if _pending.is_empty():
 		_pending = peer.drain_outbox()
-	if not _pending.is_empty():
-		var accepted: int = fallback.enqueue_batch(_pending)
-		if not has_started:
-			return false
-		if accepted == Fallback.Code.OK:
-			_pending.clear()
-		elif accepted != Fallback.Code.BACKPRESSURE:
-			failure = _transport_stopped_text("Transport queue stopped", accepted)
-			return false
+	if not _publish_pending(false, "Transport queue stopped"):
+		return false
 	var result: Fallback.Result = fallback.poll(now_us, next_token)
 	if not has_started:
 		return false
 	if result.code not in [Fallback.Code.OK, Fallback.Code.BACKPRESSURE]:
 		failure = _transport_stopped_text("Transport stopped", result.code)
 		return false
+	return true
+
+
+func _publish_pending(relay_only: bool, failure_prefix: String) -> bool:
+	# Transfer a bounded prefix so a full peer drain can exceed the transport queue.
+	for _index: int in mini(_pending.size(), SERVICE_ROUNDS):
+		var batch: Array[Peer.Packet] = [_pending[0]]
+		var accepted: int = relay.enqueue_batch(batch) if relay_only else fallback.enqueue_batch(batch)
+		if not has_started:
+			return false
+		if accepted == Relay.Code.BACKPRESSURE:
+			break
+		if accepted != Relay.Code.OK:
+			failure = _transport_stopped_text(failure_prefix, accepted)
+			return false
+		_pending.pop_front()
 	return true
 
 
