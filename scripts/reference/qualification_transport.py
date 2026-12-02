@@ -78,8 +78,8 @@ def peak_pages(lifetimes):
     return maximum
 
 
-def run_spectator_lane(arguments, results, version, jobs, data):
-    output = results / f'spectator-late-{version}'
+def run_spectator_lane(part, arguments, results, version, jobs, data):
+    output = results / f'{part}-{version}'
     output.mkdir(parents=True, exist_ok=True)
     receipt = output / 'spectator-lane.json'
     with claim('.oracle-output', directory=output.resolve()):
@@ -101,18 +101,21 @@ def _run_spectator_lane(arguments, receipt, version, jobs):
         started = time.monotonic_ns()
         usage_before = os.times()
         results = run_waves(waves, lambda cell, cancel: run_cell(arguments[cell], cancel, shared_host=True), inline_single=False)
-        reports = [report for report, _ in results.values()]
+        reports = {cell: results[cell][0] for cell in arguments}
         wall = elapsed_us(started)
         usage_after = os.times()
         cpu_us = round(sum(usage_after[index] - usage_before[index] for index in range(4)) * 1_000_000)
-        timings = [report['result']['phase_timings'] for report in reports]
-        rooms = sum(len(timing['browsers']) for timing in timings)
-        peak = peak_pages(life for timing in timings for life in timing['page_lifetimes_us'])
-        if rooms != 7 or not 3 <= peak <= MAX_CONCURRENT_PLAYERS:
-            raise ValueError(f'unexpected spectator lane inventory: {rooms} rooms and {peak} live pages')
+        timings = {cell: report['result']['phase_timings'] for cell, report in reports.items()}
+        for cell, timing in timings.items():
+            if len(timing['browsers']) != (2 if cell == LIFECYCLE else 1):
+                raise ValueError(f'unexpected spectator room inventory in {cell}')
+        rooms = sum(len(timing['browsers']) for timing in timings.values())
+        peak = peak_pages(life for timing in timings.values() for life in timing['page_lifetimes_us'])
+        if not 3 <= peak <= MAX_CONCURRENT_PLAYERS:
+            raise ValueError(f'unexpected spectator lane peak: {peak} live pages')
         lane = {'passed': True, 'version': version, 'waves': waves, 'rooms': rooms, 'peak_live_pages': peak, 'wall_us': wall,
-                'cpu_us': cpu_us, 'summed_cell_us': sum(report['witness_wall_us'] for report in reports),
-                'summed_room_us': sum(timing['summed_room_us'] for timing in timings), 'launcher_sha256': digest(Path(__file__)),
+                'cpu_us': cpu_us, 'summed_cell_us': sum(report['witness_wall_us'] for report in reports.values()),
+                'summed_room_us': sum(timing['summed_room_us'] for timing in timings.values()), 'launcher_sha256': digest(Path(__file__)),
                 'cell_receipts': {cell: results[cell][1] for cell in arguments}}
         publish(receipt, lane)
         print(lane, flush=True)
@@ -130,16 +133,14 @@ def run_lanes(args, data, server_source):
         labels = ['--online-example'] if online else ['--label=' + label for label in TRANSPORT[args.part]]
         subprocess.run([sys.executable, str(REFERENCE / 'signalfish_webrtc_probe.py'), '--version', args.version, *labels,
                         *server, '--output', str(results / ('online-example' if online else 'signalfish-webrtc'))], check=True)
-    if args.part in SPECTATORS or args.part == 'native':
+    elif args.part in SPECTATORS:
         editor = str(prepare_editor(data, args.version))
-        arguments = spectator_arguments(SPECTATORS.get(args.part, ()), args.version, editor, server, results)
-        if args.part == 'spectator-late':
-            run_spectator_lane(arguments, results, args.version, args.spectator_jobs, data)
-        for command in arguments.values() if args.part == 'admission' else ():
-            subprocess.run([sys.executable, str(REFERENCE / 'signalfish_spectator_live.py'), *command], check=True)
-        if args.part == 'native':
-            subprocess.run([sys.executable, str(REFERENCE / 'signalfish_native_probes.py'), '--godot', editor, *server,
-                            '--version', args.version, '--results', str(results), '--jobs', '2'], check=True)
+        arguments = spectator_arguments(SPECTATORS[args.part], args.version, editor, server, results)
+        run_spectator_lane(args.part, arguments, results, args.version, args.spectator_jobs, data)
+    elif args.part == 'native':
+        editor = str(prepare_editor(data, args.version))
+        subprocess.run([sys.executable, str(REFERENCE / 'signalfish_native_probes.py'), '--godot', editor, *server,
+                        '--version', args.version, '--results', str(results), '--jobs', '2'], check=True)
 
 
 def main():
@@ -148,10 +149,10 @@ def main():
     parser.add_argument('--part', choices=PARTS, required=True)
     parser.add_argument('--prepare-browser', action='store_true', help='fetch the three pinned Linux x86_64 browser inputs for the hosted runner')
     parser.add_argument('--results', type=Path)
-    parser.add_argument('--spectator-jobs', type=int, choices=(1, 2), default=1, help='comparison width for spectator-late cells')
+    parser.add_argument('--spectator-jobs', type=int, choices=(1, 2), default=1, help='comparison width for spectator cells')
     args = parser.parse_args()
-    if args.spectator_jobs == 2 and (args.part != 'spectator-late' or args.prepare_browser):
-        parser.error('--spectator-jobs 2 requires the spectator-late witness lane')
+    if args.spectator_jobs == 2 and (args.part not in SPECTATORS or args.prepare_browser):
+        parser.error('--spectator-jobs 2 requires a spectator witness lane')
     if sorted(label for labels in TRANSPORT.values() for label in labels) != sorted(LABELS):
         raise ValueError('transport lanes must execute every browser label exactly once')
     data = load_manifest()
