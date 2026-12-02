@@ -706,26 +706,43 @@ Choose an available CPU on the same host and run both Godot pins.
 
 ```sh
 root=$PWD
-git worktree add --detach .cache/worktrees/fallback-lookup-base f1999203
-for checkout in "$root/.cache/worktrees/fallback-lookup-base" "$root"; do
-  taskset -c 13 "$editor" --headless --path "$checkout" \
-    --script "$root/scripts/benchmark_signalfish_fallback.gd"
-done
+base=$root/.cache/worktrees/session325-benchmark-base
+git worktree add --detach "$base" f1999203
+mkdir -p progress
+(
+  set -e
+  for pin in 4.3 4.7.2; do
+    editor="$root/.cache/reference/editors/$pin/Godot_v$pin-stable_linux.arm64"
+    for pair in 1 2 3 4; do
+      order=(baseline indexed)
+      if (( pair % 2 == 0 )); then order=(indexed baseline); fi
+      for variant in "${order[@]}"; do
+        checkout=$root
+        if [[ $variant == baseline ]]; then checkout=$base; fi
+        printf 'pin=%s pair=%s variant=%s\n' "$pin" "$pair" "$variant"
+        taskset -c 13 "$editor" --headless --path "$checkout" \
+          --script "$root/scripts/benchmark_signalfish_fallback.gd"
+      done
+    done
+  done
+) > progress/session-325-route-benchmark-alternating.log 2>&1
 ```
 
 The benchmark fills the default 128-packet coordinator queue. Each measured
 sample spans 256 roster rotations after 32 warm-up turns. It verifies 32,768
-ordered packet values outside every timed sample. These ARM64 data report the
-median of seven samples. Lower is better.
+ordered packet values outside every timed sample. The receipt records the
+execution order and raw timings in capture order. Each variant and room size
+has 28 samples on each engine. The table reports median and range in µs.
+The receipt SHA-256 is `ece1e9a6112e09c6c56c79f7831780aca7510a7938abd6c327ebba433e47368d`.
 
 | Godot | Room size | Baseline µs | Indexed µs | Ordered sequence SHA-256 |
 | --- | ---: | ---: | ---: | --- |
-| 4.3 | 2 | 59,870 | 20,449 | `1cf81ed555ba2620a42b553c1a1f5cdde505a625fdd2eb43042500fc2ed63f6f` |
-| 4.3 | 4 | 169,092 | 38,617 | `beae96b71d81576f97aa9b50c5557325fda9a34cc9a0493d4f3dec5658e432fc` |
-| 4.3 | 8 | 540,778 | 78,390 | `f949ed5471a4e6294135dcc724feb04839687289dd66577c3e6bd7382670fa5f` |
-| 4.7.2 | 2 | 48,376 | 18,354 | `1cf81ed555ba2620a42b553c1a1f5cdde505a625fdd2eb43042500fc2ed63f6f` |
-| 4.7.2 | 4 | 143,935 | 34,883 | `beae96b71d81576f97aa9b50c5557325fda9a34cc9a0493d4f3dec5658e432fc` |
-| 4.7.2 | 8 | 466,259 | 67,360 | `f949ed5471a4e6294135dcc724feb04839687289dd66577c3e6bd7382670fa5f` |
+| 4.3 | 2 | 55,191 (53,038–57,633) | 19,030 (18,285–20,990) | `1cf81ed555ba2620a42b553c1a1f5cdde505a625fdd2eb43042500fc2ed63f6f` |
+| 4.3 | 4 | 156,909 (152,236–166,240) | 36,378 (34,554–37,997) | `beae96b71d81576f97aa9b50c5557325fda9a34cc9a0493d4f3dec5658e432fc` |
+| 4.3 | 8 | 500,556 (493,680–516,810) | 66,468 (64,739–70,562) | `f949ed5471a4e6294135dcc724feb04839687289dd66577c3e6bd7382670fa5f` |
+| 4.7.2 | 2 | 46,349 (45,142–48,626) | 17,218 (16,498–18,159) | `1cf81ed555ba2620a42b553c1a1f5cdde505a625fdd2eb43042500fc2ed63f6f` |
+| 4.7.2 | 4 | 134,074 (130,224–139,612) | 32,050 (30,864–32,935) | `beae96b71d81576f97aa9b50c5557325fda9a34cc9a0493d4f3dec5658e432fc` |
+| 4.7.2 | 8 | 433,426 (421,597–446,631) | 60,614 (58,728–63,213) | `f949ed5471a4e6294135dcc724feb04839687289dd66577c3e6bd7382670fa5f` |
 
 The measured interval is queue ordering. Complete frame latency and allocation
 counts require their own measurements.
