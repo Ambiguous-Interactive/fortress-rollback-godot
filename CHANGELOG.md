@@ -42,6 +42,8 @@
 
 ### Fixed
 
+- Fix dropped SignalFish inputs when an eight-player browser relay receives a burst after a slow connection resumes. [Relay setup](docs/signalfish-relay.md#configure-the-sdk-and-relay)
+
 - Fix peer drops that would require restoring history the session has already released. Delay changes leave frozen input intact.
 
 - Fix GDScript driver cancellation to report the interrupted request. Closing a pending manual peer batch now emits one terminal completion. [Manual peer guide](docs/peer-expert.md#ownership-and-completion)

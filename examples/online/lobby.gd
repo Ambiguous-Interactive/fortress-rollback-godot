@@ -5,7 +5,7 @@ const Callbacks = preload("res://examples/online/callbacks.gd")
 const Match = preload("res://examples/online/match.gd")
 const Simulation = preload("res://examples/offline/simulation.gd")
 const Multiplayer = preload("res://addons/fortress_rollback/transport/signalfish_webrtc_multiplayer_peer.gd")
-const NativeTransport = preload("res://examples/online/native_socket_transport.gd")
+const SocketTransport = preload("res://addons/fortress_rollback/transport/signalfish_websocket_transport.gd")
 const SDK_PATH: String = "res://addons/signal_fish/signal_fish_client.gd"
 const SDK_ERROR_CODES_PATH: String = "res://addons/signal_fish/protocol/sf_error_codes.gd"
 const CONFIG_PATH: String = "res://addons/signal_fish/signal_fish_config.gd"
@@ -89,14 +89,14 @@ func _connect_room(endpoint: String, player_name: String, room: String, now_us: 
 		if not ResourceLoader.exists(path):
 			message = "SignalFish SDK is missing. See docs/online-example.md for installation."
 			return ERR_UNAVAILABLE
-	var native_transport: RefCounted
-	if backend_choice == "native":
-		if not NativeTransport.is_available():
+	var socket_transport: RefCounted
+	if backend_choice == "native" or OS.has_feature("web"):
+		if not SocketTransport.is_available():
 			message = "The SignalFish SDK is missing its WebSocket transport."
 			return ERR_UNAVAILABLE
-		native_transport = NativeTransport.create()
-		if native_transport == null:
-			message = "The SignalFish SDK could not configure the native WebSocket transport."
+		socket_transport = SocketTransport.create(backend_choice == "native")
+		if socket_transport == null:
+			message = "The SignalFish SDK could not configure the WebSocket transport."
 			return ERR_UNAVAILABLE
 	_sdk = load(SDK_PATH)
 	if backend_choice == "native" and route == "mesh" and ResourceLoader.exists(SDK_ERROR_CODES_PATH):
@@ -104,8 +104,8 @@ func _connect_room(endpoint: String, player_name: String, room: String, now_us: 
 	var config_script: Script = load(CONFIG_PATH)
 	var mesh_script: Script = load(MESH_PATH)
 	client = _sdk.new()
-	if native_transport != null:
-		client.set("transport", native_transport)
+	if socket_transport != null:
+		client.set("transport", socket_transport)
 	mesh = mesh_script.new()
 	if route == "mesh" and "pair_recovery_enabled" in mesh:
 		mesh.set("pair_recovery_enabled", true)

@@ -21,6 +21,22 @@ sdk_config.max_outbound_frame_bytes = 65536
 sdk_config.max_inbound_frame_bytes = 262144
 ```
 
+For Web clients, install the SDK socket factory before connecting:
+
+```gdscript
+const SocketTransport = preload("res://addons/fortress_rollback/transport/signalfish_websocket_transport.gd")
+var transport: RefCounted = SocketTransport.create()
+if transport == null:
+    return ERR_UNAVAILABLE
+client.set("transport", transport)
+```
+
+This reserves 1 MiB for the engine WebSocket's receive buffer. Godot's browser
+callback queues data before the SDK reads it. An eight-player broadcast burst
+can overflow the stock 64 KiB buffer before the SDK can process it.
+The engine packet count, outbound capacity and SDK per-poll cap stay in force.
+See the [physical browser witness](oracle-replay.md#physical-relay-socket-pressure).
+
 Retain the actual public `protocol_info` event object. After authentication,
 room membership and an accepted mesh or relay plan are established, configure
 the relay. A mesh plan allows standby delivery for the

@@ -214,7 +214,8 @@ def _sender_deliveries(attempts, sends, received, uuids, session):
         previous_epoch, previous_sequence = epoch, sequence
 
 
-def _validate_room(room, count, held):
+def _validate_room(room, count, held, *, relay_only=False):
+    relay_only = relay_only or count == 2
     receipt = room['physicalReceipt']
     uuids = receipt['uuids']
     peers = room['peers']
@@ -234,7 +235,9 @@ def _validate_room(room, count, held):
     for index, (peer, row) in enumerate(zip(peers, rows)):
         rtc = peer['rtc']
         transport = rtc['teardown']
-        count_connections = count - 1 if count > 2 else 0
+        count_connections = 0 if relay_only else count - 1
+        if relay_only and (transport['connections_created'] or rtc['channels']):
+            raise ValueError('physical legacy relay-only room created WebRTC resources')
         if (peer['result']['passed'] is not True or len(peer['result']['records']) != 1 or rtc['captureError'] is not False
                 or transport['channels'] != 3 * count_connections or transport['connections'] != transport['connections_created']
                 or not count_connections <= transport['connections'] <= 2 * count_connections
@@ -263,8 +266,11 @@ def _validate_room(room, count, held):
             if held and (not before['confirmed'] <= waiting['confirmed'] <= BASE - 1
                          or recovery['confirmed'] < BASE or recovery['loads'] <= waiting['loads']):
                 raise ValueError('physical legacy relay did not preserve the stalled prefix through correction')
-        refused, sends = _ownership(row, relay_seat=index < 2, sender_trial=trial and index == 1)
-        if count > 2 and index < 2 and row['observed'][0]['sample']['routes'] != [uuids[1 - index]]:
+        refused, sends = _ownership(row, relay_seat=relay_only or index < 2, sender_trial=trial and index == 1)
+        if relay_only and any(sample['routes'] or sample['coordinator'] != [0, 0]
+                              for sample in (segment['sample'] for segment in row['observed'])):
+            raise ValueError('physical legacy relay-only room used fallback ownership')
+        if not relay_only and index < 2 and row['observed'][0]['sample']['routes'] != [uuids[1 - index]]:
             raise ValueError('physical legacy relay pair was not on reciprocal relay routes at the first service turn')
         if refused:
             retries, sender_sends = refused, sends
@@ -296,7 +302,28 @@ def _validate_room(room, count, held):
     elif receipt['senderTrial'] is not None:
         raise ValueError('physical legacy relay unexpected sender socket hold')
     if count > 2:
-        _direct_pair(peers, uuids, session)
+        if relay_only:
+            _relay_pair(records, uuids, session)
+        else:
+            _direct_pair(peers, uuids, session)
+
+
+def _relay_pair(records, uuids, session):
+    # Trusted browser deliveries must be addressed to the two unthrottled seats.
+    # The exact outgoing envelope must also appear on the claimed sender's socket.
+    for source, target in ((2, 3), (3, 2)):
+        outbound = set(records[source]['sent'])
+        transported = set()
+        for wire in records[target]['beforeRelease']:
+            sender, envelope, _, _ = decode_relay_carrier(bytes.fromhex(wire))
+            raw = bytes.fromhex(envelope)
+            if (sender != uuids[source].replace('-', '') or raw[37:53].hex() != uuids[target].replace('-', '')
+                    or not raw[RELAY_HEADER_BYTES:].startswith(INPUT_HEADER)):
+                continue
+            if envelope in outbound or '00' + envelope in outbound:
+                transported.update(_packet(_envelope(raw, uuids, source, target, session), uuids, source, session))
+        if len(transported.intersection(range(BASE + 1, LIMIT))) < 2:
+            raise ValueError('physical legacy relay healthy relay pair lost original in-hold traffic')
 
 
 def _direct_pair(peers, uuids, session):
@@ -313,12 +340,12 @@ def _direct_pair(peers, uuids, session):
             raise ValueError('physical legacy relay healthy direct pair lost original in-hold traffic')
 
 
-def validate_physical(result, held):
+def validate_physical(result, held, *, relay_only=False):
     rooms = result.get('records', [])
     if result.get('passed') is not True or [room.get('players') for room in rooms] != [2, 4, 8]:
         raise ValueError('physical legacy relay room matrix incomplete')
     for count, room in zip((2, 4, 8), rooms):
-        _validate_room(room, count, held)
+        _validate_room(room, count, held, relay_only=relay_only)
     if held:
         result['throttle_controls'] = _receipt_controls(rooms[0])
     return result

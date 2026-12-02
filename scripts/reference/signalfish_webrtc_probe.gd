@@ -124,7 +124,7 @@ func _ready() -> void:
 	endpoint = JavaScriptBridge.eval("window.fortressEndpoint")
 	player_count = int(JavaScriptBridge.eval("window.fortressPlayers"))
 	local_index = int(JavaScriptBridge.eval("window.fortressLocal"))
-	physical.relay_only = physical.enabled and player_count == 2
+	physical.relay_only = physical.enabled and JavaScriptBridge.eval("window.fortressPhysicalRelayOnly === true")
 	_run.call_deferred()
 
 func _publish(value: Dictionary, field: String = "fortressWebrtc") -> void:

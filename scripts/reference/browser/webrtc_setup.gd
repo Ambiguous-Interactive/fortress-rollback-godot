@@ -7,6 +7,7 @@ const Multiplayer = preload("res://addons/fortress_rollback/transport/signalfish
 const Connection = preload("res://addons/fortress_rollback/transport/signalfish_webrtc_connection.gd")
 const SDKMesh = preload("res://addons/signal_fish/webrtc/sf_webrtc_mesh.gd")
 const Membership = preload("res://addons/fortress_rollback/transport/signalfish_membership.gd")
+const SocketTransport = preload("res://addons/fortress_rollback/transport/signalfish_websocket_transport.gd")
 const Adapter = preload("res://addons/fortress_rollback/transport/signalfish_adapter.gd")
 const Direct = preload("res://addons/fortress_rollback/transport/signalfish_webrtc.gd")
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
@@ -42,6 +43,12 @@ func run(host: Node, count: int) -> bool:
 	host.stage = "connect"
 	var client: SDK = SDK.new()
 	host.clients.append(client)
+	if host.physical.enabled:
+		var socket_transport: RefCounted = SocketTransport.create()
+		if socket_transport == null:
+			host.errors.append("physical_socket_transport")
+			return false
+		client.set("transport", socket_transport)
 	client.protocol_info.connect(func(info: RefCounted) -> void: host.infos[0] = info)
 	client.lobby_state_changed.connect(func(_state: int, _players: PackedStringArray, all_ready: bool) -> void: host.lobby_ready[0] = all_ready)
 	host._observe_client(client)

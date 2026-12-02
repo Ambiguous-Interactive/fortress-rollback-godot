@@ -591,7 +591,10 @@ Run the exported Chromium witness on both pinned editors with
 server build and SDK from the [fallback launcher](signalfish-fallback.md).
 Each label runs a two-seat relay room and four- and eight-seat mixed rooms.
 Mixed rooms close the unreliable channel on one pair and keep the other
-direct links alive.
+direct links alive. Add `--physical-relay-only` to both labels to request and
+verify server-selected relay plans at all three room sizes. Those rooms create
+no WebRTC resources. An unaffected pair in the four- and eight-seat rooms
+delivers original inputs in both directions over relay before release.
 
 The fixture pauses its recipient's TCP stream after the game actually predicts
 an original remote input. It joins the held WebSocket carrier to the frozen
@@ -611,3 +614,11 @@ The validator follows the refused head on each service turn and verifies its
 socket send and addressed receive in order. On failure, the browser harness
 preserves observed socket samples and the exported probe records the phase,
 cause, confirmed frontier and retained relay bytes before teardown.
+
+The relay-only eight-seat hold can release more data than Godot's stock WebSocket
+receive buffer can store. On both pins the old socket dropped data before the SDK
+could consume it, even though protocol retries let the game finish. The production
+[socket factory](signalfish-relay.md#configure-the-sdk-and-relay) reserves a bounded
+1 MiB receive buffer. The witness uses the same factory and fails on engine
+payload drops. The shipped-example export also verifies its actual socket
+reservation at connect time. Reconnect qualification stays separate.

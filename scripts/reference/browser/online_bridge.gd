@@ -8,6 +8,7 @@ const Writer = preload("res://addons/fortress_rollback/core/snapshot_writer.gd")
 const Reader = preload("res://addons/fortress_rollback/core/snapshot_reader.gd")
 const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 const Lobby = preload("res://examples/online/lobby.gd")
+const SocketTransport = preload("res://addons/fortress_rollback/transport/signalfish_websocket_transport.gd")
 const Session = preload("res://addons/fortress_rollback/core/session.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Replay = preload("res://addons/fortress_rollback/core/replay.gd")
@@ -115,6 +116,15 @@ class ObservedLobby:
 	func connect_room(endpoint: String, player_name: String, room: String, now_us: int) -> Error:
 		var previous: Variant = game_match
 		var code: Error = super.connect_room(endpoint, player_name, room, now_us)
+		if code == OK and OS.has_feature("web"):
+			# Read the underlying pinned SDK socket before the first poll.
+			var transport: RefCounted = client.get("transport")
+			var wrapper: RefCounted = transport.get("_peer")
+			var socket: WebSocketPeer = wrapper.get("_peer")
+			if socket.inbound_buffer_size != SocketTransport.RECEIVE_BYTES or socket.outbound_buffer_size != WebSocketPeer.new().outbound_buffer_size:
+				push_error("The shipped online example opened a WebSocket with the wrong receive or send reservation.")
+				disconnect_room()
+				return ERR_INVALID_DATA
 		if game_match != previous:
 			_observed_match = game_match
 			scheduling.reset()

@@ -623,6 +623,7 @@ def main():
     parser.add_argument('--ice-failure', action='store_true', help='exercise the selected ICE route and its independent controls using local coturn')
     parser.add_argument('--ice-turn-protocol', choices=('udp', 'tcp'), help='browser connection to coturn for --ice-failure (default: udp)')
     parser.add_argument('--label', action='append', choices=LABELS + PHYSICAL_LABELS, help='transport witness label to run; the physical relay labels are opt-in')
+    parser.add_argument('--physical-relay-only', action='store_true', help='use relay plans at every size in the paired physical relay labels')
     parser.add_argument('--performance', action='store_true', help='measure clean Chromium gameplay after eight warmup frames')
     parser.add_argument('--plan-replacement', choices=('roundtrip', 'offerer'), help='replace the live two-player plan while retaining its peer object')
     args = parser.parse_args()
@@ -646,6 +647,8 @@ def main():
             parser.error('physical relay qualification requires held and unthrottled labels together')
         if args.browser_pair != 'chromium':
             parser.error('physical relay qualification requires Chromium')
+    if args.physical_relay_only and (not physical or len(labels) != len(PHYSICAL_LABELS)):
+        parser.error('--physical-relay-only requires exactly the held and unthrottled physical relay labels')
     if args.performance and (args.online_example or args.browser_pair != 'chromium' or labels != ['clean']):
         parser.error('--performance requires --label clean with Chromium')
     if args.plan_replacement and (args.online_example or args.browser_pair != 'chromium' or labels != ['clean'] or args.performance):
@@ -811,7 +814,8 @@ def main():
     environment.update(XDG_DATA_HOME=str(CACHE / 'godot-data'),
                        FORTRESS_PLAYWRIGHT_PACKAGE=str(node_modules / '@playwright/test'),
                        FORTRESS_BROWSER_PAIR=json.dumps(pair), FORTRESS_WEBRTC_RENDER_PROFILE=args.render_profile,
-                       FORTRESS_WEBRTC_PERFORMANCE=str(int(args.performance)), FORTRESS_WEBRTC_PLAN_REPLACEMENT=args.plan_replacement or '')
+                       FORTRESS_WEBRTC_PERFORMANCE=str(int(args.performance)), FORTRESS_WEBRTC_PLAN_REPLACEMENT=args.plan_replacement or '',
+                       FORTRESS_WEBRTC_RELAY_ONLY=str(int(args.physical_relay_only)))
     if args.ice_failure:
         environment.update(FORTRESS_ICE_ADDRESS=stun_address(), FORTRESS_ICE_TURN=str(sources['turn']),
                            FORTRESS_ICE_TURN_PROTOCOL=ice_turn_protocol)
@@ -1018,7 +1022,7 @@ def main():
                                     control = check_serial_controls(result, serial_labels[label])
                                     (args.output / f'{version}-{label}-control.json').write_text(json.dumps(control) + '\n')
                             elif label in PHYSICAL_LABELS:
-                                result = validate_physical(json.loads(output), held=label == 'relay-physical')
+                                result = validate_physical(json.loads(output), held=label == 'relay-physical', relay_only=args.physical_relay_only)
                             elif label == 'recording-asymmetric':
                                 result = validate_asymmetric(json.loads(output), recording_engine, pair=pair)
                                 validate_rendering(result, args.render_profile)
@@ -1075,7 +1079,7 @@ def main():
         raise ValueError('source or tool inventory changed during execution')
     report = {'passed': True, 'sdk_revision': sdk_pin['revision'], 'server_revision': server_pin['revision'],
               'browser_pair': list(pair), 'render_profile': args.render_profile, 'labels': [] if args.online_example else labels,
-              'plan_replacement': args.plan_replacement,
+              'plan_replacement': args.plan_replacement, 'physical_relay_only': args.physical_relay_only,
               'plan_replacement_qualified': bool(args.plan_replacement and set(versions) == {pins['godot']['minimum'], pins['godot']['current_stable']}),
               'input_inventory': before,
               'template_artifacts': template_artifacts, 'server_source_inventory': server_before, 'executed': executed_records,
