@@ -67,7 +67,7 @@ import sys
 import threading
 import time
 import uuid
-from enum import IntEnum
+from enum import Enum
 from pathlib import Path
 
 TOKEN_VARIABLE = 'FORTRESS_OWNED_RUN'
@@ -146,6 +146,9 @@ def _undelivered_outcome(contained, confirmed):
     verification exists to catch.
     """
     if contained:
+        confirmed = confirmed and all(
+            _member_state(member) in _TERMINAL_STATES for member in contained if isinstance(member, _ReportedMember) and member.outcome.accepted
+        )
         contained = _strip_starts(contained)
     if contained and confirmed:
         suffix = f'the boundary sweep stopped and named them: {contained}\n'
@@ -192,12 +195,13 @@ def _member_state(member, proc=None):
         return 'gone'
     except (OSError, IndexError, ValueError):
         return 'unknown'
-    if member.get('start') is not None and current_start != member['start']:
+    owned_start = _member_start(member)
+    if owned_start is not None and current_start != owned_start:
         return 'reused'
-    return state.decode('ascii') if len(state) == 1 and b'A' <= state <= b'Z' else 'unknown'
+    return state.decode('ascii') if len(state) == 1 and state.isalpha() else 'unknown'
 
 
-_TERMINAL_STATES = ('gone', 'reused', 'Z', 'X')
+_TERMINAL_STATES = ('gone', 'reused', 'Z', 'X', 'x')
 
 
 def _cleanup_details(members, describe):
@@ -206,21 +210,28 @@ def _cleanup_details(members, describe):
     return ', '.join(describe(member) for member in shown) + suffix
 
 
+def _member_start(member):
+    return member.start if isinstance(member, _ReportedMember) else member.get('start')
+
+
 def _member_details(member, state):
-    return f"pid={member['pid']} start={member.get('start')} state={state}"
+    return f"pid={member['pid']} start={_member_start(member)} state={state}"
 
 
 def _owned_process_note(named, *, expanded=False, deadline=None):
     """Label accepted signals as terminated only after observing the identity stop."""
     if not named:
         return ''
-    pending = [(item, _member_state(item)) for item in named if item.get('accepted')]
+    reported = [member for member in named if isinstance(member, _ReportedMember)]
+    pending = [(item, _member_state(item)) for item in reported if item.outcome.accepted]
     while deadline is not None and any(state not in _TERMINAL_STATES for _, state in pending):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
         time.sleep(min(GROUP_SIGNAL_VERIFY_POLL, remaining))
         pending = [(item, _member_state(item)) for item, state in pending]
+    observed = [(member, 'gone') for member in reported if not member.outcome.accepted]
+    observed.extend((item, state) for item, state in pending if state in _TERMINAL_STATES)
     pending = [(item, state) for item, state in pending if state not in _TERMINAL_STATES]
     unconfirmed = {item['pid'] for item, _ in pending}
     stopped = _strip_starts(item for item in named if item['pid'] not in unconfirmed)
@@ -229,9 +240,25 @@ def _owned_process_note(named, *, expanded=False, deadline=None):
         rendered = _named_all(stopped) if expanded else stopped
         note = f'OWNED_PROCESSES: terminated {rendered}\n'
     if pending:
-        details = _cleanup_details(pending, lambda pair: _member_details(*pair))
+        def describe(pair):
+            item, state = pair
+            return f'{_member_details(item, state)} signal={item.outcome.syscall}'
+
+        details = _cleanup_details(pending, describe)
         note += f'OWNED_PROCESS_CLEANUP_UNCONFIRMED: attempted=yes accepted=yes termination=unconfirmed {details}\n'
+    if observed:
+        details = _cleanup_details(observed, _observed_cleanup)
+        note += f'OWNED_PROCESS_CLEANUP_OBSERVED: {details}\n'
     return note
+
+
+def _observed_cleanup(pair):
+    member, state = pair
+    outcome = member.outcome
+    attempted = 'yes' if outcome.attempted else 'no'
+    accepted = 'yes' if outcome.accepted else 'no'
+    error = '' if outcome.accepted else ' errno=ESRCH'
+    return f'{_member_details(member, state)} syscall={outcome.syscall}{error} attempted={attempted} accepted={accepted} termination=observed'
 
 
 class _SignalError(OSError):
@@ -402,10 +429,30 @@ def _boot_ticks():
         return None
 
 
-class _SignalOutcome(IntEnum):
-    SKIPPED = 0
-    GONE = 1
-    ACCEPTED = 2
+class _SignalOutcome(Enum):
+    SKIPPED = (None, False, False)
+    MISSING = ('pidfd_open', False, False)
+    NUMERIC_GONE = ('kill', True, False)
+    PIDFD_GONE = ('pidfd_send_signal', True, False)
+    NUMERIC_ACCEPTED = ('kill', True, True)
+    PIDFD_ACCEPTED = ('pidfd_send_signal', True, True)
+
+    def __init__(self, syscall, attempted, accepted):
+        self.syscall = syscall
+        self.attempted = attempted
+        self.accepted = accepted
+
+    def __bool__(self):
+        return self is not _SignalOutcome.SKIPPED
+
+
+class _ReportedMember(dict):
+    """Retain cleanup evidence beside the original pid/name mapping."""
+
+    def __init__(self, member, outcome):
+        super().__init__(pid=member['pid'], name=member['name'])
+        self.start = member['start']
+        self.outcome = outcome
 
 
 def _send_kill(pid, belongs=None):
@@ -431,7 +478,7 @@ def _send_kill(pid, belongs=None):
         descriptor = None  # No pidfd support at all: the gated numeric kill below decides.
     except OSError as error:
         if error.errno == errno.ESRCH:
-            return _SignalOutcome.GONE  # Verifiably gone between the scan and the open: nothing to kill; keep it named.
+            return _SignalOutcome.MISSING  # Verifiably gone between the scan and the open: nothing to kill; keep it named.
         descriptor = None  # A transient open failure keeps the biased numeric kill, with the documented race.
     if descriptor is None:
         if belongs is not None and not belongs(pid):
@@ -440,9 +487,9 @@ def _send_kill(pid, belongs=None):
             os.kill(pid, signal.SIGKILL)
         except OSError as error:
             if error.errno == errno.ESRCH:
-                return _SignalOutcome.GONE  # The checked identity disappeared before the signal.
+                return _SignalOutcome.NUMERIC_GONE  # The checked identity disappeared before the signal.
             raise _SignalError('kill', error.errno) from error
-        return _SignalOutcome.ACCEPTED
+        return _SignalOutcome.NUMERIC_ACCEPTED
     try:
         if belongs is not None and not belongs(pid):
             return _SignalOutcome.SKIPPED  # The pinned process is not the one the scan owned.
@@ -452,11 +499,11 @@ def _send_kill(pid, belongs=None):
             raise _SignalError('pidfd_send_signal', errno.ENOSYS) from error
         except OSError as error:
             if error.errno == errno.ESRCH:
-                return _SignalOutcome.GONE  # No living process remains attached to the pin.
+                return _SignalOutcome.PIDFD_GONE  # No living process remains attached to the pin.
             raise _SignalError('pidfd_send_signal', error.errno) from error
     finally:
         os.close(descriptor)
-    return _SignalOutcome.ACCEPTED
+    return _SignalOutcome.PIDFD_ACCEPTED
 
 
 def _identity_check(start, proc=None):
@@ -507,7 +554,10 @@ def _terminate_members(members, make_identity_check, observed, proc=None):
             errors.append((member, error))
         else:
             if outcome:
-                named.append({**member, 'accepted': True} if outcome is _SignalOutcome.ACCEPTED else member)
+                if isinstance(outcome, _SignalOutcome):
+                    named.append(_ReportedMember(member, outcome))
+                else:
+                    named.append(_strip_starts([member])[0])
     if errors:
         raise _MemberSignalFailure(errors, named, proc)
     return named

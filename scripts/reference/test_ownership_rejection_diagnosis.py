@@ -74,31 +74,34 @@ class OwnershipRejectionDiagnosisTests(OwnershipRejectionFixture):
             self.assertIs(entry['alive'], False)
             self.assertTrue(entry['errors'][0].startswith(f'owned descendant survived the command: pid {pid} ('))
             self.assertIn(f"OWNED_PROCESSES: terminated [{{'pid': {pid}", text)
+            self.assertRegex(text, rf'pid={pid} start={start} state=(?:gone|Z|X|x|reused) '
+                                   r'syscall=(?:pidfd_send_signal|kill) attempted=yes accepted=yes termination=observed')
             self.assertFalse((results / 'ownership.json').exists())
 
     # Value: protects=cleanup status survives a denied or ineffective signal; fails_when=an active child is logged as terminated; seam=signal syscalls
     def test_rejected_download_cleanup_records_unconfirmed_signals_before_fixture_cleanup(self):
         denial = PermissionError(errno.EPERM, 'injected signal denial')
-        for path in ('pidfd', 'numeric', 'accepted'):
+        for path in ('pidfd-denied', 'numeric-denied', 'pidfd-accepted', 'numeric-accepted'):
             with self.subTest(path=path), tempfile.TemporaryDirectory() as directory:
-                marker = Path(directory) / 'denied.pid'
+                marker = Path(directory) / 'escaped.pid'
+                accepted = path.endswith('-accepted')
+                signal_error = None if accepted else denial
 
                 def escape(environment, log):
                     run_owned([sys.executable, '-c', ESCAPED_DOWNLOAD_CHILD, str(marker)], environment, log, timeout=10)
 
                 try:
-                    if path in ('pidfd', 'accepted'):
-                        patches = (mock.patch.object(owned_process.signal, 'pidfd_send_signal',
-                                                     side_effect=denial if path == 'pidfd' else None),)
+                    if path.startswith('pidfd-'):
+                        patches = (mock.patch.object(owned_process.signal, 'pidfd_send_signal', side_effect=signal_error),)
                         syscall = 'pidfd_send_signal'
                     else:
                         patches = (mock.patch.object(owned_process.os, 'pidfd_open', side_effect=OSError(errno.ENOSYS, 'no pidfds')),
-                                   mock.patch.object(owned_process.os, 'kill', side_effect=denial))
+                                   mock.patch.object(owned_process.os, 'kill', side_effect=signal_error))
                         syscall = 'kill'
                     with contextlib.ExitStack() as stack:
                         send = [stack.enter_context(patch) for patch in patches][-1]
-                        expected = EscapedDescendants if path == 'accepted' else RuntimeError
-                        diagnostic = r'^owned descendant survived the command' if path == 'accepted' else r'^owned process signal failed'
+                        expected = EscapedDescendants if accepted else RuntimeError
+                        diagnostic = r'^owned descendant survived the command' if accepted else r'^owned process signal failed'
                         results = self.scenario(expected=expected, expected_diagnostic=diagnostic,
                                                 version='4.3', phase='positive', suite_part=DOWNLOAD_PART, before_download=escape)
                     pid, start = map(int, marker.read_text().split())
@@ -106,8 +109,8 @@ class OwnershipRejectionDiagnosisTests(OwnershipRejectionFixture):
                     self.assertFalse(terminated(pid), 'the child must still be live when diagnostics are checked')
                     text = (results / 'ownership-4.3-positive-downloads.log').read_text()
                     self.assertRegex(text, rf'pid={pid} start={start} state=[A-Z]')
-                    if path == 'accepted':
-                        self.assertIn('attempted=yes accepted=yes termination=unconfirmed', text)
+                    if accepted:
+                        self.assertRegex(text, rf'attempted=yes accepted=yes termination=unconfirmed[^\n]*signal={syscall}')
                     else:
                         self.assertIn(f'signal={syscall} errno=EPERM attempted=yes accepted=no termination=unconfirmed', text)
                     cleanup = [line for line in text.splitlines() if 'termination=unconfirmed' in line]
