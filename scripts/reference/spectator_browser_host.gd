@@ -60,7 +60,7 @@ var late_viewer_disconnection: bool = false
 func _run() -> void:
 	if not await _connect_seat(host_client):
 		return
-	if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressRemoteReady === true"), "seated remote startup", BROWSER_HANDOFF_US):
+	if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressRoomStart === true"), "seated room startup", BROWSER_HANDOFF_US):
 		return
 	if not await _join():
 		return

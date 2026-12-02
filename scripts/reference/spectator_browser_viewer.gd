@@ -96,6 +96,10 @@ func _run() -> void:
 	if not await _wait(func() -> bool: return protocol != null and client.is_authenticated()):
 		return
 	print("FORTRESS_SPECTATOR_STAGE authenticated")
+	if runtime.get("wait_for_room_start", false):
+		JavaScriptBridge.eval("window.fortressStartupAuthenticated=true")
+		if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressRoomStart === true"), 30000000, "browser room startup handoff"):
+			return
 	var response: Dictionary = await _until("/room")
 	if response.status != 200:
 		return
@@ -430,13 +434,13 @@ func _http(path: String, body: Dictionary = {}) -> Dictionary:
 	return response[0]
 
 
-func _wait(condition: Callable) -> bool:
-	var deadline: int = _now() + 15000000
-	while _now() < deadline and errors.is_empty():
+func _wait(condition: Callable, timeout_us: int = 15000000, reason: String = "browser SDK deadline") -> bool:
+	var deadline: int = _now() + timeout_us
+	while _now() < deadline and errors.is_empty() and not completed:
 		if condition.call():
 			return true
 		await get_tree().process_frame
-	_fail("browser SDK deadline")
+	_fail(reason)
 	return false
 
 

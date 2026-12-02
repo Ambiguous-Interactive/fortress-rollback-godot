@@ -415,10 +415,10 @@ require(source).run(signal).catch(error=>{
                     self.assertEqual(observed['lateRPCs'], [], observed['trace'])
                     self.assertIn('runnerFailurePhase', json.loads(result.stdout))
 
-    # Value: protects=both seats are ready before the room handoff; fails_when=host room is requested before the remote can authenticate;
+    # Value: protects=participants authenticate before the room handoff; fails_when=host room is created before the remote or viewer can authenticate;
     # why_new=ordinary browser runs do not require remote startup delay; seam=Playwright double verifies the real controller's commands.
     @unittest.skipUnless(shutil.which('node'), 'Node is required for seated startup controls')
-    def test_seated_room_handoff_waits_for_remote(self):
+    def test_seated_room_handoff_waits_for_startup(self):
         source = Path(__file__).parent / 'browser/spectator.cjs'
         stub = """
 const assert=require('node:assert/strict');
@@ -442,35 +442,40 @@ class Page extends EventEmitter {
         await siblingStarted;
         throw new Error('host navigation rejected');
       }
-      events.push('unexpected '+this.role+' navigation');
+      if(this.role==='remote') events.push('unexpected remote navigation');
     }
-    if(this.role==='viewer') {
-      assert.deepEqual(events,['remote observed','host released','room published','room delivered']);
-      events.push('viewer opened');
-      throw global.finished;
-    }
+    if(this.role==='viewer') events.push('viewer opened');
   }
-  async waitForFunction(predicate) {
+  async waitForFunction(predicate,key) {
     if(this.role==='remote') {
-      Object.assign(this.window,mode==='remote-rejected'?{fortressSeatedResult:{passed:false}}:{fortressRemoteReady:true});
+      Object.assign(this.window,mode==='remote-rejected'?{fortressSeatedResult:{passed:false}}:{fortressStartupAuthenticated:true});
       events.push('remote observed');
+    } else if(this.role==='viewer'){
+      if(!key) {
+        assert.equal(this.window.fortressRoomStart,true);
+        throw global.finished;
+      }
+      Object.assign(this.window,mode==='viewer-rejected'?{fortressSpectatorResult:{passed:false}}:{fortressStartupAuthenticated:true});
+      events.push('viewer observed');
     } else {
-      assert.equal(this.window.fortressRemoteReady,true,'host room must wait for the authenticated remote');
+      assert(events.includes('viewer observed'),'host room must wait for the authenticated viewer');
+      assert.equal(this.window.fortressRoomStart,true);
       this.window.fortressHostedRoom='ABC123';
       if(mode==='host-terminal-with-room') this.window.fortressSeatedResult={passed:false};
       events.push('room published');
     }
-    assert.equal(await this.evaluate(predicate),true);
+    assert.equal(await this.evaluate(predicate,key),true);
   }
   async evaluate(action,...args) {
     global.window=this.window;
-    const before=this.window.fortressRemoteReady;
+    const before=this.window.fortressRoomStart;
     if(this.role==='host' && !before && mode==='host-terminal-before-release') this.window.fortressSeatedResult={passed:false};
-    if(this.role==='remote' && args.length && mode==='remote-terminal-before-room') this.window.fortressSeatedResult={passed:false};
+    if(this.role==='remote' && args[0]==='ABC123' && mode==='remote-terminal-before-room') this.window.fortressSeatedResult={passed:false};
+    if(this.role==='viewer' && events.includes('room delivered') && mode==='viewer-terminal-before-room') this.window.fortressSpectatorResult={passed:false};
     try {
       const result=action(...args);
-      if(this.role==='host' && !before && this.window.fortressRemoteReady) events.push('host released');
-      if(this.role==='remote' && args.length && this.window.fortressSeatRoom!==undefined) {
+      if(!before && this.window.fortressRoomStart) events.push(this.role+' released');
+      if(this.role==='remote' && args[0]==='ABC123' && this.window.fortressSeatRoom!==undefined) {
         assert.equal(this.window.fortressSeatRoom,'ABC123');
         events.push('room delivered');
       }
@@ -488,7 +493,7 @@ const browser={newContext:async()=>({newPage:async()=>new Page()}),close:async()
 module.exports={chromium:{launch:async()=>browser}};
 """
         script = """
-global.events=[];global.finished=new Error('viewer navigation reached');
+global.events=[];global.finished=new Error('viewer result wait reached');
 const source=process.argv[1];
 process.argv=['node',source,'http://fixture.invalid','unused'];
 require(source).run(undefined,undefined,{session:'seated',browser_fault:'initial-state'},()=>{}).catch(error=>{
@@ -499,21 +504,26 @@ require(source).run(undefined,undefined,{session:'seated',browser_fault:'initial
         with tempfile.TemporaryDirectory() as folder:
             package = Path(folder) / 'playwright.cjs'
             package.write_text(stub, encoding='utf-8')
+            booted = ['viewer opened']
+            ready = [*booted, 'remote observed', 'viewer observed']
+            room = [*ready, 'host released', 'room published']
+            delivered = [*room, 'room delivered']
             for case, events, reason in (
-                ('ready', ['remote observed', 'host released', 'room published', 'room delivered', 'viewer opened', 'closed'], 'viewer navigation reached'),
-                ('remote-rejected', ['remote observed', 'closed'], 'Remote seat unavailable for room handoff.'),
-                ('host-rejected', ['closed'], 'host navigation rejected'),
-                ('host-terminal-before-release', ['remote observed', 'closed'], 'Host seat unavailable for room handoff.'),
-                ('host-terminal-with-room', ['remote observed', 'host released', 'room published', 'closed'], 'Hosted seat did not publish its room.'),
-                ('remote-terminal-before-room', ['remote observed', 'host released', 'room published', 'closed'],
-                 'Remote seat unavailable for room handoff.'),
+                ('ready', [*delivered, 'viewer released'], 'viewer result wait reached'),
+                ('remote-rejected', [*booted, 'remote observed'], 'Remote seat unavailable for room handoff.'),
+                ('viewer-rejected', ready, 'Viewer unavailable for room handoff.'),
+                ('host-rejected', booted, 'host navigation rejected'),
+                ('host-terminal-before-release', ready, 'Host seat unavailable for room handoff.'),
+                ('host-terminal-with-room', room, 'Hosted seat did not publish its room.'),
+                ('remote-terminal-before-room', room, 'Remote seat unavailable for room handoff.'),
+                ('viewer-terminal-before-room', delivered, 'Viewer unavailable for room handoff.'),
             ):
                 with self.subTest(case=case):
                     environment = {**os.environ, 'FORTRESS_PLAYWRIGHT_PACKAGE': str(package), 'SEAT_STARTUP_CASE': case}
                     result = subprocess.run(['node', '-e', script, str(source.resolve())], env=environment, capture_output=True, text=True, timeout=10)
                     self.assertEqual(result.returncode, 1)
                     self.assertEqual(result.stderr, '')
-                    self.assertEqual(json.loads(result.stdout), {'events': events, 'reason': reason})
+                    self.assertEqual(json.loads(result.stdout), {'events': [*events, 'closed'], 'reason': reason})
 
     @unittest.skipUnless(shutil.which('node'), 'Node is required for browser process controls')
     def test_runner_process_rejects_active_request_failure(self):
