@@ -226,6 +226,7 @@ func _lobby_failure(context: RefCounted, name: String) -> void:
 				context.equal(lobby.start(), ERR_UNAVAILABLE, "synchronous start failure overrides SDK success")
 			else:
 				lobby.state = "starting"
+				lobby._deadline = Lobby.START_TIMEOUT_US
 				if stage == "transport_poll":
 					mesh.transport.callback = lobby._on_protocol_error
 				else:

@@ -169,6 +169,7 @@ func _mesh_departure(context: RefCounted, initial_state: String) -> void:
 	var fixture: Dictionary = _build(context, initial_state == "playing")
 	var lobby: Lobby = fixture.lobby
 	lobby.state = initial_state
+	lobby._deadline = Lobby.START_TIMEOUT_US
 	var client: Client = fixture.client
 	var mesh: BrowserMesh = fixture.mesh
 	var game: Fixture.Match = fixture.driver

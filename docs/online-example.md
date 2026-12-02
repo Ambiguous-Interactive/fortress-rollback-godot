@@ -9,9 +9,12 @@ assigns numbers, so the room creator is not necessarily player one.
 ![The exported scene after actual online movement](online-example.png)
 
 The SignalFish SDK is optional. Without it the scene opens and explains how to
-install it. The default GDScript mode uses a two-player WebRTC mesh with binary
-relay in standby. It keeps the same rollback session when a direct link falls
-back to relay.
+install it. The default GDScript mode accepts a two-player WebRTC mesh or a
+server-selected binary relay plan. With a mesh plan, synchronization starts
+when the direct link connects or after three seconds with a valid mesh still
+waiting for the link. In the latter case, the same rollback session can use
+binary relay while the direct link connects. A pending transport startup
+expires after 30 seconds, before the example processes newly ready routes.
 
 ## Try the native backend
 
