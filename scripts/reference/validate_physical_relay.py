@@ -2,6 +2,7 @@
 """Compare matched healthy and physically congested native relay rooms."""
 import argparse
 import hashlib
+from itertools import pairwise
 import json
 from pathlib import Path
 import struct
@@ -11,6 +12,8 @@ from online_example_probe import expected_states
 STAMP = ('sender', 'recipient', 'epoch', 'seq', 'envelope_bytes', 'envelope_sha256')
 BUTTONS = (1, 2, 4, 8)
 BACKPRESSURE = 9
+MIN_HOLD_MS = 80
+MIN_QUEUE_SAMPLE_SPAN_MS = 40
 
 
 def require(condition, message):
@@ -60,7 +63,7 @@ def authored_rows(room):
     require([peer['slot'] for peer in slots] == list(range(4)) and 40 <= frames <= 128, 'invalid confirmed history coverage')
     histories = [[0 if frame >= 12 and frame % 2 == 0 else BUTTONS[peer['index']] for frame in range(frames + 1)] for peer in slots]
     states = expected_states(histories, frames + 1)
-    rows = dict(enumerate(zip(*histories)))
+    rows = dict(enumerate(zip(*histories, strict=True)))
     for peer in slots:
         for frame in range(frames):
             require(tuple(peer['rows'][str(frame)]) == rows[frame] and peer['snapshots'][str(frame + 1)] == states[frame + 1],
@@ -75,6 +78,32 @@ def early_prefix(room, rows, states, count):
         for frame in range(count):
             _, row, _, state = early[frame]
             require(tuple(json.loads(row)) == rows[frame] and state == states[frame + 1], f'physical recovery prefix differs at frame {frame}')
+
+
+def caller_peak(caller, enqueue):
+    publication = None
+    accepted = 0
+    peak = 0
+    for event in sorted([*caller, *enqueue], key=lambda item: item['order']):
+        if event['stage'] == 'enqueue':
+            require(publication is not None, 'caller enqueue lacks a post-drain publication sample')
+            if accepted == 0:
+                require(event['values'][2] == publication[1], 'first enqueue differs from the caller queue head')
+            accepted += event['values'][0] == 0
+            continue
+        phase, count, head = event['values']
+        require(count >= 0 and bool(count) == bool(head), 'caller queue sample differs from its head')
+        if phase == 'publish':
+            require(publication is None, 'caller publication has no after-service sample')
+            publication = (count, head)
+            accepted = 0
+            peak = max(peak, count)
+        else:
+            require(phase == 'after' and publication is not None and publication[0] - accepted == count,
+                    'caller queue accounting differs before and after publication')
+            publication = None
+    require(publication is None, 'caller publication has no after-service sample')
+    return peak
 
 
 def ownership(room, socket, trigger):
@@ -104,7 +133,7 @@ def ownership(room, socket, trigger):
             send_attempts += sent
             send_refusals += sent < min(packets, 8)
         require(not (queue_refusals or send_refusals), 'sender refusal requires an exact destination and retry receipt')
-        counts.append({'uuid': uuid, 'caller_peak': max(e['values'][1] for e in caller), 'adapter_peak': max(e['values'][4] for e in poll),
+        counts.append({'uuid': uuid, 'caller_peak': caller_peak(caller, enqueue), 'adapter_peak': max(e['values'][4] for e in poll),
                        'adapter_bytes_peak': max(e['values'][5] for e in poll), 'socket_bytes_peak': max(e['values'][3] for e in poll),
                        'caller_attempts': len(enqueue), 'adapter_send_attempts': send_attempts,
                        'caller_refusals': queue_refusals, 'adapter_send_refusals': send_refusals})
@@ -273,22 +302,29 @@ def healthy_link(room, socket, joined):
         late = observations[-1]
         if early[1] <= start + (stop - start) / 2 and late[0] >= stop - third and late[0] - early[1] >= 30:
             timing_fields = ('native_at_least_ms', 'native_at_most_ms', 'envelope_sha256')
-            gaps = [early[1] - start, stop - late[0], *(right[1] - left[0] for left, right in zip(observations, observations[1:]))]
-            return {'sender': sender, 'recipient': recipient, 'first': dict(zip(timing_fields, early)), 'last': dict(zip(timing_fields, late)),
+            gaps = [early[1] - start, stop - late[0], *(right[1] - left[0] for left, right in pairwise(observations))]
+            return {'sender': sender, 'recipient': recipient, 'first': dict(zip(timing_fields, early, strict=True)), 'last': dict(zip(timing_fields, late, strict=True)),
                     'native_acceptances': len(observations), 'native_acceptance_gap_upper_bound_ms': max(gaps)}
     raise ValueError('no unaffected directed link serviced inputs across the physical hold')
+
+
+def selected_samples(socket, selected):
+    return [(sample['at_ms'], peer) for sample in socket['samples'] for peer in sample['sockets'] if peer['page'] == selected]
+
+
+def queued_samples(samples):
+    return [(at, peer) for at, peer in samples if peer['proxyKernel'] and peer['proxyKernel']['receive'] > 0 and peer['forwarding'] > 0 and peer['paused']]
 
 
 def prove(room, socket, selected, history):
     trigger = socket['trigger']
     target = socket['uuids'][selected]
     require(trigger['recipient'] == target, 'selected recipient differs')
-    require(socket['stop'] - socket['start'] >= 80, 'no sustained proxy hold')
+    require(socket['stop'] - socket['start'] >= MIN_HOLD_MS, 'no sustained proxy hold')
     connection = one((link for link in socket['connections'] if link['index'] == selected), 'no unique selected physical socket')
-    samples = [(sample['at_ms'], peer) for sample in socket['samples'] for peer in sample['sockets'] if peer['page'] == selected]
-    queued = [(at, peer) for at, peer in samples if socket['start'] <= at <= socket['stop'] and peer['proxyKernel']
-              and peer['proxyKernel']['receive'] > 0 and peer['forwarding'] > 0 and peer['paused']]
-    require(len(queued) >= 2 and queued[-1][0] - queued[0][0] >= 40, 'missing sustained selected physical queue')
+    samples = selected_samples(socket, selected)
+    queued = queued_samples((at, peer) for at, peer in samples if socket['start'] <= at <= socket['stop'])
+    require(len(queued) >= 2 and queued[-1][0] - queued[0][0] >= MIN_QUEUE_SAMPLE_SPAN_MS, 'missing sustained selected physical queue')
     require(any(at > socket['stop'] and peer['proxyKernel'] and peer['proxyKernel']['receive'] == 0 and not peer['forwarding']
                 for at, peer in samples), 'selected physical queue did not drain')
 
@@ -299,8 +335,8 @@ def prove(room, socket, selected, history):
     server = room['relayServer']['streams']
     ingress, dequeue, write = (one((e for e in server[stage]['input']['events'] if stamp(e) == stamp(trigger)), f'no unique server {stage}')
                                for stage in ('ingress', 'dequeue', 'write'))
-    require(ingress['at_ns'] <= dequeue['enqueued_at_ns'] <= dequeue['at_ns'] <= write['at_ns'] and write['actual_recipient'] == target,
-            'server queue timing or write recipient differs')
+    require(ingress['at_ns'] <= dequeue['enqueued_at_ns'] <= dequeue['at_ns'] <= write['at_ns']
+            and dequeue['actual_recipient'] == write['actual_recipient'] == target, 'server queue timing or socket recipient differs')
     return {'selected_uuid': target, 'proxy_tcp_ports': [connection['local'], connection['upstream']],
             'recipient_tcp_peak_bytes': max(peer['proxyKernel']['receive'] for _, peer in queued),
             'server_tcp_peak_bytes': max(peer['serverKernel']['send'] for _, peer in queued if peer['serverKernel']),
@@ -314,7 +350,20 @@ def prove(room, socket, selected, history):
             'ownership': ownership(room, socket, trigger), 'correction': corrected_row(room, socket, trigger, browser, *history)}
 
 
-def matching_healthy_carrier(room, socket, sender_page, frame, rows):
+def healthy_transport(socket, inlet, outlet, held_peak):
+    require(0 <= outlet - inlet < MIN_HOLD_MS, 'healthy carrier has comparable proxy residence')
+    samples = [(at, peer) for at, peer in selected_samples(socket, socket['selectedIndex']) if peer['proxyKernel']]
+    before = [at for at, _ in samples if inlet - MIN_HOLD_MS <= at <= inlet]
+    after = [at for at, _ in samples if outlet <= at <= outlet + MIN_HOLD_MS]
+    require(before and after, 'healthy carrier lacks nearby selected TCP queue samples')
+    peak = max(peer['proxyKernel']['receive'] for _, peer in samples)
+    require(peak < held_peak, 'healthy selected TCP queue reached the held peak')
+    queued = queued_samples(samples)
+    require(not queued or queued[-1][0] - queued[0][0] < MIN_QUEUE_SAMPLE_SPAN_MS, 'healthy selected TCP queue shows sustained buildup')
+    return {'selected_tcp_peak_bytes': peak, 'preceding_tcp_sample_ms': before[-1], 'following_tcp_sample_ms': after[0]}
+
+
+def matching_healthy_carrier(room, socket, sender_page, frame, rows, held_peak):
     selected = socket['selectedIndex']
     sender, recipient = socket['uuids'][sender_page], socket['uuids'][selected]
     sender_slot = room['peers'][sender_page]['slot']
@@ -331,7 +380,8 @@ def matching_healthy_carrier(room, socket, sender_page, frame, rows):
     return trigger, {'sender_page': sender_page, 'recipient_page': selected, 'frame': frame, 'envelope_sha256': trigger['envelope_sha256'],
                      'carrier_sha256': proxy['carrier_sha256'], 'proxy_inlet_to_outlet_ms': proxy['outlet_ms'] - proxy['inlet_ms'],
                      'proxy_outlet_to_browser_ms_bounds': proxy_message_interval(room, selected, proxy, browser),
-                     'browser_message_to_native_ms': native['at_ms'] - browser['at_ms']}
+                     'browser_message_to_native_ms': native['at_ms'] - browser['at_ms'],
+                     **healthy_transport(socket, proxy['inlet_ms'], proxy['outlet_ms'], held_peak)}
 
 
 def rejects(room, socket, selected, rows, reason):
@@ -372,7 +422,8 @@ def main():
     rejects(misbound, held_socket, selected, held_rows, wrong_socket)
     early_prefix(healthy_room, *healthy_rows, 24)
     sender_page = held_socket['uuids'].index(held_socket['trigger']['sender'])
-    healthy_trigger, healthy_carrier = matching_healthy_carrier(healthy_room, healthy_socket, sender_page, observed['correction']['frame'], healthy_rows[0])
+    healthy_trigger, healthy_carrier = matching_healthy_carrier(
+        healthy_room, healthy_socket, sender_page, observed['correction']['frame'], healthy_rows[0], observed['recipient_tcp_peak_bytes'])
     print(json.dumps({'engine': held['engine'], 'browser': held_room['browser_peers'][0]['version'], 'native_source': held['source_revision'],
                       'confirmed_frames': [healthy_room['compared_frames'], held_room['compared_frames']],
                       'controls': [no_hold, wrong_seat, wrong_socket], 'healthy_carrier': healthy_carrier,

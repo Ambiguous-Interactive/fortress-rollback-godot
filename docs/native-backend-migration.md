@@ -171,7 +171,11 @@ carrier. The proxy holds that carrier after reading it. Repeated TCP samples
 measure later bytes queued behind the hold. The validator requires an unaffected
 link to admit input during the hold and measures browser message to native
 admission separately from server queue residence. It counts sender attempts and
-requires zero local refusals for this scenario. It checks the corrective LOAD
+requires zero local refusals for this scenario. The separate `partitioned_batch`
+control checks the refused destination, exact bytes, FIFO ownership, and
+successful retry. [Online example test](../tests/unit/test_online_example.gd)
+
+The validator checks the corrective LOAD
 and full ADVANCE snapshot before the later input hold against an independent
 replay of the original inputs. The healthy room, wrong UUID, and wrong proxy
 socket must all fail the congestion check.

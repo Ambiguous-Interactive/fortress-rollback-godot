@@ -386,9 +386,8 @@ pub(crate) fn record(boundary: Boundary, room_id: RoomId, sender: PlayerId, seq:
     record_packet(trace, boundary, room_id, sender, seq, epoch, envelope);
 }
 
-pub(crate) fn record_dequeue(queued: &QueuedOutbound) {
+pub(crate) fn record_dequeue(queued: &QueuedOutbound, writer: PlayerId, dequeued_at: Instant) {
     let Some(trace) = trace() else { return };
-    let dequeued_at = Instant::now();
     let message = match &queued.payload {
         OutboundPayload::Data(delivery) => delivery.message(),
         OutboundPayload::Message(message) => message.as_ref(),
@@ -397,7 +396,10 @@ pub(crate) fn record_dequeue(queued: &QueuedOutbound) {
     if let ServerMessage::AddressedGameDataBinary {
         from_player, recipient, room_id, encoding: GameDataEncoding::MessagePack, payload, receipt, epoch,
     } = message {
-        let boundary = Boundary::Dequeue { recipient: *recipient, enqueued_at: queued.enqueued_at.into_std(), dequeued_at };
+        if *recipient != writer {
+            return;
+        }
+        let boundary = Boundary::Dequeue { recipient: writer, enqueued_at: queued.enqueued_at.into_std(), dequeued_at };
         record_packet(trace, boundary, *room_id, *from_player, *receipt, *epoch, payload);
     }
 }
@@ -436,7 +438,7 @@ fn record_packet(trace: &Trace, boundary: Boundary, room_id: RoomId, sender: Pla
             if envelope[37..53] != *actual.as_bytes() {
                 return;
             }
-            (dequeued_at, Some(enqueued_at), None, None, true)
+            (dequeued_at, Some(enqueued_at), None, Some(actual.simple().to_string()), true)
         }
         Boundary::Write {
             recipient: actual,
@@ -572,7 +574,7 @@ mod tests {
         assert_eq!(queued.len(), 1);
         assert_eq!(queued[0]["enqueued_at_ns"], 10_000);
         assert_eq!(queued[0]["at_ns"], 30_000);
-        assert_eq!(queued[0]["actual_recipient"], serde_json::Value::Null);
+        assert_eq!(queued[0]["actual_recipient"], recipient.simple().to_string());
         for stage in ["ingress", "write"] {
             let events = streams[stage]["quality"]["events"].as_array().unwrap();
             assert_eq!(events.len(), 2, "{stage} must ignore the mismatched target");

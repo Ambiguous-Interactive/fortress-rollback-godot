@@ -2,11 +2,13 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { setTimeout: pause } = require('node:timers/promises');
 const { traceProxyWrites } = require('./native_relay_proxy.cjs');
+const { boundedRoom } = require('./webrtc_watchdog.cjs');
 
 const SELECTED_PAGE = 3;
 const SEATS = 4;
 const FIRST_INPUT_FRAME = 18;
 const SAMPLES = 16;
+const MAX_HEALTHY_SAMPLES = 256;
 const SAMPLE_INTERVAL_MS = 20;
 const STREAM_HIGH_WATER_MARK = 1;
 
@@ -30,6 +32,7 @@ function createPhysicalRelay(mode, socketAddress, relayProxy, reportFailure) {
   let trigger;
   let start;
   let stop;
+  let healthyTimer;
   let complete;
   let closed;
   const allClosed = new Promise(resolve => { closed = resolve; });
@@ -37,6 +40,7 @@ function createPhysicalRelay(mode, socketAddress, relayProxy, reportFailure) {
 
   function sample() {
     const queues = readTcpQueues();
+    if (samples.length === MAX_HEALTHY_SAMPLES) samples.shift();
     samples.push({ at_ms: performance.now(), sockets: [...sockets].map(([page, { link, upstream, forwarding }]) => ({
       page, proxyKernel: queues(link.local, link.upstream), serverKernel: queues(link.upstream, link.local),
       readable: upstream.readableLength, forwarding: forwarding.writableLength, paused: upstream.isPaused(),
@@ -76,12 +80,27 @@ function createPhysicalRelay(mode, socketAddress, relayProxy, reportFailure) {
     if (sockets.size === SEATS && [...sockets.values()].every(({ link }) => link.upstream_closed && link.browser_closed)) closed();
   }
 
+  function stopSampling() {
+    clearInterval(healthyTimer);
+  }
+
   return {
     highWaterMark: STREAM_HIGH_WATER_MARK,
     bind(ready) {
       uuids = ready.map(peer => peer.uuid.replaceAll('-', ''));
       room = ready[0].session_id.replaceAll('-', '');
       assert.ok(uuids.length === SEATS && new Set(uuids).size === SEATS);
+      if (mode === 'healthy') {
+        sample();
+        healthyTimer = setInterval(() => {
+          try {
+            sample();
+          } catch (error) {
+            stopSampling();
+            reportFailure(error);
+          }
+        }, SAMPLE_INTERVAL_MS);
+      }
     },
     forward(upstream, socket, request) {
       try {
@@ -107,12 +126,14 @@ function createPhysicalRelay(mode, socketAddress, relayProxy, reportFailure) {
     },
     async verifyDrained() {
       await finished;
+      stopSampling();
       for (let index = 0; index < 3; index++) {
         if (index > 0) await pause(SAMPLE_INTERVAL_MS);
         sample();
       }
       return { page: SELECTED_PAGE, sender: trigger.sender, payload: trigger.envelope.slice(114), first: trigger.first, held: mode === 'held' };
     },
+    stopSampling,
     waitClosed: () => allClosed,
     snapshot() {
       return { mode, room, uuids, selectedIndex: SELECTED_PAGE, start, stop, samples, trigger,
@@ -149,4 +170,10 @@ function instrumentPhysicalRelay() {
   };
 }
 
-module.exports = { createPhysicalRelay, instrumentPhysicalRelay };
+async function collectPhysicalPages(pages, timeout) {
+  return (await Promise.allSettled(pages.map((page, index) => boundedRoom(
+    () => page.evaluate(() => window.fortressPhysical?.finish()), timeout, `peer ${index} physical relay diagnostics`))))
+    .map(result => result.status === 'fulfilled' ? result.value ?? null : { error: String(result.reason) });
+}
+
+module.exports = { collectPhysicalPages, createPhysicalRelay, instrumentPhysicalRelay };

@@ -132,10 +132,14 @@ class ObservedMatch:
 	func _service_native(now_us: int) -> bool:
 		if physical_wire == null:
 			return super._service_native(now_us)
-		physical_wire.caller("before", _pending.size(), _pending[0].bytes.hex_encode() if not _pending.is_empty() else "")
 		var healthy: bool = super._service_native(now_us)
 		physical_wire.caller("after", _pending.size(), _pending[0].bytes.hex_encode() if not _pending.is_empty() else "")
 		return healthy
+
+	func _publish_pending(relay_only: bool, failure_prefix: String) -> bool:
+		if physical_wire != null:
+			physical_wire.caller("publish", _pending.size(), _pending[0].bytes.hex_encode() if not _pending.is_empty() else "")
+		return super._publish_pending(relay_only, failure_prefix)
 
 	func _receive_native(sender: String, bytes: PackedByteArray) -> int:
 		var code: int = super._receive_native(sender, bytes)

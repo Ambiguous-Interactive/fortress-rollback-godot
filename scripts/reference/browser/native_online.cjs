@@ -1,4 +1,4 @@
-const { createPhysicalRelay, instrumentPhysicalRelay } = require('./native_physical_relay.cjs');
+const { collectPhysicalPages, createPhysicalRelay, instrumentPhysicalRelay } = require('./native_physical_relay.cjs');
 const { observeChromiumFrames } = require('./native_chromium_frames.cjs');
 const { calibrateChromiumClock, chromiumServiceSamples, createChromiumCapture, proxySocketAddress, readChromiumClock } =
   require('./native_chromium_socket.cjs');
@@ -2050,6 +2050,7 @@ async function leaveWithReceipt(page, trace) {
 
 async function run(root, endpoint, mode, players, browserPair, control) {
   const failures = [];
+  let physicalRelay;
   const reviewedRevision = 'd124c89080004d96971a629bb0427056ee1805e3';
   const sourceRevision = process.env.FORTRESS_NATIVE_SOURCE_REVISION ?? require('../../../docs/reference/pins.json').sources.fortress.revision;
   const wireVersion = new Map([[reviewedRevision, 2], ['25e8020d1a5fd40c4f16b37f97b5ec5329a8566d', 6]]).get(sourceRevision);
@@ -2328,7 +2329,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
       assert.ok(readRelayServer, 'same-link relay retention control requires a trace server');
       sameLinkRetention = await exerciseSameLinkRetention(pages, ready, readRelayServer, wireVersion);
     }
-    let atClose, afterClose, restored, recoveryEvidence, closeLinks, physicalRelay;
+    let atClose, afterClose, restored, recoveryEvidence, closeLinks;
     const physicalCloseSenders = pages.filter((_, index) => physicalClosers.has(index) && browserPeers[index].name === 'webkit');
     if (liveClose || recovery) {
       direct = await observe();
@@ -2383,8 +2384,8 @@ async function run(root, endpoint, mode, players, browserPair, control) {
           const original = await physical.verifyDrained();
           await wait(pages[original.page], receipt => window.fortressPhysical.observedOriginalRecovery(receipt), original, DIAGNOSTIC_MS);
         }, DIAGNOSTIC_MS, 'physical relay window');
-        physicalRelay = await Promise.all(pages.map(page => page.evaluate(() => window.fortressPhysical.finish())));
-        assert.ok(physicalRelay.every(sample => !sample.overflow && sample.events.length));
+        physicalRelay = await collectPhysicalPages(pages, DIAGNOSTIC_MS);
+        assert.ok(physicalRelay.every(sample => sample?.events?.length && !sample.overflow));
       }
       phase = 'prediction stall';
       // Arming on each local frame can strand a slower peer before its own
@@ -2630,6 +2631,9 @@ async function run(root, endpoint, mode, players, browserPair, control) {
     } else failures.push(error);
     const correctionDeadlineReached = missedCorrectionDeadline(phase, error, correctionDeadline, performance.now());
     const holdServerRead = collectHoldServer();
+    physical?.stopSampling();
+    const physicalSocket = physical?.snapshot();
+    const physicalDiagnostics = physical && (physicalRelay ?? collectPhysicalPages(pages, DIAGNOSTIC_MS));
     const states = await Promise.allSettled(pages.map((page, index) => boundedRoom(() => page.evaluate(() => ({
       ...window.fortressNative, wire: window.fortressNativeWire?.status(), warmup: window.fortressNativeWire?.warmupStatus(),
       stalled: window.fortressNativeStalled,
@@ -2668,7 +2672,8 @@ async function run(root, endpoint, mode, players, browserPair, control) {
     const expiries = observedExpiries();
     const nativeExpiries = traceBrowserReceive ? postRelease?.map(peer => peer.native_expiry) : undefined;
     const failure = JSON.stringify({
-      phase, target_frames: comparedFrames, historyEvidence: historyFailureEvidence(relayHistory, comparedFrames, roomIdentities),
+      phase, physicalSocket, physicalRelay: await physicalDiagnostics, target_frames: comparedFrames,
+      historyEvidence: historyFailureEvidence(relayHistory, comparedFrames, roomIdentities),
       primary_error: error instanceof Error ? error.message : typeof error === 'string' ? error : undefined,
       browser_peers: browserPeers, chromiumClocks, bootstrap_ms, errors, releaseDelay, closeErrors: [...physicalCloseErrors, ...departureErrors],
       departureClocks: closeReport.clocks, departureCommands, roomIdentities, ...closeReceipts(),
@@ -2709,6 +2714,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
       sha256: createHash('sha256').update(failure).digest('hex'), relayReceive, relayJoined, published_ms, nativeExpiries,
     };
   } finally {
+    physical?.stopSampling();
     releaseSignal?.cancel();
     if (chromiumObservers) {
       chromiumFrameSnapshots = chromiumObservers.map(observer => observer?.snapshot() ?? null);
