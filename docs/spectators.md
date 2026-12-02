@@ -725,7 +725,9 @@ carrying the publisher's specific validation result. The SDK spectator role neve
 sends game data.
 
 Call `publication.poll(now_us)` with monotonic microseconds. Each poll bounds SDK
-send attempts and socket buffering. Refused rows retain their exact bytes until
+send attempts. Each send must fit both `max_socket_buffered_bytes` and the SDK's
+current `max_buffered_bytes`, including the one-byte broadcast carrier when
+negotiated. Refused rows retain their exact bytes until
 transport acceptance; missing overwritten history reports `HISTORY_UNAVAILABLE`
 in `peer_code`. A host request already active at entry returns `BACKPRESSURE`
 without accepting the supplied clock; complete it and resume from the last accepted service time.
