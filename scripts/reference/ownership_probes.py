@@ -166,6 +166,7 @@ EXPECTED['res://tests/unit/test_spectator_model.gd'] = {
 EXPECTED['res://tests/unit/test_frame_inputs.gd'] = {'copy', 'validation', 'driver_parity', 'status', 'status_driver', 'malformed_statuses'}
 EXPECTED['res://tests/unit/test_input_queue.gd'] = {
     'delay', 'insertion', 'prediction', 'prediction_reentry', 'repeat_last_after_prune', 'ring', 'validation', 'ownership', 'reclaim', 'reclaim_delay',
+    'frozen_delay', 'released_freeze_cut',
 }
 EXPECTED['res://tests/unit/test_spectator_status.gd'] = {'rows', 'wire_status', 'host_drop', 'playback_observation'}
 EXPECTED['res://tests/unit/test_spectator_history.gd'] = {'authenticated_history', 'history_controls'}
@@ -185,7 +186,7 @@ EXPECTED['res://tests/unit/test_peer_drop_inventory.gd'] = {
     'unchanged_short_certificate', 'extended_short_certificate'}
 EXPECTED['res://tests/unit/test_peer_drop_history.gd'] = {
     'retained_below_confirmation', 'certified_below_confirmation', 'unequal_exposed_frontiers', 'missing_actual_rows', 'pending_repair_raised_cut',
-    'matching_frozen_backfill', 'conflicting_frozen_backfill'}
+    'matching_frozen_backfill', 'conflicting_frozen_backfill', 'released_cut_refused'}
 EXPECTED['res://tests/unit/test_history_backfill.gd'] = {
     'overlap_suffix', 'atomic_refusal', 'wrap_floor', 'prediction', 'session_fences', 'session_repair'}
 EXPECTED['res://tests/unit/test_driver_external_parity.gd'] = {'immediate', 'delayed_bursts', 'independent_delays', 'independent_delay_control'}

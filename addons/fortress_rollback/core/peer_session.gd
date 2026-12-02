@@ -759,6 +759,7 @@ func drain_events() -> Array[Dictionary]:
 
 
 ## Fixed-membership close queues goodbye on every link and halts advancement.
+## Cancelling a pending manual batch emits its terminal completion after the active view expires.
 func close(now_us: Variant, reason: Variant = 0) -> int:
 	var pending: bool = _manual_batch != null and not _core._has_driver_guard()
 	if pending:
@@ -782,7 +783,10 @@ func close(now_us: Variant, reason: Variant = 0) -> int:
 	_core.terminate(Types.Code.TERMINATED)
 	_manual_batch = null
 	_busy = false
-	_terminate_links()
+	if pending:
+		_notify_completed(_result(Types.Code.TERMINATED, _manual_before, status().current_frame))
+	else:
+		_terminate_links()
 	return code
 
 

@@ -147,7 +147,9 @@ The build resolves each CLI's latest wrapper once and keeps that exact version.
 The build caches each matching native archive before installation. If npm advertises
 the version before serving the archive, it retries up to 30 times within a ten-minute
 total budget per CLI. Build output retains the first npm failure, each retry,
-and the final installed version. Authentication,
+and the final installed version. Each registry fetch has a 25-second timeout
+and two retries with a backoff of at most three seconds per retry. Each npm
+command still has a 120-second deadline within the total budget. Authentication,
 permissions, unsupported package metadata, and runtime failures stop immediately.
 An expired budget fails the build; it never substitutes an older release.
 Codex's native npm aliases use the same checks. The pinned Godot MCP package and

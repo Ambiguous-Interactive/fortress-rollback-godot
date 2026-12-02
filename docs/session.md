@@ -136,8 +136,9 @@ A failed callback terminates the session with `CALLBACK_FAILED`. A null or wrong
 `save_state` result, or a non-boolean load/simulate result, follows the same path.
 The failing request kind and frame remain available in `status()`. Callback guards
 and views expire before the completion signal. Explicit callback termination keeps
-its original reason. GDScript runtime errors inside callbacks remain application
-programming errors; return explicit failure for runtime conditions.
+its original reason and the active request kind and frame. GDScript runtime
+errors inside callbacks remain application programming errors. Return explicit
+failure for runtime conditions.
 
 The game owns snapshot format/version, stable checksums, PRNG state and pending
 simulation events. Enabled checksums are exactly 16 bytes in little-endian

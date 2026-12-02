@@ -160,8 +160,9 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   dropRoom = false, dropRoomContinue = false, dropProcess = false, dropProcessMissing = false,
   dropRoomAfterDrop = false, dropRoomBeforeDrop = false, dropOverlap = false, recordingPressure = false, recordingMode = '',
   secondBoundary = '', disableRenderLoop = false, rendered = false, repeatPolls = false, iceMode = '', measurePerformance = false,
-  planReplacement = '', physicalRelay = false }, decodeRelayCarrier = null) {
+  planReplacement = '', physicalRelay = false, relayOnly = false }, decodeRelayCarrier = null) {
   window.fortressPhysicalRelay = physicalRelay;
+  window.fortressPhysicalRelayOnly = relayOnly;
   window.fortressPlanReplacement = planReplacement;
   window.fortressRecordingAsymmetric = recordingMode;
   window.fortressRecordingPressure = recordingPressure;
@@ -229,7 +230,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   };
   let wireOrdinal = 0;
   if (restorePair) evidence.restorationRelay = [];
-  if (physicalRelay) evidence.physicalRelay = { sent: [], received: [], beforeRelease: [], senderSends: [], senderReceived: [] };
+  if (physicalRelay) evidence.physicalRelay = { sent: [], received: [], beforeRelease: [], liveReceived: [], senderSends: [], senderReceived: [] };
   const physicalWindow = () => physicalRelay && window.fortressPhysicalGo && !window.fortressPhysicalRelease;
   const physicalBytes = (samples, bytes) => {
     if (samples.length >= 256) evidence.captureError = true;
@@ -309,9 +310,14 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
       const delivery = decodeRelayCarrier(bytes);
       if (!delivery) return;
       if (physicalRelay) {
-        if (event.isTrusted && window.fortressPhysicalGo && document.body.dataset.fortressPhysicalDone !== 'true') {
+        const recipient = document.body.dataset.fortressUuid?.replaceAll('-', '');
+        if (event.isTrusted && recipient && hex(delivery.envelope.subarray(37, 53)) === recipient
+            && window.fortressPhysicalGo && document.body.dataset.fortressPhysicalDone !== 'true') {
           physicalBytes(evidence.physicalRelay.received, bytes);
-          if (!window.fortressPhysicalRelease) physicalBytes(evidence.physicalRelay.beforeRelease, bytes);
+          if (!window.fortressPhysicalRelease) {
+            physicalBytes(evidence.physicalRelay.beforeRelease, bytes);
+            if (window.fortressPhysicalLive) physicalBytes(evidence.physicalRelay.liveReceived, bytes);
+          }
           if (window.fortressPhysicalSenderRelease) physicalBytes(evidence.physicalRelay.senderReceived, bytes);
         }
         return;
@@ -926,6 +932,7 @@ async function main() {
   const physicalClose = restorePair || process.argv[4] === 'mixed-close';
   const recordingAsymmetric = process.argv[4] === 'recording-asymmetric';
   const physicalRelay = ['relay-physical', 'relay-physical-healthy'].includes(process.argv[4]);
+  const physicalRelayOnly = physicalRelay && process.env.FORTRESS_WEBRTC_RELAY_ONLY === '1';
   if (browserPair.includes('webkit') && (!recordingAsymmetric || browserPair.some(name => name !== 'webkit')))
     throw new Error('WebKit requires an asymmetric recording room with two WebKit endpoints');
   const renderProfile = process.env.FORTRESS_WEBRTC_RENDER_PROFILE || 'default';
@@ -1054,7 +1061,7 @@ async function main() {
             disableRenderLoop: !rendered && browserPair[index % 2] === 'webkit', rendered, dropCorrupt, dropClose, dropAnswer, dropRelay, dropMissing, dropHistoryLost,
             dropDonorProcess, dropCommit, dropSecond, dropRollback, dropForeign,
             dropRoom, dropRoomContinue, dropProcess, dropProcessMissing, dropRoomAfterDrop, dropRoomBeforeDrop, dropOverlap, recordingPressure, recordingMode,
-            secondBoundary, physicalRelay };
+            secondBoundary, physicalRelay, relayOnly: physicalRelay && (count === 2 || physicalRelayOnly) };
           if (iceMode) {
             const iceOptions = { mode: iceMode, configuration: turn.configuration };
             await page.addInitScript({ content: `(${instrument})(${JSON.stringify(options)}); (${instrumentIce})(${JSON.stringify(iceOptions)});` });

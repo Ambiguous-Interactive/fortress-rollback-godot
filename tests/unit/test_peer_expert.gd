@@ -9,6 +9,7 @@ const Fixture = preload("res://tests/unit/test_peer_session.gd")
 const Parity = preload("res://tests/unit/test_driver_peer_parity.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
 const L = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
+const Protocol = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 const Snapshot = preload("res://addons/fortress_rollback/core/snapshot_status.gd")
 
 
@@ -108,18 +109,47 @@ func _callback_failures(context: RefCounted) -> void:
 	for failure: String in ["save", "overflow", "advance", "close"]:
 		var mesh: Dictionary = _build(context)
 		var peer: Peer = mesh.peers[0]
-		var opened: Types.Result = peer.begin_step(1, Fixture.new()._inputs(mesh, 0))
+		var fixture: RefCounted = Fixture.new()
+		if failure == "close":
+			var initial: Types.Result = peer.begin_step(0, fixture._inputs(mesh, 0))
+			context.equal(_consume(peer, mesh.games[0], initial).code, Types.Code.OK, "healthy manual step commits the opening frame")
+		var opened: Types.Result = peer.begin_step(1, fixture._inputs(mesh, 0))
 		var request: Types.Request = opened.batch.next_request()
 		var writer: RefCounted = request.writer
 		var result: Driver.StepResult
 		if failure == "close":
+			var notices: Array[Vector3i] = []
+			var observed: Array[Vector4i] = []
+			var peer_ref: WeakRef = weakref(peer)
+			peer.step_completed.connect(
+				func(code: int, before: int, after: int) -> void:
+					var target: Peer = peer_ref.get_ref()
+					notices.append(Vector3i(code, before, after))
+					observed.append(Vector4i(writer.status(), target.status().failure_frame, target.status().failure_kind, target.poll(1)))
+			)
 			context.equal(peer.close(0), I.Code.INVALID_ARGUMENT, "backdated cancellation preserves the pending request")
+			context.equal(notices, [], "refused close publishes no completion")
 			context.equal(opened.batch.next_request(), request, "refused close leaves active request usable")
+			request.frame = 7
+			request.kind = Types.Kind.ADVANCE
 			context.equal(peer.close(1), I.Code.OK, "explicit close cancels pending manual batch")
 			context.equal(writer.status(), Snapshot.Code.EXPIRED_VIEW, "close expires pending writer")
 			context.equal(opened.batch.next_request(), null, "close expires manual batch")
+			context.equal(notices, [Vector3i(Types.Code.TERMINATED, 1, 1)], "accepted close completes the cancelled batch once")
+			context.equal(observed, [Vector4i(Snapshot.Code.EXPIRED_VIEW, 1, Types.Kind.SAVE, I.Code.BUSY)], "cancellation publishes after expiry with the peer guarded")
+			context.equal(peer.close(1), I.Code.TERMINATED, "closed peer refuses a repeated close")
+			context.equal(notices.size(), 1, "repeated close cannot complete the batch again")
 			context.equal(peer.complete_request(request.batch_id, request.request_id, true).code, Types.Code.STALE_REQUEST, "cancelled request cannot be acknowledged")
 			context.equal(peer.begin_recovery(2).code, Types.Code.TERMINATED, "cancelled peer cannot recover")
+			var remote: Peer = mesh.peers[1]
+			var goodbyes: int = 0
+			for packet: Peer.Packet in peer.drain_outbox():
+				if packet.bytes.decode_u16(6) == Protocol.Kind.GOODBYE:
+					if goodbyes == 0:
+						context.equal(remote.receive(packet.bytes, fixture._id(0), 2), I.Code.OK, "remote accepts the pending-close goodbye")
+					goodbyes += 1
+			context.equal(goodbyes, 3, "pending close sends one goodbye burst")
+			context.equal(remote.status().lifecycle, Types.Lifecycle.TERMINATED, "pending close is observed by the remote peer")
 			continue
 		if failure == "advance":
 			context.equal(_ack(peer, mesh.games[0], request).code, Types.Code.READY, "failure control first saves normally")

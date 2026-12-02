@@ -1891,7 +1891,7 @@
     "fortress:src/input_queue/mod.rs": {
       "applicability": "unknown",
       "port_test_ids": [],
-      "rationale": "The ordinary queue, prediction reentry, and rollback-floor scopes bind pinned behaviors to executed port cases. The rest of the prediction lifecycle, freeze, membership recovery, and formal obligations remain pending at the family level.",
+      "rationale": "Named queue scopes cover ordinary operations, prediction reentry, rollback-floor reclamation, frozen delay, and retained cuts. Other prediction, freeze, membership recovery, and formal obligations remain pending at the family level.",
       "review": {
         "evidence": "docs/input-queue.md#pinned-ordinary-queue-applicability",
         "reviewer": "Codex",
@@ -1958,6 +1958,27 @@
             1523,
             1830,
             2525
+          ],
+          "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
+          "status": "covered"
+        },
+        "frozen-delay-no-op": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::frozen_delay"
+          ],
+          "rationale": "A frozen queue ignores delay requests, including an oversized delay. The original delay, retained actual rows, and exact disconnected value remain unchanged.",
+          "review": {
+            "evidence": "docs/input-queue.md#pinned-frozen-queue-applicability",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            376,
+            380,
+            388,
+            3996,
+            4014
           ],
           "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
           "status": "covered"
@@ -2043,6 +2064,26 @@
             864,
             973,
             4846
+          ],
+          "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
+          "status": "covered"
+        },
+        "retained-freeze-cut": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::released_freeze_cut"
+          ],
+          "rationale": "The transactional freeze uses an exact retained cut row. A physical tag below the retained bound is insufficient. A valid cut repeats the original bytes after the slot disconnects.",
+          "review": {
+            "evidence": "docs/input-queue.md#pinned-frozen-queue-applicability",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            626,
+            817,
+            832,
+            4450
           ],
           "source_sha256": "05313bcbd67562815f36b8d96bdd283b1ad609289320c88fb78f747094417287",
           "status": "covered"

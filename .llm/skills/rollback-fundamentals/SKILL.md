@@ -145,6 +145,7 @@ Observe reentrant control state inside the callback; an outer reset can erase a 
 Destructive event drains share that guard so one completion handler cannot consume cancellation before later handlers observe it.
 Keep a terminated step's result separate from its diagnostic cause. Exercise cancellation with both a dispatch-rejection reason
 and a waiting reason. The recursive attempt remains busy and the outer step publishes its terminal completion.
+Read cancellation metadata from the owned request plan. Manual close expires the active view before emitting the guarded terminal completion.
 Apply callback termination checks to paused validation and checkpoint restoration too.
 Cancellation retains the exposed playback frame as its first-cause diagnostic; a failed checkpoint restore identifies the attempted cached frame.
 Track their active bounded readers/writers so termination expires them. Recheck the
@@ -200,8 +201,9 @@ publishing its checksum. Finalize late matching inputs without fabricating anoth
 A peer drop changes simulation status even when frozen bytes equal prior predictions; repair
 every simulated frame after the cut. Keep receipt-only replay rows private until mesh confirmation,
 and rewrite their bytes, statuses and checksum coverage when the agreed drop replaces them.
-The final survivor still applies the receipt-raised cut and complete per-slot retained-history checks before freezing any target.
-Removing network agreement does not remove original-history protection.
+Before freezing any target, validate the cut and the first changed simulation frame. A cut at the rollback floor minus one can still be safe with a certified sample.
+Use the queue's retained-read boundary for an uncertified cut. A physically tagged row below that boundary can be obsolete.
+The final survivor still applies the receipt-raised cut and per-slot retained-history checks.
 Carry finalized statuses through spectator publication, authentication, retention and every playback API;
 equal bytes do not imply equal simulation behavior. Use a status-sensitive game and independently
 calculated states to catch a byte-only bridge, and keep historical wire versions frozen.

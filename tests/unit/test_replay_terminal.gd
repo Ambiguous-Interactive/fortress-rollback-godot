@@ -259,7 +259,8 @@ func _lifetime(context: RefCounted) -> void:
 		var result: Driver.StepResult = driver.call("capture_replay_boundary")
 		var expected: int = [Types.Code.CALLBACK_FAILED, Types.Code.SNAPSHOT_FAILED, Types.Code.TERMINATED, Types.Code.OK][action]
 		context.equal(result.code, expected, "capture preserves callback failure or success")
-		context.equal(result.failure_kind, Types.Kind.SAVE if action < 2 else -1, "capture failure identifies actual SAVE")
+		context.equal(result.failure_kind, Types.Kind.SAVE if action < 3 else -1, "failed or cancelled capture identifies its SAVE")
+		context.equal(result.failure_frame, 0 if action < 3 else -1, "failed or cancelled capture reports the saved boundary")
 		context.equal(session.status().current_frame, 0, "failed capture never advances")
 		context.equal(session.replay().checksum(0).size(), 16 if action == 3 else 0, "only completed SAVE publishes terminal evidence")
 		context.equal(game.retained_writer.write_bytes(PackedByteArray([1])), Writer.Code.EXPIRED_VIEW, "capture writer expires after every outcome")

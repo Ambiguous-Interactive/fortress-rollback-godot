@@ -32,6 +32,9 @@ ARCHIVE_GET = re.compile(r'GET (https?://\S+)(?:[ \t]+- .*)?[ \t]*')
 PACKAGE_VERSION = re.compile(r'(?<![A-Za-z0-9_@/.+-])(@[a-z0-9._-]+/[a-z0-9._-]+@[0-9A-Za-z.+_-]+)(?![A-Za-z0-9_@/.+-])')
 PUBLICATION_ERRORS = {'ETARGET', 'E404'}
 SAFE_NPM_ERRORS = PUBLICATION_ERRORS | {'E401', 'EACCES'}
+# npm defaults to a five-minute fetch timeout. Keep each registry GET's two
+# retries inside a full 120-second command window, including the backoff.
+NPM_FETCH_LIMITS = ('--fetch-timeout=25000', '--fetch-retries=2', '--fetch-retry-mintimeout=1000', '--fetch-retry-maxtimeout=3000')
 PHASE_UNKNOWN = 'no registry or wrapper postinstall evidence observed'
 PHASE_REGISTRY = 'registry activity observed; wrapper postinstall start unobserved'
 PHASE_POSTINSTALL = 'wrapper postinstall started; completion unobserved'
@@ -505,7 +508,7 @@ class Installer:
 
     def metadata(self, spec, publication=False):
         phase = f'native metadata for {spec}' if publication else 'wrapper metadata'
-        return json.loads(self.command(['npm', 'view', spec, '--json', '--prefer-online'], publication, phase=phase))
+        return json.loads(self.command(['npm', 'view', spec, '--json', '--prefer-online', *NPM_FETCH_LIMITS], publication, phase=phase))
 
     def install(self):
         package, arch = self.args.package, {'amd64': 'x64', 'arm64': 'arm64'}[self.args.arch]
@@ -553,14 +556,14 @@ class Installer:
                     if not parsed or parsed.scheme not in ('http', 'https') or not parsed.hostname or not parsed.path:
                         raise ValueError(f'invalid native archive metadata: {spec}')
                     # npm can return success after silently discarding a missing optional archive.
-                    self.command(['npm', 'cache', 'add', spec, '--prefer-online'],
+                    self.command(['npm', 'cache', 'add', spec, '--prefer-online', *NPM_FETCH_LIMITS],
                                  phase=f'native archive for {spec}', archive=archive)
                 # Frozen exact latest: the release cannot change while readiness or installation retries.
                 # Keep script output off the npm logger's stream so it cannot
                 # splice a fragment onto a lifecycle record.
                 wrapper = package + '@' + version
                 self.command(['npm', 'install', '-g', '--include=optional', '--prefer-offline',
-                              '--foreground-scripts=false', '--loglevel=info', wrapper],
+                              '--foreground-scripts=false', '--loglevel=info', *NPM_FETCH_LIMITS, wrapper],
                              install_specs, phase='global installation', merged=True, wrapper=wrapper, wrapper_archive=wrapper_archive)
                 break
             except PublicationPending as failure:

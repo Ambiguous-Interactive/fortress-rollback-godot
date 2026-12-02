@@ -65,6 +65,7 @@ RUNTIME_SCRIPTS = frozenset({
     'transport/signalfish_webrtc_connection.gd',
     'transport/signalfish_webrtc_multiplayer_peer.gd',
     'transport/signalfish_webrtc_types.gd',
+    'transport/signalfish_websocket_transport.gd',
 })
 
 

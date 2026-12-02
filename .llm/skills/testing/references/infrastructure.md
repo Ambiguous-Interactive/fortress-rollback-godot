@@ -161,7 +161,8 @@ receipt publication. Compare the full fingerprint across tool probes and use its
 Replay formal observations against the persisted projection, configuration and
 log before crediting the reported outcome.
 
-For distributable archives, compare against an explicit required runtime inventory.
+When a runtime file moves into the addon, update the explicit required inventory in
+`scripts/package_addon.py` and run the package builder tests before the full gate.
 A clean import can succeed after an entire optional subsystem was omitted. Delete
 a required subsystem and add an unknown development script as negative controls;
 both must fail before constructing a successful candidate.

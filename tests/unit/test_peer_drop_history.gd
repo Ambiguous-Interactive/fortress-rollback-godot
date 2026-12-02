@@ -26,6 +26,7 @@ func cases() -> PackedStringArray:
 			"matching_frozen_backfill",
 			"conflicting_frozen_backfill",
 			"last_survivor_receipts",
+			"released_cut_refused",
 		]
 	)
 
@@ -34,6 +35,9 @@ func run_case(name: String, context: RefCounted) -> void:
 	_backfill_active = false
 	if name == "last_survivor_receipts":
 		_last_survivor_receipts(context)
+	elif name == "released_cut_refused":
+		for certified: bool in [false, true]:
+			_released_cut_refused(context, certified)
 	elif name == "pending_drop_holds_gossip_confirmation":
 		_pending_drop_holds_gossip_confirmation(context)
 	elif name in ["matching_frozen_backfill", "conflicting_frozen_backfill"]:
@@ -43,6 +47,48 @@ func run_case(name: String, context: RefCounted) -> void:
 	else:
 		_rejected_freeze(context, name.begins_with("certified"))
 	context.finish()
+
+
+# Value: protects=expert drop cuts require retained actual history; fails_when=a discarded physical tag authorizes a freeze;
+# why_new=below-confirmation tests reject before testing retention; seam=none
+func _released_cut_refused(context: RefCounted, certified: bool) -> void:
+	var config: Config = Config.new()
+	config.sync_test = false
+	config.check_distance = 0
+	config.max_prediction_frames = 0
+	config.queue_capacity = 4
+	config.local_players = PackedInt32Array([0])
+	config.max_snapshot_bytes = 16
+	config.storage_budget_bytes = 65536
+	var session: Session = Session.new()
+	context.equal(session.configure(config), Types.Code.OK, "configure the external lockstep core")
+	context.equal(session.set_confirmation_limit(-1).code, Types.Code.OK, "wait for the transport to confirm receipts")
+	var fixture: RefCounted = Basic.new()
+	for frame: int in range(3):
+		fixture._advance(context, session, frame, PackedByteArray([frame + 1]))
+	context.equal(session.status().confirmed_frame, -1, "the mesh has not yet confirmed the simulated rows")
+	context.equal(session.retained_input_range(1), PackedInt64Array([2, 2]), "older actual rows were released before a ring wrap")
+	context.equal(session.validate_player_freeze(1, 1), Types.Code.HISTORY_UNAVAILABLE, "preflight refuses a cut before recoverable simulation")
+	var code: int = session.freeze_player_with_value(1, 1, PackedByteArray([2])) if certified else session.freeze_player(1, 1)
+	context.equal(code, Types.Code.HISTORY_UNAVAILABLE, "a cut before recoverable simulation cannot freeze the slot")
+	context.equal(session.frozen_frame(1), -1, "rejection keeps the player active")
+	context.equal(session.status().pending_rollback_frame, -1, "a refused cut cannot invalidate simulated state")
+	if certified:
+		for frame: int in range(3, 7):
+			context.equal(session.receive_input(1, frame, PackedByteArray([frame + 1])).code, Types.Code.OK, "later receipts wrap the queue")
+		context.equal(session.retained_input(1, 2).is_empty(), true, "the last simulated row can also be released")
+		context.equal(session.freeze_player(1, 2), Types.Code.HISTORY_UNAVAILABLE, "a released cut requires the certified value")
+	var accepted: int = session.freeze_player_with_value(1, 2, PackedByteArray([3])) if certified else session.freeze_player(1, 2)
+	context.equal(accepted, Types.Code.OK, "a cut at the last simulated frame still works")
+	context.equal(session.submit_local_input(0, 3, PackedByteArray([7])).code, Types.Code.OK, "submit the next surviving sample")
+	var result: Types.Result = session.begin_advance()
+	context.equal(result.code, Types.Code.READY, "the allowed freeze continues lockstep")
+	if result.batch != null:
+		var request: RefCounted = result.batch.next_request()
+		context.equal(request.kind, Types.Kind.ADVANCE, "the allowed freeze needs no correction")
+		context.equal(request.inputs.read(1).status, Queue.Status.DISCONNECTED, "the accepted cut disconnects the slot")
+		context.equal(request.inputs.read(1).bytes, PackedByteArray([3]), "the disconnected row repeats the retained cut bytes")
+		context.equal(session.complete_request(request.batch_id, request.request_id, true).code, Types.Code.OK, "complete the continued step")
 
 
 # Value: protects=the pending drop holds public confirmation; fails_when=new receipt gossip exposes an uncommitted row;
