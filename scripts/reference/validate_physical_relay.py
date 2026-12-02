@@ -84,9 +84,11 @@ def ownership(room, socket, trigger):
         enqueue, poll, caller = [events(room, page, stage) for stage in ('enqueue', 'poll', 'caller')]
         require(enqueue and poll and caller, 'sender ownership trace is empty')
         if uuid == trigger['sender']:
-            original = [e for e in enqueue if e['values'][3] == trigger['envelope']]
-            require(original and all(e['values'][0] == 0 and e['values'][4] > 0 and e['values'][2] == trigger['envelope'][114:] for e in original),
-                    'original packet did not pass from caller to adapter')
+            original = one((e['values'] for e in enqueue if e['values'][3] == trigger['envelope']), 'original handoff is ambiguous')
+            target = room['peers'][socket['uuids'].index(trigger['recipient'])]['uuid']
+            identity = hashlib.sha256(target.encode('utf-8')).hexdigest()[:16]
+            require(original[0] == 0 and original[1] == identity and original[2] == trigger['envelope'][114:] and original[4] > 0,
+                    'original packet did not pass from caller to its addressed adapter queue')
         queue_refusals = 0
         for event in enqueue:
             code, _, _, _, packets, size = event['values']
@@ -155,10 +157,18 @@ def corrected_row(room, socket, trigger, message, originals, states):
     require(message['at_ms'] <= accepted < later_hold and room['physicalRelay'][selected]['events'][-1]['at'] < later_hold,
             'physical acceptance overlaps the later synthetic hold')
     advance, loads = [events(room, selected, stage) for stage in ('advance', 'load')]
-    earlier_rows = {row for e in same_link if e['order'] < receipt['order'] for row in input_rows(e['values'][1], originals, sender_slot)}
+    conn_id = payload[40:48]
+    require(conn_id != '00000000', 'held native input lacks its running connection ID')
+    # The native socket decodes at acceptance, appends to one FIFO and hands it to the protocol in order.
+    # Require the old decode reference and the first arrival of each candidate input on that connection.
+    earlier = [e['values'][1] for e in same_link if e['order'] < receipt['order'] and e['values'][1][40:48] == conn_id]
+    earlier_rows = {row for wire in earlier for row in input_rows(wire, originals, sender_slot)}
     require(all((frame, originals[frame][sender_slot]) in earlier_rows for frame in range(trigger['first'])),
             'prior native inputs do not establish the held carrier decode reference')
-    for frame, original in input_rows(payload, originals, sender_slot):
+    held_rows = input_rows(payload, originals, sender_slot)
+    require(held_rows and all(frame in originals and original == originals[frame][sender_slot] for frame, original in held_rows),
+            'held bytes do not decode to the original input batch')
+    for frame, original in held_rows:
         if frame not in originals or original != originals[frame][sender_slot] or (frame, original) in earlier_rows:
             continue
         prior = next((e for e in reversed(advance) if e['order'] < receipt['order'] and e['values'][0] == frame), None)
@@ -171,12 +181,15 @@ def corrected_row(room, socket, trigger, message, originals, states):
             continue
         load = next((e for e in reversed(loads) if receipt['order'] < e['order'] < after['order']), None)
         if load and load['values'][1] and load['values'][0] <= frame:
-            newer = [input_rows(e['values'][1], originals, sender_slot) for e in same_link if receipt['order'] < e['order'] < load['order']]
+            newer = [input_rows(e['values'][1], originals, sender_slot) for e in same_link
+                     if receipt['order'] < e['order'] < load['order'] and e['values'][1][40:48] == conn_id]
             if any((frame, original) in coverage and coverage[0][0] < trigger['first'] for coverage in newer):
                 continue
             early_prefix(room, originals, states, max(24, frame + 1))
             return {'frame': frame, 'predicted': predicted, 'original': original, 'predicted_ms': prior['at'], 'native_ms': accepted,
                     'browser_message_to_native_ms': accepted - message['at_ms'],
+                    'original_native_order': receipt['order'], 'load_order': load['order'], 'corrected_order': after['order'],
+                    'later_fifo_copies_before_load': sum((frame, original) in rows for rows in newer),
                     'load_ms': load['at'], 'load_boundary': load['values'][0], 'corrected_ms': after['at'], 'synthetic_hold_ms': later_hold}
     raise ValueError('no corrective LOAD and confirmed ADVANCE from the held original')
 
@@ -207,6 +220,23 @@ def native_event(room, socket, row):
     return page, accepted
 
 
+def page_upper_clock(room, page):
+    arm = room['postRelease'][page]['hold_armed']
+    return arm['controller_ms'] - arm['page_ms'] + 2
+
+
+def proxy_message_interval(room, page, proxy, message):
+    received = room['relayReceive']
+    lower = max(packet['inlet_ms'] - row['message'][0]['at_ms'] for row in received['rows']
+                if len(row['proxy']) == len(row['message']) == 1 and row['message'][0]['decoded']
+                for packet in row['proxy'] if received['sockets'][packet['socket']]['page_index'] == page
+                and packet['carrier_sha256'] == row['message'][0]['carrier_sha256']) - 2
+    upper = page_upper_clock(room, page)
+    require(lower <= upper, 'browser and proxy clock bounds disagree')
+    delta = message['at_ms'] - proxy['outlet_ms']
+    return [lower + delta, upper + delta]
+
+
 def healthy_link(room, socket, joined):
     target = socket['uuids'][socket['selectedIndex']]
     start, stop = socket['start'], socket['stop']
@@ -229,17 +259,20 @@ def healthy_link(room, socket, joined):
         # Receipt of the page's later hold marker gives an upper bound in the proxy's clock.
         # Allow for Chromium page timer precision on the shared Linux monotonic clock.
         arm = room['postRelease'][page]['hold_armed']
-        latest = arm['controller_ms'] - (arm['page_ms'] - native['at_ms']) + 2
+        latest = page_upper_clock(room, page) + native['at_ms']
         if native['at_ms'] >= arm['page_ms'] or not proxy['inlet_ms'] <= latest <= stop:
             continue
         key = (row['sender'], row['recipient'])
         coverage.setdefault(key, []).append((proxy['inlet_ms'], latest, row['envelope_sha256']))
     for (sender, recipient), observations in coverage.items():
-        first, last = min(observations), max(observations)
-        if first[0] <= start + third and last[0] >= stop - third:
+        observations.sort()
+        first, last = observations[0], observations[-1]
+        early = min(observations, key=lambda item: item[1])
+        if first[0] <= start + third and last[0] >= stop - third and last[0] - early[1] >= 30:
             timing_fields = ('proxy_inlet_ms', 'native_at_most_ms', 'envelope_sha256')
-            return {'sender': sender, 'recipient': recipient, 'first': dict(zip(timing_fields, first)), 'last': dict(zip(timing_fields, last)),
-                    'native_acceptances': len(observations)}
+            gaps = [early[1] - start, stop - last[0], *(right[1] - left[0] for left, right in zip(observations, observations[1:]))]
+            return {'sender': sender, 'recipient': recipient, 'first': dict(zip(timing_fields, early)), 'last': dict(zip(timing_fields, last)),
+                    'native_acceptances': len(observations), 'native_acceptance_gap_upper_bound_ms': max(gaps)}
     raise ValueError('no unaffected directed link serviced inputs across the physical hold')
 
 
@@ -256,7 +289,7 @@ def prove(room, socket, selected, history):
     require(any(at > socket['stop'] and peer['proxyKernel'] and peer['proxyKernel']['receive'] == 0 and not peer['forwarding']
                 for at, peer in samples), 'selected physical queue did not drain')
 
-    joined, proxy, browser, native = carrier(room, socket, trigger)
+    joined, proxy, browser, _ = carrier(room, socket, trigger)
     require(proxy['inlet_ms'] <= socket['start'] <= socket['stop'] <= proxy['outlet_ms'], 'original proxy write was outside the physical hold')
     healthy = healthy_link(room, socket, joined)
 
@@ -272,9 +305,30 @@ def prove(room, socket, selected, history):
             'server_queue_residence_us': (dequeue['at_ns'] - dequeue['enqueued_at_ns']) / 1000,
             'server_dequeue_to_write_us': (write['at_ns'] - dequeue['at_ns']) / 1000,
             'proxy_inlet_to_outlet_ms': proxy['outlet_ms'] - proxy['inlet_ms'], 'unaffected_link': healthy,
+            'proxy_outlet_to_browser_ms_bounds': proxy_message_interval(room, selected, proxy, browser),
             'positive_tcp_sample_span_ms': queued[-1][0] - queued[0][0],
             'envelope_sha256': trigger['envelope_sha256'], 'carrier_sha256': trigger['carrier_sha256'],
             'ownership': ownership(room, socket, trigger), 'correction': corrected_row(room, socket, trigger, browser, *history)}
+
+
+def matching_healthy_carrier(room, socket, sender_page, frame, rows):
+    selected = socket['selectedIndex']
+    sender, recipient = socket['uuids'][sender_page], socket['uuids'][selected]
+    sender_slot = room['peers'][sender_page]['slot']
+    original = rows[frame][sender_slot]
+    envelopes = {digest_hex(e['values'][3]): e['values'][3] for e in events(room, sender_page, 'enqueue')
+                 if e['values'][0] == 0 and (frame, original) in input_rows(e['values'][2], rows, sender_slot)}
+    candidates = [(received['message'][0]['at_ms'], received) for received in room['relayReceive']['rows']
+                  if received['sender'] == sender and received['recipient'] == recipient and received['envelope_sha256'] in envelopes
+                  and len(received['proxy']) == len(received['message']) == 1]
+    require(candidates, 'healthy link lacks the original corrected input in matching seats')
+    _, receipt = min(candidates, key=lambda candidate: candidate[0])
+    trigger = {**receipt, 'envelope': envelopes[receipt['envelope_sha256']], 'carrier_sha256': receipt['proxy'][0]['carrier_sha256']}
+    _, proxy, browser, native = carrier(room, socket, trigger)
+    return trigger, {'sender_page': sender_page, 'recipient_page': selected, 'frame': frame, 'envelope_sha256': trigger['envelope_sha256'],
+                     'carrier_sha256': proxy['carrier_sha256'], 'proxy_inlet_to_outlet_ms': proxy['outlet_ms'] - proxy['inlet_ms'],
+                     'proxy_outlet_to_browser_ms_bounds': proxy_message_interval(room, selected, proxy, browser),
+                     'browser_message_to_native_ms': native['at_ms'] - browser['at_ms']}
 
 
 def rejects(room, socket, selected, rows, reason):
@@ -314,14 +368,12 @@ def main():
     misbound = {**held_room, 'relayReceive': {**held_room['relayReceive'], 'sockets': proxy_sockets}}
     rejects(misbound, held_socket, selected, held_rows, wrong_socket)
     early_prefix(healthy_room, *healthy_rows, 24)
-    _, healthy_proxy, healthy_browser, healthy_native = carrier(healthy_room, healthy_socket, healthy_socket['trigger'])
-    healthy_carrier = {'envelope_sha256': healthy_socket['trigger']['envelope_sha256'], 'carrier_sha256': healthy_proxy['carrier_sha256'],
-                       'proxy_inlet_to_outlet_ms': healthy_proxy['outlet_ms'] - healthy_proxy['inlet_ms'],
-                       'browser_message_to_native_ms': healthy_native['at_ms'] - healthy_browser['at_ms']}
+    sender_page = held_socket['uuids'].index(held_socket['trigger']['sender'])
+    healthy_trigger, healthy_carrier = matching_healthy_carrier(healthy_room, healthy_socket, sender_page, observed['correction']['frame'], healthy_rows[0])
     print(json.dumps({'engine': held['engine'], 'browser': held_room['browser_peers'][0]['version'], 'native_source': held['source_revision'],
                       'confirmed_frames': [healthy_room['compared_frames'], held_room['compared_frames']],
                       'controls': [no_hold, wrong_seat, wrong_socket], 'healthy_carrier': healthy_carrier,
-                      'healthy_ownership': ownership(healthy_room, healthy_socket, healthy_socket['trigger']), **observed}, indent=2))
+                      'healthy_ownership': ownership(healthy_room, healthy_socket, healthy_trigger), **observed}, indent=2))
 
 
 if __name__ == '__main__':

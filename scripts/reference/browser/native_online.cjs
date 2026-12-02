@@ -2381,7 +2381,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
           && window.fortressNative.confirmed >= 28, null, WARMUP_WAIT_MS)));
         await boundedRoom(async () => {
           const original = await physical.verifyDrained();
-          await wait(pages[original.page], receipt => window.fortressPhysical.receivedOriginal(receipt), original, DIAGNOSTIC_MS);
+          await wait(pages[original.page], receipt => window.fortressPhysical.observedOriginalRecovery(receipt), original, DIAGNOSTIC_MS);
         }, DIAGNOSTIC_MS, 'physical relay window');
         physicalRelay = await Promise.all(pages.map(page => page.evaluate(() => window.fortressPhysical.finish())));
         assert.ok(physicalRelay.every(sample => !sample.overflow && sample.events.length));

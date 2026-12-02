@@ -111,7 +111,7 @@ function createPhysicalRelay(mode, socketAddress, relayProxy, reportFailure) {
         if (index > 0) await pause(SAMPLE_INTERVAL_MS);
         sample();
       }
-      return { page: SELECTED_PAGE, sender: trigger.sender, payload: trigger.envelope.slice(114) };
+      return { page: SELECTED_PAGE, sender: trigger.sender, payload: trigger.envelope.slice(114), first: trigger.first, held: mode === 'held' };
     },
     waitClosed: () => allClosed,
     snapshot() {
@@ -138,9 +138,12 @@ function instrumentPhysicalRelay() {
     native: (...values) => record('native', values),
     load: (...values) => record('load', values),
     advance: (...values) => record('advance', values),
-    receivedOriginal({ sender, payload }) {
-      return events.some(({ stage, values }) => stage === 'native' && values[2] === 0
+    observedOriginalRecovery({ sender, payload, first, held }) {
+      const accepted = events.findIndex(({ stage, values }) => stage === 'native' && values[2] === 0
         && values[0].replaceAll('-', '') === sender && values[1] === payload);
+      if (accepted < 0) return false;
+      const load = held ? events.findIndex(({ stage, values }, index) => index > accepted && stage === 'load' && values[1]) : accepted;
+      return load >= 0 && events.some(({ stage, values }, index) => index > load && stage === 'advance' && values[0] >= first);
     },
     finish() { active = false; return { events, overflow }; },
   };
