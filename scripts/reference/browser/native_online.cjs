@@ -2049,6 +2049,7 @@ async function leaveWithReceipt(page, trace) {
 }
 
 async function run(root, endpoint, mode, players, browserPair, control) {
+  const failures = [];
   const reviewedRevision = 'd124c89080004d96971a629bb0427056ee1805e3';
   const sourceRevision = process.env.FORTRESS_NATIVE_SOURCE_REVISION ?? require('../../../docs/reference/pins.json').sources.fortress.revision;
   const wireVersion = new Map([[reviewedRevision, 2], ['25e8020d1a5fd40c4f16b37f97b5ec5329a8566d', 6]]).get(sourceRevision);
@@ -2082,7 +2083,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
   if (traceChromiumSocket && !readRelayServer) throw new Error('Chromium socket tracing requires a relay trace server');
   if (traceFirefoxFrames && !readRelayServer) throw new Error('Firefox frame tracing requires a relay trace server');
   const relayProxy = readRelayServer ? createRelayProxyTrace(traceBrowserReceive ? proxySocketAddress : undefined) : undefined;
-  const physical = physicalRelayMode && createPhysicalRelay(physicalRelayMode, proxySocketAddress, relayProxy);
+  const physical = physicalRelayMode && createPhysicalRelay(physicalRelayMode, proxySocketAddress, relayProxy, error => failures.push(error));
   const mixed = startup || liveClose || recovery;
   const route = mixed ? 'mesh' : mode;
   const traceWarmup = route === 'relay' && players === 8;
@@ -2108,7 +2109,6 @@ async function run(root, endpoint, mode, players, browserPair, control) {
   const departureErrors = [];
   const departureCommands = [];
   const relayHistory = postRelease && Array(players).fill(null);
-  const failures = [];
   const browsers = [];
   const browserPeers = [];
   const firefoxObservers = [];
@@ -2379,7 +2379,10 @@ async function run(root, endpoint, mode, players, browserPair, control) {
         phase = 'physical relay recovery';
         await Promise.all(pages.map(page => wait(page, () => window.fortressNative.state === 'playing'
           && window.fortressNative.confirmed >= 28, null, WARMUP_WAIT_MS)));
-        await boundedRoom(() => physical.verifyDrained(), DIAGNOSTIC_MS, 'physical relay window');
+        await boundedRoom(async () => {
+          const original = await physical.verifyDrained();
+          await wait(pages[original.page], receipt => window.fortressPhysical.receivedOriginal(receipt), original, DIAGNOSTIC_MS);
+        }, DIAGNOSTIC_MS, 'physical relay window');
         physicalRelay = await Promise.all(pages.map(page => page.evaluate(() => window.fortressPhysical.finish())));
         assert.ok(physicalRelay.every(sample => !sample.overflow && sample.events.length));
       }

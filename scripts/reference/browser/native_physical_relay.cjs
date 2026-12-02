@@ -21,7 +21,7 @@ function readTcpQueues() {
   return (local, remote) => records.get(`${local}/${remote}`) ?? null;
 }
 
-function createPhysicalRelay(mode, socketAddress, relayProxy) {
+function createPhysicalRelay(mode, socketAddress, relayProxy, reportFailure) {
   assert.ok(['healthy', 'held'].includes(mode) && process.platform === 'linux');
   const sockets = new Map();
   const samples = [];
@@ -84,17 +84,26 @@ function createPhysicalRelay(mode, socketAddress, relayProxy) {
       assert.ok(uuids.length === SEATS && new Set(uuids).size === SEATS);
     },
     forward(upstream, socket, request) {
-      const address = socketAddress(request, socket);
-      const page = address.page_index;
-      assert.ok(Number.isInteger(page) && page >= 0 && page < SEATS && !sockets.has(page));
-      assert.equal(upstream.readableHighWaterMark, STREAM_HIGH_WATER_MARK);
-      const selected = page === SELECTED_PAGE;
-      const inlet = relayProxy.open(address, selected ? inspect : undefined);
-      const forwarding = traceProxyWrites(upstream, socket, inlet, selected ? hold : undefined, STREAM_HIGH_WATER_MARK);
-      const link = { index: page, local: upstream.localPort, upstream: upstream.remotePort, upstream_closed: false, browser_closed: false };
-      sockets.set(page, { link, upstream, forwarding });
-      upstream.once('close', () => closeLink(link, 'upstream_closed'));
-      socket.once('close', () => closeLink(link, 'browser_closed'));
+      try {
+        const address = socketAddress(request, socket);
+        const page = address.page_index;
+        assert.ok(Number.isInteger(page) && page >= 0 && page < SEATS && !sockets.has(page));
+        assert.equal(upstream.readableHighWaterMark, STREAM_HIGH_WATER_MARK);
+        const selected = page === SELECTED_PAGE;
+        const inlet = relayProxy.open(address, selected ? inspect : undefined);
+        const forwarding = traceProxyWrites(upstream, socket, inlet, selected ? events => hold(events).catch(error => {
+          reportFailure(error);
+          throw error;
+        }) : undefined, STREAM_HIGH_WATER_MARK);
+        const link = { index: page, local: upstream.localPort, upstream: upstream.remotePort, upstream_closed: false, browser_closed: false };
+        sockets.set(page, { link, upstream, forwarding });
+        upstream.once('close', () => closeLink(link, 'upstream_closed'));
+        socket.once('close', () => closeLink(link, 'browser_closed'));
+      } catch (error) {
+        reportFailure(error);
+        upstream.destroy();
+        socket.destroy();
+      }
     },
     async verifyDrained() {
       await finished;
@@ -102,6 +111,7 @@ function createPhysicalRelay(mode, socketAddress, relayProxy) {
         if (index > 0) await pause(SAMPLE_INTERVAL_MS);
         sample();
       }
+      return { page: SELECTED_PAGE, sender: trigger.sender, payload: trigger.envelope.slice(114) };
     },
     waitClosed: () => allClosed,
     snapshot() {
@@ -128,6 +138,10 @@ function instrumentPhysicalRelay() {
     native: (...values) => record('native', values),
     load: (...values) => record('load', values),
     advance: (...values) => record('advance', values),
+    receivedOriginal({ sender, payload }) {
+      return events.some(({ stage, values }) => stage === 'native' && values[2] === 0
+        && values[0].replaceAll('-', '') === sender && values[1] === payload);
+    },
     finish() { active = false; return { events, overflow }; },
   };
 }

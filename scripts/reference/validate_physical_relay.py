@@ -51,7 +51,7 @@ def room_receipt(path, mode):
 def events(room, page, stage):
     sample = room['physicalRelay'][page]
     require(not sample['overflow'], 'physical service trace overflowed')
-    return [event for event in sample['events'] if event['stage'] == stage]
+    return [{**event, 'order': order} for order, event in enumerate(sample['events']) if event['stage'] == stage]
 
 
 def authored_rows(room):
@@ -62,14 +62,19 @@ def authored_rows(room):
     states = expected_states(histories, frames + 1)
     rows = dict(enumerate(zip(*histories)))
     for peer in slots:
-        early = {event['values'][0]: event['values'] for event in events(room, peer['index'], 'advance')}
         for frame in range(frames):
             require(tuple(peer['rows'][str(frame)]) == rows[frame] and peer['snapshots'][str(frame + 1)] == states[frame + 1],
                     f'confirmed state differs from the original schedule at frame {frame}')
-            if frame < 24:
-                _, row, _, state = early[frame]
-                require(tuple(json.loads(row)) == rows[frame] and state == states[frame + 1], f'physical recovery prefix differs at frame {frame}')
-    return rows
+    return rows, states
+
+
+def early_prefix(room, rows, states, count):
+    require(count <= room['compared_frames'], 'physical correction exceeds confirmed history')
+    for peer in room['peers']:
+        early = {event['values'][0]: event['values'] for event in events(room, peer['index'], 'advance')}
+        for frame in range(count):
+            _, row, _, state = early[frame]
+            require(tuple(json.loads(row)) == rows[frame] and state == states[frame + 1], f'physical recovery prefix differs at frame {frame}')
 
 
 def ownership(room, socket, trigger):
@@ -83,28 +88,23 @@ def ownership(room, socket, trigger):
             require(original and all(e['values'][0] == 0 and e['values'][4] > 0 and e['values'][2] == trigger['envelope'][114:] for e in original),
                     'original packet did not pass from caller to adapter')
         queue_refusals = 0
-        for index, event in enumerate(enqueue):
-            code, recipient, payload, _, packets, size = event['values']
+        for event in enqueue:
+            code, _, _, _, packets, size = event['values']
             require(0 <= packets <= 128 and 0 <= size <= 1048576, 'adapter enqueue exceeded the original limit')
-            if code != 0:
-                queue_refusals += 1
-                retained = next((e for e in caller if e['at'] >= event['at'] and e['values'][0] == 'after'), None)
-                retry = enqueue[index + 1] if index + 1 < len(enqueue) else None
-                require(code == BACKPRESSURE and retained and retained['values'][2] == payload and retry and retry['values'][1:3] == [recipient, payload],
-                        'caller refusal lost or changed its original packet')
+            queue_refusals += code != 0
+        send_attempts = 0
         send_refusals = 0
-        for index, event in enumerate(poll):
-            code, _, sent, buffered, packets, size, _, after_packets, after_size, after = event['values']
+        for event in poll:
+            code, _, sent, buffered, packets, size, _, after_packets, after_size, _ = event['values']
             require(0 <= buffered <= 262144 and 0 <= sent <= 8 and 0 <= after_packets <= packets <= 128
                     and 0 <= after_size <= size <= 1048576, 'socket or poll exceeded the original limit')
-            if code == BACKPRESSURE and sent < min(packets, 8):
-                send_refusals += 1
-                retry = poll[index + 1] if index + 1 < len(poll) else None
-                require(after and retry and retry['values'][6] == after, 'adapter refusal lost or changed its original envelope')
-            else:
-                require(code in (0, BACKPRESSURE), 'adapter reported a nonrecoverable result')
+            require(code in (0, BACKPRESSURE) and packets - sent == after_packets, 'adapter changes ownership without reporting a send')
+            send_attempts += sent
+            send_refusals += sent < min(packets, 8)
+        require(not (queue_refusals or send_refusals), 'sender refusal requires an exact destination and retry receipt')
         counts.append({'uuid': uuid, 'caller_peak': max(e['values'][1] for e in caller), 'adapter_peak': max(e['values'][4] for e in poll),
                        'adapter_bytes_peak': max(e['values'][5] for e in poll), 'socket_bytes_peak': max(e['values'][3] for e in poll),
+                       'caller_attempts': len(enqueue), 'adapter_send_attempts': send_attempts,
                        'caller_refusals': queue_refusals, 'adapter_send_refusals': send_refusals})
     return counts
 
@@ -144,7 +144,7 @@ def input_rows(payload, originals, slot):
     return [(start + index, chunk ^ previous) for index, (chunk,) in enumerate(struct.iter_unpack('<I', decoded))]
 
 
-def corrected_row(room, socket, trigger, message, originals):
+def corrected_row(room, socket, trigger, message, originals, states):
     selected = socket['selectedIndex']
     sender_slot = room['peers'][socket['uuids'].index(trigger['sender'])]['slot']
     same_link = [e for e in events(room, selected, 'native') if e['values'][0].replace('-', '') == trigger['sender'] and e['values'][2] == 0]
@@ -155,39 +155,34 @@ def corrected_row(room, socket, trigger, message, originals):
     require(message['at_ms'] <= accepted < later_hold and room['physicalRelay'][selected]['events'][-1]['at'] < later_hold,
             'physical acceptance overlaps the later synthetic hold')
     advance, loads = [events(room, selected, stage) for stage in ('advance', 'load')]
-    earlier_rows = {row for e in same_link if e['at'] < accepted for row in input_rows(e['values'][1], originals, sender_slot)}
+    earlier_rows = {row for e in same_link if e['order'] < receipt['order'] for row in input_rows(e['values'][1], originals, sender_slot)}
+    require(all((frame, originals[frame][sender_slot]) in earlier_rows for frame in range(trigger['first'])),
+            'prior native inputs do not establish the held carrier decode reference')
     for frame, original in input_rows(payload, originals, sender_slot):
         if frame not in originals or original != originals[frame][sender_slot] or (frame, original) in earlier_rows:
             continue
-        prior = next((e for e in reversed(advance) if e['at'] < accepted and e['values'][0] == frame), None)
-        after = next((e for e in advance if e['at'] >= accepted and e['values'][0] == frame), None)
+        prior = next((e for e in reversed(advance) if e['order'] < receipt['order'] and e['values'][0] == frame), None)
+        after = next((e for e in advance if e['order'] > receipt['order'] and e['values'][0] == frame), None)
         if not prior or not after:
             continue
         predicted = json.loads(prior['values'][1])[sender_slot]
-        if json.loads(prior['values'][2])[sender_slot] != 2 or predicted == original or json.loads(after['values'][1])[sender_slot] != original \
-                or json.loads(after['values'][2])[sender_slot] != 1:
+        if json.loads(prior['values'][2])[sender_slot] != 2 or predicted == original or tuple(json.loads(after['values'][1])) != originals[frame] \
+                or json.loads(after['values'][2])[sender_slot] != 1 or after['values'][3] != states[frame + 1]:
             continue
-        load = next((e for e in reversed(loads) if accepted <= e['at'] <= after['at']), None)
+        load = next((e for e in reversed(loads) if receipt['order'] < e['order'] < after['order']), None)
         if load and load['values'][1] and load['values'][0] <= frame:
+            newer = [input_rows(e['values'][1], originals, sender_slot) for e in same_link if receipt['order'] < e['order'] < load['order']]
+            if any((frame, original) in coverage and coverage[0][0] < trigger['first'] for coverage in newer):
+                continue
+            early_prefix(room, originals, states, max(24, frame + 1))
             return {'frame': frame, 'predicted': predicted, 'original': original, 'predicted_ms': prior['at'], 'native_ms': accepted,
+                    'browser_message_to_native_ms': accepted - message['at_ms'],
                     'load_ms': load['at'], 'load_boundary': load['values'][0], 'corrected_ms': after['at'], 'synthetic_hold_ms': later_hold}
     raise ValueError('no corrective LOAD and confirmed ADVANCE from the held original')
 
 
-def prove(room, socket, selected, originals):
-    trigger = socket['trigger']
-    target = socket['uuids'][selected]
-    require(trigger['recipient'] == target, 'selected recipient differs')
-    require(socket['stop'] - socket['start'] >= 80, 'no sustained proxy hold')
+def carrier(room, socket, trigger):
     require(digest_hex(trigger['envelope']) == trigger['envelope_sha256'], 'selected carrier changed its envelope')
-    connection = one((link for link in socket['connections'] if link['index'] == selected), 'no unique selected physical socket')
-    samples = [(sample['at_ms'], peer) for sample in socket['samples'] for peer in sample['sockets'] if peer['page'] == selected]
-    queued = [peer for at, peer in samples if socket['start'] <= at <= socket['stop'] and peer['proxyKernel']
-              and peer['proxyKernel']['receive'] > 0 and peer['forwarding'] > 0 and peer['paused']]
-    require(len(queued) >= 2, 'missing sustained selected physical queue')
-    require(any(at > socket['stop'] and peer['proxyKernel'] and peer['proxyKernel']['receive'] == 0 and not peer['forwarding']
-                for at, peer in samples), 'selected physical queue did not drain')
-
     joined = {stamp(row): row for row in room['relayJoined']['rows']}
     receipt = joined[stamp(trigger)]
     require(receipt['kind'] == 2 and receipt['send'] is not None and len(receipt['ingress']) == len(receipt['write']) == len(receipt['native_accepted']) == 1,
@@ -196,18 +191,74 @@ def prove(room, socket, selected, originals):
     original = one((row for row in received['rows'] if stamp(row) == stamp(trigger)), 'selected browser carrier identity is ambiguous')
     proxy = one(original['proxy'], 'selected proxy carrier identity is ambiguous')
     browser = one(original['message'], 'selected browser message identity is ambiguous')
-    require(proxy['inlet_ms'] <= socket['start'] <= socket['stop'] <= proxy['outlet_ms']
-            and received['sockets'][proxy['socket']]['page_index'] == selected and browser['decoded']
-            and browser['carrier_sha256'] == proxy['carrier_sha256'] == trigger['carrier_sha256'], 'held original did not traverse the selected socket')
-    healthy = []
+    require(received['sockets'][proxy['socket']]['page_index'] == socket['selectedIndex'] and browser['decoded']
+            and browser['carrier_sha256'] == proxy['carrier_sha256'] == trigger['carrier_sha256'], 'original traversed a different socket')
+    _, native = native_event(room, socket, receipt)
+    require(browser['at_ms'] <= native['at_ms'], 'native service precedes the exact browser message')
+    return joined, proxy, browser, native
+
+
+def native_event(room, socket, row):
+    page = socket['uuids'].index(row['recipient'])
+    trace = room['relayWire'][page]
+    require(trace['local'] == row['recipient'], 'native observer has the wrong seated identity')
+    accepted = one((e for e in trace['streams']['native']['input']['events'] if e['ordinal'] in row['native_accepted'] and stamp(e) == stamp(row)),
+                   'original has no unique native acceptance')
+    return page, accepted
+
+
+def healthy_link(room, socket, joined):
+    target = socket['uuids'][socket['selectedIndex']]
+    start, stop = socket['start'], socket['stop']
+    third = (stop - start) / 3
+    coverage = {}
+    received = room['relayReceive']
     for row in received['rows']:
         complete = joined[stamp(row)]
-        if row['kind'] != 2 or target in (row['sender'], row['recipient']) or not complete['native_accepted'] or complete['send'] is None or not complete['write']:
+        if (row['kind'] != 2 or target in (row['sender'], row['recipient']) or len(complete['native_accepted']) != 1
+                or complete['send'] is None or len(complete['ingress']) != 1 or len(complete['write']) != 1
+                or len(row['proxy']) != 1 or len(row['message']) != 1):
             continue
-        if any(packet['outlet_ms'] is not None and socket['start'] <= packet['inlet_ms'] <= packet['outlet_ms'] <= socket['stop']
-               and socket['uuids'][received['sockets'][packet['socket']]['page_index']] == row['recipient'] for packet in row['proxy']):
-            healthy.append(row)
-    require(healthy, 'no independent healthy input traversed two other seated peers')
+        proxy, message = row['proxy'][0], row['message'][0]
+        if (proxy['outlet_ms'] is None or not start <= proxy['inlet_ms'] <= proxy['outlet_ms'] <= stop or not message['decoded']
+                or proxy['carrier_sha256'] != message['carrier_sha256']):
+            continue
+        page, native = native_event(room, socket, complete)
+        if received['sockets'][proxy['socket']]['page_index'] != page or message['at_ms'] > native['at_ms']:
+            continue
+        # Receipt of the page's later hold marker gives an upper bound in the proxy's clock.
+        # Allow for Chromium page timer precision on the shared Linux monotonic clock.
+        arm = room['postRelease'][page]['hold_armed']
+        latest = arm['controller_ms'] - (arm['page_ms'] - native['at_ms']) + 2
+        if native['at_ms'] >= arm['page_ms'] or not proxy['inlet_ms'] <= latest <= stop:
+            continue
+        key = (row['sender'], row['recipient'])
+        coverage.setdefault(key, []).append((proxy['inlet_ms'], latest, row['envelope_sha256']))
+    for (sender, recipient), observations in coverage.items():
+        first, last = min(observations), max(observations)
+        if first[0] <= start + third and last[0] >= stop - third:
+            timing_fields = ('proxy_inlet_ms', 'native_at_most_ms', 'envelope_sha256')
+            return {'sender': sender, 'recipient': recipient, 'first': dict(zip(timing_fields, first)), 'last': dict(zip(timing_fields, last)),
+                    'native_acceptances': len(observations)}
+    raise ValueError('no unaffected directed link serviced inputs across the physical hold')
+
+
+def prove(room, socket, selected, history):
+    trigger = socket['trigger']
+    target = socket['uuids'][selected]
+    require(trigger['recipient'] == target, 'selected recipient differs')
+    require(socket['stop'] - socket['start'] >= 80, 'no sustained proxy hold')
+    connection = one((link for link in socket['connections'] if link['index'] == selected), 'no unique selected physical socket')
+    samples = [(sample['at_ms'], peer) for sample in socket['samples'] for peer in sample['sockets'] if peer['page'] == selected]
+    queued = [(at, peer) for at, peer in samples if socket['start'] <= at <= socket['stop'] and peer['proxyKernel']
+              and peer['proxyKernel']['receive'] > 0 and peer['forwarding'] > 0 and peer['paused']]
+    require(len(queued) >= 2 and queued[-1][0] - queued[0][0] >= 40, 'missing sustained selected physical queue')
+    require(any(at > socket['stop'] and peer['proxyKernel'] and peer['proxyKernel']['receive'] == 0 and not peer['forwarding']
+                for at, peer in samples), 'selected physical queue did not drain')
+
+    joined, proxy, browser, native = carrier(room, socket, trigger)
+    require(proxy['inlet_ms'] <= socket['start'] <= socket['stop'] <= proxy['outlet_ms'], 'original proxy write was outside the physical hold')
+    healthy = healthy_link(room, socket, joined)
 
     server = room['relayServer']['streams']
     ingress, dequeue, write = (one((e for e in server[stage]['input']['events'] if stamp(e) == stamp(trigger)), f'no unique server {stage}')
@@ -215,14 +266,15 @@ def prove(room, socket, selected, originals):
     require(ingress['at_ns'] <= dequeue['enqueued_at_ns'] <= dequeue['at_ns'] <= write['at_ns'] and write['actual_recipient'] == target,
             'server queue timing or write recipient differs')
     return {'selected_uuid': target, 'proxy_tcp_ports': [connection['local'], connection['upstream']],
-            'recipient_tcp_peak_bytes': max(peer['proxyKernel']['receive'] for peer in queued),
-            'server_tcp_peak_bytes': max(peer['serverKernel']['send'] for peer in queued if peer['serverKernel']),
+            'recipient_tcp_peak_bytes': max(peer['proxyKernel']['receive'] for _, peer in queued),
+            'server_tcp_peak_bytes': max(peer['serverKernel']['send'] for _, peer in queued if peer['serverKernel']),
             'server_ingress_to_enqueue_us': (dequeue['enqueued_at_ns'] - ingress['at_ns']) / 1000,
             'server_queue_residence_us': (dequeue['at_ns'] - dequeue['enqueued_at_ns']) / 1000,
             'server_dequeue_to_write_us': (write['at_ns'] - dequeue['at_ns']) / 1000,
-            'proxy_inlet_to_outlet_ms': proxy['outlet_ms'] - proxy['inlet_ms'], 'healthy_input_count': len(healthy),
+            'proxy_inlet_to_outlet_ms': proxy['outlet_ms'] - proxy['inlet_ms'], 'unaffected_link': healthy,
+            'positive_tcp_sample_span_ms': queued[-1][0] - queued[0][0],
             'envelope_sha256': trigger['envelope_sha256'], 'carrier_sha256': trigger['carrier_sha256'],
-            'ownership': ownership(room, socket, trigger), 'correction': corrected_row(room, socket, trigger, browser, originals)}
+            'ownership': ownership(room, socket, trigger), 'correction': corrected_row(room, socket, trigger, browser, *history)}
 
 
 def rejects(room, socket, selected, rows, reason):
@@ -254,10 +306,21 @@ def main():
     held_rows = authored_rows(held_room)
     observed = prove(held_room, held_socket, selected, held_rows)
     no_hold, wrong_seat = 'no sustained proxy hold', 'selected recipient differs'
+    wrong_socket = 'original traversed a different socket'
     rejects(healthy_room, healthy_socket, selected, healthy_rows, no_hold)
     rejects(held_room, held_socket, (selected + 1) % 4, held_rows, wrong_seat)
+    proxy_sockets = [{**entry, 'page_index': (selected + 1) % 4 if entry['page_index'] == selected else entry['page_index']}
+                     for entry in held_room['relayReceive']['sockets']]
+    misbound = {**held_room, 'relayReceive': {**held_room['relayReceive'], 'sockets': proxy_sockets}}
+    rejects(misbound, held_socket, selected, held_rows, wrong_socket)
+    early_prefix(healthy_room, *healthy_rows, 24)
+    _, healthy_proxy, healthy_browser, healthy_native = carrier(healthy_room, healthy_socket, healthy_socket['trigger'])
+    healthy_carrier = {'envelope_sha256': healthy_socket['trigger']['envelope_sha256'], 'carrier_sha256': healthy_proxy['carrier_sha256'],
+                       'proxy_inlet_to_outlet_ms': healthy_proxy['outlet_ms'] - healthy_proxy['inlet_ms'],
+                       'browser_message_to_native_ms': healthy_native['at_ms'] - healthy_browser['at_ms']}
     print(json.dumps({'engine': held['engine'], 'browser': held_room['browser_peers'][0]['version'], 'native_source': held['source_revision'],
-                      'confirmed_frames': [healthy_room['compared_frames'], held_room['compared_frames']], 'controls': [no_hold, wrong_seat],
+                      'confirmed_frames': [healthy_room['compared_frames'], held_room['compared_frames']],
+                      'controls': [no_hold, wrong_seat, wrong_socket], 'healthy_carrier': healthy_carrier,
                       'healthy_ownership': ownership(healthy_room, healthy_socket, healthy_socket['trigger']), **observed}, indent=2))
 
 

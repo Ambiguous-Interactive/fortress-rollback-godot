@@ -166,11 +166,15 @@ for version in 4.3 4.7.2; do
 done
 ```
 
-The validator binds the selected TCP socket to its seated UUID and the exact
-addressed carrier. It checks caller and adapter ownership, server queue timing,
-and a corrected row before the later input-hold phase. It also compares the
-confirmed snapshots with independently replayed original inputs. Both the
-healthy room and a wrong-seat claim must fail the congestion check.
+The validator binds the proxy socket to its seated UUID and the exact addressed
+carrier. The proxy holds that carrier after reading it. Repeated TCP samples
+measure later bytes queued behind the hold. The validator requires an unaffected
+link to admit input during the hold and measures browser message to native
+admission separately from server queue residence. It counts sender attempts and
+requires zero local refusals for this scenario. It checks the corrective LOAD
+and full ADVANCE snapshot before the later input hold against an independent
+replay of the original inputs. The healthy room, wrong UUID, and wrong proxy
+socket must all fail the congestion check.
 
 The traced run builds the pinned server with receipt hooks on each Godot pin.
 Its build command sets optimization level 1 for the instrumented server crate
