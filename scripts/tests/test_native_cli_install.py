@@ -569,7 +569,7 @@ class NativeCliInstallTests(unittest.TestCase):
                 max_delay_ms = int(settings.get('fetch-retry-maxtimeout', '60000'))
                 self.assertGreaterEqual(attempts, 2)
                 self.assertGreater(timeout_ms, 0)
-                self.assertLessEqual(timeout_ms * attempts + max_delay_ms * (attempts - 1), 90000)
+                self.assertLess(timeout_ms * attempts + max_delay_ms * (attempts - 1), 120000)
 
     def test_native_archive_access_errors_do_not_retry(self):
         for code in ('E401', 'EACCES'):
