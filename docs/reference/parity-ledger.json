@@ -1819,11 +1819,67 @@
       "status": "pending"
     },
     "fortress:src/frame_info.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Rust uses generic optional state and default input values. Godot stores owned game bytes with an explicit frame domain and queue neutral value. Rust trait and formatting contracts stay with the original types.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#frame-records-event-drains-and-checksum-health",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "scopes": {
+        "frame-tagged-input-record": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::delay",
+            "res://tests/unit/test_input_queue.gd::prediction",
+            "res://tests/unit/test_input_queue.gd::validation"
+          ],
+          "rationale": "Frame lookup selects the requested tagged input. Prediction compares bytes for that frame, and the initial input uses the configured neutral value.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#frame-records-event-drains-and-checksum-health",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            39,
+            53,
+            60,
+            72,
+            244,
+            276,
+            291,
+            324
+          ],
+          "source_sha256": "038821be4ce3df3b74ee5bb6769a3e4931b80b86520640cd321ca52593d12cd8",
+          "status": "covered"
+        },
+        "saved-frame-record": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_snapshot_history.gd::validation",
+            "res://tests/unit/test_snapshot_history.gd::ownership"
+          ],
+          "rationale": "Frame-tagged committed game state preserves payload and checksum values. Missing state is distinguishable from a saved empty payload.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#frame-records-event-drains-and-checksum-health",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            13,
+            23,
+            96,
+            114,
+            124,
+            161,
+            172
+          ],
+          "source_sha256": "038821be4ce3df3b74ee5bb6769a3e4931b80b86520640cd321ca52593d12cd8",
+          "status": "covered"
+        }
+      },
+      "status": "intentional-divergence"
     },
     "fortress:src/hash.rs": {
       "applicability": "unknown",
@@ -2779,11 +2835,40 @@
       "status": "pending"
     },
     "fortress:src/sessions/event_drain.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Rust evicts older events in a reserved queue according to priority. The GDScript peer halts on overflow and publishes the reserved diagnostic. GDScript returns owned events as an array rather than a borrowed double-ended iterator.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#frame-records-event-drains-and-checksum-health",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "scopes": {
+        "ordered-peer-event-drain": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_lifecycle.gd::event_capacity"
+          ],
+          "rationale": "The GDScript peer drains its bounded publication in order once. Its reserved overflow diagnostic preserves bounded terminal causes for the caller.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#frame-records-event-drains-and-checksum-health",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            68,
+            125,
+            153,
+            268,
+            315,
+            345,
+            361
+          ],
+          "source_sha256": "5893c0a9d4642eb9fbb84b2cc1f33f04eb65573c6a917d34d97bc96d3ef267e3",
+          "status": "covered"
+        }
+      },
+      "status": "intentional-divergence"
     },
     "fortress:src/sessions/hot_join.rs": {
       "applicability": "unknown",
@@ -2963,11 +3048,39 @@
       "status": "pending"
     },
     "fortress:src/sessions/sync_health.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Rust exposes a per-handle health enum and a mismatch latch that can clear after a confirmed-history rewrite. GDScript reports historical matches by endpoint and halts on an accepted mismatch. Rust enum traits and display formatting remain native.",
+      "review": {
+        "evidence": "docs/reference/INVENTORY.md#frame-records-event-drains-and-checksum-health",
+        "reviewer": "Codex",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "scopes": {
+        "endpoint-checksum-health": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_lifecycle.gd::minimum_mesh_checksums",
+            "res://tests/unit/test_peer_lifecycle.gd::real_desync"
+          ],
+          "rationale": "Matches are attributed to the endpoint that supplied the checksum. An accepted mismatch preserves its frame and both checksum values after the event drain.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#frame-records-event-drains-and-checksum-health",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            37,
+            122,
+            129,
+            144,
+            159
+          ],
+          "source_sha256": "2ea6f901b082206909078d3cd2f207c40e807793a98159e1fb79c636b4f282e2",
+          "status": "covered"
+        }
+      },
+      "status": "intentional-divergence"
     },
     "fortress:src/sessions/sync_test_session.rs": {
       "applicability": "unknown",

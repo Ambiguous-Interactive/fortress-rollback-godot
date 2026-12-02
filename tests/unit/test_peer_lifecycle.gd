@@ -453,8 +453,12 @@ func _report_case(name: String, context: RefCounted) -> void:
 			mesh.peers[0].drain_outbox()
 			mesh.peers[0].poll(1000003)
 			var overflow: Array[Dictionary] = mesh.peers[0].drain_events()
-			context.equal(overflow.size(), 3, "bounded event publication plus one reserved fatal slot")
-			context.equal(overflow.any(func(event: Dictionary) -> bool: return event.kind == "event_capacity_exceeded"), true, "overflow remains visible")
+			context.equal(
+				overflow.map(func(event: Dictionary) -> String: return event.kind),
+				["network_interrupted", "network_resumed", "event_capacity_exceeded"],
+				"the drain keeps publication order and appends the reserved overflow diagnostic"
+			)
+			context.equal(mesh.peers[0].drain_events().size(), 0, "the next drain has no previously published events")
 			context.equal(mesh.peers[0].status().reason, Types.Code.PROTOCOL_FAILED, "event overflow cannot hide correctness")
 			for count: int in [2, 3]:
 				_overflow_timeout(context, count)

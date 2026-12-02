@@ -399,7 +399,9 @@ jobs:
           wait "$preparing"
           trap - EXIT
       - name: Verify transport witnesses on the pinned engine
-        run: python3 scripts/reference/qualification_transport.py --version "${{ matrix.version }}" --part "${{ matrix.part }}"
+        run: >-
+          python3 scripts/reference/qualification_transport.py --version "${{ matrix.version }}" --part "${{ matrix.part }}"
+          --spectator-jobs "${{ matrix.part == 'spectator-late' && '2' || '1' }}"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

@@ -373,11 +373,60 @@ code was available. The server accepted both seats and the remote SDK
 observed both UUIDs. The host still saw one seat when its 15-second
 membership deadline elapsed. Its last poll was 15.020 seconds earlier.
 The viewer timed out at `/room`, and the failed receipt retained both
-logs. The hosted repeat reached every membership boundary. The cause of
-the original timeout remains undetermined.
+logs. This control established the polling signature.
 
-Serial execution remains the CI default. [Issue #629](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/629)
-tracks the room-membership boundary.
+The next unchanged hosted repeat reproduced the Godot 4.3 paired roster
+timeout with a different signature. The host polled 187 times with a
+maximum gap of 248.800 ms. It hit its membership deadline 567 ms before
+the remote requested entry. The server admitted the remote 5 ms after
+the request. Both admissions and SDK join events name the same room,
+and each seat's SDK roster contained only itself. The host had opened
+the room while the remote was still starting.
+[Reproduction and receipt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46779156320/artifacts/15556685431)
+
+The first repair opened both seated pages before requesting a room.
+Its paired Godot 4.3 cells reached the two-seat roster, then stopped
+at the seated relay-plan wait. A hosted Godot 4.7.2 paired repeat
+recorded the later boundary. The remote began waiting at 6.348 seconds.
+The viewer authenticated at 20.620 seconds. The host received an HTTP
+200 for viewer registration at 21.211 seconds and reported observing
+the registration at 21.434 seconds. The remote deadline fell between
+those observations at 21.365 seconds.
+[Seated readiness run](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46780776109) ·
+[Viewer timing trace](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46781393780/artifacts/15557646332)
+
+The browser driver now starts the host, remote and viewer pages before
+requesting a room. It gates room work on SDK authentication and checks
+terminal status when it releases a page or delivers the room code.
+Navigation and all three SDK authentications share one 30-second
+controller deadline. Early pages continue polling under their existing
+55-second watchdog. Attachment, provisioning and relay-plan deadlines
+stay at 15 seconds.
+
+Two local Godot 4.3 controls held the WebAssembly response for one page
+for 17 seconds. The original schedule failed at the roster deadline for
+the remote hold and the first repair failed at the relay-plan deadline
+for the viewer hold. The final schedule passed each case with 48 viewer
+comparisons, both seats confirmed at frame 47, the exact retry checks
+and closed sockets. With the viewer held, admission succeeded at
+20.693 seconds, 0.541 seconds after viewer authentication. With the
+remote held, the full roster followed room join by 100.664 ms.
+[Final hosted comparison](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46782422075)
+
+All four hosted lanes at `9ba04bd4` verified seven room verdicts and six
+cell receipts. The host and both seats matched by room and identity.
+Serial and paired runs restored the same editor, templates, browser and
+npm cache keys within each pin. Paired lanes peaked at six live pages.
+
+| Godot | Serial job (s) | Paired job (s) | Serial witness wall (s) | Paired witness wall (s) | Serial CPU (s) | Paired CPU (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4.3 | 284 | 234 | 245.633 | 198.500 | 144.910 | 180.840 |
+| 4.7.2 | 285 | 191 | 237.415 | 146.987 | 150.490 | 132.280 |
+
+Hosted `spectator-late` now uses width two on both pins. The comparison
+saved 144 seconds of summed job time, with 17.720 more CPU seconds across
+the two witness lanes. The full Reference Baseline timing target remains
+in [#148](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/148).
 
 ## Chromium transport lane balance
 

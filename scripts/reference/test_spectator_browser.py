@@ -415,6 +415,134 @@ require(source).run(signal).catch(error=>{
                     self.assertEqual(observed['lateRPCs'], [], observed['trace'])
                     self.assertIn('runnerFailurePhase', json.loads(result.stdout))
 
+    # Value: protects=participants authenticate before the room handoff; fails_when=host room is created before the remote or viewer can authenticate;
+    # why_new=ordinary browser runs do not require remote startup delay; seam=Playwright double verifies the real controller's commands.
+    @unittest.skipUnless(shutil.which('node'), 'Node is required for seated startup controls')
+    def test_seated_room_handoff_waits_for_startup(self):
+        source = Path(__file__).parent / 'browser/spectator.cjs'
+        stub = """
+const assert=require('node:assert/strict');
+const {EventEmitter}=require('node:events');
+const events=global.events;
+const mode=process.env.SEAT_STARTUP_CASE;
+let signalSiblingStarted,releaseSibling;
+const siblingStarted=new Promise(resolve=>{signalSiblingStarted=resolve;});
+class Page extends EventEmitter {
+  window={};
+  async addInitScript(_script,{role}) {
+    this.role=role;
+    if(mode==='host-rejected' && role==='remote'){
+      signalSiblingStarted();
+      await new Promise(resolve=>{releaseSibling=resolve;});
+    }
+  }
+  async goto() {
+    if(mode==='host-rejected'){
+      if(this.role==='host'){
+        await siblingStarted;
+        throw new Error('host navigation rejected');
+      }
+      if(this.role==='remote') events.push('unexpected remote navigation');
+    }
+    if(this.role==='viewer'){
+      events.push('viewer opened');
+      if(mode==='navigation-stalls') await new Promise(()=>{});
+    }
+  }
+  async waitForFunction(predicate,key) {
+    if(this.role==='remote') {
+      if(mode.startsWith('auth-')) global.startupNow=15000;
+      Object.assign(this.window,mode==='remote-rejected'?{fortressSeatedResult:{passed:false}}:{fortressStartupAuthenticated:true});
+      events.push('remote observed');
+    } else if(this.role==='viewer'){
+      if(!key) {
+        assert.equal(this.window.fortressRoomStart,true);
+        throw global.finished;
+      }
+      if(mode.startsWith('auth-')) global.startupNow=mode==='auth-late'?30000:29999;
+      Object.assign(this.window,mode==='viewer-rejected'?{fortressSpectatorResult:{passed:false}}:{fortressStartupAuthenticated:true});
+      events.push('viewer observed');
+    } else if(key){
+      if(mode==='auth-late') events.push('host polled after startup deadline');
+      Object.assign(this.window,mode==='host-auth-rejected'?{fortressSeatedResult:{passed:false}}:{fortressStartupAuthenticated:true});
+    } else {
+      if(mode==='auth-near-edge') global.startupNow=44000;
+      assert(events.includes('viewer observed'),'host room must wait for the authenticated viewer');
+      assert.equal(this.window.fortressRoomStart,true);
+      this.window.fortressHostedRoom='ABC123';
+      if(mode==='host-terminal-with-room') this.window.fortressSeatedResult={passed:false};
+      events.push('room published');
+    }
+    assert.equal(await this.evaluate(predicate,key),true);
+  }
+  async evaluate(action,...args) {
+    global.window=this.window;
+    const before=this.window.fortressRoomStart;
+    if(this.role==='host' && !before && mode==='host-terminal-before-release') this.window.fortressSeatedResult={passed:false};
+    if(this.role==='remote' && args[0]==='ABC123' && mode==='remote-terminal-before-room') this.window.fortressSeatedResult={passed:false};
+    if(this.role==='viewer' && events.includes('room delivered') && mode==='viewer-terminal-before-room') this.window.fortressSpectatorResult={passed:false};
+    try {
+      const result=action(...args);
+      if(!before && this.window.fortressRoomStart) events.push(this.role+' released');
+      if(this.role==='remote' && args[0]==='ABC123' && this.window.fortressSeatRoom!==undefined) {
+        assert.equal(this.window.fortressSeatRoom,'ABC123');
+        events.push('room delivered');
+      }
+      return result;
+    } finally {delete global.window;}
+  }
+}
+const browser={newContext:async()=>({newPage:async()=>new Page()}),close:async()=>{
+  if(releaseSibling){
+    releaseSibling();
+    await new Promise(resolve=>setImmediate(resolve));
+  }
+  events.push('closed');
+}};
+module.exports={chromium:{launch:async()=>browser}};
+"""
+        script = """
+global.events=[];global.finished=new Error('viewer result wait reached');global.startupNow=0;
+Object.defineProperty(require('node:perf_hooks').performance,'now',{value:()=>global.startupNow});
+if(process.env.SEAT_STARTUP_CASE==='navigation-stalls'){
+  const timer=global.setTimeout;
+  global.setTimeout=(callback,ms,...args)=>timer(callback,ms===30000?5:ms,...args);
+}
+const source=process.argv[1];
+process.argv=['node',source,'http://fixture.invalid','unused'];
+require(source).run(undefined,undefined,{session:'seated',browser_fault:'initial-state'},()=>{}).catch(error=>{
+  process.stdout.write(JSON.stringify({events,reason:error.message}));
+  process.exitCode=1;
+});
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder) / 'playwright.cjs'
+            package.write_text(stub, encoding='utf-8')
+            booted = ['viewer opened']
+            ready = [*booted, 'remote observed', 'viewer observed']
+            room = [*ready, 'host released', 'room published']
+            delivered = [*room, 'room delivered']
+            for case, events, reason in (
+                ('ready', [*delivered, 'viewer released'], 'viewer result wait reached'),
+                ('auth-near-edge', [*delivered, 'viewer released'], 'viewer result wait reached'),
+                ('auth-late', ready, 'Spectator browser authentication deadline exceeded.'),
+                ('navigation-stalls', booted, 'Spectator browser authentication deadline exceeded.'),
+                ('host-auth-rejected', ready, 'Host seat unavailable for room handoff.'),
+                ('remote-rejected', [*booted, 'remote observed'], 'Remote seat unavailable for room handoff.'),
+                ('viewer-rejected', ready, 'Viewer unavailable for room handoff.'),
+                ('host-rejected', booted, 'host navigation rejected'),
+                ('host-terminal-before-release', ready, 'Host seat unavailable for room handoff.'),
+                ('host-terminal-with-room', room, 'Hosted seat did not publish its room.'),
+                ('remote-terminal-before-room', room, 'Remote seat unavailable for room handoff.'),
+                ('viewer-terminal-before-room', delivered, 'Viewer unavailable for room handoff.'),
+            ):
+                with self.subTest(case=case):
+                    environment = {**os.environ, 'FORTRESS_PLAYWRIGHT_PACKAGE': str(package), 'SEAT_STARTUP_CASE': case}
+                    result = subprocess.run(['node', '-e', script, str(source.resolve())], env=environment, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stderr, '')
+                    self.assertEqual(json.loads(result.stdout), {'events': [*events, 'closed'], 'reason': reason})
+
     @unittest.skipUnless(shutil.which('node'), 'Node is required for browser process controls')
     def test_runner_process_rejects_active_request_failure(self):
         source = Path(__file__).parent / 'browser/spectator.cjs'

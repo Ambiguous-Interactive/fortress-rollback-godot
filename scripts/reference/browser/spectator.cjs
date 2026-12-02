@@ -204,12 +204,12 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
   let watchdog;
   const deadline=new Promise(resolve=>{watchdog=setTimeout(()=>{stop(deadlineError);resolve();},70000);});
   // The owner can stop between an awaited result and the next RPC.
-  const wait=async operation=>{
+  const wait=async(operation, recordFailure=error=>failures.push(error))=>{
     const pending=Promise.resolve().then(async()=>{
       checkStopped();
       try {return await operation();}
       catch(error){
-        if(!stopState.retired){failures.push(error);stopState.forwarded=true;}
+        if(!stopState.retired){recordFailure(error);stopState.forwarded=true;}
         throw error;
       }
     });
@@ -229,7 +229,7 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     const acceptanceDelayMs=Number.isSafeInteger(hold) && hold>=1 && hold<=5000 ? hold : 0;
     const viewer={role:'viewer',endpoint:runtime.endpoint,control:runtime.control,viewer_token:runtime.viewer_token,
       browser_fault:fault,acceptanceDelayMs,replacement:runtime.replacement,late_signal:runtime.late_signal,
-      stale_row:runtime.stale_row};
+      stale_row:runtime.stale_row,wait_for_room_start:!!runtime.session};
     await wait(()=>page.addInitScript(installViewerBridge,viewer));
     let replacementPage;
     if(runtime.replacement){
@@ -238,27 +238,68 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     }
     let host,remote,seatWork,roomCode;
     const seatErrors={host:[],remote:[]};
+    const openViewer=()=>page.goto(process.argv[2]+'/index.html');
+    phase='navigation';
     if(runtime.session){
+      const startupBudgetMs=30000;
+      const startupExpires=clock()+startupBudgetMs*1000;
+      const startupError=new Error('Spectator browser authentication deadline exceeded.');
+      const beforeStartupExpiry=()=>{if(clock()>=startupExpires) throw startupError;};
+      const waitForStartup=operation=>wait(()=>{
+        beforeStartupExpiry();
+        return operation();
+      },stop);
       const seating={endpoint:runtime.endpoint,browser_fault:fault,session:runtime.session,
         replacement:runtime.replacement,late_signal:runtime.late_signal,trace_membership:!!membershipOutput};
       const openSeat=async(role,data)=>{
-        const seatContext=await wait(()=>browser.newContext());
-        const seat=await wait(()=>newPage(seatContext));
+        const seatContext=await waitForStartup(()=>browser.newContext());
+        const seat=await waitForStartup(()=>newPage(seatContext));
         observeErrors(seat,seatErrors[role],()=>tearingDown,{requestFailures:seatedRequestFailures[role],phase:()=>phase,
           expectedConsole:message=>phase==='replacement' && role==='host' && controlRejection(message,runtime.control+'/admit',400)});
         observeProgress(seat,role);
-        await wait(()=>seat.addInitScript(installViewerBridge,{...seating,...data,role}));
-        await wait(()=>seat.goto(process.argv[2]+'/index.html'));
+        await waitForStartup(()=>seat.addInitScript(installViewerBridge,{...seating,...data,role}));
+        await waitForStartup(()=>seat.goto(process.argv[2]+'/index.html'));
         return seat;
       };
-      phase='navigation';
-      host=await openSeat('host',{control:runtime.control,key:runtime.key,identity:runtime.identity,host_token:runtime.host_token,stale_row:runtime.stale_row});
+      const hostData={control:runtime.control,key:runtime.key,identity:runtime.identity,host_token:runtime.host_token,stale_row:runtime.stale_row};
+      const authenticated=async(tab,resultKey)=>{
+        await waitForStartup(()=>tab.waitForFunction(key=>window.fortressStartupAuthenticated===true || window[key]!==undefined,resultKey,{timeout:0}));
+        return waitForStartup(()=>tab.evaluate(key=>window.fortressStartupAuthenticated===true && window[key]===undefined,resultKey));
+      };
+      const bootAndAuthenticate=async()=>{
+        [host,remote]=await Promise.all([openSeat('host',hostData),openSeat('remote',{}),waitForStartup(openViewer)]);
+        if(!await authenticated(remote,'fortressSeatedResult')) throw new Error('Remote seat unavailable for room handoff.');
+        if(!await authenticated(page,'fortressSpectatorResult')) throw new Error('Viewer unavailable for room handoff.');
+        if(!await authenticated(host,'fortressSeatedResult')) throw new Error('Host seat unavailable for room handoff.');
+      };
+      let startupWatchdog;
+      const startupTimeout=new Promise(resolve=>{startupWatchdog=setTimeout(()=>{stop(startupError);resolve();},startupBudgetMs);});
+      try {
+        await Promise.race([bootAndAuthenticate(),startupTimeout]);
+        checkStopped();
+        beforeStartupExpiry();
+      } finally {
+        clearTimeout(startupWatchdog);
+      }
+      const releaseRoomStart=(tab,resultKey)=>wait(()=>tab.evaluate(key=>{
+        if(window[key]!==undefined) return false;
+        window.fortressRoomStart=true;
+        return true;
+      },resultKey));
       const waitingForRoom=clock();
+      const hostReleased=await releaseRoomStart(host,'fortressSeatedResult');
+      if(!hostReleased) throw new Error('Host seat unavailable for room handoff.');
       await wait(()=>host.waitForFunction(()=>window.fortressHostedRoom!==undefined || window.fortressSeatedResult!==undefined,null,{timeout:30000}));
-      roomCode=await wait(()=>host.evaluate(()=>window.fortressHostedRoom));
+      roomCode=await wait(()=>host.evaluate(()=>window.fortressSeatedResult===undefined ? window.fortressHostedRoom : undefined));
       sessionSetupUs=clock()-waitingForRoom;
       if(typeof roomCode!=='string' || !roomCode) throw new Error('Hosted seat did not publish its room.');
-      remote=await openSeat('remote',{room_code:roomCode});
+      const roomDelivered=await wait(()=>remote.evaluate(code=>{
+        if(window.fortressSeatedResult!==undefined) return false;
+        window.fortressSeatRoom=code;
+        return true;
+      },roomCode));
+      if(!roomDelivered) throw new Error('Remote seat unavailable for room handoff.');
+      if(!await releaseRoomStart(page,'fortressSpectatorResult')) throw new Error('Viewer unavailable for room handoff.');
       if(!rejection){
         seatWork=serviceSeats(host,remote,seatErrors,wait).then(outcome=>{
           seatedReady=clock();
@@ -267,9 +308,9 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
         // The viewer and the seats both run under the enclosing watchdog.
         seatWork.catch(stop);
       }
+    } else {
+      await wait(openViewer);
     }
-    phase='navigation';
-    await wait(()=>page.goto(process.argv[2]+'/index.html'));
     gameplayStarted=clock();
     if(fault==='viewer-departure'){
       phase='departure';

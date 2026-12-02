@@ -421,6 +421,41 @@ indexed schedule with no fairness assumptions or branching search beyond the
 observed schedule. The receipt binds the trace, checks, model files and tools
 to the run. This check covers the pacing projection of this schedule.
 
+## Frame records, event drains and checksum health
+
+The source families below use the Fortress pin at the top of this inventory.
+The ledger records the GDScript contract separately from the original Rust
+representation. The optional binding still uses the upstream implementation.
+
+| Pinned source family | GDScript contract and evidence |
+| --- | --- |
+| [`frame_info.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/frame_info.rs) | Rust's typed state can have no payload or checksum, and a default cell has the null frame. Godot rejects invalid frame requests and distinguishes an unpublished slot from a published zero-byte save. A save owns its bytes and optional fixed-width checksum. The queue uses configured neutral bytes for the initial input. Its tagged lookup checks the frame, while prediction correction compares the input bytes at the requested frame. |
+| [`event_drain.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/event_drain.rs) | Rust reserves bounded queues, then prefers to evict routine events and preserves survivor order. Its drain borrows the queue and can iterate from either end. The Godot peer preserves publication order and hands callers owned events once. Overflow terminates the match and adds one reserved diagnostic with bounded terminal causes. The native binding drains upstream events internally and projects selected events into its session receipt. |
+| [`sync_health.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/sync_health.rs) | Rust exposes a per-handle enum with pending, matched and divergent states. Its health check can inspect eligible pending reports before the event drain. A latched mismatch can clear when its confirmed history is rewritten. The Godot peer reports verification counts by endpoint. An accepted mismatch terminates advancement and retains the frame and both checksum values in diagnostics after the event is drained. A count is historical and cannot establish current-frame agreement. |
+
+The frame-record scopes use the snapshot `validation` and `ownership` cases
+and the input queue's `delay`, `prediction`, and `validation` cases. The
+Rust traits, formatting, generic payloads and copy semantics stay with the
+upstream types. The [peer lifecycle cases](../../tests/unit/test_peer_lifecycle.gd)
+exercise the event and health scopes through the public peer API:
+
+- `event_capacity` fills a two-entry queue with a real interruption and
+  recovery. A new interruption yields the reserved overflow diagnostic after
+  those two events. The next drain is empty. The same case exercises the
+  bounded terminal causes with one and two remote endpoints.
+- `minimum_mesh_checksums` withholds one endpoint's reports while the other
+  endpoint keeps comparing. Verification from the first endpoint cannot
+  appear under the withheld endpoint's identity.
+- `real_desync` drives a different game checksum on one peer and checks that
+  the terminal diagnosis survives the event drain and changes to a returned copy.
+
+The scoped coverage verifier binds the four common behaviors to named cases.
+A Godot 4.3 control that collected the two ordinary events in reverse order
+failed the publication order assertion in both fresh runs. Unmodified event
+publication passed on Godot 4.3 and 4.7.2. The Rust property and model
+obligations retain their own source families, including confirmed-history
+rewrite and health-state transitions.
+
 ## Scoped wire fixture audit
 
 The pinned Rust decoder accepts protocol v6. The active v6 fixture suite pins
