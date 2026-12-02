@@ -5,6 +5,11 @@ name: Reference Baseline
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      admission_compare:
+        description: Compare serial and paired admission rooms
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,7 +18,7 @@ jobs:
   contracts:
     name: Reference negative controls
     runs-on: ubuntu-24.04
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.admission_compare
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
@@ -24,6 +29,7 @@ jobs:
       - run: make test-oracle
 
   rust:
+    if: ${{ !inputs.admission_compare }}
     name: Pinned Rust reference
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -60,6 +66,7 @@ jobs:
           if-no-files-found: error
 
   ownership:
+    if: ${{ !inputs.admission_compare }}
     name: Native and Chromium snapshot ownership ${{ matrix.version }}${{ matrix.suffix }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -130,6 +137,7 @@ jobs:
           if-no-files-found: error
 
   godot:
+    if: ${{ !inputs.admission_compare }}
     name: Godot ${{ matrix.version }} and Chromium ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -333,7 +341,7 @@ jobs:
           if-no-files-found: error
 
   signalfish:
-    name: SignalFish relay and Chromium WebRTC ${{ matrix.version }} ${{ matrix.part }}
+    name: SignalFish relay and Chromium WebRTC ${{ matrix.version }} ${{ matrix.part }} ${{ inputs.admission_compare && format('width {0}', matrix.width) || '' }}
     needs: server
     runs-on: ubuntu-24.04
     timeout-minutes: 180
@@ -341,7 +349,9 @@ jobs:
       fail-fast: false
       matrix:
         version: ["4.3", "4.7.2"]
-        part: [clean, faults, mixed, mixed-default, mixed-close, departures, admission, spectator-late, online, native]
+        part: ${{ fromJSON(inputs.admission_compare && '["admission"]' ||
+          '["clean","faults","mixed","mixed-default","mixed-close","departures","admission","spectator-late","online","native"]') }}
+        width: ${{ fromJSON(inputs.admission_compare && '[1,2]' || '[1]') }}
         pair: [chromium]
     steps:
       - uses: actions/checkout@v7.0.1
@@ -401,18 +411,18 @@ jobs:
       - name: Verify transport witnesses on the pinned engine
         run: >-
           python3 scripts/reference/qualification_transport.py --version "${{ matrix.version }}" --part "${{ matrix.part }}"
-          --spectator-jobs "${{ matrix.part == 'spectator-late' && '2' || '1' }}"
+          --spectator-jobs "${{ matrix.part == 'spectator-late' && '2' || matrix.width }}"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: signalfish-live-reference-results-${{ matrix.version }}-${{ matrix.part }}
+          name: signalfish-live-reference-results-${{ matrix.version }}-${{ matrix.part }}${{ inputs.admission_compare && format('-width-{0}', matrix.width) || '' }}
           path: .cache/reference/results/
           if-no-files-found: error
 
   qualification:
     name: Verify qualification families
     needs: [contracts, rust, ownership, godot, server, signalfish]
-    if: always()
+    if: always() && !inputs.admission_compare
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
