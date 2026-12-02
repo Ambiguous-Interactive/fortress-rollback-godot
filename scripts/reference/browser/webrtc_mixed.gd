@@ -5,7 +5,7 @@ const Relay = preload("res://addons/fortress_rollback/transport/signalfish_relay
 const Fallback = preload("res://addons/fortress_rollback/transport/signalfish_fallback.gd")
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
 const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
-const Physical = preload("res://webrtc_physical.gd")
+const Physical = preload("webrtc_physical.gd")
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 
 var relay_only: bool = false
