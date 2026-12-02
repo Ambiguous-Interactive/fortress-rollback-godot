@@ -8,6 +8,7 @@ const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd
 const Physical = preload("webrtc_physical.gd")
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 
+var physical: Physical = Physical.new()
 var relay_only: bool = false
 var relay: Relay = Relay.new()
 var fallback: Fallback = Fallback.new()
@@ -46,12 +47,12 @@ var final_input: Dictionary = {}
 
 func configure(host: Node, mode: Object) -> bool:
 	uuid = host.memberships[0].local_uuid()
-	relay_only = host.physical.relay_only
-	if host.physical.enabled: relay = Physical.ObservedRelay.new()
+	relay_only = physical.relay_only
+	if physical.enabled: relay = Physical.ObservedRelay.new()
 	check_residual_pressure = JavaScriptBridge.eval("typeof window.fortressResidualDirectPressure === 'function'")
 	var options: Relay.Options = Relay.Options.new()
 	options.max_packet_bytes = 1024
-	if not host.physical.enabled and not JavaScriptBridge.eval("window.fortressMixedDefault || false"):
+	if not physical.enabled and not JavaScriptBridge.eval("window.fortressMixedDefault || false"):
 		options.max_sends_per_poll = 32
 		options.max_receives_per_poll = 32
 	send_budget = options.max_sends_per_poll
@@ -63,7 +64,7 @@ func configure(host: Node, mode: Object) -> bool:
 		_observe_relay(host)
 		return true
 	var controls: Fallback.Options = Fallback.Options.new()
-	if not host.physical.enabled:
+	if not physical.enabled:
 		controls.fallback_after_us = 50000
 		controls.restore_after_us = 50000
 	if JavaScriptBridge.eval("window.fortressDisableFallback || false"): controls.fallback_after_us = 60000000
@@ -163,12 +164,12 @@ func service(host: Node) -> bool:
 		entry.channels[2].close()
 		physical_closed = true
 	if pending.is_empty(): pending = host.peers[0].drain_outbox()
-	if host.physical.active: host.physical.before_enqueue(self)
+	if physical.active: physical.before_enqueue(self)
 	var enqueue_code: int = -1
 	if not pending.is_empty():
 		enqueue_code = relay.enqueue_batch(pending) if relay_only else fallback.enqueue_batch(pending)
 		if enqueue_code == Relay.Code.OK:
-			if not host.physical.enabled and not host.drop_enabled and host.local_index == 0 and overlap == null and host.peers[0].status().current_frame == 3:
+			if not physical.enabled and not host.drop_enabled and host.local_index == 0 and overlap == null and host.peers[0].status().current_frame == 3:
 				_capture_overlap(host)
 			pending = []
 		elif enqueue_code != Relay.Code.BACKPRESSURE:
@@ -191,7 +192,7 @@ func service(host: Node) -> bool:
 	if host.recording_pressure and retried_inputs.size() < 2 and refused_input.is_empty() and host.peers[0].status().current_frame > 129:
 		blocked_reads = int(JavaScriptBridge.eval("window.fortressRtc.relayPostWrapBlockedReads"))
 	var result: Relay.Result = relay.poll(host.transport_us, host._next_token) if relay_only else fallback.poll(host.transport_us, host._next_token)
-	if host.physical.active: host.physical.poll_observed(host, result, enqueue_code)
+	if physical.active: physical.poll_observed(host, result, enqueue_code)
 	if result.code not in [Relay.Code.OK, Relay.Code.BACKPRESSURE]:
 		host.errors.append("mixed_poll_%d_peer_%d" % [result.code, result.peer_code])
 		return false
