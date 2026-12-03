@@ -114,11 +114,14 @@ Close the editor/game before adding files. Download and verify the optional SDK,
 then install only its addon directory, including its license:
 
 ```sh
-curl -fL https://codeload.github.com/Ambiguous-Interactive/signal-fish-client-godot/tar.gz/a634bf7ee3c19fd81eb66eec56e089f963670d86 -o "$TOOLS_DIR/sdk.tar.gz"
-echo "33187cf315acc5b301cb91255308ba8c31b5297c4c296e07b2aaf24f3d20b93f  $TOOLS_DIR/sdk.tar.gz" | sha256sum -c -
+SDK_URL="$(python3 -c 'import json; print(json.load(open("docs/reference/pins.json"))["sources"]["sdk"]["archive"]["url"])')"
+SDK_SHA256="$(python3 -c 'import json; print(json.load(open("docs/reference/pins.json"))["sources"]["sdk"]["archive"]["digest"])')"
+SDK_ROOT="$(python3 -c 'import json; print(json.load(open("docs/reference/pins.json"))["sources"]["sdk"]["root"])')"
+curl -fL "$SDK_URL" -o "$TOOLS_DIR/sdk.tar.gz"
+echo "$SDK_SHA256  $TOOLS_DIR/sdk.tar.gz" | sha256sum -c -
 tar -xzf "$TOOLS_DIR/sdk.tar.gz" -C "$TOOLS_DIR"
 python3 scripts/reference/online_install.py --project "$EXAMPLE_DIR" \
-  --sdk "$TOOLS_DIR/signal-fish-client-godot-a634bf7ee3c19fd81eb66eec56e089f963670d86"
+  --sdk "$TOOLS_DIR/$SDK_ROOT"
 "$GODOT" --headless --path "$EXAMPLE_DIR" --editor --quit
 ```
 
@@ -588,6 +591,6 @@ cannot change the fresh game, readiness, protocol configuration or message.
 This proves explicit fresh-room recovery after socket outage and server-process
 death and requires a fresh match afterward. Within a live room, the mesh can
 replace a closed direct link on the accepted plan while gameplay continues on
-relay. In-place ICE restart, SDK replans, WAN/NAT/TURN and the full browser matrix
+relay. In-place ICE restart, WAN/NAT/TURN and the full browser matrix
 remain separate acceptance
 cases under [the lifecycle issue](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38).

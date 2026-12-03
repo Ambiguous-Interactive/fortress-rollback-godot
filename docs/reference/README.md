@@ -203,15 +203,21 @@ and the full mesh and lifecycle inventory.
 ### SignalFish server archive review
 
 Server `fc75b0e0` adds an explicit relay-to-mesh promotion for finalized
-rooms. SDK `a634bf7e` lacks the request and result API for that operation.
-Existing native relay gameplay passed at two,
-four, and eight seats on both Godot pins.
+rooms. Native relay gameplay passed at two, four, and eight seats on both
+Godot pins. The archive review records the production paths and controls.
 [Archive report](pin-reviews/server-fc75b0e0622a39d5b1536aae5729b969c18d53ce.json) ·
 [Path evidence](pin-reviews/signalfish-promotion-evidence.md)
 
 ### SignalFish SDK archive review
 
-Keep the SDK pin at `a634bf7ee3c19fd81eb66eec56e089f963670d86` after reviewing
+The [current manifest](pins.json) selects the SDK with a v3 promotion request
+and correlated decision. The online browser matrix exercises the decision
+and keeps using the latest server plan as the routing authority.
+[SDK implementation](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/pull/597)
+
+### Previous SDK archive review
+
+The SDK pin stayed at `a634bf7ee3c19fd81eb66eec56e089f963670d86` after reviewing
 `95efd25218583768737735d7a7831b92ff81a290` on 2026-11-30. The upstream commit
 changes three files in its CI workflow, export script, and test suite. Its
 archive rules export only `addons/`. Both archives contain the same 31 files
@@ -434,7 +440,7 @@ or independent trust proof. Review intentional pin updates together with evidenc
 - [Upstream session interface](https://github.com/wallstop/fortress-rollback/blob/d124c89080004d96971a629bb0427056ee1805e3/src/sessions/session_trait.rs)
 - [Confirmed-state simulation oracle](https://github.com/wallstop/fortress-rollback/blob/d124c89080004d96971a629bb0427056ee1805e3/tests/simulation/harness/oracle.rs)
 - [Handshake runtime-to-model trace contract](https://github.com/wallstop/fortress-rollback/blob/d124c89080004d96971a629bb0427056ee1805e3/specs/tla/traces/sync-handshake-v1/README.md)
-- [Pinned SignalFish Godot SDK](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/tree/a634bf7ee3c19fd81eb66eec56e089f963670d86)
+- [Pinned SignalFish Godot SDK manifest](pins.json)
 - [SignalFish transport fallback contract](https://github.com/Ambiguous-Interactive/signal-fish-server/blob/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1/docs/architecture/transport-fallback.md)
 - [SignalFish delivery and incarnation contract](https://github.com/Ambiguous-Interactive/signal-fish-server/blob/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1/docs/adr/0006-protocol-v3-delivery-reliability.md)
 - [Godot packed-array ownership](https://docs.godotengine.org/en/4.3/classes/class_packedbytearray.html)
