@@ -37,9 +37,9 @@ operation response path. Normal room operations keep their existing
 variants. See [server protocol](https://github.com/Ambiguous-Interactive/signal-fish-server/blob/fc75b0e0622a39d5b1536aae5729b969c18d53ce/docs/protocol.md#correlated-room-operations-v3-only)
 and [server implementation](https://github.com/Ambiguous-Interactive/signal-fish-server/pull/1897).
 
-The installed Godot SDK at `a634bf7ee3c19fd81eb66eec56e089f963670d86`
-has no room-operation sender. Its [closed result list](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/blob/a634bf7ee3c19fd81eb66eec56e089f963670d86/addons/signal_fish/protocol/sf_session_types.gd#L61)
-omits `SessionPromoted`. The unmodified SDK decoder returned the following
+The previous Godot SDK at `a634bf7ee3c19fd81eb66eec56e089f963670d86`
+had no room-operation sender. Its [closed result list](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/blob/a634bf7ee3c19fd81eb66eec56e089f963670d86/addons/signal_fish/protocol/sf_session_types.gd#L61)
+omitted `SessionPromoted`. The unmodified SDK decoder returned the following
 on Godot 4.3 and 4.7.2.
 
 ```text
@@ -47,16 +47,19 @@ SessionPromoted: protocol_error ["RoomOperationResult result type is unknown: \"
 AuthorityTransferred: room_operation_result
 ```
 
-To reproduce, pass this successful response to `SFEvents.decode_text()` in
-a project with the pinned SDK installed.
+To reproduce the historical failure, install SDK
+`a634bf7ee3c19fd81eb66eec56e089f963670d86` and pass this response to
+`SFEvents.decode_text()`. Compare with SDK
+`d285d38407e7858172cc1f0e63b785c618af5ff9`, which decodes the result.
 
 ```json
 {"type":"RoomOperationResult","data":{"operation_id":"00000000-0000-4000-8000-000000000001","result":{"type":"SessionPromoted","data":{"generation":"00000000-0000-4000-8000-000000000002"}}}}
 ```
 
-For the passing control, use result type `AuthorityTransferred` with
-`player_id` in place of `generation`. The SDK request and result API and
-the exported original-socket witness remain in [#653](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/653).
+For the passing control on the previous SDK, use result type
+`AuthorityTransferred` with `player_id` in place of `generation`.
+The [online guide](../../online-example.md#verification) documents the live
+Godot witness for success and refusal on the original sockets.
 
 ## Server promotion publication
 
@@ -68,9 +71,9 @@ downgrade before commit refuses publication. The server default retains the
 existing sticky selection for clients that never request promotion.
 
 The upstream acceptance covers late leave and reconnect refusal and direct
-WebRTC inputs through its native reference client. The Godot decoder probe
-above covers the installed SDK's result boundary. The Godot browser
-acceptance remains in #653.
+WebRTC inputs through its native reference client. The Godot browser runs
+cover successful promotion and incompatible-seat refusal. Late leave and
+reconnect during promotion are in the upstream evidence below.
 [Upstream results](https://github.com/Ambiguous-Interactive/signal-fish-server/issues/1889#issuecomment-7372898627)
 
 ## Server room assignment
@@ -135,13 +138,14 @@ server's root lockfile, and a local runtime configuration.
 
 ## Existing relay gameplay
 
-Run each pinned editor with the candidate server's build receipt.
+Run each pinned editor with the same server build receipt. Set `version` to
+`4.3` or `4.7.2` to preserve both receipts and log sets.
 
 ```sh
 python3 scripts/reference/signalfish_live_probe.py --offline --godot "$editor" \
   --server "$out/build/target/debug/signal-fish-server" \
   --server-source "$server_source" --build-receipt "$out/build/build-receipt.json" \
-  --output "$out/native-relay"
+  --output "$out/native-relay-$version"
 ```
 
 Each editor matched 76, 152 and 304 canonical comparisons in the two-,

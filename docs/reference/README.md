@@ -29,6 +29,24 @@ python3 scripts/reference/run.py --setup-rust
 python3 scripts/reference/godot_smoke.py
 ```
 
+If you used the previous SDK and server pins in this checkout, move their
+fixed-name archives aside before fetching the new pins. Run this from the
+repository root with network access.
+
+```sh
+if [ -d .cache/reference/downloads ]; then
+  previous=$(mktemp -d .cache/reference/previous-pins.XXXXXX)
+  for archive in sdk server; do
+    path=".cache/reference/downloads/$archive.tar.gz"
+    if [ -f "$path" ]; then mv "$path" "$previous/"; fi
+  done
+fi
+python3 scripts/reference/fetch.py
+```
+
+The fetch verifies SHA-256 against the current manifest. Keep the old
+archives in the separate directory if you need to reproduce earlier pins.
+
 The Rust runner selects five cases, runs each twice, verifies completed nonempty
 passing test identities/counts, and stores JSON and raw logs in
 `.cache/reference/results`. Each invocation deletes its prior report and owned
