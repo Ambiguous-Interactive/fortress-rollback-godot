@@ -45,7 +45,7 @@ var _exposed_confirmed_high_water: int = -1
 var _trace: Trace = Trace.new()
 var _statistics: Types.Statistics = Types.Statistics.new()
 var _replay: Replay
-var _replay_repair_frame: int = -1
+var _repair_frame: int = -1
 var _capturing_replay_boundary: bool = false
 
 
@@ -96,7 +96,7 @@ func configure(config: Config) -> int:
 	_trace = Trace.new()
 	_trace.configure(_config)
 	_replay = null
-	_replay_repair_frame = -1
+	_repair_frame = -1
 	_capturing_replay_boundary = false
 	if _config.replay_max_frames > 0:
 		_replay = Replay.new()
@@ -422,7 +422,7 @@ func received_frames() -> PackedInt64Array:
 func confirmed_inputs(frame: int) -> Types.FrameInputs:
 	if _config == null or _batch != null or _is_driver_callback or frame < 0 or frame >= _current or frame > _confirmed():
 		return null
-	var pending: int = status().pending_rollback_frame
+	var pending: int = _pending_rollback_frame()
 	if pending >= 0 and frame >= pending:
 		return null
 	var bytes: Array[PackedByteArray] = []
@@ -444,11 +444,10 @@ func confirmed_checksums(include_boundary: bool = false) -> Array[Dictionary]:
 	if _config == null or _reason != Code.OK or _batch != null or _is_driver_callback or not _config.checksums_enabled:
 		return result
 	var ceiling: int = mini(_current, _confirmed() if include_boundary else _confirmed() - 1)
-	for queue: Queue in _queues:
-		var incorrect: int = queue.first_incorrect_frame()
-		if incorrect != -1:
-			# State at f precedes input f; only later snapshots require repair.
-			ceiling = mini(ceiling, incorrect)
+	var pending: int = _pending_rollback_frame()
+	if pending >= 0:
+		# State at f precedes input f; only later snapshots require repair.
+		ceiling = mini(ceiling, pending)
 	for saved: Dictionary in _history.retained_checksums():
 		if saved.frame <= ceiling:
 			result.append(saved)
@@ -546,11 +545,7 @@ func _begin_advance(allow_advance: bool, admission_confirmed: int) -> Types.Resu
 				return Types.Result.new(Code.MISSING_LOCAL_INPUT)
 	if _config.sync_test and not _consistent():
 		return _fatal(Code.DESYNC)
-	var rollback: int = -1
-	for queue: Queue in _queues:
-		var mismatch: int = queue.first_incorrect_frame()
-		if mismatch != -1:
-			rollback = mismatch if rollback == -1 else mini(rollback, mismatch)
+	var rollback: int = _pending_rollback_frame()
 	if _config.sync_test and _config.check_distance > 0 and _current > _config.check_distance:
 		rollback = _current - _config.check_distance
 	if rollback >= _current:
@@ -569,9 +564,8 @@ func _begin_advance(allow_advance: bool, admission_confirmed: int) -> Types.Resu
 			# A one-frame rewind has no intermediate SAVE to compare.
 			_plan.append(Vector2i(Kind.SAVE, _current))
 		_plan.append(Vector2i(Kind.LOAD, rollback))
-		# Prediction markers reset before callbacks, but the replay tail stays
-		# provisional until the complete repair batch succeeds.
-		_replay_repair_frame = rollback if _replay_repair_frame == -1 else mini(_replay_repair_frame, rollback)
+		# Keep the correction boundary when queue prediction markers reset.
+		_repair_frame = rollback
 		for queue: Queue in _queues:
 			queue.reset_prediction()
 		for frame: int in range(rollback, _current):
@@ -654,7 +648,7 @@ func complete_request(batch_id: int, request_id: int, callback_ok: bool, checksu
 			for player: int in _config.local_players:
 				_samples[player] = PackedByteArray()
 		_record_replay()
-		_replay_repair_frame = -1
+		_repair_frame = -1
 		if _capturing_replay_boundary:
 			_replay._terminal_checksum = checksum.duplicate()
 			_replay._format_version = Replay.TERMINAL_VERSION
@@ -676,11 +670,17 @@ func status() -> Types.Status:
 	result.reason = _reason
 	result.failure_frame = _failure_frame
 	result.failure_kind = _failure_kind
+	result.pending_rollback_frame = _pending_rollback_frame()
+	return result
+
+
+func _pending_rollback_frame() -> int:
+	var pending: int = _repair_frame
 	for queue: Queue in _queues:
 		var incorrect: int = queue.first_incorrect_frame()
-		if incorrect != -1:
-			result.pending_rollback_frame = incorrect if result.pending_rollback_frame == -1 else mini(result.pending_rollback_frame, incorrect)
-	return result
+		if incorrect >= 0:
+			pending = incorrect if pending == -1 else mini(pending, incorrect)
+	return pending
 
 
 ## Owned completed-callback counters, outside game snapshots. Counts saturate at signed-64 maximum.
@@ -726,12 +726,9 @@ func recording_status() -> Types.RecordingStatus:
 
 func _replay_prefix_frames() -> int:
 	var frames: int = mini(_current, _confirmed() + 1)
-	if _replay_repair_frame >= 0:
-		frames = mini(frames, _replay_repair_frame)
-	for queue: Queue in _queues:
-		var incorrect: int = queue.first_incorrect_frame()
-		if incorrect >= 0:
-			frames = mini(frames, incorrect)
+	var pending: int = _pending_rollback_frame()
+	if pending >= 0:
+		frames = mini(frames, pending)
 	return clampi(frames, 0, _replay.frame_count())
 
 
@@ -747,7 +744,7 @@ func _record_replay() -> void:
 			var frame: int = entry.frame
 			if frame >= _replay.frame_count():
 				saved[frame] = entry.checksum
-			elif _replay_repair_frame >= 0 and frame > _replay_repair_frame:
+			elif _repair_frame >= 0 and frame > _repair_frame:
 				# The state at the rollback boundary precedes the first corrected input.
 				_replay._fill_input_checksum(frame, entry.checksum)
 	for frame: int in range(_replay.frame_count(), last + 1):

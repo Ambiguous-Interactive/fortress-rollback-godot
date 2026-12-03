@@ -203,8 +203,10 @@ lower confirmation or implement disconnect convergence.
 the next. No completion may be duplicated, skipped, reordered or borrowed from
 another batch. Poll, submit, configure and advance return `BUSY` during a batch.
 Read-only status remains available. An abandoned batch stays busy until termination.
-`status().pending_rollback_frame` names the earliest incorrect predicted input,
-or `-1` when no correction is pending.
+`status().pending_rollback_frame` reports the first frame requiring repair,
+or `-1` when no repair is pending. The boundary stays visible until the repair
+batch completes successfully. If repair fails or is cancelled, finalized input
+and replay exports still withhold the affected tail.
 Driver callbacks keep an independent mutation guard through their return, even
 when a callback explicitly terminates the session; reconfiguration is available
 only after the callback ends.
