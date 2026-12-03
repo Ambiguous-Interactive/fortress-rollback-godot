@@ -210,14 +210,15 @@ func _join() -> void:
 func _connect_room(code: String) -> void:
 	var server: String = endpoint.text.strip_edges()
 	var now_us: int = Time.get_ticks_usec()
+	var players: int = int(room_size.value)
 	if backend_choice.selected == 0:
-		controller.connect_room(server, player_name.text, code, now_us)
+		controller.connect_room(server, player_name.text, code, now_us, players)
 		return
 	if backend_choice.selected == GDSCRIPT_RELAY:
-		controller.connect_relay_room(server, player_name.text, code, now_us, int(room_size.value))
+		controller.connect_relay_room(server, player_name.text, code, now_us, players)
 		return
 	var route: String = "relay" if backend_choice.selected == 2 else "mesh"
-	controller.connect_native_room(server, player_name.text, code, now_us, int(room_size.value), route)
+	controller.connect_native_room(server, player_name.text, code, now_us, players, route)
 
 
 func _ready_player() -> void:
@@ -246,7 +247,7 @@ func _update_status() -> void:
 	var connected: bool = controller.client != null
 	var leaving: bool = controller.state == "leaving"
 	var native: bool = controller.backend == "native" if connected else backend_choice.selected in [1, 2]
-	var target: int = controller.player_count if connected else (2 if backend_choice.selected == 0 else int(room_size.value))
+	var target: int = controller.player_count if connected else int(room_size.value)
 	raise_delay_button.disabled = not _can_change_delay()
 	apply_delay_button.disabled = raise_delay_button.disabled or controller.game_match.suggested_delay < 0
 	var game: Lobby.Match = controller.game_match
@@ -265,7 +266,7 @@ func _update_status() -> void:
 	player_name.editable = not connected
 	room_code.editable = not connected
 	backend_choice.disabled = connected
-	room_size.editable = not connected and backend_choice.selected != 0
+	room_size.editable = not connected
 	if connected and not leaving and not controller.room_code().is_empty():
 		room_code.text = controller.room_code()
 	var players: int = controller.client.call("get_players").size() if connected else 0

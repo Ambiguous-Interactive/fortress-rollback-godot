@@ -112,11 +112,14 @@ class ObservedLobby:
 
 	var _observed_match: Variant = null
 	var relay_room: bool = false
+	var observe_wide_mesh: bool = false
+	var mesh_queue_peaks: Dictionary = {"relay_received": 0, "relay_pending": 0, "direct_pending": 0, "coordinator_pending": 0}
+	var mesh_relay_peers: Dictionary = {}
 	var reconnect_info: RefCounted
 
 	## A new room starts a new summary, so the counters describe one room.
-	func connect_room(endpoint: String, player_name: String, room: String, now_us: int) -> Error:
-		return _observe_connection(super.connect_room(endpoint, player_name, room, now_us))
+	func connect_room(endpoint: String, player_name: String, room: String, now_us: int, slots: int = 2) -> Error:
+		return _observe_connection(super.connect_room(endpoint, player_name, room, now_us, slots))
 
 	func connect_relay_room(endpoint: String, player_name: String, room: String, now_us: int, slots: int) -> Error:
 		return _observe_connection(super.connect_relay_room(endpoint, player_name, room, now_us, slots))
@@ -141,6 +144,12 @@ class ObservedLobby:
 		if relay_room and state == "lobby":
 			reconnect_info = info
 
+	func _poll_client() -> int:
+		var budget: int = super._poll_client()
+		if observe_wide_mesh and state == "playing":
+			mesh_queue_peaks.relay_received = maxi(mesh_queue_peaks.relay_received, game_match.relay.status().received_packets)
+		return budget
+
 	func tick(now_us: int, buttons: int) -> void:
 		# A new room starts a new summary, so the counters describe one room.
 		if game_match != _observed_match:
@@ -155,6 +164,13 @@ class ObservedLobby:
 		var protocol_before: int = game_match.peer.network_status().last_now_us
 		var was_playing: bool = state == "playing"
 		super.tick(now_us, buttons)
+		if observe_wide_mesh and state == "playing":
+			var routes: Dictionary = game_match.fallback.status()
+			mesh_queue_peaks.direct_pending = maxi(mesh_queue_peaks.direct_pending, routes.direct.get("pending_packets", 0))
+			mesh_queue_peaks.coordinator_pending = maxi(mesh_queue_peaks.coordinator_pending, routes.pending_packets)
+			mesh_queue_peaks.relay_pending = maxi(mesh_queue_peaks.relay_pending, routes.relay.pending_packets)
+			for uuid: String in routes.relay_peers:
+				mesh_relay_peers[uuid] = true
 		if was_playing and not label.is_empty() and now_us - clock_before > int(resume.get("gap_us", 0)):
 			resume = {
 				"label": label,
@@ -180,13 +196,16 @@ class ObservedGame:
 	var is_corrupt: bool = false
 	var predicted_frame: int = -1
 	var lifetime: int = 0
+	var predicted_inputs: Dictionary = {}
 
 	func simulate_frame(input_frame: int, frame_inputs: Types.FrameInputs) -> bool:
 		var predicted: bool = false
 		if input_frame >= 2:
 			for player: int in frame_inputs.player_count():
 				var sample: Types.InputResult = frame_inputs.read(player)
-				predicted = predicted or (sample.code == Types.Code.OK and sample.status == Queue.Status.PREDICTED)
+				if sample.code == Types.Code.OK and sample.status == Queue.Status.PREDICTED:
+					predicted = true
+					predicted_inputs[str(player)] = maxi(predicted_inputs.get(str(player), -1), input_frame)
 		var accepted: bool = super.simulate_frame(input_frame, frame_inputs)
 		if accepted and predicted and predicted_frame < 0:
 			predicted_frame = input_frame
@@ -225,10 +244,11 @@ var relay_sample: Dictionary = {}
 
 func _ready() -> void:
 	# The eight-seat relay witness shares a host without measuring rendering.
-	if bool(JavaScriptBridge.eval("window.fortressWideRelay || false")):
+	if bool(JavaScriptBridge.eval("window.fortressDisableRenderLoop || false")):
 		RenderingServer.render_loop_enabled = false
 	scene = Scene.instantiate()
 	scene.controller = ObservedLobby.new()
+	scene.controller.observe_wide_mesh = bool(JavaScriptBridge.eval("Boolean(window.fortressWideMesh)"))
 	add_child(scene)
 	JavaScriptBridge.eval("window.fortressOnlineReady = true")
 
@@ -316,6 +336,15 @@ func _process(_delta: float) -> void:
 		var plan: Dictionary = lobby.game_match.adapter.status()
 		result["replan"] = {"route": plan.route, "generation": plan.generation, "revision": plan.lifetime_revision}
 		result["physics_paused"] = not scene.is_physics_processing()
+	if lobby.observe_wide_mesh:
+		var route: Dictionary = lobby.game_match.fallback.status()
+		result["mesh_observation"] = {
+			"route": lobby.game_match.adapter.status().route,
+			"relay_peers": route.relay_peers,
+			"relay_peers_seen": lobby.mesh_relay_peers.keys(),
+			"queue_peaks": lobby.mesh_queue_peaks,
+			"predicted_inputs": observed.predicted_inputs if observed != null else {},
+		}
 	JavaScriptBridge.eval("window.fortressOnline = " + JSON.stringify(result))
 
 
@@ -370,7 +399,7 @@ func _command(value: Dictionary) -> void:
 			scene.hide()
 			scene.set_physics_process(false)
 			add_child(viewer_scene)
-			if bool(JavaScriptBridge.eval("window.fortressWideRelay || false")):
+			if bool(JavaScriptBridge.eval("window.fortressDisableRenderLoop || false")):
 				RenderingServer.render_loop_enabled = true
 		"inspect_diagnostic":
 			diagnostic_scene = load("res://examples/online/diagnostic.tscn").instantiate()

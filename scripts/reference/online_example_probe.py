@@ -1051,8 +1051,94 @@ def validate_online_replan_controls(result):
     return rejected
 
 
+def validate_wide_mesh(result, count):
+    phases = ('before', 'during', 'after')
+    if result.get('passed') is not True or any(len(result[key]) != count for key in (*phases, 'teardown')):
+        raise ValueError('wide mesh receipt is incomplete')
+    before, during, after = (result[key] for key in phases)
+    slots = {peer['slot']: peer for peer in after}
+    if set(slots) != set(range(count)) or len({peer['uuid'] for peer in after}) != count or len({peer['session_id'] for peer in after}) != 1:
+        raise ValueError('wide mesh peers disagree on the original roster')
+    histories = [slots[slot]['inputs'] for slot in range(count)]
+    common = min(map(len, histories))
+    expected = expected_states(histories, common)
+    comparisons = 0
+    for index, (start, fallback, restored, closed) in enumerate(zip(before, during, after, result['teardown'], strict=True)):
+        stages = (start, fallback, restored)
+        slot = restored['slot']
+        target = after[1 - index] if index < 2 else None
+        mesh_slots = set(slots) - {slot}
+        for stage in stages:
+            if (stage['state'] != 'playing' or stage['failure'] or stage['terminal_reason'] != 0
+                    or any(not stage[key] or stage[key] != start[key] for key in ('room_id', 'session_id', 'uuid', 'game_lifetime'))
+                    or stage['slot'] != slot or stage['mesh_observation']['route'] != 'mesh'
+                    or type(stage['confirmed']) is not int or not 24 <= stage['confirmed'] < common):
+                raise ValueError('wide mesh gameplay changed identity or lost a confirmed frontier')
+            route = stage['mesh_observation']
+            for key in ('direct_pending', 'relay_pending', 'relay_received', 'coordinator_pending'):
+                amount = route['queue_peaks'].get(key)
+                if type(amount) is not int or not 0 <= amount <= 128:
+                    raise ValueError('wide mesh queue exceeded its packet bound')
+        if not start['confirmed'] < fallback['confirmed'] < restored['confirmed']:
+            raise ValueError('wide mesh did not extend the confirmed prefix through each route')
+        if start['mesh_observation']['relay_peers'] or restored['mesh_observation']['relay_peers']:
+            raise ValueError('wide mesh direct phase still uses fallback')
+        expected_relay = [target['uuid']] if target else []
+        if (fallback['mesh_observation']['relay_peers'] != expected_relay
+                or restored['mesh_observation']['relay_peers_seen'] != expected_relay
+                or set(fallback['relay']) != {uuid.replace('-', '') for uuid in expected_relay}):
+            raise ValueError('wide mesh fallback changed an unaffected route')
+        for stage, peers in ((start, mesh_slots), (fallback, mesh_slots - ({target['slot']} if target else set())), (restored, mesh_slots)):
+            observed = {int(sender): wire for sender, wire in stage['direct'].items()}
+            if not peers <= observed.keys():
+                raise ValueError('wide mesh is missing a direct input from a healthy link')
+            for sender in peers:
+                first, length = validate_held_input(observed[sender], slots[sender], slots[sender], minimum_inputs=24, players=count)
+                if stage is fallback and first + length <= start['confirmed'] + 1:
+                    raise ValueError('wide mesh healthy link carried only old direct inputs')
+                if stage is restored and first + length <= fallback['confirmed'] + 1:
+                    raise ValueError('wide mesh direct restoration replayed only old inputs')
+        if target:
+            if (fallback['original_closed'] is not True or fallback['restores'] <= start['restores']
+                    or fallback['mesh_observation']['predicted_inputs'].get(str(target['slot']), -1) <= start['confirmed']):
+                raise ValueError('wide mesh did not close the original link and roll back')
+            from_id = target['uuid'].replace('-', '')
+            sender, envelope, _, _ = decode_relay_carrier(bytes.fromhex(fallback['relay'][from_id]['carrier']))
+            header = '4653523101' + start['session_id'] + from_id + start['uuid'].replace('-', '')
+            if sender != from_id or envelope[:106] != header:
+                raise ValueError('wide mesh relay input belongs to a different endpoint')
+            first, length = validate_held_input(envelope[114:], target, target, minimum_inputs=24, players=count)
+            if first + length <= start['confirmed'] + 1:
+                raise ValueError('wide mesh relay carried only old inputs')
+        previous = -1
+        for stage in stages:
+            snapshots = {int(frame): value for frame, value in stage['snapshots'].items()}
+            if (sum(previous < frame < stage['confirmed'] for frame in snapshots) < 4
+                    or any(frame >= stage['confirmed'] or expected.get(frame) != value for frame, value in snapshots.items())):
+                raise ValueError('wide mesh canonical state diverged from original inputs')
+            comparisons += len(snapshots)
+            previous = stage['confirmed']
+        if (closed['channels'] < 3 * (count - 1) or closed['channels_closed'] != closed['channels']
+                or closed['connections'] < count - 1 or closed['connections_closed'] != closed['connections']
+                or closed['ice_closed'] != closed['connections'] or closed['websockets'] != 1 or closed['websockets_closed'] != 1):
+            raise ValueError('wide mesh retained a physical resource')
+    return comparisons
+
+
+def run_wide_mesh(browser, environment, output, version, timings):
+    rooms = []
+    for count in (4, 8):
+        stem = f'{version}-online-mesh-{count}'
+        launch = browser + ['wide-mesh', str(output / f'{stem}-events.log'), str(count)]
+        with timings.measure(f'browser_mesh_{count}'):
+            result = json.loads(run_browser(launch, environment, output / f'{stem}.log', rooms=1))
+            comparisons = validate_wide_mesh(result, count)
+        rooms.append({'players': count, 'canonical_comparisons': comparisons, 'result': result, 'command': launch})
+    return rooms
+
+
 def run_online(root, version, engine, sdk, sources, environment, output, certificate, private_key, port, server, *,
-               relay_reconnect=False, online_replans=False):
+               relay_reconnect=False, online_replans=False, wide_mesh=False):
     # The browser witness needs a responsive host. It waits for a local probe to finish and then holds
     # the host, so a native suite that starts meanwhile runs its wave serially instead of starving it.
     if not host_capacity.acquire_when_free(HOST_LEASE_NAME, HOST_WAIT_SECONDS):
@@ -1128,9 +1214,11 @@ def run_online(root, version, engine, sdk, sources, environment, output, certifi
         run(command + ['--export-release', 'Web', str(export / 'index.html')], environment, output / f'{version}-export.log')
     exported = inventory({'export': export})
     browser = [str(sources['node']), str(sources['online_browser']), str(export), f'ws://127.0.0.1:{port}/v3/ws']
-    if relay_reconnect or online_replans:
+    if relay_reconnect or online_replans or wide_mesh:
         if relay_reconnect:
             evidence = {'rooms': run_relay_reconnect(browser, environment, output, version, timings, no_sdk['engine_identity'])}
+        elif wide_mesh:
+            evidence = {'rooms': run_wide_mesh(browser, environment, output, version, timings)}
         else:
             evidence = run_online_replans(browser, environment, output, version, timings)
         server.verify_live()

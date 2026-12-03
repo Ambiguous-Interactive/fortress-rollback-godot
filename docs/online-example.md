@@ -9,17 +9,19 @@ assigns numbers, so the room creator is not necessarily player one.
 ![The exported scene after actual online movement](online-example.png)
 
 The SignalFish SDK is optional. Without it the scene opens and explains how to
-install it. The default GDScript mode accepts a two-player WebRTC mesh or a
-server-selected binary relay plan. With a mesh plan, synchronization starts
-when the direct link connects or after three seconds with a valid mesh still
-waiting for the link. In the latter case, the same rollback session can use
-binary relay while the direct link connects. A pending transport startup
+install it. Select **GDScript / WebRTC** and choose 2–8 players. Everyone uses
+the same mode and room size. With a mesh plan, synchronization starts when
+all direct links connect or after three seconds with a valid mesh still
+waiting for links. The same rollback session can use binary relay while
+direct links connect. A pending transport startup
 expires after 30 seconds, before the example processes newly ready routes.
 The default GDScript room also keeps playing when a fresh plan changes its
 route with the same room and players. Relay carries inputs during negotiation.
 [Live routing plan changes](signalfish-fallback.md#live-routing-plan-changes)
 The initial SignalFish connection and room join share a separate 30-second
 deadline. A buffered room response cannot complete an expired join.
+For rooms with more than two players, pass `--max-players 8` when generating
+the local server configuration below.
 
 ## Play over relay
 
@@ -506,12 +508,19 @@ python3 scripts/reference/signalfish_webrtc_probe.py --online-example \
 Both pinned engines run by default. Receipts record the exact install/export commands,
 engine versions, source/tool hashes, clean installation inventories, offline canonical
 state, browser input/rollback evidence and rendered `VERSION-online.png` screenshots.
-CI runs the same command for Godot **4.3** and **4.7.2** with pinned Playwright **1.56.1**
-and Chromium **141.0.7390.37** on Linux. Firefox, WebKit, mixed browsers, native WebRTC,
+CI runs the same command for Godot **4.3** and **4.7.2** with the pinned
+Playwright and Chromium on Linux. Firefox, WebKit, mixed browsers, native WebRTC,
 public hosting and WAN/NAT/TURN remain unverified release gates under
 [browser coverage #39](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/39).
 The harness can reuse verified tool archives; none of that development cache enters the
 installed project or its fresh engine user directories.
+
+Replace `--online-example` with `--online-wide-mesh` to exercise four- and
+eight-player GDScript WebRTC rooms. It uses the shipped create, join and ready
+controls in separate Chromium contexts. The witness closes one unreliable
+channel and holds replacement signaling while the affected pair sends inputs
+over relay. It checks confirmed state against original player inputs through
+direct restoration and requires physical teardown of all channels and sockets.
 
 For each room, the witness holds bounded original input packets until both current
 game instances have successfully simulated a predicted remote input. Only then does

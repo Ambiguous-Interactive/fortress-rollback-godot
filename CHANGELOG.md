@@ -4,6 +4,8 @@
 
 ### Added
 
+- Add 2–8-player GDScript WebRTC rooms to the online example. [Setup guide](docs/online-example.md)
+
 - Record and watch replays from 2–8-player GDScript rooms. [Recording guide](docs/online-example.md#record-and-download-a-replay)
 
 - Add a GDScript relay mode for 2–8 players in the online example. [Setup guide](docs/online-example.md#play-over-relay)
