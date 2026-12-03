@@ -241,6 +241,14 @@ with fresh ICE credentials. Healthy links keep their original direct channels.
 The generation, frozen roster, rollback identity and confirmed history persist
 through the switch. Run the two cases with `--label mixed-close --label mixed-restore`.
 
+The playable Chromium mesh also drops one direction at the receive callback
+while the original channel stays open. A private relay carrier supplies the
+missing original input. Both peers stay on relay until the SDK installs fresh
+channels. The other pairs carry fresh direct inputs throughout. Run this case
+with `--online-example` or `--online-wide-mesh` on both Godot pins.
+[Physical TURN loss](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/656)
+tracks the selected-route test in the playable match.
+
 The `mixed`, `mixed-default`, `mixed-close` and `mixed-restore` rooms also export each endpoint's
 40-frame recording. Final receipt service uses recovery without submitting another
 local input or advancing gameplay. The witness captures the final boundary, decodes
@@ -265,8 +273,8 @@ that pair through restart. [SignalFish SDK negotiation](https://github.com/Ambig
 
 The [native relay witness](native-backend-migration.md) covers a physically
 slow recipient in a four-player Chromium relay room on both Godot pins.
-Mixed-route congestion, a server-originated relay-to-mesh transition, browser lifecycle
-qualification and [in-place ICE restart](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/638) remain
+Mixed-route congestion, browser lifecycle qualification and
+[in-place ICE restart](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/638) remain
 [S4 follow-up work](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38)
 and [live recovery acceptance](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75).
 Firefox, WebKit, mixed browsers and sustained release workloads remain in S5.

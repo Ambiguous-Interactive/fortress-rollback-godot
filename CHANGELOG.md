@@ -50,6 +50,10 @@
 
 ### Fixed
 
+- Keep GDScript WebRTC matches playing over relay when an open direct channel stops delivering packets. [Fallback guide](docs/signalfish-fallback.md)
+
+- Fix stale SignalFish relay queues resuming after the membership adapter is reattached.
+
 - Start GDScript WebRTC rooms over relay when the SDK cannot create a multiplayer peer. A later valid direct route can carry the same match.
 - Use private relay for GDScript WebRTC fallback when the server confirms every recipient. [Relay guide](docs/signalfish-relay.md#configure-the-sdk-and-relay)
 

@@ -1,0 +1,22 @@
+# Retrospective for silent WebRTC and relay lifetimes
+
+Main `7358048c` passed Gate 47227135018. GitHub returned zero open PRs.
+The session worked on gameplay recovery, relay identity, spectator final
+playback and callback completion in one candidate.
+
+| Observation | Evidence and action |
+| --- | --- |
+| Local WebRTC send acceptance can outlive direct delivery. | The three-seat seed-1701 control sent on an open channel and reached local frames 16, 9 and 10 instead of 20. The repaired coordinator switched only the affected pair and both peers later used fresh channels. |
+| A timer keyed by recipient can survive the channel it describes. | A lone successful send on the replacement left the route unwatched. Another channel inherited an earlier candidate's ready time. The pinned route cases now cover both silent and unready fallback at exact grace boundaries. |
+| A direct refusal can let a later packet pass on relay. | The zero-grace regression sent the 40-byte tail before the one-byte head. The coordinator now keeps the tail until the direct head has been sent or reclaimed. |
+| A later valid relay input is weak evidence for a specific correction. | The Chromium receipt now requires a private carrier covering the predicted frame and the corrected boundary on all four seats. A later valid carrier is a negative control. |
+| Identical plan contents do not identify the SDK attachment. | Reattaching the same client and roster allowed old relay sends and receives on both pinned engines. A stable attachment stamp now fences that work and valid in-place plans can continue. |
+| The viewer still owns playback after it has received an authenticated complete END. | The stock runtime stopped at frame 43 after real host socket closure. The repaired runs drained five queued rows and compared 48 canonical states on each engine. Both event orders retain local playback cancellation. |
+| A configured capture can settle before opening a request batch. | Callback and expert clients got zero completion notices on startup and termination. The paired regression now receives one notice for each attempt and verifies the ownership guard during the callback. |
+
+[Transport knowledge](../knowledge/transport-tooling.md) records the channel
+and attachment boundaries. The [fallback guide](../../docs/signalfish-fallback.md)
+drops the completed server-issued promotion from its open-work list.
+The remaining physical TURN case is [issue #656](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/656).
+
+Outcome is `findings-acted`.
