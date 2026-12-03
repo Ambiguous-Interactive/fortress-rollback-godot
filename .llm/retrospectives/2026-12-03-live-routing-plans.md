@@ -20,4 +20,41 @@ frame 125. The final relay stages advanced past frame 150 with the original
 room and rollback identity. Four signaling sockets, eight peer connections
 including constructor handles, and twelve data channels closed.
 
+## Replay and relay follow-through
+
+The original replay-viewer test refused every valid 3–8-seat recording with
+no engine errors. The production import now derives snapshots, filters and
+drawing from the recorded roster. The same versioned format keeps its original
+input and checksum coverage. The Playwright file chooser exercised the actual
+viewer after downloading from an eight-seat match.
+
+The relay-pressure test exposed a separate admission gap. The playing GDScript
+mesh profile admitted 129 addressed frames into a 128-frame relay queue before
+service. The guard now follows the active SDK socket. The green control
+retains the exact final envelope, restores a preinstalled hook, and delivers
+all 129 frames once and in order.
+
+Editing the replay scene and test invalidated two reviewed file-reader
+fingerprints. The selector reported `unresolved_resource` for a docs-only
+change. File-access call sites and paths remained the same. Refreshing both
+hashes restored all eight dependency-selector tests.
+
+## Candidate evidence
+
+The [pinned browser launcher](../../docs/online-example.md#verification) ran
+`--online-example --offline` and `--relay-reconnect --offline`.
+Each printed `{"passed": true, "engines": ["4.3", "4.7.2"], "runs": 2}`.
+
+| Receipt | Observations | SHA-256 |
+| --- | --- | --- |
+| `online-example.json` | Five ordinary lifecycle rooms per engine, plus the replan case and corruption control. Replans compared 735 and 725 canonical states and rejected four altered receipts per engine. | `a60b6b5372706a5d51ba47a9a1fffb32b619157571951fb17e06f833b3c4ebcd` |
+| `online-relay-reconnect.json` | Six 2/4/8-seat cells. The eight-seat recordings contained 38 and 36 rows. The viewers rendered all eight seats and verified each final checksum. | `0d1977c4265406fd192c2ade5a3f50cc23456f40552647bc38f8f9f46bb38cb4` |
+
+`make gate` returned `passed: true` with 921 unit cases per fresh process.
+`make test-reference` returned `Parallel unittest: 54 files, 0 failed`.
+`make lint-source` checked 738 files with zero violations at 180 columns.
+
+[SignalFish server #1889](https://github.com/Ambiguous-Interactive/signal-fish-server/issues/1889)
+tracks a server-issued promotion of a finalized relay room on its original sockets.
+
 Outcome is `findings-acted`.
