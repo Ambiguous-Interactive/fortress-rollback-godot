@@ -97,6 +97,9 @@ calls. Same-generation offerer changes can also replace connections. Test queued
 outgoing and incoming work across those transitions; repeated identical plans
 must not fabricate a replacement. Reserve PacketPeer reads for one consumer and
 capture sender/channel/mode before get_packet advances to the next packet.
+Seed the sticky relay floor before freezing the game roster. On the original game sockets,
+require a correlated reply, trusted plans and relay input beyond the sender frontier at plan application.
+Compare both seats at each corrected boundary. Require fresh direct input after releasing signaling.
 Inspect actual browser data channels, not just Godot option dictionaries.
 A missing SDK multiplayer peer can fall back at startup grace equality. An expired grace cannot authorize relay from a failed or replaced direct adapter.
 Test send/read and prelatched errors through configuration, status, enqueue and polling, separately from retryable busy sends.
@@ -293,7 +296,3 @@ A limit that bounds what one peer sends another must be agreed or exchanged in t
 Refuse a mismatch when it shapes the session (`queue_capacity`). Send to the smaller value when
 peers may differ (`max_packet_bytes`). Check received batches against the protocol maximum, never
 the local send cap (`max_input_frames`). An unagreed cap fails later as a silent stall.
-
-- Wire formats, channels, replay layout, checksum exchange: this skill.
-- When to roll back and why: rollback-fundamentals.
-- Bit-exactness of what you serialize: determinism.

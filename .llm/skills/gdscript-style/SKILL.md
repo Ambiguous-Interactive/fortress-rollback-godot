@@ -90,6 +90,8 @@ Check callback argument counts at configuration before replacing an active game.
 Preserve overridable method signatures, including optional arguments. Give a new
 call shape its own method and share the implementation. Compile a suite that
 loads the existing subclasses before starting a browser witness.
+An internal fast path for a public virtual method should apply only to the built-in script.
+Exercise a subclass override through the same caller to prove its dispatch still works.
 Method existence alone does not prove a two-argument invocation is valid; accept
 additional optional parameters. Reject incompatible reflected built-in parameter types,
 but preserve valid Object/RefCounted/Variant views. Compare named script annotations with
