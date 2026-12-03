@@ -1,5 +1,9 @@
 # Retrospective for live routing plan changes
 
+This session added live plan rebinding, wide replay and fallback receive
+admission. The runtime and acceptance changes span the online scenes,
+SignalFish adapters and their native and browser witnesses.
+
 Main began at `1e478ba5`. Gate 47012599701 and Devcontainer Verify 47012599601
 passed. No pull request needed to be carried forward.
 
@@ -56,5 +60,10 @@ Each printed `{"passed": true, "engines": ["4.3", "4.7.2"], "runs": 2}`.
 
 [SignalFish server #1889](https://github.com/Ambiguous-Interactive/signal-fish-server/issues/1889)
 tracks a server-issued promotion of a finalized relay room on its original sockets.
+
+The [relay guide](../../docs/signalfish-relay.md#configure-the-sdk-and-relay)
+now describes the hook by socket capability. The earlier held-offer guidance
+still applies to initial mesh startup. The live replan witness covers a later
+change in plan authority.
 
 Outcome is `findings-acted`.

@@ -109,9 +109,10 @@ multi-round handshakes. A single-round handshake may omit that callback.
 Applications continue to poll/step the peer through its documented API.
 Run relay service between SDK polls so receive queues can drain.
 `can_receive_packet()` checks whether a maximum-sized envelope can fit.
-The native online example checks that capacity before the SDK reads each
-socket frame. It keeps the SDK's poll budget and leaves excess frames in
-the socket FIFO until relay service frees space.
+The online example checks that capacity before each frame read on a playing
+socket with the receive hook. This covers GDScript mesh rooms using fallback
+as well as relay-only and native rooms with the hook. The poll keeps the
+SDK's budget and leaves excess frames in its FIFO until relay service frees space.
 
 `enqueue_batch` accepts every packet or none. It validates packet count before
 scanning identities, checks bytes and destinations before queueing, and copies
