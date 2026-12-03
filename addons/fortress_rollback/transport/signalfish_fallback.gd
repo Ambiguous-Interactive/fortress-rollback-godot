@@ -26,6 +26,11 @@ var _membership: Membership
 var _adapter: Adapter
 var _options: Options
 var _revision: int = -1
+var _replan_mesh: WeakRef
+var _replan_peer: Peer
+var _direct_options: Direct.Options
+var _direct_active: bool = true
+var _packet_limit: int = 0
 var _last_now: int = -1
 var _route_cursor: int = 0
 var _pending: Array[Peer.Packet] = []
@@ -53,8 +58,26 @@ func configure_packet_receiver(direct: Direct, relay: Relay, membership: Members
 	return _configure(direct, relay, membership, adapter, null, options, receive_packet)
 
 
+## Keep the relay binding and rebind direct only after the SDK consumes a validated plan.
+## An addressed relay belongs to one plan revision and must use fixed-plan setup.
+func configure_replanning(direct: Direct, relay: Relay, membership: Membership, adapter: Adapter, peer: Peer, mesh: Object,
+		direct_options: Direct.Options) -> int:
+	if not is_instance_valid(mesh) or not mesh.has_method("get_multiplayer_peer") or not Direct.Types.valid_options(direct_options):
+		return Code.INVALID_ARGUMENT
+	if direct == null or direct.packet_limit() != 0 or (relay != null and relay.uses_addressed_delivery()):
+		return Code.WRONG_STATE
+	var code: int = _configure(direct, relay, membership, adapter, peer, null, Callable(), direct_options.max_packet_bytes)
+	if code == Code.OK:
+		_replan_mesh = weakref(mesh)
+		_replan_peer = peer
+		_direct_options = Direct.Types.copy_options(direct_options)
+		_direct_active = false
+		_revision = -1
+	return code
+
+
 func _configure(direct: Direct, relay: Relay, membership: Membership, adapter: Adapter, peer: Peer, options: Options,
-		receive_packet: Callable) -> int:
+		receive_packet: Callable, replan_packet_limit: int = 0) -> int:
 	if _relay != null or _busy:
 		return Code.WRONG_STATE
 	var controls: Options = Options.new() if options == null else options
@@ -66,18 +89,21 @@ func _configure(direct: Direct, relay: Relay, membership: Membership, adapter: A
 		return Code.INVALID_ARGUMENT
 	if (peer != null) == receive_packet.is_valid():
 		return Code.INVALID_ARGUMENT
+	var replanning: bool = replan_packet_limit > 0
 	if peer != null:
-		if not direct.matches_session(membership, adapter, peer) or not relay.matches_session(membership, adapter, peer):
+		if (not replanning and not direct.matches_session(membership, adapter, peer)) or not relay.matches_session(membership, adapter, peer):
 			return Code.WRONG_STATE
 	elif not direct.matches_packet_receiver(membership, adapter, receive_packet) or not relay.matches_packet_receiver(membership, adapter, receive_packet):
 		return Code.WRONG_STATE
-	if direct.status().code != Code.OK or direct.status().pending_packets != 0 or relay.status().pending_packets != 0 \
-		or relay.status().code != Code.OK or adapter.status().route != "mesh":
+	if not replanning and (direct.status().code != Code.OK or direct.status().pending_packets != 0 or adapter.status().route != "mesh"):
+		return Code.WRONG_STATE
+	if relay.status().pending_packets != 0 or relay.status().code != Code.OK:
 		return Code.WRONG_STATE
 	_direct = direct
 	_relay = relay
 	_membership = membership
 	_adapter = adapter
+	_packet_limit = mini(replan_packet_limit if replanning else direct.packet_limit(), relay.packet_limit())
 	_revision = adapter.status().lifetime_revision
 	_options = Options.new()
 	for field: String in ["fallback_after_us", "restore_after_us", "max_pending_packets", "max_pending_bytes", "max_routes_per_poll"]:
@@ -97,7 +123,7 @@ func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 	for packet: Peer.Packet in packets:
 		if packet == null or packet.bytes.is_empty():
 			return Code.INVALID_ARGUMENT
-		if packet.bytes.size() > mini(_direct.packet_limit(), _relay.packet_limit()):
+		if packet.bytes.size() > _packet_limit:
 			return Code.TOO_LARGE
 		if _membership.uuid_for_remote_identity(packet.to).is_empty():
 			return Code.WRONG_SOURCE
@@ -122,6 +148,14 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 		return Result.new(Code.INVALID_ARGUMENT)
 	_busy = true
 	_last_now = now_us
+	if _replan_mesh != null:
+		_sync_plan()
+	if _failure != Code.OK:
+		_busy = false
+		var failed: Relay.Result = Result.new(_failure)
+		if _detach_requested:
+			detach()
+		return failed
 	_observe_readiness(now_us)
 	var result: Relay.Result = Result.new()
 	var blocked: Dictionary = {}
@@ -134,15 +168,15 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 			remaining.append(packet)
 			continue
 		work += 1
-		var route: String = _adapter.status().route
-		var readiness: int = _direct.send_readiness(packet.to, packet.bytes.size()) if route == "mesh" else Code.WRONG_STATE
-		if readiness == Code.WRONG_STATE and route == "mesh":
+		var use_direct: bool = _direct_active and _adapter.status().route == "mesh"
+		var readiness: int = _direct.send_readiness(packet.to, packet.bytes.size()) if use_direct else Code.WRONG_STATE
+		if readiness == Code.WRONG_STATE and use_direct:
 			_failure = readiness
 			remaining.append(packet)
 			continue
 		if readiness != Code.OK and not _unavailable_since.has(uuid):
 			_unavailable_since[uuid] = now_us
-		if route in ["relay", "relay_required"] or (_unavailable_since.has(uuid) and now_us - int(_unavailable_since[uuid]) >= _options.fallback_after_us):
+		if not use_direct or (_unavailable_since.has(uuid) and now_us - int(_unavailable_since[uuid]) >= _options.fallback_after_us):
 			_relay_peers[uuid] = true
 		var batch: Array[Peer.Packet] = [packet]
 		var code: int = _relay.enqueue_batch(batch) if _relay_peers.has(uuid) else (_direct.enqueue_batch(batch) if readiness == Code.OK else Code.BACKPRESSURE)
@@ -155,7 +189,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 			blocked[uuid] = true
 			result.code = code
 	_pending = remaining
-	var direct_result: Relay.Result = _direct.poll(now_us, next_token_factory)
+	var direct_result: Relay.Result = _direct.poll(now_us, next_token_factory) if _direct_active else Result.new()
 	for index: int in direct_result.sent:
 		_unavailable_since.erase(_membership.uuid_for_remote_identity(direct_batch[index].to))
 	var refused: String = _membership.uuid_for_remote_identity(_direct.refused_destination())
@@ -219,13 +253,43 @@ func _gate() -> int:
 	if _failure != Code.OK:
 		return _failure
 	var state: Dictionary = _adapter.status()
-	if state.route not in ["mesh", "relay", "relay_required"] or (state.route == "mesh" and state.lifetime_revision != _revision):
+	var revision_changed: bool = state.lifetime_revision != _revision
+	if state.route not in ["mesh", "relay", "relay_required"] or (revision_changed and (_busy if _replan_mesh != null else state.route == "mesh")):
 		_failure = Code.WRONG_STATE
-	if _failure == Code.OK and state.route == "mesh":
+	if _failure == Code.OK and state.route == "mesh" and _direct_active and not revision_changed:
 		_failure = _direct.status().code
 	if _failure == Code.OK and _relay.status().code != Code.OK:
 		_failure = _relay.status().code
 	return _failure
+
+
+func _sync_plan() -> void:
+	var state: Dictionary = _adapter.status()
+	if _failure != Code.OK:
+		return
+	if state.lifetime_revision != _revision:
+		# Every poll reclaims unsent direct output into _pending. Only bytes
+		# retained for receive on the retired direct transport are discarded.
+		_direct.detach()
+		_direct_active = false
+		_ready_since.clear()
+		_unavailable_since.clear()
+		if _revision >= 0:
+			for uuid: String in _membership.roster():
+				if uuid != _membership.local_uuid():
+					_relay_peers[uuid] = true
+		_revision = state.lifetime_revision
+	if not _direct_active and state.route == "mesh":
+		var mesh: Object = _replan_mesh.get_ref()
+		if not is_instance_valid(mesh):
+			_failure = Code.WRONG_STATE
+			return
+		var code: int = _direct.configure(mesh, _membership, _adapter, _replan_peer, _direct_options)
+		_direct_active = code == Code.OK
+		if code not in [Code.OK, Code.WRONG_STATE]:
+			_failure = code
+	if _failure == Code.OK:
+		_gate()
 
 
 func _has_pending(uuid: String) -> bool:
@@ -255,6 +319,11 @@ func detach() -> void:
 	_relay_peers.clear()
 	_ready_since.clear()
 	_revision = -1
+	_replan_mesh = null
+	_replan_peer = null
+	_direct_options = null
+	_direct_active = true
+	_packet_limit = 0
 	_last_now = -1
 	_route_cursor = 0
 	_failure = Code.OK
@@ -274,9 +343,8 @@ func _fair_pending() -> Array[Peer.Packet]:
 
 
 func _observe_readiness(now_us: int) -> void:
-	var packet_limit: int = mini(_direct.packet_limit(), _relay.packet_limit())
 	for uuid: String in _relay_peers.keys():
-		if _adapter.status().route != "mesh" or _direct.send_readiness(_membership.identity(uuid), packet_limit) != Code.OK:
+		if not _direct_active or _adapter.status().route != "mesh" or _direct.send_readiness(_membership.identity(uuid), _packet_limit) != Code.OK:
 			_ready_since.erase(uuid)
 			continue
 		if not _ready_since.has(uuid):

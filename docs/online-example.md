@@ -15,6 +15,9 @@ when the direct link connects or after three seconds with a valid mesh still
 waiting for the link. In the latter case, the same rollback session can use
 binary relay while the direct link connects. A pending transport startup
 expires after 30 seconds, before the example processes newly ready routes.
+The default GDScript room also keeps playing when a fresh plan changes its
+route with the same room and players. Relay carries inputs during negotiation.
+[Live routing plan changes](signalfish-fallback.md#live-routing-plan-changes)
 The initial SignalFish connection and room join share a separate 30-second
 deadline. A buffered room response cannot complete an expired join.
 
@@ -23,8 +26,8 @@ deadline. A buffered room response cannot complete an expired join.
 Select **GDScript / relay** and choose 2–8 players. Use the same mode and
 player count on every client. Set `--max-players 8 --route relay` when generating
 the local server configuration below. The GDScript relay mode needs the optional
-SignalFish SDK. For replay recording and detailed diagnostic traces, choose a
-two-player GDScript room.
+SignalFish SDK. Replay recording supports every room size. Detailed diagnostic
+traces require a two-player GDScript room.
 
 The match ends when the frozen room membership changes. To play again, leave
 and share a fresh room code. The [reconnect qualification](signalfish-relay.md#browser-reconnect-qualification)
@@ -204,7 +207,7 @@ window limits and interpretation.
 
 Select **Record replay** before pressing **Ready** to retain the first 36,000 confirmed
 gameplay frames: ten minutes at 60 Hz. Recording defaults off and freezes at Ready.
-It works independently of diagnostic payload capture and includes both players' confirmed
+It works independently of diagnostic payload capture and includes every player's confirmed
 inputs, available checksums, the fixed game seed and game version. It excludes names,
 room identifiers, SDK configuration and tokens. Review game inputs before sharing.
 
@@ -483,7 +486,8 @@ It uses a new project and empty engine configuration, cache and data directories
 engine. Before installing the SDK, it checks the actual missing-SDK status label and runs
 24 offline frames against an independent canonical replay. It then installs the optional
 SDK, imports and exports the unmodified production scene using the documented preset.
-Only afterward does it add a development observer for the five-room browser flow below.
+Only afterward does it add a development observer for the five-room browser flow
+and a separate live routing-plan case.
 The observer records original submitted inputs and corrected state; it does not replace
 simulation or transport implementation. The fixture uses the same HTTPS/WSS host as the
 manual commands. Its owned server uses the same generated configuration with higher

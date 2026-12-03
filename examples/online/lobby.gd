@@ -214,6 +214,7 @@ func _ready() -> Error:
 		roster.append(player.get("id"))
 	# Host entropy belongs to the transport lifetime, never to simulation state.
 	var incarnation: PackedByteArray = Crypto.new().generate_random_bytes(8)
+	game_match.follow_transport_plans = _requested_route == "mesh"
 	var frozen: Error = (
 		game_match.freeze(client, mesh, roster, incarnation) if _native_name.is_empty() else (game_match.freeze_native(client, mesh, roster, incarnation, _native_name))
 	)
@@ -352,10 +353,10 @@ func _tick(now_us: int, buttons: int) -> void:
 
 
 func _poll_client() -> int:
-	if state != "playing" or (backend != "native" and _requested_route != "relay"):
+	var transport: RefCounted = client.get("transport") if state == "playing" else null
+	if transport == null or not "can_receive_packet" in transport:
 		client.call("poll")
 		return -1
-	var transport: RefCounted = client.get("transport")
 	var budget: int = transport.get("max_packets_per_poll")
 	var previous_guard: Callable = transport.get("can_receive_packet")
 	transport.set("can_receive_packet", game_match.relay.can_receive_packet)

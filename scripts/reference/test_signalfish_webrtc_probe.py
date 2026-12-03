@@ -121,6 +121,20 @@ def mixed_evidence():
 
 
 class BrowserWebRtcEvidenceControls(unittest.TestCase):
+    def test_focused_replan_receipt_cannot_replace_the_full_online_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            full = output / 'online-example.json'
+            full.write_text('{"passed": true}\n')
+            for flags in (['--online-replans'], ['--online-example', '--online-replans']):
+                with self.subTest(flags=flags), patch.object(sys, 'argv', ['probe', '--output', directory, *flags]), patch('sys.stderr', new=io.StringIO()):
+                    with self.assertRaises(SystemExit) as exit_error:
+                        probe.main()
+                    self.assertEqual(exit_error.exception.code, 2)
+                    self.assertEqual(json.loads(full.read_text()), {'passed': True})
+                    self.assertEqual(json.loads((output / 'online-replans.json').read_text())['failure'], 'invalid_arguments')
+                    (output / 'online-replans.json').unlink()
+
     def test_physical_qualification_requires_the_held_and_unthrottled_pair(self):
         with tempfile.TemporaryDirectory() as directory:
             arguments = ['probe', '--server', 'server', '--server-source', 'source',

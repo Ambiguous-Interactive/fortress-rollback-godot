@@ -46,6 +46,8 @@ var suggested_delay: int = -1
 ## Frame the suggestion arrived on.
 var suggested_frame: int = 0
 var has_started: bool = false
+## Choose before freeze. Keep the GDScript match across validated routing changes.
+var follow_transport_plans: bool = false
 ## Choose before freeze. Captures local canonical state and inputs for diagnostic export.
 var capture_trace: bool = false
 ## Choose before freeze. Retains the first ten minutes of confirmed gameplay at 60 Hz.
@@ -63,6 +65,7 @@ var _is_servicing: bool = false
 var _revision: int = 0
 var _native_identity: PackedByteArray
 var _relay_only: bool = false
+var _follow_replans: bool = false
 var _native_sync_started: int = -1
 
 
@@ -99,6 +102,7 @@ func _freeze_room(client: Object, mesh: Object, roster: PackedStringArray, incar
 		return ERR_BUSY
 	_is_servicing = true
 	var revision: int = _revision
+	_follow_replans = native_name.is_empty() and follow_transport_plans
 	var code: Error = _freeze(client, mesh, roster, incarnation, revision, native_name)
 	if revision != _revision:
 		detach()
@@ -155,7 +159,7 @@ func _freeze(client: Object, mesh: Object, roster: PackedStringArray, incarnatio
 	handshake.max_packet_bytes = PACKET_BYTES
 	if membership.configure_peer(peer, config, game, handshake, Inputs.Options.new()) != Inputs.Code.OK:
 		return ERR_INVALID_DATA
-	return adapter.attach(client, mesh, membership)
+	return adapter.attach(client, mesh, membership, _follow_replans)
 
 
 func start_transport(client: Object, mesh: Object, sdk_config: Object, info: Object, now_us: int) -> Error:
@@ -177,12 +181,12 @@ func _start_transport(client: Object, mesh: Object, sdk_config: Object, info: Ob
 	var route: String = adapter.status().route
 	if revision != _revision or route not in ["mesh", "relay", "relay_required"]:
 		return ERR_UNAVAILABLE
-	_relay_only = route != "mesh"
+	_relay_only = route != "mesh" and not _follow_replans
 	if driver.uses_native_backend():
 		return _start_native_transport(client, mesh, sdk_config, info, now_us, revision)
-	if not _relay_only:
-		var options: Direct.Options = Direct.Options.new()
-		options.max_packet_bytes = PACKET_BYTES
+	var options: Direct.Options = Direct.Options.new()
+	options.max_packet_bytes = PACKET_BYTES
+	if not _relay_only and not _follow_replans:
 		if direct.configure(mesh, membership, adapter, peer, options) != Direct.Code.OK or revision != _revision:
 			return ERR_UNAVAILABLE
 	var relay_options: Relay.Options = Relay.Options.new()
@@ -191,8 +195,11 @@ func _start_transport(client: Object, mesh: Object, sdk_config: Object, info: Ob
 		return ERR_UNAVAILABLE
 	if revision != _revision:
 		return ERR_UNAVAILABLE
-	if not _relay_only and fallback.configure(direct, relay, membership, adapter, peer) != Fallback.Code.OK:
-		return ERR_UNAVAILABLE
+	if not _relay_only:
+		var code: int = fallback.configure_replanning(direct, relay, membership, adapter, peer, mesh, options) if _follow_replans \
+			else fallback.configure(direct, relay, membership, adapter, peer)
+		if code != Fallback.Code.OK:
+			return ERR_UNAVAILABLE
 	if revision != _revision:
 		return ERR_UNAVAILABLE
 	if peer.begin(now_us, _handshake_tokens()) != Inputs.Code.OK:

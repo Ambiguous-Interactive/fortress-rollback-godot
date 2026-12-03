@@ -219,6 +219,8 @@ engine startup and scheduling delays. Use it to order work without feeding a con
 The record matches `--jobs 1`. `make test-focus SUITE=res://tests/unit/x.gd`
 selects one suite. `make test-changed` runs suites that can reach files changed since `origin/main`.
 Merge-group qualification runs the full inventory. A reachable unresolved reader also selects the full inventory.
+Edits to [reviewed indirect readers](../../../../scripts/changed_suites.py) expire their exact fingerprints and report `unresolved_resource`.
+Review the actual read targets before refreshing a fingerprint. Verify the selector with `PYTHONPATH=scripts python3 -m unittest scripts/tests/test_changed_suites.py -q`.
 If a fixed-input generated script needs a reviewed digest, isolate its source and literal inputs from the caller.
 Run the selector against the real checkout after moving it. Verify an unrelated document, a literal file read and an opaque dependency.
 Direct launcher calls default to 30 seconds; pass `--timeout 180` when selecting long stress or full-duration replay cases, as the full Makefile target does.

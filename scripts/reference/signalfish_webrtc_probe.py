@@ -608,7 +608,8 @@ def validate_restore_control(result, kind="corrupt"):
     return result
 def main():
     parser = ReceiptParser(description=__doc__, receipt='signalfish-webrtc.json',
-                           variants={'--relay-reconnect': 'online-relay-reconnect.json', '--online-example': 'online-example.json',
+                           variants={'--relay-reconnect': 'online-relay-reconnect.json', '--online-replans': 'online-replans.json',
+                                     '--online-example': 'online-example.json',
                                      '--ice-failure': 'signalfish-webrtc-ice.json'})
     parser.add_argument('--server', type=Path, required=True)
     parser.add_argument('--server-source', type=Path, required=True)
@@ -622,6 +623,7 @@ def main():
                         help='draw the recording fixture with the official Web template in the pinned profile')
     parser.add_argument('--online-example', action='store_true', help='export and drive the shipped two-player online example')
     parser.add_argument('--relay-reconnect', action='store_true', help='run the relay-only socket reconnect witness')
+    parser.add_argument('--online-replans', action='store_true', help='exercise live routing plan changes in the shipped online example')
     parser.add_argument('--ice-failure', action='store_true', help='exercise the selected ICE route and its independent controls using local coturn')
     parser.add_argument('--ice-turn-protocol', choices=('udp', 'tcp'), help='browser connection to coturn for --ice-failure (default: udp)')
     parser.add_argument('--label', action='append', choices=LABELS + PHYSICAL_LABELS, help='transport witness label to run; the physical relay labels are opt-in')
@@ -629,7 +631,9 @@ def main():
     parser.add_argument('--performance', action='store_true', help='measure clean Chromium gameplay after eight warmup frames')
     parser.add_argument('--plan-replacement', choices=('roundtrip', 'offerer'), help='replace the live two-player plan while retaining its peer object')
     args = parser.parse_args()
-    if args.relay_reconnect:
+    if args.relay_reconnect and args.online_replans:
+        parser.error('select one online witness')
+    if args.relay_reconnect or args.online_replans:
         args.online_example = True
     pair = PAIRS[args.browser_pair]
     if args.online_example and args.browser_pair != 'chromium':
@@ -778,6 +782,7 @@ def main():
     if args.online_example:
         sources.update(online_example=ROOT / 'examples/online', offline_example=ROOT / 'examples/offline',
                        online_relay_browser=ROOT / 'scripts/reference/browser/online_relay_reconnect.cjs',
+                       online_replans_browser=ROOT / 'scripts/reference/browser/online_replans.cjs',
                        integration_game=ROOT / 'examples/integration/game.gd', integration_game_uid=ROOT / 'examples/integration/game.gd.uid',
                        online_launcher=ROOT / 'scripts/reference/online_example_probe.py',
                        online_diagnostics=ROOT / 'scripts/reference/online_diagnostics.py',
@@ -792,6 +797,8 @@ def main():
                          'no-sdk', 'install-sdk', 'sdk-import', 'documented-export')
         if args.relay_reconnect:
             online_labels += tuple(f'relay-{count}{suffix}' for count in (2, 4, 8) for suffix in ('', '-events'))
+        if args.online_replans or not args.relay_reconnect:
+            online_labels += ('online-replans', 'online-replans-events')
         owned_logs.extend(f'{version}-{label}.log' for version in versions for label in online_labels)
         owned_logs.extend(f'{version}-online.png' for version in versions)
         owned_logs.extend(f'{version}-online-replay.frrp' for version in versions)
@@ -924,7 +931,7 @@ def main():
                         try:
                             record, executed_record = run_online(root, version, engine, sdk, sources, environment,
                                                                  args.output, certificate, tls_private_key, port, server,
-                                                                 relay_reconnect=args.relay_reconnect)
+                                                                 relay_reconnect=args.relay_reconnect, online_replans=args.online_replans)
                         except Exception as error:
                             # A rejected run names the step that failed and how long it took.
                             receipt.write_text(json.dumps({'passed': False, 'failure': str(error),
@@ -1184,6 +1191,7 @@ def main():
                             'actual rollback, suspension/expiry and pre-Leave RTC/WebSocket closure. Both signaling socket pairs '
                             'are cut during gameplay. The owned server then exits with SIGKILL and restarts on the same endpoint; '
                             'a fifth room establishes a new identity and corrected gameplay after delayed old-room inputs. '
+                            'A separate room exercises live client routing changes around the real server mesh plan. '
                             'Local ICE and injected input delivery delay/send pressure; no WAN/NAT/TURN, other browser, transparent reconnect '
                             'or ICE restoration claim.')
     if args.ice_failure:
@@ -1198,6 +1206,10 @@ def main():
         report['limits'] = ('Two-, four- and eight-seat relay rooms in exported Chromium. One socket is interrupted, the same SignalFish seat reconnects, '
                             'and an explicitly started fresh room continues after the original old relay delivery is fed to its SDK. '
                             'Physical socket loss and browser-local replay of a captured delivery.')
+    if args.online_replans:
+        report['limits'] = ('A two-seat Chromium room consumes controlled relay plan deliveries around the actual server mesh plan. '
+                            'The stock codec, signaling routes, binary relay, WebRTC channels and rollback sessions run normally. '
+                            'The pinned server retains its original mesh plan throughout.')
     receipt.write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps({'passed': report['passed'], 'results': str(receipt), 'engines': versions, 'runs': len(records)}))
     if not report['passed']:

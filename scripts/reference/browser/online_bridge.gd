@@ -312,6 +312,10 @@ func _process(_delta: float) -> void:
 		result["relay_sample"] = relay_sample
 		result["physics_paused"] = not scene.is_physics_processing()
 		result["prediction_save"] = observed.saves.get(observed.predicted_frame + 1, "") if observed != null else ""
+	if bool(JavaScriptBridge.eval("Boolean(window.fortressReplans)")):
+		var plan: Dictionary = lobby.game_match.adapter.status()
+		result["replan"] = {"route": plan.route, "generation": plan.generation, "revision": plan.lifetime_revision}
+		result["physics_paused"] = not scene.is_physics_processing()
 	JavaScriptBridge.eval("window.fortressOnline = " + JSON.stringify(result))
 
 
@@ -366,6 +370,8 @@ func _command(value: Dictionary) -> void:
 			scene.hide()
 			scene.set_physics_process(false)
 			add_child(viewer_scene)
+			if bool(JavaScriptBridge.eval("window.fortressWideRelay || false")):
+				RenderingServer.render_loop_enabled = true
 		"inspect_diagnostic":
 			diagnostic_scene = load("res://examples/online/diagnostic.tscn").instantiate()
 			scene.hide()
@@ -530,13 +536,23 @@ func viewer_report() -> Dictionary:
 	if viewer_scene == null:
 		return {}
 	var viewer: RefCounted = viewer_scene.viewer
-	return {
+	var result: Dictionary = {
 		"frame": viewer.current_frame(),
 		"frames": viewer.frame_count(),
 		"playing": viewer.is_playing,
 		"message": viewer.message,
 		"state": viewer.game.canonical_bytes().hex_encode()
 	}
+	if viewer.player_count() > 2:
+		var bounds: Rect2 = viewer_scene._game_rect()
+		var viewport_size: Vector2 = viewer_scene.get_viewport_rect().size
+		var encoded: Array[Array] = []
+		for slot: int in viewer.player_count():
+			# Sample above the player number, inside each colored circle.
+			var point: Vector2 = bounds.position + Vector2(viewer.game.x[slot], viewer.game.y[slot] - 8) * (bounds.size.x / 480.0)
+			encoded.append([point.x / viewport_size.x, point.y / viewport_size.y])
+		result["draw_positions"] = encoded
+	return result
 
 
 func failure_clocks(lobby: Lobby) -> Array[Dictionary]:

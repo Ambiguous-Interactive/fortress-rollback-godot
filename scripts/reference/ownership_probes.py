@@ -218,7 +218,7 @@ EXPECTED['res://tests/unit/test_peer_drop_late_ack.gd'] = {'late_ack_recovery', 
 EXPECTED['res://tests/unit/test_driver_input_policy.gd'] = {'stalled_retry', 'delay_policy', 'unconfigured', 'rejected_input_time'}
 EXPECTED['res://tests/unit/test_driver_termination.gd'] = {'client_stop', 'preconfiguration', 'callbacks', 'completion_handler', 'manual_configuration'}
 EXPECTED['res://tests/unit/test_replay_viewer.gd'].update({
-    'full_length_recording', 'empty_terminal', 'input_inspection', 'dropped_file', 'recording_metadata',
+    'full_length_recording', 'wide_recordings', 'empty_terminal', 'input_inspection', 'dropped_file', 'recording_metadata',
     'frame_submit', 'repeat_playback', 'repeat_selection'})
 EXPECTED['res://tests/unit/test_signalfish_relay.gd'] = {
     'golden', 'negotiation', 'pressure', 'atomic', 'ingress', 'receive_budget', 'fences', 'overflow', 'traffic',

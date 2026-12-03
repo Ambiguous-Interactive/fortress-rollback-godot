@@ -198,9 +198,7 @@ func _ready() -> void:
 	changes.add_child(_status_changes_only)
 	_change_player = OptionButton.new()
 	_change_player.name = "ChangePlayer"
-	for player_name: String in ["All players", "Player 1", "Player 2"]:
-		_change_player.add_item(player_name)
-	_change_player.tooltip_text = "Find input or status changes for one recorded player. Playback still verifies both players' complete history."
+	_change_player.tooltip_text = "Find input or status changes for one recorded player. Playback still verifies every player's history."
 	_change_player.item_selected.connect(_change_player_selected)
 	changes.add_child(_change_player)
 	var checksums: HBoxContainer = HBoxContainer.new()
@@ -597,6 +595,12 @@ func _refresh() -> void:
 	var status_only: bool = _status_changes_only.button_pressed
 	_status_changes_only.disabled = held or viewer.is_seeking() or viewer.frame_count() == 0
 	_change_player.disabled = held or viewer.is_seeking() or viewer.frame_count() == 0
+	var players: int = viewer.player_count()
+	if _change_player.item_count != players + 1:
+		_change_player.clear()
+		_change_player.add_item("All players")
+		for slot: int in players:
+			_change_player.add_item("Player %d" % (slot + 1))
 	_change_player.select(viewer.change_player() + 1)
 	_previous_input_change.text = "Previous status change" if status_only else "Previous input change"
 	_next_input_change.text = "Next status change" if status_only else "Next input change"
@@ -625,7 +629,7 @@ func _draw() -> void:
 		_draw_integration_game(viewer.game)
 	else:
 		var game: Simulation = viewer.game
-		for slot: int in 2:
+		for slot: int in game.x.size():
 			var position: Vector2 = Vector2(game.x[slot], game.y[slot])
 			var tint: Color = COLORS[game.color[slot]]
 			draw_circle(position, 12, tint)

@@ -442,6 +442,11 @@ func matches_packet_receiver(membership: Membership, adapter: Adapter, receive_p
 	return _peer == null and _receive_packet == receive_packet and _membership == membership and _adapter == adapter and _client != null
 
 
+## Addressed output belongs to the exact recipient authority captured at setup.
+func uses_addressed_delivery() -> bool:
+	return _addressed_revision >= 0
+
+
 func packet_limit() -> int:
 	if _options == null:
 		return 0

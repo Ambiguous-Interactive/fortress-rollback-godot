@@ -7,6 +7,7 @@ signal mesh_departed
 const Membership = preload("res://addons/fortress_rollback/transport/signalfish_membership.gd")
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
+const MAX_PLAN_GENERATIONS: int = 64
 const LIFETIME_SIGNALS: Array[String] = [
 	"room_left",
 	"disconnected",
@@ -35,12 +36,16 @@ var _room_id: String = ""
 var _lifetime_revision: int = 0
 var _addressed_peers: Dictionary = {}
 var _is_applying_plan: bool = false
+var _follow_replans: bool = false
+var _seen_generations: Dictionary = {}
 var _state: Dictionary = {"route": "unconfigured", "generation": "", "offerers": {}, "error": OK, "byte_delivery_implemented": false}
 
 
 ## Supply installed SDK objects. No SDK class names or resources are loaded here.
 ## Attach after joining the room, before its first session plan. Keep both Nodes alive.
-func attach(client: Object, mesh: Object, membership: Membership) -> Error:
+## Enable follow_replans only with a transport that can rebind after the SDK consumes a plan.
+## A reused generation with different authority or a 65th generation requires a new room.
+func attach(client: Object, mesh: Object, membership: Membership, follow_replans: bool = false) -> Error:
 	if _client != null or _is_attaching or _is_detaching or _is_stopping_mesh or _is_checking_lifetime or _is_applying_plan:
 		return ERR_ALREADY_IN_USE
 	if client == null or mesh == null or membership == null or membership.local_uuid().is_empty():
@@ -48,6 +53,7 @@ func attach(client: Object, mesh: Object, membership: Membership) -> Error:
 	if not client.has_signal("session_plan") or not client.has_method("get_player_id") or not mesh.has_method("attach") or not mesh.has_method("detach"):
 		return ERR_INVALID_PARAMETER
 	_is_attaching = true
+	_follow_replans = follow_replans
 	var code: Error = _attach(client, mesh, membership)
 	_is_attaching = false
 	return code
@@ -117,6 +123,8 @@ func detach() -> void:
 	_membership = null
 	_room_id = ""
 	_addressed_peers.clear()
+	_seen_generations.clear()
+	_follow_replans = false
 	_state = {"route": "unconfigured", "generation": "", "offerers": {}, "error": OK, "byte_delivery_implemented": false}
 	_is_detaching = false
 
@@ -177,15 +185,23 @@ func _apply_checked_plan(plan: Object) -> Error:
 		route = "relay_required"
 	else:
 		return _refuse(ERR_UNAVAILABLE)
-	if route != "mesh":
+	var addressed_peers: Dictionary = _validated_addressed_peers(data.get("addressed_binary_peers")) if route in ["relay", "relay_required"] else {}
+	var authority_changed: bool = _state.route != route or _state.generation != data.generation or _state.offerers != offerers or _addressed_peers != addressed_peers
+	if _follow_replans and authority_changed:
+		if _seen_generations.has(data.generation) or _seen_generations.size() >= MAX_PLAN_GENERATIONS:
+			_restart_required = true
+			return _refuse(ERR_INVALID_DATA)
+		_seen_generations[data.generation] = true
+	# A real relay plan is consumed by the SDK and clears its direct links.
+	# An unsupported topology may still advertise WebRTC, so fence its SDK listener.
+	if route == "relay_required" or (route == "relay" and not _follow_replans):
 		_stop_mesh()
 		if revision != _lifetime_revision:
 			return ERR_UNAVAILABLE
-	elif not _mesh_attached:
+	elif route == "mesh" and not _mesh_attached:
 		_restart_required = true
 		return _refuse(ERR_UNAVAILABLE)
-	var addressed_peers: Dictionary = _validated_addressed_peers(data.get("addressed_binary_peers")) if route in ["relay", "relay_required"] else {}
-	if _state.route != route or _state.generation != data.generation or _state.offerers != offerers or _addressed_peers != addressed_peers:
+	if authority_changed:
 		_lifetime_revision += 1
 	_addressed_peers = addressed_peers
 	_state = {"route": route, "generation": data.generation, "offerers": offerers.duplicate(), "error": OK, "byte_delivery_implemented": false}

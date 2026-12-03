@@ -156,11 +156,15 @@ reach the SDK. Unknown UUIDs, local UUIDs, conflicting roles, and directives
 without an active mesh plan latch `restart_required`, including UUIDs that
 collide with a frozen member's Godot peer ID.
 
-After a relay plan detached the mesh, a later mesh plan requires restart.
-The pinned mesh has no public plan-application API, so this seam never invents
-SDK notifications to restore it. The [fallback coordinator](signalfish-fallback.md)
-restores still-valid direct channels and accepts relay overlap without replacing
-the SDK mesh. SDK relay-to-mesh replans remain S4 work.
+An adapter attached with `follow_replans` keeps the SDK subscribed to real relay
+plans. The SDK clears its direct links on relay and can consume a later mesh plan.
+The adapter remembers up to 64 distinct generations and accepts an exact repeat
+of the current authority without a rebind. A reused generation with different
+authority or a 65th generation requires a new room.
+The [fallback coordinator](signalfish-fallback.md#live-routing-plan-changes)
+can keep a match running across this change. An adapter using the default options
+detaches on relay and requires a fresh session for restoration. Unsupported
+topologies still detach the mesh before the SDK can open connections.
 Room baseline replacement, joins, departures, room exit, disconnect, connection
 failure and reconnect latch `restart_required`. A late plan cannot clear this
 fence. Stop the old peer and create a new session; reconnect alone is no proof
@@ -222,8 +226,9 @@ Live identity checks preserve that same lifetime across SDK getter callbacks.
 The pinned SDK also consumes plans and peer directives synchronously. Emitting either from an identity getter
 or another plan conversion stops the old mesh and requires a fresh session. Keep custom SDK accessors stable and free of these notifications;
 the adapter does not replay deferred SDK notifications.
-An initial plan emitted during attach remains accepted. This guards lifecycle
-ownership; it does not add transparent replan or ICE-restart support.
+An initial plan emitted during attach remains accepted. An opted-in room
+consumes later plans through the original SDK signal and preserves the same
+membership checks.
 
 ## Evidence and pinned sources
 

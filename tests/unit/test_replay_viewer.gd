@@ -32,6 +32,7 @@ func cases() -> PackedStringArray:
 			"navigation",
 			"navigation_boundaries",
 			"full_length_recording",
+			"wide_recordings",
 			"empty_terminal",
 			"input_inspection",
 			"dropped_file",
@@ -64,6 +65,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_empty_terminal(context)
 		"full_length_recording":
 			_full_length_recording(context)
+		"wide_recordings":
+			_wide_recordings(context)
 		"navigation_boundaries":
 			_navigation_boundaries(context)
 		"navigation":
@@ -198,10 +201,10 @@ func _empty_terminal(context: RefCounted) -> void:
 # Value: protects=ten-minute online downloads reopen through the native viewer; fails_when=the file cap is below valid output size;
 # why_new=existing imports contain at most 300 frames; seam=none
 func _full_length_recording(context: RefCounted) -> void:
-	var replay: Replay = recording(Viewer.MAX_FRAMES)
+	var replay: Replay = recording(Viewer.MAX_FRAMES, 8)
 	replay._text[0] = "x".repeat(Replay.MAX_TEXT_BYTES)
 	var bytes: PackedByteArray = replay.to_bytes()
-	context.equal(bytes.size() > 1048576, true, "full checksummed recording exceeds the former 1 MiB cap")
+	context.equal(bytes.size() > 1333000, true, "full eight-seat recording exceeds the former two-seat cap")
 	var process: int = 0 if OS.has_feature("web") else OS.get_process_id()
 	var path: String = "user://test-full-length-replay-%d.frrp" % process
 	var file: FileAccess = FileAccess.open(path, FileAccess.WRITE)
@@ -235,16 +238,53 @@ func _full_length_recording(context: RefCounted) -> void:
 	context.equal(DirAccess.remove_absolute(ProjectSettings.globalize_path(path)), OK, "remove process-owned replay fixture")
 
 
-static func recording(frames: int = 24) -> Replay:
+# Value: protects=wide recordings render and verify every original seat; fails_when=the viewer assumes two players; seam=production import and player
+func _wide_recordings(context: RefCounted) -> void:
+	var node: Node2D = Scene.instantiate()
+	node._ready()
+	for seats: int in range(8, 1, -1):
+		var replay: Replay = recording(24, seats)
+		var accepted: bool = node.viewer.open_bytes(replay.to_bytes())
+		context.equal(accepted, true, "import %d-player recording" % seats)
+		if not accepted:
+			continue
+		node._refresh()
+		context.equal(node._change_player.item_count, seats + 1, "one input filter per recorded seat")
+		context.equal(node.viewer.change_player(), -1, "selection outside the new roster resets to all")
+		context.equal(node._change_player.get_item_text(seats), "Player %d" % seats, "last seat is selectable")
+		node._change_player.item_selected.emit(seats)
+		context.equal(node.viewer.change_player(), seats - 1, "scene selects the highest recorded slot")
+		context.equal(node.viewer.input_change_target(true), 1, "highest recorded slot has its own input changes")
+		context.equal(node.viewer.status_change_target(true), seats + 3 if seats > 2 else -1, "status navigation follows the selected seat")
+		var expected: Simulation = Simulation.new(seats)
+		for frame: int in replay.frame_count():
+			context.equal(expected.simulate_frame(frame, replay.inputs(frame)), true, "independent game consumes original row")
+			node.viewer.step()
+		context.equal(node.viewer.checked_checksum_count(), 24, "all available checksums validate")
+		context.bytes_equal(node.viewer.game.canonical_bytes(), expected.canonical_bytes(), 24, "wide playback reproduces every seat")
+	node._exit_tree()
+	node.free()
+
+
+static func recording(frames: int = 24, players: int = 2) -> Replay:
 	var config: Config = Config.new()
+	config.player_count = players
 	config.diagnostic_version = Viewer.GAME_VERSION
 	config.diagnostic_seed = "1701"
 	var replay: Replay = Replay.new()
 	replay._start(config)
-	var game: Simulation = Simulation.new()
+	var game: Simulation = Simulation.new(players)
 	for frame: int in range(frames):
 		var row: PackedByteArray = PackedByteArray([2 if frame < 12 else 8, 1 if frame % 2 == 0 else 4])
-		replay._append(row, Simulation.checksum(game.canonical_bytes()), false)
+		var statuses: PackedByteArray = PackedByteArray()
+		statuses.resize(players)
+		statuses.fill(Queue.Status.CONFIRMED)
+		for slot: int in range(2, players):
+			var disconnect_at: int = 4 + slot
+			row.append((slot + mini(frame, disconnect_at - 1)) % 16)
+			if frame >= disconnect_at:
+				statuses[slot] = Queue.Status.DISCONNECTED
+		replay._append(row, Simulation.checksum(game.canonical_bytes()), false, statuses)
 		game.simulate_frame(frame, replay.inputs(frame))
 	return replay
 
