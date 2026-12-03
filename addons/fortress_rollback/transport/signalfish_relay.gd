@@ -426,11 +426,12 @@ func _gate() -> int:
 	if not is_instance_valid(client) or not is_instance_valid(config) or not _raw_mode(config) or config.get("max_inbound_packets_per_poll") > 4096:
 		return Code.INCOMPATIBLE_MODE
 	var state: Dictionary = adapter.relay_status(client, _membership)
-	if _client != binding or state.attachment_revision != _attachment_revision:
+	if _client != binding:
 		return Code.WRONG_STATE
 	if _failure != Code.OK:
 		return _failure
-	if state.route not in ["mesh", "relay", "relay_required"] or (_peer == null and not _receive_packet.is_valid()):
+	if state.attachment_revision != _attachment_revision or state.route not in ["mesh", "relay", "relay_required"] \
+		or (_peer == null and not _receive_packet.is_valid()):
 		return Code.WRONG_STATE
 	if _addressed_revision >= 0 and state.lifetime_revision != _addressed_revision:
 		return Code.WRONG_STATE

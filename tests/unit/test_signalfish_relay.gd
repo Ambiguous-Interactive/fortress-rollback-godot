@@ -422,6 +422,25 @@ func _overflow(context: RefCounted) -> void:
 	receipt.clear()
 	context.equal(fixture.relay.status().receive_overflow.packets, 1, "status owns the returned overflow receipt")
 	_destroy(fixture)
+	_overflow_during_detach(context)
+
+
+func _overflow_during_detach(context: RefCounted) -> void:
+	var client: AddressedClient = AddressedClient.new()
+	var controls: Relay.Options = _addressed_controls()
+	controls.max_received_packets = 1
+	controls.max_receives_per_poll = 1
+	var fixture: Dictionary = _addressed_fixture(context, client, null, controls)
+	var envelope: PackedByteArray = Envelope.encode(fixture.membership.handshake_message().session_id, V, U, PackedByteArray([1]))
+	client.on_identity = func() -> void:
+		client.game_data_binary_received.emit(V, 1, envelope)
+		client.game_data_binary_received.emit(V, 1, envelope)
+		fixture.adapter.detach()
+	var result: Relay.Result = fixture.relay.poll(0)
+	context.equal(result.code, Relay.Code.RECEIVE_OVERFLOW, "attachment cleanup preserves the first failure")
+	context.equal(result.received, 0, "a detached attachment cannot consume queued input")
+	context.equal(fixture.relay.status().received_packets, 1, "the packet remains owned until relay detach")
+	_destroy(fixture)
 
 
 # Value: protects=idle relay service batches; fails_when=refused frames look like an empty wire; why_new=the SDK hands frames over between polls; seam=SDK public signal
