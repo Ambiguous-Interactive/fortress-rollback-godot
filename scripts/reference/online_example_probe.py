@@ -1145,6 +1145,17 @@ def validate_wide_mesh(result, count, *, silent=False):
             first, length = validate_held_input(envelope[114:], target, target, minimum_inputs=24, players=count)
             if first + length <= start['confirmed'] + 1:
                 raise ValueError('wide mesh relay carried only old inputs')
+            if silent and index == correction_index:
+                repair = fallback.get('repair_relay', {})
+                repair_wire = bytes.fromhex(repair.get('carrier', ''))
+                if repair_wire[:1] != b'\x01':
+                    raise ValueError('silent mesh lacks a private relay carrier at the correction')
+                repair_sender, repair_envelope, _, _ = decode_relay_carrier(repair_wire)
+                if repair_sender != from_id or repair_envelope[:106] != header:
+                    raise ValueError('silent mesh correction relay came from a different endpoint')
+                repair_first, repair_length = validate_held_input(repair_envelope[114:], target, target, minimum_inputs=24, players=count)
+                if not repair_first <= missing < repair_first + repair_length:
+                    raise ValueError('silent mesh relay packet omits the predicted input')
         previous = -1
         for stage in stages:
             snapshots = {int(frame): value for frame, value in stage['snapshots'].items()}
@@ -1200,6 +1211,8 @@ def verify_wide_mesh_controls(result, count, *, silent=False):
             ('no_fresh_channel', 'restore its replacement', lambda sample: sample['after'][1].update(replacement=False)),
             ('missing_repaired_boundary', 'lacks the corrected boundary',
              lambda sample: sample['during'][1]['snapshots'].pop(str(sample['correction']['missing'] + 1))),
+            ('later_relay_carrier', 'relay packet omits the predicted input',
+             lambda sample: sample['during'][0].update(repair_relay=sample['during'][0]['later_relay'])),
         )
     rejected = []
     for name, message, mutate in controls:
@@ -1216,19 +1229,16 @@ def verify_wide_mesh_controls(result, count, *, silent=False):
     return rejected
 
 
-def run_wide_mesh(browser, environment, output, version, timings):
-    rooms = []
-    for count, silent in ((4, False), (8, False), (4, True)):
-        suffix = '-silent' if silent else ''
-        stem = f'{version}-online-mesh-{count}{suffix}'
-        launch = browser + [f'wide-mesh{suffix}', str(output / f'{stem}-events.log'), str(count)]
-        with timings.measure(f'browser_mesh_{count}{suffix}'):
-            result = json.loads(run_browser(launch, environment, output / f'{stem}.log', rooms=1))
-            comparisons = validate_wide_mesh(result, count, silent=silent)
-            controls = verify_wide_mesh_controls(result, count, silent=silent)
-        rooms.append({'players': count, 'silent': silent, 'canonical_comparisons': comparisons,
-                      'rejected_controls': controls, 'result': result, 'command': launch})
-    return rooms
+def run_mesh_room(browser, environment, output, version, timings, count, *, silent=False):
+    suffix = '-silent' if silent else ''
+    stem = f'{version}-online-mesh-{count}{suffix}'
+    launch = browser + [f'wide-mesh{suffix}', str(output / f'{stem}-events.log'), str(count)]
+    with timings.measure(f'browser_mesh_{count}{suffix}'):
+        result = json.loads(run_browser(launch, environment, output / f'{stem}.log', rooms=1))
+        comparisons = validate_wide_mesh(result, count, silent=silent)
+        controls = verify_wide_mesh_controls(result, count, silent=silent)
+    return {'players': count, 'silent': silent, 'canonical_comparisons': comparisons,
+            'rejected_controls': controls, 'result': result, 'command': launch}
 
 
 def validate_promotion_room(phases, teardown, original, *, refusal=None, release=None, fences=None):
@@ -1548,7 +1558,8 @@ def run_online(root, version, engine, sdk, sources, environment, output, certifi
         if relay_reconnect:
             evidence = {'rooms': run_relay_reconnect(browser, environment, output, version, timings, no_sdk['engine_identity'])}
         elif wide_mesh:
-            evidence = {'rooms': run_wide_mesh(browser, environment, output, version, timings)}
+            evidence = {'rooms': [run_mesh_room(browser, environment, output, version, timings, count, silent=silent)
+                                  for count, silent in ((4, False), (8, False), (4, True))]}
         elif online_promotion:
             evidence = run_online_promotion(browser, environment, output, version, timings)
         else:
@@ -1593,6 +1604,7 @@ def run_online(root, version, engine, sdk, sources, environment, output, certifi
             raise ValueError('online example accepted altered restored game state')
     replan = run_online_replans(browser, environment, output, version, timings)
     promotion = run_online_promotion(browser, environment, output, version, timings)
+    silent_mesh = run_mesh_room(browser, environment, output, version, timings, 4, silent=True)
     server.verify_live()
     if (inventory(executed) != frozen or inventory({'export': export}) != exported
             or inventory({'export': documented_export}) != documented_inventory):
@@ -1601,6 +1613,7 @@ def run_online(root, version, engine, sdk, sources, environment, output, certifi
           file=sys.stderr, flush=True)
     host_capacity.release()
     return ({'engine': actual, 'command': clean_command, 'result': result, 'steps': timings.summary(), 'replans': replan, 'promotion': promotion,
+             'silent_mesh': silent_mesh,
              'diagnostic_reproduction': {'command': diagnostic_command, 'result': diagnostic_result},
              'clean_install': {'install_command': install_command, 'sdk_command': sdk_command, 'no_sdk_command': no_sdk_command,
                                'import_commands': [command + ['--editor', '--quit']],

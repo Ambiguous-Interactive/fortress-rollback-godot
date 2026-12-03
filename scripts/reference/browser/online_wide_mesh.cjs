@@ -9,14 +9,15 @@ function instrumentWideMesh(players) {
     if (channel.id !== 3) return channel;
     channel.addEventListener('message', event => {
       if (!event.isTrusted || !(event.data instanceof ArrayBuffer)) return;
+      const packet = new Uint8Array(event.data);
+      const gameplay = packet.length >= 58 && packet.length <= 1200 && packet[6] === 3 && packet[7] === 0
+        && packet[54] === 1 && packet[55] < players && packet[56] === players;
       if (channel === probe.silentChannel) {
-        probe.silentDrops++;
+        if (gameplay) probe.silentDrops++;
         event.stopImmediatePropagation();
         return;
       }
-      const packet = new Uint8Array(event.data);
-      if (packet.length < 58 || packet.length > 1200 || packet[6] !== 3 || packet[7] !== 0
-          || packet[54] !== 1 || packet[55] >= players || packet[56] !== players) return;
+      if (!gameplay) return;
       const slot = packet[55];
       const wire = Array.from(packet, byte => byte.toString(16).padStart(2, '0')).join('');
       probe.direct[slot] = wire;
@@ -64,6 +65,8 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
   const observe = () => all(page => page.evaluate(() => ({
     ...window.fortressOnline, direct: window.fortressWideMesh.direct,
     relay: window.fortressRelayReconnect.bySender,
+    repair_relay: window.fortressRelayReconnect.repairRelay,
+    later_relay: window.fortressRelayReconnect.laterRelay,
     original_closed: window.fortressWideMesh.original?.readyState === 'closed',
     original_open: window.fortressWideMesh.original?.readyState === 'open',
     silent_drops: window.fortressWideMesh.silentDrops,
@@ -105,7 +108,7 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
       probe.holdSignals = true;
     }
   }, index < 2 ? slots[1 - index] : -1));
-  const correction = await pages[0].evaluate(({ donor, silence }) => {
+  const correction = await pages[0].evaluate(({ donor, donorUuid, silence }) => {
     const probe = window.fortressWideMesh;
     const state = window.fortressOnline;
     const missing = probe.missingFrame;
@@ -113,16 +116,20 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
     if (probe.original.readyState !== 'open' || !(state.confirmed < missing && missing <= predicted)) {
       throw new Error('selected peer must still be predicting when the direct fault starts');
     }
-    if (silence) probe.silentChannel = probe.original;
-    else probe.original.close();
+    if (silence) {
+      probe.silentChannel = probe.original;
+      window.fortressRelayReconnect.repairFrame = missing;
+      window.fortressRelayReconnect.repairSender = donorUuid.replaceAll('-', '');
+    } else probe.original.close();
     return { index: 0, missing, predicted, wire: probe.missingWire, confirmed: state.confirmed, restores: state.restores };
-  }, { donor: slots[1], silence: silent });
+  }, { donor: slots[1], donorUuid: before[1].uuid, silence: silent });
   await Promise.all(pages.slice(0, 2).map((page, index) => {
     const requireCorrection = index === correction.index;
     const confirmed = Math.max(24, before[index].confirmed + 12, requireCorrection ? correction.predicted + 1 : 0);
     return wait(page, expected => window.fortressWideMesh.original.readyState === expected.channel
       && window.fortressOnline.confirmed >= expected.confirmed
-      && (!expected.requireCorrection || window.fortressOnline.restores > expected.restores)
+      && (!expected.requireCorrection || (window.fortressOnline.restores > expected.restores
+        && (expected.channel === 'closed' || window.fortressRelayReconnect.laterRelay)))
       && window.fortressRelayReconnect.bySender[expected.uuid.replaceAll('-', '')]
       && window.fortressOnline.mesh_observation.relay_peers.includes(expected.uuid), 30000,
     { uuid: before[1 - index].uuid, confirmed, restores: correction.restores, requireCorrection, channel: silent ? 'open' : 'closed' });

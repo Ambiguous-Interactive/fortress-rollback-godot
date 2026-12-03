@@ -58,6 +58,10 @@ function instrumentRelayReconnect(decodeDelivery) {
         gate.deliveries++;
         if (!gate.hold) {
           gate.admittedThroughFrame = Math.max(gate.admittedThroughFrame, end - 1);
+          if (event.isTrusted && row.from === gate.repairSender) {
+            if (start <= gate.repairFrame && gate.repairFrame < end) gate.repairRelay ??= row;
+            if (start > gate.repairFrame) gate.laterRelay ??= row;
+          }
           return;
         }
         event.stopImmediatePropagation();

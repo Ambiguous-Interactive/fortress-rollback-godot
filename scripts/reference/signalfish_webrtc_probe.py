@@ -809,6 +809,7 @@ def main():
             online_labels += ('online-promotion', 'online-promotion-events')
         if args.online_wide_mesh:
             online_labels += tuple(f'online-mesh-{count}{suffix}' for count in (4, 8) for suffix in ('', '-events'))
+        if args.online_wide_mesh or not any(focused_online):
             online_labels += ('online-mesh-4-silent', 'online-mesh-4-silent-events')
         owned_logs.extend(f'{version}-{label}.log' for version in versions for label in online_labels)
         owned_logs.extend(f'{version}-online.png' for version in versions)
@@ -916,7 +917,8 @@ def main():
         port = local_port()
         if args.online_example:
             from online_install import server_config
-            config = server_config(server_source, port, max_players=8 if args.relay_reconnect or args.online_wide_mesh else 2)
+            max_players = 8 if args.relay_reconnect or args.online_wide_mesh else (2 if any(focused_online) else 4)
+            config = server_config(server_source, port, max_players=max_players)
         config['port'] = port
         config['session'].update(default_topology='mesh', enable_webrtc=True, enable_direct=False, enable_ice_pregather=False, ice_servers=[])
         if args.relay_reconnect:
