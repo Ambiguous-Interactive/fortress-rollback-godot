@@ -64,8 +64,8 @@ same room. When the replacement opens, the affected pair returns to WebRTC.
 Older SDK installations keep affected traffic on relay until the match ends.
 The native example gives the SignalFish WebSocket a bounded 1 MiB receive ring
 to absorb broadcast bursts in larger rooms.
-Use a two-player GDScript room for recording and detailed diagnostic traces.
-GDScript rooms also support delay adjustment. See the
+GDScript rooms support replay recording and delay adjustment. Detailed
+diagnostic traces require two players. See the
 [native migration contract](native-backend-migration.md) for qualification scope.
 
 ## Install and run

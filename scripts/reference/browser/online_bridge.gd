@@ -113,7 +113,7 @@ class ObservedLobby:
 	var _observed_match: Variant = null
 	var relay_room: bool = false
 	var observe_wide_mesh: bool = false
-	var mesh_queue_peaks: Dictionary = {"relay_received": 0, "relay_pending": 0, "direct_pending": 0, "coordinator_pending": 0}
+	var mesh_queue_samples: Dictionary = {"relay_received": 0, "relay_pending": 0, "direct_pending": 0, "coordinator_pending": 0}
 	var mesh_relay_peers: Dictionary = {}
 	var reconnect_info: RefCounted
 
@@ -147,7 +147,7 @@ class ObservedLobby:
 	func _poll_client() -> int:
 		var budget: int = super._poll_client()
 		if observe_wide_mesh and state == "playing":
-			mesh_queue_peaks.relay_received = maxi(mesh_queue_peaks.relay_received, game_match.relay.status().received_packets)
+			mesh_queue_samples.relay_received = maxi(mesh_queue_samples.relay_received, game_match.relay.status().received_packets)
 		return budget
 
 	func tick(now_us: int, buttons: int) -> void:
@@ -166,9 +166,9 @@ class ObservedLobby:
 		super.tick(now_us, buttons)
 		if observe_wide_mesh and state == "playing":
 			var routes: Dictionary = game_match.fallback.status()
-			mesh_queue_peaks.direct_pending = maxi(mesh_queue_peaks.direct_pending, routes.direct.get("pending_packets", 0))
-			mesh_queue_peaks.coordinator_pending = maxi(mesh_queue_peaks.coordinator_pending, routes.pending_packets)
-			mesh_queue_peaks.relay_pending = maxi(mesh_queue_peaks.relay_pending, routes.relay.pending_packets)
+			mesh_queue_samples.direct_pending = maxi(mesh_queue_samples.direct_pending, routes.direct.get("pending_packets", 0))
+			mesh_queue_samples.coordinator_pending = maxi(mesh_queue_samples.coordinator_pending, routes.pending_packets)
+			mesh_queue_samples.relay_pending = maxi(mesh_queue_samples.relay_pending, routes.relay.pending_packets)
 			for uuid: String in routes.relay_peers:
 				mesh_relay_peers[uuid] = true
 		if was_playing and not label.is_empty() and now_us - clock_before > int(resume.get("gap_us", 0)):
@@ -338,11 +338,14 @@ func _process(_delta: float) -> void:
 		result["physics_paused"] = not scene.is_physics_processing()
 	if lobby.observe_wide_mesh:
 		var route: Dictionary = lobby.game_match.fallback.status()
+		var plan: Dictionary = lobby.game_match.adapter.status()
 		result["mesh_observation"] = {
-			"route": lobby.game_match.adapter.status().route,
+			"route": plan.route,
+			"generation": plan.generation,
+			"revision": plan.lifetime_revision,
 			"relay_peers": route.relay_peers,
 			"relay_peers_seen": lobby.mesh_relay_peers.keys(),
-			"queue_peaks": lobby.mesh_queue_peaks,
+			"sampled_queue_peaks": lobby.mesh_queue_samples,
 			"predicted_inputs": observed.predicted_inputs if observed != null else {},
 		}
 	JavaScriptBridge.eval("window.fortressOnline = " + JSON.stringify(result))
@@ -463,6 +466,9 @@ func _command(value: Dictionary) -> void:
 				scene.leave_button.pressed.emit()
 		"pause_lobby":
 			scene.set_physics_process(false)
+			if value.get("observe_mesh_fault", false):
+				var lobby: ObservedLobby = scene.controller as ObservedLobby
+				lobby.mesh_relay_peers.clear()
 		"resume_lobby":
 			scene.set_physics_process(true)
 		"reconnect_seat":

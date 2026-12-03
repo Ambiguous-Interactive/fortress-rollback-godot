@@ -71,7 +71,7 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
   await all(page => wait(page, count => window.fortressOnline.confirmed >= 24
     && Object.keys(window.fortressWideMesh.direct).length === count - 1
     && window.fortressOnline.mesh_observation.relay_peers.length === 0, 30000, pages.length));
-  await all(page => command(page, 'pause_lobby'));
+  await all(page => command(page, 'pause_lobby', { observe_mesh_fault: true }));
   const before = await observe();
   await all((page, index) => page.evaluate(({ target, changed }) => {
     const probe = window.fortressWideMesh;

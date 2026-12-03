@@ -1218,7 +1218,7 @@ def main():
     if args.online_wide_mesh:
         report['limits'] = ('Four- and eight-seat Chromium rooms use the shipped GDScript WebRTC scene. A physical unreliable channel closes. '
                             'The selected pair uses binary relay while its replacement signaling waits, then returns to direct play. '
-                            'The remaining routes stay direct. The receipt does not claim ICE restart on the original channel.')
+                            'Healthy links carry fresh input directly through the cut. Queue samples cover SDK poll and scene tick boundaries.')
     receipt.write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps({'passed': report['passed'], 'results': str(receipt), 'engines': versions, 'runs': len(records)}))
     if not report['passed']:

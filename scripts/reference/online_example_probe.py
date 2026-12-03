@@ -1069,14 +1069,16 @@ def validate_wide_mesh(result, count):
         target = after[1 - index] if index < 2 else None
         mesh_slots = set(slots) - {slot}
         for stage in stages:
+            route = stage['mesh_observation']
+            original_route = start['mesh_observation']
             if (stage['state'] != 'playing' or stage['failure'] or stage['terminal_reason'] != 0
-                    or any(not stage[key] or stage[key] != start[key] for key in ('room_id', 'session_id', 'uuid', 'game_lifetime'))
-                    or stage['slot'] != slot or stage['mesh_observation']['route'] != 'mesh'
+                    or any(not stage[key] or stage[key] != start[key] for key in ('room', 'room_id', 'session_id', 'uuid', 'game_lifetime', 'epoch_us'))
+                    or stage['slot'] != slot or route['route'] != 'mesh' or not route['generation']
+                    or any(route[key] != original_route[key] for key in ('generation', 'revision'))
                     or type(stage['confirmed']) is not int or not 24 <= stage['confirmed'] < common):
                 raise ValueError('wide mesh gameplay changed identity or lost a confirmed frontier')
-            route = stage['mesh_observation']
             for key in ('direct_pending', 'relay_pending', 'relay_received', 'coordinator_pending'):
-                amount = route['queue_peaks'].get(key)
+                amount = route['sampled_queue_peaks'].get(key)
                 if type(amount) is not int or not 0 <= amount <= 128:
                     raise ValueError('wide mesh queue exceeded its packet bound')
         if not start['confirmed'] < fallback['confirmed'] < restored['confirmed']:
@@ -1086,7 +1088,7 @@ def validate_wide_mesh(result, count):
         expected_relay = [target['uuid']] if target else []
         if (fallback['mesh_observation']['relay_peers'] != expected_relay
                 or restored['mesh_observation']['relay_peers_seen'] != expected_relay
-                or set(fallback['relay']) != {uuid.replace('-', '') for uuid in expected_relay}):
+                or any(set(stage['relay']) != {uuid.replace('-', '') for uuid in expected_relay} for stage in (fallback, restored))):
             raise ValueError('wide mesh fallback changed an unaffected route')
         for stage, peers in ((start, mesh_slots), (fallback, mesh_slots - ({target['slot']} if target else set())), (restored, mesh_slots)):
             observed = {int(sender): wire for sender, wire in stage['direct'].items()}
@@ -1128,6 +1130,38 @@ def validate_wide_mesh(result, count):
     return comparisons
 
 
+def verify_wide_mesh_controls(result, count):
+    def relay_on_healthy_link(sample):
+        sample['after'][2]['relay'].update(sample['after'][0]['relay'])
+
+    def missing_direct_input(sample):
+        sample['during'][2]['direct'].pop(str(sample['after'][0]['slot']))
+
+    controls = (
+        ('unaffected_relay_after_release', 'changed an unaffected route', relay_on_healthy_link),
+        ('missing_healthy_link_input', 'missing a direct input', missing_direct_input),
+        ('over_capacity_sample', 'exceeded its packet bound',
+         lambda sample: sample['after'][0]['mesh_observation']['sampled_queue_peaks'].update(relay_received=129)),
+        ('unchanged_correction_count', 'did not close the original link and roll back',
+         lambda sample: sample['during'][0].update(restores=sample['before'][0]['restores'])),
+        ('changed_canonical_state', 'canonical state diverged',
+         lambda sample: sample['after'][0]['snapshots'].update({'0': '00'})),
+    )
+    rejected = []
+    for name, message, mutate in controls:
+        sample = deepcopy(result)
+        mutate(sample)
+        try:
+            validate_wide_mesh(sample, count)
+        except ValueError as error:
+            if message not in str(error):
+                raise ValueError(f'wide mesh control failed at the wrong boundary: {name}') from error
+            rejected.append(name)
+        else:
+            raise ValueError(f'wide mesh control escaped detection: {name}')
+    return rejected
+
+
 def run_wide_mesh(browser, environment, output, version, timings):
     rooms = []
     for count in (4, 8):
@@ -1136,7 +1170,8 @@ def run_wide_mesh(browser, environment, output, version, timings):
         with timings.measure(f'browser_mesh_{count}'):
             result = json.loads(run_browser(launch, environment, output / f'{stem}.log', rooms=1))
             comparisons = validate_wide_mesh(result, count)
-        rooms.append({'players': count, 'canonical_comparisons': comparisons, 'result': result, 'command': launch})
+            controls = verify_wide_mesh_controls(result, count)
+        rooms.append({'players': count, 'canonical_comparisons': comparisons, 'rejected_controls': controls, 'result': result, 'command': launch})
     return rooms
 
 
