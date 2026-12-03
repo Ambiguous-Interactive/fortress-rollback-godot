@@ -443,6 +443,7 @@ def validate_relay_reconnect_controls(result, count):
         ('missing_sender', ('fresh', 0, 'wires'), {}, 'missing an original sender'),
         ('reused_epoch', ('reconnect', 'epoch'), result['before'][1]['wires'][cut_seat]['epoch'], 'new epoch'),
         ('retained_output', ('retired', 0, 'relay_boundary', 'pending_bytes'), 1, 'retained state'),
+        ('retained_sdk_room', ('terminal', 0, 'room_id'), result['before'][0]['room_id'], 'retained state'),
         ('missing_old_delivery', ('stale', 'after'), result['stale']['before'], 'exactly one old delivery'),
         ('missing_correction', ('corrected', 0, 'restores'), result['prediction'][0]['restores'], 'freshly corrected'),
         ('wrong_corrected_bytes', ('corrected', 0, 'prediction_save'), '00', 'freshly corrected'),

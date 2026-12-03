@@ -69,6 +69,7 @@ async function runRelayReconnect({ pages, proxyPairs, socketEndpoint, command, w
   }));
   const observe = () => Promise.all(pages.map(observeSeat));
   const closed = page => wait(page, () => window.fortressResources.websockets.every(socket => socket.readyState === WebSocket.CLOSED));
+  const oldSocketClosed = page => wait(page, () => window.fortressResources.websockets[0]?.readyState === WebSocket.CLOSED);
   const startRoom = async (hold) => {
     await Promise.all(pages.map(page => page.evaluate(holding => {
       const gate = window.fortressRelayReconnect;
@@ -104,7 +105,7 @@ async function runRelayReconnect({ pages, proxyPairs, socketEndpoint, command, w
     throw new Error('relay room must own one live signaling connection per seat');
   selected.socket.destroy();
   selected.upstream.destroy();
-  await closed(selectedPage);
+  await oldSocketClosed(selectedPage);
   await command(selectedPage, 'resume_lobby');
   await wait(pages[0], () => window.fortressOnline.state === 'failed');
   await pages[0].evaluate(() => { window.fortressRestartFault.pressure = false; });
@@ -113,8 +114,12 @@ async function runRelayReconnect({ pages, proxyPairs, socketEndpoint, command, w
   const reconnect = await pages[0].evaluate(() => window.fortressOnline.reconnect);
   if (reconnect.uuid !== before[0].uuid || reconnect.room_id !== before[0].room_id)
     throw new Error('the pinned server did not reconnect the original seat: ' + JSON.stringify(reconnect));
-  await Promise.all(pages.slice(1).map(page => wait(page, () => window.fortressOnline.state === 'failed')));
-  await Promise.all(pages.slice(1).map(closed));
+  await Promise.all(pages.map(async page => {
+    await oldSocketClosed(page);
+    // The browser closes the socket before the SDK poll clears its room.
+    await wait(page, () => window.fortressOnline.state === 'failed'
+      && window.fortressOnline.room === '' && window.fortressOnline.room_id === '');
+  }));
   const terminal = await observe();
   await all('ready');
   await command(pages[0], 'start');

@@ -13,16 +13,17 @@ had passed.
 | Seeing some traffic from every sender does not establish correction coverage. | The browser now holds inputs until every remote has supplied the first speculative frame. The verdict independently decodes the released samples and compares the repaired same-frame save against the original input histories. Its mutation controls reject missing senders and changed saved bytes. |
 | Pausing all browser clients can create a second outage before the planned socket cut. | Eight seats confirmed through frame 32 or later, then two expired during the shared-browser pause. Capture the first verified input span for each sender and pause only the selected seat around the cut and stale injection. This leaves the other seats available to service liveness. |
 | Drawing eight software-rendered views can dominate a network fixture. | The selected-seat pause still failed once before the cut, with a 1,643,025-microsecond service gap. Disabling drawing in the eight-seat fixture allowed both pins to finish under the same protocol deadlines. |
+| The browser can report its original WebSocket closed before the SDK clears the room. | In an eight-seat 4.7.2 repeat, browser page 4 retained the room ID on its first sample. Its next sample had the same frame 42, confirmed frame 34, and empty queues, with the room ID cleared. The fixture now waits for both conditions while the separate reconnect observer stays live. |
 
 The [pinned browser launcher](../../docs/signalfish-relay.md#browser-reconnect-qualification)
 with `--relay-reconnect --offline` returned
 `{"passed": true, "engines": ["4.3", "4.7.2"], "runs": 2}`.
 The source-bound receipt has SHA-256
-`bec75b8b513742b7a39958edf0948d2fe0b533380c00925e79c17418bc955979`.
+`934e6348425f00f4b38d2d7200d4a2b8e9e686648c169e66c404dd9bf7c160d4`.
 Each pin ran 2-, 4-, and 8-seat rooms. Across all six cells the verdict
-checked 1,344 confirmed states, rejected 52 receipt mutations, and closed
-62 signaling sockets. The selected eight-seat interruption cleared 99
-queued sends on 4.3 and 128 on 4.7.2.
+checked 1,344 confirmed states, rejected 58 receipt mutations, and closed
+62 signaling sockets. The selected eight-seat interruption cleared 128
+queued sends on each pin.
 
 The [relay guide](../../docs/signalfish-relay.md#browser-reconnect-qualification)
 supersedes the two-player description of the launcher. The online guide
