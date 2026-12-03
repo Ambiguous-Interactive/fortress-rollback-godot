@@ -73,14 +73,14 @@ func status() -> Types.Status:
 ## New rooms and sorted full UUID rosters define a fresh application match.
 ## Domain separation includes the game/config revision; same-room restarts are refused.
 static func session_identity(room_id: String, roster: PackedStringArray, native_name: String = "") -> PackedByteArray:
-	if not Membership.valid_uuid(room_id) or roster.size() < 2 or roster.size() > 8 or (native_name.is_empty() and roster.size() != 2):
+	if not Membership.valid_uuid(room_id) or roster.size() < 2 or roster.size() > 8:
 		return PackedByteArray()
 	var sorted: PackedStringArray = roster.duplicate()
 	sorted.sort()
 	for index: int in sorted.size():
 		if not Membership.valid_uuid(sorted[index]) or (index > 0 and sorted[index - 1] == sorted[index]):
 			return PackedByteArray()
-	var profile: String = "fortress-online-integer-v1|delay2|width1|players2" if native_name.is_empty() else native_name
+	var profile: String = "fortress-online-integer-v1|delay2|width1|players%d" % sorted.size() if native_name.is_empty() else native_name
 	return (profile + "|" + room_id + "|" + "|".join(sorted)).sha256_buffer().slice(0, NATIVE_TAG_BYTES)
 
 
@@ -108,6 +108,8 @@ func _freeze_room(client: Object, mesh: Object, roster: PackedStringArray, incar
 
 
 func _freeze(client: Object, mesh: Object, roster: PackedStringArray, incarnation: PackedByteArray, revision: int, native_name: String) -> Error:
+	if game.x.size() != roster.size():
+		return ERR_INVALID_DATA
 	var room: String = client.call("get_room_id")
 	if revision != _revision:
 		return ERR_UNAVAILABLE
@@ -136,10 +138,11 @@ func _freeze(client: Object, mesh: Object, roster: PackedStringArray, incarnatio
 		_native_identity = session_id
 		return adapter.attach(client, mesh, membership)
 	var config: Config = Config.new()
+	config.player_count = profile.player_count
 	config.sync_test = false
 	config.check_distance = 0
 	config.input_delay = 2
-	config.max_snapshot_bytes = Simulation.SNAPSHOT_BYTES
+	config.max_snapshot_bytes = game.snapshot_bytes()
 	config.diagnostic_seed = str(game.rng_state)
 	config.diagnostic_version = "fortress-online-integer-v1"
 	config.replay_max_frames = REPLAY_FRAMES if record_replay else 0
@@ -192,7 +195,7 @@ func _start_transport(client: Object, mesh: Object, sdk_config: Object, info: Ob
 		return ERR_UNAVAILABLE
 	if revision != _revision:
 		return ERR_UNAVAILABLE
-	if peer.begin(now_us, [next_token()]) != Inputs.Code.OK:
+	if peer.begin(now_us, _handshake_tokens()) != Inputs.Code.OK:
 		return ERR_UNAVAILABLE
 	if revision != _revision:
 		return ERR_UNAVAILABLE
@@ -296,6 +299,13 @@ func next_token(_remote_uuid: String = "") -> PackedByteArray:
 	token.resize(16)
 	token.encode_s64(0, _tokens)
 	return token
+
+
+func _handshake_tokens() -> Array[PackedByteArray]:
+	var tokens: Array[PackedByteArray] = []
+	for _remote: int in membership.roster().size() - 1:
+		tokens.append(next_token())
+	return tokens
 
 
 ## Service elapsed protocol deadlines before SDK callbacks, without receiving bytes or advancing gameplay.
@@ -439,7 +449,7 @@ func apply_suggested_delay() -> int:
 
 func _poll_protocol(now_us: int) -> bool:
 	for _attempt: int in 2:
-		var code: int = peer.poll(now_us, [next_token()])
+		var code: int = peer.poll(now_us, [] if peer._running() else _handshake_tokens())
 		if not has_started:
 			return false
 		if code not in [Inputs.Code.OK, Inputs.Code.BACKPRESSURE]:

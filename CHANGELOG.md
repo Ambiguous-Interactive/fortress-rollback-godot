@@ -4,6 +4,8 @@
 
 ### Added
 
+- Add a GDScript relay mode for 2–8 players in the online example. [Setup guide](docs/online-example.md#play-over-relay)
+
 - Verify that an exported spectator receives the finalized disconnected inputs after a coordinated peer drop. [Browser qualification](docs/reference/spectator-relay-qualification.md#coordinated-peer-drop)
 
 - Add local sync tests to the optional upstream Fortress driver and report the first mismatched frame. [Native driver guide](docs/native-backend-migration.md#session-boundary)

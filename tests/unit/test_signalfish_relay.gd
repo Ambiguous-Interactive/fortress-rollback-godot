@@ -16,7 +16,7 @@ const W: String = Fixtures.W
 
 func cases() -> PackedStringArray:
 	return PackedStringArray(["golden", "negotiation", "pressure", "atomic", "ingress", "receive_budget", "fences", "overflow", "traffic",
-		"sdk_socket_budget", "web_socket_budget", "poll_pressure_causes", "addressed_plan", "addressed_wire_caps", "addressed_fences", "addressed_reentry"])
+		"sdk_socket_budget", "web_socket_budget", "poll_pressure_causes", "addressed_plan", "addressed_gdscript", "addressed_wire_caps", "addressed_fences", "addressed_reentry"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -47,6 +47,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_traffic(context)
 		"addressed_plan":
 			_addressed_plan(context)
+		"addressed_gdscript":
+			_addressed_gdscript(context)
 		"addressed_wire_caps":
 			_addressed_wire_caps(context)
 		"addressed_fences":
@@ -450,6 +452,25 @@ func _addressed_plan(context: RefCounted) -> void:
 		context.equal(fixture.relay.poll(0).sent, 1, "ordinary lane completes after an optional plan refresh")
 		context.equal(client.sent.size(), 1, "unnegotiated or originally mixed room stays ordinary")
 		context.equal(client.attempts.size(), 0, "server metadata does not upgrade an owned broadcast")
+		_destroy(fixture)
+
+
+func _addressed_gdscript(context: RefCounted) -> void:
+	var complete: Array = [{"player_id": V, "epoch": 2}, {"player_id": W, "epoch": 3}]
+	for private_route: bool in [false, true]:
+		var client: AddressedClient = AddressedClient.new()
+		var controls: Relay.Options = _addressed_controls()
+		var fixture: Dictionary = _addressed_fixture(context, client, complete if private_route else [complete[0]], controls)
+		var relay: Relay = fixture.relay
+		relay.detach()
+		context.equal(relay.configure(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, Peer.new(), controls),
+			Relay.Code.OK, "configure the GDScript peer route")
+		var packets: Array[Peer.Packet] = [_packet(fixture, 7)]
+		context.equal(relay.enqueue_batch(packets), Relay.Code.OK, "queue input for a frozen recipient")
+		context.equal(relay.poll(0).sent, 1, "one original envelope is sent")
+		var envelope: PackedByteArray = Envelope.encode(fixture.membership.handshake_message().session_id, U, V, PackedByteArray([7]))
+		context.equal(client.attempts, [{"recipient": V, "bytes": envelope}] if private_route else [], "use a private send only for a complete relay plan")
+		context.equal(client.sent, [] if private_route else [envelope], "retain ordinary delivery when the plan is incomplete")
 		_destroy(fixture)
 
 

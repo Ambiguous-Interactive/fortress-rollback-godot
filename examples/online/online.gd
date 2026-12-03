@@ -6,6 +6,7 @@ const Replay = preload("res://addons/fortress_rollback/core/replay.gd")
 const DiagnosticTrace = preload("res://addons/fortress_rollback/core/diagnostic_trace.gd")
 const REPLAY_FILENAME: String = "fortress-online.frrp"
 const REPLAY_WARNING_FRAMES: int = 300
+const GDSCRIPT_RELAY: int = 3
 const COLORS: Array[Color] = [Color.CORAL, Color.CORNFLOWER_BLUE, Color.GOLD, Color.MEDIUM_SEA_GREEN]
 var controller: Lobby = Lobby.new()
 var endpoint: LineEdit
@@ -48,6 +49,7 @@ func _ready() -> void:
 	backend_choice.add_item("GDScript / WebRTC")
 	backend_choice.add_item("Native / WebRTC")
 	backend_choice.add_item("Native / relay")
+	backend_choice.add_item("GDScript / relay")
 	settings.add_child(backend_choice)
 	var count_label: Label = Label.new()
 	count_label.text = "Players"
@@ -211,12 +213,15 @@ func _connect_room(code: String) -> void:
 	if backend_choice.selected == 0:
 		controller.connect_room(server, player_name.text, code, now_us)
 		return
+	if backend_choice.selected == GDSCRIPT_RELAY:
+		controller.connect_relay_room(server, player_name.text, code, now_us, int(room_size.value))
+		return
 	var route: String = "relay" if backend_choice.selected == 2 else "mesh"
 	controller.connect_native_room(server, player_name.text, code, now_us, int(room_size.value), route)
 
 
 func _ready_player() -> void:
-	if not controller.has_readied and controller.backend == "legacy":
+	if not controller.has_readied and controller.backend == "legacy" and controller.player_count == 2:
 		controller.game_match.capture_trace = trace_checkbox.button_pressed
 		controller.game_match.record_replay = replay_checkbox.button_pressed
 	if controller.ready() == OK:
@@ -240,7 +245,8 @@ func _leave() -> void:
 func _update_status() -> void:
 	var connected: bool = controller.client != null
 	var leaving: bool = controller.state == "leaving"
-	var native: bool = controller.backend == "native" if connected else backend_choice.selected != 0
+	var native: bool = controller.backend == "native" if connected else backend_choice.selected in [1, 2]
+	var target: int = controller.player_count if connected else (2 if backend_choice.selected == 0 else int(room_size.value))
 	raise_delay_button.disabled = not _can_change_delay()
 	apply_delay_button.disabled = raise_delay_button.disabled or controller.game_match.suggested_delay < 0
 	var game: Lobby.Match = controller.game_match
@@ -251,21 +257,20 @@ func _update_status() -> void:
 	join_button.disabled = connected
 	leave_button.disabled = not connected or leaving
 	diagnostics_button.disabled = controller.game_match.local_slot < 0
-	trace_checkbox.disabled = controller.has_readied or native
-	replay_checkbox.disabled = controller.has_readied or native
+	trace_checkbox.disabled = controller.has_readied or native or target != 2
+	replay_checkbox.disabled = controller.has_readied or native or target != 2
 	finish_replay_button.disabled = not can_finish_replay
 	replay_button.disabled = not controller.game_match.has_recorded_replay
 	endpoint.editable = not connected
 	player_name.editable = not connected
 	room_code.editable = not connected
 	backend_choice.disabled = connected
-	room_size.editable = not connected and native
+	room_size.editable = not connected and backend_choice.selected != 0
 	if connected and not leaving and not controller.room_code().is_empty():
 		room_code.text = controller.room_code()
 	var players: int = controller.client.call("get_players").size() if connected else 0
 	ready_button.disabled = controller.state != "lobby" or controller.has_readied or players != controller.player_count
 	start_button.disabled = controller.state != "lobby" or not controller.is_creator or not controller.has_readied or not controller.all_ready
-	var target: int = controller.player_count if connected else (int(room_size.value) if native else 2)
 	_status.text = "%s\n%s\nRoom: %s | players: %d / %d" % [controller.state.capitalize(), controller.message, controller.room_code(), players, target]
 	if not _replay_notice.is_empty():
 		_status.text += "\n" + _replay_notice
