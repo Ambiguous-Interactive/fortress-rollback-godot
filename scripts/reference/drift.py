@@ -37,7 +37,8 @@ observation under
 `sources[name].review` (`observed_revision`, `observed_on`, digests). With
 `--advance` it additionally rewrites the pin itself (`revision`, archive URL,
 digest and root), records `advanced_from`/`advanced_on`, and stamps every
-changed path with a commit link; the pin still merges only after the full
+changed path with a commit link when the archive report fits the source line
+limit. The pin still merges only after the full
 oracle requalification. Flagged paths require explicit review decisions before
 advancement. The advancement report retains those decisions and the archive
 identities they cover.
@@ -65,6 +66,7 @@ from fetch import CACHE, same_tree
 # these; exceeding them means the input is not a pinned tree, so fail closed.
 MAX_FILES = 20000
 MAX_FILE_BYTES = 8 * 1024 * 1024
+MAX_ARCHIVE_LINE_COLUMNS = 180
 
 # Category -> the path shapes it owns. First match wins, so the specific
 # verification-material shapes come before the broad production-source one.
@@ -430,6 +432,11 @@ def archive_report(source, old_entry, new_entry, old_archive, new_archive, ledge
     report['old_tree'] = old_entry['root']
     report['new_tree'] = new_entry['root']
     report['review_binding'] = binding
+    # Repository, revision, and path still identify each file in compact reports.
+    url_prefix = '      "url": '
+    if any(len(url_prefix + json.dumps(record['url'])) > MAX_ARCHIVE_LINE_COLUMNS for record in report['records']):
+        for record in report['records']:
+            del record['url']
     return report
 
 
