@@ -13,9 +13,14 @@ function instrumentWideMesh(players) {
       if (packet.length < 58 || packet.length > 1200 || packet[6] !== 3 || packet[7] !== 0
           || packet[54] !== 1 || packet[55] >= players || packet[56] !== players) return;
       const slot = packet[55];
-      if (probe.original === channel && probe.holdOriginal) {
-        event.stopImmediatePropagation();
-        return;
+      if (probe.original === channel && probe.holdValue) {
+        const changed = packet.subarray(61 + 7 * players).indexOf(probe.holdValue);
+        if (changed >= 0) {
+          event.stopImmediatePropagation();
+          const first = new DataView(packet.buffer).getInt32(44, true) + changed;
+          if (probe.missingFrame === undefined || first < probe.missingFrame) probe.missingFrame = first;
+          return;
+        }
       }
       probe.direct[slot] = Array.from(packet, byte => byte.toString(16).padStart(2, '0')).join('');
       probe.channels[slot] = channel;
@@ -51,6 +56,7 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
     ...window.fortressOnline, direct: window.fortressWideMesh.direct,
     relay: window.fortressRelayReconnect.bySender,
     original_closed: window.fortressWideMesh.original?.readyState === 'closed',
+    missing_frame: window.fortressWideMesh.missingFrame ?? -1,
   })));
   const start = index => ({ endpoint: socketEndpoint, name: 'Player ' + (index + 1), seats: pages.length });
   await command(pages[0], 'create', start(0));
@@ -67,25 +73,26 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
     && window.fortressOnline.mesh_observation.relay_peers.length === 0, 30000, pages.length));
   await all(page => command(page, 'pause_lobby'));
   const before = await observe();
-  await all((page, index) => page.evaluate(target => {
+  await all((page, index) => page.evaluate(({ target, changed }) => {
     const probe = window.fortressWideMesh;
     probe.direct = {};
     window.fortressRelayReconnect.bySender = {};
     if (target >= 0) {
       probe.original = probe.channels[target];
       if (probe.original?.readyState !== 'open') throw new Error('selected direct channel is not open');
-      probe.holdOriginal = true;
+      probe.holdValue = changed;
       probe.holdSignals = true;
     }
-  }, index < 2 ? before[1 - index].slot : -1));
+  }, { target: index < 2 ? before[1 - index].slot : -1, changed: [8, 1][index] }));
   await Promise.all(pages.slice(0, 2).map(async (page, index) => {
     await page.keyboard.up(keys[index]);
     await page.keyboard.down(keys[index + 2]);
   }));
   await all(page => command(page, 'resume_lobby'));
-  await Promise.all(pages.slice(0, 2).map((page, index) => wait(page, expected =>
-    window.fortressOnline.mesh_observation.predicted_inputs[expected.slot] >= expected.frame, 5000,
-  { slot: before[1 - index].slot, frame: before[1 - index].frame + 2 })));
+  await Promise.all(pages.slice(0, 2).map((page, index) => wait(page, slot =>
+    window.fortressWideMesh.missingFrame !== undefined
+    && window.fortressOnline.mesh_observation.predicted_inputs[slot] >= window.fortressWideMesh.missingFrame,
+  5000, before[1 - index].slot)));
   await pages[0].evaluate(() => window.fortressWideMesh.original.close());
   await Promise.all(pages.slice(0, 2).map((page, index) => {
     return wait(page, expected => window.fortressWideMesh.original.readyState === 'closed'

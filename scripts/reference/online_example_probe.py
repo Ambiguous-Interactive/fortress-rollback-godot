@@ -1099,8 +1099,11 @@ def validate_wide_mesh(result, count):
                 if stage is restored and first + length <= fallback['confirmed'] + 1:
                     raise ValueError('wide mesh direct restoration replayed only old inputs')
         if target:
+            missing = fallback['missing_frame']
             if (fallback['original_closed'] is not True or fallback['restores'] <= start['restores']
-                    or fallback['mesh_observation']['predicted_inputs'].get(str(target['slot']), -1) <= start['confirmed']):
+                    or type(missing) is not int or not start['confirmed'] < missing < fallback['confirmed']
+                    or fallback['mesh_observation']['predicted_inputs'].get(str(target['slot']), -1) < missing
+                    or target['inputs'][missing] == target['inputs'][missing - 1]):
                 raise ValueError('wide mesh did not close the original link and roll back')
             from_id = target['uuid'].replace('-', '')
             sender, envelope, _, _ = decode_relay_carrier(bytes.fromhex(fallback['relay'][from_id]['carrier']))
