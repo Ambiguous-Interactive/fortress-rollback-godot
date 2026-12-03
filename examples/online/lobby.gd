@@ -214,6 +214,7 @@ func _ready() -> Error:
 		roster.append(player.get("id"))
 	# Host entropy belongs to the transport lifetime, never to simulation state.
 	var incarnation: PackedByteArray = Crypto.new().generate_random_bytes(8)
+	game_match.follow_transport_plans = _requested_route == "mesh"
 	var frozen: Error = (
 		game_match.freeze(client, mesh, roster, incarnation) if _native_name.is_empty() else (game_match.freeze_native(client, mesh, roster, incarnation, _native_name))
 	)

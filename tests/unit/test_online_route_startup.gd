@@ -15,7 +15,7 @@ const GRACE_US: int = 3000000
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["ready_mesh", "relay_plan", "explicit_relay_fallback", "missing_links", "connection_deadline", "wide_relay"])
+	return PackedStringArray(["ready_mesh", "relay_plan", "explicit_relay_fallback", "missing_links", "connection_deadline", "wide_relay", "live_replan"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -23,6 +23,8 @@ func run_case(name: String, context: RefCounted) -> void:
 		_connection_deadline(context)
 	elif name == "wide_relay":
 		_wide_relay(context)
+	elif name == "live_replan":
+		_live_replan(context)
 	else:
 		_play_room(name, context)
 	context.finish()
@@ -145,6 +147,7 @@ func _room(context: RefCounted, index: int, name: String) -> Dictionary:
 	mesh.transport = transport
 	var game: Match = Match.new()
 	game.game = Bridge.ObservedGame.new()
+	game.follow_transport_plans = true
 	var lobby: Lobby = Lobby.new()
 	lobby.client = client
 	lobby.mesh = mesh
@@ -212,6 +215,72 @@ func _play_room(name: String, context: RefCounted) -> void:
 		context.equal(relay_sends[index] > 0, name != "ready_mesh", "route carries real relay bytes only in the relay cases")
 		context.equal(not room.transport.direct_sends.is_empty(), name == "ready_mesh", "direct bytes only in the ready mesh control")
 		room.lobby.disconnect_room()
+
+
+# Value: protects=frozen gameplay across a relay-to-mesh plan; fails_when=the SDK mesh stays detached or the lobby retires the match; seam=production lobby and match
+func _live_replan(context: RefCounted) -> void:
+	var helper: RefCounted = Example.new()
+	var rooms: Array[Dictionary] = [_room(context, 0, "relay_plan"), _room(context, 1, "relay_plan")]
+	var phase_sends: Array[PackedInt32Array] = [PackedInt32Array([0, 0]), PackedInt32Array([0, 0])]
+	for turn: int in 235:
+		var phase: int = int(turn / 75.0)
+		for index: int in rooms.size():
+			var room: Dictionary = rooms[index]
+			var game: Match = room.driver
+			if turn in [75, 150, 225]:
+				context.equal(game.peer.status().confirmed_frame >= turn - 12, true, "original inputs confirm in phase %d" % (phase - 1))
+				_replan(room, index, phase, phase == 1)
+			if turn == 76:
+				context.equal(game.relay.status().pending_packets > 0, true, "relay owns refused output during mesh warmup")
+			if turn in [73, 78]:
+				room.client.busy = turn == 73
+			room.lobby.tick(turn * 16667, BUTTONS[index])
+			if turn < 150:
+				phase_sends[phase][index] += room.client.sent.size()
+			if turn == 150:
+				context.equal(not room.transport.direct_sends.is_empty(), true, "fresh mesh carried live input after relay drained")
+				room.transport.direct_sends.clear()
+		helper._deliver(rooms)
+	var reference: Simulation = Simulation.new()
+	for frame: int in 210:
+		var first: int = BUTTONS[0] if frame >= 2 else 0
+		var second: int = BUTTONS[1] if frame >= 2 else 0
+		var samples: Array[PackedByteArray] = [PackedByteArray([first]), PackedByteArray([second])]
+		context.equal(reference.simulate_frame(frame, Match.Types.FrameInputs.new(samples, PackedInt32Array([0, 0]))), true, "replay the original inputs")
+	for index: int in rooms.size():
+		var room: Dictionary = rooms[index]
+		var game: Match = room.driver
+		context.equal(phase_sends[0][index] > 0 and phase_sends[1][index] > 0, true, "relay carries real bytes before and during mesh warmup")
+		context.equal(room.mesh.attached, true, "relay can retire links without unsubscribing the SDK")
+		context.equal(room.lobby.state, "playing", "original lobby continues after the return to relay")
+		context.equal(room.transport.direct_sends.is_empty(), true, "return to relay stops direct publication")
+		context.bytes_equal(str(game.game.saves.get(210, "")).hex_decode(), reference.canonical_bytes(), 210, "new confirmations retain original history")
+		var frontier: int = game.peer.status().current_frame
+		if index == 0:
+			_replan(room, index, 1, true)
+			context.equal(game.adapter.status().route, "restart_required", "a retired mesh authority cannot reopen links")
+		else:
+			for generation: int in range(4, 64):
+				_replan(room, index, generation, false)
+				context.equal(game.adapter.status().route, "relay", "a fresh generation fits the plan history")
+			var revision: int = game.adapter.status().lifetime_revision
+			_replan(room, index, 63, false)
+			context.equal(game.adapter.status().lifetime_revision, revision, "exact repeat uses no generation history")
+			_replan(room, index, 64, false)
+			context.equal(game.adapter.status().route, "restart_required", "the next generation cannot evict an older fence")
+		room.lobby.tick(235 * 16667, BUTTONS[index])
+		context.equal(room.lobby.state, "failed", "refused generations retire the old match")
+		context.equal(game.peer.status().current_frame, frontier, "a refused plan cannot advance gameplay")
+		room.lobby.disconnect_room()
+
+
+func _replan(room: Dictionary, index: int, generation: int, direct: bool) -> void:
+	var plan: Fixture.MembershipFixture.Plan = Fixture.MembershipFixture.Plan.new()
+	plan.data.generation = "20000000-0000-0000-0000-%012d" % generation
+	plan.data.topology = "mesh" if direct else "relay"
+	plan.data.transport = "webrtc" if direct else "relay"
+	plan.data.peers = [{"player_id": SLOTS[1 - index], "initiate": index == 0}] if direct else []
+	room.client.session_plan.emit(plan)
 
 
 # Value: protects=terminal startup disposition; fails_when=a ready route wins on the expiry turn; seam=production lobby and match

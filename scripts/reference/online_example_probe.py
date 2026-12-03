@@ -897,7 +897,99 @@ def run_relay_reconnect(browser, environment, output, version, timings):
     return rooms
 
 
-def run_online(root, version, engine, sdk, sources, environment, output, certificate, private_key, port, server, *, relay_reconnect=False):
+def validate_online_replans(result):
+    phases = ('initial', 'warmup', 'mesh', 'final')
+    if result.get('passed') is not True or any(len(result[key]) != 2 for key in (*phases, 'teardown')):
+        raise ValueError('online replan witness incomplete')
+    validate_resources(result['teardown'], 0)
+    initial, warmup, mesh, final = (sorted(result[key], key=lambda peer: peer['slot']) for key in phases)
+    histories = [peer['inputs'] for peer in final]
+    expected = expected_states(histories, min(map(len, histories)))
+    if [peer['slot'] for peer in final] != [0, 1] or final[0]['session_id'] != final[1]['session_id']:
+        raise ValueError('original rollback roster does not agree')
+    comparisons = 0
+    for slot, stages in enumerate(zip(initial, warmup, mesh, final)):
+        start, warming, direct, end = stages
+        identity_keys = ('room', 'room_id', 'slot', 'uuid', 'session_id', 'game_lifetime', 'epoch_us', 'server_generation')
+        if (any(not start[key] or any(peer[key] != start[key] for peer in stages) for key in identity_keys if key != 'slot')
+                or any(peer['slot'] != slot or peer['state'] != 'playing' or peer['failure'] or peer['terminal_reason'] != 0
+                       or not peer['resources']['socket_open'] for peer in stages)
+                or not 24 <= start['confirmed'] < warming['confirmed'] < direct['confirmed'] < end['confirmed']
+                or warming['confirmed'] < start['confirmed'] + 12 or warming['signals_held'] is not True or warming['direct_wire']
+                or direct['confirmed'] < 100 or end['confirmed'] < direct['confirmed'] + 16
+                or start['restores'] < 1):
+            raise ValueError('online replan restarted, stopped, or lost the original confirmed frontier')
+        plans = [peer['replan'] for peer in (start, direct, end)]
+        if ([plan['route'] for plan in plans] != ['relay', 'mesh', 'relay']
+                or warming['replan'] != plans[1]
+                or len({plan['generation'] for plan in plans}) != 3 or plans[1]['generation'] != start['server_generation']
+                or not plans[0]['revision'] < plans[1]['revision'] < plans[2]['revision']
+                or [peer['resources']['channels'] for peer in (start, direct, end)] != [0, 3, 3]
+                or [peer['resources']['closed'] for peer in (start, direct, end)] != [0, 0, 3]
+                or start['resources']['connections'] != 0 or direct['resources']['connections'] not in (1, 2)
+                or end['resources']['connections'] != direct['resources']['connections']):
+            raise ValueError('online replan did not retire and recreate the expected physical routes')
+        donor = final[1 - slot]
+        direct_start, direct_count = validate_held_input(direct['direct_wire'], donor, donor, minimum_inputs=24)
+        if direct_start + direct_count <= warming['confirmed'] + 1:
+            raise ValueError('new mesh did not receive original input beyond the earlier relay frontiers')
+        for peer, minimum in ((start, 0), (warming, start['confirmed'] + 1), (end, direct['confirmed'] + 1)):
+            sender, envelope, _, _ = decode_relay_carrier(bytes.fromhex(peer['relay_wire']))
+            header = '4653523101' + peer['session_id'] + donor['uuid'].replace('-', '') + peer['uuid'].replace('-', '')
+            if sender != donor['uuid'].replace('-', '') or envelope[:106] != header:
+                raise ValueError('replan relay bytes do not belong to the original sender and recipient')
+            first, count = validate_held_input(envelope[114:], donor, donor, minimum_inputs=24)
+            if first + count <= minimum:
+                raise ValueError('replan relay did not receive new original inputs')
+        stale = end['late']
+        stale_start, stale_count = validate_held_input(stale['wire'], donor, donor, minimum_inputs=100)
+        if (stale_start + stale_count <= direct['confirmed'] + 1 or stale['queued'] != [stale['wire']]
+                or stale['fenced'] is not True or stale['after'] != []):
+            raise ValueError('retired direct receiver accepted its captured original input')
+        previous_frontier = -1
+        for peer in stages:
+            history = {int(frame): state for frame, state in peer['snapshots'].items()}
+            if (sum(previous_frontier < frame < peer['confirmed'] for frame in history) < 8
+                    or any(frame >= peer['confirmed'] or expected.get(frame) != state for frame, state in history.items())):
+                raise ValueError('online replan canonical history differs from original local inputs')
+            comparisons += len(history)
+            previous_frontier = peer['confirmed']
+    return comparisons
+
+
+def run_online_replans(browser, environment, output, version, timings):
+    launch = browser + ['replans', str(output / f'{version}-online-replans-events.log')]
+    with timings.measure('browser_replans'):
+        result = json.loads(run_browser(launch, environment, output / f'{version}-online-replans.log', rooms=1))
+        comparisons = validate_online_replans(result)
+        controls = validate_online_replan_controls(result)
+    return {'canonical_comparisons': comparisons, 'rejected_controls': controls, 'result': result, 'command': launch}
+
+
+def validate_online_replan_controls(result):
+    controls = (
+        ('released_signaling', 'lost the original confirmed frontier', lambda sample: sample['warmup'][0].update(signals_held=False)),
+        ('old_relay_input', 'did not receive new original inputs', lambda sample: sample['final'][0].update(relay_wire=sample['initial'][0]['relay_wire'])),
+        ('retired_handler', 'retired direct receiver accepted', lambda sample: sample['final'][0]['late'].update(after=['called'])),
+        ('changed_state', 'canonical history differs', lambda sample: sample['mesh'][0]['snapshots'].update({'0': '00' * 136})),
+    )
+    rejected = []
+    for name, message, mutate in controls:
+        sample = deepcopy(result)
+        mutate(sample)
+        try:
+            validate_online_replans(sample)
+        except ValueError as error:
+            if message not in str(error):
+                raise ValueError(f'online replan control failed at the wrong boundary: {name}') from error
+            rejected.append(name)
+        else:
+            raise ValueError(f'online replan control escaped detection: {name}')
+    return rejected
+
+
+def run_online(root, version, engine, sdk, sources, environment, output, certificate, private_key, port, server, *,
+               relay_reconnect=False, online_replans=False):
     # The browser witness needs a responsive host. It waits for a local probe to finish and then holds
     # the host, so a native suite that starts meanwhile runs its wave serially instead of starving it.
     if not host_capacity.acquire_when_free(HOST_LEASE_NAME, HOST_WAIT_SECONDS):
@@ -973,13 +1065,16 @@ def run_online(root, version, engine, sdk, sources, environment, output, certifi
         run(command + ['--export-release', 'Web', str(export / 'index.html')], environment, output / f'{version}-export.log')
     exported = inventory({'export': export})
     browser = [str(sources['node']), str(sources['online_browser']), str(export), f'ws://127.0.0.1:{port}/v3/ws']
-    if relay_reconnect:
-        rooms = run_relay_reconnect(browser, environment, output, version, timings)
+    if relay_reconnect or online_replans:
+        if relay_reconnect:
+            evidence = {'rooms': run_relay_reconnect(browser, environment, output, version, timings)}
+        else:
+            evidence = run_online_replans(browser, environment, output, version, timings)
         server.verify_live()
         if inventory(executed) != frozen or inventory({'export': export}) != exported or inventory({'export': documented_export}) != documented_inventory:
             raise ValueError('online example executed sources changed')
         host_capacity.release()
-        return ({'engine': actual, 'rooms': rooms, 'steps': timings.summary()},
+        return ({'engine': actual, **evidence, 'steps': timings.summary()},
                 {'engine': actual, 'source_inventory': frozen, 'export_inventory': exported})
     clean_command = browser + ['clean', str(output / f'{version}-online-events.log')]
     offset = len(server.events)
@@ -1013,13 +1108,14 @@ def run_online(root, version, engine, sdk, sources, environment, output, certifi
                                           'corrupt_control': control['rounds'][0].get('corrupt_control')}
         else:
             raise ValueError('online example accepted altered restored game state')
+    replan = run_online_replans(browser, environment, output, version, timings)
     if (inventory(executed) != frozen or inventory({'export': export}) != exported
             or inventory({'export': documented_export}) != documented_inventory):
         raise ValueError('online example executed sources changed')
     print(f'online {version} steps: ' + ', '.join(f'{step["step"]}={step["elapsed_us"]}us' for step in timings.steps),
           file=sys.stderr, flush=True)
     host_capacity.release()
-    return ({'engine': actual, 'command': clean_command, 'result': result, 'steps': timings.summary(),
+    return ({'engine': actual, 'command': clean_command, 'result': result, 'steps': timings.summary(), 'replans': replan,
              'diagnostic_reproduction': {'command': diagnostic_command, 'result': diagnostic_result},
              'clean_install': {'install_command': install_command, 'sdk_command': sdk_command, 'no_sdk_command': no_sdk_command,
                                'import_commands': [command + ['--editor', '--quit']],

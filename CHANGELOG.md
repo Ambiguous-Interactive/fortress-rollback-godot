@@ -44,6 +44,8 @@
 
 ### Fixed
 
+- Keep the same GDScript online match when a validated SignalFish plan switches between relay and WebRTC. [Routing changes](docs/signalfish-fallback.md#live-routing-plan-changes)
+
 - Fix dropped SignalFish inputs when an eight-player browser relay receives a burst after a slow connection resumes. [Relay setup](docs/signalfish-relay.md#configure-the-sdk-and-relay)
 
 - Fix peer drops that would require restoring history the session has already released. Delay changes leave frozen input intact.

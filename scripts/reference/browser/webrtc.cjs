@@ -160,7 +160,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   dropRoom = false, dropRoomContinue = false, dropProcess = false, dropProcessMissing = false,
   dropRoomAfterDrop = false, dropRoomBeforeDrop = false, dropOverlap = false, recordingPressure = false, recordingMode = '',
   secondBoundary = '', disableRenderLoop = false, rendered = false, repeatPolls = false, iceMode = '', measurePerformance = false,
-  planReplacement = '', physicalRelay = false, relayOnly = false }, decodeRelayCarrier = null) {
+  planReplacement = '', physicalRelay = false, relayOnly = false, onlineReplans = false }, decodeRelayCarrier = null) {
   window.fortressPhysicalRelay = physicalRelay;
   window.fortressPhysicalRelayOnly = relayOnly;
   window.fortressPlanReplacement = planReplacement;
@@ -620,6 +620,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
       console.log('RTC_STATE', JSON.stringify({ id: channel.id, state: this.connectionState })); });
     this.addEventListener('iceconnectionstatechange', () => { record.iceConnectionState = this.iceConnectionState; });
     evidence.channels.push(record);
+    if (onlineReplans && channel.id === 3) window.fortressReplans.observeHandler(channel, observeInputHandler(channel));
     const receiver = repeatPolls && channel.id === 3 ? observeInputHandler(channel) : null;
     let liveReceiverHandler = null;
     channel.addEventListener('message', event => {

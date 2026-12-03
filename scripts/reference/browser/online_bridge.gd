@@ -312,6 +312,9 @@ func _process(_delta: float) -> void:
 		result["relay_sample"] = relay_sample
 		result["physics_paused"] = not scene.is_physics_processing()
 		result["prediction_save"] = observed.saves.get(observed.predicted_frame + 1, "") if observed != null else ""
+	if bool(JavaScriptBridge.eval("Boolean(window.fortressReplans)")):
+		var plan: Dictionary = lobby.game_match.adapter.status()
+		result["replan"] = {"route": plan.route, "generation": plan.generation, "revision": plan.lifetime_revision}
 	JavaScriptBridge.eval("window.fortressOnline = " + JSON.stringify(result))
 
 

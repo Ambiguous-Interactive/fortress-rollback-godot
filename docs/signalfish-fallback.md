@@ -142,10 +142,11 @@ send-work and socket limits. `status()` exposes each queue separately and lists
 retaining an oversized batch cannot create capacity. Per-peer FIFO order is
 preserved; ready peers can pass another peer's blocked output.
 
-An accepted relay plan immediately moves new output to relay. A replacement
-mesh generation, changed offerer roles, room or membership changes, SDK reconnect,
-and incarnation changes remain fenced. These require a new supported transport
-or rollback lifetime; the coordinator never fabricates SDK plans or resets history.
+An accepted relay plan immediately moves new output to relay. The default
+coordinator fences replacement mesh authority. Applications using
+`configure_replanning` can bind a direct adapter to a fresh validated generation.
+Changes to the room, membership or incarnation and SDK reconnect still require a
+fresh rollback lifetime.
 A receive overflow, peer failure or terminal direct SDK error is terminal.
 Configuration rejects an already failed direct adapter, even if its unsent queue was reclaimed.
 A refused direct send (`ERR_BUSY`) remains retryable; other direct socket errors preserve their original failure and fence relay publication. An invalid direct transport
@@ -153,6 +154,25 @@ lifetime under an unchanged mesh plan is also terminal; it cannot authorize
 relay fallback. An accepted relay plan explicitly permits direct teardown. During callbacks, detach fails
 closed and releases retained queues and observers when the active poll returns.
 Call `fallback.detach()`, then detach direct and relay, then the plan adapter.
+
+## Live routing plan changes
+
+The **GDScript / mesh** online room follows validated relay and mesh plans on
+its original signaling socket. It keeps the same rollback peer and relay queues.
+When the SDK applies a new plan, the coordinator discards receive work from the
+old direct binding and preserves its unsent output. Relay carries new inputs
+until the replacement direct link is ready and that destination's relay queue
+has drained. Older generations and membership changes keep their restart fence.
+
+Run the [online browser launcher](online-example.md#verification)
+with `--online-replans` in place of `--online-example`. It feeds controlled relay
+plans to the original WebSocket around the pinned server's actual mesh plan.
+Both peers confirm original inputs over relay while mesh signaling is held.
+They then receive original inputs over fresh WebRTC channels and resume relay
+after the SDK closes those channels. The receipt binds all four stages to the
+original signaling and rollback lifetimes and verifies the retired receive
+callback and final socket closure. The pinned server keeps its finalized
+topology throughout the test.
 
 ## Evidence and remaining work
 
@@ -225,7 +245,7 @@ that pair through restart. [SignalFish SDK negotiation](https://github.com/Ambig
 
 The [native relay witness](native-backend-migration.md) covers a physically
 slow recipient in a four-player Chromium relay room on both Godot pins.
-Mixed-route congestion, relay-to-mesh server replans, browser lifecycle
+Mixed-route congestion, a server-originated relay-to-mesh transition, browser lifecycle
 qualification and [in-place ICE restart](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/638) remain
 [S4 follow-up work](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38)
 and [live recovery acceptance](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75).
