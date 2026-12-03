@@ -98,7 +98,7 @@ outgoing and incoming work across those transitions; repeated identical plans
 must not fabricate a replacement. Reserve PacketPeer reads for one consumer and
 capture sender/channel/mode before get_packet advances to the next packet.
 Inspect actual browser data channels, not just Godot option dictionaries.
-Relay availability cannot authorize moving queued bytes off a failed or replaced direct adapter, even at zero or expired grace.
+A missing SDK multiplayer peer can fall back at startup grace equality. An expired grace cannot authorize relay from a failed or replaced direct adapter.
 Test send/read and prelatched errors through configuration, status, enqueue and polling, separately from retryable busy sends.
 Clear a pre-fallback timer on a successful direct send. Check full-packet headroom on idle polls throughout restoration grace.
 Bind the browser assertion to its destination. At exact grace equality, exercise both its own older relay output and an unrelated backlog.

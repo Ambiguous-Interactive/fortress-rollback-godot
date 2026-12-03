@@ -48,6 +48,9 @@
 
 ### Fixed
 
+- Start GDScript WebRTC rooms over relay when the SDK cannot create a multiplayer peer. A later valid direct route can carry the same match.
+- Use private relay for GDScript WebRTC fallback when the server confirms every recipient. [Relay guide](docs/signalfish-relay.md#configure-the-sdk-and-relay)
+
 - Keep affected confirmed-input rows private when rollback stops before correction completes. Earlier valid rows remain available after processing ends.
 
 - Keep the same GDScript online match when a validated SignalFish plan switches between relay and WebRTC. [Routing changes](docs/signalfish-fallback.md#live-routing-plan-changes)

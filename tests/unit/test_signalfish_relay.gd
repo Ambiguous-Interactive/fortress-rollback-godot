@@ -18,7 +18,8 @@ const W: String = Fixtures.W
 
 func cases() -> PackedStringArray:
 	return PackedStringArray(["golden", "negotiation", "pressure", "atomic", "ingress", "receive_budget", "fences", "overflow", "traffic",
-		"sdk_socket_budget", "web_socket_budget", "poll_pressure_causes", "addressed_plan", "addressed_gdscript", "addressed_wire_caps", "addressed_fences", "addressed_reentry"])
+		"sdk_socket_budget", "web_socket_budget", "poll_pressure_causes", "addressed_plan", "addressed_gdscript", "addressed_wire_caps",
+		"addressed_fences", "addressed_reentry", "addressed_replans"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -57,6 +58,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_addressed_fences(context)
 		"addressed_reentry":
 			_addressed_reentry(context)
+		"addressed_replans":
+			_addressed_replans(context)
 	context.finish()
 
 
@@ -583,6 +586,59 @@ func _addressed_fences(context: RefCounted) -> void:
 		client.session_plan.emit(fixture.plan)
 		context.equal(fixture.adapter.status().route, "restart_required", "returning the original addressed plan cannot undo its fence")
 		_destroy(fixture)
+
+
+# Value: protects=owned relay bytes across fresh plans; fails_when=private delivery binds to a retired plan or changes the FIFO head; seam=relay send and SDK plan signal
+func _addressed_replans(context: RefCounted) -> void:
+	var complete: Array = [{"player_id": V, "epoch": 2}, {"player_id": W, "epoch": 3}]
+	var client: AddressedClient = AddressedClient.new()
+	var fixture: Dictionary = _addressed_fixture(context, client, complete, _addressed_controls(), true)
+	var plan: Fixtures.Plan = fixture.plan
+	var relay: Relay = fixture.relay
+	var packets: Array[Peer.Packet] = [_packet(fixture, 7)]
+	var envelope: PackedByteArray = Envelope.encode(fixture.membership.handshake_message().session_id, U, V, packets[0].bytes)
+	context.equal(relay.enqueue_batch(packets), Relay.Code.OK, "retain the first relay envelope")
+	client.private_code = ERR_BUSY
+	context.equal(relay.poll(0).code, Relay.Code.BACKPRESSURE, "the addressed SDK refuses the original head")
+	context.equal(client.attempts, [{"recipient": V, "bytes": envelope}], "the first attempt uses the complete relay plan")
+	packets[0].bytes[0] = 99
+	plan.data.generation = "10000000-0000-0000-0000-000000000071"
+	plan.data.topology = "mesh"
+	plan.data.transport = "webrtc"
+	plan.data.peers = [{"player_id": V, "initiate": true}, {"player_id": W, "initiate": false}]
+	client.session_plan.emit(plan)
+	client.private_code = OK
+	context.equal(relay.poll(1).sent, 1, "a fresh mesh plan continues addressed relay")
+	context.equal(client.attempts, [{"recipient": V, "bytes": envelope}, {"recipient": V, "bytes": envelope}], "mesh fallback sends the exact refused head")
+	context.equal(client.sent.size(), 0, "a complete mesh plan avoids broadcast copies")
+	context.equal(relay.status().pending_bytes, 0, "acceptance releases the full reserved size")
+
+	context.equal(relay.enqueue_batch(packets), Relay.Code.OK, "own another envelope before capabilities change")
+	plan.data.generation = "10000000-0000-0000-0000-000000000072"
+	plan.data.addressed_binary_peers = [complete[0]]
+	client.session_plan.emit(plan)
+	context.equal(relay.poll(2).sent, 1, "an incomplete plan uses broadcast")
+	context.equal(client.sent, [Envelope.encode(fixture.membership.handshake_message().session_id, U, V, packets[0].bytes)], "broadcast sends the retained bytes")
+
+	context.equal(relay.enqueue_batch(packets), Relay.Code.OK, "retain bytes before epoch changes")
+	plan.data.generation = "10000000-0000-0000-0000-000000000073"
+	plan.data.addressed_binary_peers = [{"player_id": V, "epoch": 4}]
+	client.session_plan.emit(plan)
+	context.equal(relay.poll(3).code, Relay.Code.WRONG_STATE, "even a partial list cannot move output to a replacement epoch")
+	context.equal(client.attempts.size(), 2, "epoch change reaches neither SDK send")
+	context.equal(client.sent.size(), 1, "epoch change reaches neither SDK send")
+	_destroy(fixture)
+
+	client = AddressedClient.new()
+	fixture = _addressed_fixture(context, client, complete, _addressed_controls(), true)
+	packets = [_packet(fixture, 12)]
+	context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.OK, "queue before malformed recipient authority")
+	fixture.plan.data.generation = "10000000-0000-0000-0000-000000000074"
+	fixture.plan.data.addressed_binary_peers = [{"player_id": V, "epoch": 4}, complete[1], complete[0]]
+	client.session_plan.emit(fixture.plan)
+	context.equal(fixture.relay.poll(4).code, Relay.Code.WRONG_STATE, "malformed authority cannot bypass the epoch check")
+	context.equal(client.attempts.is_empty() and client.sent.is_empty(), true, "malformed authority publishes no retained bytes")
+	_destroy(fixture)
 
 
 func _addressed_reentry(context: RefCounted) -> void:

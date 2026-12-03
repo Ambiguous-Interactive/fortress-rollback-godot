@@ -145,8 +145,9 @@ preserved; ready peers can pass another peer's blocked output.
 An accepted relay plan immediately moves new output to relay. The default
 coordinator fences replacement mesh authority. Applications using
 `configure_replanning` can bind a direct adapter to a fresh validated generation.
-Use plan-independent relay for that setup. Addressed relay binds to one
-specific plan revision and uses the fixed-plan setup.
+A replanning relay can use private delivery when the active plan covers all
+frozen recipients. Missing recipient authority uses broadcast. A relay bound
+to fixed addressed authority requires the fixed-plan coordinator.
 Changes to the room, membership or incarnation and SDK reconnect still require a
 fresh rollback lifetime.
 A receive overflow, peer failure or terminal direct SDK error is terminal.
@@ -164,7 +165,10 @@ its original signaling socket. It keeps the same rollback peer and relay queues.
 When the SDK applies a new plan, the coordinator discards receive work from the
 old direct binding and preserves its unsent output. Relay carries new inputs
 until the replacement direct link is ready and that destination's relay queue
-has drained. Older generations and membership changes keep their restart fence.
+has drained. A mesh plan with no multiplayer peer can start on relay after
+the direct grace. An explicit relay fallback plan with a non-WebRTC transport
+can also yield to a later validated mesh plan. Older generations and
+membership changes keep their restart fence.
 
 Run the [online browser launcher](online-example.md#verification)
 with `--online-replans` in place of `--online-example`. It feeds controlled relay

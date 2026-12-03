@@ -122,12 +122,12 @@ func _connect_room(endpoint: String, player_name: String, room: String, now_us: 
 	if route == "relay":
 		_config.set("supported_transports", PackedStringArray(["relay"]))
 		_config.set("supported_topologies", PackedStringArray(["relay"]))
-		if "requested_capabilities" in _config \
-			and client.has_method("has_addressed_binary_game_data") and client.has_method("send_game_data_binary_to"):
-			var capabilities: PackedStringArray = _config.get("requested_capabilities")
-			if not capabilities.has(Match.Relay.ADDRESSED_BINARY_GAME_DATA_CAPABILITY):
-				capabilities.append(Match.Relay.ADDRESSED_BINARY_GAME_DATA_CAPABILITY)
-				_config.set("requested_capabilities", capabilities)
+	if (route == "relay" or backend_choice == "legacy") and "requested_capabilities" in _config \
+		and client.has_method("has_addressed_binary_game_data") and client.has_method("send_game_data_binary_to"):
+		var capabilities: PackedStringArray = _config.get("requested_capabilities")
+		if not capabilities.has(Match.Relay.ADDRESSED_BINARY_GAME_DATA_CAPABILITY):
+			capabilities.append(Match.Relay.ADDRESSED_BINARY_GAME_DATA_CAPABILITY)
+			_config.set("requested_capabilities", capabilities)
 	_config.set("game_data_format", "message_pack")
 	_config.set("decode_msgpack_payloads", false)
 	_config.set("auto_poll", false)
@@ -393,8 +393,12 @@ func _maybe_start_transport(route: String, now_us: int, revision: int) -> void:
 
 func _mesh_can_start(revision: int, allow_missing_links: bool) -> bool:
 	var transport: Object = mesh.call("get_multiplayer_peer")
-	if revision != _connection_revision or transport == null:
+	if revision != _connection_revision or state == "failed":
 		return false
+	if transport == null:
+		# A failed SDK connection can leave the mesh without a multiplayer peer.
+		# The GDScript coordinator can synchronize over relay while direct is absent.
+		return allow_missing_links and backend == "legacy"
 	transport.call("poll")
 	if revision != _connection_revision or state == "failed":
 		return false

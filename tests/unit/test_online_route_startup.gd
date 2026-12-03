@@ -16,7 +16,10 @@ const GRACE_US: int = 3000000
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["ready_mesh", "relay_plan", "explicit_relay_fallback", "mesh_room_sizes", "missing_links", "connection_deadline", "wide_relay", "live_replan"])
+	return PackedStringArray([
+		"ready_mesh", "relay_plan", "explicit_relay_fallback", "mesh_room_sizes", "missing_links", "missing_multiplayer_peer",
+		"connection_deadline", "wide_relay", "live_replan", "explicit_fallback_replan",
+	])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -26,8 +29,8 @@ func run_case(name: String, context: RefCounted) -> void:
 		_connection_deadline(context)
 	elif name == "wide_relay":
 		_wide_relay(context)
-	elif name == "live_replan":
-		_live_replan(context)
+	elif name in ["live_replan", "explicit_fallback_replan"]:
+		_live_replan(context, "relay_plan" if name == "live_replan" else "explicit_relay_fallback")
 	else:
 		_play_room(name, context)
 	context.finish()
@@ -183,7 +186,7 @@ func _room(context: RefCounted, index: int, name: String) -> Dictionary:
 	transport.local = client.local
 	if name == "missing_links":
 		transport.blocked[Match.Membership.uuid_to_peer_id(SLOTS[1 - index])] = true
-	mesh.transport = transport
+	mesh.transport = null if name == "missing_multiplayer_peer" else transport
 	var game: Match = Match.new()
 	game.game = Bridge.ObservedGame.new()
 	game.follow_transport_plans = true
@@ -219,7 +222,8 @@ func _play_room(name: String, context: RefCounted) -> void:
 	var helper: RefCounted = Example.new()
 	var rooms: Array[Dictionary] = [_room(context, 0, name), _room(context, 1, name)]
 	var now: int = 0
-	var immediate: bool = name != "missing_links"
+	var missing_multiplayer_peer: bool = name == "missing_multiplayer_peer"
+	var immediate: bool = name not in ["missing_links", "missing_multiplayer_peer"]
 	for room: Dictionary in rooms:
 		room.lobby.tick(now, 0)
 		context.equal(room.lobby.state, "playing" if immediate else "starting", "initial plan permits startup when its route is ready")
@@ -231,7 +235,11 @@ func _play_room(name: String, context: RefCounted) -> void:
 	if not immediate:
 		now = GRACE_US
 	var relay_sends: PackedInt32Array = [0, 0]
-	for _turn: int in 160:
+	for turn: int in 160:
+		if missing_multiplayer_peer and turn == 55:
+			for room: Dictionary in rooms:
+				context.equal(room.driver.peer.status().confirmed_frame >= PROOF_FRAME, true, "relay confirms gameplay before a multiplayer peer exists")
+				room.mesh.transport = room.transport
 		for index: int in 2:
 			rooms[index].lobby.tick(now, BUTTONS[index])
 			relay_sends[index] += rooms[index].client.sent.size()
@@ -252,14 +260,14 @@ func _play_room(name: String, context: RefCounted) -> void:
 		context.equal(game.peer.status().confirmed_frame >= PROOF_FRAME, true, "handshake confirms original gameplay on the selected route")
 		context.bytes_equal(str(observed.saves.get(PROOF_FRAME, "")).hex_decode(), reference.canonical_bytes(), PROOF_FRAME, "confirmed state matches original inputs")
 		context.equal(relay_sends[index] > 0, name != "ready_mesh", "route carries real relay bytes only in the relay cases")
-		context.equal(not room.transport.direct_sends.is_empty(), name == "ready_mesh", "direct bytes only in the ready mesh control")
+		context.equal(not room.transport.direct_sends.is_empty(), name == "ready_mesh" or missing_multiplayer_peer, "direct sends require an available multiplayer peer")
 		room.lobby.disconnect_room()
 
 
 # Value: protects=frozen gameplay across a relay-to-mesh plan; fails_when=the SDK mesh stays detached or the lobby retires the match; seam=production lobby and match
-func _live_replan(context: RefCounted) -> void:
+func _live_replan(context: RefCounted, initial_plan: String) -> void:
 	var helper: RefCounted = Example.new()
-	var rooms: Array[Dictionary] = [_room(context, 0, "relay_plan"), _room(context, 1, "relay_plan")]
+	var rooms: Array[Dictionary] = [_room(context, 0, initial_plan), _room(context, 1, initial_plan)]
 	var phase_sends: Array[PackedInt32Array] = [PackedInt32Array([0, 0]), PackedInt32Array([0, 0])]
 	for turn: int in 235:
 		var phase: int = int(turn / 75.0)
@@ -269,6 +277,11 @@ func _live_replan(context: RefCounted) -> void:
 			if turn in [75, 150, 225]:
 				context.equal(game.peer.status().confirmed_frame >= turn - 12, true, "original inputs confirm in phase %d" % (phase - 1))
 				_replan(room, index, phase, phase == 1)
+			if turn == 76 and room.lobby.state != "playing":
+				context.equal(room.lobby.state, "playing", "a valid mesh plan supersedes the initial relay fallback")
+				for entry: Dictionary in rooms:
+					entry.lobby.disconnect_room()
+				return
 			if turn == 76:
 				context.equal(game.relay.status().pending_packets > 0, true, "relay owns refused output during mesh warmup")
 			if turn in [73, 78]:
@@ -324,17 +337,21 @@ func _replan(room: Dictionary, index: int, generation: int, direct: bool) -> voi
 
 # Value: protects=terminal startup disposition; fails_when=a ready route wins on the expiry turn; seam=production lobby and match
 func _connection_deadline(context: RefCounted) -> void:
-	for offset: int in [-1, 0, 1]:
-		var room: Dictionary = _room(context, 0, "missing_links")
-		var lobby: Lobby = room.lobby
-		lobby.tick(0, 0)
-		context.equal(lobby.state, "starting", "rendezvous is waiting for direct readiness")
-		room.transport.blocked.clear()
-		var initial_polls: int = room.client.polls
-		lobby.tick(Lobby.START_TIMEOUT_US + offset, 0)
-		context.equal(lobby.state, "playing" if offset < 0 else "failed", "startup deadline wins at offset %d" % offset)
-		context.equal(room.client.polls - initial_polls, int(offset < 0), "expired startup skips buffered SDK traffic")
-		context.equal(not room.transport.direct_sends.is_empty(), offset < 0, "expired startup never sends a handshake")
-		if offset >= 0:
-			context.equal(lobby.message.begins_with("Transport connection timed out."), true, "timeout is the terminal cause")
-		lobby.disconnect_room()
+	for startup: String in ["missing_links", "missing_multiplayer_peer"]:
+		for offset: int in [-1, 0, 1]:
+			var room: Dictionary = _room(context, 0, startup)
+			var lobby: Lobby = room.lobby
+			lobby.tick(0, 0)
+			context.equal(lobby.state, "starting", "rendezvous is waiting for direct readiness")
+			room.transport.blocked.clear()
+			var initial_polls: int = room.client.polls
+			lobby.tick(Lobby.START_TIMEOUT_US + offset, 0)
+			context.equal(lobby.state, "playing" if offset < 0 else "failed", "startup deadline wins at offset %d" % offset)
+			context.equal(room.client.polls - initial_polls, int(offset < 0), "expired startup skips buffered SDK traffic")
+			var direct_sent: bool = not room.transport.direct_sends.is_empty()
+			var relay_sent: bool = not room.client.sent.is_empty()
+			context.equal(direct_sent, offset < 0 and startup == "missing_links", "ready direct route sends only before expiry")
+			context.equal(relay_sent, offset < 0 and startup == "missing_multiplayer_peer", "absent direct route uses relay only before expiry")
+			if offset >= 0:
+				context.equal(lobby.message.begins_with("Transport connection timed out."), true, "timeout is the terminal cause")
+			lobby.disconnect_room()
