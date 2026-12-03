@@ -15,6 +15,8 @@ class Options:
 	extends RefCounted
 	var fallback_after_us: int = 1000000
 	var restore_after_us: int = 1000000
+	## Zero disables receive-based fallback. Both seats should leave time for relay before protocol expiry.
+	var direct_silence_us: int = 0
 	var max_pending_packets: int = 128
 	var max_pending_bytes: int = 1048576
 	var max_routes_per_poll: int = 8
@@ -41,6 +43,8 @@ var _sent: int = 0
 var _unavailable_since: Dictionary = {}
 var _relay_peers: Dictionary = {}
 var _ready_since: Dictionary = {}
+var _direct_since: Dictionary = {}
+var _silent_channels: Dictionary = {}
 var _failure: int = Code.OK
 var _busy: bool = false
 var _detach_requested: bool = false
@@ -62,11 +66,16 @@ func configure_packet_receiver(direct: Direct, relay: Relay, membership: Members
 ## A relay pinned to fixed recipient authority cannot follow new plans.
 func configure_replanning(direct: Direct, relay: Relay, membership: Membership, adapter: Adapter, peer: Peer, mesh: Object,
 		direct_options: Direct.Options) -> int:
+	return configure_replanning_with_options(direct, relay, membership, adapter, peer, mesh, direct_options, null)
+
+
+func configure_replanning_with_options(direct: Direct, relay: Relay, membership: Membership, adapter: Adapter, peer: Peer, mesh: Object,
+		direct_options: Direct.Options, options: Options) -> int:
 	if not is_instance_valid(mesh) or not mesh.has_method("get_multiplayer_peer") or not Direct.Types.valid_options(direct_options):
 		return Code.INVALID_ARGUMENT
 	if direct == null or direct.packet_limit() != 0 or (relay != null and relay.uses_addressed_delivery()):
 		return Code.WRONG_STATE
-	var code: int = _configure(direct, relay, membership, adapter, peer, null, Callable(), direct_options.max_packet_bytes)
+	var code: int = _configure(direct, relay, membership, adapter, peer, options, Callable(), direct_options.max_packet_bytes)
 	if code == Code.OK:
 		_replan_mesh = weakref(mesh)
 		_replan_peer = peer
@@ -83,6 +92,7 @@ func _configure(direct: Direct, relay: Relay, membership: Membership, adapter: A
 	var controls: Options = Options.new() if options == null else options
 	if direct == null or relay == null or membership == null or adapter == null or controls.fallback_after_us < 0 \
 		or controls.fallback_after_us > 60000000 or controls.restore_after_us < 0 or controls.restore_after_us > 60000000 \
+		or controls.direct_silence_us < 0 or controls.direct_silence_us > 60000000 \
 		or controls.max_pending_packets < 1 or controls.max_pending_packets > 4096 \
 		or controls.max_pending_bytes < mini(direct.packet_limit(), relay.packet_limit()) or controls.max_pending_bytes > 16777216 \
 		or controls.max_routes_per_poll < 1 or controls.max_routes_per_poll > controls.max_pending_packets:
@@ -106,7 +116,7 @@ func _configure(direct: Direct, relay: Relay, membership: Membership, adapter: A
 	_packet_limit = mini(replan_packet_limit if replanning else direct.packet_limit(), relay.packet_limit())
 	_revision = adapter.status().lifetime_revision
 	_options = Options.new()
-	for field: String in ["fallback_after_us", "restore_after_us", "max_pending_packets", "max_pending_bytes", "max_routes_per_poll"]:
+	for field: String in ["fallback_after_us", "restore_after_us", "direct_silence_us", "max_pending_packets", "max_pending_bytes", "max_routes_per_poll"]:
 		_options.set(field, controls.get(field))
 	return Code.OK
 
@@ -178,6 +188,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 			_unavailable_since[uuid] = now_us
 		if not use_direct or (_unavailable_since.has(uuid) and now_us - int(_unavailable_since[uuid]) >= _options.fallback_after_us):
 			_relay_peers[uuid] = true
+			_direct_since.erase(uuid)
 		var batch: Array[Peer.Packet] = [packet]
 		var code: int = _relay.enqueue_batch(batch) if _relay_peers.has(uuid) else (_direct.enqueue_batch(batch) if readiness == Code.OK else Code.BACKPRESSURE)
 		if code == Code.OK:
@@ -191,7 +202,12 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 	_pending = remaining
 	var direct_result: Relay.Result = _direct.poll(now_us, next_token_factory) if _direct_active else Result.new()
 	for index: int in direct_result.sent:
-		_unavailable_since.erase(_membership.uuid_for_remote_identity(direct_batch[index].to))
+		var uuid: String = _membership.uuid_for_remote_identity(direct_batch[index].to)
+		_unavailable_since.erase(uuid)
+		if _options.direct_silence_us > 0 and not _direct_since.has(uuid):
+			var channel: int = _direct.channel_instance_id(uuid)
+			if channel != 0:
+				_direct_since[uuid] = {"since": now_us, "channel": channel}
 	var refused: String = _membership.uuid_for_remote_identity(_direct.refused_destination())
 	if not refused.is_empty() and not _unavailable_since.has(refused):
 		_unavailable_since[refused] = now_us
@@ -203,6 +219,8 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 	result.received += direct_result.received
 	result.activity = direct_result.activity
 	result.peer_code = direct_result.peer_code
+	if direct_result.code in [Code.OK, Code.BACKPRESSURE] and _failure == Code.OK:
+		_observe_direct_silence(now_us)
 	if direct_result.code in [Code.PEER_FAILURE, Code.INVALID_ARGUMENT, Code.SDK_FAILURE] \
 		or (direct_result.code == Code.WRONG_STATE and _adapter.status().route == "mesh"):
 		_failure = direct_result.code
@@ -274,6 +292,8 @@ func _sync_plan() -> void:
 		_direct_active = false
 		_ready_since.clear()
 		_unavailable_since.clear()
+		_direct_since.clear()
+		_silent_channels.clear()
 		if _revision >= 0:
 			for uuid: String in _membership.roster():
 				if uuid != _membership.local_uuid():
@@ -318,6 +338,8 @@ func detach() -> void:
 	_unavailable_since.clear()
 	_relay_peers.clear()
 	_ready_since.clear()
+	_direct_since.clear()
+	_silent_channels.clear()
 	_revision = -1
 	_replan_mesh = null
 	_replan_peer = null
@@ -347,9 +369,36 @@ func _observe_readiness(now_us: int) -> void:
 		if not _direct_active or _adapter.status().route != "mesh" or _direct.send_readiness(_membership.identity(uuid), _packet_limit) != Code.OK:
 			_ready_since.erase(uuid)
 			continue
+		if _silent_channels.has(uuid):
+			var channel: int = _direct.channel_instance_id(uuid)
+			if channel == 0 or channel == _silent_channels[uuid]:
+				_ready_since.erase(uuid)
+				continue
 		if not _ready_since.has(uuid):
 			_ready_since[uuid] = now_us
 		if now_us - int(_ready_since[uuid]) >= _options.restore_after_us and not _relay.has_pending_for(uuid):
 			_relay_peers.erase(uuid)
 			_unavailable_since.erase(uuid)
 			_ready_since.erase(uuid)
+			_silent_channels.erase(uuid)
+
+
+func _observe_direct_silence(now_us: int) -> void:
+	if not _direct_active or _direct_since.is_empty():
+		return
+	for uuid: String in _direct_since.keys():
+		var watch: Dictionary = _direct_since[uuid]
+		var last_received: int = maxi(watch.since, _direct.last_received_us(uuid))
+		if now_us - last_received < _options.direct_silence_us:
+			continue
+		var channel: int = _direct.channel_instance_id(uuid)
+		if channel == 0 or _failure != Code.OK:
+			continue
+		if channel != watch.channel:
+			# The SDK installed a new channel during the receive window.
+			_direct_since.erase(uuid)
+			continue
+		_relay_peers[uuid] = true
+		_silent_channels[uuid] = channel
+		_unavailable_since.erase(uuid)
+		_direct_since.erase(uuid)

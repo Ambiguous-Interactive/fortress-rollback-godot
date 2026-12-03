@@ -6,6 +6,12 @@ Player slots, protocol identity, input history and confirmed frames remain owned
 by that session. Incoming packets from both paths reach its existing decoder;
 protocol duplicate handling applies to overlapping delivery.
 
+On the GDScript online example, an accepted direct send starts a receive
+watch for that peer. After 600 ms without an accepted direct packet, the
+affected pair can continue over relay even if the browser reports open
+channels. A new channel or accepted plan can restore direct service after
+the readiness grace and relay drain. Other links remain direct.
+
 ## Setup and service
 
 Configure direct and relay adapters with the same membership, plan adapter and
@@ -33,6 +39,12 @@ configuration and protocol information alive. Use one shared handshake token
 factory that supplies distinct 16-byte tokens across both receive paths.
 Continue peer polling and game advancement through the [peer session API](peer-session.md).
 The coordinator routes bytes; it does not advance simulation or run protocol retries.
+
+Set `options.direct_silence_us` on both ends to use the receive watch in
+another match. The default of zero disables it. Choose a threshold above
+the protocol's routine packet interval with room for two silence windows
+and relay progress before disconnect. Pass the same options to
+`configure_replanning_with_options()` when following routing plans.
 
 Drain the peer's outgoing batches only when the previous refused batch is empty:
 

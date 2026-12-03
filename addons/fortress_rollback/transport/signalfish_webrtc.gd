@@ -38,6 +38,7 @@ var _consumed: int = 0
 var _activity: int = 0
 var _sent: int = 0
 var _refused_destination: PackedByteArray = PackedByteArray()
+var _last_received_us: Dictionary = {}
 
 
 ## Exclusive PacketPeer consumer: never assign this mesh peer to MultiplayerAPI.
@@ -257,6 +258,7 @@ func _receive(transport: Object, now_us: int, factory: Callable, result: Types.R
 				_failure = Code.PEER_FAILURE
 				result.code = _failure
 			return
+		_last_received_us[_membership.uuid_for_peer_id(_source)] = now_us
 		_incoming.clear()
 		_token = null
 		_token_ready = false
@@ -334,6 +336,7 @@ func detach() -> void:
 	_activity = 0
 	_sent = 0
 	_refused_destination.clear()
+	_last_received_us.clear()
 
 
 ## Return unsent packets to their owner, including after a transport lifetime ends.
@@ -376,6 +379,25 @@ func matches_packet_receiver(membership: Membership, adapter: Adapter, receive_p
 
 func packet_limit() -> int:
 	return 0 if _options == null else _options.max_packet_bytes
+
+
+func last_received_us(uuid: String) -> int:
+	return _last_received_us.get(uuid, -1)
+
+
+## The data channel object identifies one physical route lifetime within a plan.
+func channel_instance_id(uuid: String) -> int:
+	if _gate() != Code.OK:
+		return 0
+	var transport: Object = _transport.get_ref()
+	var destination: int = Membership.uuid_to_peer_id(uuid)
+	if not transport.call("has_peer", destination) or _gate() != Code.OK:
+		return 0
+	var entry: Dictionary = transport.call("get_peer", destination)
+	if _gate() != Code.OK or not entry.get("channels") is Array or entry.channels.size() < 3:
+		return 0
+	var channel: Object = entry.channels[2] if entry.channels[2] is Object else null
+	return channel.get_instance_id() if is_instance_valid(channel) else 0
 
 
 ## Owned destination of the actual send refusal in the last poll, or empty.

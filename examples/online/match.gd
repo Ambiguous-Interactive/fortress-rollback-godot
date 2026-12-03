@@ -27,6 +27,8 @@ const SUGGESTION_FRAMES: int = 600
 const REPLAY_FRAMES: int = 36000
 ## Bounded service rounds per tick. The batch stops early once the transport is idle.
 const SERVICE_ROUNDS: int = 8
+# Both ends of a silent one-way link need time to fall back before the two-second protocol deadline.
+const DIRECT_SILENCE_US: int = 600000
 
 var game: Simulation = Simulation.new()
 var peer: Peer = Peer.new()
@@ -196,8 +198,10 @@ func _start_transport(client: Object, mesh: Object, sdk_config: Object, info: Ob
 	if revision != _revision:
 		return ERR_UNAVAILABLE
 	if not _relay_only:
-		var code: int = fallback.configure_replanning(direct, relay, membership, adapter, peer, mesh, options) if _follow_replans \
-			else fallback.configure(direct, relay, membership, adapter, peer)
+		var fallback_options: Fallback.Options = Fallback.Options.new()
+		fallback_options.direct_silence_us = DIRECT_SILENCE_US
+		var code: int = fallback.configure_replanning_with_options(direct, relay, membership, adapter, peer, mesh, options, fallback_options) if _follow_replans \
+			else fallback.configure(direct, relay, membership, adapter, peer, fallback_options)
 		if code != Fallback.Code.OK:
 			return ERR_UNAVAILABLE
 	if revision != _revision:

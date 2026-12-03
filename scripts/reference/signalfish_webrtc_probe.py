@@ -809,6 +809,7 @@ def main():
             online_labels += ('online-promotion', 'online-promotion-events')
         if args.online_wide_mesh:
             online_labels += tuple(f'online-mesh-{count}{suffix}' for count in (4, 8) for suffix in ('', '-events'))
+            online_labels += ('online-mesh-4-silent', 'online-mesh-4-silent-events')
         owned_logs.extend(f'{version}-{label}.log' for version in versions for label in online_labels)
         owned_logs.extend(f'{version}-online.png' for version in versions)
         owned_logs.extend(f'{version}-online-replay.frrp' for version in versions)
@@ -1224,6 +1225,7 @@ def main():
     if args.online_wide_mesh:
         report['limits'] = ('Four- and eight-seat Chromium rooms use the shipped GDScript WebRTC scene. A physical unreliable channel closes. '
                             'The selected pair uses binary relay while its replacement signaling waits, then returns to direct play. '
+                            'A separate four-seat room drops one direction at the open channel listener before replacing the channel. '
                             'Healthy links carry fresh input directly through the cut. Queue samples cover SDK poll and scene tick boundaries.')
     if args.online_promotion:
         report['limits'] = ('Two-seat Chromium rooms exercise an incompatible-seat refusal and a server-issued mesh promotion. '

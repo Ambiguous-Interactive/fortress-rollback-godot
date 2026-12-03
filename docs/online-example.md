@@ -18,6 +18,8 @@ expires after 30 seconds, before the example processes newly ready routes.
 The default GDScript room also keeps playing when a fresh plan changes its
 route with the same room and players. Relay carries inputs during negotiation.
 [Live routing plan changes](signalfish-fallback.md#live-routing-plan-changes)
+A direct link that stops delivering packets can also switch to relay while
+its browser channel still reports open. Other links keep using WebRTC.
 The initial SignalFish connection and room join share a separate 30-second
 deadline. A buffered room response cannot complete an expired join.
 For rooms with more than two players, pass `--max-players 8` when generating
