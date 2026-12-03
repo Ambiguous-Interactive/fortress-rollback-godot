@@ -25,7 +25,7 @@ ACCESS = re.compile(rf"(?:(?<![\w])(?:pre)?load|\.\s*(?:change_scene_to_file|cha
 REVIEWED_READERS = {
     "addons/fortress_rollback/transport/signalfish_websocket_transport.gd": "1de6fd518611dacf7cfe82a936d8c91508c98e5f2d3c435dcdb055dd72b67a1a",
     "examples/online/diagnostic_scene.gd": "7659c077fa390489ca7134ac5ec96146ca305362c4c657433976b1d408b0ff8f",
-    "examples/online/replay_scene.gd": "c19e23dc7a92e4228538e21a1247c98a4e62ff957acdc6a4b8f7786733298866",
+    "examples/online/replay_scene.gd": "939be6e3d7d70baa635fd7fd4117a85842c0d26a8f9bee3335bb3360bbf4f144",
     "tests/oracle/p2p_trace.gd": "cb26b5ebf78902efbaced30848e960fdd26f53c8589cf6f15ce72a472aa7b119",
     "tests/oracle/replay_session_trace.gd": "8cbabef01cca3cfa627555b73420a26884fe74451b0bb491f29b3c2854ad4955",
     "tests/runner/abort_supervisor.gd": "e22b3f8b74b9e31d61f0af1cb824be7f2a847f8252c913e0cd004373b0744113",
@@ -34,7 +34,7 @@ REVIEWED_READERS = {
     "tests/unit/test_example_scene_exit.gd": "3f08ea607bfe91462171d1d1db2a9c0bef78428017a966b54f3d9522745c7e7e",
     "tests/unit/test_example_shortcuts.gd": "0c2396cc579298fd8a7b2d06770605a52b343ec45d0a8ad382a3efc2ba6c8ee6",
     "tests/unit/test_online_example.gd": "64388a5c989c74329279274787e6b70c5743de02e5c7d7a30f9032deb8b8fd64",
-    "tests/unit/test_replay_viewer.gd": "965cdc5e29f6263825cb8c6dcc850d81b568c9417012d534d88b24ef8545cad0",
+    "tests/unit/test_replay_viewer.gd": "c37a5135686841034e8797a9560567a3fe5ea37aef4bb335758bc6c83f62aac5",
     "tests/unit/test_replay_viewer_prefix.gd": "91522f8602503ac28d080fff29590d3e775fc4623eb3317116b23404c99db613",
 }
 # These host programs run in distinct entry points. Keep launcher imports, setup, workflow, pins and unknown files broad.
