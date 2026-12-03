@@ -609,14 +609,14 @@ func _complete_request_code(batch_id: int, request_id: int, callback_ok: bool, c
 	var kind: int = _plan[_index].x
 	var frame: int = _plan[_index].y
 	if not callback_ok:
-		return _fatal(Code.CALLBACK_FAILED, frame, kind).code
+		return _fatal_code(Code.CALLBACK_FAILED, frame, kind)
 	var snapshot_code: int = History.Code.OK
 	if kind == Kind.SAVE:
 		snapshot_code = _history.finish_save(_writer, true, checksum)
 	elif kind == Kind.LOAD:
 		snapshot_code = _history.finish_load(_reader, true)
 	if snapshot_code != History.Code.OK:
-		return _fatal(Code.SNAPSHOT_FAILED, frame, kind).code
+		return _fatal_code(Code.SNAPSHOT_FAILED, frame, kind)
 	if _config.diagnostic_trace_frames > 0:
 		if kind == Kind.SAVE:
 			var saved_trace: History.Inspection = _history.inspect(frame)
@@ -639,7 +639,7 @@ func _complete_request_code(batch_id: int, request_id: int, callback_ok: bool, c
 		if not _originals.has(frame):
 			_originals[frame] = _history.inspect(frame)
 		elif _config.check_distance == 1 and _index > 0 and not _consistent_snapshot(frame):
-			return _fatal(Code.DESYNC, frame, kind).code
+			return _fatal_code(Code.DESYNC, frame, kind)
 	_expire_request()
 	_index += 1
 	if _index == _plan.size():
@@ -909,6 +909,10 @@ func _expire_request() -> void:
 
 
 func _fatal(code: int, frame: int = -1, kind: int = -1) -> Types.Result:
+	return Types.Result.new(_fatal_code(code, frame, kind))
+
+
+func _fatal_code(code: int, frame: int, kind: int) -> int:
 	if _reason == Code.OK:
 		_reason = code
 		if frame != -1:
@@ -918,7 +922,7 @@ func _fatal(code: int, frame: int = -1, kind: int = -1) -> Types.Result:
 		_history.terminate_views()
 	_expire_request()
 	_batch = null
-	return Types.Result.new(code)
+	return code
 
 
 ## Separate from the batch guard: terminate may clear a batch during a callback.
