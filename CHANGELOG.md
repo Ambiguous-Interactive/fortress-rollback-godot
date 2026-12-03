@@ -4,6 +4,8 @@
 
 ### Added
 
+- Record and watch replays from 2–8-player GDScript rooms. [Recording guide](docs/online-example.md#record-and-download-a-replay)
+
 - Add a GDScript relay mode for 2–8 players in the online example. [Setup guide](docs/online-example.md#play-over-relay)
 
 - Verify that an exported spectator receives the finalized disconnected inputs after a coordinated peer drop. [Browser qualification](docs/reference/spectator-relay-qualification.md#coordinated-peer-drop)

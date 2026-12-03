@@ -221,8 +221,8 @@ func _connect_room(code: String) -> void:
 
 
 func _ready_player() -> void:
-	if not controller.has_readied and controller.backend == "legacy" and controller.player_count == 2:
-		controller.game_match.capture_trace = trace_checkbox.button_pressed
+	if not controller.has_readied and controller.backend == "legacy":
+		controller.game_match.capture_trace = controller.player_count == 2 and trace_checkbox.button_pressed
 		controller.game_match.record_replay = replay_checkbox.button_pressed
 	if controller.ready() == OK:
 		get_viewport().gui_release_focus()
@@ -258,7 +258,7 @@ func _update_status() -> void:
 	leave_button.disabled = not connected or leaving
 	diagnostics_button.disabled = controller.game_match.local_slot < 0
 	trace_checkbox.disabled = controller.has_readied or native or target != 2
-	replay_checkbox.disabled = controller.has_readied or native or target != 2
+	replay_checkbox.disabled = controller.has_readied or native
 	finish_replay_button.disabled = not can_finish_replay
 	replay_button.disabled = not controller.game_match.has_recorded_replay
 	endpoint.editable = not connected

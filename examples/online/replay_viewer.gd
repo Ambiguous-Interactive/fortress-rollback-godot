@@ -9,9 +9,11 @@ const IntegrationGame = preload("res://examples/integration/game.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 const MAX_FRAMES: int = 36000
+const MAX_PLAYERS: int = 8
 # Include every row and terminal checksum and the largest supported metadata header.
 const MAX_BYTES: int = (
-	Replay.CHECKSUM_BYTES + Replay.FIXED_BYTES + 1 + Replay.TEXT_FIELDS * (1 + Replay.MAX_TEXT_BYTES) + MAX_FRAMES * (5 + Replay.CHECKSUM_BYTES + Replay.DIGEST_BYTES)
+	Replay.CHECKSUM_BYTES + Replay.FIXED_BYTES + 1 + Replay.TEXT_FIELDS * (1 + Replay.MAX_TEXT_BYTES)
+	+ MAX_FRAMES * (2 * MAX_PLAYERS + 1 + Replay.CHECKSUM_BYTES + Replay.DIGEST_BYTES)
 )
 const FILE_SIZE_MESSAGE: String = "Replay exceeds the viewer's file-size limit."
 const SEEK_FRAMES_PER_TICK: int = 120
@@ -55,8 +57,11 @@ func open_bytes(bytes: PackedByteArray) -> bool:
 		return false
 	var changes: Array[int] = []
 	var status_changes: Array[int] = []
-	var player_changes: Array[PackedInt64Array] = [PackedInt64Array(), PackedInt64Array()]
-	var player_status_changes: Array[PackedInt64Array] = [PackedInt64Array(), PackedInt64Array()]
+	var player_changes: Array[PackedInt64Array] = []
+	var player_status_changes: Array[PackedInt64Array] = []
+	for _slot: int in recording.player_count():
+		player_changes.append(PackedInt64Array())
+		player_status_changes.append(PackedInt64Array())
 	if not _compatible(recording, changes, status_changes, player_changes, player_status_changes):
 		message = "This viewer needs an identified online or spectator game recording (up to ten minutes)."
 		return false
@@ -74,6 +79,8 @@ func open_bytes(bytes: PackedByteArray) -> bool:
 	_status_changes = PackedInt64Array(status_changes)
 	_player_input_changes = player_changes
 	_player_status_changes = player_status_changes
+	if _change_player >= recording.player_count():
+		_change_player = -1
 	_recorded_checksums.clear()
 	for frame: int in range(recording.frame_count() + 1):
 		if not recording.checksum(frame).is_empty():
@@ -96,7 +103,7 @@ func _open_failure_message(code: int) -> String:
 func _compatible(
 	recording: Replay, changes: Array[int], status_changes: Array[int], player_changes: Array[PackedInt64Array], player_status_changes: Array[PackedInt64Array]
 ) -> bool:
-	if recording.player_count() != 2 or recording.input_width() != 1 or recording.frame_count() > MAX_FRAMES:
+	if recording.player_count() > MAX_PLAYERS or recording.input_width() != 1 or recording.frame_count() > MAX_FRAMES:
 		return false
 	if recording.frame_count() == 0 and recording.checksum(0).is_empty():
 		return false
@@ -105,6 +112,8 @@ func _compatible(
 	if recording.upstream_revision() not in [Replay.UPSTREAM_REVISION, "fortress-rollback f13cd5c0f2815926785a395947e18da0dbea0dd8"]:
 		return false
 	var is_integration: bool = recording.game_version() == IntegrationGame.REPLAY_VERSION
+	if is_integration and recording.player_count() != 2:
+		return false
 	var seed: String = IntegrationGame.REPLAY_SEED if is_integration else "1701"
 	if recording.game_seed() != seed or recording.neutral_input() != PackedByteArray([0]) or recording.skipped_frames() != 0:
 		return false
@@ -113,7 +122,7 @@ func _compatible(
 		var inputs: Types.FrameInputs = recording.inputs(frame)
 		var changed: bool = frame == 0
 		var status_changed: bool = frame == 0
-		for slot: int in 2:
+		for slot: int in recording.player_count():
 			var sample: Types.InputResult = inputs.read(slot)
 			if sample.bytes[0] > (7 if is_integration else 15):
 				return false
@@ -151,9 +160,9 @@ func restart() -> void:
 	_pause_requested = false
 	_playback_quarters = 0
 	_player.terminate()
-	game = IntegrationGame.new() if is_integration_game() else Simulation.new()
+	game = IntegrationGame.new() if is_integration_game() else Simulation.new(_recording.player_count())
 	_player = Player.new()
-	var snapshot_bytes: int = IntegrationGame.SNAPSHOT_BYTES if is_integration_game() else Simulation.SNAPSHOT_BYTES
+	var snapshot_bytes: int = IntegrationGame.SNAPSHOT_BYTES if is_integration_game() else game.snapshot_bytes()
 	var code: int = _player.configure(_recording, game, snapshot_bytes, 300, 121)
 	is_playing = false
 	var started: bool = code == Types.Code.OK
@@ -515,10 +524,10 @@ func input_change_target(forward: bool) -> int:
 	return _change_target(_input_changes if _change_player == -1 else _player_input_changes[_change_player], forward)
 
 
-## Select all players (-1) or one recorded slot (0/1) for input/status-change navigation.
-## This inspection preference survives restart and import; active game work and seeking preserve it.
+## Select all players (-1) or one recorded slot for input/status-change navigation.
+## The selected slot survives import whenever it exists in the new recording.
 func set_change_player(slot: int) -> bool:
-	if _is_busy() or is_seeking() or slot not in [-1, 0, 1]:
+	if _is_busy() or is_seeking() or slot < -1 or slot >= player_count():
 		return false
 	_change_player = slot
 	return true
@@ -526,6 +535,10 @@ func set_change_player(slot: int) -> bool:
 
 func change_player() -> int:
 	return _change_player
+
+
+func player_count() -> int:
+	return _recording.player_count() if _recording != null else 2
 
 
 func _change_target(changes: PackedInt64Array, forward: bool) -> int:

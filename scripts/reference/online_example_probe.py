@@ -145,17 +145,7 @@ def validate_replay_download(value, expected_engine, round_record):
             or not isinstance(capture.get('before'), dict) or type(capture['before'].get('frame')) is not int
             or not 100 <= capture['before']['frame'] <= frames):
         raise ValueError('online replay lacks explicit finalized-boundary capture')
-    cursor, texts = 24, []
-    for _ in range(5):
-        size = raw[cursor] if cursor < len(raw) else 129
-        field = raw[cursor + 1:cursor + 1 + size]
-        if size > 128 or len(field) != size or any(byte < 0x20 or byte > 0x7e for byte in field):
-            raise ValueError('online replay metadata malformed')
-        texts.append(field.decode('ascii'))
-        cursor += 1 + size
-    if (not isinstance(expected_engine, str) or not expected_engine or texts[0] != expected_engine or texts[1:] != ['0.1.0',
-            'fortress-rollback d124c89080004d96971a629bb0427056ee1805e3', '1701', 'fortress-online-integer-v1']):
-        raise ValueError('online replay lost its engine or game metadata')
+    cursor = validate_online_replay_metadata(raw, expected_engine)
     peers = value.get('peers')
     if (not isinstance(peers, list) or len(peers) != 2 or any(not isinstance(peer, dict) or type(peer.get('slot')) is not int for peer in peers)
             or sorted(peer['slot'] for peer in peers) != [0, 1]):
@@ -169,16 +159,42 @@ def validate_replay_download(value, expected_engine, round_record):
     retained = round_record['diagnostics'][1]['before']
     if histories != original or before['frame'] != stopped or before['frame'] != retained['frame'] or before['restores'] != retained['restores']:
         raise ValueError('online replay does not belong to the witnessed round')
+    states = validate_online_replay_rows(raw, cursor, version, histories, frames)
+    playback = value.get('playback')
+    if (not isinstance(playback, dict) or any(type(playback.get(key)) is not int for key in ('decode_code', 'code', 'frames', 'failure_frame'))
+            or playback != {'decode_code': 0, 'code': 16, 'frames': frames, 'failure_frame': -1, 'canonical': states[frames]}):
+        raise ValueError('downloaded replay did not play back to its independent canonical state')
+    return frames
+
+
+def validate_online_replay_metadata(raw, expected_engine):
+    cursor, texts = 24, []
+    for _ in range(5):
+        size = raw[cursor] if cursor < len(raw) else 129
+        field = raw[cursor + 1:cursor + 1 + size]
+        if size > 128 or len(field) != size or any(byte < 0x20 or byte > 0x7e for byte in field):
+            raise ValueError('online replay metadata malformed')
+        texts.append(field.decode('ascii'))
+        cursor += 1 + size
+    if (not isinstance(expected_engine, str) or not expected_engine or texts[0] != expected_engine or texts[1:] != ['0.1.0',
+            'fortress-rollback d124c89080004d96971a629bb0427056ee1805e3', '1701', 'fortress-online-integer-v1']):
+        raise ValueError('online replay lost its engine or game metadata')
+    return cursor
+
+
+def validate_online_replay_rows(raw, cursor, version, histories, frames):
     states = expected_states([history[:frames] + [0] for history in histories], frames + 1)
     checksums = 0
+    players = len(histories)
+    row_bytes = 2 * players
     for frame in range(frames):
-        if cursor + 5 > len(raw) or raw[cursor:cursor + 2] != bytes(history[frame] for history in histories):
+        if cursor + row_bytes + 1 > len(raw) or raw[cursor:cursor + players] != bytes(history[frame] for history in histories):
             raise ValueError('online replay differs from original submitted input')
-        row = raw[cursor:cursor + 4]
-        if row[2:] != bytes([1, 1]):
+        row = raw[cursor:cursor + row_bytes]
+        if row[players:] != bytes([1]) * players:
             raise ValueError('online replay player statuses differ from the played match')
-        flag = raw[cursor + 4]
-        cursor += 5
+        flag = raw[cursor + row_bytes]
+        cursor += row_bytes + 1
         if flag not in (0, 1):
             raise ValueError('online replay contains skipped or malformed frames')
         if flag == 1:
@@ -196,11 +212,7 @@ def validate_replay_download(value, expected_engine, round_record):
         checksums += 1
     if cursor != len(raw) or checksums == 0:
         raise ValueError('online replay missing checksum evidence or has trailing bytes')
-    playback = value.get('playback')
-    if (not isinstance(playback, dict) or any(type(playback.get(key)) is not int for key in ('decode_code', 'code', 'frames', 'failure_frame'))
-            or playback != {'decode_code': 0, 'code': 16, 'frames': frames, 'failure_frame': -1, 'canonical': states[frames]}):
-        raise ValueError('downloaded replay did not play back to its independent canonical state')
-    return frames
+    return states
 
 
 SCHEDULING_FIELDS = ('turns', 'ticks_per_second', 'max_gap_us', 'max_gap_turns', 'max_gap_transport_us',
@@ -885,7 +897,36 @@ def run_clean_install(command, environment, log):
     return command, no_sdk
 
 
-def run_relay_reconnect(browser, environment, output, version, timings):
+def validate_wide_replay(result, expected_engine):
+    recording = result['recording']
+    if recording['filename'] != 'fortress-online.frrp' or not re.fullmatch(r'(?:[0-9a-f]{2}){24,16384}', recording['hex']):
+        raise ValueError('eight-seat relay download missing or unbounded')
+    raw = bytes.fromhex(recording['hex'])
+    version, players, width, frames, skipped, delay, prediction, sync = struct.unpack_from('<HBIIIHBB', raw, 4)
+    if (raw[:4] != b'FRRP' or (version, players, width, skipped, delay, prediction, sync) != (6, 8, 1, 0, 2, 8, 0)
+            or not 24 <= frames <= 256 or raw[23:24] != b'\0'):
+        raise ValueError('eight-seat relay replay has the wrong finalized configuration')
+    peers = recording['peers']
+    original = result['fresh']
+    if (len(peers) != 8 or sorted(peer['slot'] for peer in peers) != list(range(8)) or peers[0]['frame'] != frames
+            or peers[0]['replay_captured'] is not True
+            or any(peer['session_id'] != fresh['session_id'] or peer['slot'] != fresh['slot']
+                   or peer['inputs'][:len(fresh['inputs'])] != fresh['inputs'] for peer, fresh in zip(peers, original, strict=True))):
+        raise ValueError('wide replay does not belong to the finalized fresh match')
+    histories = [peer['inputs'] for peer in sorted(peers, key=lambda peer: peer['slot'])]
+    if any(not frames <= len(history) <= 256 or any(type(value) is not int or not 0 <= value <= 15 for value in history) for history in histories):
+        raise ValueError('wide replay original input histories incomplete')
+    states = validate_online_replay_rows(raw, validate_online_replay_metadata(raw, expected_engine), version, histories, frames)
+    opened, completed = recording['opened'], recording['completed']
+    if (opened['frame'] != 0 or completed['frame'] != frames
+            or any(view['frames'] != frames or view['playing'] is not False or view['state'] != states[frame]
+                   for view, frame in ((opened, 0), (completed, frames)))
+            or 'including the final state' not in completed['message']):
+        raise ValueError('wide browser replay did not reach its validated canonical final state')
+    return frames
+
+
+def run_relay_reconnect(browser, environment, output, version, timings, expected_engine):
     rooms = []
     for count in (2, 4, 8):
         stem = f'{version}-relay-{count}'
@@ -893,6 +934,8 @@ def run_relay_reconnect(browser, environment, output, version, timings):
         with timings.measure(f'relay_reconnect_{count}'):
             result = validate_relay_reconnect(json.loads(run_browser(command, environment, output / f'{stem}.log', rooms=2)), count)
             result['negative_controls'] = validate_relay_reconnect_controls(result, count)
+            if count == 8:
+                result['verified_replay_frames'] = validate_wide_replay(result, expected_engine)
         rooms.append({'players': count, 'command': command, 'result': result})
     return rooms
 
@@ -1067,7 +1110,7 @@ def run_online(root, version, engine, sdk, sources, environment, output, certifi
     browser = [str(sources['node']), str(sources['online_browser']), str(export), f'ws://127.0.0.1:{port}/v3/ws']
     if relay_reconnect or online_replans:
         if relay_reconnect:
-            evidence = {'rooms': run_relay_reconnect(browser, environment, output, version, timings)}
+            evidence = {'rooms': run_relay_reconnect(browser, environment, output, version, timings, no_sdk['engine_identity'])}
         else:
             evidence = run_online_replans(browser, environment, output, version, timings)
         server.verify_live()

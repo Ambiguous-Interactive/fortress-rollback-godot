@@ -26,8 +26,8 @@ deadline. A buffered room response cannot complete an expired join.
 Select **GDScript / relay** and choose 2–8 players. Use the same mode and
 player count on every client. Set `--max-players 8 --route relay` when generating
 the local server configuration below. The GDScript relay mode needs the optional
-SignalFish SDK. For replay recording and detailed diagnostic traces, choose a
-two-player GDScript room.
+SignalFish SDK. Replay recording supports every room size. Detailed diagnostic
+traces require a two-player GDScript room.
 
 The match ends when the frozen room membership changes. To play again, leave
 and share a fresh room code. The [reconnect qualification](signalfish-relay.md#browser-reconnect-qualification)
@@ -207,7 +207,7 @@ window limits and interpretation.
 
 Select **Record replay** before pressing **Ready** to retain the first 36,000 confirmed
 gameplay frames: ten minutes at 60 Hz. Recording defaults off and freezes at Ready.
-It works independently of diagnostic payload capture and includes both players' confirmed
+It works independently of diagnostic payload capture and includes every player's confirmed
 inputs, available checksums, the fixed game seed and game version. It excludes names,
 room identifiers, SDK configuration and tokens. Review game inputs before sharing.
 
