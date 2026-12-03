@@ -353,10 +353,10 @@ func _tick(now_us: int, buttons: int) -> void:
 
 
 func _poll_client() -> int:
-	if state != "playing" or (backend != "native" and _requested_route != "relay"):
+	var transport: RefCounted = client.get("transport") if state == "playing" else null
+	if transport == null or not "can_receive_packet" in transport:
 		client.call("poll")
 		return -1
-	var transport: RefCounted = client.get("transport")
 	var budget: int = transport.get("max_packets_per_poll")
 	var previous_guard: Callable = transport.get("can_receive_packet")
 	transport.set("can_receive_packet", game_match.relay.can_receive_packet)

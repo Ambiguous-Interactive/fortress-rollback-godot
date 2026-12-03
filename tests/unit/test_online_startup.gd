@@ -345,6 +345,15 @@ func _native_ingress_pressure(context: RefCounted) -> void:
 	context.equal(client.incoming.size(), 0, "unrelated broadcasts do not halve the SDK poll budget")
 	context.equal(game.relay.status().received_packets, 128, "all addressed frames fit after the unrelated broadcasts")
 	context.equal(client.transport.can_receive_packet.is_null(), true, "the guard ends with the playing SDK poll")
+	game.relay.poll(8)
+	game.relay.poll(9)
+	lobby.backend = "legacy"
+	for index: int in 129:
+		client.incoming.append(_native_envelope(game, burst[index]))
+	lobby._poll_client()
+	context.equal(game.relay.status().code, Match.Relay.Code.OK, "GDScript mesh profile preserves its fallback receive capacity")
+	context.equal(client.incoming.size(), 1, "a fallback burst leaves the excess frame with the SDK")
+	context.equal(client.transport.can_receive_packet.is_null(), true, "mesh profile also releases the scoped guard")
 	lobby.client = null
 	game.detach()
 	mesh.free()
