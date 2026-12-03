@@ -22,18 +22,18 @@
     },
     "sdk": {
       "repository": "https://github.com/Ambiguous-Interactive/signal-fish-client-godot",
-      "revision": "392c728bcbca11729a9df58a6d2cb3dfa5793c0d",
+      "revision": "d285d38407e7858172cc1f0e63b785c618af5ff9",
       "archive": {
-        "url": "https://codeload.github.com/Ambiguous-Interactive/signal-fish-client-godot/tar.gz/392c728bcbca11729a9df58a6d2cb3dfa5793c0d",
-        "digest": "0f5ee1760641f25bb9aa1f47c1ad88cf4375d171628fd61ef6e78b6a08a5e09b",
+        "url": "https://codeload.github.com/Ambiguous-Interactive/signal-fish-client-godot/tar.gz/d285d38407e7858172cc1f0e63b785c618af5ff9",
+        "digest": "734462a4e5cee617a3ebf039d3bfe16a7137820532205dbf5c321073659bf488",
         "algorithm": "sha256"
       },
-      "root": "signal-fish-client-godot-392c728bcbca11729a9df58a6d2cb3dfa5793c0d",
+      "root": "signal-fish-client-godot-d285d38407e7858172cc1f0e63b785c618af5ff9",
       "review": {
-        "observed_revision": "392c728bcbca11729a9df58a6d2cb3dfa5793c0d",
+        "observed_revision": "d285d38407e7858172cc1f0e63b785c618af5ff9",
         "observed_on": "2026-12-03",
-        "report_sha256": "52d6ad8f4fd8f6f2229ce8c39423174a4a8d8f9646d3b4d64f7dd46630b7787b",
-        "archive_sha256": "0f5ee1760641f25bb9aa1f47c1ad88cf4375d171628fd61ef6e78b6a08a5e09b",
+        "report_sha256": "fb26dfafc883c5d1b007c60a05099d4fa5e33f54a8be0145b57f3fb11817c7e1",
+        "archive_sha256": "734462a4e5cee617a3ebf039d3bfe16a7137820532205dbf5c321073659bf488",
         "advanced_from": "a634bf7ee3c19fd81eb66eec56e089f963670d86",
         "advanced_on": "2026-12-03"
       }

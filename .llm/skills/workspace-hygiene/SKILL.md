@@ -38,6 +38,11 @@ comparison. Run one Cargo-backed comparison wave at a time per canonical
 target binary, even from the same checkout or with different Godot pins.
 Replay saved scenarios against the verified binary without rebuilding it.
 
+When checkouts use different SDK or server pins, keep each `downloads/`
+directory local to its checkout. Some launchers use fixed archive filenames.
+Verify copied archives against that checkout's manifest before an offline
+run. Share tools and revision-keyed build targets when their identities match.
+
 ## Why
 
 `shutil.copytree` of the repository root also copies the gitignored

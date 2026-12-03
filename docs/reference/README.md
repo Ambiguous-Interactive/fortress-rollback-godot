@@ -213,7 +213,11 @@ Godot pins. The archive review records the production paths and controls.
 The [current manifest](pins.json) selects the SDK with a v3 promotion request
 and correlated decision. The online browser matrix exercises the decision
 and keeps using the latest server plan as the routing authority.
-[SDK implementation](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/pull/597)
+The squash merge preserved all 33 exported addon files, including their
+bytes and modes. The archive report binds the six review decisions to the
+merged revision and its archive digest.
+[SDK implementation](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/pull/597) ·
+[Archive report](pin-reviews/sdk-d285d38407e7858172cc1f0e63b785c618af5ff9.json)
 
 ### Previous SDK archive review
 
