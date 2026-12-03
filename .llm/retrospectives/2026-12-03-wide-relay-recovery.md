@@ -30,4 +30,22 @@ specifies which rooms offer file capture. Existing replay files retain their for
 The [plan](../../PLAN.md#open-work) keeps relay membership, established ICE
 failure, and broader browser release qualification in their existing issues.
 
+## Stale carrier sample
+
+The first 4.3 two-seat run of `signalfish_webrtc_probe.py --relay-reconnect --offline`
+recorded this queue change during the same SDK poll as the stale injection.
+
+| Relay observation | Before | After |
+| --- | --- | --- |
+| Frame | 8 | 8 |
+| Confirmed frame | -1 | -1 |
+| Rejected carriers | 0 | 1 |
+| Receive packets | 0 | 1 |
+| Receive bytes | 0 | 119 |
+
+The stale carrier reported `WRONG_SOURCE` and the gameplay bytes matched.
+Draining ordinary SDK traffic before sampling isolated the stale carrier.
+The final verdict requires the rejection counter to increase by one and
+the queue and gameplay state to match across the isolated poll.
+
 Outcome is `findings-acted`.
