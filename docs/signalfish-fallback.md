@@ -145,6 +145,8 @@ preserved; ready peers can pass another peer's blocked output.
 An accepted relay plan immediately moves new output to relay. The default
 coordinator fences replacement mesh authority. Applications using
 `configure_replanning` can bind a direct adapter to a fresh validated generation.
+Use plan-independent relay for that setup. Addressed relay binds to one
+specific plan revision and uses the fixed-plan setup.
 Changes to the room, membership or incarnation and SDK reconnect still require a
 fresh rollback lifetime.
 A receive overflow, peer failure or terminal direct SDK error is terminal.
@@ -169,7 +171,8 @@ with `--online-replans` in place of `--online-example`. It feeds controlled rela
 plans to the original WebSocket around the pinned server's actual mesh plan.
 Both peers confirm original inputs over relay while mesh signaling is held.
 They then receive original inputs over fresh WebRTC channels and resume relay
-after the SDK closes those channels. The receipt binds all four stages to the
+after the SDK closes those channels. The receipt checks fresh confirmations
+beyond the last frontier sampled before retirement. Each stage uses the
 original signaling and rollback lifetimes and verifies the retired receive
 callback and final socket closure. The pinned server keeps its finalized
 topology throughout the test.

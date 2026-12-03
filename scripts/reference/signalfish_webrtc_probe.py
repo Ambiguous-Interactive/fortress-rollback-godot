@@ -608,8 +608,8 @@ def validate_restore_control(result, kind="corrupt"):
     return result
 def main():
     parser = ReceiptParser(description=__doc__, receipt='signalfish-webrtc.json',
-                           variants={'--relay-reconnect': 'online-relay-reconnect.json', '--online-example': 'online-example.json',
-                                     '--online-replans': 'online-replans.json',
+                           variants={'--relay-reconnect': 'online-relay-reconnect.json', '--online-replans': 'online-replans.json',
+                                     '--online-example': 'online-example.json',
                                      '--ice-failure': 'signalfish-webrtc-ice.json'})
     parser.add_argument('--server', type=Path, required=True)
     parser.add_argument('--server-source', type=Path, required=True)

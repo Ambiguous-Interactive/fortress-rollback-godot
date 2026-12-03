@@ -59,11 +59,12 @@ func configure_packet_receiver(direct: Direct, relay: Relay, membership: Members
 
 
 ## Keep the relay binding and rebind direct only after the SDK consumes a validated plan.
+## An addressed relay belongs to one plan revision and must use fixed-plan setup.
 func configure_replanning(direct: Direct, relay: Relay, membership: Membership, adapter: Adapter, peer: Peer, mesh: Object,
 		direct_options: Direct.Options) -> int:
 	if not is_instance_valid(mesh) or not mesh.has_method("get_multiplayer_peer") or not Direct.Types.valid_options(direct_options):
 		return Code.INVALID_ARGUMENT
-	if direct == null or direct.packet_limit() != 0:
+	if direct == null or direct.packet_limit() != 0 or (relay != null and relay.uses_addressed_delivery()):
 		return Code.WRONG_STATE
 	var code: int = _configure(direct, relay, membership, adapter, peer, null, Callable(), direct_options.max_packet_bytes)
 	if code == Code.OK:

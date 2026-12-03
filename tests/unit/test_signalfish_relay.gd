@@ -6,6 +6,8 @@ const Envelope = preload("res://addons/fortress_rollback/transport/signalfish_re
 const Fixtures = preload("res://tests/unit/test_signalfish_membership.gd")
 const Membership = preload("res://addons/fortress_rollback/transport/signalfish_membership.gd")
 const Adapter = preload("res://addons/fortress_rollback/transport/signalfish_adapter.gd")
+const Fallback = preload("res://addons/fortress_rollback/transport/signalfish_fallback.gd")
+const Direct = preload("res://addons/fortress_rollback/transport/signalfish_webrtc.gd")
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
@@ -394,10 +396,17 @@ func _traffic(context: RefCounted) -> void:
 	_destroy(fixture)
 
 
+class ReplanMesh:
+	extends Fixtures.FakeMesh
+
+	func get_multiplayer_peer() -> Object:
+		return null
+
+
 func _addressed_fixture(context: RefCounted, client: Client, entries: Variant, controls: Relay.Options, follow_replans: bool = false) -> Dictionary:
 	var fixture: RefCounted = Fixtures.new()
 	var membership: Membership = fixture._membership(context, U, PackedStringArray([U, V, W]))
-	var mesh: Fixtures.FakeMesh = Fixtures.FakeMesh.new()
+	var mesh: ReplanMesh = ReplanMesh.new()
 	var adapter: Adapter = Adapter.new()
 	context.equal(adapter.attach(client, mesh, membership, follow_replans), OK, "three frozen relay seats")
 	var plan: Fixtures.Plan = Fixtures.Plan.new()
@@ -463,8 +472,13 @@ func _addressed_gdscript(context: RefCounted) -> void:
 		var fixture: Dictionary = _addressed_fixture(context, client, complete if private_route else [complete[0]], controls)
 		var relay: Relay = fixture.relay
 		relay.detach()
-		context.equal(relay.configure(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, Peer.new(), controls),
+		var peer: Peer = Peer.new()
+		context.equal(relay.configure(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, peer, controls),
 			Relay.Code.OK, "configure the GDScript peer route")
+		var fallback: Fallback = Fallback.new()
+		var configured: int = fallback.configure_replanning(Direct.new(), relay, fixture.membership, fixture.adapter, peer, fixture.mesh, Direct.Options.new())
+		context.equal(configured, Relay.Code.WRONG_STATE if private_route else Relay.Code.OK, "only plan-independent relay may rebind direct")
+		fallback.detach()
 		var packets: Array[Peer.Packet] = [_packet(fixture, 7)]
 		context.equal(relay.enqueue_batch(packets), Relay.Code.OK, "queue input for a frozen recipient")
 		context.equal(relay.poll(0).sent, 1, "one original envelope is sent")

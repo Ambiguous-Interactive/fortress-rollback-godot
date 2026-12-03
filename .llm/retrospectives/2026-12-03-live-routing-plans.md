@@ -78,4 +78,13 @@ The `--online-replans --offline` repeat passed Godot 4.3 and 4.7.2 and compared
 617 and 590 canonical states. The receipt SHA-256 is
 `e38904de47524a93d820a916e00fbf9bfc33d0a8aee05e4606627fb2086e88cc`.
 
+The second review reproduced an addressed binding that would accept a replan
+setup and fail on its first revision change. Setup now refuses that binding up
+front. The same test accepts the plan-independent relay path and confirms
+private delivery still works with a fixed plan. The earlier browser verdict
+also accepted a frontier 1,000 frames beyond the recorded input list. The
+revised receipt checks every frontier and proves new confirmation after the
+actual retirement boundary. A receipt-name control preserves the full online
+receipt when a focused replan invocation fails.
+
 Outcome is `findings-acted`.

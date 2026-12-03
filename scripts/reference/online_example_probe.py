@@ -944,30 +944,37 @@ def run_relay_reconnect(browser, environment, output, version, timings, expected
 
 
 def validate_online_replans(result):
-    phases = ('initial', 'warmup', 'mesh', 'final')
+    phases = ('initial', 'warmup', 'mesh', 'retirement', 'final')
     if result.get('passed') is not True or any(len(result[key]) != 2 for key in (*phases, 'teardown')):
         raise ValueError('online replan witness incomplete')
     validate_resources(result['teardown'], 0)
-    initial, warmup, mesh, final = (sorted(result[key], key=lambda peer: peer['slot']) for key in phases)
+    initial, warmup, mesh, retirement, final = (sorted(result[key], key=lambda peer: peer['slot']) for key in phases)
     histories = [peer['inputs'] for peer in final]
-    expected = expected_states(histories, min(map(len, histories)))
+    common_inputs = min(map(len, histories))
+    expected = expected_states(histories, common_inputs)
     if [peer['slot'] for peer in final] != [0, 1] or final[0]['session_id'] != final[1]['session_id']:
         raise ValueError('original rollback roster does not agree')
     comparisons = 0
-    for slot, stages in enumerate(zip(initial, warmup, mesh, final)):
-        start, warming, direct, end = stages
+    for slot, stages in enumerate(zip(initial, warmup, mesh, retirement, final, strict=True)):
+        start, warming, direct, cut, end = stages
+        if any(type(peer['confirmed']) is not int or not 0 <= peer['confirmed'] < len(peer['inputs']) for peer in stages):
+            raise ValueError('online replan confirmation exceeds submitted inputs')
+        if any(peer['confirmed'] >= common_inputs for peer in stages):
+            raise ValueError('online replan confirmation exceeds the remote input history')
         identity_keys = ('room', 'room_id', 'slot', 'uuid', 'session_id', 'game_lifetime', 'epoch_us', 'server_generation')
         if (any(not start[key] or any(peer[key] != start[key] for peer in stages) for key in identity_keys if key != 'slot')
                 or any(peer['slot'] != slot or peer['state'] != 'playing' or peer['failure'] or peer['terminal_reason'] != 0
                        or not peer['resources']['socket_open'] for peer in stages)
-                or not 24 <= start['confirmed'] < warming['confirmed'] < direct['confirmed'] < end['confirmed']
+                or not 24 <= start['confirmed'] < warming['confirmed'] < direct['confirmed'] <= cut['confirmed']
                 or warming['confirmed'] < start['confirmed'] + 12 or warming['signals_held'] is not True or warming['direct_wire']
-                or direct['confirmed'] < 100 or end['confirmed'] < direct['confirmed'] + 16
+                or direct['confirmed'] < 100 or cut['physics_paused'] is not True or end['physics_paused'] is not True
                 or start['restores'] < 1):
             raise ValueError('online replan restarted, stopped, or lost the original confirmed frontier')
+        if end['confirmed'] < max(peer['confirmed'] for peer in retirement) + 16:
+            raise ValueError('relay confirmations did not advance beyond retirement')
         plans = [peer['replan'] for peer in (start, direct, end)]
         if ([plan['route'] for plan in plans] != ['relay', 'mesh', 'relay']
-                or warming['replan'] != plans[1]
+                or warming['replan'] != plans[1] or cut['replan'] != plans[1]
                 or len({plan['generation'] for plan in plans}) != 3 or plans[1]['generation'] != start['server_generation']
                 or not plans[0]['revision'] < plans[1]['revision'] < plans[2]['revision']
                 or [peer['resources']['channels'] for peer in (start, direct, end)] != [0, 3, 3]
@@ -979,7 +986,7 @@ def validate_online_replans(result):
         direct_start, direct_count = validate_held_input(direct['direct_wire'], donor, donor, minimum_inputs=24)
         if direct_start + direct_count <= warming['confirmed'] + 1:
             raise ValueError('new mesh did not receive original input beyond the earlier relay frontiers')
-        for peer, minimum in ((start, 0), (warming, start['confirmed'] + 1), (end, direct['confirmed'] + 1)):
+        for peer, minimum in ((start, 0), (warming, start['confirmed'] + 1), (end, cut['confirmed'] + 1)):
             sender, envelope, _, _ = decode_relay_carrier(bytes.fromhex(peer['relay_wire']))
             header = '4653523101' + peer['session_id'] + donor['uuid'].replace('-', '') + peer['uuid'].replace('-', '')
             if sender != donor['uuid'].replace('-', '') or envelope[:106] != header:
@@ -995,7 +1002,8 @@ def validate_online_replans(result):
         previous_frontier = -1
         for peer in stages:
             history = {int(frame): state for frame, state in peer['snapshots'].items()}
-            if (sum(previous_frontier < frame < peer['confirmed'] for frame in history) < 8
+            required = 0 if peer is cut else 8
+            if (sum(previous_frontier < frame < peer['confirmed'] for frame in history) < required
                     or any(frame >= peer['confirmed'] or expected.get(frame) != state for frame, state in history.items())):
                 raise ValueError('online replan canonical history differs from original local inputs')
             comparisons += len(history)
@@ -1013,8 +1021,17 @@ def run_online_replans(browser, environment, output, version, timings):
 
 
 def validate_online_replan_controls(result):
+    def exceed_remote_history(sample):
+        local, remote = sample['final']
+        local['confirmed'] = len(remote['inputs'])
+        missing = max(0, local['confirmed'] + 1 - len(local['inputs']))
+        local['inputs'].extend([0] * missing)
+
     controls = (
         ('released_signaling', 'lost the original confirmed frontier', lambda sample: sample['warmup'][0].update(signals_held=False)),
+        ('overconfirmed', 'confirmation exceeds submitted inputs', lambda sample: sample['final'][0].update(confirmed=len(sample['final'][0]['inputs']))),
+        ('missing_remote_input', 'confirmation exceeds the remote input history', exceed_remote_history),
+        ('stale_frontier', 'beyond retirement', lambda sample: sample['final'][0].update(confirmed=sample['retirement'][0]['confirmed'])),
         ('old_relay_input', 'did not receive new original inputs', lambda sample: sample['final'][0].update(relay_wire=sample['initial'][0]['relay_wire'])),
         ('retired_handler', 'retired direct receiver accepted', lambda sample: sample['final'][0]['late'].update(after=['called'])),
         ('changed_state', 'canonical history differs', lambda sample: sample['mesh'][0]['snapshots'].update({'0': '00' * 136})),

@@ -315,6 +315,7 @@ func _process(_delta: float) -> void:
 	if bool(JavaScriptBridge.eval("Boolean(window.fortressReplans)")):
 		var plan: Dictionary = lobby.game_match.adapter.status()
 		result["replan"] = {"route": plan.route, "generation": plan.generation, "revision": plan.lifetime_revision}
+		result["physics_paused"] = not scene.is_physics_processing()
 	JavaScriptBridge.eval("window.fortressOnline = " + JSON.stringify(result))
 
 

@@ -103,22 +103,24 @@ async function runOnlineReplans({ pages, socketEndpoint, command, wait, resource
   await onAll(page => page.evaluate(() => { window.fortressReplans.armed = true; }));
   await onAll(page => wait(page, () => !!window.fortressReplans.late));
   await onAll(page => command(page, 'pause_lobby'));
+  const retirement = await observe();
   await onAll(page => page.evaluate(() => {
     window.fortressReplans.queueLate();
     window.fortressReplans.relay('66baff5b-16fa-456e-9c5e-1cdbf8773bad');
   }));
   await onAll(page => command(page, 'resume_lobby'));
-  await confirm(Math.max(...mesh.map(peer => peer.confirmed)) + 16, 'relay');
+  await confirm(Math.max(...retirement.map(peer => peer.confirmed)) + 16, 'relay');
   await onAll(page => page.evaluate(() => window.fortressReplans.replayRetired()));
   await onAll(page => page.evaluate(() => { window.fortressRelayReconnect.captured = null; }));
   await onAll(page => wait(page, () => !!window.fortressRelayReconnect.captured));
+  await onAll(page => command(page, 'pause_lobby'));
   const final = await observe();
   await onAll((page, index) => page.keyboard.up(index === 0 ? 'KeyD' : 'KeyW'));
   await onAll(page => command(page, 'leave'));
   await onAll(page => wait(page, () => window.fortressOnline.state === 'offline'
     && window.fortressResources.websockets.every(socket => socket.readyState === WebSocket.CLOSED)));
   const teardown = await onAll(page => page.evaluate(resourceCounts));
-  return { initial, warmup, mesh, final, teardown };
+  return { initial, warmup, mesh, retirement, final, teardown };
 }
 
 module.exports = { instrumentReplans, runOnlineReplans: options => boundedRoom(() => runOnlineReplans(options), 120000, 'online replans') };
