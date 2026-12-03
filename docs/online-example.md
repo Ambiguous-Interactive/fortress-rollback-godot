@@ -128,12 +128,12 @@ separate server; the installed Godot project needs neither Rust nor native WebRT
 Local browser ICE uses no STUN/TURN server and proves no public-network connectivity.
 
 ```sh
-curl -fL https://codeload.github.com/Ambiguous-Interactive/signal-fish-server/tar.gz/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1 -o "$TOOLS_DIR/server.tar.gz"
-echo "edb354df9f6578bcc6e49f1a560ae0fc875604a4694f10166fcc434ad541825f  $TOOLS_DIR/server.tar.gz" | sha256sum -c -
+curl -fL https://codeload.github.com/Ambiguous-Interactive/signal-fish-server/tar.gz/fc75b0e0622a39d5b1536aae5729b969c18d53ce -o "$TOOLS_DIR/server.tar.gz"
+echo "16377adc6722d07ff25e3d787ae4835b7f34e57381c55dc8270078f2f982db9e  $TOOLS_DIR/server.tar.gz" | sha256sum -c -
 tar -xzf "$TOOLS_DIR/server.tar.gz" -C "$TOOLS_DIR"
-SERVER_SOURCE="$TOOLS_DIR/signal-fish-server-3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1"
-rustup toolchain install 1.94.0 --profile minimal
-cargo +1.94.0 build --manifest-path "$SERVER_SOURCE/Cargo.toml" --locked --no-default-features \
+SERVER_SOURCE="$TOOLS_DIR/signal-fish-server-fc75b0e0622a39d5b1536aae5729b969c18d53ce"
+rustup toolchain install 1.99.1 --profile minimal
+cargo +1.99.1 build --manifest-path "$SERVER_SOURCE/Cargo.toml" --locked --no-default-features \
   --bin signal-fish-server --target-dir "$TOOLS_DIR/server-target"
 python3 scripts/reference/online_install.py --server-source "$SERVER_SOURCE" --port 8080 > "$TOOLS_DIR/server.json"
 SIGNAL_FISH_CONFIG_JSON="$(cat "$TOOLS_DIR/server.json")" "$TOOLS_DIR/server-target/debug/signal-fish-server"
@@ -511,9 +511,10 @@ traffic ceilings for repeated fault scenarios.
 Run the regression after the [source-bound server build](signalfish-relay.md#reproduce-native-server-delivery):
 
 ```sh
+SERVER_SOURCE=".cache/reference/$(python3 -c 'import json; print(json.load(open("docs/reference/pins.json"))["sources"]["server"]["root"])')"
 python3 scripts/reference/signalfish_webrtc_probe.py --online-example \
   --server .cache/reference/results/signalfish-server-build/target/debug/signal-fish-server \
-  --server-source .cache/reference/signal-fish-server-3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1 \
+  --server-source "$SERVER_SOURCE" \
   --build-receipt .cache/reference/results/signalfish-server-build/build-receipt.json \
   --output .cache/reference/results/online-example
 ```
