@@ -475,9 +475,6 @@ func _command(value: Dictionary) -> void:
 				scene.leave_button.pressed.emit()
 		"pause_lobby":
 			scene.set_physics_process(false)
-			if value.get("observe_mesh_fault", false):
-				var lobby: ObservedLobby = scene.controller as ObservedLobby
-				lobby.mesh_relay_peers.clear()
 		"resume_lobby":
 			scene.set_physics_process(true)
 		"reconnect_seat":

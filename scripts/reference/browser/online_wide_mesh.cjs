@@ -13,17 +13,21 @@ function instrumentWideMesh(players) {
       if (packet.length < 58 || packet.length > 1200 || packet[6] !== 3 || packet[7] !== 0
           || packet[54] !== 1 || packet[55] >= players || packet[56] !== players) return;
       const slot = packet[55];
-      if (probe.original === channel && probe.holdValue) {
+      const wire = Array.from(packet, byte => byte.toString(16).padStart(2, '0')).join('');
+      probe.direct[slot] = wire;
+      probe.channels[slot] = channel;
+      if (slot === probe.holdSlot && (probe.original === undefined || probe.original === channel)) {
         const changed = packet.subarray(61 + 7 * players).indexOf(probe.holdValue);
         if (changed >= 0) {
+          probe.original = channel;
           event.stopImmediatePropagation();
           const first = new DataView(packet.buffer).getInt32(44, true) + changed;
-          if (probe.missingFrame === undefined || first < probe.missingFrame) probe.missingFrame = first;
-          return;
+          if (probe.missingFrame === undefined || first < probe.missingFrame) {
+            probe.missingFrame = first;
+            probe.missingWire = wire;
+          }
         }
       }
-      probe.direct[slot] = Array.from(packet, byte => byte.toString(16).padStart(2, '0')).join('');
-      probe.channels[slot] = channel;
     });
     return channel;
   };
@@ -66,41 +70,53 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
   await all(page => wait(page, () => window.fortressOnline.ready_enabled));
   await all(page => command(page, 'ready'));
   await wait(pages[0], () => window.fortressOnline.start_enabled);
+  const slots = await all(page => page.evaluate(() => window.fortressOnline.slot));
+  await pages[0].evaluate(donor => {
+    // Hold the donor's first non-neutral input, before later frontiers fill the prediction window.
+    window.fortressWideMesh.holdSlot = donor;
+    window.fortressWideMesh.holdValue = 4;
+  }, slots[1]);
   await all((page, index) => page.keyboard.down(keys[index % keys.length]));
   await command(pages[0], 'start');
-  await all(page => wait(page, count => window.fortressOnline.confirmed >= 24
+  await all(page => wait(page, count => window.fortressOnline.state === 'playing'
     && Object.keys(window.fortressWideMesh.direct).length === count - 1
     && window.fortressOnline.mesh_observation.relay_peers.length === 0, 30000, pages.length));
-  await all(page => command(page, 'pause_lobby', { observe_mesh_fault: true }));
+  await wait(pages[0], donor => window.fortressWideMesh.missingFrame !== undefined
+    && window.fortressOnline.confirmed < window.fortressWideMesh.missingFrame
+    && window.fortressOnline.mesh_observation.predicted_inputs[donor] >= window.fortressWideMesh.missingFrame, 5000, slots[1]);
   const before = await observe();
-  await all((page, index) => page.evaluate(({ target, changed }) => {
+  await all((page, index) => page.evaluate(target => {
     const probe = window.fortressWideMesh;
     probe.direct = {};
     window.fortressRelayReconnect.bySender = {};
     if (target >= 0) {
       probe.original = probe.channels[target];
       if (probe.original?.readyState !== 'open') throw new Error('selected direct channel is not open');
-      probe.holdValue = changed;
       probe.holdSignals = true;
     }
-  }, { target: index < 2 ? before[1 - index].slot : -1, changed: [8, 1][index] }));
-  await Promise.all(pages.slice(0, 2).map(async (page, index) => {
-    await page.keyboard.up(keys[index]);
-    await page.keyboard.down(keys[index + 2]);
-  }));
-  await all(page => command(page, 'resume_lobby'));
-  await Promise.all(pages.slice(0, 2).map((page, index) => wait(page, slot =>
-    window.fortressWideMesh.missingFrame !== undefined
-    && window.fortressOnline.mesh_observation.predicted_inputs[slot] >= window.fortressWideMesh.missingFrame,
-  5000, before[1 - index].slot)));
-  await pages[0].evaluate(() => window.fortressWideMesh.original.close());
+  }, index < 2 ? slots[1 - index] : -1));
+  const correction = await pages[0].evaluate(donor => {
+    const probe = window.fortressWideMesh;
+    const state = window.fortressOnline;
+    const missing = probe.missingFrame;
+    const predicted = state.mesh_observation.predicted_inputs[donor];
+    if (probe.original.readyState !== 'open' || !(state.confirmed < missing && missing <= predicted)) {
+      throw new Error('selected peer must still be predicting when the original channel closes');
+    }
+    probe.original.close();
+    return { index: 0, missing, predicted, wire: probe.missingWire, confirmed: state.confirmed, restores: state.restores };
+  }, slots[1]);
   await Promise.all(pages.slice(0, 2).map((page, index) => {
+    const requireCorrection = index === correction.index;
+    const confirmed = Math.max(24, before[index].confirmed + 12, requireCorrection ? correction.predicted + 1 : 0);
     return wait(page, expected => window.fortressWideMesh.original.readyState === 'closed'
-      && window.fortressOnline.confirmed >= expected.confirmed && window.fortressOnline.restores > expected.restores
+      && window.fortressOnline.confirmed >= expected.confirmed
+      && (!expected.requireCorrection || window.fortressOnline.restores > expected.restores)
       && window.fortressRelayReconnect.bySender[expected.uuid.replaceAll('-', '')]
       && window.fortressOnline.mesh_observation.relay_peers.includes(expected.uuid), 30000,
-    { uuid: before[1 - index].uuid, confirmed: before[index].confirmed + 12, restores: before[index].restores });
+    { uuid: before[1 - index].uuid, confirmed, restores: correction.restores, requireCorrection });
   }));
+  await all(page => wait(page, () => window.fortressOnline.confirmed >= 24));
   const during = await observe();
   await all(page => page.evaluate(() => {
     window.fortressWideMesh.direct = {};
@@ -118,7 +134,7 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
     && window.fortressResources.channels.every(channel => channel.readyState === 'closed')
     && window.fortressResources.connections.every(connection => connection.connectionState === 'closed')));
   const teardown = await all(page => page.evaluate(resourceCounts));
-  return { passed: true, before, during, after, teardown };
+  return { passed: true, before, correction, during, after, teardown };
 }
 
 module.exports = { instrumentWideMesh, runWideMesh: options => boundedRoom(() => runWideMesh(options), 120000, 'online wide mesh') };

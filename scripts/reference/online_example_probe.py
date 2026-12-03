@@ -1056,6 +1056,10 @@ def validate_wide_mesh(result, count):
     if result.get('passed') is not True or any(len(result[key]) != count for key in (*phases, 'teardown')):
         raise ValueError('wide mesh receipt is incomplete')
     before, during, after = (result[key] for key in phases)
+    correction = result.get('correction', {})
+    correction_index = correction.get('index')
+    if type(correction_index) is not int or correction_index not in (0, 1):
+        raise ValueError('wide mesh correction lacks an affected endpoint')
     slots = {peer['slot']: peer for peer in after}
     if set(slots) != set(range(count)) or len({peer['uuid'] for peer in after}) != count or len({peer['session_id'] for peer in after}) != 1:
         raise ValueError('wide mesh peers disagree on the original roster')
@@ -1074,11 +1078,12 @@ def validate_wide_mesh(result, count):
         for stage in stages:
             route = stage['mesh_observation']
             original_route = start['mesh_observation']
+            minimum_confirmed = -1 if stage is start else 24
             if (stage['state'] != 'playing' or stage['failure'] or stage['terminal_reason'] != 0
                     or any(not stage[key] or stage[key] != start[key] for key in ('room', 'room_id', 'session_id', 'uuid', 'game_lifetime', 'epoch_us'))
                     or stage['slot'] != slot or route['route'] != 'mesh' or not route['generation']
                     or any(route[key] != original_route[key] for key in ('generation', 'revision'))
-                    or type(stage['confirmed']) is not int or not 24 <= stage['confirmed'] < common):
+                    or type(stage['confirmed']) is not int or not minimum_confirmed <= stage['confirmed'] < common):
                 raise ValueError('wide mesh gameplay changed identity or lost a confirmed frontier')
             for key in ('direct_pending', 'relay_pending', 'relay_received', 'coordinator_pending'):
                 amount = route['sampled_queue_peaks'].get(key)
@@ -1104,12 +1109,22 @@ def validate_wide_mesh(result, count):
                 if stage is restored and first + length <= fallback['confirmed'] + 1:
                     raise ValueError('wide mesh direct restoration replayed only old inputs')
         if target:
-            missing = fallback['missing_frame']
-            if (fallback['original_closed'] is not True or fallback['restores'] <= start['restores']
-                    or type(missing) is not int or not start['confirmed'] < missing < fallback['confirmed']
-                    or fallback['mesh_observation']['predicted_inputs'].get(str(target['slot']), -1) < missing
-                    or target['inputs'][missing] == target['inputs'][missing - 1]):
-                raise ValueError('wide mesh did not close the original link and roll back')
+            if fallback['original_closed'] is not True:
+                raise ValueError('wide mesh did not close the original link')
+            if index == correction_index:
+                missing = correction.get('missing')
+                predicted = correction.get('predicted')
+                confirmed_at_cut = correction.get('confirmed')
+                restores_at_cut = correction.get('restores')
+                if (any(type(value) is not int for value in (missing, predicted, confirmed_at_cut, restores_at_cut))
+                        or not start['restores'] <= restores_at_cut < fallback['restores']
+                        or not start['confirmed'] <= confirmed_at_cut < missing <= predicted < fallback['confirmed']
+                        or missing < INPUT_DELAY
+                        or missing != fallback['missing_frame'] or target['inputs'][missing] == target['inputs'][missing - 1]):
+                    raise ValueError('wide mesh did not repair the held input')
+                held_first, held_length = validate_held_input(correction['wire'], target, target, minimum_inputs=24, players=count)
+                if not held_first <= missing < held_first + held_length:
+                    raise ValueError('wide mesh held packet does not contain the missing frame')
             from_id = target['uuid'].replace('-', '')
             sender, envelope, _, _ = decode_relay_carrier(bytes.fromhex(fallback['relay'][from_id]['carrier']))
             header = '4653523101' + start['session_id'] + from_id + start['uuid'].replace('-', '')
@@ -1121,7 +1136,8 @@ def validate_wide_mesh(result, count):
         previous = -1
         for stage in stages:
             snapshots = {int(frame): value for frame, value in stage['snapshots'].items()}
-            if (sum(previous < frame < stage['confirmed'] for frame in snapshots) < 4
+            required = 0 if stage is start else 4
+            if (sum(previous < frame < stage['confirmed'] for frame in snapshots) < required
                     or any(frame >= stage['confirmed'] or expected.get(frame) != value for frame, value in snapshots.items())):
                 raise ValueError('wide mesh canonical state diverged from original inputs')
             comparisons += len(snapshots)
@@ -1140,6 +1156,10 @@ def verify_wide_mesh_controls(result, count):
     def missing_direct_input(sample):
         sample['during'][2]['direct'].pop(str(sample['after'][0]['slot']))
 
+    def absent_correction(sample):
+        corrected = sample['correction']['index']
+        sample['during'][corrected]['restores'] = sample['correction']['restores']
+
     controls = (
         ('two_seat_production_game', 'wrong simulation size or poll budget',
          lambda sample: sample['before'][0]['mesh_setup'].update(game_slots=2)),
@@ -1149,8 +1169,9 @@ def verify_wide_mesh_controls(result, count):
         ('missing_healthy_link_input', 'missing a direct input', missing_direct_input),
         ('over_capacity_sample', 'exceeded its packet bound',
          lambda sample: sample['after'][0]['mesh_observation']['sampled_queue_peaks'].update(relay_received=129)),
-        ('unchanged_correction_count', 'did not close the original link and roll back',
-         lambda sample: sample['during'][0].update(restores=sample['before'][0]['restores'])),
+        ('unchanged_correction_count', 'did not repair the held input', absent_correction),
+        ('already_confirmed_at_cut', 'did not repair the held input',
+         lambda sample: sample['correction'].update(confirmed=sample['correction']['missing'])),
         ('changed_canonical_state', 'canonical state diverged',
          lambda sample: sample['after'][0]['snapshots'].update({'0': '00'})),
     )
