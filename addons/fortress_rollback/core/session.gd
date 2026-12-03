@@ -635,7 +635,7 @@ func complete_request(batch_id: int, request_id: int, callback_ok: bool, checksu
 		if not _originals.has(frame):
 			_originals[frame] = _history.inspect(frame)
 		elif _config.check_distance == 1 and _index > 0 and not _consistent_snapshot(frame):
-			return _fatal(Code.DESYNC)
+			return _fatal(Code.DESYNC, frame, kind)
 	_expire_request()
 	_index += 1
 	if _index == _plan.size():

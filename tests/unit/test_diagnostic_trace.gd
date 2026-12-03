@@ -167,6 +167,7 @@ func _local_divergence(context: RefCounted) -> void:
 
 			context.equal(result.code, Types.Code.DESYNC, "the wrong restore value causes a real sync-test failure")
 			context.equal(result.failure_frame, 2, "the earliest resaved boundary fails")
+			context.equal(result.failure_kind, -1, "preflight detection has no active request")
 			context.equal(game.trace, previous_trace, "detection executes no extra callbacks")
 			context.equal(divergence.frame, 2, "the first comparison boundary is frozen")
 			context.equal(divergence.source, "sync_test_snapshot", "local comparison has its own source")
@@ -213,13 +214,25 @@ func _distance_one(context: RefCounted) -> void:
 		context.equal(session.configure(config), Types.Code.OK, "configure one-frame comparison with two snapshot slots")
 		var game: SyncRestoreGame = SyncRestoreGame.new()
 		var driver: Driver = Driver.new(session, game)
+		var expert_session: Session = Session.new()
+		context.equal(expert_session.configure(config), Types.Code.OK, "configure the expert comparison")
+		var expert_game: SyncRestoreGame = SyncRestoreGame.new()
 		for frame: int in range(9):
 			var prior_callbacks: int = game.trace.size()
 			game.restore_delta = int(frame == corrupt_frame)
+			expert_game.restore_delta = game.restore_delta
 			var result: Driver.StepResult = driver.step(frame, fixture._samples(frame))
+			var expert_code: int = fixture._expert_step(expert_session, expert_game, frame)
+			context.equal(expert_code, result.code, "expert acknowledgement matches the driver outcome")
+			context.equal(expert_game.trace, game.trace, "expert and driver execute the same callbacks")
 			if frame == corrupt_frame:
 				context.equal(result.code, Types.Code.DESYNC, "distance one detects the mismatching restore in the same step")
 				context.equal(result.failure_frame, frame, "failure names the compared boundary")
+				context.equal(result.failure_kind, Types.Kind.SAVE, "driver names the second SAVE that detected the mismatch")
+				var expert_status: Types.Status = expert_session.status()
+				context.equal(expert_status.failure_frame, frame, "expert failure names the compared boundary")
+				context.equal(expert_status.failure_kind, Types.Kind.SAVE, "expert status names the second SAVE that detected the mismatch")
+				context.equal(expert_status.current_frame, frame, "expert failure publishes no forward frame")
 				context.equal(session.status().current_frame, frame, "the failed batch publishes no forward frame")
 				context.equal(game.trace.slice(prior_callbacks), PackedStringArray([
 					"save:%d" % frame, "load:%d" % (frame - 1), "advance:%d" % (frame - 1), "save:%d" % frame,
