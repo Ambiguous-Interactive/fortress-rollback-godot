@@ -66,4 +66,16 @@ now describes the hook by socket capability. The earlier held-offer guidance
 still applies to initial mesh startup. The live replan witness covers a later
 change in plan authority.
 
+Hosted review found that the generation fence omitted the addressed recipient
+map. The `addressed_fences` regression reproduced acceptance after a recipient
+epoch changed or the complete map shrank. The repair compares the validated map
+as part of plan authority. Reordered equivalent entries keep the revision, and
+a changed map under the same generation latches restart even after the original
+plan returns.
+
+The reviewed repair passed `make gate` with 921 cases in each fresh process.
+The `--online-replans --offline` repeat passed Godot 4.3 and 4.7.2 and compared
+617 and 590 canonical states. The receipt SHA-256 is
+`e38904de47524a93d820a916e00fbf9bfc33d0a8aee05e4606627fb2086e88cc`.
+
 Outcome is `findings-acted`.

@@ -394,12 +394,12 @@ func _traffic(context: RefCounted) -> void:
 	_destroy(fixture)
 
 
-func _addressed_fixture(context: RefCounted, client: Client, entries: Variant, controls: Relay.Options) -> Dictionary:
+func _addressed_fixture(context: RefCounted, client: Client, entries: Variant, controls: Relay.Options, follow_replans: bool = false) -> Dictionary:
 	var fixture: RefCounted = Fixtures.new()
 	var membership: Membership = fixture._membership(context, U, PackedStringArray([U, V, W]))
 	var mesh: Fixtures.FakeMesh = Fixtures.FakeMesh.new()
 	var adapter: Adapter = Adapter.new()
-	context.equal(adapter.attach(client, mesh, membership), OK, "three frozen relay seats")
+	context.equal(adapter.attach(client, mesh, membership, follow_replans), OK, "three frozen relay seats")
 	var plan: Fixtures.Plan = Fixtures.Plan.new()
 	plan.data.topology = "relay"
 	plan.data.transport = "relay"
@@ -554,6 +554,21 @@ func _addressed_fences(context: RefCounted) -> void:
 	context.equal(client.attempts.size(), 3, "old-lifetime private packets cannot send")
 	context.equal(client.sent.size(), 0, "old-lifetime private packets cannot broadcast")
 	_destroy(fixture)
+
+	for changed: Array in [[{"player_id": V, "epoch": 4}, complete[1]], [complete[0]]]:
+		client = AddressedClient.new()
+		fixture = _addressed_fixture(context, client, complete, _addressed_controls(), true)
+		var authority: Dictionary = fixture.adapter.status()
+		fixture.plan.data.addressed_binary_peers = [complete[1], complete[0]]
+		client.session_plan.emit(fixture.plan)
+		context.equal(fixture.adapter.status(), authority, "reordering equivalent addressed recipients preserves authority")
+		fixture.plan.data.addressed_binary_peers = changed
+		client.session_plan.emit(fixture.plan)
+		context.equal(fixture.adapter.status().route, "restart_required", "the same generation cannot change addressed authority")
+		fixture.plan.data.addressed_binary_peers = complete
+		client.session_plan.emit(fixture.plan)
+		context.equal(fixture.adapter.status().route, "restart_required", "returning the original addressed plan cannot undo its fence")
+		_destroy(fixture)
 
 
 func _addressed_reentry(context: RefCounted) -> void:

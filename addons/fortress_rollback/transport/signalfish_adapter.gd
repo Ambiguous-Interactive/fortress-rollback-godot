@@ -185,7 +185,8 @@ func _apply_checked_plan(plan: Object) -> Error:
 		route = "relay_required"
 	else:
 		return _refuse(ERR_UNAVAILABLE)
-	var authority_changed: bool = _state.route != route or _state.generation != data.generation or _state.offerers != offerers
+	var addressed_peers: Dictionary = _validated_addressed_peers(data.get("addressed_binary_peers")) if route in ["relay", "relay_required"] else {}
+	var authority_changed: bool = _state.route != route or _state.generation != data.generation or _state.offerers != offerers or _addressed_peers != addressed_peers
 	if _follow_replans and authority_changed:
 		if _seen_generations.has(data.generation) or _seen_generations.size() >= MAX_PLAN_GENERATIONS:
 			_restart_required = true
@@ -200,8 +201,7 @@ func _apply_checked_plan(plan: Object) -> Error:
 	elif route == "mesh" and not _mesh_attached:
 		_restart_required = true
 		return _refuse(ERR_UNAVAILABLE)
-	var addressed_peers: Dictionary = _validated_addressed_peers(data.get("addressed_binary_peers")) if route in ["relay", "relay_required"] else {}
-	if authority_changed or _addressed_peers != addressed_peers:
+	if authority_changed:
 		_lifetime_revision += 1
 	_addressed_peers = addressed_peers
 	_state = {"route": route, "generation": data.generation, "offerers": offerers.duplicate(), "error": OK, "byte_delivery_implemented": false}
