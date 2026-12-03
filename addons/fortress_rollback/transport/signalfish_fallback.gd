@@ -377,15 +377,13 @@ func _fair_pending() -> Array[Peer.Packet]:
 
 func _observe_readiness(now_us: int) -> void:
 	for uuid: String in _relay_peers.keys():
-		if not _direct_active or _adapter.status().route != "mesh" or _direct.send_readiness(_membership.identity(uuid), _packet_limit) != Code.OK:
+		if not _direct_active or _adapter.status().route != "mesh":
 			_ready_since.erase(uuid)
 			continue
-		var channel: int = 0
-		if _silent_channels.has(uuid):
-			channel = _direct.channel_instance_id(uuid)
-			if channel == 0 or channel == _silent_channels[uuid]:
-				_ready_since.erase(uuid)
-				continue
+		var channel: int = _direct.channel_instance_id(uuid, _packet_limit)
+		if channel == 0 or channel == _silent_channels.get(uuid, 0):
+			_ready_since.erase(uuid)
+			continue
 		var ready: Dictionary = _ready_since.get(uuid, {})
 		if ready.get("channel") != channel:
 			ready = {"since": now_us, "channel": channel}

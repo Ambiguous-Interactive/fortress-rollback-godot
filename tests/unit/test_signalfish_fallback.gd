@@ -214,6 +214,18 @@ func _replacement_grace(context: RefCounted, fixture: Dictionary) -> void:
 	context.equal(fallback.status().relay_peers, [M.V], "second candidate cannot inherit first candidate readiness")
 	fallback.poll(26)
 	context.equal(fallback.status().relay_peers, [], "one stable replacement completes the grace")
+	transport.connected = false
+	fallback.enqueue_batch([packet(fixture, 3)])
+	fallback.poll(27)
+	fallback.poll(37)
+	context.equal(fallback.status().relay_peers, [M.V], "unready link also uses relay")
+	transport.connected = true
+	fallback.poll(38)
+	transport.channel = D.Channel.new()
+	fallback.poll(43)
+	context.equal(fallback.status().relay_peers, [M.V], "unready recovery also binds grace to the replacement")
+	fallback.poll(48)
+	context.equal(fallback.status().relay_peers, [], "unready recovery completes after stable readiness")
 
 
 func _mixed_fifo(context: RefCounted, fixture: Dictionary) -> void:

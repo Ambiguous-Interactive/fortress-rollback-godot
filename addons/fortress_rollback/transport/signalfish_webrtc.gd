@@ -399,12 +399,14 @@ func sent_channel_instance_id(uuid: String) -> int:
 	return _sent_channels.get(uuid, 0)
 
 
-## The data channel object identifies one physical route lifetime within a plan.
-func channel_instance_id(uuid: String) -> int:
+## The channel object identifies a physical route. For a positive size, require send readiness too.
+func channel_instance_id(uuid: String, ready_for_bytes: int = 0) -> int:
 	if _gate() != Code.OK:
 		return 0
 	var entry: Dictionary = _peer_entry(_transport.get_ref(), Membership.uuid_to_peer_id(uuid))
 	var channel: Object = _gameplay_channel(entry)
+	if ready_for_bytes > 0 and _channel_gate(entry, channel, ready_for_bytes) != Code.OK:
+		return 0
 	return channel.get_instance_id() if _gate() == Code.OK and is_instance_valid(channel) else 0
 
 
