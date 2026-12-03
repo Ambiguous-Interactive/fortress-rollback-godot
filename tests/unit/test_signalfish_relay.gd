@@ -332,6 +332,61 @@ func _fences(context: RefCounted) -> void:
 	context.equal(fixture.relay.status().pending_packets, 1, "restart refusal retains accepted output")
 	context.equal(fixture.client.sent.size(), 0, "no SDK send after lifecycle fence")
 	_destroy(fixture)
+	_reattachment_fences(context)
+
+
+func _reattachment_fences(context: RefCounted) -> void:
+	var complete: Array = [{"player_id": V, "epoch": 2}, {"player_id": W, "epoch": 3}]
+	for follow_replans: bool in [false, true]:
+		for replace_attachment: bool in [false, true]:
+			var client: AddressedClient = AddressedClient.new()
+			var controls: Relay.Options = _addressed_controls()
+			var fixture: Dictionary = _addressed_fixture(context, client, complete if follow_replans else null, controls, follow_replans)
+			var relay: Relay = fixture.relay
+			var adapter: Adapter = fixture.adapter
+			var session: PackedByteArray = fixture.membership.handshake_message().session_id
+			var incoming: PackedByteArray = Envelope.encode(session, V, U, PackedByteArray([9]))
+			var packets: Array[Peer.Packet] = [_packet(fixture, 7)]
+			var outgoing: PackedByteArray = Envelope.encode(session, U, V, packets[0].bytes)
+			context.equal(relay.enqueue_batch(packets), Relay.Code.OK, "the relay owns an outgoing packet")
+			client.game_data_binary_received.emit(V, 1, incoming)
+			context.equal(relay.status().received_packets, 1, "the relay owns an incoming packet")
+			if replace_attachment:
+				adapter.detach()
+				context.equal(adapter.attach(client, fixture.mesh, fixture.membership, follow_replans), OK, "reattach the same client and membership")
+			client.session_plan.emit(fixture.plan)
+			context.equal(adapter.status().route, "relay", "the plan is valid on the current attachment")
+			if replace_attachment:
+				client.game_data_binary_received.emit(V, 1, incoming)
+				context.equal(relay.status().received_packets, 1, "replacement cannot add input to the old relay")
+			var result: Relay.Result = relay.poll(0)
+			if replace_attachment:
+				context.equal(result.code, Relay.Code.WRONG_STATE, "the old relay rejects the replacement attachment")
+				context.equal(result.received, 0, "replacement cannot consume prior input")
+				context.equal(result.sent, 0, "replacement cannot send prior output")
+				context.equal(relay.status().received_packets, 1, "queued input remains owned until detach")
+				context.equal(relay.status().pending_packets, 1, "unsent output remains owned until detach")
+				context.equal(client.attempts.size() + client.sent.size(), 0, "the SDK sees no stale send")
+				relay.detach()
+				context.equal(relay.configure_packet_receiver(client, fixture.config, fixture.info, fixture.membership, adapter, _receive_native, controls),
+					Relay.Code.OK, "the caller can configure a fresh relay on the current attachment")
+				context.equal(relay.poll(1).sent, 0, "the fresh relay starts without retired output")
+			else:
+				context.equal(result.code, Relay.Code.OK, "the same attachment keeps serving the validated plan")
+				context.equal(result.received, 1, "the original attachment delivers input")
+				context.equal(result.sent, 1, "the original attachment sends output")
+				if follow_replans:
+					context.equal(client.attempts, [{"recipient": V, "bytes": outgoing}], "private send preserves exact bytes")
+				else:
+					context.equal(client.sent, [outgoing], "broadcast preserves exact bytes")
+			var unbound_client: AddressedClient = AddressedClient.new()
+			var unbound_relay: Relay = Relay.new()
+			context.equal(unbound_relay.configure_packet_receiver(unbound_client, fixture.config, fixture.info, fixture.membership, adapter, _receive_native, controls),
+				Relay.Code.WRONG_STATE, "a matching player UUID cannot bind another SDK client")
+			context.equal(unbound_client.get_signal_connection_list("game_data_binary_received").size(), 0, "a mismatched binding installs no listener")
+			unbound_relay.detach()
+			unbound_client.free()
+			_destroy(fixture)
 
 
 func _overflow(context: RefCounted) -> void:

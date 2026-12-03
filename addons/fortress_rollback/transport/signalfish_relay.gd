@@ -48,6 +48,7 @@ var _session: PackedByteArray = PackedByteArray()
 var _local_wire_uuid: PackedByteArray
 var _remote_wire_uuids: Dictionary = {}
 var _pending: Array[Outgoing] = []
+var _attachment_revision: int = -1
 var _addressed_revision: int = -1
 var _tracks_addressed_plan: bool = false
 var _addressed_active: bool = false
@@ -116,9 +117,10 @@ func _configure(client: Object, sdk_config: Object, protocol_info: Object, membe
 	var negotiated: bool = capability is bool and capability
 	var can_address: bool = negotiated and client.has_method("send_game_data_binary_to")
 	var tracks_addressed_plan: bool = can_address and adapter.follows_transport_plans()
-	var revision: int = adapter.addressed_binary_revision(client, membership) if can_address and not tracks_addressed_plan else -1
-	if _client != null or not is_instance_valid(client):
+	var state: Dictionary = adapter.relay_status(client, membership)
+	if _client != null or not is_instance_valid(client) or state.attachment_revision < 0:
 		return Code.WRONG_STATE
+	var revision: int = state.lifetime_revision if can_address and not tracks_addressed_plan and state.addressed else -1
 	# A retained envelope reserves enough room for any carrier it can use after a replan.
 	var overhead: int = ADDRESSED_WIRE_OVERHEAD if revision >= 0 or tracks_addressed_plan else (NEGOTIATED_WIRE_OVERHEAD if negotiated else 0)
 	var envelope_size: int = controls.max_packet_bytes + Envelope.HEADER_BYTES
@@ -131,6 +133,7 @@ func _configure(client: Object, sdk_config: Object, protocol_info: Object, membe
 		or not protocol_info.get("max_outbound_message_size") is int or protocol_info.get("max_outbound_message_size") < receive_size:
 		return Code.TOO_LARGE
 	_client = weakref(client)
+	_attachment_revision = state.attachment_revision
 	_addressed_revision = revision
 	_tracks_addressed_plan = tracks_addressed_plan
 	_wire_overhead = overhead
@@ -355,6 +358,7 @@ func detach() -> void:
 	_local_wire_uuid.clear()
 	_remote_wire_uuids.clear()
 	_pending.clear()
+	_attachment_revision = -1
 	_addressed_revision = -1
 	_tracks_addressed_plan = false
 	_addressed_active = false
@@ -421,8 +425,8 @@ func _gate() -> int:
 	var config: Object = _sdk_config.get_ref()
 	if not is_instance_valid(client) or not is_instance_valid(config) or not _raw_mode(config) or config.get("max_inbound_packets_per_poll") > 4096:
 		return Code.INCOMPATIBLE_MODE
-	var state: Dictionary = adapter.relay_status(client, _membership) if _tracks_addressed_plan else adapter.status()
-	if _client != binding:
+	var state: Dictionary = adapter.relay_status(client, _membership)
+	if _client != binding or state.attachment_revision != _attachment_revision:
 		return Code.WRONG_STATE
 	if _failure != Code.OK:
 		return _failure

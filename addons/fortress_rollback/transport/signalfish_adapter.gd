@@ -34,6 +34,7 @@ var _is_stopping_mesh: bool = false
 var _restart_required: bool = false
 var _room_id: String = ""
 var _lifetime_revision: int = 0
+var _attachment_revision: int = -1
 var _addressed_peers: Dictionary = {}
 var _frozen_addressed_peers: Dictionary = {}
 var _is_applying_plan: bool = false
@@ -63,6 +64,7 @@ func attach(client: Object, mesh: Object, membership: Membership, follow_replans
 func _attach(client: Object, mesh: Object, membership: Membership) -> Error:
 	_lifetime_revision += 1
 	var revision: int = _lifetime_revision
+	_attachment_revision = revision
 	_client = weakref(client)
 	_mesh = weakref(mesh)
 	_membership = membership
@@ -104,6 +106,7 @@ func detach() -> void:
 		return
 	_is_detaching = true
 	_lifetime_revision += 1
+	_attachment_revision = -1
 	_stop_mesh()
 	var client: Object = _client.get_ref() if _client != null else null
 	if is_instance_valid(client) and client.is_connected("session_plan", _on_plan):
@@ -226,23 +229,21 @@ func _apply_checked_plan(plan: Object) -> Error:
 
 ## Return the current relay lifetime only when its plan covers every frozen remote seat.
 func addressed_binary_revision(client: Object, membership: Membership) -> int:
-	_check_lifetime()
-	return _lifetime_revision if _has_addressed_binding(client, membership) else -1
+	var result: Dictionary = relay_status(client, membership)
+	return result.lifetime_revision if result.addressed else -1
 
 
-## A replan-aware relay borrows recipient authority from its current validated plan.
+## Relay queues belong to one attachment. A new plan can change its delivery authority.
 func relay_status(client: Object, membership: Membership) -> Dictionary:
 	var result: Dictionary = status()
-	result["addressed"] = _has_addressed_binding(client, membership)
+	var bound: bool = _client != null and _client.get_ref() == client and _membership == membership
+	result["attachment_revision"] = _attachment_revision if bound else -1
+	result["addressed"] = result.attachment_revision >= 0 and not _addressed_peers.is_empty()
 	return result
 
 
 func follows_transport_plans() -> bool:
 	return _follow_replans
-
-
-func _has_addressed_binding(client: Object, membership: Membership) -> bool:
-	return not _addressed_peers.is_empty() and _client != null and _client.get_ref() == client and _membership == membership
 
 
 func _validated_addressed_peers(value: Variant) -> Dictionary:
