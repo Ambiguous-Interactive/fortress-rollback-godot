@@ -200,6 +200,15 @@ Then run
 and include the generated bundle. `make test-oracle` checks the fingerprint
 and the full mesh and lifecycle inventory.
 
+### SignalFish server archive review
+
+Server `fc75b0e0` adds an explicit relay-to-mesh promotion for finalized
+rooms. SDK `a634bf7e` lacks the request and result API for that operation.
+Existing native relay gameplay passed at two,
+four, and eight seats on both Godot pins.
+[Archive report](pin-reviews/server-fc75b0e0622a39d5b1536aae5729b969c18d53ce.json) ·
+[Path evidence](pin-reviews/signalfish-promotion-evidence.md)
+
 ### SignalFish SDK archive review
 
 Keep the SDK pin at `a634bf7ee3c19fd81eb66eec56e089f963670d86` after reviewing

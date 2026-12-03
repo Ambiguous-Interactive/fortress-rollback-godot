@@ -32,13 +32,21 @@
     },
     "server": {
       "repository": "https://github.com/Ambiguous-Interactive/signal-fish-server",
-      "revision": "3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1",
+      "revision": "fc75b0e0622a39d5b1536aae5729b969c18d53ce",
       "archive": {
-        "url": "https://codeload.github.com/Ambiguous-Interactive/signal-fish-server/tar.gz/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1",
-        "digest": "edb354df9f6578bcc6e49f1a560ae0fc875604a4694f10166fcc434ad541825f",
+        "url": "https://codeload.github.com/Ambiguous-Interactive/signal-fish-server/tar.gz/fc75b0e0622a39d5b1536aae5729b969c18d53ce",
+        "digest": "16377adc6722d07ff25e3d787ae4835b7f34e57381c55dc8270078f2f982db9e",
         "algorithm": "sha256"
       },
-      "root": "signal-fish-server-3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1"
+      "root": "signal-fish-server-fc75b0e0622a39d5b1536aae5729b969c18d53ce",
+      "review": {
+        "observed_revision": "fc75b0e0622a39d5b1536aae5729b969c18d53ce",
+        "observed_on": "2026-12-03",
+        "report_sha256": "ab13073d66b0e668ed39e11ffc492b9789867f09ce34f72cee42ee7650e06773",
+        "archive_sha256": "16377adc6722d07ff25e3d787ae4835b7f34e57381c55dc8270078f2f982db9e",
+        "advanced_from": "3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1",
+        "advanced_on": "2026-12-03"
+      }
     }
   },
   "artifacts": {
