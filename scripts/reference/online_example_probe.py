@@ -1246,7 +1246,7 @@ def validate_promotion_room(phases, teardown, original, *, refusal=None, release
     for slot, observed in enumerate(boundary):
         confirmed, submitted = observed['confirmed'], observed['submitted']
         if (type(confirmed) is not int or type(submitted) is not int or not phases[0][slot]['confirmed'] <= confirmed <= submitted
-                or not len(phases[0][slot]['inputs']) - 1 <= submitted < len(phases[1][slot]['inputs']) - 1):
+                or not len(phases[0][slot]['inputs']) - 1 <= submitted < len(histories[slot])):
             raise ValueError('promotion event frontier does not fit the original input history')
     expected = expected_states(histories, min(map(len, histories)))
     owners = [dict(peer, inputs=history) for peer, history in zip(final, histories, strict=True)]
