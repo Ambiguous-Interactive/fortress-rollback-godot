@@ -1212,7 +1212,7 @@ def run_wide_mesh(browser, environment, output, version, timings):
     return rooms
 
 
-def validate_promotion_room(phases, teardown, original, release=None, fences=None):
+def validate_promotion_room(phases, teardown, original, *, refusal=None, release=None, fences=None):
     if any(len(peers) != 2 for peers in (*phases, teardown, original)):
         raise ValueError('promotion evidence is missing a browser seat')
     promoted = release is not None
@@ -1236,6 +1236,18 @@ def validate_promotion_room(phases, teardown, original, release=None, fences=Non
                     or not len(phases[1][1 - slot]['inputs']) - 1 <= submitted < len(final[1 - slot]['inputs']) - 1
                     or fence['frame'] != max(submitted, admitted)):
                 raise ValueError('promotion relay fence omitted inputs admitted before signaling release')
+        boundary = [peer['mesh_boundary'] for peer in phases[1]]
+    else:
+        if refusal is None or len(refusal) != 2:
+            raise ValueError('promotion evidence is missing the refusal frontier')
+        boundary = sorted(refusal, key=lambda peer: peer['slot'])
+        if [peer['slot'] for peer in boundary] != [0, 1]:
+            raise ValueError('promotion refusal frontiers do not match both seats')
+    for slot, observed in enumerate(boundary):
+        confirmed, submitted = observed['confirmed'], observed['submitted']
+        if (type(confirmed) is not int or type(submitted) is not int or not phases[0][slot]['confirmed'] <= confirmed <= submitted
+                or not len(phases[0][slot]['inputs']) - 1 <= submitted < len(phases[1][slot]['inputs']) - 1):
+            raise ValueError('promotion event frontier does not fit the original input history')
     expected = expected_states(histories, min(map(len, histories)))
     owners = [dict(peer, inputs=history) for peer, history in zip(final, histories, strict=True)]
     roster = {peer['uuid'].replace('-', ''): peer for peer in owners}
@@ -1251,6 +1263,8 @@ def validate_promotion_room(phases, teardown, original, release=None, fences=Non
     for peers in phases:
         frontier = min(peer['confirmed'] for peer in peers)
         shared = peers[0]['snapshots'].keys() & peers[1]['snapshots'].keys()
+        if peers is phases[1]:
+            shared_frontier = max(shared_frontier, *(peer['confirmed'] for peer in boundary))
         if promoted and peers is final:
             shared_frontier = max(shared_frontier, *(fence['frame'] for fence in fences))
         if sum(shared_frontier < int(frame) < frontier for frame in shared) < 8:
@@ -1309,7 +1323,7 @@ def validate_promotion_room(phases, teardown, original, release=None, fences=Non
             if any(peer['mesh'] is not None or peer['channels'] != 0 or peer['direct_wire'] or peer['replan'] != first['replan'] for peer in stages):
                 raise ValueError('refused promotion altered the relay plan')
             relay_stage = last
-            relay_minimum = len(phases[0][1 - slot]['inputs'])
+            relay_minimum = boundary[1 - slot]['submitted'] + 1
         for peer, minimum in ((first, 0), (relay_stage, relay_minimum)):
             _, _, _, _, start, count = relay_input_carrier(peer['relay_wire'], peer, roster, 2)
             if start + count <= minimum:
@@ -1350,9 +1364,10 @@ def validate_promotion_room(phases, teardown, original, release=None, fences=Non
 def validate_online_promotion(result):
     if result.get('passed') is not True or result.get('errors') != []:
         raise ValueError('online promotion browser flow failed')
-    return (validate_promotion_room([result['beforeRefusal'], result['refused']], result['refusedTeardown'], result['refusedInputs'])
+    return (validate_promotion_room([result['beforeRefusal'], result['refused']], result['refusedTeardown'], result['refusedInputs'],
+                                    refusal=result['refusal'])
             + validate_promotion_room([result['initial'], result['warming'], result['direct']], result['teardown'], result['directInputs'],
-                                      result['release'], result['fences']))
+                                      release=result['release'], fences=result['fences']))
 
 
 def run_online_promotion(browser, environment, output, version, timings):
@@ -1380,10 +1395,23 @@ def run_online_promotion(browser, environment, output, version, timings):
             receiver = sample['direct'][0]
             packet = bytearray.fromhex(receiver['direct_wire'])
             donor = next(peer for peer in sample['directInputs'] if peer['slot'] != receiver['slot'])
+            fence = receiver['relay_block_after']
             count = struct.unpack_from('<H', packet, 52)[0]
-            struct.pack_into('<i', packet, 44, 0)
-            packet[-count:] = bytes(donor['inputs'][:count])
+            del packet[-count:]
+            packet.append(donor['inputs'][fence])
+            struct.pack_into('<Ii', packet, 40, len(packet) - 44, fence)
+            struct.pack_into('<H', packet, 52, 1)
+            struct.pack_into('<I', packet, len(packet) - 5, 1)
             receiver['direct_wire'] = packet.hex()
+
+        def exhaust_event_progress(observed, phase):
+            observed['confirmed'] = phase['confirmed'] - 1
+            observed['submitted'] = max(observed['submitted'], observed['confirmed'])
+
+        def exhaust_refusal_progress(sample):
+            phase = sample['refused'][0]
+            observed = next(peer for peer in sample['refusal'] if peer['slot'] == phase['slot'])
+            exhaust_event_progress(observed, phase)
 
         controls = (
             ('unrelated_reply', 'correlated server promotion outcome',
@@ -1400,6 +1428,10 @@ def run_online_promotion(browser, environment, output, version, timings):
              lambda sample: sample['direct'][0].update(relay_block_after=None)),
             ('relay_admitted_before_fence', 'omitted inputs admitted before signaling release',
              lambda sample: sample['fences'][0].update(admitted=sample['fences'][0]['frame'] + 1)),
+            ('refusal_without_new_confirmation', 'common confirmed frames on both seats',
+             exhaust_refusal_progress),
+            ('plan_without_new_confirmation', 'common confirmed frames on both seats',
+             lambda sample: exhaust_event_progress(sample['warming'][0]['mesh_boundary'], sample['warming'][0])),
         )
         rejected = []
         for name, reason, mutate in controls:

@@ -111,6 +111,12 @@ async function runOnlinePromotion({ pages, endpoint, socketEndpoint, command, wa
     const { slot, inputs } = window.fortressOnline;
     return { slot, inputs };
   }));
+  const requestPromotion = async outcome => {
+    await command(pages[0], 'promote_to_mesh');
+    const code = await pages[0].evaluate(() => window.fortressOnline.promotion.code);
+    if (code !== 0) throw new Error('promote_to_mesh returned ' + code);
+    await wait(pages[0], result => window.fortressOnline.promotion.result_type === result, 30000, outcome);
+  };
   const key = (method) => all((page, index) => page.keyboard[method](index === 0 ? 'KeyD' : 'KeyW'));
   const playWithCorrection = async start => {
     await key('down');
@@ -156,10 +162,13 @@ async function runOnlinePromotion({ pages, endpoint, socketEndpoint, command, wa
   await wait(pages[0], () => window.fortressOnline.start_enabled);
   await playWithCorrection(() => command(pages[0], 'start'));
   const beforeRefusal = await observe();
-  await command(pages[0], 'promote_to_mesh');
-  await wait(pages[0], () => window.fortressOnline.promotion.result_type === 'OperationFailed');
-  await confirm(Math.max(...beforeRefusal.map(peer => peer.confirmed)) + 20, 'relay');
-  await captureFreshRelay(beforeRefusal.map(peer => peer.inputs.length - 1));
+  await requestPromotion('OperationFailed');
+  const refusal = await all(page => page.evaluate(() => {
+    const { slot, confirmed, inputs } = window.fortressOnline;
+    return { slot, confirmed, submitted: inputs.length - 1 };
+  }));
+  await confirm(Math.max(...refusal.map(peer => peer.confirmed)) + 20, 'relay');
+  await captureFreshRelay(refusal.map(peer => peer.submitted));
   const refused = await observe();
   const refusedInputs = await originalInputs();
   const refusedTeardown = await leave();
@@ -181,10 +190,10 @@ async function runOnlinePromotion({ pages, endpoint, socketEndpoint, command, wa
   await command(pages[0], 'watch_finalized_roster');
   await playWithCorrection(() => join(room, { prepare_finalized: true }));
   const initial = await observe();
-  await command(pages[0], 'promote_to_mesh');
-  await wait(pages[0], () => window.fortressOnline.promotion.result_type === 'SessionPromoted');
-  await confirm(Math.max(...initial.map(peer => peer.confirmed)) + 12, 'mesh');
+  await requestPromotion('SessionPromoted');
+  await all(page => wait(page, () => Boolean(window.fortressOnline.mesh_boundary.generation)));
   const accepted = await observe();
+  await confirm(Math.max(...accepted.map(peer => peer.mesh_boundary.confirmed)) + 12, 'mesh');
   await captureFreshRelay(accepted.map(peer => peer.mesh_boundary.submitted));
   const warming = await observe();
   const release = await all(page => page.evaluate(() => {
@@ -205,7 +214,7 @@ async function runOnlinePromotion({ pages, endpoint, socketEndpoint, command, wa
   const direct = await observe();
   const directInputs = await originalInputs();
   const teardown = await leave();
-  return { passed: true, beforeRefusal, refused, refusedInputs, refusedTeardown, initial, warming, release, fences, direct, directInputs, teardown };
+  return { passed: true, beforeRefusal, refusal, refused, refusedInputs, refusedTeardown, initial, warming, release, fences, direct, directInputs, teardown };
 }
 
 module.exports = { instrumentPromotion,

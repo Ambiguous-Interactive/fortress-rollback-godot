@@ -182,7 +182,11 @@ class ObservedLobby:
 		if route.route != "mesh" or route.generation != plan.get("generation") or not promotion_mesh_boundary.is_empty():
 			return
 		var core: Session = game_match.peer._core
-		promotion_mesh_boundary = {"generation": route.generation, "submitted": core.received_frames()[game_match.local_slot]}
+		promotion_mesh_boundary = {
+			"generation": route.generation,
+			"submitted": core.received_frames()[game_match.local_slot],
+			"confirmed": core.status().confirmed_frame,
+		}
 
 	func request_promotion() -> void:
 		promotion = {"code": ERR_UNAVAILABLE}
