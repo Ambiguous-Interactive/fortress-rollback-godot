@@ -7,6 +7,16 @@ const Config = preload("res://addons/fortress_rollback/core/config.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 
 
+class AcknowledgementCountingSession:
+	extends Session
+	var acknowledgements: Array[Types.Result] = []
+
+	func complete_request(batch_id: int, request_id: int, callback_ok: bool, checksum: PackedByteArray = PackedByteArray()) -> Types.Result:
+		var result: Types.Result = super.complete_request(batch_id, request_id, callback_ok, checksum)
+		acknowledgements.append(result)
+		return result
+
+
 class Game:
 	extends RefCounted
 	var value: int = 0
@@ -163,13 +173,14 @@ func _unavailable_rollback_snapshot(context: RefCounted) -> void:
 		context.equal(failure.failure_kind, Types.Kind.LOAD, "failure reports the rejected request kind")
 
 
-func _session() -> RefCounted:
+func _session(session: Session = null) -> Session:
 	var config: RefCounted = Config.new()
 	config.max_snapshot_bytes = 8
 	config.storage_budget_bytes = 65536
 	config.max_prediction_frames = 2
 	config.history_slots = 3
-	var session: RefCounted = Session.new()
+	if session == null:
+		session = Session.new()
 	session.configure(config)
 	return session
 
@@ -207,14 +218,19 @@ func _expert_step(session: RefCounted, game: Game, frame: int) -> int:
 
 
 func _parity(context: RefCounted) -> void:
-	var driver_session: RefCounted = _session()
-	var expert_session: RefCounted = _session()
+	var driver_session: AcknowledgementCountingSession = AcknowledgementCountingSession.new()
+	var expert_session: AcknowledgementCountingSession = AcknowledgementCountingSession.new()
+	_session(driver_session)
+	_session(expert_session)
 	var driver_game: Game = Game.new()
 	var expert_game: Game = Game.new()
 	var driver: RefCounted = Driver.new(driver_session, driver_game)
 	for frame: int in range(14):
+		var acknowledgements_before: int = driver_session.acknowledgements.size()
 		var result: RefCounted = driver.step(frame, _samples(frame))
 		context.equal(result.code, _expert_step(expert_session, expert_game, frame), "expert outcome")
+		if frame in [0, 3]:
+			context.equal(driver_session.acknowledgements.size() - acknowledgements_before, 0, "driver acknowledgement wrappers at frame %d" % frame)
 		context.equal(result.frame_before, frame, "before")
 		context.equal(result.frame_after, frame + 1, "one new frame")
 		context.equal(driver_game.trace, expert_game.trace, "ordered callbacks")
@@ -224,6 +240,10 @@ func _parity(context: RefCounted) -> void:
 			context.bytes_equal(driver_game.snapshots[index], expert_game.snapshots[index], frame, "canonical snapshots")
 		context.equal(driver_game.retained_inputs.read(0).code, Types.Code.EXPIRED_VIEW, "view expires")
 	context.equal("load:1" in driver_game.trace, true, "rewind exercised")
+	context.equal(driver_session.acknowledgements.size(), 0, "driver acknowledgement wrappers over the whole run")
+	var expert_results: Array[Types.Result] = expert_session.acknowledgements
+	context.equal(expert_results.size(), expert_game.trace.size(), "expert receives one owned result per callback")
+	context.equal(expert_results[0] == expert_results[-1], false, "expert acknowledgements have distinct identities")
 
 
 func _reentry(context: RefCounted) -> void:

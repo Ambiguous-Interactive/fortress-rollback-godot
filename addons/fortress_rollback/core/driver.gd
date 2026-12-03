@@ -470,7 +470,7 @@ func _consume_requests(advance: Types.Result, before: int) -> StepResult:
 				var simulated: Variant = _game.simulate_frame(request.frame, request.inputs)
 				ok = simulated is bool and simulated
 		_session._end_driver_callback()
-		code = _session.complete_request(batch_id, request_id, ok, checksum).code
+		code = _session._complete_request_code(batch_id, request_id, ok, checksum)
 		if code != Types.Code.OK:
 			return _finish(code, before)
 	return _finish(code, before)
