@@ -319,9 +319,9 @@ func drain_events() -> Array[RefCounted]:
 	return events
 
 
-func _fatal(code: int, frame: int = -1, kind: int = -1) -> int:
+func _fatal(code: int, frame: int = -1, kind: int = -1) -> Types.Result:
 	var first_failure: bool = _reason == Code.OK and _config != null
-	var result: int = super._fatal(code, frame, kind)
+	var result: Types.Result = super._fatal(code, frame, kind)
 	if first_failure:
 		_events.append(Event.new(EventKind.TERMINATED, frame if frame >= 0 else _current, _reason))
 	return result

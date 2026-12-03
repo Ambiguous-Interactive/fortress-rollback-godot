@@ -493,7 +493,7 @@ func begin_capture_replay_boundary() -> Types.Result:
 	if _replay.skipped_frames() > 0:
 		return Types.Result.new(Code.HISTORY_UNAVAILABLE)
 	if _batch_id == 9223372036854775807:
-		return Types.Result.new(_fatal(Code.FRAME_EXHAUSTED))
+		return _fatal(Code.FRAME_EXHAUSTED)
 	_plan.assign([Vector2i(Kind.SAVE, _current)])
 	_target = _current
 	_outcome = Code.OK
@@ -531,7 +531,7 @@ func _check_advance_limits() -> int:
 	if code != Code.OK:
 		return code
 	if _current == Queue.FRAME_MAX or _batch_id == 9223372036854775807:
-		return _fatal(Code.FRAME_EXHAUSTED)
+		return _fatal(Code.FRAME_EXHAUSTED).code
 	return Code.OK
 
 
@@ -544,7 +544,7 @@ func _begin_advance(allow_advance: bool, admission_confirmed: int) -> Types.Resu
 			if _samples[player].is_empty():
 				return Types.Result.new(Code.MISSING_LOCAL_INPUT)
 	if _config.sync_test and not _consistent():
-		return Types.Result.new(_fatal(Code.DESYNC))
+		return _fatal(Code.DESYNC)
 	var rollback: int = _pending_rollback_frame()
 	if _config.sync_test and _config.check_distance > 0 and _current > _config.check_distance:
 		rollback = _current - _config.check_distance
@@ -556,10 +556,10 @@ func _begin_advance(allow_advance: bool, admission_confirmed: int) -> Types.Resu
 	_plan.clear()
 	if rollback != -1:
 		if _current - rollback > _config.max_prediction_frames or not _history.has_snapshot(rollback):
-			return Types.Result.new(_fatal(Code.HISTORY_UNAVAILABLE, rollback, Kind.LOAD))
+			return _fatal(Code.HISTORY_UNAVAILABLE, rollback, Kind.LOAD)
 		for player: int in range(_queues.size()):
 			if _received[player] >= rollback and _queues[player].retained_confirmed_input(rollback).code != Queue.Code.OK:
-				return Types.Result.new(_fatal(Code.HISTORY_UNAVAILABLE, rollback, Kind.LOAD))
+				return _fatal(Code.HISTORY_UNAVAILABLE, rollback, Kind.LOAD)
 		if _config.sync_test and _config.check_distance == 1:
 			# A one-frame rewind has no intermediate SAVE to compare.
 			_plan.append(Vector2i(Kind.SAVE, _current))
@@ -609,14 +609,14 @@ func _complete_request_code(batch_id: int, request_id: int, callback_ok: bool, c
 	var kind: int = _plan[_index].x
 	var frame: int = _plan[_index].y
 	if not callback_ok:
-		return _fatal(Code.CALLBACK_FAILED, frame, kind)
+		return _fatal(Code.CALLBACK_FAILED, frame, kind).code
 	var snapshot_code: int = History.Code.OK
 	if kind == Kind.SAVE:
 		snapshot_code = _history.finish_save(_writer, true, checksum)
 	elif kind == Kind.LOAD:
 		snapshot_code = _history.finish_load(_reader, true)
 	if snapshot_code != History.Code.OK:
-		return _fatal(Code.SNAPSHOT_FAILED, frame, kind)
+		return _fatal(Code.SNAPSHOT_FAILED, frame, kind).code
 	if _config.diagnostic_trace_frames > 0:
 		if kind == Kind.SAVE:
 			var saved_trace: History.Inspection = _history.inspect(frame)
@@ -639,7 +639,7 @@ func _complete_request_code(batch_id: int, request_id: int, callback_ok: bool, c
 		if not _originals.has(frame):
 			_originals[frame] = _history.inspect(frame)
 		elif _config.check_distance == 1 and _index > 0 and not _consistent_snapshot(frame):
-			return _fatal(Code.DESYNC, frame, kind)
+			return _fatal(Code.DESYNC, frame, kind).code
 	_expire_request()
 	_index += 1
 	if _index == _plan.size():
@@ -908,7 +908,7 @@ func _expire_request() -> void:
 	_active = null
 
 
-func _fatal(code: int, frame: int = -1, kind: int = -1) -> int:
+func _fatal(code: int, frame: int = -1, kind: int = -1) -> Types.Result:
 	if _reason == Code.OK:
 		_reason = code
 		if frame != -1:
@@ -918,7 +918,7 @@ func _fatal(code: int, frame: int = -1, kind: int = -1) -> int:
 		_history.terminate_views()
 	_expire_request()
 	_batch = null
-	return code
+	return Types.Result.new(code)
 
 
 ## Separate from the batch guard: terminate may clear a batch during a callback.

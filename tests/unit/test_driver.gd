@@ -218,19 +218,15 @@ func _expert_step(session: RefCounted, game: Game, frame: int) -> int:
 
 
 func _parity(context: RefCounted) -> void:
-	var driver_session: AcknowledgementCountingSession = AcknowledgementCountingSession.new()
+	var driver_session: Session = _session()
 	var expert_session: AcknowledgementCountingSession = AcknowledgementCountingSession.new()
-	_session(driver_session)
 	_session(expert_session)
 	var driver_game: Game = Game.new()
 	var expert_game: Game = Game.new()
 	var driver: RefCounted = Driver.new(driver_session, driver_game)
 	for frame: int in range(14):
-		var acknowledgements_before: int = driver_session.acknowledgements.size()
 		var result: RefCounted = driver.step(frame, _samples(frame))
 		context.equal(result.code, _expert_step(expert_session, expert_game, frame), "expert outcome")
-		if frame in [0, 3]:
-			context.equal(driver_session.acknowledgements.size() - acknowledgements_before, 0, "driver acknowledgement wrappers at frame %d" % frame)
 		context.equal(result.frame_before, frame, "before")
 		context.equal(result.frame_after, frame + 1, "one new frame")
 		context.equal(driver_game.trace, expert_game.trace, "ordered callbacks")
@@ -240,10 +236,15 @@ func _parity(context: RefCounted) -> void:
 			context.bytes_equal(driver_game.snapshots[index], expert_game.snapshots[index], frame, "canonical snapshots")
 		context.equal(driver_game.retained_inputs.read(0).code, Types.Code.EXPIRED_VIEW, "view expires")
 	context.equal("load:1" in driver_game.trace, true, "rewind exercised")
-	context.equal(driver_session.acknowledgements.size(), 0, "driver acknowledgement wrappers over the whole run")
 	var expert_results: Array[Types.Result] = expert_session.acknowledgements
 	context.equal(expert_results.size(), expert_game.trace.size(), "expert receives one owned result per callback")
 	context.equal(expert_results[0] == expert_results[-1], false, "expert acknowledgements have distinct identities")
+	var custom_session: AcknowledgementCountingSession = AcknowledgementCountingSession.new()
+	_session(custom_session)
+	var custom_driver: Driver = Driver.new(custom_session, Game.new())
+	var custom_step: Driver.StepResult = custom_driver.step(0, _samples(0))
+	context.equal(custom_step.frame_after, 1, "a custom session can drive the first frame")
+	context.equal(custom_session.acknowledgements.size(), 2, "a custom session receives each public acknowledgement")
 
 
 func _reentry(context: RefCounted) -> void:

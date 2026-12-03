@@ -441,6 +441,7 @@ func _consume_requests(advance: Types.Result, before: int) -> StepResult:
 	var code: int = advance.code
 	if advance.code != Types.Code.READY:
 		return _finish(advance.code, before)
+	var built_in_session: bool = _session.get_script() == Session
 	while true:
 		var request: Types.Request = advance.batch.next_request()
 		if request == null:
@@ -470,7 +471,10 @@ func _consume_requests(advance: Types.Result, before: int) -> StepResult:
 				var simulated: Variant = _game.simulate_frame(request.frame, request.inputs)
 				ok = simulated is bool and simulated
 		_session._end_driver_callback()
-		code = _session._complete_request_code(batch_id, request_id, ok, checksum)
+		if built_in_session:
+			code = _session._complete_request_code(batch_id, request_id, ok, checksum)
+		else:
+			code = _session.complete_request(batch_id, request_id, ok, checksum).code
 		if code != Types.Code.OK:
 			return _finish(code, before)
 	return _finish(code, before)

@@ -350,21 +350,21 @@ increased on this host. The status-read count measures saved work per step.
 
 ### Driver request acknowledgements
 
-The driver needs only the completion code after each callback. It calls the
-shared acknowledgement directly. Expert calls still receive independently
-owned results.
+The driver needs only the completion code after each callback. With a built-in
+session it calls the shared acknowledgement directly. Custom session
+overrides and expert calls still receive independently owned results.
 
 ```sh
 python3 scripts/run_godot_tests.py --godot "$editor" --seed 1701 \
   --suite res://tests/unit/test_driver.gd --filter parity
 ```
 
-The two-player parity case counts public acknowledgement results on Godot
-4.3 and 4.7.2. Frame 0 went from two results to zero. The first rollback at
-frame 3 went from six to zero. Across 14 steps the count went from 72 to zero.
-The expert path keeps one owned result per callback. Both paths still
-agree on ordered callbacks and canonical snapshots. The count covers only
-acknowledgement results.
+In a scratch copy, instrumentation in the public acknowledgement counted
+results for the built-in session on Godot 4.3 and 4.7.2. Frame 0 went from
+two results to zero. The first rollback at frame 3 went from six to zero.
+Across 14 steps the count went from 72 to zero. The parity case also checks
+custom session dispatch and owned expert results. Ordered callbacks and
+canonical snapshots agree on both paths.
 
 ## Local sample preflight
 
