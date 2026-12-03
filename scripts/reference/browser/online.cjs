@@ -8,6 +8,7 @@ const { instrument } = require('./webrtc.cjs');
 const { decodeRelayDelivery } = require('./native_relay_trace.cjs');
 const { instrumentRelayReconnect, runRelayReconnect } = require('./online_relay_reconnect.cjs');
 const { instrumentReplans, runOnlineReplans } = require('./online_replans.cjs');
+const { instrumentWideMesh, runWideMesh } = require('./online_wide_mesh.cjs');
 
 function delayedInputs() {
   window.fortressRestartFault = { armed: false, pressure: false, held: [], dropped: 0, pending: 0, reads: 0 };
@@ -122,9 +123,10 @@ async function registerOnlineInit(page, options) {
     (${instrument.toString()})(options);
     (${instrumentSockets.toString()})();
     (${delayedInputs.toString()})();
-    if (options.relayReconnect || options.onlineReplans) (${instrumentRelayReconnect.toString()})(${decodeRelayDelivery.toString()});
+    if (options.relayReconnect || options.onlineReplans || options.wideMesh) (${instrumentRelayReconnect.toString()})(${decodeRelayDelivery.toString()});
     if (options.onlineReplans) (${instrumentReplans.toString()})();
-    window.fortressWideRelay = options.relayReconnect && options.count === 8;
+    if (options.wideMesh) (${instrumentWideMesh.toString()})(options.count);
+    window.fortressDisableRenderLoop = (options.relayReconnect || options.wideMesh) && options.count === 8;
     window.fortressOnlineCorrupt = options.onlineCorrupt;
   `);
   await page.addInitScript(initialize, options);
@@ -367,9 +369,10 @@ async function main() {
   const corrupt = process.argv[4] === 'corrupt';
   const relayReconnect = process.argv[4] === 'relay-reconnect';
   const onlineReplans = process.argv[4] === 'replans';
+  const wideMesh = process.argv[4] === 'wide-mesh';
   const diagnostic = process.argv[5];
-  const playerCount = relayReconnect ? Number(process.argv[6]) : 2;
-  if (![2, 4, 8].includes(playerCount)) throw new Error('relay reconnect requires 2, 4 or 8 seats');
+  const playerCount = relayReconnect || wideMesh ? Number(process.argv[6]) : 2;
+  if (![2, 4, 8].includes(playerCount)) throw new Error('online witness requires 2, 4 or 8 seats');
   const errors = [];
   const logs = [];
   const { server, proxyPairs, proxy } = await createHost(root, endpoint, process.env.FORTRESS_TLS_CERT, process.env.FORTRESS_TLS_KEY);
@@ -411,8 +414,8 @@ async function main() {
   try {
     const launch = () => chromium.launch({ headless: true, timeout: 30000, executablePath: process.env.FORTRESS_CHROMIUM_EXECUTABLE,
       args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-background-timer-throttling'] });
-    // Keep isolated sockets and page state while sharing the software renderer's browser process at eight seats.
-    const wideBrowser = playerCount === 8 ? await launch() : null;
+    // Wide witnesses isolate page state and sockets while sharing a browser process.
+    const wideBrowser = playerCount === 8 || wideMesh ? await launch() : null;
     if (wideBrowser) browsers.push(wideBrowser);
     for (let index = 0; index < playerCount; index++) {
       const browser = wideBrowser ?? await launch();
@@ -434,13 +437,14 @@ async function main() {
       // Only the joiner corrupts its restored state, so the clean peer stays a healthy observer and the
       // desync between them is a certainty rather than a coincidence of two matching corruptions.
       await registerOnlineInit(page, { endpoint, count: playerCount, index, faults: false, corrupt: false,
-        defaultFactory: false, mixed: false, mixedDefault: false, disableFallback: false, onlineCorrupt: corrupt && index === 1, relayReconnect, onlineReplans });
+        defaultFactory: false, mixed: false, mixedDefault: false, disableFallback: false,
+        onlineCorrupt: corrupt && index === 1, relayReconnect, onlineReplans, wideMesh });
       pages.push(page);
       await page.goto(`https://127.0.0.1:${server.address().port}/index.html`);
       await wait(page, () => window.fortressOnlineReady === true);
     }
     const socketEndpoint = `wss://127.0.0.1:${server.address().port}/v3/ws`;
-    const gameplayRounds = relayReconnect || onlineReplans ? 0 : corrupt ? 1 : 5;
+    const gameplayRounds = relayReconnect || onlineReplans || wideMesh ? 0 : corrupt ? 1 : 5;
     for (let round = 0; round < gameplayRounds; round++) {
       await command(pages[0], 'create', { endpoint: socketEndpoint, name: 'Creator' });
       await wait(pages[0], () => window.fortressOnline.state === 'lobby' && window.fortressOnline.room !== '');
@@ -670,6 +674,8 @@ async function main() {
       result = { passed: true, ...await runOnlineReplans({ pages, socketEndpoint, command, wait, resourceCounts }) };
     } else if (relayReconnect) {
       result = await runRelayReconnect({ pages, proxyPairs, socketEndpoint, command, wait, resourceCounts });
+    } else if (wideMesh) {
+      result = await runWideMesh({ pages, socketEndpoint, command, wait, resourceCounts });
     } else {
       const viewer = corrupt ? null : await watchReplay(pages[1], command, rounds[0].replay_download, diagnostic, timings);
       const diagnostic_viewer = corrupt ? null : await inspectDiagnostic(pages[0], command, rounds[0].diagnostics[0].report, diagnostic, timings);

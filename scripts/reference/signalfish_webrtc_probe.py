@@ -609,7 +609,7 @@ def validate_restore_control(result, kind="corrupt"):
 def main():
     parser = ReceiptParser(description=__doc__, receipt='signalfish-webrtc.json',
                            variants={'--relay-reconnect': 'online-relay-reconnect.json', '--online-replans': 'online-replans.json',
-                                     '--online-example': 'online-example.json',
+                                     '--online-example': 'online-example.json', '--online-wide-mesh': 'online-wide-mesh.json',
                                      '--ice-failure': 'signalfish-webrtc-ice.json'})
     parser.add_argument('--server', type=Path, required=True)
     parser.add_argument('--server-source', type=Path, required=True)
@@ -624,6 +624,7 @@ def main():
     parser.add_argument('--online-example', action='store_true', help='export and drive the shipped two-player online example')
     parser.add_argument('--relay-reconnect', action='store_true', help='run the relay-only socket reconnect witness')
     parser.add_argument('--online-replans', action='store_true', help='exercise live routing plan changes in the shipped online example')
+    parser.add_argument('--online-wide-mesh', action='store_true', help='exercise four- and eight-seat mesh rooms in the shipped scene')
     parser.add_argument('--ice-failure', action='store_true', help='exercise the selected ICE route and its independent controls using local coturn')
     parser.add_argument('--ice-turn-protocol', choices=('udp', 'tcp'), help='browser connection to coturn for --ice-failure (default: udp)')
     parser.add_argument('--label', action='append', choices=LABELS + PHYSICAL_LABELS, help='transport witness label to run; the physical relay labels are opt-in')
@@ -631,9 +632,9 @@ def main():
     parser.add_argument('--performance', action='store_true', help='measure clean Chromium gameplay after eight warmup frames')
     parser.add_argument('--plan-replacement', choices=('roundtrip', 'offerer'), help='replace the live two-player plan while retaining its peer object')
     args = parser.parse_args()
-    if args.relay_reconnect and args.online_replans:
+    if sum((args.relay_reconnect, args.online_replans, args.online_wide_mesh)) > 1:
         parser.error('select one online witness')
-    if args.relay_reconnect or args.online_replans:
+    if args.relay_reconnect or args.online_replans or args.online_wide_mesh:
         args.online_example = True
     pair = PAIRS[args.browser_pair]
     if args.online_example and args.browser_pair != 'chromium':
@@ -783,6 +784,7 @@ def main():
         sources.update(online_example=ROOT / 'examples/online', offline_example=ROOT / 'examples/offline',
                        online_relay_browser=ROOT / 'scripts/reference/browser/online_relay_reconnect.cjs',
                        online_replans_browser=ROOT / 'scripts/reference/browser/online_replans.cjs',
+                       online_wide_mesh_browser=ROOT / 'scripts/reference/browser/online_wide_mesh.cjs',
                        integration_game=ROOT / 'examples/integration/game.gd', integration_game_uid=ROOT / 'examples/integration/game.gd.uid',
                        online_launcher=ROOT / 'scripts/reference/online_example_probe.py',
                        online_diagnostics=ROOT / 'scripts/reference/online_diagnostics.py',
@@ -799,6 +801,8 @@ def main():
             online_labels += tuple(f'relay-{count}{suffix}' for count in (2, 4, 8) for suffix in ('', '-events'))
         if args.online_replans or not args.relay_reconnect:
             online_labels += ('online-replans', 'online-replans-events')
+        if args.online_wide_mesh:
+            online_labels += tuple(f'online-mesh-{count}{suffix}' for count in (4, 8) for suffix in ('', '-events'))
         owned_logs.extend(f'{version}-{label}.log' for version in versions for label in online_labels)
         owned_logs.extend(f'{version}-online.png' for version in versions)
         owned_logs.extend(f'{version}-online-replay.frrp' for version in versions)
@@ -905,7 +909,7 @@ def main():
         port = local_port()
         if args.online_example:
             from online_install import server_config
-            config = server_config(server_source, port, max_players=8 if args.relay_reconnect else 2)
+            config = server_config(server_source, port, max_players=8 if args.relay_reconnect or args.online_wide_mesh else 2)
         config['port'] = port
         config['session'].update(default_topology='mesh', enable_webrtc=True, enable_direct=False, enable_ice_pregather=False, ice_servers=[])
         if args.relay_reconnect:
@@ -931,7 +935,8 @@ def main():
                         try:
                             record, executed_record = run_online(root, version, engine, sdk, sources, environment,
                                                                  args.output, certificate, tls_private_key, port, server,
-                                                                 relay_reconnect=args.relay_reconnect, online_replans=args.online_replans)
+                                                                 relay_reconnect=args.relay_reconnect, online_replans=args.online_replans,
+                                                                 wide_mesh=args.online_wide_mesh)
                         except Exception as error:
                             # A rejected run names the step that failed and how long it took.
                             receipt.write_text(json.dumps({'passed': False, 'failure': str(error),
@@ -1210,6 +1215,10 @@ def main():
         report['limits'] = ('A two-seat Chromium room consumes controlled relay plan deliveries around the actual server mesh plan. '
                             'The stock codec, signaling routes, binary relay, WebRTC channels and rollback sessions run normally. '
                             'The pinned server retains its original mesh plan throughout.')
+    if args.online_wide_mesh:
+        report['limits'] = ('Four- and eight-seat Chromium rooms use the shipped GDScript WebRTC scene. A physical unreliable channel closes. '
+                            'The selected pair uses binary relay while its replacement signaling waits, then returns to direct play. '
+                            'Healthy links carry fresh input directly through the cut. Queue samples cover SDK poll and scene tick boundaries.')
     receipt.write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps({'passed': report['passed'], 'results': str(receipt), 'engines': versions, 'runs': len(records)}))
     if not report['passed']:

@@ -3,6 +3,7 @@ extends RefCounted
 # Value: protects=online startup on relay; fails_when=the lobby rejects negotiated relay or waits forever for direct links; seam=production lobby and match
 const Fixture = preload("res://tests/unit/test_online_startup.gd")
 const Example = preload("res://tests/unit/test_online_example.gd")
+const Scene = preload("res://examples/online/online.tscn")
 const Lobby = preload("res://examples/online/lobby.gd")
 const Match = preload("res://examples/online/match.gd")
 const Simulation = preload("res://examples/offline/simulation.gd")
@@ -15,11 +16,13 @@ const GRACE_US: int = 3000000
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["ready_mesh", "relay_plan", "explicit_relay_fallback", "missing_links", "connection_deadline", "wide_relay", "live_replan"])
+	return PackedStringArray(["ready_mesh", "relay_plan", "explicit_relay_fallback", "mesh_room_sizes", "missing_links", "connection_deadline", "wide_relay", "live_replan"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
-	if name == "connection_deadline":
+	if name == "mesh_room_sizes":
+		_mesh_room_sizes(context)
+	elif name == "connection_deadline":
 		_connection_deadline(context)
 	elif name == "wide_relay":
 		_wide_relay(context)
@@ -69,6 +72,42 @@ class StartupMesh:
 class Player:
 	extends RefCounted
 	var id: String
+
+
+class SceneLobby:
+	extends Lobby
+
+	var sizes: PackedInt32Array = []
+	var profiles: PackedStringArray = []
+
+	func _connect_selected(_endpoint: String, _name: String, _code: String, _now_us: int, _backend: String, slots: int, route: String) -> Error:
+		player_count = slots
+		_requested_route = route
+		sizes.append(slots)
+		profiles.append(_room_game_name())
+		return OK
+
+
+# Value: protects=shipped WebRTC create and join controls; fails_when=the WebRTC profile silently requires two players; seam=online scene buttons and lobby admission
+func _mesh_room_sizes(context: RefCounted) -> void:
+	var node: Node = Scene.instantiate()
+	var lobby: SceneLobby = SceneLobby.new()
+	node.set("controller", lobby)
+	node.call("_ready")
+	var size: SpinBox = node.get("room_size")
+	context.equal(size.editable, true, "GDScript WebRTC player count is editable")
+	var create: Button = node.get("create_button")
+	var join: Button = node.get("join_button")
+	var room: LineEdit = node.get("room_code")
+	for players: int in range(2, 9):
+		size.value = players
+		create.pressed.emit()
+		room.text = "ROOM01"
+		join.pressed.emit()
+		var profile: String = "fortress-online-integer" if players == 2 else "fortress-online-integer-%d-mesh" % players
+		context.equal(lobby.sizes.slice(-2), PackedInt32Array([players, players]), "both operations use the selected size")
+		context.equal(lobby.profiles.slice(-2), PackedStringArray([profile, profile]), "room scope follows the mesh profile")
+	node.free()
 
 
 func _wide_relay(context: RefCounted) -> void:

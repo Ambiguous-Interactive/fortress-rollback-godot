@@ -2651,9 +2651,9 @@
       "review": null,
       "scopes": {
         "hot-join-configuration-guards": {
-          "applicability": "deferred",
+          "applicability": "excluded",
           "port_test_ids": [],
-          "rationale": "Only opt-in hot join changes admissible delay, prediction and save combinations. Reserved-slot activation belongs to #50.",
+          "rationale": "These cfg-gated guards apply to hosts serving hot join and to the dedicated joiner entry point. The supported fixed-roster profile excludes hot join, and the native extension builds without that feature. Reserved-slot activation belongs to #50.",
           "review": {
             "evidence": "docs/reference/session-configuration.md#feature-effects",
             "reviewer": "Codex",
@@ -2665,7 +2665,7 @@
             1748
           ],
           "source_sha256": "b88bb88dbbe584bc624317b0a786f12d75061b7c0512a42d6e389bf59fc86eb0",
-          "status": "deferred"
+          "status": "not-applicable"
         },
         "queue-headroom-and-prediction-cap": {
           "applicability": "divergent",

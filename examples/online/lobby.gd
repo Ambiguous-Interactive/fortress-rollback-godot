@@ -53,8 +53,8 @@ var _quiesced_for: PackedStringArray = []
 var _sending_departure_signal: bool = false
 
 
-func connect_room(endpoint: String, player_name: String, room: String, now_us: int) -> Error:
-	return _connect_selected(endpoint, player_name, room, now_us, "legacy", 2, "mesh")
+func connect_room(endpoint: String, player_name: String, room: String, now_us: int, slots: int = 2) -> Error:
+	return _connect_selected(endpoint, player_name, room, now_us, "legacy", slots, "mesh")
 
 
 func connect_relay_room(endpoint: String, player_name: String, room: String, now_us: int, slots: int) -> Error:
@@ -94,7 +94,7 @@ func _connect_room(endpoint: String, player_name: String, room: String, now_us: 
 			message = "SignalFish SDK is missing. See docs/online-example.md for installation."
 			return ERR_UNAVAILABLE
 	var socket_transport: RefCounted
-	if backend_choice == "native" or route == "relay" or OS.has_feature("web"):
+	if backend_choice == "native" or route == "relay" or slots > 2 or OS.has_feature("web"):
 		if not SocketTransport.is_available():
 			message = "The SignalFish SDK is missing its WebSocket transport."
 			return ERR_UNAVAILABLE
@@ -131,7 +131,7 @@ func _connect_room(endpoint: String, player_name: String, room: String, now_us: 
 	_config.set("game_data_format", "message_pack")
 	_config.set("decode_msgpack_payloads", false)
 	_config.set("auto_poll", false)
-	if backend_choice == "native" or route == "relay":
+	if backend_choice == "native" or route == "relay" or slots > 2:
 		# Budget for room-wide copies when a room uses the broadcast path.
 		_config.set("max_inbound_packets_per_poll", 256)
 	mesh.set("multiplayer_peer_factory", Multiplayer.create)
@@ -190,7 +190,9 @@ func room_code() -> String:
 func _room_game_name() -> String:
 	if backend == "native":
 		return _native_name
-	return "fortress-online-integer-%d-relay" % player_count if _requested_route == "relay" else "fortress-online-integer"
+	if _requested_route == "mesh" and player_count == 2:
+		return "fortress-online-integer"
+	return "fortress-online-integer-%d-%s" % [player_count, _requested_route]
 
 
 func ready() -> Error:

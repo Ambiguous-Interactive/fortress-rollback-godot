@@ -78,14 +78,16 @@ func _session(context: RefCounted) -> RefCounted:
 	return session
 
 
-func _predict(context: RefCounted, session: RefCounted, game: RefCounted) -> RefCounted:
+func _predict(context: RefCounted, session: RefCounted, game: RefCounted, confirmed_prefix: int = 0) -> RefCounted:
 	var driver: RefCounted = Driver.new(session, game)
+	for frame: int in range(confirmed_prefix):
+		context.equal(session.receive_input(1, frame, PackedByteArray([frame + 5])).code, Types.Code.OK, "deliver the confirmed prefix")
 	for frame: int in range(3):
 		var samples: Array[Driver.LocalInput] = [Driver.LocalInput.new(0, frame, PackedByteArray([frame + 2]))]
 		context.equal(driver.step(frame, samples).code, Types.Code.OK, "predict final host frames")
-	for frame: int in range(3):
+	for frame: int in range(confirmed_prefix, 3):
 		context.equal(session.receive_input(1, frame, PackedByteArray([frame + 5])).code, Types.Code.OK, "final actual inputs arrive")
-	context.equal(session.status().pending_rollback_frame, 0, "final history requires correction")
+	context.equal(session.status().pending_rollback_frame, confirmed_prefix, "final history requires correction")
 	return driver
 
 
@@ -155,18 +157,25 @@ func _staged_sample(context: RefCounted) -> void:
 	context.equal(session.scheduled_local_input(0).code, Types.Code.MISSING_LOCAL_INPUT, "ordinary advance clears sample")
 
 
+# Value: protects=failed correction keeps the already finalized prefix; fails_when=callback failure exposes the unrepaired tail;
+# why_new=a stopped session no longer has an active request to block exports; seam=none
 func _failures(context: RefCounted) -> void:
 	for kind: int in [Types.Kind.LOAD, Types.Kind.SAVE, Types.Kind.ADVANCE]:
 		var session: RefCounted = _session(context)
 		var game: RefCounted = Fixture.Game.new()
-		var driver: RefCounted = _predict(context, session, game)
+		var driver: RefCounted = _predict(context, session, game, 1)
+		context.equal(driver.confirmed_inputs(1) == null, true, "the pending correction hides the affected row")
 		game.fail_kind = kind
 		var failed: RefCounted = driver.recover(3)
 		context.equal(failed.code, Types.Code.CALLBACK_FAILED, "recovery callback failure stops")
 		context.equal(failed.get("failure_kind"), kind, "recovery identifies the failed ordered callback")
 		context.equal(session.status().lifecycle, Types.Lifecycle.TERMINATED, "failed recovery is terminal")
 		context.equal(driver.recover(4).code, Types.Code.TERMINATED, "failed recovery cannot resume")
-		context.equal(session.replay().frame_count(), 0, "failed repair publishes no recording")
+		context.equal(session.status().pending_rollback_frame, 1, "terminal recovery keeps the correction boundary")
+		context.equal(driver.confirmed_inputs(1) == null, true, "the driver withholds the failed correction")
+		context.equal(session.confirmed_inputs(2) == null, true, "the expert API withholds later affected rows")
+		context.equal(driver.confirmed_inputs(0).read(1).bytes, PackedByteArray([5]), "the driver preserves the original confirmed prefix")
+		context.equal(session.replay().frame_count(), 1, "the recording and finalized row export agree")
 	context.equal(Driver.new().recover(0).code, Types.Code.NOT_CONFIGURED, "unconfigured recovery")
 
 
@@ -212,8 +221,16 @@ func _expert_parity(context: RefCounted) -> void:
 	manual_game.trace.clear()
 	driver_game.trace.clear()
 	var alternate: RefCounted = Driver.new(manual, manual_game)
+	var identity: PackedByteArray = PackedByteArray()
+	identity.resize(32)
+	var publisher: Publisher = Publisher.new()
+	context.equal(publisher.configure(manual, identity, _key(), _digest(), 128), Types.Code.OK, "spectator publisher observes the manual host")
+	context.equal(publisher.finish_host(), Types.Code.PREDICTION_STALL, "spectator end waits for the pending repair")
 	var advance: RefCounted = manual.begin_recovery()
 	context.equal(advance.code, Types.Code.READY, "expert recovery opens shared batch")
+	context.equal(manual.status().pending_rollback_frame, 0, "outstanding manual work preserves the correction boundary")
+	context.equal(manual.confirmed_inputs(0) == null, true, "outstanding manual work withholds the uncorrected row")
+	context.equal(publisher.finish_host(), Types.Code.BUSY, "spectator end preserves expert ownership")
 	context.equal(driver.recover(3).code, Types.Code.OK, "driver recovery")
 	var pending: RefCounted = advance.batch.next_request()
 	context.equal(alternate.recover(3).code, Types.Code.BUSY, "external batch remains caller-owned")
@@ -234,6 +251,10 @@ func _expert_parity(context: RefCounted) -> void:
 		else:
 			ok = manual_game.simulate_frame(request.frame, request.inputs)
 		context.equal(manual.complete_request(request.batch_id, request.request_id, ok, checksum).code, Types.Code.OK, "expert callback acknowledged")
+	context.equal(manual.status().pending_rollback_frame, -1, "successful acknowledgement clears the correction boundary")
+	context.equal(manual.confirmed_inputs(0).read(1).bytes, PackedByteArray([5]), "successful expert recovery releases the corrected row")
+	context.equal(driver.confirmed_inputs(0).read(1).bytes, PackedByteArray([5]), "successful driver recovery releases the corrected row")
+	context.equal(publisher.finish_host(), Types.Code.OK, "spectator end accepts the repaired stream")
 	context.equal(manual_game.trace, driver_game.trace, "identical expert/driver request sequence")
 	context.equal(manual_game.value, driver_game.value, "identical expert/driver final state")
 	context.equal(manual.replay().to_bytes(), driven.replay().to_bytes(), "identical finalized recording")
@@ -247,6 +268,7 @@ func _matching_tail(context: RefCounted) -> void:
 	context.equal(driver.step(0, samples).code, Types.Code.OK, "predict neutral remote")
 	context.equal(session.receive_input(1, 0, PackedByteArray([0])).code, Types.Code.OK, "matching late actual")
 	context.equal(session.status().pending_rollback_frame, -1, "matching input needs no repair")
+	context.equal(driver.confirmed_inputs(0).read(1).bytes, PackedByteArray([0]), "matching actual input immediately finalizes the row")
 	game.trace.clear()
 	context.equal(driver.recover(1).code, Types.Code.OK, "finalize matching late input")
 	context.equal(game.trace.is_empty(), true, "matching tail invokes no callback")
