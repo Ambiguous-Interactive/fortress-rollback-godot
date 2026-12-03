@@ -1212,8 +1212,8 @@ def run_wide_mesh(browser, environment, output, version, timings):
     return rooms
 
 
-def validate_promotion_room(phases, teardown, original, release=None):
-    if any(len(peers) != 2 for peers in (*phases, teardown, original)) or (release is not None and len(release) != 2):
+def validate_promotion_room(phases, teardown, original, release=None, fences=None):
+    if any(len(peers) != 2 for peers in (*phases, teardown, original)):
         raise ValueError('promotion evidence is missing a browser seat')
     promoted = release is not None
     phases = [sorted(peers, key=lambda peer: peer['slot']) for peers in phases]
@@ -1223,9 +1223,19 @@ def validate_promotion_room(phases, teardown, original, release=None):
     if [peer['slot'] for peer in original] != [0, 1]:
         raise ValueError('promotion original input owners do not match both seats')
     if promoted:
+        if len(release) != 2 or fences is None or len(fences) != 2:
+            raise ValueError('promotion evidence is missing a release frontier')
         release = sorted(release, key=lambda peer: peer['slot'])
-        if [peer['slot'] for peer in release] != [0, 1]:
+        fences = sorted(fences, key=lambda peer: peer['slot'])
+        if any([peer['slot'] for peer in rows] != [0, 1] for rows in (release, fences)):
             raise ValueError('promotion release frontiers do not match both seats')
+        for slot, fence in enumerate(fences):
+            submitted = release[1 - slot]['submitted']
+            admitted = fence['admitted']
+            if (type(submitted) is not int or type(admitted) is not int or admitted < -1
+                    or not len(phases[1][1 - slot]['inputs']) - 1 <= submitted < len(final[1 - slot]['inputs']) - 1
+                    or fence['frame'] != max(submitted, admitted)):
+                raise ValueError('promotion relay fence omitted inputs admitted before signaling release')
     expected = expected_states(histories, min(map(len, histories)))
     owners = [dict(peer, inputs=history) for peer, history in zip(final, histories, strict=True)]
     roster = {peer['uuid'].replace('-', ''): peer for peer in owners}
@@ -1241,13 +1251,19 @@ def validate_promotion_room(phases, teardown, original, release=None):
     for peers in phases:
         frontier = min(peer['confirmed'] for peer in peers)
         shared = peers[0]['snapshots'].keys() & peers[1]['snapshots'].keys()
+        if promoted and peers is final:
+            shared_frontier = max(shared_frontier, *(fence['frame'] for fence in fences))
         if sum(shared_frontier < int(frame) < frontier for frame in shared) < 8:
             raise ValueError('promotion lacks common confirmed frames on both seats')
         shared_frontier = frontier
     for slot, (stages, closed) in enumerate(zip(zip(*phases, strict=True), teardown, strict=True)):
         first, last = stages[0], stages[-1]
-        if any(peer['inputs'] != histories[slot][:len(peer['inputs'])] for peer in stages):
-            raise ValueError('promotion changed a previously submitted input prefix')
+        prior_length = 0
+        for peer in stages:
+            prefix = peer['inputs']
+            if len(prefix) < prior_length or not peer['confirmed'] < len(prefix) or prefix != histories[slot][:len(prefix)]:
+                raise ValueError('promotion changed or truncated a previously submitted input prefix')
+            prior_length = len(prefix)
         identity = ('room', 'room_id', 'slot', 'uuid', 'session_id', 'game_lifetime', 'epoch_us', 'socket_index')
         if (any(any(peer[key] != first[key] for key in identity)
                 or peer['state'] != 'playing' or peer['failure'] or peer['terminal_reason'] != 0 or peer['socket_open'] is not True
@@ -1278,13 +1294,11 @@ def validate_promotion_room(phases, teardown, original, release=None):
                     or first['channels'] != 0 or last['channels'] != 3):
                 raise ValueError('promotion did not apply a fresh server mesh plan')
             initiators.append(plan['peers'][0]['initiate'])
-            submitted = release[1 - slot]['submitted']
-            if (type(submitted) is not int or not len(phases[1][1 - slot]['inputs']) - 1 <= submitted < len(final[1 - slot]['inputs']) - 1
-                    or last['relay_block_after'] != submitted or any(peer['relay_block_after'] is not None for peer in stages[:-1])
-                    or last['confirmed'] <= submitted):
+            fenced = fences[slot]['frame']
+            if last['relay_block_after'] != fenced or any(peer['relay_block_after'] is not None for peer in stages[:-1]):
                 raise ValueError('promotion did not confirm new inputs with relay fenced at release')
             start, count = validate_held_input(last['direct_wire'], donor, donor, minimum_inputs=24)
-            if start > last['confirmed'] or start + count <= submitted + 1:
+            if start > last['confirmed'] or start + count <= fenced + 1:
                 raise ValueError('mesh did not carry new original input beyond the release frontier')
             relay_stage = warming
             donor_boundary = phases[1][1 - slot]['mesh_boundary']
@@ -1337,7 +1351,8 @@ def validate_online_promotion(result):
     if result.get('passed') is not True or result.get('errors') != []:
         raise ValueError('online promotion browser flow failed')
     return (validate_promotion_room([result['beforeRefusal'], result['refused']], result['refusedTeardown'], result['refusedInputs'])
-            + validate_promotion_room([result['initial'], result['warming'], result['direct']], result['teardown'], result['directInputs'], result['release']))
+            + validate_promotion_room([result['initial'], result['warming'], result['direct']], result['teardown'], result['directInputs'],
+                                      result['release'], result['fences']))
 
 
 def run_online_promotion(browser, environment, output, version, timings):
@@ -1379,10 +1394,12 @@ def run_online_promotion(browser, environment, output, version, timings):
             ('disjoint_history', 'common confirmed frames on both seats', remove_shared_frames),
             ('missing_correction', 'recapture the corrected prediction boundary', omit_corrected_frame),
             ('pre_plan_relay', 'did not carry new original relay input', relay_from_before_plan),
-            ('rewritten_original_prefix', 'changed a previously submitted input prefix', rewrite_original_prefix),
+            ('rewritten_original_prefix', 'changed or truncated a previously submitted input prefix', rewrite_original_prefix),
             ('pre_release_direct', 'beyond the release frontier', direct_before_release),
             ('unfenced_post_release_relay', 'with relay fenced at release',
              lambda sample: sample['direct'][0].update(relay_block_after=None)),
+            ('relay_admitted_before_fence', 'omitted inputs admitted before signaling release',
+             lambda sample: sample['fences'][0].update(admitted=sample['fences'][0]['frame'] + 1)),
         )
         rejected = []
         for name, reason, mutate in controls:

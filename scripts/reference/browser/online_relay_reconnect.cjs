@@ -5,7 +5,8 @@ const { boundedRoom } = require('./webrtc_watchdog.cjs');
 function instrumentRelayReconnect(decodeDelivery) {
   const socketType = window.WebSocket;
   const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-  const gate = { hold: false, held: [], captured: null, captureAfterFrame: -1, discardAfterFrame: null, bySender: {}, bypass: false, deliveries: 0 };
+  const gate = { hold: false, held: [], captured: null, captureAfterFrame: -1, discardAfterFrame: null, admittedThroughFrame: -1,
+    bySender: {}, bypass: false, deliveries: 0 };
   window.fortressRelayReconnect = gate;
   gate.deliver = (socket, carrier) => {
     const bytes = Uint8Array.from(carrier.match(/../g), value => parseInt(value, 16));
@@ -31,6 +32,7 @@ function instrumentRelayReconnect(decodeDelivery) {
   window.WebSocket = new Proxy(socketType, {
     construct(target, args, type) {
       const socket = Reflect.construct(target, args, type);
+      gate.admittedThroughFrame = -1;
       socket.addEventListener('message', event => {
         if (gate.bypass || !(event.data instanceof ArrayBuffer)) return;
         const room = window.fortressOnline;
@@ -54,7 +56,10 @@ function instrumentRelayReconnect(decodeDelivery) {
         if (end > gate.captureAfterFrame + 1) gate.captured ??= row;
         gate.bySender[row.from] ??= row;
         gate.deliveries++;
-        if (!gate.hold) return;
+        if (!gate.hold) {
+          gate.admittedThroughFrame = Math.max(gate.admittedThroughFrame, end - 1);
+          return;
+        }
         event.stopImmediatePropagation();
         if (gate.held.length === 128) throw new Error('relay input hold exhausted');
         gate.held.push({ socket, from: row.from, carrier: row.carrier, start, end });

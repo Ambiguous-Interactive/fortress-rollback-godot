@@ -191,17 +191,21 @@ async function runOnlinePromotion({ pages, endpoint, socketEndpoint, command, wa
     const { slot, inputs } = window.fortressOnline;
     return { slot, submitted: inputs.length - 1 };
   }));
-  await all((page, index) => page.evaluate(frame => {
+  const fences = await all((page, index) => page.evaluate(submitted => {
+    const relay = window.fortressRelayReconnect;
+    const admitted = relay.admittedThroughFrame;
+    const frame = Math.max(submitted, admitted);
     window.fortressMeshPromotion.directAfterFrame = frame;
-    window.fortressRelayReconnect.discardAfterFrame = frame;
+    relay.discardAfterFrame = frame;
     window.fortressMeshPromotion.releaseSignals();
+    return { slot: window.fortressOnline.slot, admitted, frame };
   }, release[1 - index].submitted));
-  await confirm(Math.max(...release.map(peer => peer.submitted)) + 36, 'mesh');
+  await confirm(Math.max(...fences.map(peer => peer.frame)) + 36, 'mesh');
   await all(page => wait(page, () => !!window.fortressMeshPromotion.direct));
   const direct = await observe();
   const directInputs = await originalInputs();
   const teardown = await leave();
-  return { passed: true, beforeRefusal, refused, refusedInputs, refusedTeardown, initial, warming, release, direct, directInputs, teardown };
+  return { passed: true, beforeRefusal, refused, refusedInputs, refusedTeardown, initial, warming, release, fences, direct, directInputs, teardown };
 }
 
 module.exports = { instrumentPromotion,
