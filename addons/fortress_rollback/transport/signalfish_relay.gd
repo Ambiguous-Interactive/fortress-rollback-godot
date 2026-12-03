@@ -274,9 +274,6 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 				result.send_blocked_at = buffered
 				result.code = Code.BACKPRESSURE
 				break
-			result.code = _gate()
-			if result.code != Code.OK:
-				break
 			var bytes: PackedByteArray = pending.envelope.duplicate()
 			var sent: Error = client.call("send_game_data_binary_to", pending.recipient, bytes) if _addressed_active \
 				else client.call("send_game_data_binary", bytes)

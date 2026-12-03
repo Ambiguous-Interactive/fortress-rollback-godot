@@ -716,6 +716,22 @@ func _addressed_reentry(context: RefCounted) -> void:
 	context.equal(fixture.relay.status().pending_packets, 1, "the frame stays owned under the new budget")
 	_destroy(fixture)
 
+	client = AddressedClient.new()
+	fixture = _addressed_fixture(context, client, complete, _addressed_controls(), true)
+	packets = [_packet(fixture, 13), _packet(fixture, 14)]
+	context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.OK, "own two frames before checking send order")
+	var config: SDKConfig = fixture.config
+	var schedule_budget_change: Callable = func() -> void:
+		client.on_identity = func() -> void: config.max_buffered_bytes = frame - 1
+	client.transport.on_buffered = func() -> void: client.on_identity = schedule_budget_change
+	client.on_send = func() -> void:
+		context.equal(config.max_buffered_bytes >= frame, true, "no callback invalidates the byte budget before the SDK send")
+	var ordered: Relay.Result = fixture.relay.poll(0)
+	context.equal(ordered.sent, 1, "the SDK accepts the first frame under its valid budget")
+	context.equal(ordered.code, Relay.Code.BACKPRESSURE, "the reduced budget holds the second frame")
+	context.equal(fixture.relay.status().pending_packets, 1, "the second frame remains owned")
+	_destroy(fixture)
+
 
 class Client:
 	extends Fixtures.FakeClient
