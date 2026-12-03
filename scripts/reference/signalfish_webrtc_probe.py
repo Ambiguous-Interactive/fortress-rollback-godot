@@ -609,8 +609,8 @@ def validate_restore_control(result, kind="corrupt"):
 def main():
     parser = ReceiptParser(description=__doc__, receipt='signalfish-webrtc.json',
                            variants={'--relay-reconnect': 'online-relay-reconnect.json', '--online-replans': 'online-replans.json',
-                                     '--online-example': 'online-example.json', '--online-wide-mesh': 'online-wide-mesh.json',
-                                     '--online-promotion': 'online-promotion.json',
+                                     '--online-wide-mesh': 'online-wide-mesh.json', '--online-promotion': 'online-promotion.json',
+                                     '--online-example': 'online-example.json',
                                      '--ice-failure': 'signalfish-webrtc-ice.json'})
     parser.add_argument('--server', type=Path, required=True)
     parser.add_argument('--server-source', type=Path, required=True)
@@ -805,7 +805,7 @@ def main():
             online_labels += tuple(f'relay-{count}{suffix}' for count in (2, 4, 8) for suffix in ('', '-events'))
         if args.online_replans or not args.relay_reconnect:
             online_labels += ('online-replans', 'online-replans-events')
-        if args.online_promotion:
+        if args.online_promotion or not any(focused_online):
             online_labels += ('online-promotion', 'online-promotion-events')
         if args.online_wide_mesh:
             online_labels += tuple(f'online-mesh-{count}{suffix}' for count in (4, 8) for suffix in ('', '-events'))
@@ -1202,7 +1202,7 @@ def main():
                             'actual rollback, suspension/expiry and pre-Leave RTC/WebSocket closure. Both signaling socket pairs '
                             'are cut during gameplay. The owned server then exits with SIGKILL and restarts on the same endpoint; '
                             'a fifth room establishes a new identity and corrected gameplay after delayed old-room inputs. '
-                            'A separate room exercises live client routing changes around the real server mesh plan. '
+                            'Separate rooms exercise controlled routing changes and a server-issued relay-to-mesh promotion. '
                             'Local ICE and injected input delivery delay/send pressure; no WAN/NAT/TURN, other browser, transparent reconnect '
                             'or ICE restoration claim.')
     if args.ice_failure:

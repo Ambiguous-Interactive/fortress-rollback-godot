@@ -1456,13 +1456,15 @@ def run_online(root, version, engine, sdk, sources, environment, output, certifi
         else:
             raise ValueError('online example accepted altered restored game state')
     replan = run_online_replans(browser, environment, output, version, timings)
+    promotion = run_online_promotion(browser, environment, output, version, timings)
+    server.verify_live()
     if (inventory(executed) != frozen or inventory({'export': export}) != exported
             or inventory({'export': documented_export}) != documented_inventory):
         raise ValueError('online example executed sources changed')
     print(f'online {version} steps: ' + ', '.join(f'{step["step"]}={step["elapsed_us"]}us' for step in timings.steps),
           file=sys.stderr, flush=True)
     host_capacity.release()
-    return ({'engine': actual, 'command': clean_command, 'result': result, 'steps': timings.summary(), 'replans': replan,
+    return ({'engine': actual, 'command': clean_command, 'result': result, 'steps': timings.summary(), 'replans': replan, 'promotion': promotion,
              'diagnostic_reproduction': {'command': diagnostic_command, 'result': diagnostic_result},
              'clean_install': {'install_command': install_command, 'sdk_command': sdk_command, 'no_sdk_command': no_sdk_command,
                                'import_commands': [command + ['--editor', '--quit']],
