@@ -233,9 +233,11 @@ func addressed_binary_revision(client: Object, membership: Membership) -> int:
 	return result.lifetime_revision if result.addressed else -1
 
 
-## Relay queues belong to one attachment. A new plan can change its delivery authority.
-func relay_status(client: Object, membership: Membership) -> Dictionary:
-	var result: Dictionary = status()
+## Relay queues belong to one attachment. Read the recorded state after SDK getters return.
+func relay_status(client: Object, membership: Membership, observe_sdk: bool = true) -> Dictionary:
+	if observe_sdk:
+		_check_lifetime()
+	var result: Dictionary = _status_snapshot()
 	var bound: bool = _client != null and _client.get_ref() == client and _membership == membership
 	result["attachment_revision"] = _attachment_revision if bound else -1
 	result["addressed"] = result.attachment_revision >= 0 and not _addressed_peers.is_empty()
@@ -266,6 +268,10 @@ func _validated_addressed_peers(value: Variant) -> Dictionary:
 
 func status() -> Dictionary:
 	_check_lifetime()
+	return _status_snapshot()
+
+
+func _status_snapshot() -> Dictionary:
 	var result: Dictionary = _state.duplicate(true)
 	result["lifetime_revision"] = _lifetime_revision
 	return result

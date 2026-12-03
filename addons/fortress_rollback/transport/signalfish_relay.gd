@@ -216,32 +216,28 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 		if result.code != Code.OK:
 			break
 		if _peer != null:
-			result.peer_code = _adapter.receive_relay(_peer, incoming.payload, incoming.sender, now_us, _receive_token)
+			result.peer_code = _membership.receive(_peer, incoming.payload, incoming.sender, now_us, _receive_token)
 		else:
 			result.peer_code = _receive_packet.call(incoming.sender, incoming.payload.duplicate())
-			result.code = _gate()
-			if result.code != Code.OK:
-				break
+		if result.peer_code == I.Code.OK:
+			_consume_incoming()
+			result.received += 1
+		result.code = _gate(_peer == null)
+		if result.code != Code.OK:
+			break
+		if result.peer_code == I.Code.OK:
+			continue
 		if result.peer_code in [I.Code.WRONG_SOURCE, I.Code.WRONG_CONNECTION]:
 			_rejected += 1
-			_received.pop_front()
-			_received_bytes -= incoming.payload.size() + Envelope.HEADER_BYTES
-			_receive_token = null
-			_receive_token_ready = false
+			_consume_incoming()
 			continue
-		if result.peer_code != I.Code.OK:
-			# Event-capacity pressure can commit termination; only a live peer can retry.
-			if result.peer_code == I.Code.BACKPRESSURE and (_peer == null or _peer.status().lifecycle == S.Lifecycle.RUNNING):
-				result.code = Code.BACKPRESSURE
-				break
-			result.code = Code.PEER_FAILURE
-			_failure = result.code
+		# Event-capacity pressure can commit termination. Only a live peer can retry.
+		if result.peer_code == I.Code.BACKPRESSURE and (_peer == null or _peer.status().lifecycle == S.Lifecycle.RUNNING):
+			result.code = Code.BACKPRESSURE
 			break
-		_received.pop_front()
-		_received_bytes -= incoming.payload.size() + Envelope.HEADER_BYTES
-		_receive_token = null
-		_receive_token_ready = false
-		result.received += 1
+		result.code = Code.PEER_FAILURE
+		_failure = result.code
+		break
 	result.receive_blocked = result.code == Code.BACKPRESSURE
 	if result.code in [Code.OK, Code.BACKPRESSURE]:
 		for _index: int in mini(_options.max_sends_per_poll, _pending.size()):
@@ -258,18 +254,21 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 			result.code = _gate()
 			if result.code != Code.OK:
 				break
+			var config: Object = _sdk_config.get_ref()
+			if not is_instance_valid(config):
+				result.code = Code.INCOMPATIBLE_MODE
+				break
+			var socket_budget: int = mini(_options.max_socket_buffered_bytes, config.get("max_buffered_bytes"))
 			var current_transport: Object = client.get("transport") if is_instance_valid(client) else null
+			result.code = _gate(false)
+			if result.code != Code.OK:
+				break
 			if not is_instance_valid(transport) or current_transport != transport:
 				_failure = Code.SDK_FAILURE
 				result.code = _failure
 				break
 			var pending: Outgoing = _pending[0]
 			var send_size: int = pending.envelope.size() + _wire_overhead
-			var config: Object = _sdk_config.get_ref()
-			if not is_instance_valid(config):
-				result.code = Code.INCOMPATIBLE_MODE
-				break
-			var socket_budget: int = mini(_options.max_socket_buffered_bytes, config.get("max_buffered_bytes"))
 			if _web_socket_budget > 0:
 				socket_budget = mini(socket_budget, _web_socket_budget)
 			if buffered < 0 or socket_budget < send_size or buffered > socket_budget - send_size:
@@ -305,6 +304,13 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 		result.code = Code.WRONG_STATE
 		detach()
 	return result
+
+
+func _consume_incoming() -> void:
+	var incoming: Incoming = _received.pop_front()
+	_received_bytes -= incoming.payload.size() + Envelope.HEADER_BYTES
+	_receive_token = null
+	_receive_token_ready = false
 
 
 ## True when the last poll took nothing off the wire, sent nothing and holds no queued work.
@@ -414,7 +420,7 @@ func _on_binary(from_uuid: String, encoding: int, bytes: PackedByteArray) -> voi
 	_last_receive = Code.OK
 
 
-func _gate() -> int:
+func _gate(observe_sdk: bool = true) -> int:
 	if _client == null:
 		return Code.WRONG_STATE
 	if _failure != Code.OK:
@@ -423,9 +429,11 @@ func _gate() -> int:
 	var adapter: Adapter = _adapter
 	var client: Object = binding.get_ref()
 	var config: Object = _sdk_config.get_ref()
-	if not is_instance_valid(client) or not is_instance_valid(config) or not _raw_mode(config) or config.get("max_inbound_packets_per_poll") > 4096:
+	if not is_instance_valid(client) or not is_instance_valid(config):
 		return Code.INCOMPATIBLE_MODE
-	var state: Dictionary = adapter.relay_status(client, _membership)
+	if observe_sdk and (not _raw_mode(config) or config.get("max_inbound_packets_per_poll") > 4096):
+		return Code.INCOMPATIBLE_MODE
+	var state: Dictionary = adapter.relay_status(client, _membership, observe_sdk)
 	if _client != binding:
 		return Code.WRONG_STATE
 	if _failure != Code.OK:

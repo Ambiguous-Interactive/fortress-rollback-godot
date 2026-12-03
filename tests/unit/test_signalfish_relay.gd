@@ -423,6 +423,7 @@ func _overflow(context: RefCounted) -> void:
 	context.equal(fixture.relay.status().receive_overflow.packets, 1, "status owns the returned overflow receipt")
 	_destroy(fixture)
 	_overflow_during_detach(context)
+	_receive_then_detach(context)
 
 
 func _overflow_during_detach(context: RefCounted) -> void:
@@ -441,6 +442,40 @@ func _overflow_during_detach(context: RefCounted) -> void:
 	context.equal(result.received, 0, "a detached attachment cannot consume queued input")
 	context.equal(fixture.relay.status().received_packets, 1, "the packet remains owned until relay detach")
 	_destroy(fixture)
+
+
+func _receive_then_detach(context: RefCounted) -> void:
+	for accepted: bool in [false, true]:
+		var client: AddressedClient = AddressedClient.new()
+		var controls: Relay.Options = _addressed_controls()
+		controls.max_received_packets = 1
+		controls.max_receives_per_poll = 1
+		var fixture: Dictionary = _addressed_fixture(context, client, null, controls)
+		var relay: Relay = fixture.relay
+		var peer: ReceivingPeer = ReceivingPeer.new()
+		relay.detach()
+		context.equal(relay.configure(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, peer, controls), Relay.Code.OK, "configure a peer receiver")
+		var envelope: PackedByteArray = Envelope.encode(fixture.membership.handshake_message().session_id, V, U, PackedByteArray([1]))
+		client.game_data_binary_received.emit(V, 1, envelope)
+		peer.on_receive = func() -> void:
+			client.game_data_binary_received.emit(V, 1, envelope)
+			fixture.adapter.detach()
+		peer.result_code = I.Code.OK if accepted else I.Code.INVALID_ARGUMENT
+		var result: Relay.Result = relay.poll(0)
+		context.equal(result.code, Relay.Code.RECEIVE_OVERFLOW, "peer delivery preserves the first failure")
+		context.equal(result.received, int(accepted), "account for actual peer acceptance before stopping")
+		context.equal(relay.status().received_packets, int(not accepted), "retain only unaccepted input for diagnostics")
+		_destroy(fixture)
+
+
+class ReceivingPeer:
+	extends Peer
+	var on_receive: Callable
+	var result_code: int
+
+	func receive(_packet: Variant, _attributed_sender: Variant, _now_us: Variant, _next_token: Variant = null) -> int:
+		on_receive.call()
+		return result_code
 
 
 # Value: protects=idle relay service batches; fails_when=refused frames look like an empty wire; why_new=the SDK hands frames over between polls; seam=SDK public signal
@@ -805,12 +840,45 @@ func _addressed_reentry(context: RefCounted) -> void:
 	context.equal(ordered.code, Relay.Code.BACKPRESSURE, "the reduced budget holds the second frame")
 	context.equal(fixture.relay.status().pending_packets, 1, "the second frame remains owned")
 	_destroy(fixture)
+	_send_lifetime_getters(context)
+
+
+func _send_lifetime_getters(context: RefCounted) -> void:
+	var complete: Array = [{"player_id": V, "epoch": 2}, {"player_id": W, "epoch": 3}]
+	for transport_getter: bool in [false, true]:
+		var client: AddressedClient = AddressedClient.new()
+		var fixture: Dictionary = _addressed_fixture(context, client, complete, _addressed_controls(), true)
+		var adapter: Adapter = fixture.adapter
+		var relay: Relay = fixture.relay
+		var packets: Array[Peer.Packet] = [_packet(fixture, 14)]
+		context.equal(relay.enqueue_batch(packets), Relay.Code.OK, "queue output before the late getter")
+		var replace: Callable = func() -> void:
+			adapter.detach()
+			context.equal(adapter.attach(client, fixture.mesh, fixture.membership, true), OK, "reattach during the getter")
+			client.session_plan.emit(fixture.plan)
+		if transport_getter:
+			client.transport.on_buffered = func() -> void: client.on_transport_read = replace
+		else:
+			fixture.config.on_buffered_limit = replace
+		var result: Relay.Result = relay.poll(0)
+		context.equal(result.code, Relay.Code.WRONG_STATE, "late getter cannot authorize a replacement attachment")
+		context.equal(result.sent, 0, "the late getter cannot send queued bytes")
+		context.equal(relay.status().pending_packets, 1, "retain the unsent packet until cleanup")
+		context.equal(client.attempts.size() + client.sent.size(), 0, "no SDK send after late getter replacement")
+		_destroy(fixture)
 
 
 class Client:
 	extends Fixtures.FakeClient
 	signal game_data_binary_received(from_uuid: String, encoding: int, bytes: PackedByteArray)
-	var transport: Transport = Transport.new()
+	var on_transport_read: Callable
+	var transport: Transport = Transport.new():
+		get:
+			if on_transport_read.is_valid():
+				var callback: Callable = on_transport_read
+				on_transport_read = Callable()
+				callback.call()
+			return transport
 	var busy: bool = false
 	var sent: Array[PackedByteArray] = []
 
@@ -870,7 +938,14 @@ class SDKConfig:
 	var game_data_format: String = "message_pack"
 	var decode_msgpack_payloads: bool = false
 	var max_inbound_packets_per_poll: int = 2
-	var max_buffered_bytes: int = 1024
+	var on_buffered_limit: Callable
+	var max_buffered_bytes: int = 1024:
+		get:
+			if on_buffered_limit.is_valid():
+				var callback: Callable = on_buffered_limit
+				on_buffered_limit = Callable()
+				callback.call()
+			return max_buffered_bytes
 	var max_outbound_frame_bytes: int = 1024
 	var max_inbound_frame_bytes: int = 4096
 
