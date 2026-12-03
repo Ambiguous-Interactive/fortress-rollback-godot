@@ -29,6 +29,24 @@ python3 scripts/reference/run.py --setup-rust
 python3 scripts/reference/godot_smoke.py
 ```
 
+If you used the previous SDK and server pins in this checkout, move their
+fixed-name archives aside before fetching the new pins. Run this from the
+repository root with network access.
+
+```sh
+if [ -d .cache/reference/downloads ]; then
+  previous=$(mktemp -d .cache/reference/previous-pins.XXXXXX)
+  for archive in sdk server; do
+    path=".cache/reference/downloads/$archive.tar.gz"
+    if [ -f "$path" ]; then mv "$path" "$previous/"; fi
+  done
+fi
+python3 scripts/reference/fetch.py
+```
+
+The fetch verifies SHA-256 against the current manifest. Keep the old
+archives in the separate directory if you need to reproduce earlier pins.
+
 The Rust runner selects five cases, runs each twice, verifies completed nonempty
 passing test identities/counts, and stores JSON and raw logs in
 `.cache/reference/results`. Each invocation deletes its prior report and owned
@@ -200,9 +218,28 @@ Then run
 and include the generated bundle. `make test-oracle` checks the fingerprint
 and the full mesh and lifecycle inventory.
 
+### SignalFish server archive review
+
+Server `fc75b0e0` adds an explicit relay-to-mesh promotion for finalized
+rooms. Native relay gameplay passed at two, four, and eight seats on both
+Godot pins. The archive review records the production paths and controls.
+[Archive report](pin-reviews/server-fc75b0e0622a39d5b1536aae5729b969c18d53ce.json) ·
+[Path evidence](pin-reviews/signalfish-promotion-evidence.md)
+
 ### SignalFish SDK archive review
 
-Keep the SDK pin at `a634bf7ee3c19fd81eb66eec56e089f963670d86` after reviewing
+The [current manifest](pins.json) selects the SDK with a v3 promotion request
+and correlated decision. The online browser matrix exercises the decision
+and keeps using the latest server plan as the routing authority.
+The squash merge preserved all 33 exported addon files, including their
+bytes and modes. The archive report binds the six review decisions to the
+merged revision and its archive digest.
+[SDK implementation](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/pull/597) ·
+[Archive report](pin-reviews/sdk-d285d38407e7858172cc1f0e63b785c618af5ff9.json)
+
+### Previous SDK archive review
+
+The SDK pin stayed at `a634bf7ee3c19fd81eb66eec56e089f963670d86` after reviewing
 `95efd25218583768737735d7a7831b92ff81a290` on 2026-11-30. The upstream commit
 changes three files in its CI workflow, export script, and test suite. Its
 archive rules export only `addons/`. Both archives contain the same 31 files
@@ -425,7 +462,7 @@ or independent trust proof. Review intentional pin updates together with evidenc
 - [Upstream session interface](https://github.com/wallstop/fortress-rollback/blob/d124c89080004d96971a629bb0427056ee1805e3/src/sessions/session_trait.rs)
 - [Confirmed-state simulation oracle](https://github.com/wallstop/fortress-rollback/blob/d124c89080004d96971a629bb0427056ee1805e3/tests/simulation/harness/oracle.rs)
 - [Handshake runtime-to-model trace contract](https://github.com/wallstop/fortress-rollback/blob/d124c89080004d96971a629bb0427056ee1805e3/specs/tla/traces/sync-handshake-v1/README.md)
-- [Pinned SignalFish Godot SDK](https://github.com/Ambiguous-Interactive/signal-fish-client-godot/tree/a634bf7ee3c19fd81eb66eec56e089f963670d86)
+- [Pinned SignalFish Godot SDK manifest](pins.json)
 - [SignalFish transport fallback contract](https://github.com/Ambiguous-Interactive/signal-fish-server/blob/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1/docs/architecture/transport-fallback.md)
 - [SignalFish delivery and incarnation contract](https://github.com/Ambiguous-Interactive/signal-fish-server/blob/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1/docs/adr/0006-protocol-v3-delivery-reliability.md)
 - [Godot packed-array ownership](https://docs.godotengine.org/en/4.3/classes/class_packedbytearray.html)

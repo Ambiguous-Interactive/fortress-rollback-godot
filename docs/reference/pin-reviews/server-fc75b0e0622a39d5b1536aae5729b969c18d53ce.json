@@ -1,0 +1,4095 @@
+{
+  "schema_version": 1,
+  "source": "server",
+  "old_tree": "signal-fish-server-3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1",
+  "new_tree": "signal-fish-server-fc75b0e0622a39d5b1536aae5729b969c18d53ce",
+  "drift": true,
+  "files_changed": 226,
+  "files_added": 18,
+  "files_deleted": 0,
+  "files_renamed": 0,
+  "categories": [
+    "build_logic",
+    "dependencies",
+    "documentation",
+    "production_source",
+    "requires_review",
+    "tests_models_fixtures"
+  ],
+  "requires_review": [
+    ".cargo/mutants.toml",
+    ".config/nextest.toml",
+    ".devcontainer/Dockerfile",
+    ".github/dependabot.yml",
+    ".github/internal-refactor.json",
+    ".github/scripts/run-fuzz-targets.sh",
+    ".github/workflows/actionlint.yml",
+    ".github/workflows/ci-safety.yml",
+    ".github/workflows/ci.yml",
+    ".github/workflows/doc-validation.yml",
+    ".github/workflows/docker-publish.yml",
+    ".github/workflows/encoding-study.yml",
+    ".github/workflows/formal-verification.yml",
+    ".github/workflows/fortress-interop.yml",
+    ".github/workflows/fortress-wasm-interop.yml",
+    ".github/workflows/fuzz.yml",
+    ".github/workflows/hook-baselines.yml",
+    ".github/workflows/link-check.yml",
+    ".github/workflows/llm-file-sizes.yml",
+    ".github/workflows/markdownlint.yml",
+    ".github/workflows/mutation.yml",
+    ".github/workflows/release.yml",
+    ".github/workflows/unused-deps.yml",
+    ".github/workflows/verification-nightly.yml",
+    ".github/workflows/webrtc-interop.yml",
+    ".llm/code-samples/protocol/v3-client-messages.jsonl",
+    ".llm/code-samples/protocol/v3-server-messages.jsonl",
+    ".llm/context.md",
+    ".llm/skills/ci-cd-troubleshooting/references/dependabot-audit.md",
+    ".llm/skills/ci-cd-troubleshooting/references/linting-and-documentation.md",
+    ".llm/skills/documentation/SKILL.md",
+    ".llm/skills/github-actions-release/SKILL.md",
+    ".llm/skills/github-actions-workflow-config/SKILL.md",
+    ".llm/skills/markdown-best-practices/SKILL.md",
+    ".llm/skills/markdown-best-practices/references/code-blocks.md",
+    ".llm/skills/mutation-testing-performance/SKILL.md",
+    ".llm/skills/review-changelog-entries/SKILL.md",
+    ".llm/skills/rust-performance-optimization/SKILL.md",
+    ".llm/skills/update-changelog-keep-a-changelog/SKILL.md",
+    ".rumdl-version",
+    ".rumdl.toml",
+    ".yamllint.yml",
+    "CHANGELOG.md",
+    "Cargo.lock",
+    "Cargo.toml",
+    "README.md",
+    "benches/encoding/ADOPTION.md",
+    "benches/encoding/COMPRESSION.md",
+    "benches/encoding/CROSS_LANGUAGE.md",
+    "benches/encoding/Cargo.lock",
+    "benches/encoding/README.md",
+    "benches/encoding/cross_language.py",
+    "benches/encoding/results/2026-11-18-cross-language-aarch64/README.md",
+    "benches/encoding/typescript/package-lock.json",
+    "benches/encoding/typescript/package.json",
+    "clients/README.md",
+    "clients/browser/README.md",
+    "clients/browser/package-lock.json",
+    "clients/browser/package.json",
+    "clients/browser/scripts/test.mjs",
+    "clients/browser/src/page/mesh-debt.test.ts",
+    "clients/browser/src/page/orchestrator.test.ts",
+    "clients/browser/src/page/orchestrator.ts",
+    "clients/browser/src/page/partial-channel.test.ts",
+    "clients/browser/src/page/queued-lifecycle.test.ts",
+    "clients/browser/src/page/run-cutoff.test.ts",
+    "clients/fortress-wasm/Cargo.lock",
+    "clients/fortress-wasm/README.md",
+    "clients/fortress-wasm/harness.mjs",
+    "clients/fortress/Cargo.lock",
+    "clients/fortress/README.md",
+    "clients/fortress/tests/time_sync.rs",
+    "clients/native/Cargo.lock",
+    "clients/native/README.md",
+    "clients/native/src/channel_admission_tests.rs",
+    "clients/native/src/cli.rs",
+    "clients/native/src/client.rs",
+    "clients/native/src/client_exchange_progress_tests.rs",
+    "clients/native/src/client_negotiation_tests.rs",
+    "clients/native/src/client_receive_tests.rs",
+    "clients/native/src/client_retry_tests.rs",
+    "clients/native/src/engine.rs",
+    "clients/native/src/engine_close_tests.rs",
+    "clients/native/src/engine_profile_tests.rs",
+    "clients/native/src/events.rs",
+    "clients/native/tests/fixtures/README.md",
+    "clients/native/tests/fixtures/godot_reference_probe.rs",
+    "clients/native/tests/harness/mod.rs",
+    "clients/native/tests/interop_e2e.rs",
+    "clients/native/tests/output_e2e.rs",
+    "docs/adr/0001-protocol-v3-two-axis.md",
+    "docs/adr/0002-matchbox-compatibility.md",
+    "docs/adr/0003-formal-verification-and-fuzzing.md",
+    "docs/adr/0004-native-reference-client.md",
+    "docs/adr/0005-browser-reference-client.md",
+    "docs/adr/0006-protocol-v3-delivery-reliability.md",
+    "docs/adr/0007-bounded-recipient-progress.md",
+    "docs/adr/0008-single-home-consistency-boundary.md",
+    "docs/adr/README.md",
+    "docs/adr/ci-cd-preventative-measures.md",
+    "docs/adr/msrv-consistency-enforcement.md",
+    "docs/adr/reconnection-protocol.md",
+    "docs/architecture.md",
+    "docs/architecture/consistency-and-durability.md",
+    "docs/architecture/formal-verification.md",
+    "docs/architecture/handoff-and-topologies.md",
+    "docs/architecture/scaling.md",
+    "docs/architecture/single-instance-deployment.md",
+    "docs/architecture/transport-fallback.md",
+    "docs/authentication.md",
+    "docs/ci-cd-testing-summary.md",
+    "docs/ci-cd-testing.md",
+    "docs/concepts/authority.md",
+    "docs/concepts/overview.md",
+    "docs/concepts/protocol-versions.md",
+    "docs/concepts/reconnection.md",
+    "docs/concepts/rooms-and-lobbies.md",
+    "docs/concepts/spectator-mode.md",
+    "docs/configuration-recipes.md",
+    "docs/configuration.md",
+    "docs/deployment-turn.md",
+    "docs/deployment.md",
+    "docs/development.md",
+    "docs/development/arm-capacity-audit.md",
+    "docs/development/iteration-performance.md",
+    "docs/development/production-correctness-audit.md",
+    "docs/development/roadmap.md",
+    "docs/features.md",
+    "docs/getting-started.md",
+    "docs/git-hooks-guide.md",
+    "docs/guides/building-a-client.md",
+    "docs/guides/platform-integration.md",
+    "docs/guides/rust-client.md",
+    "docs/hooks-quick-reference.md",
+    "docs/index.md",
+    "docs/library-usage.md",
+    "docs/pre-commit-hooks-summary.md",
+    "docs/pre-deployment-checklist.md",
+    "docs/protocol.md",
+    "docs/quickstart.md",
+    "docs/reference/error-codes.md",
+    "docs/reference/feature-matrix.md",
+    "docs/releasing.md",
+    "docs/run-modes.md",
+    "docs/scenarios/error-handling.md",
+    "docs/scenarios/index.md",
+    "docs/scenarios/reconnection.md",
+    "docs/scenarios/spectator.md",
+    "docs/scenarios/v2-two-player-relay.md",
+    "docs/scenarios/v3-host-failover.md",
+    "docs/scenarios/v3-host-topology.md",
+    "docs/scenarios/v3-mesh-webrtc.md",
+    "docs/test-consolidation-quick-reference.md",
+    "docs/test-suite-analysis-ci-config.md",
+    "docs/test-suite-recommendations-summary.md",
+    "formal/README.md",
+    "formal/source-linked/README.md",
+    "formal/source-linked/lean/Cargo.lock",
+    "formal/source-linked/lean/Cargo.toml",
+    "formal/source-linked/obligations.md",
+    "fuzz/Cargo.lock",
+    "fuzz/Cargo.toml",
+    "fuzz/README.md",
+    "requirements-docs.txt",
+    "scripts/check-internal-links.sh",
+    "scripts/check-llm-example-files.sh",
+    "scripts/check-llm-file-sizes.sh",
+    "scripts/check-markdown-link-text.sh",
+    "scripts/check-msrv-consistency.sh",
+    "scripts/check-tooling-parity.sh",
+    "scripts/ci-cohort.py",
+    "scripts/download-verified.sh",
+    "scripts/hooks/pre-push.ps1",
+    "scripts/install-playwright-browser.mjs",
+    "scripts/read-toml-string.sh",
+    "scripts/release-binary-features.sh",
+    "scripts/resolve-release-source.sh",
+    "scripts/run-miri-lane.py",
+    "scripts/run-tla-model-check.sh",
+    "scripts/test_ci_cohort.py",
+    "scripts/test_run_miri_lane.py",
+    "spec/signal-fish-protocol.asyncapi.yaml",
+    "src/coordination/mod.rs",
+    "src/protocol/messages.rs",
+    "src/protocol/mod.rs",
+    "src/protocol/validation.rs",
+    "src/server.rs",
+    "src/server/connection_manager.rs",
+    "src/server/connection_manager_tests.rs",
+    "src/server/game_data_tests.rs",
+    "src/server/message_coordinator_tests.rs",
+    "src/server/message_router.rs",
+    "src/server/moderation.rs",
+    "src/server/session_policy.rs",
+    "src/server/session_policy_tests.rs",
+    "src/websocket/sending.rs",
+    "tests/capacity_runner/config.rs",
+    "tests/capacity_runner/main.rs",
+    "tests/capacity_runner/records.rs",
+    "tests/capacity_runner/runner.rs",
+    "tests/capacity_runner/schedule.rs",
+    "tests/ci_config_tests.rs",
+    "tests/install_playwright_browser_script_tests.rs",
+    "tests/library_usage_tests.rs",
+    "tests/live_p2p_allocations/lobby_costs.rs",
+    "tests/llm_example_file_policy_tests.rs",
+    "tests/llm_file_size_script_tests.rs",
+    "tests/lobby_integration_tests.rs",
+    "tests/markdown_link_text_script_tests.rs",
+    "tests/msrv_consistency_script_tests.rs",
+    "tests/mtls_token_binding_e2e.rs",
+    "tests/protocol_spec_consistency.rs",
+    "tests/read_toml_string_script_tests.rs",
+    "tests/spectator_join_allocations.rs",
+    "tests/support/room_leave_tracing_tests.rs",
+    "tests/v3_edge_cases_e2e.rs",
+    "tests/v3_replan_e2e.rs",
+    "third_party/rtc/Cargo.lock",
+    "third_party/rtc/PATCH.md",
+    "third_party/rtc/src/peer_connection/handler/sctp.rs",
+    "third_party/webrtc/Cargo.lock",
+    "third_party/webrtc/PATCH.md",
+    "third_party/webrtc/src/peer_connection/transport/turn_relayer.rs",
+    "tools/repo-checks/Cargo.lock",
+    "tools/repo-checks/Cargo.toml",
+    "benches/encoding/results/2026-11-18-cross-language-aarch64/seed-1524/harness-settings.json",
+    "benches/encoding/results/2026-11-18-cross-language-aarch64/seed-1525/harness-settings.json",
+    "benches/encoding/test_cross_language.py",
+    "clients/browser/src/page/retry-unreliable.test.ts",
+    "clients/native/tests/fixtures/test_verify_godot_profile.py",
+    "clients/native/tests/fixtures/verify_godot_profile.py",
+    "docs/development/ci-bootstrap.md",
+    "scripts/check_internal_links.py",
+    "scripts/check_llm_example_files.py",
+    "scripts/check_llm_file_sizes.py",
+    "scripts/check_markdown_link_text.py",
+    "scripts/check_msrv_consistency.py",
+    "scripts/install-hax-tools.sh",
+    "scripts/markdown_code_spans.py",
+    "scripts/read_toml_string.py",
+    "scripts/run-bounded-command.py",
+    "scripts/test_run_bounded_command.py",
+    "tests/internal_link_checker_script_tests.rs"
+  ],
+  "ledger_unmapped": [
+    ".cargo/mutants.toml",
+    ".config/nextest.toml",
+    ".devcontainer/Dockerfile",
+    ".github/dependabot.yml",
+    ".github/internal-refactor.json",
+    ".github/scripts/run-fuzz-targets.sh",
+    ".github/workflows/actionlint.yml",
+    ".github/workflows/ci-safety.yml",
+    ".github/workflows/ci.yml",
+    ".github/workflows/doc-validation.yml",
+    ".github/workflows/docker-publish.yml",
+    ".github/workflows/encoding-study.yml",
+    ".github/workflows/formal-verification.yml",
+    ".github/workflows/fortress-interop.yml",
+    ".github/workflows/fortress-wasm-interop.yml",
+    ".github/workflows/fuzz.yml",
+    ".github/workflows/hook-baselines.yml",
+    ".github/workflows/link-check.yml",
+    ".github/workflows/llm-file-sizes.yml",
+    ".github/workflows/markdownlint.yml",
+    ".github/workflows/mutation.yml",
+    ".github/workflows/release.yml",
+    ".github/workflows/unused-deps.yml",
+    ".github/workflows/verification-nightly.yml",
+    ".github/workflows/webrtc-interop.yml",
+    ".llm/code-samples/protocol/v3-client-messages.jsonl",
+    ".llm/code-samples/protocol/v3-server-messages.jsonl",
+    ".llm/context.md",
+    ".llm/skills/ci-cd-troubleshooting/references/dependabot-audit.md",
+    ".llm/skills/ci-cd-troubleshooting/references/linting-and-documentation.md",
+    ".llm/skills/documentation/SKILL.md",
+    ".llm/skills/github-actions-release/SKILL.md",
+    ".llm/skills/github-actions-workflow-config/SKILL.md",
+    ".llm/skills/markdown-best-practices/SKILL.md",
+    ".llm/skills/markdown-best-practices/references/code-blocks.md",
+    ".llm/skills/mutation-testing-performance/SKILL.md",
+    ".llm/skills/review-changelog-entries/SKILL.md",
+    ".llm/skills/rust-performance-optimization/SKILL.md",
+    ".llm/skills/update-changelog-keep-a-changelog/SKILL.md",
+    ".rumdl-version",
+    ".rumdl.toml",
+    ".yamllint.yml",
+    "CHANGELOG.md",
+    "Cargo.lock",
+    "Cargo.toml",
+    "README.md",
+    "benches/encoding/ADOPTION.md",
+    "benches/encoding/COMPRESSION.md",
+    "benches/encoding/CROSS_LANGUAGE.md",
+    "benches/encoding/Cargo.lock",
+    "benches/encoding/README.md",
+    "benches/encoding/cross_language.py",
+    "benches/encoding/results/2026-11-18-cross-language-aarch64/README.md",
+    "benches/encoding/typescript/package-lock.json",
+    "benches/encoding/typescript/package.json",
+    "clients/README.md",
+    "clients/browser/README.md",
+    "clients/browser/package-lock.json",
+    "clients/browser/package.json",
+    "clients/browser/scripts/test.mjs",
+    "clients/browser/src/page/mesh-debt.test.ts",
+    "clients/browser/src/page/orchestrator.test.ts",
+    "clients/browser/src/page/orchestrator.ts",
+    "clients/browser/src/page/partial-channel.test.ts",
+    "clients/browser/src/page/queued-lifecycle.test.ts",
+    "clients/browser/src/page/run-cutoff.test.ts",
+    "clients/fortress-wasm/Cargo.lock",
+    "clients/fortress-wasm/README.md",
+    "clients/fortress-wasm/harness.mjs",
+    "clients/fortress/Cargo.lock",
+    "clients/fortress/README.md",
+    "clients/fortress/tests/time_sync.rs",
+    "clients/native/Cargo.lock",
+    "clients/native/README.md",
+    "clients/native/src/channel_admission_tests.rs",
+    "clients/native/src/cli.rs",
+    "clients/native/src/client.rs",
+    "clients/native/src/client_exchange_progress_tests.rs",
+    "clients/native/src/client_negotiation_tests.rs",
+    "clients/native/src/client_receive_tests.rs",
+    "clients/native/src/client_retry_tests.rs",
+    "clients/native/src/engine.rs",
+    "clients/native/src/engine_close_tests.rs",
+    "clients/native/src/engine_profile_tests.rs",
+    "clients/native/src/events.rs",
+    "clients/native/tests/fixtures/README.md",
+    "clients/native/tests/fixtures/godot_reference_probe.rs",
+    "clients/native/tests/harness/mod.rs",
+    "clients/native/tests/interop_e2e.rs",
+    "clients/native/tests/output_e2e.rs",
+    "docs/adr/0001-protocol-v3-two-axis.md",
+    "docs/adr/0002-matchbox-compatibility.md",
+    "docs/adr/0003-formal-verification-and-fuzzing.md",
+    "docs/adr/0004-native-reference-client.md",
+    "docs/adr/0005-browser-reference-client.md",
+    "docs/adr/0006-protocol-v3-delivery-reliability.md",
+    "docs/adr/0007-bounded-recipient-progress.md",
+    "docs/adr/0008-single-home-consistency-boundary.md",
+    "docs/adr/README.md",
+    "docs/adr/ci-cd-preventative-measures.md",
+    "docs/adr/msrv-consistency-enforcement.md",
+    "docs/adr/reconnection-protocol.md",
+    "docs/architecture.md",
+    "docs/architecture/consistency-and-durability.md",
+    "docs/architecture/formal-verification.md",
+    "docs/architecture/handoff-and-topologies.md",
+    "docs/architecture/scaling.md",
+    "docs/architecture/single-instance-deployment.md",
+    "docs/architecture/transport-fallback.md",
+    "docs/authentication.md",
+    "docs/ci-cd-testing-summary.md",
+    "docs/ci-cd-testing.md",
+    "docs/concepts/authority.md",
+    "docs/concepts/overview.md",
+    "docs/concepts/protocol-versions.md",
+    "docs/concepts/reconnection.md",
+    "docs/concepts/rooms-and-lobbies.md",
+    "docs/concepts/spectator-mode.md",
+    "docs/configuration-recipes.md",
+    "docs/configuration.md",
+    "docs/deployment-turn.md",
+    "docs/deployment.md",
+    "docs/development.md",
+    "docs/development/arm-capacity-audit.md",
+    "docs/development/iteration-performance.md",
+    "docs/development/production-correctness-audit.md",
+    "docs/development/roadmap.md",
+    "docs/features.md",
+    "docs/getting-started.md",
+    "docs/git-hooks-guide.md",
+    "docs/guides/building-a-client.md",
+    "docs/guides/platform-integration.md",
+    "docs/guides/rust-client.md",
+    "docs/hooks-quick-reference.md",
+    "docs/index.md",
+    "docs/library-usage.md",
+    "docs/pre-commit-hooks-summary.md",
+    "docs/pre-deployment-checklist.md",
+    "docs/protocol.md",
+    "docs/quickstart.md",
+    "docs/reference/error-codes.md",
+    "docs/reference/feature-matrix.md",
+    "docs/releasing.md",
+    "docs/run-modes.md",
+    "docs/scenarios/error-handling.md",
+    "docs/scenarios/index.md",
+    "docs/scenarios/reconnection.md",
+    "docs/scenarios/spectator.md",
+    "docs/scenarios/v2-two-player-relay.md",
+    "docs/scenarios/v3-host-failover.md",
+    "docs/scenarios/v3-host-topology.md",
+    "docs/scenarios/v3-mesh-webrtc.md",
+    "docs/test-consolidation-quick-reference.md",
+    "docs/test-suite-analysis-ci-config.md",
+    "docs/test-suite-recommendations-summary.md",
+    "formal/README.md",
+    "formal/source-linked/README.md",
+    "formal/source-linked/lean/Cargo.lock",
+    "formal/source-linked/lean/Cargo.toml",
+    "formal/source-linked/obligations.md",
+    "fuzz/Cargo.lock",
+    "fuzz/Cargo.toml",
+    "fuzz/README.md",
+    "requirements-docs.txt",
+    "scripts/check-internal-links.sh",
+    "scripts/check-llm-example-files.sh",
+    "scripts/check-llm-file-sizes.sh",
+    "scripts/check-markdown-link-text.sh",
+    "scripts/check-msrv-consistency.sh",
+    "scripts/check-tooling-parity.sh",
+    "scripts/ci-cohort.py",
+    "scripts/download-verified.sh",
+    "scripts/hooks/pre-push.ps1",
+    "scripts/install-playwright-browser.mjs",
+    "scripts/read-toml-string.sh",
+    "scripts/release-binary-features.sh",
+    "scripts/resolve-release-source.sh",
+    "scripts/run-miri-lane.py",
+    "scripts/run-tla-model-check.sh",
+    "scripts/test_ci_cohort.py",
+    "scripts/test_run_miri_lane.py",
+    "spec/signal-fish-protocol.asyncapi.yaml",
+    "src/coordination/mod.rs",
+    "src/metrics.rs",
+    "src/protocol/messages.rs",
+    "src/protocol/mod.rs",
+    "src/protocol/validation.rs",
+    "src/server.rs",
+    "src/server/connection_manager.rs",
+    "src/server/connection_manager_tests.rs",
+    "src/server/game_data_tests.rs",
+    "src/server/message_coordinator_tests.rs",
+    "src/server/message_router.rs",
+    "src/server/moderation.rs",
+    "src/server/session_policy.rs",
+    "src/server/session_policy_tests.rs",
+    "src/websocket/sending.rs",
+    "tests/capacity_runner/config.rs",
+    "tests/capacity_runner/main.rs",
+    "tests/capacity_runner/records.rs",
+    "tests/capacity_runner/runner.rs",
+    "tests/capacity_runner/schedule.rs",
+    "tests/ci_config_tests.rs",
+    "tests/install_playwright_browser_script_tests.rs",
+    "tests/library_usage_tests.rs",
+    "tests/live_p2p_allocations/lobby_costs.rs",
+    "tests/llm_example_file_policy_tests.rs",
+    "tests/llm_file_size_script_tests.rs",
+    "tests/lobby_integration_tests.rs",
+    "tests/markdown_link_text_script_tests.rs",
+    "tests/msrv_consistency_script_tests.rs",
+    "tests/mtls_token_binding_e2e.rs",
+    "tests/protocol_spec_consistency.rs",
+    "tests/read_toml_string_script_tests.rs",
+    "tests/spectator_join_allocations.rs",
+    "tests/support/room_leave_tracing_tests.rs",
+    "tests/v3_edge_cases_e2e.rs",
+    "tests/v3_replan_e2e.rs",
+    "third_party/rtc/Cargo.lock",
+    "third_party/rtc/PATCH.md",
+    "third_party/rtc/src/peer_connection/handler/sctp.rs",
+    "third_party/webrtc/Cargo.lock",
+    "third_party/webrtc/PATCH.md",
+    "third_party/webrtc/src/peer_connection/transport/turn_relayer.rs",
+    "tools/repo-checks/Cargo.lock",
+    "tools/repo-checks/Cargo.toml",
+    "benches/encoding/results/2026-11-18-cross-language-aarch64/seed-1524/harness-settings.json",
+    "benches/encoding/results/2026-11-18-cross-language-aarch64/seed-1525/harness-settings.json",
+    "benches/encoding/test_cross_language.py",
+    "clients/browser/src/page/retry-unreliable.test.ts",
+    "clients/native/tests/fixtures/test_verify_godot_profile.py",
+    "clients/native/tests/fixtures/verify_godot_profile.py",
+    "docs/development/ci-bootstrap.md",
+    "scripts/check_internal_links.py",
+    "scripts/check_llm_example_files.py",
+    "scripts/check_llm_file_sizes.py",
+    "scripts/check_markdown_link_text.py",
+    "scripts/check_msrv_consistency.py",
+    "scripts/install-hax-tools.sh",
+    "scripts/markdown_code_spans.py",
+    "scripts/read_toml_string.py",
+    "scripts/run-bounded-command.py",
+    "scripts/test_run_bounded_command.py",
+    "tests/internal_link_checker_script_tests.rs"
+  ],
+  "records": [
+    {
+      "path": ".cargo/mutants.toml",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".config/nextest.toml",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".devcontainer/Dockerfile",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/dependabot.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/internal-refactor.json",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/scripts/run-fuzz-targets.sh",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/actionlint.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/ci-safety.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/doc-validation.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/docker-publish.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/encoding-study.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/formal-verification.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/fortress-interop.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/fortress-wasm-interop.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/fuzz.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/hook-baselines.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/link-check.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/llm-file-sizes.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/markdownlint.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/mutation.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/release.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/unused-deps.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/verification-nightly.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".github/workflows/webrtc-interop.yml",
+      "kind": "changed",
+      "category": "build_logic",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".llm/code-samples/protocol/v3-client-messages.jsonl",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".llm/code-samples/protocol/v3-server-messages.jsonl",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".llm/context.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".llm/skills/ci-cd-troubleshooting/references/dependabot-audit.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".llm/skills/ci-cd-troubleshooting/references/linting-and-documentation.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".llm/skills/documentation/SKILL.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".llm/skills/github-actions-release/SKILL.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".llm/skills/github-actions-workflow-config/SKILL.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".llm/skills/markdown-best-practices/SKILL.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".llm/skills/markdown-best-practices/references/code-blocks.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".llm/skills/mutation-testing-performance/SKILL.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".llm/skills/review-changelog-entries/SKILL.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".llm/skills/rust-performance-optimization/SKILL.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".llm/skills/update-changelog-keep-a-changelog/SKILL.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".rumdl-version",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".rumdl.toml",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": ".yamllint.yml",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "Cargo.lock",
+      "kind": "changed",
+      "category": "dependencies",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "Cargo.toml",
+      "kind": "changed",
+      "category": "dependencies",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "README.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "benches/encoding/ADOPTION.md",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "benches/encoding/COMPRESSION.md",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "benches/encoding/CROSS_LANGUAGE.md",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "benches/encoding/Cargo.lock",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "benches/encoding/README.md",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "benches/encoding/cross_language.py",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "benches/encoding/results/2026-11-18-cross-language-aarch64/README.md",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "benches/encoding/typescript/package-lock.json",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "benches/encoding/typescript/package.json",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/README.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/browser/README.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/browser/package-lock.json",
+      "kind": "changed",
+      "category": "dependencies",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/browser/package.json",
+      "kind": "changed",
+      "category": "dependencies",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/browser/scripts/test.mjs",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/browser/src/page/mesh-debt.test.ts",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/browser/src/page/orchestrator.test.ts",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/browser/src/page/orchestrator.ts",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/browser/src/page/partial-channel.test.ts",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/browser/src/page/queued-lifecycle.test.ts",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/browser/src/page/run-cutoff.test.ts",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/fortress-wasm/Cargo.lock",
+      "kind": "changed",
+      "category": "dependencies",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/fortress-wasm/README.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/fortress-wasm/harness.mjs",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/fortress/Cargo.lock",
+      "kind": "changed",
+      "category": "dependencies",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/fortress/README.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/fortress/tests/time_sync.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/Cargo.lock",
+      "kind": "changed",
+      "category": "dependencies",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/README.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/src/channel_admission_tests.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/src/cli.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/src/client.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/src/client_exchange_progress_tests.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/src/client_negotiation_tests.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/src/client_receive_tests.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/src/client_retry_tests.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/src/engine.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/src/engine_close_tests.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/src/engine_profile_tests.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/src/events.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/tests/fixtures/README.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/tests/fixtures/godot_reference_probe.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/tests/harness/mod.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/tests/interop_e2e.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/tests/output_e2e.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "cfg_gate_touched"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/adr/0001-protocol-v3-two-axis.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/adr/0002-matchbox-compatibility.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/adr/0003-formal-verification-and-fuzzing.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "cfg_gate_touched"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/adr/0004-native-reference-client.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/adr/0005-browser-reference-client.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/adr/0006-protocol-v3-delivery-reliability.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/adr/0007-bounded-recipient-progress.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/adr/0008-single-home-consistency-boundary.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/adr/README.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/adr/ci-cd-preventative-measures.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/adr/msrv-consistency-enforcement.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/adr/reconnection-protocol.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/architecture.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/architecture/consistency-and-durability.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/architecture/formal-verification.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/architecture/handoff-and-topologies.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/architecture/scaling.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/architecture/single-instance-deployment.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/architecture/transport-fallback.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/authentication.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/ci-cd-testing-summary.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/ci-cd-testing.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/concepts/authority.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/concepts/overview.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/concepts/protocol-versions.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/concepts/reconnection.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/concepts/rooms-and-lobbies.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/concepts/spectator-mode.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/configuration-recipes.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/configuration.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/deployment-turn.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/deployment.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/development.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/development/arm-capacity-audit.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/development/iteration-performance.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/development/production-correctness-audit.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/development/roadmap.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/features.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/getting-started.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/git-hooks-guide.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "cfg_gate_touched"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/guides/building-a-client.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/guides/platform-integration.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/guides/rust-client.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/hooks-quick-reference.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/index.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/library-usage.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/pre-commit-hooks-summary.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "cfg_gate_touched"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/pre-deployment-checklist.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/protocol.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/quickstart.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/reference/error-codes.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/reference/feature-matrix.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/releasing.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/run-modes.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/scenarios/error-handling.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/scenarios/index.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/scenarios/reconnection.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/scenarios/spectator.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/scenarios/v2-two-player-relay.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/scenarios/v3-host-failover.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/scenarios/v3-host-topology.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/scenarios/v3-mesh-webrtc.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/test-consolidation-quick-reference.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/test-suite-analysis-ci-config.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/test-suite-recommendations-summary.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "formal/README.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "formal/source-linked/README.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "formal/source-linked/lean/Cargo.lock",
+      "kind": "changed",
+      "category": "dependencies",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "formal/source-linked/lean/Cargo.toml",
+      "kind": "changed",
+      "category": "dependencies",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "formal/source-linked/obligations.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "fuzz/Cargo.lock",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "fuzz/Cargo.toml",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "fuzz/README.md",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "requirements-docs.txt",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/check-internal-links.sh",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/check-llm-example-files.sh",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/check-llm-file-sizes.sh",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/check-markdown-link-text.sh",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/check-msrv-consistency.sh",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/check-tooling-parity.sh",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/ci-cohort.py",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/download-verified.sh",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/hooks/pre-push.ps1",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/install-playwright-browser.mjs",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/read-toml-string.sh",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/release-binary-features.sh",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/resolve-release-source.sh",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/run-miri-lane.py",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/run-tla-model-check.sh",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/test_ci_cohort.py",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/test_run_miri_lane.py",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "spec/signal-fish-protocol.asyncapi.yaml",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "src/coordination/mod.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "cfg_gate_touched"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "src/metrics.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "whitespace_or_comment_only"
+      ],
+      "requires_review": false,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "src/protocol/messages.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "src/protocol/mod.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "src/protocol/validation.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "src/server.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "src/server/connection_manager.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "src/server/connection_manager_tests.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "src/server/game_data_tests.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "src/server/message_coordinator_tests.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "src/server/message_router.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "src/server/moderation.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "src/server/session_policy.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "src/server/session_policy_tests.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "src/websocket/sending.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/capacity_runner/config.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/capacity_runner/main.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/capacity_runner/records.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/capacity_runner/runner.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/capacity_runner/schedule.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/ci_config_tests.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "cfg_gate_touched"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/install_playwright_browser_script_tests.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/library_usage_tests.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/live_p2p_allocations/lobby_costs.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/llm_example_file_policy_tests.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/llm_file_size_script_tests.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/lobby_integration_tests.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/markdown_link_text_script_tests.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/msrv_consistency_script_tests.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/mtls_token_binding_e2e.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/protocol_spec_consistency.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/read_toml_string_script_tests.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/spectator_join_allocations.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "cfg_gate_touched"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/support/room_leave_tracing_tests.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "cfg_gate_touched"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/v3_edge_cases_e2e.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/v3_replan_e2e.rs",
+      "kind": "changed",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "third_party/rtc/Cargo.lock",
+      "kind": "changed",
+      "category": "dependencies",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "third_party/rtc/PATCH.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "third_party/rtc/src/peer_connection/handler/sctp.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "third_party/webrtc/Cargo.lock",
+      "kind": "changed",
+      "category": "dependencies",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "third_party/webrtc/PATCH.md",
+      "kind": "changed",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "third_party/webrtc/src/peer_connection/transport/turn_relayer.rs",
+      "kind": "changed",
+      "category": "production_source",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tools/repo-checks/Cargo.lock",
+      "kind": "changed",
+      "category": "dependencies",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tools/repo-checks/Cargo.toml",
+      "kind": "changed",
+      "category": "dependencies",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "benches/encoding/results/2026-11-18-cross-language-aarch64/seed-1524/harness-settings.json",
+      "kind": "added",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "benches/encoding/results/2026-11-18-cross-language-aarch64/seed-1525/harness-settings.json",
+      "kind": "added",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "benches/encoding/test_cross_language.py",
+      "kind": "added",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/browser/src/page/retry-unreliable.test.ts",
+      "kind": "added",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/tests/fixtures/test_verify_godot_profile.py",
+      "kind": "added",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "clients/native/tests/fixtures/verify_godot_profile.py",
+      "kind": "added",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "docs/development/ci-bootstrap.md",
+      "kind": "added",
+      "category": "documentation",
+      "signals": [
+        "semantic_lines"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/check_internal_links.py",
+      "kind": "added",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/check_llm_example_files.py",
+      "kind": "added",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/check_llm_file_sizes.py",
+      "kind": "added",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/check_markdown_link_text.py",
+      "kind": "added",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/check_msrv_consistency.py",
+      "kind": "added",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/install-hax-tools.sh",
+      "kind": "added",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/markdown_code_spans.py",
+      "kind": "added",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/read_toml_string.py",
+      "kind": "added",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/run-bounded-command.py",
+      "kind": "added",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "scripts/test_run_bounded_command.py",
+      "kind": "added",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped"
+    },
+    {
+      "path": "tests/internal_link_checker_script_tests.rs",
+      "kind": "added",
+      "category": "tests_models_fixtures",
+      "signals": [
+        "cfg_gate_touched"
+      ],
+      "requires_review": true,
+      "ledger": "unmapped"
+    }
+  ],
+  "repository": "https://github.com/Ambiguous-Interactive/signal-fish-server",
+  "reviewed_revision": "3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1",
+  "reviewed_url": "https://github.com/Ambiguous-Interactive/signal-fish-server/tree/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1",
+  "candidate_revision": "fc75b0e0622a39d5b1536aae5729b969c18d53ce",
+  "candidate_url": "https://github.com/Ambiguous-Interactive/signal-fish-server/tree/fc75b0e0622a39d5b1536aae5729b969c18d53ce",
+  "review_binding": {
+    "source": "server",
+    "reviewed_revision": "3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1",
+    "candidate_revision": "fc75b0e0622a39d5b1536aae5729b969c18d53ce",
+    "reviewed_archive_sha256": "edb354df9f6578bcc6e49f1a560ae0fc875604a4694f10166fcc434ad541825f",
+    "candidate_archive_sha256": "16377adc6722d07ff25e3d787ae4835b7f34e57381c55dc8270078f2f982db9e"
+  },
+  "review_decisions": [
+    {
+      "path": ".cargo/mutants.toml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 4d73f02e78a8a5836e56fa3befe4943262fb754d56cebd03bd1a602e51402bc8"
+    },
+    {
+      "path": ".config/nextest.toml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 f7b17581a5b9c507c12f5b3a11f4915b037814f56d2a57971a5058896653ac66"
+    },
+    {
+      "path": ".devcontainer/Dockerfile",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 bb29e52860ac6ff1677ee8dc15353b46d036da58a26c958c37b008949ae4509f"
+    },
+    {
+      "path": ".github/dependabot.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 54ad541f0dbb655ee71a3bfcfe9deb38e48eb98014a6bbdb5576ae924f29180d"
+    },
+    {
+      "path": ".github/internal-refactor.json",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 2659c4dd6a15a90600bfeb79d20308f5cbc2076e925fd0629c799ed8d4c5736e"
+    },
+    {
+      "path": ".github/scripts/run-fuzz-targets.sh",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 01203b03adaac4aa65927b47f2b77865a86c22a2ee658b90a08e53c6e1d3189e"
+    },
+    {
+      "path": ".github/workflows/actionlint.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 027798b72658b62db4c1e1125b6198a8e7000b4068af8b268edd21a6a7cf4ff0"
+    },
+    {
+      "path": ".github/workflows/ci-safety.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 59d64d219c99d9ea8c2bb3347ad171a0b035186b414d8d21554cfc0d6e5d764c"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 69c0ca8049206363b7bca4c54b3b02db0aeae1b619fde54ffafe529dece0dc4c"
+    },
+    {
+      "path": ".github/workflows/doc-validation.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 d17643f3ea56ea874b8b5e35bc0fa32f84b2b254f150c6fc476186ed3e444243"
+    },
+    {
+      "path": ".github/workflows/docker-publish.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 bb5c1a33f215996c3979f50b8289a3f214e295c601c8717e936907646db4c9fd"
+    },
+    {
+      "path": ".github/workflows/encoding-study.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 2fbeb220926202ab801e0d0d508d1db984435db8a92dc2ecfed8d2abcd0a5f5b"
+    },
+    {
+      "path": ".github/workflows/formal-verification.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 1132d9b351ba37855765aadea00506c6ece24ac6fd1fa069b67530a5355c3fd2"
+    },
+    {
+      "path": ".github/workflows/fortress-interop.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 c35617bf9a0fdf29bbee8f55b54519ed6b5a47504b7c1c94e901c6364332f188"
+    },
+    {
+      "path": ".github/workflows/fortress-wasm-interop.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 1e44ffcd262ebc763fa24cb2fedebb44f33480d6505ac3db16b9a78e46222d07"
+    },
+    {
+      "path": ".github/workflows/fuzz.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 baa3ef88d6bd0bee3d9c3109421a0fb680741649a9788cb12952c6a8e0352116"
+    },
+    {
+      "path": ".github/workflows/hook-baselines.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 69bb7916dfe95ab446291a6610f0baf0fd7d22b8e2eb840984e685926f931430"
+    },
+    {
+      "path": ".github/workflows/link-check.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 59296305c2dabe81361fbe4d2648b3766558dfde5bf82498cd3145694ff690dc"
+    },
+    {
+      "path": ".github/workflows/llm-file-sizes.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 9fba373b76726e971bb8c62150a8b97cd9a7952ff7ca3b7b012229c1f06427ba"
+    },
+    {
+      "path": ".github/workflows/markdownlint.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 8582919843f6cf1545388ff7a2f29780e530aeb351b654c5a327d78db16946ab"
+    },
+    {
+      "path": ".github/workflows/mutation.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 5822d829b1a350abf7dbb5e86c35e4187704ae8d2fa170b02991a78e0cf1ccbb"
+    },
+    {
+      "path": ".github/workflows/release.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 a39c15d7ce9b9ead61efe68196149ad65f82c5a60e48ca49885cd983e0995425"
+    },
+    {
+      "path": ".github/workflows/unused-deps.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 b2839b78eaf918a674ba3518e44c1343ce499cb737b9af36f9b06a3a185637d2"
+    },
+    {
+      "path": ".github/workflows/verification-nightly.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 33f2241745ce210bf19b5770bee74fa3a6a6a49958a0f17e08ea4b6ef14a17e4"
+    },
+    {
+      "path": ".github/workflows/webrtc-interop.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 795485948d2d1e01d1fcf2afcb8f72eedb5e85de16bb2d5d3fe8e8d0f4809773"
+    },
+    {
+      "path": ".llm/code-samples/protocol/v3-client-messages.jsonl",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#promotion-wire-contract SHA-256 48f6c2ca5553c9d20cdc262aec89456ab5a32b1c9a4ded4b03110f83adc103fe"
+    },
+    {
+      "path": ".llm/code-samples/protocol/v3-server-messages.jsonl",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#promotion-wire-contract SHA-256 f5b5a9e0f4086bc83d2270481cacccaf1236fdeb13e4ccb62d48323f08df403b"
+    },
+    {
+      "path": ".llm/context.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 3a8c1cf8caeec672d041f159be82b80ab2c717b8c434496bf16f98fb823636d1"
+    },
+    {
+      "path": ".llm/skills/ci-cd-troubleshooting/references/dependabot-audit.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 bab057bd4275f1b517be7051cdf999c32331482e6b72998bd99a91f7d383a32f"
+    },
+    {
+      "path": ".llm/skills/ci-cd-troubleshooting/references/linting-and-documentation.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 10eee05dd5a042e19265f480c0db95ebf1a1731f0b570ddaa3f4c96f5d351c05"
+    },
+    {
+      "path": ".llm/skills/documentation/SKILL.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 4119c54799105f2bc552f69b325b001d44ca680c206a1fd8ffd54d8a686babde"
+    },
+    {
+      "path": ".llm/skills/github-actions-release/SKILL.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 362553e1e007df4e57e4cc9870863baa1cae7a08092e9759761a014ae8d79f61"
+    },
+    {
+      "path": ".llm/skills/github-actions-workflow-config/SKILL.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 52fc59e5bcf709a970a981e6165dbf237622c5f0193018bf9a8be75d725e5b90"
+    },
+    {
+      "path": ".llm/skills/markdown-best-practices/SKILL.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 f98fb9e34157809e5ff7f029768ed0639eab439439de0a41af71a72ba8024064"
+    },
+    {
+      "path": ".llm/skills/markdown-best-practices/references/code-blocks.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 caef54d6f2f7c44bf663735207f6da7eebbc66a9ebc96edff3e5908322d93c9f"
+    },
+    {
+      "path": ".llm/skills/mutation-testing-performance/SKILL.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 751192ba599875bb43ba78e78de556c1ca223a26adbef13e59ac4b6d4157328b"
+    },
+    {
+      "path": ".llm/skills/review-changelog-entries/SKILL.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 54aefe90efc4810d2140ff35ea5751abf25cb0db7854fe0e2488ca8be69967c8"
+    },
+    {
+      "path": ".llm/skills/rust-performance-optimization/SKILL.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 bbb3a88b050a96fed03a07f045663b5c1e211425575dfa1c21a9aaf84bcdd550"
+    },
+    {
+      "path": ".llm/skills/update-changelog-keep-a-changelog/SKILL.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 7a0a2dae8aae5c678b999cf862f9fc21de105c2737042a2135194dad4c4fb5b1"
+    },
+    {
+      "path": ".rumdl-version",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 a7630cf27d7d338f77cd356decbbb9a8012caad51612c6c1ec981d1606ac2f46"
+    },
+    {
+      "path": ".rumdl.toml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 e1bd4e01c55d818231f07f8929413db3fb6176ca5a63cdf3af6e6ba5eb1f387b"
+    },
+    {
+      "path": ".yamllint.yml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 e9478c299c8d8f2e7a8d1480e175884802c3551e60de938a89dd95a34db3a649"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 29771e24a84da80d06d8ad4e5107233c125527afd133f4424678b8c931802937"
+    },
+    {
+      "path": "Cargo.lock",
+      "disposition": "ported",
+      "evidence": "signalfish-promotion-evidence.md#verified-server-build SHA-256 63beb5a19092401efa7c76dd8ccfd87a2f74c662f889ca0a675c90b7a337a566"
+    },
+    {
+      "path": "Cargo.toml",
+      "disposition": "ported",
+      "evidence": "signalfish-promotion-evidence.md#verified-server-build SHA-256 8e36f932a8274f5568d4b6b954cb229a0c24b1c8db4a21e118405b113581653d"
+    },
+    {
+      "path": "README.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 d1feff93651b303a7fb66699831e3486d1353decfe323d12592c6f96749c3fd5"
+    },
+    {
+      "path": "benches/encoding/ADOPTION.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 599bad190294935d47fc884338a3e57e2f7ac72a477431c31718cfeffbf67469"
+    },
+    {
+      "path": "benches/encoding/COMPRESSION.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 0056f0ae85004b12c541edb2db70c5f62fbd59268bc0d7004bedc9be09f2de54"
+    },
+    {
+      "path": "benches/encoding/CROSS_LANGUAGE.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 61fe6144ea8fbb18786b55cded31fe263b056bd2de856a9a062b1e7df7546d25"
+    },
+    {
+      "path": "benches/encoding/Cargo.lock",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 e2ea1b6040dd387b4168d120115c9a60c521ba880a2ec744a017e1f6c46f3f5e"
+    },
+    {
+      "path": "benches/encoding/README.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 f940c1068d2ecda03cb390d5d1fa8a9e64d203af1e152b468c0817f49f3fe019"
+    },
+    {
+      "path": "benches/encoding/cross_language.py",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 cebcdbc60813847925d68fba72b044604ccb675267505b2292087329da905b9a"
+    },
+    {
+      "path": "benches/encoding/results/2026-11-18-cross-language-aarch64/README.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 d7e43475d3921d0307fa9616f71281bc84d489851b0584830e1219fabdee404c"
+    },
+    {
+      "path": "benches/encoding/results/2026-11-18-cross-language-aarch64/seed-1524/harness-settings.json",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 e2b20a743e911bc88cc03211137f9d06b8f2a05d49a2f99c98bbb112e7d1b6ef"
+    },
+    {
+      "path": "benches/encoding/results/2026-11-18-cross-language-aarch64/seed-1525/harness-settings.json",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 e2b20a743e911bc88cc03211137f9d06b8f2a05d49a2f99c98bbb112e7d1b6ef"
+    },
+    {
+      "path": "benches/encoding/test_cross_language.py",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 8988891515f363fa9172f112bf3950df13139d789cd19204ac5f69fc5c7aa7ce"
+    },
+    {
+      "path": "benches/encoding/typescript/package-lock.json",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 5ece6e4f9eb059f7eac34acd4dc150ea3a3c4aac3d1b3f58f05f11fd7a4d973a"
+    },
+    {
+      "path": "benches/encoding/typescript/package.json",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 e399a9684144f4cfa4969a74bcf2711c8471cbd5add41adad8e6900b12f48c74"
+    },
+    {
+      "path": "clients/README.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 969bc37ec72d439a81db460e029b0b27c0a274ae8b948ba42a2b3b34fabeedd8"
+    },
+    {
+      "path": "clients/browser/README.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 543db5f21e1e428a34c4f9e76e19d56ffedeea438d8ba4dc8da35dfabf0827af"
+    },
+    {
+      "path": "clients/browser/package-lock.json",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 0bd78ac69da1bba7c73ce73f4510682d4be08c312cdb3cfd380d9f2f14ca6304"
+    },
+    {
+      "path": "clients/browser/package.json",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 0eef7e431a6d44c3f614126b043d30f007b7c19651d0266575c4513c3b13d65d"
+    },
+    {
+      "path": "clients/browser/scripts/test.mjs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 d9ab89e85fbe407e87cb71e2f6b1dff415c6acd8677a40a19ed2bc2e05ddc873"
+    },
+    {
+      "path": "clients/browser/src/page/mesh-debt.test.ts",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 88ea4a35e47889e112f7cd433c8941295560ffb09e7317d41e14fc6c13a25e13"
+    },
+    {
+      "path": "clients/browser/src/page/orchestrator.test.ts",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 936f06dbdd806a1c540bf924da2bdb113729a50b7c368eb833bfc33bc8bddd09"
+    },
+    {
+      "path": "clients/browser/src/page/orchestrator.ts",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 583e6ccc1a71cffc698838904baa42974877c6b86454f5b63050f92b7ad5e3fd"
+    },
+    {
+      "path": "clients/browser/src/page/partial-channel.test.ts",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 752585128ac4253f9e2053786b3d81f7663a57762bb47ca0a339ead68c7c0665"
+    },
+    {
+      "path": "clients/browser/src/page/queued-lifecycle.test.ts",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 88df38fd67e50c0deb02872c7a68d6071fd11666709a5da3493bc070900ee3be"
+    },
+    {
+      "path": "clients/browser/src/page/retry-unreliable.test.ts",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 8622ca4d847868ff8b9d1c5fe78b0f9935d0df0828965945b1c8bddb48b7f1a6"
+    },
+    {
+      "path": "clients/browser/src/page/run-cutoff.test.ts",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 adf8379492b91f44abb8338be93ab5d00305f6d27d7903ae0bf437134773601c"
+    },
+    {
+      "path": "clients/fortress-wasm/Cargo.lock",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 6cad93bd23f2d983148518a2e861b7da8ad78689ec937d7c2ccdcc2af21a75a1"
+    },
+    {
+      "path": "clients/fortress-wasm/README.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 5331a992caf02e21887e8425471fd5fd5fd49672dc094786154e8df9b5587788"
+    },
+    {
+      "path": "clients/fortress-wasm/harness.mjs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 21f402b295a2cae0072153cad7e9f36a3f343135701a62b684cef71bafa896f8"
+    },
+    {
+      "path": "clients/fortress/Cargo.lock",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 89f088e59e302378375be5b37b8bbf41b2e56b191e477ba1bc1fb4a1d225ed7d"
+    },
+    {
+      "path": "clients/fortress/README.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 3daaad9788da088190edd968bf0e3428783aafc510608d711c9a3b31142a6694"
+    },
+    {
+      "path": "clients/fortress/tests/time_sync.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 68ee4b5ca9cf6a61b9aa87563c911eb10a8fa5b598f18c418699a4abc33fc296"
+    },
+    {
+      "path": "clients/native/Cargo.lock",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 3ab3ce294ddeaa1ea6b14cab94ffef77dda92c903f04f979390efe9810c43f34"
+    },
+    {
+      "path": "clients/native/README.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 728264ddb67a5d44016f4e5fde8c4c68fdb73b4bd78afc60b6479db8d4d4f25d"
+    },
+    {
+      "path": "clients/native/src/channel_admission_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 6d5e9adc63c413e130b8b259c2de88797d578d4b119058e265169414089f89cb"
+    },
+    {
+      "path": "clients/native/src/cli.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 39ee2941bd5f574f711e40885dbf4ef972c080d6d900b7fa2649581c5e80d464"
+    },
+    {
+      "path": "clients/native/src/client.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 096e20809ece01b1b6d2bc4df1fc8f768c73781b9077572dc6a530c4704bc4f0"
+    },
+    {
+      "path": "clients/native/src/client_exchange_progress_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 70d39bb7614229de53e678d0e5b465e531d8f10d329ce70b7c60b354c456bed1"
+    },
+    {
+      "path": "clients/native/src/client_negotiation_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 cf00330d2900009fb69c1b798066670f83cf1316d662ad84bff025b46f9ecc9a"
+    },
+    {
+      "path": "clients/native/src/client_receive_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 a16189fbe9bc6a7ec24ac8bb580507884c76c749305dbad56b934383cf7505af"
+    },
+    {
+      "path": "clients/native/src/client_retry_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 d556d4c9a5616608d3fb40233a8fe78a3c7f148f0ec24d10f4b9d7a719513011"
+    },
+    {
+      "path": "clients/native/src/engine.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 1c1ca9c12582b39acc951e07bcb13a273960c7cc4c76f10833868bc908c7d657"
+    },
+    {
+      "path": "clients/native/src/engine_close_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 aebe8f3291ab86c7429215ab99f443713fcf6903f9889a6a9782e76e2d178dd4"
+    },
+    {
+      "path": "clients/native/src/engine_profile_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 1fc361b3d3f7da9717239c3880f26f6c41109fb1bc3fe8ffba282fb09641b41d"
+    },
+    {
+      "path": "clients/native/src/events.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 d885f6de4f7b8a49846be18469b8b3adb8af8ceac2a6c0420f74f1a4fabd1d1e"
+    },
+    {
+      "path": "clients/native/tests/fixtures/README.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 6bd40b4700a3c2b51a93e2db745b3f3d1b06792b0a089d7c9dc7ef1bdba2e3c2"
+    },
+    {
+      "path": "clients/native/tests/fixtures/godot_reference_probe.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 75fb6f65864f22b8b08045cad6d295a796334d144da5c547d29f6d0d3adf52e2"
+    },
+    {
+      "path": "clients/native/tests/fixtures/test_verify_godot_profile.py",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 8e3eb30a13baea5e551730e7ddbe8368df3f58844211cee3737b42a536a83685"
+    },
+    {
+      "path": "clients/native/tests/fixtures/verify_godot_profile.py",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 bb73f3dd487a2a098a15a94bb06e7b964c4d577334701ca5f277a19989e48135"
+    },
+    {
+      "path": "clients/native/tests/harness/mod.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 e4227a108068ce455356c270c15adf4c9bf32a9835fa601b5d2c19bd74732a14"
+    },
+    {
+      "path": "clients/native/tests/interop_e2e.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 930ea4e2cec72c9c11ec35ce85fd3308865507290a2ffc4468c60310682a6968"
+    },
+    {
+      "path": "clients/native/tests/output_e2e.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#reference-clients-and-benchmarks SHA-256 6f10d61888fdd279a2769622dd02753e34395890bcbe8a039106a34c32855350"
+    },
+    {
+      "path": "docs/adr/0001-protocol-v3-two-axis.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 38b859b1eaa1c644b701bc12cc2959554a9b9b7354a0c2ce48d0bda3cc14e8bd"
+    },
+    {
+      "path": "docs/adr/0002-matchbox-compatibility.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 bc36d406df078e31d8dff88d249108c47644a272e50b601fde8ea5376d4cfcc3"
+    },
+    {
+      "path": "docs/adr/0003-formal-verification-and-fuzzing.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 09178e0904da542cb73ff7dcda35645cbf6cdae608e6bf1b90dd99de20155c77"
+    },
+    {
+      "path": "docs/adr/0004-native-reference-client.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 082cfdcd80b5162e221362ffd0548560ba59cf2291066f6eeeb844a18e6c7edd"
+    },
+    {
+      "path": "docs/adr/0005-browser-reference-client.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 3a10558aa9804def9e0903a4db6332cf7138534f79550a6eb9cbe5301e8e102a"
+    },
+    {
+      "path": "docs/adr/0006-protocol-v3-delivery-reliability.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 8f082ddef6c3100d7213152cf25498e2243bacf49c997b19eecd2debfb443634"
+    },
+    {
+      "path": "docs/adr/0007-bounded-recipient-progress.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 7661d4897ee7c6a11e478f2d71fc3b6979243a07f01f2e3a556e4a13f1039fc8"
+    },
+    {
+      "path": "docs/adr/0008-single-home-consistency-boundary.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 acb88429051e8e921af4c25b2c051c355dfcd26341940b3c4ef14f47678860ca"
+    },
+    {
+      "path": "docs/adr/README.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 75bffb5568594c27d019c4ea6da668c8879d63b354a2c065f901a37c15609d89"
+    },
+    {
+      "path": "docs/adr/ci-cd-preventative-measures.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 9335ef503a104a7e1beb1b39792ef60decfb2074ecf95445ce6aa3f2b286ae39"
+    },
+    {
+      "path": "docs/adr/msrv-consistency-enforcement.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 8ecb089840e5043875d714518d4a030562f008cf16fd6cfe0facbcb0b801fece"
+    },
+    {
+      "path": "docs/adr/reconnection-protocol.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 6ac92dd7dc7c2c8e441b13dd5e7940c455123041ac71afed43306f1d5cb43a48"
+    },
+    {
+      "path": "docs/architecture.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 9b741c1c357e02451478f444dac15454c9c919e8b3f342e73c8dc387cecf507d"
+    },
+    {
+      "path": "docs/architecture/consistency-and-durability.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 20a8d80b527bd7266541ca47581a8d54f0c055c92c5595cff590ed8ad05af045"
+    },
+    {
+      "path": "docs/architecture/formal-verification.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 938927ea0f6b97ad1ba67644adce791deb53a07f499300613a179aaea04ac60d"
+    },
+    {
+      "path": "docs/architecture/handoff-and-topologies.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 ff5531096158b31758a14a768aac5c602d4940f1f806cce041ab33a27afdaa10"
+    },
+    {
+      "path": "docs/architecture/scaling.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 662d43567db1ded2655e05e39942c324adfdc4e1dd9658068c06dbd9ee688e8b"
+    },
+    {
+      "path": "docs/architecture/single-instance-deployment.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 3cee89d391b6033c05714d9fe1b73f40e5146de78c08714cb0d7ed5f7dde057a"
+    },
+    {
+      "path": "docs/architecture/transport-fallback.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 62431c578b09a5a1684e5d59905edd9d8513917ab5194dc2b119499ac5d80cd5"
+    },
+    {
+      "path": "docs/authentication.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 7cc5ce6a52bcf6fcd974f303cc9658a24a3ec845cf344ae61cf1dea8d6c08042"
+    },
+    {
+      "path": "docs/ci-cd-testing-summary.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 df192fd3e406c323ac688ccde8c09f21ae719add7c4245b7eeb5a8281b69fa4e"
+    },
+    {
+      "path": "docs/ci-cd-testing.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 954da0155bab0bb1e025a85c5160645b9afb27588f8c869d9f79fdd48526ad18"
+    },
+    {
+      "path": "docs/concepts/authority.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 ecc91259a91888616c68405ab4c58c028e89147828743acd85b6608043bb6320"
+    },
+    {
+      "path": "docs/concepts/overview.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 9c5f039bef6b1418ba8b763c0c7ab45af170558c35d1b64b70f11383c291313c"
+    },
+    {
+      "path": "docs/concepts/protocol-versions.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 dc7e655684f231d5b775988dd72c7da938fcdb630a3f4d53f19f30f0c7f3e35f"
+    },
+    {
+      "path": "docs/concepts/reconnection.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 a105dc6b43d565e9e5891203118f54c4504421594b3b2fb3a7fdb34408256656"
+    },
+    {
+      "path": "docs/concepts/rooms-and-lobbies.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 6202452b48c6c57220a7313c7778fbddda385bba1cc1d9044a24636725ba5b49"
+    },
+    {
+      "path": "docs/concepts/spectator-mode.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 ae87af598301a362202eb24dd11636ac11602ecfd9c866e1b0e5dba1babbc6fe"
+    },
+    {
+      "path": "docs/configuration-recipes.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 8eed54936e34b3962d980ddd928a65deac493a20bd1e2936e6dfca2598b38eb0"
+    },
+    {
+      "path": "docs/configuration.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 221e205bb08f48dace39854e1093d0f055aab132afca519777c0a98f0e37e763"
+    },
+    {
+      "path": "docs/deployment-turn.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 08addfdc26c17451ca2712006a39885141d804cb92b05dffe7314b1e2068e4ce"
+    },
+    {
+      "path": "docs/deployment.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 d1fbee1d7f3a9ba91511e197ab75987359f1a3f6009786f208f635a42e38dc29"
+    },
+    {
+      "path": "docs/development.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 52d955e3261f6ca6b7361192949066f83611eef13a7793ed0a952c0b7b6a9c4a"
+    },
+    {
+      "path": "docs/development/arm-capacity-audit.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 56e63749c6a59456759d8ca907705062925d288b87ddeba6028b0a858b7a3b7a"
+    },
+    {
+      "path": "docs/development/ci-bootstrap.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 9d9a8ae4b16c45bae061e7cc913a0caa45fe911365320434380441f92cd42d8f"
+    },
+    {
+      "path": "docs/development/iteration-performance.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 1c543d4d77ac5f60ddd3b13bbb915357d8618de5587f61f212be3761449db5c8"
+    },
+    {
+      "path": "docs/development/production-correctness-audit.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 8005db60ead42e88b6af23d12e9fe5d03fd4300d9776ca4374de38b1eac2f3f4"
+    },
+    {
+      "path": "docs/development/roadmap.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 04afc7c59ac0fec3ef7b9c2f6d660890d13b50ea6c543861b1b97ecbc0d93732"
+    },
+    {
+      "path": "docs/features.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 cb3e3af14fe7f723845abee86afe9d7cf0b3d39ce62cd08831611b76a27afdc0"
+    },
+    {
+      "path": "docs/getting-started.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 8c17a946dd07806d4b3f7aa5c4cdba9b4077aa14797c38bd528e790d4815b4c1"
+    },
+    {
+      "path": "docs/git-hooks-guide.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 1c29fc131b0ae57414ca5e73dc6e3e0b6267463184f6268c32582327efccdc1a"
+    },
+    {
+      "path": "docs/guides/building-a-client.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 9fded6ec5c9bc2d76b7f525baafb815fa8f981372bacbe275f10fe422c4a0da2"
+    },
+    {
+      "path": "docs/guides/platform-integration.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 7e6d05a123890630a7442da6d43ea8eb15e277704bb564c690a7c0ba3945221d"
+    },
+    {
+      "path": "docs/guides/rust-client.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 1da37f658a077288b24b32ebe966bf965aabe9f3ba197a6a8459d894bb674696"
+    },
+    {
+      "path": "docs/hooks-quick-reference.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 1154567a5582722ebf9373cb2f59ef87d8d182648a0f6acd7e508330eef39db9"
+    },
+    {
+      "path": "docs/index.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 b6431908678bbbd4683d7595546b7167cdcc647fc12fdb79e6c9f8111907433a"
+    },
+    {
+      "path": "docs/library-usage.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 ef2176369e6b688fc7843e44c514ad643647e53f78b47b72c6658ab7a39d7475"
+    },
+    {
+      "path": "docs/pre-commit-hooks-summary.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 febc8c3846d6796ea961cb520c6017400f1cf9657b237bd5799dfe7a089f08cc"
+    },
+    {
+      "path": "docs/pre-deployment-checklist.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 34bd936ed52db194b20263bfe94d2bbf206b788f1c2e601c0c5696553a1d3650"
+    },
+    {
+      "path": "docs/protocol.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 bc44a7c0edd0d968b63ea49fd68f75f10d2e878ded1cf078da8ca025a96c55ff"
+    },
+    {
+      "path": "docs/quickstart.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 f0e72af8f2d705f98d4e6c21c5a20013e39e9f3907775373fdd5a49f09635d2e"
+    },
+    {
+      "path": "docs/reference/error-codes.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 ea6b2df8aa5e55be143c8c37aa8f83d12cf17d965fe0b8e28162421cf695f4a8"
+    },
+    {
+      "path": "docs/reference/feature-matrix.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 7c3c9b1acb385e502e7a0bb12efc11a7f8ce6ae589251b1289e36a4cdaac23b6"
+    },
+    {
+      "path": "docs/releasing.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 59ab327010f271b8f4a3a35f6a18d790d7cd63b49c27003a0c4097a8421701e5"
+    },
+    {
+      "path": "docs/run-modes.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 fbef85b1ca202dc38032995d621b551f4a6e5bc32b6015b6de2e9e96ce9a14c9"
+    },
+    {
+      "path": "docs/scenarios/error-handling.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 2779ae835026fb6bfa306e61c309ef34ef971d07f781b4d4d93107cc5eaee456"
+    },
+    {
+      "path": "docs/scenarios/index.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 08f58ddff75fa24e68855ec8222f8cd338e4210a00aa7c353267610c1546e6b5"
+    },
+    {
+      "path": "docs/scenarios/reconnection.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 c1ca2448ccd7be9074eaaf4e3ef1eeab9718dda5bf73c389743050a0c49bfdfe"
+    },
+    {
+      "path": "docs/scenarios/spectator.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 6dfbebf519282950d1bb9bb801adac81352b816da1e7d5226736f20deff5f306"
+    },
+    {
+      "path": "docs/scenarios/v2-two-player-relay.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 905fd0e84182cc32edfeb66b63a430db5c8d2f8f503a3cf307488c47fb8b716c"
+    },
+    {
+      "path": "docs/scenarios/v3-host-failover.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 f8fdb9666cf5dc04eca8460a0a3b0edd146d4d717a677afdb1864dc74dfdaf19"
+    },
+    {
+      "path": "docs/scenarios/v3-host-topology.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 ceb5a409eebb04612a5f51e0c4f586bae04e8b98eddd3549b16633c2ca02f884"
+    },
+    {
+      "path": "docs/scenarios/v3-mesh-webrtc.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 6e5a626f80261f25fd32e43b1f428fb296c3a2bb7524191f05e6db8f382232dd"
+    },
+    {
+      "path": "docs/test-consolidation-quick-reference.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 8897b9f903f3b8fe940bb048e08de5c375df3b40b1d2c27b57c7203d87f9ff8d"
+    },
+    {
+      "path": "docs/test-suite-analysis-ci-config.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 b4abdf8e41b2b2b1ae47203596fa645aca8bd333eedf39358ac4468839bdb197"
+    },
+    {
+      "path": "docs/test-suite-recommendations-summary.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 d1003fca8c53420d9496f5bb63072b3c280043966b8e3cc9ea79c78b253624eb"
+    },
+    {
+      "path": "formal/README.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 cbfc6e1de9b26faea71221e16c4224c652cdb9f99b562048034ab34398d14fac"
+    },
+    {
+      "path": "formal/source-linked/README.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 90629d14d4eabb6b7738a936da04baa7db0199003578ed5826160e3aff2d20bf"
+    },
+    {
+      "path": "formal/source-linked/lean/Cargo.lock",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 80f30f925835ce37be7a217750ce81cb55122ac99de8c2a623d448df6368f93d"
+    },
+    {
+      "path": "formal/source-linked/lean/Cargo.toml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 5bc9008d4eb9385b492f10be74758539e76ccc129fec595adbbb7d58692aff11"
+    },
+    {
+      "path": "formal/source-linked/obligations.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 f110ae5168f06c21baa26d80c6b2864800475694bdae8699068ef4ff9ec75695"
+    },
+    {
+      "path": "fuzz/Cargo.lock",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 a85285434fea049461bc681fcad064866ea7f31ee59219063cbf44cf478a3fdc"
+    },
+    {
+      "path": "fuzz/Cargo.toml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 d029a1f10e31287ae678b0cf7e11f4d07ca56347753338b870a310eaa2f2037e"
+    },
+    {
+      "path": "fuzz/README.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 7c80fd91990f10abcaa837461541475f947eaf2adf63d9f6ecd3dbafdf6d5073"
+    },
+    {
+      "path": "requirements-docs.txt",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-documentation SHA-256 1741d5d21e6808b7990cfc35b6c620e5a2f1f0b795cb8153c90d68e22ebc8f6b"
+    },
+    {
+      "path": "scripts/check-internal-links.sh",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 2b9370f4fb1ff6d4d846908550d2394ca95ae55bfdcc34c508d1e17c41f4322d"
+    },
+    {
+      "path": "scripts/check-llm-example-files.sh",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 0eff65a4c35e5e6cc8d408a12d3439afcd9a1cdda9b7e87e028d844606e68cef"
+    },
+    {
+      "path": "scripts/check-llm-file-sizes.sh",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 187482aaf29d7ed97e3e3d0951d95719d93f79f70bb76d2d5ff42a4421348fa6"
+    },
+    {
+      "path": "scripts/check-markdown-link-text.sh",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 eedd0dcac7f516375ab1c62c1066ada30ff47c03c9f3e96b8aa4e166790eed1c"
+    },
+    {
+      "path": "scripts/check-msrv-consistency.sh",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 a65a39b18af23e666439fb3acfc1421b8cbff74a83d97606789c89e37d446d86"
+    },
+    {
+      "path": "scripts/check-tooling-parity.sh",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 fab79e68009c94736a5be3c4e147f1c33bf8487160af26fdabb4983c63de06d6"
+    },
+    {
+      "path": "scripts/check_internal_links.py",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 e50be70530c716212d2312e58f13359cef29487dc0db123dceb5fce8ff5b2f32"
+    },
+    {
+      "path": "scripts/check_llm_example_files.py",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 34952b0a3b7cb8f9a6e22ec54acdc69240cb322cde914fdb359d0400e2857da8"
+    },
+    {
+      "path": "scripts/check_llm_file_sizes.py",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 025a070e040ad09467b91d62e46cd2a205686f01bff1b4c1d3d4251ced69a2eb"
+    },
+    {
+      "path": "scripts/check_markdown_link_text.py",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 6229fd20ef9ba31a338d9d16929539281639f988011c6ec78eac5a3ba5a0671f"
+    },
+    {
+      "path": "scripts/check_msrv_consistency.py",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 1206d92d5d1000a6faf66e3a093e99574a3f0cbc64bab7a80b13ef0c032a072d"
+    },
+    {
+      "path": "scripts/ci-cohort.py",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 2591a0465907a3a078912a8e5367d21633d6653434abe38ca3843372dcb38484"
+    },
+    {
+      "path": "scripts/download-verified.sh",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 b7681e08b9ffa600b4a53a9709a5e4d88dcf8aaeed397d9c3e7449f50bcb7b51"
+    },
+    {
+      "path": "scripts/hooks/pre-push.ps1",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 0f12f723c574c3c76a45c466a1e432ab328fd66baa2b0ed1ccf3b88e3e18fe5e"
+    },
+    {
+      "path": "scripts/install-hax-tools.sh",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 e486d78855022753f6eacbb64ffc6803a8779efab0d8b48699c1c2d1f6cf4200"
+    },
+    {
+      "path": "scripts/install-playwright-browser.mjs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 e430f48ba2cb40c8d28382d67cd46cfd03fa1b9dd2f0ec3cb8f54b0d90929973"
+    },
+    {
+      "path": "scripts/markdown_code_spans.py",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 05d6dcf8a6c7f2e927f9ab6f33c4de19e2a1d50b40a045ddd0499546dfb32a61"
+    },
+    {
+      "path": "scripts/read-toml-string.sh",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 8b312ca1aad473efa4dd6a562675a021324b540560ded1ae33a60b95c0dfd834"
+    },
+    {
+      "path": "scripts/read_toml_string.py",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 aab3353a24fd6f8382371569497a80004c086a1177faed9cee2dc66e96b88a7a"
+    },
+    {
+      "path": "scripts/release-binary-features.sh",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 d6c926e7d595463ae8a5606271d2f76be100d3179e73a667933014c2f8291117"
+    },
+    {
+      "path": "scripts/resolve-release-source.sh",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 754ea4f9a76e1ccf3c8f108c22cb685cabaa065fc01a313b314127fe56398496"
+    },
+    {
+      "path": "scripts/run-bounded-command.py",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 d48c4a3c7332fbbb4f471664eab0c32768db11e0c7f6175ac7f307e9b9b6446c"
+    },
+    {
+      "path": "scripts/run-miri-lane.py",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 516308453ecc6ed9cf9076743977fd17b0c20176583f554587039d61b441e398"
+    },
+    {
+      "path": "scripts/run-tla-model-check.sh",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 6c54fb37acc49ac575b1a1c25c0845e451e04edcd378cbb481686bd0a816f1bd"
+    },
+    {
+      "path": "scripts/test_ci_cohort.py",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 de7f98ca6fbcddbc6a85831b22b9c84d1b891c9f964986a076babc017ca91419"
+    },
+    {
+      "path": "scripts/test_run_bounded_command.py",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 1715a666bddb03fb659a58d728375bacb4dca27ffff0049086f0d34db51149b9"
+    },
+    {
+      "path": "scripts/test_run_miri_lane.py",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 89dabadc40cff91497a26b0ee8c84f81a78c1726ae40637c0e1c96e20eaf00a3"
+    },
+    {
+      "path": "spec/signal-fish-protocol.asyncapi.yaml",
+      "disposition": "intentional_divergence",
+      "evidence": "signalfish-promotion-evidence.md#promotion-wire-contract SHA-256 61e160de84d0c6070f9f83d80e589c0d1a2572b5ffc0df9be5bf1b193bf8f5ee"
+    },
+    {
+      "path": "src/coordination/mod.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#server-measurement-hooks SHA-256 6d9381d6df007d1c6ddb7296d114ecd06391194a57025e53e0235edb852dbbef"
+    },
+    {
+      "path": "src/protocol/messages.rs",
+      "disposition": "intentional_divergence",
+      "evidence": "signalfish-promotion-evidence.md#promotion-wire-contract SHA-256 a778bd425e92cec1f5a888ff45aece1d516200379b6a719191085b92e4427e5e"
+    },
+    {
+      "path": "src/protocol/mod.rs",
+      "disposition": "ported",
+      "evidence": "signalfish-promotion-evidence.md#game-name-validation SHA-256 ab6b45f46ebe07eece0f210d94c69949ad0dab65ff1ee2b0fce3e2a68c6ca060"
+    },
+    {
+      "path": "src/protocol/validation.rs",
+      "disposition": "ported",
+      "evidence": "signalfish-promotion-evidence.md#game-name-validation SHA-256 a3061e531b4fc56ad118c6b439cb3dff8784c3a30bbb82a19acc0de9f1bff7b4"
+    },
+    {
+      "path": "src/server.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#server-measurement-hooks SHA-256 1576b4ade3776654162e0ca14b375fac44d535f52e5ab77455975d1a9fa719aa"
+    },
+    {
+      "path": "src/server/connection_manager.rs",
+      "disposition": "ported",
+      "evidence": "signalfish-promotion-evidence.md#server-room-assignment SHA-256 6a606b51fc4e70c247ca7573f715e0959239a0cf532a2b77b2007267734928b4"
+    },
+    {
+      "path": "src/server/connection_manager_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#server-room-assignment SHA-256 d659e78327c3fad32ddcabf49c7ce9dc6d886f3aa51686573ceef96c54c919e2"
+    },
+    {
+      "path": "src/server/game_data_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#server-room-assignment SHA-256 21154dd9c7eecbedb4e34b8040669fee1b842b9e40b4b7810381d7574a999df5"
+    },
+    {
+      "path": "src/server/message_coordinator_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#server-room-assignment SHA-256 d55f81ba995f24a3027a0bebd661899bd86c737f6ee039d195459322fc66e5a1"
+    },
+    {
+      "path": "src/server/message_router.rs",
+      "disposition": "intentional_divergence",
+      "evidence": "signalfish-promotion-evidence.md#promotion-wire-contract SHA-256 dd110344b292c418aef2ea52594aeaf2a054b7d88f9c6b77393b35cf8a0a372a"
+    },
+    {
+      "path": "src/server/moderation.rs",
+      "disposition": "intentional_divergence",
+      "evidence": "signalfish-promotion-evidence.md#promotion-wire-contract SHA-256 591ef3f127a42519998fc478a2dc70b96e78db2091e0e4ebb44f4175013c5ae5"
+    },
+    {
+      "path": "src/server/session_policy.rs",
+      "disposition": "intentional_divergence",
+      "evidence": "signalfish-promotion-evidence.md#server-promotion-publication SHA-256 0477a7db72db6d77856a77b5b9fd958ce22cc9552fe80401825258ec8cd8a051"
+    },
+    {
+      "path": "src/server/session_policy_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#server-promotion-publication SHA-256 2e9c700b4fb13ff46ed97d6f09eaf1184332d45fd9df8284f7eeffda0af78159"
+    },
+    {
+      "path": "src/websocket/sending.rs",
+      "disposition": "intentional_divergence",
+      "evidence": "signalfish-promotion-evidence.md#promotion-wire-contract SHA-256 87fd72b59cdbca49e317b4b19e47f33a332bc2e5dc283ea4600a244bb2ab740e"
+    },
+    {
+      "path": "tests/capacity_runner/config.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 0fcb1d9dee53fffd75af6407dd5f979a3313cea057194f1408d4da1a893a447b"
+    },
+    {
+      "path": "tests/capacity_runner/main.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 c53dc746dc8e454aa65141720bfeee034c677d5732fd1a53caf4a66a35d1ef3c"
+    },
+    {
+      "path": "tests/capacity_runner/records.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 966c07ec32c7adeae2a9c1e8a69255ce49da6c17377ba4613da3a63e909df0d6"
+    },
+    {
+      "path": "tests/capacity_runner/runner.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 384fa1dfe7da26cb0c2cb63f765c9e2fad04a9992d5dc9ea0ec94d57dcf28108"
+    },
+    {
+      "path": "tests/capacity_runner/schedule.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 190cc4bbca80792df6857236214ff3fcfd86f7852f55bb86950d2f98d970ad6b"
+    },
+    {
+      "path": "tests/ci_config_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 4d49258343c7195d25509f2d26b7a30a9364195f1412b6d1bd0b34b1c288c218"
+    },
+    {
+      "path": "tests/install_playwright_browser_script_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 2749d4fcf64affdf91c5db4e96eaedeb5f9d8daa128936de1bf1e5ccb084cfd5"
+    },
+    {
+      "path": "tests/internal_link_checker_script_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 6880349afbc0195e7e44258f68a8865deca2d61986c7ed8e07be6bc4d02d349d"
+    },
+    {
+      "path": "tests/library_usage_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 251aef6555661c0ccc89a859b761f357e1fcf2f652a5ddd180d670b78f54f659"
+    },
+    {
+      "path": "tests/live_p2p_allocations/lobby_costs.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 8cd7b033e65f2a2669627b34188899a1d34cf7d68373546309feca3d4ca56df5"
+    },
+    {
+      "path": "tests/llm_example_file_policy_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 89a3a8fb87b595e98d9506bf22b6e4bb406a6f38785f5971904edacc06a3a57b"
+    },
+    {
+      "path": "tests/llm_file_size_script_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 f0aab4e99452115c9f33401c977260ff35283ee4d2cd9230b7366cb00717734a"
+    },
+    {
+      "path": "tests/lobby_integration_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 3b941028ec53b81af76583fb3e91f178cc0d6520314390747e884857eb80d29e"
+    },
+    {
+      "path": "tests/markdown_link_text_script_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 7f31bf4c8faf78ac6946f2d71aa90b25ef986d910c50ae2b8bddec6972c45b15"
+    },
+    {
+      "path": "tests/msrv_consistency_script_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 f2997b227d3066775aa88799c563bfe2a331cf89ff4b92298909dea5b9d69a3f"
+    },
+    {
+      "path": "tests/mtls_token_binding_e2e.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 1c3e38c3db1d7adf6a1812846a90d7ee0ec24d7a538261f91a30107a80057c2e"
+    },
+    {
+      "path": "tests/protocol_spec_consistency.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#promotion-wire-contract SHA-256 be94d8dc6aed118aabe90677b765805b6de9c86162bc80eeb31ae45b89bce274"
+    },
+    {
+      "path": "tests/read_toml_string_script_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 ad8351e92630f8845fe0c878f00f50596356869a3cdc6ecfd45ca11595735fcd"
+    },
+    {
+      "path": "tests/spectator_join_allocations.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 48b88944cf0817c260dfb20eda1c8eea99a7f13b2649bdea1eeb578515b42810"
+    },
+    {
+      "path": "tests/support/room_leave_tracing_tests.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 47c809ebc6b7edc52887e8a6ffecd6860c39b6a66e6f886a5562c99f5e3fb7ad"
+    },
+    {
+      "path": "tests/v3_edge_cases_e2e.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-verification SHA-256 0b3483d048281b15090ccb1d669ce404da5afd6b6d092bd2bd3c0b120acd0f2d"
+    },
+    {
+      "path": "tests/v3_replan_e2e.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#server-promotion-publication SHA-256 e026b1e2013f96f054ab930b9f78c867552cdfbaef346d8a34081e5b9711526c"
+    },
+    {
+      "path": "third_party/rtc/Cargo.lock",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#vendored-reference-webrtc SHA-256 a73a3d16188b59eca57108ecbfb8686d26cef9bbf0ee4c41ec759771588adf76"
+    },
+    {
+      "path": "third_party/rtc/PATCH.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#vendored-reference-webrtc SHA-256 ac20559a78c69a7e21431201e215d777eff50fbc30ebad42a13bd2c222855141"
+    },
+    {
+      "path": "third_party/rtc/src/peer_connection/handler/sctp.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#vendored-reference-webrtc SHA-256 bce6222cc6d329fd024928d17d8e7824a03a2955fda4ceaf5e464c30cf8a982c"
+    },
+    {
+      "path": "third_party/webrtc/Cargo.lock",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#vendored-reference-webrtc SHA-256 af07dbc84b45e5e26f2d519e18ee649bb018ebe8937630d6c8c20a4980e3167b"
+    },
+    {
+      "path": "third_party/webrtc/PATCH.md",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#vendored-reference-webrtc SHA-256 704a6a5c966d3be123aed498ca1fc70691a5ae2bc42d726206b70b21880c3b9f"
+    },
+    {
+      "path": "third_party/webrtc/src/peer_connection/transport/turn_relayer.rs",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#vendored-reference-webrtc SHA-256 3c361f1ae7bbdeb7671ba57e729f983a715fc6dff1bd83f2f80a5e580539c34e"
+    },
+    {
+      "path": "tools/repo-checks/Cargo.lock",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 517911db94a4626b8dfe942fbc19689c90da6318b7f3449258a53f1887bb4d13"
+    },
+    {
+      "path": "tools/repo-checks/Cargo.toml",
+      "disposition": "inapplicable",
+      "evidence": "signalfish-promotion-evidence.md#upstream-build-and-repository-tools SHA-256 305946a809fd4782c0ed5f92eb14b153422c41b1413f0d2aac684c40fefd7e87"
+    }
+  ]
+}

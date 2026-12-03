@@ -348,6 +348,24 @@ Child CPU totals recorded with `getrusage(RUSAGE_CHILDREN)` were 10.498974 to
 measurements cover confirmed native steps. The four-player 4.3 wall time
 increased on this host. The status-read count measures saved work per step.
 
+### Driver request acknowledgements
+
+The driver needs only the completion code after each callback. With a built-in
+session it calls the shared acknowledgement directly. Custom session
+overrides and expert calls still receive independently owned results.
+
+```sh
+python3 scripts/run_godot_tests.py --godot "$editor" --seed 1701 \
+  --suite res://tests/unit/test_driver.gd --filter parity
+```
+
+In a scratch copy, instrumentation in the public acknowledgement counted
+results for the built-in session on Godot 4.3 and 4.7.2. Frame 0 went from
+two results to zero. The first rollback at frame 3 went from six to zero.
+Across 14 steps the count went from 72 to zero. The parity case also checks
+custom session dispatch and owned expert results. Ordered callbacks and
+canonical snapshots agree on both paths.
+
 ## Local sample preflight
 
 Peer preflight now validates supplied samples through the shared session validator.

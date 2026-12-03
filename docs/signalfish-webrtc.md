@@ -186,9 +186,10 @@ Run the development witness after building the pinned server with the
 [relay guide](signalfish-relay.md)'s source-bound build command:
 
 ```sh
+SERVER_SOURCE=".cache/reference/$(python3 -c 'import json; print(json.load(open("docs/reference/pins.json"))["sources"]["server"]["root"])')"
 python3 scripts/reference/signalfish_webrtc_probe.py \
   --server .cache/reference/results/signalfish-server-build/target/debug/signal-fish-server \
-  --server-source .cache/reference/signal-fish-server-3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1 \
+  --server-source "$SERVER_SOURCE" \
   --build-receipt .cache/reference/results/signalfish-server-build/build-receipt.json \
   --output .cache/reference/results/signalfish-webrtc
 ```

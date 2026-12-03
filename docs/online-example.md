@@ -35,6 +35,19 @@ The match ends when the frozen room membership changes. To play again, leave
 and share a fresh room code. The [reconnect qualification](signalfish-relay.md#browser-reconnect-qualification)
 exercises both match lifetimes in exported browsers.
 
+### Request mesh promotion
+
+A GDScript WebRTC match on a server-issued relay plan can request a switch to
+mesh. An integration can call `FortressOnlineLobby.promote_to_mesh()` on the
+room creator's active lobby. The SDK and server must negotiate
+`room_operation_ids`. `OK` means the SDK sent the request. Listen to its
+`mesh_promotion_result` signal for the server's decision.
+
+The relay carries gameplay while the accepted WebRTC plan connects. The same
+match switches each link to direct as it becomes ready. If a seat lacks WebRTC
+support, the server refuses the request and the match continues on relay.
+Rooms opened in **GDScript / relay** mode stay on relay.
+
 ## Try the native backend
 
 Install the [native addon archive](../experiments/gdextension/README.md) for the
@@ -101,11 +114,14 @@ Close the editor/game before adding files. Download and verify the optional SDK,
 then install only its addon directory, including its license:
 
 ```sh
-curl -fL https://codeload.github.com/Ambiguous-Interactive/signal-fish-client-godot/tar.gz/a634bf7ee3c19fd81eb66eec56e089f963670d86 -o "$TOOLS_DIR/sdk.tar.gz"
-echo "33187cf315acc5b301cb91255308ba8c31b5297c4c296e07b2aaf24f3d20b93f  $TOOLS_DIR/sdk.tar.gz" | sha256sum -c -
+SDK_URL="$(python3 -c 'import json; print(json.load(open("docs/reference/pins.json"))["sources"]["sdk"]["archive"]["url"])')"
+SDK_SHA256="$(python3 -c 'import json; print(json.load(open("docs/reference/pins.json"))["sources"]["sdk"]["archive"]["digest"])')"
+SDK_ROOT="$(python3 -c 'import json; print(json.load(open("docs/reference/pins.json"))["sources"]["sdk"]["root"])')"
+curl -fL "$SDK_URL" -o "$TOOLS_DIR/sdk.tar.gz"
+echo "$SDK_SHA256  $TOOLS_DIR/sdk.tar.gz" | sha256sum -c -
 tar -xzf "$TOOLS_DIR/sdk.tar.gz" -C "$TOOLS_DIR"
 python3 scripts/reference/online_install.py --project "$EXAMPLE_DIR" \
-  --sdk "$TOOLS_DIR/signal-fish-client-godot-a634bf7ee3c19fd81eb66eec56e089f963670d86"
+  --sdk "$TOOLS_DIR/$SDK_ROOT"
 "$GODOT" --headless --path "$EXAMPLE_DIR" --editor --quit
 ```
 
@@ -115,12 +131,12 @@ separate server; the installed Godot project needs neither Rust nor native WebRT
 Local browser ICE uses no STUN/TURN server and proves no public-network connectivity.
 
 ```sh
-curl -fL https://codeload.github.com/Ambiguous-Interactive/signal-fish-server/tar.gz/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1 -o "$TOOLS_DIR/server.tar.gz"
-echo "edb354df9f6578bcc6e49f1a560ae0fc875604a4694f10166fcc434ad541825f  $TOOLS_DIR/server.tar.gz" | sha256sum -c -
+curl -fL https://codeload.github.com/Ambiguous-Interactive/signal-fish-server/tar.gz/fc75b0e0622a39d5b1536aae5729b969c18d53ce -o "$TOOLS_DIR/server.tar.gz"
+echo "16377adc6722d07ff25e3d787ae4835b7f34e57381c55dc8270078f2f982db9e  $TOOLS_DIR/server.tar.gz" | sha256sum -c -
 tar -xzf "$TOOLS_DIR/server.tar.gz" -C "$TOOLS_DIR"
-SERVER_SOURCE="$TOOLS_DIR/signal-fish-server-3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1"
-rustup toolchain install 1.94.0 --profile minimal
-cargo +1.94.0 build --manifest-path "$SERVER_SOURCE/Cargo.toml" --locked --no-default-features \
+SERVER_SOURCE="$TOOLS_DIR/signal-fish-server-fc75b0e0622a39d5b1536aae5729b969c18d53ce"
+rustup toolchain install 1.99.1 --profile minimal
+cargo +1.99.1 build --manifest-path "$SERVER_SOURCE/Cargo.toml" --locked --no-default-features \
   --bin signal-fish-server --target-dir "$TOOLS_DIR/server-target"
 python3 scripts/reference/online_install.py --server-source "$SERVER_SOURCE" --port 8080 > "$TOOLS_DIR/server.json"
 SIGNAL_FISH_CONFIG_JSON="$(cat "$TOOLS_DIR/server.json")" "$TOOLS_DIR/server-target/debug/signal-fish-server"
@@ -498,9 +514,10 @@ traffic ceilings for repeated fault scenarios.
 Run the regression after the [source-bound server build](signalfish-relay.md#reproduce-native-server-delivery):
 
 ```sh
+SERVER_SOURCE=".cache/reference/$(python3 -c 'import json; print(json.load(open("docs/reference/pins.json"))["sources"]["server"]["root"])')"
 python3 scripts/reference/signalfish_webrtc_probe.py --online-example \
   --server .cache/reference/results/signalfish-server-build/target/debug/signal-fish-server \
-  --server-source .cache/reference/signal-fish-server-3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1 \
+  --server-source "$SERVER_SOURCE" \
   --build-receipt .cache/reference/results/signalfish-server-build/build-receipt.json \
   --output .cache/reference/results/online-example
 ```
@@ -521,6 +538,14 @@ controls in separate Chromium contexts. The witness closes one unreliable
 channel and holds replacement signaling while the affected pair sends inputs
 over private SignalFish relay. It checks confirmed state against original player inputs through
 direct restoration and requires physical teardown of all channels and sockets.
+
+Use `--online-promotion` to exercise server-issued relay-to-mesh promotion. The
+witness qualifies a refusal and a successful request after confirmed relay
+gameplay. It checks the server result and reciprocal offerer roles and
+continues on relay while signaling waits. After release it blocks relay input
+beyond each sender's recorded frontier. The original rollback match must
+confirm newer inputs received over direct and match their canonical state.
+Both rooms use a bounded 256-frame capture.
 
 For each room, the witness holds bounded original input packets until both current
 game instances have successfully simulated a predicted remote input. Only then does
@@ -568,6 +593,6 @@ cannot change the fresh game, readiness, protocol configuration or message.
 This proves explicit fresh-room recovery after socket outage and server-process
 death and requires a fresh match afterward. Within a live room, the mesh can
 replace a closed direct link on the accepted plan while gameplay continues on
-relay. In-place ICE restart, SDK replans, WAN/NAT/TURN and the full browser matrix
+relay. In-place ICE restart, WAN/NAT/TURN and the full browser matrix
 remain separate acceptance
 cases under [the lifecycle issue](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38).

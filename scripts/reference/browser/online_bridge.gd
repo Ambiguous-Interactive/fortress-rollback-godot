@@ -117,6 +117,9 @@ class ObservedLobby:
 	var mesh_queue_samples: Dictionary = {"relay_received": 0, "relay_pending": 0, "direct_pending": 0, "coordinator_pending": 0}
 	var mesh_relay_peers: Dictionary = {}
 	var reconnect_info: RefCounted
+	var prepare_finalized_match: bool = false
+	var promotion: Dictionary = {}
+	var promotion_mesh_boundary: Dictionary = {}
 
 	## A new room starts a new summary, so the counters describe one room.
 	func connect_room(endpoint: String, player_name: String, room: String, now_us: int, slots: int = 2) -> Error:
@@ -151,6 +154,54 @@ class ObservedLobby:
 		super._on_room(info)
 		if relay_room and state == "lobby":
 			reconnect_info = info
+		if prepare_finalized_match:
+			_prepare_promoted_room()
+
+	func watch_finalized_roster() -> void:
+		client.connect("player_joined", func(_player: RefCounted) -> void: _prepare_promoted_room(), CONNECT_ONE_SHOT)
+
+	func _prepare_promoted_room() -> void:
+		# The fixture's temporary seat finalized the room. Freeze the new game
+		# roster before the following real SessionPlan reaches the SDK listeners.
+		var roster: PackedStringArray = []
+		for player: RefCounted in client.call("get_players"):
+			roster.append(player.get("id"))
+		if state != "lobby" or roster.size() != player_count:
+			push_error("The finalized fixture roster is incomplete.")
+			return
+		game_match.follow_transport_plans = true
+		var code: Error = game_match.freeze(client, mesh, roster, Crypto.new().generate_random_bytes(8))
+		if code != OK:
+			push_error("Could not freeze the finalized fixture roster (%d)." % code)
+			return
+		has_readied = true
+		client.connect("session_plan", _observe_promotion_plan)
+
+	func _observe_promotion_plan(plan: RefCounted) -> void:
+		var route: Dictionary = game_match.adapter.status()
+		if route.route != "mesh" or route.generation != plan.get("generation") or not promotion_mesh_boundary.is_empty():
+			return
+		var core: Session = game_match.peer._core
+		promotion_mesh_boundary = {
+			"generation": route.generation,
+			"submitted": core.received_frames()[game_match.local_slot],
+			"confirmed": core.status().confirmed_frame,
+		}
+
+	func request_promotion() -> void:
+		promotion = {"code": ERR_UNAVAILABLE}
+		if client != null and client.has_signal("mesh_promotion_result"):
+			client.connect("mesh_promotion_result", _record_promotion, CONNECT_ONE_SHOT)
+			promotion["code"] = promote_to_mesh()
+			if promotion.code != OK and client != null and client.is_connected("mesh_promotion_result", _record_promotion):
+				client.disconnect("mesh_promotion_result", _record_promotion)
+
+	func _record_promotion(result: RefCounted) -> void:
+		var data: Dictionary = result.get("data")
+		promotion["operation_id"] = result.get("operation_id")
+		promotion["result_type"] = result.get("result_type")
+		promotion["generation"] = data.get("generation", "")
+		promotion["error_code"] = data.get("error_code", "")
 
 	func _poll_client() -> int:
 		var budget: int = super._poll_client()
@@ -201,8 +252,10 @@ class ObservedGame:
 	extends Simulation
 	var saves: Dictionary = {}
 	var restores: int = 0
+	var first_restore_frame: int = -1
 	var is_corrupt: bool = false
 	var predicted_frame: int = -1
+	var predicted_boundary: String = ""
 	var lifetime: int = 0
 	var predicted_inputs: Dictionary = {}
 
@@ -222,12 +275,17 @@ class ObservedGame:
 	func save_state(saved_frame: int, writer: Writer) -> Driver.SaveResult:
 		var result: Driver.SaveResult = super.save_state(saved_frame, writer)
 		if result.ok and saved_frame < 256:
-			saves[saved_frame] = canonical_bytes().hex_encode()
+			var bytes: String = canonical_bytes().hex_encode()
+			saves[saved_frame] = bytes
+			if restores == 0 and predicted_frame >= 2 and saved_frame == predicted_frame + 1 and predicted_boundary.is_empty():
+				predicted_boundary = bytes
 		return result
 
 	func load_state(saved_frame: int, reader: Reader) -> bool:
 		var accepted: bool = super.load_state(saved_frame, reader)
 		if accepted:
+			if restores == 0:
+				first_restore_frame = saved_frame
 			restores += 1
 			if is_corrupt:
 				x[0] = 20 + (x[0] - 20 + 1) % 441
@@ -344,6 +402,13 @@ func _process(_delta: float) -> void:
 		var plan: Dictionary = lobby.game_match.adapter.status()
 		result["replan"] = {"route": plan.route, "generation": plan.generation, "revision": plan.lifetime_revision}
 		result["physics_paused"] = not scene.is_physics_processing()
+	if bool(JavaScriptBridge.eval("Boolean(window.fortressMeshPromotion)")):
+		var plan: Dictionary = lobby.game_match.adapter.status()
+		result["replan"] = {"route": plan.route, "generation": plan.generation, "revision": plan.lifetime_revision}
+		result["promotion"] = lobby.promotion
+		result["mesh_boundary"] = lobby.promotion_mesh_boundary
+		result["predicted_boundary"] = observed.predicted_boundary if observed != null else ""
+		result["first_restore_frame"] = observed.first_restore_frame if observed != null else -1
 	if lobby.observe_wide_mesh:
 		var route: Dictionary = lobby.game_match.fallback.status()
 		var plan: Dictionary = lobby.game_match.adapter.status()
@@ -391,7 +456,11 @@ static func confirmed_snapshots(core: Session, saves: Dictionary) -> Dictionary:
 func _command(value: Dictionary) -> void:
 	match value.get("kind", ""):
 		"create", "join":
-			(scene.controller as ObservedLobby).relay_room = value.get("relay", false)
+			var lobby: ObservedLobby = scene.controller
+			lobby.relay_room = value.get("relay", false)
+			lobby.prepare_finalized_match = value.get("prepare_finalized", false)
+			lobby.promotion.clear()
+			lobby.promotion_mesh_boundary.clear()
 			scene.backend_choice.select(scene.GDSCRIPT_RELAY if value.get("relay", false) else 0)
 			scene.room_size.value = value.get("seats", 2)
 			scene.endpoint.text = str(value.get("endpoint", ""))
@@ -443,6 +512,14 @@ func _command(value: Dictionary) -> void:
 		"start":
 			if not scene.start_button.disabled:
 				scene.start_button.pressed.emit()
+		"seed_ready":
+			_seed_operation("set_ready")
+		"seed_start":
+			_seed_operation("start_game")
+		"watch_finalized_roster":
+			(scene.controller as ObservedLobby).watch_finalized_roster()
+		"promote_to_mesh":
+			(scene.controller as ObservedLobby).request_promotion()
 		"capture_callbacks":
 			var lobby: Lobby = scene.controller as Lobby
 			old_callbacks.clear()
@@ -490,6 +567,13 @@ func _command(value: Dictionary) -> void:
 			var carrier: String = str(JavaScriptBridge.eval("window.fortressRelayReconnect.injectStale()"))
 			lobby.client.call("poll")
 			relay_sample = {"before": before, "after": _relay_boundary(lobby), "carrier": carrier}
+
+
+func _seed_operation(method: StringName) -> void:
+	var lobby: ObservedLobby = scene.controller
+	var code: Error = lobby.client.call(method)
+	if code != OK:
+		push_error("Finalized-room fixture could not call %s (%d)." % [method, code])
 
 
 func _reconnect_seat(lobby: ObservedLobby) -> void:

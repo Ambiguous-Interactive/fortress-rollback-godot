@@ -594,25 +594,29 @@ func _begin_advance(allow_advance: bool, admission_confirmed: int) -> Types.Resu
 
 
 func complete_request(batch_id: int, request_id: int, callback_ok: bool, checksum: PackedByteArray = PackedByteArray()) -> Types.Result:
+	return Types.Result.new(_complete_request_code(batch_id, request_id, callback_ok, checksum))
+
+
+func _complete_request_code(batch_id: int, request_id: int, callback_ok: bool, checksum: PackedByteArray) -> int:
 	if _is_driver_callback or _is_driver_notification:
-		return Types.Result.new(Code.BUSY)
+		return Code.BUSY
 	if _config == null:
-		return Types.Result.new(Code.NOT_CONFIGURED)
+		return Code.NOT_CONFIGURED
 	if _reason != Code.OK:
-		return Types.Result.new(Code.TERMINATED)
+		return Code.TERMINATED
 	if _batch == null or batch_id != _batch_id or request_id != _index or _active == null:
-		return Types.Result.new(Code.STALE_REQUEST)
+		return Code.STALE_REQUEST
 	var kind: int = _plan[_index].x
 	var frame: int = _plan[_index].y
 	if not callback_ok:
-		return _fatal(Code.CALLBACK_FAILED, frame, kind)
+		return _fatal(Code.CALLBACK_FAILED, frame, kind).code
 	var snapshot_code: int = History.Code.OK
 	if kind == Kind.SAVE:
 		snapshot_code = _history.finish_save(_writer, true, checksum)
 	elif kind == Kind.LOAD:
 		snapshot_code = _history.finish_load(_reader, true)
 	if snapshot_code != History.Code.OK:
-		return _fatal(Code.SNAPSHOT_FAILED, frame, kind)
+		return _fatal(Code.SNAPSHOT_FAILED, frame, kind).code
 	if _config.diagnostic_trace_frames > 0:
 		if kind == Kind.SAVE:
 			var saved_trace: History.Inspection = _history.inspect(frame)
@@ -635,7 +639,7 @@ func complete_request(batch_id: int, request_id: int, callback_ok: bool, checksu
 		if not _originals.has(frame):
 			_originals[frame] = _history.inspect(frame)
 		elif _config.check_distance == 1 and _index > 0 and not _consistent_snapshot(frame):
-			return _fatal(Code.DESYNC)
+			return _fatal(Code.DESYNC, frame, kind).code
 	_expire_request()
 	_index += 1
 	if _index == _plan.size():
@@ -655,8 +659,8 @@ func complete_request(batch_id: int, request_id: int, callback_ok: bool, checksu
 			_capturing_replay_boundary = false
 		for queue: Queue in _queues:
 			queue.discard_confirmed_frames(_floor())
-		return Types.Result.new(_outcome)
-	return Types.Result.new(Code.OK)
+		return _outcome
+	return Code.OK
 
 
 func status() -> Types.Status:

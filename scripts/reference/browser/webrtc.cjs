@@ -160,7 +160,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
   dropRoom = false, dropRoomContinue = false, dropProcess = false, dropProcessMissing = false,
   dropRoomAfterDrop = false, dropRoomBeforeDrop = false, dropOverlap = false, recordingPressure = false, recordingMode = '',
   secondBoundary = '', disableRenderLoop = false, rendered = false, repeatPolls = false, iceMode = '', measurePerformance = false,
-  planReplacement = '', physicalRelay = false, relayOnly = false, onlineReplans = false }, decodeRelayCarrier = null) {
+  planReplacement = '', physicalRelay = false, relayOnly = false, onlineReplans = false, onlinePromotion = false }, decodeRelayCarrier = null) {
   window.fortressPhysicalRelay = physicalRelay;
   window.fortressPhysicalRelayOnly = relayOnly;
   window.fortressPlanReplacement = planReplacement;
@@ -621,6 +621,7 @@ function instrument({ endpoint, count, index, faults, corrupt, defaultFactory, m
     this.addEventListener('iceconnectionstatechange', () => { record.iceConnectionState = this.iceConnectionState; });
     evidence.channels.push(record);
     if (onlineReplans && channel.id === 3) window.fortressReplans.observeHandler(channel, observeInputHandler(channel));
+    if (onlinePromotion && channel.id === 3) window.fortressMeshPromotion.observeDirect(channel);
     const receiver = repeatPolls && channel.id === 3 ? observeInputHandler(channel) : null;
     let liveReceiverHandler = null;
     channel.addEventListener('message', event => {

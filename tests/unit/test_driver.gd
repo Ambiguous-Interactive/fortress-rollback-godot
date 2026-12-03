@@ -7,6 +7,16 @@ const Config = preload("res://addons/fortress_rollback/core/config.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 
 
+class AcknowledgementCountingSession:
+	extends Session
+	var acknowledgements: Array[Types.Result] = []
+
+	func complete_request(batch_id: int, request_id: int, callback_ok: bool, checksum: PackedByteArray = PackedByteArray()) -> Types.Result:
+		var result: Types.Result = super.complete_request(batch_id, request_id, callback_ok, checksum)
+		acknowledgements.append(result)
+		return result
+
+
 class Game:
 	extends RefCounted
 	var value: int = 0
@@ -163,13 +173,14 @@ func _unavailable_rollback_snapshot(context: RefCounted) -> void:
 		context.equal(failure.failure_kind, Types.Kind.LOAD, "failure reports the rejected request kind")
 
 
-func _session() -> RefCounted:
+func _session(session: Session = null) -> Session:
 	var config: RefCounted = Config.new()
 	config.max_snapshot_bytes = 8
 	config.storage_budget_bytes = 65536
 	config.max_prediction_frames = 2
 	config.history_slots = 3
-	var session: RefCounted = Session.new()
+	if session == null:
+		session = Session.new()
 	session.configure(config)
 	return session
 
@@ -207,8 +218,9 @@ func _expert_step(session: RefCounted, game: Game, frame: int) -> int:
 
 
 func _parity(context: RefCounted) -> void:
-	var driver_session: RefCounted = _session()
-	var expert_session: RefCounted = _session()
+	var driver_session: Session = _session()
+	var expert_session: AcknowledgementCountingSession = AcknowledgementCountingSession.new()
+	_session(expert_session)
 	var driver_game: Game = Game.new()
 	var expert_game: Game = Game.new()
 	var driver: RefCounted = Driver.new(driver_session, driver_game)
@@ -224,6 +236,15 @@ func _parity(context: RefCounted) -> void:
 			context.bytes_equal(driver_game.snapshots[index], expert_game.snapshots[index], frame, "canonical snapshots")
 		context.equal(driver_game.retained_inputs.read(0).code, Types.Code.EXPIRED_VIEW, "view expires")
 	context.equal("load:1" in driver_game.trace, true, "rewind exercised")
+	var expert_results: Array[Types.Result] = expert_session.acknowledgements
+	context.equal(expert_results.size(), expert_game.trace.size(), "expert receives one owned result per callback")
+	context.equal(expert_results[0] == expert_results[-1], false, "expert acknowledgements have distinct identities")
+	var custom_session: AcknowledgementCountingSession = AcknowledgementCountingSession.new()
+	_session(custom_session)
+	var custom_driver: Driver = Driver.new(custom_session, Game.new())
+	var custom_step: Driver.StepResult = custom_driver.step(0, _samples(0))
+	context.equal(custom_step.frame_after, 1, "a custom session can drive the first frame")
+	context.equal(custom_session.acknowledgements.size(), 2, "a custom session receives each public acknowledgement")
 
 
 func _reentry(context: RefCounted) -> void:

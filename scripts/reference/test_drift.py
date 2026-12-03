@@ -491,6 +491,41 @@ class DriftPinFlowTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'missing advancement report'):
                     check_pin_reviews.verify_advancements(base, candidate, base_path, None, offline=True)
 
+    # Value: protects=long archive reviews pass source lint; fails_when=archive review emits overlong redundant URLs; why_new=short paths fit; seam=none
+    def test_long_path_archive_advancement_keeps_rebuild_and_source_lint(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base_path = Path(folder)
+            long_path = 'src/' + 'directory/' * 9 + 'game_state.rs'
+            files = {'src/lib.rs': 'pub fn step() -> u32 { 2 }\n', 'Cargo.toml': '[package]\nname = "sdk"\n',
+                     long_path: 'pub fn move_player() {}\n'}
+
+            def decide(data):
+                return dict(data, paths=data['paths'] + [dict(path=long_path, disposition='ported', evidence='qualification run 123')])
+
+            code, pins, report = self.run_flow(folder, advance=True, decisions=decide, tree_files=files, archive_files=files)
+            self.assertEqual(code, 0)
+            contents = report.read_text()
+            self.assertLessEqual(max(map(len, contents.splitlines())), 180)
+            archived = json.loads(contents)
+            self.assertEqual(set(archived['requires_review']), {'src/lib.rs', long_path})
+            self.assertTrue(all('url' not in record for record in archived['records']))
+
+            candidate = json.loads(pins.read_text())
+            new = candidate['sources']['sdk']
+            old = dict(new, revision=OLD_REVISION, root='sdk-' + OLD_REVISION,
+                       archive=dict(new['archive'], digest=hashlib.sha256((base_path / 'reviewed.tar.gz').read_bytes()).hexdigest()))
+            base = {'sources': {'sdk': old}}
+            report.rename(base_path / f'sdk-{NEW_REVISION}.json')
+            cache = base_path / 'cache'
+            (cache / 'downloads' / (NEW_REVISION + '.tar.gz')).write_bytes((base_path / 'candidate.tar.gz').read_bytes())
+            with patch.object(drift, 'CACHE', cache):
+                self.assertEqual(check_pin_reviews.verify_advancements(base, candidate, base_path, None, offline=True), ['sdk'])
+
+            weekly = drift.build_report('sdk', base_path / 'old-tree', base_path / 'new-tree', repository=new['repository'],
+                                        old_revision=OLD_REVISION, new_revision=NEW_REVISION)
+            urls = {record['path']: record['url'] for record in weekly['records']}
+            self.assertEqual(urls[long_path], f'{new["repository"]}/blob/{NEW_REVISION}/{long_path}')
+
     # Data-driven over the fail-closed binding controls: every refused flow must
     # leave pins.json byte-identical and write no report at all.
     def test_broken_candidates_refuse_without_bookkeeping(self):

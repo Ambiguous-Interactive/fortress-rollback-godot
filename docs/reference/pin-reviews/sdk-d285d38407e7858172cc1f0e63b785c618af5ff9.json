@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "source": "sdk",
+  "old_tree": "signal-fish-client-godot-a634bf7ee3c19fd81eb66eec56e089f963670d86",
+  "new_tree": "signal-fish-client-godot-d285d38407e7858172cc1f0e63b785c618af5ff9",
+  "drift": true,
+  "files_changed": 4,
+  "files_added": 2,
+  "files_deleted": 0,
+  "files_renamed": 0,
+  "categories": [
+    "requires_review"
+  ],
+  "requires_review": [
+    "addons/signal_fish/protocol/sf_events.gd",
+    "addons/signal_fish/protocol/sf_messages.gd",
+    "addons/signal_fish/protocol/sf_session_types.gd",
+    "addons/signal_fish/signal_fish_client.gd",
+    "addons/signal_fish/protocol/sf_direct_host.gd",
+    "addons/signal_fish/sf_client_state.gd"
+  ],
+  "ledger_unmapped": [
+    "addons/signal_fish/protocol/sf_events.gd",
+    "addons/signal_fish/protocol/sf_messages.gd",
+    "addons/signal_fish/protocol/sf_session_types.gd",
+    "addons/signal_fish/signal_fish_client.gd",
+    "addons/signal_fish/protocol/sf_direct_host.gd",
+    "addons/signal_fish/sf_client_state.gd"
+  ],
+  "records": [
+    {
+      "path": "addons/signal_fish/protocol/sf_events.gd",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped",
+      "url": "https://github.com/Ambiguous-Interactive/signal-fish-client-godot/blob/d285d38407e7858172cc1f0e63b785c618af5ff9/addons/signal_fish/protocol/sf_events.gd"
+    },
+    {
+      "path": "addons/signal_fish/protocol/sf_messages.gd",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped",
+      "url": "https://github.com/Ambiguous-Interactive/signal-fish-client-godot/blob/d285d38407e7858172cc1f0e63b785c618af5ff9/addons/signal_fish/protocol/sf_messages.gd"
+    },
+    {
+      "path": "addons/signal_fish/protocol/sf_session_types.gd",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped",
+      "url": "https://github.com/Ambiguous-Interactive/signal-fish-client-godot/blob/d285d38407e7858172cc1f0e63b785c618af5ff9/addons/signal_fish/protocol/sf_session_types.gd"
+    },
+    {
+      "path": "addons/signal_fish/signal_fish_client.gd",
+      "kind": "changed",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped",
+      "url": "https://github.com/Ambiguous-Interactive/signal-fish-client-godot/blob/d285d38407e7858172cc1f0e63b785c618af5ff9/addons/signal_fish/signal_fish_client.gd"
+    },
+    {
+      "path": "addons/signal_fish/protocol/sf_direct_host.gd",
+      "kind": "added",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped",
+      "url": "https://github.com/Ambiguous-Interactive/signal-fish-client-godot/blob/d285d38407e7858172cc1f0e63b785c618af5ff9/addons/signal_fish/protocol/sf_direct_host.gd"
+    },
+    {
+      "path": "addons/signal_fish/sf_client_state.gd",
+      "kind": "added",
+      "category": "requires_review",
+      "signals": [],
+      "requires_review": true,
+      "ledger": "unmapped",
+      "url": "https://github.com/Ambiguous-Interactive/signal-fish-client-godot/blob/d285d38407e7858172cc1f0e63b785c618af5ff9/addons/signal_fish/sf_client_state.gd"
+    }
+  ],
+  "repository": "https://github.com/Ambiguous-Interactive/signal-fish-client-godot",
+  "reviewed_revision": "a634bf7ee3c19fd81eb66eec56e089f963670d86",
+  "reviewed_url": "https://github.com/Ambiguous-Interactive/signal-fish-client-godot/tree/a634bf7ee3c19fd81eb66eec56e089f963670d86",
+  "candidate_revision": "d285d38407e7858172cc1f0e63b785c618af5ff9",
+  "candidate_url": "https://github.com/Ambiguous-Interactive/signal-fish-client-godot/tree/d285d38407e7858172cc1f0e63b785c618af5ff9",
+  "review_binding": {
+    "source": "sdk",
+    "reviewed_revision": "a634bf7ee3c19fd81eb66eec56e089f963670d86",
+    "candidate_revision": "d285d38407e7858172cc1f0e63b785c618af5ff9",
+    "reviewed_archive_sha256": "33187cf315acc5b301cb91255308ba8c31b5297c4c296e07b2aaf24f3d20b93f",
+    "candidate_archive_sha256": "734462a4e5cee617a3ebf039d3bfe16a7137820532205dbf5c321073659bf488"
+  },
+  "review_decisions": [
+    {
+      "path": "addons/signal_fish/protocol/sf_direct_host.gd",
+      "disposition": "inapplicable",
+      "evidence": "The online lobby advertises relay and WebRTC. Fortress owns neither a SignalFish direct host listener nor a host-topology connection."
+    },
+    {
+      "path": "addons/signal_fish/protocol/sf_events.gd",
+      "disposition": "ported",
+      "evidence": "The linked SDK protocol suite validates SessionPromoted and its generation. Both exported pins consume the typed result."
+    },
+    {
+      "path": "addons/signal_fish/protocol/sf_messages.gd",
+      "disposition": "ported",
+      "evidence": "The browser sends the SDK request on the original socket and matches the server response operation identifier."
+    },
+    {
+      "path": "addons/signal_fish/protocol/sf_session_types.gd",
+      "disposition": "ported",
+      "evidence": "The public result carries generation on success and the server error on refusal. The two browser rooms correlate these values to the request."
+    },
+    {
+      "path": "addons/signal_fish/sf_client_state.gd",
+      "disposition": "ported",
+      "evidence": "The SDK base script supplies the existing client state accessors. The asset surface check and both exported browser rooms load the installed SDK."
+    },
+    {
+      "path": "addons/signal_fish/signal_fish_client.gd",
+      "disposition": "ported",
+      "evidence": "The linked SDK client suite covers capability negotiation, request pressure, room resets and nested replies. The browser rooms exercise the original connection."
+    }
+  ]
+}

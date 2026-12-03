@@ -8,6 +8,7 @@ const Multiplayer = preload("res://addons/fortress_rollback/transport/signalfish
 const SocketTransport = preload("res://addons/fortress_rollback/transport/signalfish_websocket_transport.gd")
 const SDK_PATH: String = "res://addons/signal_fish/signal_fish_client.gd"
 const SDK_ERROR_CODES_PATH: String = "res://addons/signal_fish/protocol/sf_error_codes.gd"
+const ROOM_OPERATION_IDS_CAPABILITY: String = "room_operation_ids"
 const CONFIG_PATH: String = "res://addons/signal_fish/signal_fish_config.gd"
 const MESH_PATH: String = "res://addons/signal_fish/webrtc/sf_webrtc_mesh.gd"
 const JOIN_TIMEOUT_US: int = 30_000_000
@@ -122,12 +123,14 @@ func _connect_room(endpoint: String, player_name: String, room: String, now_us: 
 	if route == "relay":
 		_config.set("supported_transports", PackedStringArray(["relay"]))
 		_config.set("supported_topologies", PackedStringArray(["relay"]))
-	if (route == "relay" or backend_choice == "legacy") and "requested_capabilities" in _config \
-		and client.has_method("has_addressed_binary_game_data") and client.has_method("send_game_data_binary_to"):
+	if "requested_capabilities" in _config:
 		var capabilities: PackedStringArray = _config.get("requested_capabilities")
-		if not capabilities.has(Match.Relay.ADDRESSED_BINARY_GAME_DATA_CAPABILITY):
+		if (route == "relay" or backend_choice == "legacy") and client.has_method("has_addressed_binary_game_data") \
+			and client.has_method("send_game_data_binary_to") and not capabilities.has(Match.Relay.ADDRESSED_BINARY_GAME_DATA_CAPABILITY):
 			capabilities.append(Match.Relay.ADDRESSED_BINARY_GAME_DATA_CAPABILITY)
-			_config.set("requested_capabilities", capabilities)
+		if backend_choice == "legacy" and route == "mesh" and client.has_method("promote_to_mesh") and not capabilities.has(ROOM_OPERATION_IDS_CAPABILITY):
+			capabilities.append(ROOM_OPERATION_IDS_CAPABILITY)
+		_config.set("requested_capabilities", capabilities)
 	_config.set("game_data_format", "message_pack")
 	_config.set("decode_msgpack_payloads", false)
 	_config.set("auto_poll", false)
@@ -247,6 +250,22 @@ func start() -> Error:
 	var code: Error = _start()
 	_is_servicing = false
 	return code
+
+
+## Requests a server-issued mesh plan for the current relay match.
+## OK means the request was sent. The existing adapter applies an accepted plan.
+func promote_to_mesh() -> Error:
+	if _is_busy():
+		return ERR_BUSY
+	if state != "playing" or not is_creator or backend != "legacy" or _requested_route != "mesh" or client == null:
+		return ERR_UNAVAILABLE
+	if not client.has_method("promote_to_mesh"):
+		return ERR_UNAVAILABLE
+	_is_servicing = true
+	var revision: int = _connection_revision
+	var code: Error = client.call("promote_to_mesh")
+	_is_servicing = false
+	return code if revision == _connection_revision and state == "playing" else ERR_UNAVAILABLE
 
 
 func _start() -> Error:
