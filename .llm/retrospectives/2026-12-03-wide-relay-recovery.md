@@ -1,0 +1,33 @@
+# Retrospective for wide relay recovery
+
+Main started at `414ccd6a` with no open PRs.
+[Gate 46999677104](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46999677104)
+and [Devcontainer Verify 46999677365](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46999677365)
+had passed.
+
+| Observation | Evidence and action |
+| --- | --- |
+| The lobby roster and the session configuration each own a player count. | The focused `wide_relay` baseline returned `ERR_INVALID_DATA` for four and eight seats. It passed at two. Set the session count from the already validated profile and reserve the game's actual snapshot size. The lobby regression decodes one distinct handshake token and destination per remote seat for all counts from two through eight. |
+| Broadcast makes a room handle copies for every recipient even when the application names only one recipient. | An eight-seat Chromium run on 4.3 ended before its first confirmation. Three endpoints reported timeout and the related four-seat run carried broadcast opcode `0x85`. After enabling the existing private route for GDScript, `make test-focus SUITE=res://tests/unit/test_signalfish_relay.gd` passed 17 cases in both fresh processes on 4.7.2. The incomplete-plan control still broadcasts. |
+| Ordinary SDK work can share the poll that observes a stale carrier. | The raw 4.3 receipt recorded one stale refusal and one unrelated 119-byte receive. The updated bridge drains ordinary traffic before taking the isolated sample. [Transport tooling](../knowledge/transport-tooling.md) records the reusable procedure. |
+| Seeing some traffic from every sender does not establish correction coverage. | The browser now holds inputs until every remote has supplied the first speculative frame. The verdict independently decodes the released samples and compares the repaired same-frame save against the original input histories. Its mutation controls reject missing senders and changed saved bytes. |
+| Pausing all browser clients can create a second outage before the planned socket cut. | Eight seats confirmed through frame 32 or later, then two expired during the shared-browser pause. Capture the first verified input span for each sender and pause only the selected seat around the cut and stale injection. This leaves the other seats available to service liveness. |
+| Drawing eight software-rendered views can dominate a network fixture. | The selected-seat pause still failed once before the cut, with a 1,643,025-microsecond service gap. Disabling drawing in the eight-seat fixture allowed both pins to finish under the same protocol deadlines. |
+
+The [pinned browser launcher](../../docs/signalfish-relay.md#browser-reconnect-qualification)
+with `--relay-reconnect --offline` returned
+`{"passed": true, "engines": ["4.3", "4.7.2"], "runs": 2}`.
+The source-bound receipt has SHA-256
+`bec75b8b513742b7a39958edf0948d2fe0b533380c00925e79c17418bc955979`.
+Each pin ran 2-, 4-, and 8-seat rooms. Across all six cells the verdict
+checked 1,344 confirmed states, rejected 52 receipt mutations, and closed
+62 signaling sockets. The selected eight-seat interruption cleared 99
+queued sends on 4.3 and 128 on 4.7.2.
+
+The [relay guide](../../docs/signalfish-relay.md#browser-reconnect-qualification)
+supersedes the two-player description of the launcher. The online guide
+specifies which rooms offer file capture. Existing replay files retain their format.
+The [plan](../../PLAN.md#open-work) keeps relay membership, established ICE
+failure, and broader browser release qualification in their existing issues.
+
+Outcome is `findings-acted`.

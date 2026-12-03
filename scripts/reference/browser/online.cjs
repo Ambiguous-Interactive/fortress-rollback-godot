@@ -122,6 +122,7 @@ async function registerOnlineInit(page, options) {
     (${instrumentSockets.toString()})();
     (${delayedInputs.toString()})();
     if (options.relayReconnect) (${instrumentRelayReconnect.toString()})(${decodeRelayDelivery.toString()});
+    window.fortressWideRelay = options.relayReconnect && options.count === 8;
     window.fortressOnlineCorrupt = options.onlineCorrupt;
   `);
   await page.addInitScript(initialize, options);
@@ -364,6 +365,8 @@ async function main() {
   const corrupt = process.argv[4] === 'corrupt';
   const relayReconnect = process.argv[4] === 'relay-reconnect';
   const diagnostic = process.argv[5];
+  const playerCount = relayReconnect ? Number(process.argv[6]) : 2;
+  if (![2, 4, 8].includes(playerCount)) throw new Error('relay reconnect requires 2, 4 or 8 seats');
   const errors = [];
   const logs = [];
   const { server, proxyPairs, proxy } = await createHost(root, endpoint, process.env.FORTRESS_TLS_CERT, process.env.FORTRESS_TLS_KEY);
@@ -403,10 +406,14 @@ async function main() {
         session_id: window.fortressOnline.session_id, epoch_us: window.fortressOnline.epoch_us })))) };
   };
   try {
-    for (let index = 0; index < 2; index++) {
-      const browser = await chromium.launch({ headless: true, timeout: 30000, executablePath: process.env.FORTRESS_CHROMIUM_EXECUTABLE,
-        args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-background-timer-throttling'] });
-      browsers.push(browser);
+    const launch = () => chromium.launch({ headless: true, timeout: 30000, executablePath: process.env.FORTRESS_CHROMIUM_EXECUTABLE,
+      args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-background-timer-throttling'] });
+    // Keep isolated sockets and page state while sharing the software renderer's browser process at eight seats.
+    const wideBrowser = playerCount === 8 ? await launch() : null;
+    if (wideBrowser) browsers.push(wideBrowser);
+    for (let index = 0; index < playerCount; index++) {
+      const browser = wideBrowser ?? await launch();
+      if (!wideBrowser) browsers.push(browser);
       const context = await browser.newContext({ ignoreHTTPSErrors: true });
       const page = await context.newPage();
       const session = await context.newCDPSession(page);
@@ -423,7 +430,7 @@ async function main() {
       });
       // Only the joiner corrupts its restored state, so the clean peer stays a healthy observer and the
       // desync between them is a certainty rather than a coincidence of two matching corruptions.
-      await registerOnlineInit(page, { endpoint, count: 2, index, faults: false, corrupt: false,
+      await registerOnlineInit(page, { endpoint, count: playerCount, index, faults: false, corrupt: false,
         defaultFactory: false, mixed: false, mixedDefault: false, disableFallback: false, onlineCorrupt: corrupt && index === 1, relayReconnect });
       pages.push(page);
       await page.goto(`https://127.0.0.1:${server.address().port}/index.html`);

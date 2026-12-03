@@ -69,7 +69,7 @@ The socket budget must fit at least one maximum application envelope. A valid
 SDK receive budget is 1–4,096 packets per SDK poll. Production WebSocket polling
 uses that SDK limit; injected transports must enforce their own equivalent bound.
 
-With a compatible server and SDK, **Native / relay** requests private binary
+With a compatible server and SDK, **GDScript / relay** and **Native / relay** request private binary
 delivery. The server's session plan must list every frozen remote seat with a
 valid UUID and epoch. An incomplete plan at setup selects ordinary delivery.
 Changes to the peer or epoch list invalidate an active private route.
@@ -192,9 +192,11 @@ Live browser path recovery remains a separate gate.
 ## Browser reconnect qualification
 
 Run the [pinned fallback launcher](signalfish-fallback.md) with
-`--relay-reconnect` to export the ordinary online example and run two
-independent Chromium players on each selected Godot pin. The server selects
-relay for both games.
+`--relay-reconnect` to export the ordinary online example. On each selected
+Godot pin it uses the **GDScript / relay** option in 2-, 4-, and 8-seat rooms
+with independent Chromium clients. The eight-seat fixture uses separate
+browser contexts in one process and disables drawing. Its verdict covers
+gameplay and network service.
 
 The fixture interrupts one real signaling connection after a confirmed prefix
 and a retained send. The SignalFish SDK reconnects the same player to the same
@@ -204,8 +206,8 @@ fixture feeds the exact captured old delivery to the new SDK's WebSocket
 receive handler and checks the relay adapter's rejection before releasing the
 held inputs for the new match.
 
-The verdict checks the old confirmed prefix, both directions of original
-relay input, corrected canonical state on both players, and clean socket
+The verdict checks the old confirmed prefix, privately delivered original inputs from every
+remote seat, corrected canonical state on every player, and clean socket
 closure. The example requires a fresh room for a new match after disconnect.
 The same-room reconnect in this witness is a SignalFish observation.
 
