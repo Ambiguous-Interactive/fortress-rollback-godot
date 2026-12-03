@@ -108,10 +108,10 @@ async function runOnlinePromotion({ pages, endpoint, socketEndpoint, command, wa
   const playWithCorrection = async start => {
     await key('down');
     await all(page => page.evaluate(() => {
-      Object.assign(window.fortressRelayReconnect, { hold: true, captured: null });
+      Object.assign(window.fortressRelayReconnect, { hold: true, captured: null, captureAfterFrame: -1 });
     }));
     await start();
-    await all(page => wait(page, () => window.fortressOnline.predicted_frame >= 2
+    await all(page => wait(page, () => !!window.fortressOnline.predicted_boundary
       && window.fortressRelayReconnect.coversFrame(window.fortressOnline.predicted_frame, 1)));
     await all(page => page.evaluate(() => {
       const gate = window.fortressRelayReconnect;
@@ -135,8 +135,10 @@ async function runOnlinePromotion({ pages, endpoint, socketEndpoint, command, wa
     return pages[0].evaluate(() => window.fortressOnline.room);
   };
   const join = (room, extra = {}) => command(pages[1], 'join', { endpoint: socketEndpoint, name: 'Joiner', room, ...extra });
-  const captureFreshRelay = async () => {
-    await all(page => page.evaluate(() => { window.fortressRelayReconnect.captured = null; }));
+  const captureFreshRelay = async (frontiers) => {
+    await all((page, index) => page.evaluate(frame => {
+      Object.assign(window.fortressRelayReconnect, { captured: null, captureAfterFrame: frame });
+    }, frontiers[1 - index]));
     await all(page => wait(page, () => !!window.fortressRelayReconnect.captured));
   };
 
@@ -150,7 +152,7 @@ async function runOnlinePromotion({ pages, endpoint, socketEndpoint, command, wa
   await command(pages[0], 'promote_to_mesh');
   await wait(pages[0], () => window.fortressOnline.promotion.result_type === 'OperationFailed');
   await confirm(Math.max(...beforeRefusal.map(peer => peer.confirmed)) + 20, 'relay');
-  await captureFreshRelay();
+  await captureFreshRelay(beforeRefusal.map(peer => peer.confirmed));
   const refused = await observe();
   const refusedTeardown = await leave();
 
@@ -174,7 +176,8 @@ async function runOnlinePromotion({ pages, endpoint, socketEndpoint, command, wa
   await command(pages[0], 'promote_to_mesh');
   await wait(pages[0], () => window.fortressOnline.promotion.result_type === 'SessionPromoted');
   await confirm(Math.max(...initial.map(peer => peer.confirmed)) + 12, 'mesh');
-  await captureFreshRelay();
+  const accepted = await observe();
+  await captureFreshRelay(accepted.map(peer => peer.mesh_boundary.submitted));
   const warming = await observe();
   await all(page => page.evaluate(() => window.fortressMeshPromotion.releaseSignals()));
   await confirm(Math.max(...warming.map(peer => peer.confirmed)) + 36, 'mesh');

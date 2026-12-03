@@ -1225,6 +1225,16 @@ def validate_promotion_room(phases, teardown, *, promoted):
         raise ValueError('promotion did not retain the original rollback roster')
     initiators = []
     comparisons = 0
+    initial_shared = phases[0][0]['snapshots'].keys() & phases[0][1]['snapshots'].keys()
+    if any(str(peer['predicted_frame'] + 1) not in initial_shared for peer in phases[0]):
+        raise ValueError('promotion did not recapture the corrected prediction boundary on both seats')
+    shared_frontier = -1
+    for peers in phases:
+        frontier = min(peer['confirmed'] for peer in peers)
+        shared = peers[0]['snapshots'].keys() & peers[1]['snapshots'].keys()
+        if sum(shared_frontier < int(frame) < frontier for frame in shared) < 8:
+            raise ValueError('promotion lacks common confirmed frames on both seats')
+        shared_frontier = frontier
     for slot, (stages, closed) in enumerate(zip(zip(*phases, strict=True), teardown, strict=True)):
         first, last = stages[0], stages[-1]
         identity = ('room', 'room_id', 'slot', 'uuid', 'session_id', 'game_lifetime', 'epoch_us', 'socket_index')
@@ -1234,6 +1244,11 @@ def validate_promotion_room(phases, teardown, *, promoted):
                 or not all(first[key] for key in ('room', 'room_id', 'uuid', 'session_id', 'game_lifetime'))
                 or first['socket_index'] != int(promoted) or first['restores'] < 1):
             raise ValueError('promotion replaced the original match or missed its correction')
+        prediction, restore = first['predicted_frame'], first['first_restore_frame']
+        predicted_bytes = first['predicted_boundary']
+        if (not 0 <= restore <= prediction < first['confirmed'] - 1 or prediction < 2
+                or not re.fullmatch(r'[0-9a-f]{272}', predicted_bytes) or predicted_bytes == expected.get(prediction + 1)):
+            raise ValueError('promotion did not recapture the corrected prediction boundary on both seats')
         floor = first['floor']
         if (not isinstance(floor, dict) or floor['topology'] != 'relay' or floor['transport'] != 'relay' or floor['peers'] != []
                 or first['replan']['generation'] != floor['generation'] or first['replan']['route'] != 'relay'):
@@ -1256,11 +1271,16 @@ def validate_promotion_room(phases, teardown, *, promoted):
             if start + count <= warming['confirmed'] + 1:
                 raise ValueError('mesh did not carry new original input after promotion')
             relay_stage = warming
+            donor_boundary = phases[1][1 - slot]['mesh_boundary']
+            if donor_boundary['generation'] != plan['generation'] or not 0 <= donor_boundary['submitted'] < len(donor['inputs']):
+                raise ValueError('promotion is missing the sender frontier at mesh-plan application')
+            relay_minimum = donor_boundary['submitted'] + 1
         else:
             if any(peer['mesh'] is not None or peer['channels'] != 0 or peer['direct_wire'] or peer['replan'] != first['replan'] for peer in stages):
                 raise ValueError('refused promotion altered the relay plan')
             relay_stage = last
-        for peer, minimum in ((first, 0), (relay_stage, first['confirmed'] + 1)):
+            relay_minimum = first['confirmed'] + 1
+        for peer, minimum in ((first, 0), (relay_stage, relay_minimum)):
             _, _, _, _, start, count = relay_input_carrier(peer['relay_wire'], peer, roster, 2)
             if start + count <= minimum:
                 raise ValueError('promotion did not carry new original relay input')
@@ -1309,12 +1329,28 @@ def run_online_promotion(browser, environment, output, version, timings):
     with timings.measure('browser_promotion'):
         result = json.loads(run_browser(launch, environment, output / f'{version}-online-promotion.log', rooms=2))
         comparisons = validate_online_promotion(result)
+
+        def remove_shared_frames(sample):
+            for seat, peer in enumerate(sample['warming']):
+                peer['snapshots'] = {frame: value for frame, value in peer['snapshots'].items() if int(frame) % 2 == seat}
+
+        def omit_corrected_frame(sample):
+            peer = sample['initial'][0]
+            del peer['snapshots'][str(peer['predicted_frame'] + 1)]
+
+        def relay_from_before_plan(sample):
+            donor = sample['warming'][0]
+            donor['mesh_boundary']['submitted'] = len(sample['direct'][0]['inputs']) - 1
+
         controls = (
             ('unrelated_reply', 'correlated server promotion outcome',
              lambda sample: next(peer for peer in sample['direct'] if peer['response'])['response'].update(operation_id='foreign')),
             ('replacement_match', 'replaced the original match', lambda sample: sample['direct'][0].update(game_lifetime=-1)),
             ('duplicate_offerer', 'reciprocal offerers',
              lambda sample: [peer['mesh']['peers'][0].update(initiate=True) for stage in ('warming', 'direct') for peer in sample[stage]]),
+            ('disjoint_history', 'common confirmed frames on both seats', remove_shared_frames),
+            ('missing_correction', 'recapture the corrected prediction boundary', omit_corrected_frame),
+            ('pre_plan_relay', 'did not carry new original relay input', relay_from_before_plan),
         )
         rejected = []
         for name, reason, mutate in controls:

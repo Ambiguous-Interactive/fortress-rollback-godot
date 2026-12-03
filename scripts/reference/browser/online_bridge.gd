@@ -119,6 +119,7 @@ class ObservedLobby:
 	var reconnect_info: RefCounted
 	var prepare_finalized_match: bool = false
 	var promotion: Dictionary = {}
+	var promotion_mesh_boundary: Dictionary = {}
 
 	## A new room starts a new summary, so the counters describe one room.
 	func connect_room(endpoint: String, player_name: String, room: String, now_us: int, slots: int = 2) -> Error:
@@ -174,6 +175,14 @@ class ObservedLobby:
 			push_error("Could not freeze the finalized fixture roster (%d)." % code)
 			return
 		has_readied = true
+		client.connect("session_plan", _observe_promotion_plan)
+
+	func _observe_promotion_plan(plan: RefCounted) -> void:
+		var route: Dictionary = game_match.adapter.status()
+		if route.route != "mesh" or route.generation != plan.get("generation") or not promotion_mesh_boundary.is_empty():
+			return
+		var core: Session = game_match.peer._core
+		promotion_mesh_boundary = {"generation": route.generation, "submitted": core.received_frames()[game_match.local_slot]}
 
 	func request_promotion() -> void:
 		promotion = {"code": ERR_UNAVAILABLE}
@@ -239,8 +248,10 @@ class ObservedGame:
 	extends Simulation
 	var saves: Dictionary = {}
 	var restores: int = 0
+	var first_restore_frame: int = -1
 	var is_corrupt: bool = false
 	var predicted_frame: int = -1
+	var predicted_boundary: String = ""
 	var lifetime: int = 0
 	var predicted_inputs: Dictionary = {}
 
@@ -260,12 +271,17 @@ class ObservedGame:
 	func save_state(saved_frame: int, writer: Writer) -> Driver.SaveResult:
 		var result: Driver.SaveResult = super.save_state(saved_frame, writer)
 		if result.ok and saved_frame < 256:
-			saves[saved_frame] = canonical_bytes().hex_encode()
+			var bytes: String = canonical_bytes().hex_encode()
+			saves[saved_frame] = bytes
+			if restores == 0 and predicted_frame >= 2 and saved_frame == predicted_frame + 1 and predicted_boundary.is_empty():
+				predicted_boundary = bytes
 		return result
 
 	func load_state(saved_frame: int, reader: Reader) -> bool:
 		var accepted: bool = super.load_state(saved_frame, reader)
 		if accepted:
+			if restores == 0:
+				first_restore_frame = saved_frame
 			restores += 1
 			if is_corrupt:
 				x[0] = 20 + (x[0] - 20 + 1) % 441
@@ -386,6 +402,9 @@ func _process(_delta: float) -> void:
 		var plan: Dictionary = lobby.game_match.adapter.status()
 		result["replan"] = {"route": plan.route, "generation": plan.generation, "revision": plan.lifetime_revision}
 		result["promotion"] = lobby.promotion
+		result["mesh_boundary"] = lobby.promotion_mesh_boundary
+		result["predicted_boundary"] = observed.predicted_boundary if observed != null else ""
+		result["first_restore_frame"] = observed.first_restore_frame if observed != null else -1
 	if lobby.observe_wide_mesh:
 		var route: Dictionary = lobby.game_match.fallback.status()
 		var plan: Dictionary = lobby.game_match.adapter.status()
@@ -437,6 +456,7 @@ func _command(value: Dictionary) -> void:
 			lobby.relay_room = value.get("relay", false)
 			lobby.prepare_finalized_match = value.get("prepare_finalized", false)
 			lobby.promotion.clear()
+			lobby.promotion_mesh_boundary.clear()
 			scene.backend_choice.select(scene.GDSCRIPT_RELAY if value.get("relay", false) else 0)
 			scene.room_size.value = value.get("seats", 2)
 			scene.endpoint.text = str(value.get("endpoint", ""))
