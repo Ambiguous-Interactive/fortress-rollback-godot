@@ -169,6 +169,10 @@ checksum parity. No SAVE callbacks means no callback-supplied checksum evidence;
 extra product snapshot capture must be tested and labeled as an extension.
 Use the last completed advance's confirmation boundary for exchange, and hide
 snapshots invalidated by pending corrections until actual repair completes.
+Keep the correction boundary when clearing queue markers to dispatch a batch.
+Use it for finalized input rows, checksums, and replay prefixes until the
+batch succeeds. A failed LOAD can expose the earlier valid prefix once
+processing ends while the unrepaired frames stay private.
 The [peer lifecycle guide](../../../docs/peer-lifecycle.md) owns product policy;
 the [P2P oracle](../../../docs/oracle-p2p.md) owns the source comparison scope.
 Protocol and P2P evidence require their own boundary tests and observations.

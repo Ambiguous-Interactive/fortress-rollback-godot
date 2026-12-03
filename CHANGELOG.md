@@ -48,6 +48,8 @@
 
 ### Fixed
 
+- Keep affected confirmed-input rows private when rollback stops before correction completes. Earlier valid rows remain available after processing ends.
+
 - Keep the same GDScript online match when a validated SignalFish plan switches between relay and WebRTC. [Routing changes](docs/signalfish-fallback.md#live-routing-plan-changes)
 
 - Fix relay queue overflow in GDScript mesh rooms by leaving excess input in the SDK queue for the next poll.
