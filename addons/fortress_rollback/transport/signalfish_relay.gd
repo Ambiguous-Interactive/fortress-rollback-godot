@@ -49,6 +49,8 @@ var _local_wire_uuid: PackedByteArray
 var _remote_wire_uuids: Dictionary = {}
 var _pending: Array[Outgoing] = []
 var _addressed_revision: int = -1
+var _tracks_addressed_plan: bool = false
+var _addressed_active: bool = false
 var _wire_overhead: int = 0
 var _web_socket_budget: int = Types.stock_web_socket_budget()
 var _received: Array[Incoming] = []
@@ -112,10 +114,13 @@ func _configure(client: Object, sdk_config: Object, protocol_info: Object, membe
 	if _client != null or not is_instance_valid(client):
 		return Code.WRONG_STATE
 	var negotiated: bool = capability is bool and capability
-	var revision: int = adapter.addressed_binary_revision(client, membership) if negotiated and client.has_method("send_game_data_binary_to") else -1
+	var can_address: bool = negotiated and client.has_method("send_game_data_binary_to")
+	var tracks_addressed_plan: bool = can_address and adapter.follows_transport_plans()
+	var revision: int = adapter.addressed_binary_revision(client, membership) if can_address and not tracks_addressed_plan else -1
 	if _client != null or not is_instance_valid(client):
 		return Code.WRONG_STATE
-	var overhead: int = ADDRESSED_WIRE_OVERHEAD if revision >= 0 else (NEGOTIATED_WIRE_OVERHEAD if negotiated else 0)
+	# A retained envelope reserves enough room for any carrier it can use after a replan.
+	var overhead: int = ADDRESSED_WIRE_OVERHEAD if revision >= 0 or tracks_addressed_plan else (NEGOTIATED_WIRE_OVERHEAD if negotiated else 0)
 	var envelope_size: int = controls.max_packet_bytes + Envelope.HEADER_BYTES
 	var send_size: int = envelope_size + overhead
 	var receive_size: int = envelope_size + 128 + (NEGOTIATED_WIRE_OVERHEAD if negotiated else 0)
@@ -127,6 +132,7 @@ func _configure(client: Object, sdk_config: Object, protocol_info: Object, membe
 		return Code.TOO_LARGE
 	_client = weakref(client)
 	_addressed_revision = revision
+	_tracks_addressed_plan = tracks_addressed_plan
 	_wire_overhead = overhead
 	_sdk_config = weakref(sdk_config)
 	_membership = membership
@@ -269,7 +275,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 				result.code = Code.BACKPRESSURE
 				break
 			var bytes: PackedByteArray = pending.envelope.duplicate()
-			var sent: Error = client.call("send_game_data_binary_to", pending.recipient, bytes) if _addressed_revision >= 0 \
+			var sent: Error = client.call("send_game_data_binary_to", pending.recipient, bytes) if _addressed_active \
 				else client.call("send_game_data_binary", bytes)
 			# A callback can fence the session after the SDK has accepted these bytes.
 			if sent == OK:
@@ -350,6 +356,8 @@ func detach() -> void:
 	_remote_wire_uuids.clear()
 	_pending.clear()
 	_addressed_revision = -1
+	_tracks_addressed_plan = false
+	_addressed_active = false
 	_wire_overhead = 0
 	_received.clear()
 	_pending_bytes = 0
@@ -413,7 +421,7 @@ func _gate() -> int:
 	var config: Object = _sdk_config.get_ref()
 	if not is_instance_valid(client) or not is_instance_valid(config) or not _raw_mode(config) or config.get("max_inbound_packets_per_poll") > 4096:
 		return Code.INCOMPATIBLE_MODE
-	var state: Dictionary = adapter.status()
+	var state: Dictionary = adapter.relay_status(client, _membership) if _tracks_addressed_plan else adapter.status()
 	if _client != binding:
 		return Code.WRONG_STATE
 	if _failure != Code.OK:
@@ -422,6 +430,7 @@ func _gate() -> int:
 		return Code.WRONG_STATE
 	if _addressed_revision >= 0 and state.lifetime_revision != _addressed_revision:
 		return Code.WRONG_STATE
+	_addressed_active = _addressed_revision >= 0 or (_tracks_addressed_plan and state.addressed)
 	return Code.OK
 
 
@@ -442,7 +451,7 @@ func matches_packet_receiver(membership: Membership, adapter: Adapter, receive_p
 	return _peer == null and _receive_packet == receive_packet and _membership == membership and _adapter == adapter and _client != null
 
 
-## Addressed output belongs to the exact recipient authority captured at setup.
+## Fixed-plan addressed output cannot be reused by a replanning coordinator.
 func uses_addressed_delivery() -> bool:
 	return _addressed_revision >= 0
 

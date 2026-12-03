@@ -69,12 +69,16 @@ The socket budget must fit at least one maximum application envelope. A valid
 SDK receive budget is 1–4,096 packets per SDK poll. Production WebSocket polling
 uses that SDK limit; injected transports must enforce their own equivalent bound.
 
-With a compatible server and SDK, **GDScript / relay** and **Native / relay** request private binary
-delivery. The server's session plan must list every frozen remote seat with a
-valid UUID and epoch. An incomplete plan at setup selects ordinary delivery.
-Changes to the peer or epoch list invalidate an active private route.
-Negotiated broadcast adds one carrier byte and addressed delivery adds 17.
-The queue and socket budgets include these bytes.
+With a compatible server and SDK, **GDScript / relay**, **GDScript / WebRTC** and
+**Native / relay** request private binary delivery. The server's session plan
+must list every frozen remote seat with a valid UUID and epoch. An incomplete
+plan uses broadcast. Fixed-plan private delivery is bound to the setup revision.
+A GDScript WebRTC match can use the current plan for relay after a valid replan.
+Malformed recipient data or a changed known epoch ends that match.
+
+Negotiated broadcast adds one carrier byte and private delivery adds 17.
+A replanning queue reserves enough room for either carrier before accepting a
+packet. The same owned envelope can use the current carrier on retry.
 
 The v1 addressed request carries the recipient UUID and the application
 envelope. The server checks the current seated recipient at admission. Plan

@@ -1126,7 +1126,10 @@ def validate_wide_mesh(result, count):
                 if not held_first <= missing < held_first + held_length:
                     raise ValueError('wide mesh held packet does not contain the missing frame')
             from_id = target['uuid'].replace('-', '')
-            sender, envelope, _, _ = decode_relay_carrier(bytes.fromhex(fallback['relay'][from_id]['carrier']))
+            carrier = bytes.fromhex(fallback['relay'][from_id]['carrier'])
+            if carrier[:1] != b'\x01':
+                raise ValueError('wide mesh fallback did not use private relay delivery')
+            sender, envelope, _, _ = decode_relay_carrier(carrier)
             header = '4653523101' + start['session_id'] + from_id + start['uuid'].replace('-', '')
             if sender != from_id or envelope[:106] != header:
                 raise ValueError('wide mesh relay input belongs to a different endpoint')
@@ -1160,7 +1163,13 @@ def verify_wide_mesh_controls(result, count):
         corrected = sample['correction']['index']
         sample['during'][corrected]['restores'] = sample['correction']['restores']
 
+    def broadcast_relay(sample):
+        sender = sample['before'][1]['uuid'].replace('-', '')
+        delivery = sample['during'][0]['relay'][sender]
+        delivery['carrier'] = delivery['carrier'][2:]
+
     controls = (
+        ('broadcast_relay', 'did not use private relay delivery', broadcast_relay),
         ('two_seat_production_game', 'wrong simulation size or poll budget',
          lambda sample: sample['before'][0]['mesh_setup'].update(game_slots=2)),
         ('default_poll_budget', 'wrong simulation size or poll budget',

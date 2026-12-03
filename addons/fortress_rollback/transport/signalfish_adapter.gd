@@ -35,6 +35,7 @@ var _restart_required: bool = false
 var _room_id: String = ""
 var _lifetime_revision: int = 0
 var _addressed_peers: Dictionary = {}
+var _frozen_addressed_peers: Dictionary = {}
 var _is_applying_plan: bool = false
 var _follow_replans: bool = false
 var _seen_generations: Dictionary = {}
@@ -123,6 +124,7 @@ func detach() -> void:
 	_membership = null
 	_room_id = ""
 	_addressed_peers.clear()
+	_frozen_addressed_peers.clear()
 	_seen_generations.clear()
 	_follow_replans = false
 	_state = {"route": "unconfigured", "generation": "", "offerers": {}, "error": OK, "byte_delivery_implemented": false}
@@ -185,16 +187,30 @@ func _apply_checked_plan(plan: Object) -> Error:
 		route = "relay_required"
 	else:
 		return _refuse(ERR_UNAVAILABLE)
-	var addressed_peers: Dictionary = _validated_addressed_peers(data.get("addressed_binary_peers")) if route in ["relay", "relay_required"] else {}
+	# Variant is the optional SDK's raw addressed recipient list.
+	var addressed_value: Variant = data.get("addressed_binary_peers")
+	var addressed_peers: Dictionary = _validated_addressed_peers(addressed_value) if _follow_replans or route != "mesh" else {}
+	if _follow_replans:
+		if addressed_value != null and (not addressed_value is Array or addressed_value.size() != addressed_peers.size()):
+			_restart_required = true
+			return _refuse(ERR_INVALID_DATA)
+		for uuid: String in addressed_peers:
+			if _frozen_addressed_peers.has(uuid) and _frozen_addressed_peers[uuid] != addressed_peers[uuid]:
+				_restart_required = true
+				return _refuse(ERR_INVALID_DATA)
+			_frozen_addressed_peers[uuid] = addressed_peers[uuid]
+	if addressed_peers.size() != _membership.roster().size() - 1:
+		addressed_peers.clear()
 	var authority_changed: bool = _state.route != route or _state.generation != data.generation or _state.offerers != offerers or _addressed_peers != addressed_peers
 	if _follow_replans and authority_changed:
 		if _seen_generations.has(data.generation) or _seen_generations.size() >= MAX_PLAN_GENERATIONS:
 			_restart_required = true
 			return _refuse(ERR_INVALID_DATA)
 		_seen_generations[data.generation] = true
-	# A real relay plan is consumed by the SDK and clears its direct links.
-	# An unsupported topology may still advertise WebRTC, so fence its SDK listener.
-	if route == "relay_required" or (route == "relay" and not _follow_replans):
+	# These transports clear the SDK mesh without opening peer connections.
+	# Fence all other non-mesh plans before they can reach the SDK listener.
+	var can_keep_listener: bool = _follow_replans and data.get("transport") in ["relay", "direct"]
+	if route != "mesh" and not can_keep_listener:
 		_stop_mesh()
 		if revision != _lifetime_revision:
 			return ERR_UNAVAILABLE
@@ -211,13 +227,26 @@ func _apply_checked_plan(plan: Object) -> Error:
 ## Return the current relay lifetime only when its plan covers every frozen remote seat.
 func addressed_binary_revision(client: Object, membership: Membership) -> int:
 	_check_lifetime()
-	if _addressed_peers.is_empty() or _client == null or _client.get_ref() != client or _membership != membership:
-		return -1
-	return _lifetime_revision
+	return _lifetime_revision if _has_addressed_binding(client, membership) else -1
+
+
+## A replan-aware relay borrows recipient authority from its current validated plan.
+func relay_status(client: Object, membership: Membership) -> Dictionary:
+	var result: Dictionary = status()
+	result["addressed"] = _has_addressed_binding(client, membership)
+	return result
+
+
+func follows_transport_plans() -> bool:
+	return _follow_replans
+
+
+func _has_addressed_binding(client: Object, membership: Membership) -> bool:
+	return not _addressed_peers.is_empty() and _client != null and _client.get_ref() == client and _membership == membership
 
 
 func _validated_addressed_peers(value: Variant) -> Dictionary:
-	if not value is Array or value.size() != _membership.roster().size() - 1:
+	if not value is Array or value.size() > _membership.roster().size() - 1:
 		return {}
 	var remotes: Dictionary = {}
 	for entry: Variant in value:

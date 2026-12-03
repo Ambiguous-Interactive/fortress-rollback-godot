@@ -519,7 +519,7 @@ Replace `--online-example` with `--online-wide-mesh` to exercise four- and
 eight-player GDScript WebRTC rooms. It uses the shipped create, join and ready
 controls in separate Chromium contexts. The witness closes one unreliable
 channel and holds replacement signaling while the affected pair sends inputs
-over relay. It checks confirmed state against original player inputs through
+over private SignalFish relay. It checks confirmed state against original player inputs through
 direct restoration and requires physical teardown of all channels and sockets.
 
 For each room, the witness holds bounded original input packets until both current
