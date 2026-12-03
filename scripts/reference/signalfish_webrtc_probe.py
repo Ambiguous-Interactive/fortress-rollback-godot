@@ -790,6 +790,8 @@ def main():
                        online_bridge=ROOT / 'scripts/reference/browser/online_bridge.gd')
         online_labels = ('online', 'online-corrupt', 'online-events', 'online-corrupt-events', 'install', 'no-sdk-import',
                          'no-sdk', 'install-sdk', 'sdk-import', 'documented-export')
+        if args.relay_reconnect:
+            online_labels += tuple(f'relay-{count}{suffix}' for count in (2, 4, 8) for suffix in ('', '-events'))
         owned_logs.extend(f'{version}-{label}.log' for version in versions for label in online_labels)
         owned_logs.extend(f'{version}-online.png' for version in versions)
         owned_logs.extend(f'{version}-online-replay.frrp' for version in versions)
@@ -896,7 +898,7 @@ def main():
         port = local_port()
         if args.online_example:
             from online_install import server_config
-            config = server_config(server_source, port)
+            config = server_config(server_source, port, max_players=8 if args.relay_reconnect else 2)
         config['port'] = port
         config['session'].update(default_topology='mesh', enable_webrtc=True, enable_direct=False, enable_ice_pregather=False, ice_servers=[])
         if args.relay_reconnect:
@@ -1193,7 +1195,7 @@ def main():
                             'Local TURN is outside the SignalFish game-data route.')
         report['qualification'] = ice_qualification([boundary for record in records for boundary in record['result']['ice_verdict']['boundaries']])
     if args.relay_reconnect:
-        report['limits'] = ('Two-seat relay rooms in exported Chromium. One socket is interrupted, the same SignalFish seat reconnects, '
+        report['limits'] = ('Two-, four- and eight-seat relay rooms in exported Chromium. One socket is interrupted, the same SignalFish seat reconnects, '
                             'and an explicitly started fresh room continues after the original old relay delivery is fed to its SDK. '
                             'Physical socket loss and browser-local replay of a captured delivery.')
     receipt.write_text(json.dumps(report, indent=2) + '\n')

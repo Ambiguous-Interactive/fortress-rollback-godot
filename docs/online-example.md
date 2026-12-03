@@ -18,6 +18,18 @@ expires after 30 seconds, before the example processes newly ready routes.
 The initial SignalFish connection and room join share a separate 30-second
 deadline. A buffered room response cannot complete an expired join.
 
+## Play over relay
+
+Select **GDScript / relay** and choose 2–8 players. Use the same mode and
+player count on every client. Set `--max-players 8 --route relay` when generating
+the local server configuration below. The GDScript relay mode needs the optional
+SignalFish SDK. For replay recording and detailed diagnostic traces, choose a
+two-player GDScript room.
+
+The match ends when the frozen room membership changes. To play again, leave
+and share a fresh room code. The [reconnect qualification](signalfish-relay.md#browser-reconnect-qualification)
+exercises both match lifetimes in exported browsers.
+
 ## Try the native backend
 
 Install the [native addon archive](../experiments/gdextension/README.md) for the
@@ -47,9 +59,9 @@ same room. When the replacement opens, the affected pair returns to WebRTC.
 Older SDK installations keep affected traffic on relay until the match ends.
 The native example gives the SignalFish WebSocket a bounded 1 MiB receive ring
 to absorb broadcast bursts in larger rooms.
-Use the GDScript mode for recording, delay adjustment and the legacy diagnostic
-trace. See the [native migration contract](native-backend-migration.md) for
-qualification scope.
+Use a two-player GDScript room for recording and detailed diagnostic traces.
+GDScript rooms also support delay adjustment. See the
+[native migration contract](native-backend-migration.md) for qualification scope.
 
 ## Install and run
 
@@ -138,9 +150,9 @@ installed WebRTC implementation.
 
 1. In the first browser, enter the WebSocket endpoint and player name, then
    press **Create room**. Copy the displayed room code.
-2. In the second browser, enter the same endpoint, a player name and that code,
-   then press **Join room**. The room is limited to two players.
-3. Both players press **Ready**. The creator presses **Start** once both are
+2. In each other browser, enter the same endpoint, a player name and that code,
+   then press **Join room**.
+3. Every player presses **Ready**. The creator presses **Start** once all seats are
    ready. Network synchronization must complete before movement advances.
    Click outside text fields if a field still has keyboard focus.
 4. Move with WASD or the arrow keys. The display reports your player number,

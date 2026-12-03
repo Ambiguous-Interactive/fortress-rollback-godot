@@ -112,7 +112,7 @@ func _configure(client: Object, sdk_config: Object, protocol_info: Object, membe
 	if _client != null or not is_instance_valid(client):
 		return Code.WRONG_STATE
 	var negotiated: bool = capability is bool and capability
-	var revision: int = adapter.addressed_binary_revision(client, membership) if negotiated and peer == null and client.has_method("send_game_data_binary_to") else -1
+	var revision: int = adapter.addressed_binary_revision(client, membership) if negotiated and client.has_method("send_game_data_binary_to") else -1
 	if _client != null or not is_instance_valid(client):
 		return Code.WRONG_STATE
 	var overhead: int = ADDRESSED_WIRE_OVERHEAD if revision >= 0 else (NEGOTIATED_WIRE_OVERHEAD if negotiated else 0)

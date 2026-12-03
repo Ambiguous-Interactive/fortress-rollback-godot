@@ -116,8 +116,12 @@ class ObservedLobby:
 
 	## A new room starts a new summary, so the counters describe one room.
 	func connect_room(endpoint: String, player_name: String, room: String, now_us: int) -> Error:
-		var previous: Variant = game_match
-		var code: Error = super.connect_room(endpoint, player_name, room, now_us)
+		return _observe_connection(super.connect_room(endpoint, player_name, room, now_us))
+
+	func connect_relay_room(endpoint: String, player_name: String, room: String, now_us: int, slots: int) -> Error:
+		return _observe_connection(super.connect_relay_room(endpoint, player_name, room, now_us, slots))
+
+	func _observe_connection(code: Error) -> Error:
 		if code == OK and OS.has_feature("web"):
 			# Read the underlying pinned SDK socket before the first poll.
 			var transport: RefCounted = client.get("transport")
@@ -127,7 +131,7 @@ class ObservedLobby:
 				push_error("The shipped online example opened a WebSocket with the wrong receive or send reservation.")
 				disconnect_room()
 				return ERR_INVALID_DATA
-		if game_match != previous:
+		if game_match != _observed_match:
 			_observed_match = game_match
 			scheduling.reset()
 		return code
@@ -220,6 +224,9 @@ var relay_sample: Dictionary = {}
 
 
 func _ready() -> void:
+	# The eight-seat relay witness shares a host without measuring rendering.
+	if bool(JavaScriptBridge.eval("window.fortressWideRelay || false")):
+		RenderingServer.render_loop_enabled = false
 	scene = Scene.instantiate()
 	scene.controller = ObservedLobby.new()
 	add_child(scene)
@@ -238,7 +245,7 @@ func _process(_delta: float) -> void:
 	if is_instance_valid(reconnected_client):
 		reconnected_client.call("poll")
 	if not lobby.has_readied and not lobby.game_match.game is ObservedGame:
-		observed = ObservedGame.new()
+		observed = ObservedGame.new(lobby.player_count)
 		game_lifetime += 1
 		observed.lifetime = game_lifetime
 		observed.is_corrupt = JavaScriptBridge.eval("window.fortressOnlineCorrupt || false")
@@ -340,6 +347,8 @@ func _command(value: Dictionary) -> void:
 	match value.get("kind", ""):
 		"create", "join":
 			(scene.controller as ObservedLobby).relay_room = value.get("relay", false)
+			scene.backend_choice.select(scene.GDSCRIPT_RELAY if value.get("relay", false) else 0)
+			scene.room_size.value = value.get("seats", 2)
 			scene.endpoint.text = str(value.get("endpoint", ""))
 			scene.player_name.text = str(value.get("name", "Player"))
 			scene.room_code.text = str(value.get("room", ""))
@@ -428,9 +437,12 @@ func _command(value: Dictionary) -> void:
 				reconnected_client.call("close", 1000, "Reconnect observation finished")
 		"poll_relay_sample":
 			var lobby: ObservedLobby = scene.controller as ObservedLobby
-			var before: Dictionary = _relay_boundary(lobby)
+			# Drain ordinary traffic already delivered before this synchronous sample.
 			lobby.client.call("poll")
-			relay_sample = {"before": before, "after": _relay_boundary(lobby)}
+			var before: Dictionary = _relay_boundary(lobby)
+			var carrier: String = str(JavaScriptBridge.eval("window.fortressRelayReconnect.injectStale()"))
+			lobby.client.call("poll")
+			relay_sample = {"before": before, "after": _relay_boundary(lobby), "carrier": carrier}
 
 
 func _reconnect_seat(lobby: ObservedLobby) -> void:

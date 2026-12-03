@@ -7,6 +7,7 @@ const Lobby = preload("res://examples/online/lobby.gd")
 const Match = preload("res://examples/online/match.gd")
 const Simulation = preload("res://examples/offline/simulation.gd")
 const Bridge = preload("res://scripts/reference/browser/online_bridge.gd")
+const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
 const SLOTS: PackedStringArray = [Example.U, Example.V]
 const BUTTONS: PackedInt32Array = [Simulation.RIGHT, Simulation.UP]
 const PROOF_FRAME: int = 20
@@ -14,12 +15,14 @@ const GRACE_US: int = 3000000
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["ready_mesh", "relay_plan", "explicit_relay_fallback", "missing_links", "connection_deadline"])
+	return PackedStringArray(["ready_mesh", "relay_plan", "explicit_relay_fallback", "missing_links", "connection_deadline", "wide_relay"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
 	if name == "connection_deadline":
 		_connection_deadline(context)
+	elif name == "wide_relay":
+		_wide_relay(context)
 	else:
 		_play_room(name, context)
 	context.finish()
@@ -29,9 +32,16 @@ class Client:
 	extends Fixture.LobbyClient
 	var local: String = ""
 	var polls: int = 0
+	var players: Array[RefCounted] = []
 
 	func get_player_id() -> String:
 		return local
+
+	func get_players() -> Array[RefCounted]:
+		return players
+
+	func set_ready() -> Error:
+		return OK
 
 	func poll() -> void:
 		polls += 1
@@ -52,6 +62,76 @@ class StartupMesh:
 
 	func poll() -> void:
 		pass
+
+
+class Player:
+	extends RefCounted
+	var id: String
+
+
+func _wide_relay(context: RefCounted) -> void:
+	for count: int in range(2, 9):
+		var client: Client = Client.new()
+		for seat: int in count:
+			var player: Player = Player.new()
+			player.id = "20000000-0000-0000-0000-%012d" % (seat + 1)
+			client.players.append(player)
+		client.local = client.players[0].get("id")
+		var lobby: Lobby = Lobby.new()
+		lobby.client = client
+		lobby.mesh = StartupMesh.new()
+		lobby.state = "lobby"
+		lobby.player_count = count
+		lobby._requested_route = "relay"
+		lobby._config = Fixture.RelayFixture.SDKConfig.new()
+		lobby._config.max_buffered_bytes = 4096
+		lobby._config.max_outbound_frame_bytes = 4096
+		lobby._info = Fixture.RelayFixture.Info.new()
+		var game: Match = lobby.game_match
+		game.game = Simulation.new(count)
+		var code: Error = lobby.ready()
+		context.equal(code, OK, "freeze a %d-seat GDScript match" % count)
+		context.equal(lobby._room_game_name(), "fortress-online-integer-%d-relay" % count, "join scope includes the size and relay route")
+		if code == OK:
+			var plan: Fixture.MembershipFixture.Plan = Fixture.MembershipFixture.Plan.new()
+			plan.data.topology = "relay"
+			plan.data.transport = "relay"
+			plan.data.peers.clear()
+			client.session_plan.emit(plan)
+			lobby._maybe_start_transport(game.adapter.status().route, 0, lobby._connection_revision)
+			context.equal(lobby.state, "playing", "start every handshake")
+			context.equal(game.poll_protocol_time(1), true, "service every pending handshake")
+			var packets: Array[Match.Peer.Packet] = game.peer.drain_outbox()
+			context.equal(packets.size(), count - 1, "enqueue one handshake per remote seat")
+			_check_handshakes(context, game, packets)
+			context.equal(game.peer._core._config.max_snapshot_bytes, game.game.snapshot_bytes(), "reserve the full roster's canonical state")
+		lobby.disconnect_room()
+	var wrong_plan: Dictionary = _room(context, 0, "ready_mesh")
+	var lobby: Lobby = wrong_plan.lobby
+	lobby._requested_route = "relay"
+	lobby.tick(0, 0)
+	context.equal(lobby.state, "failed", "a relay-only lobby refuses a mesh plan")
+	context.equal(wrong_plan.transport.direct_sends.is_empty(), true, "the wrong plan cannot publish a handshake")
+	lobby.disconnect_room()
+
+
+func _check_handshakes(context: RefCounted, game: Match, packets: Array[Match.Peer.Packet]) -> void:
+	var roster: PackedStringArray = game.membership.roster()
+	var limits: Match.Protocol.Limits = Match.Protocol.Limits.new()
+	limits.player_count = roster.size()
+	var destinations: PackedStringArray = []
+	var tokens: Dictionary = {}
+	for packet: Match.Peer.Packet in packets:
+		destinations.append(game.membership.uuid_for_remote_identity(packet.to))
+		var decoded: Match.Protocol.Result = Codec.decode(packet.bytes, limits)
+		context.equal(decoded.code, Match.Protocol.Code.OK, "initial handshake decodes")
+		if decoded.code == Match.Protocol.Code.OK:
+			context.equal(decoded.message.kind, Match.Protocol.Kind.SYNC_REQUEST, "initial handshake is a sync request")
+			tokens[decoded.message.token.hex_encode()] = true
+	destinations.sort()
+	roster.remove_at(game.local_slot)
+	context.equal(destinations, roster, "handshakes address every frozen remote exactly once")
+	context.equal(tokens.size(), packets.size(), "each remote gets a different handshake token")
 
 
 func _room(context: RefCounted, index: int, name: String) -> Dictionary:

@@ -57,6 +57,10 @@ func connect_room(endpoint: String, player_name: String, room: String, now_us: i
 	return _connect_selected(endpoint, player_name, room, now_us, "legacy", 2, "mesh")
 
 
+func connect_relay_room(endpoint: String, player_name: String, room: String, now_us: int, slots: int) -> Error:
+	return _connect_selected(endpoint, player_name, room, now_us, "legacy", slots, "relay")
+
+
 func connect_native_room(endpoint: String, player_name: String, room: String, now_us: int, slots: int, route: String) -> Error:
 	return _connect_selected(endpoint, player_name, room, now_us, "native", slots, route)
 
@@ -90,7 +94,7 @@ func _connect_room(endpoint: String, player_name: String, room: String, now_us: 
 			message = "SignalFish SDK is missing. See docs/online-example.md for installation."
 			return ERR_UNAVAILABLE
 	var socket_transport: RefCounted
-	if backend_choice == "native" or OS.has_feature("web"):
+	if backend_choice == "native" or route == "relay" or OS.has_feature("web"):
 		if not SocketTransport.is_available():
 			message = "The SignalFish SDK is missing its WebSocket transport."
 			return ERR_UNAVAILABLE
@@ -118,7 +122,7 @@ func _connect_room(endpoint: String, player_name: String, room: String, now_us: 
 	if route == "relay":
 		_config.set("supported_transports", PackedStringArray(["relay"]))
 		_config.set("supported_topologies", PackedStringArray(["relay"]))
-		if backend_choice == "native" and "requested_capabilities" in _config \
+		if "requested_capabilities" in _config \
 			and client.has_method("has_addressed_binary_game_data") and client.has_method("send_game_data_binary_to"):
 			var capabilities: PackedStringArray = _config.get("requested_capabilities")
 			if not capabilities.has(Match.Relay.ADDRESSED_BINARY_GAME_DATA_CAPABILITY):
@@ -127,7 +131,7 @@ func _connect_room(endpoint: String, player_name: String, room: String, now_us: 
 	_config.set("game_data_format", "message_pack")
 	_config.set("decode_msgpack_payloads", false)
 	_config.set("auto_poll", false)
-	if backend_choice == "native":
+	if backend_choice == "native" or route == "relay":
 		# Budget for room-wide copies when a room uses the broadcast path.
 		_config.set("max_inbound_packets_per_poll", 256)
 	mesh.set("multiplayer_peer_factory", Multiplayer.create)
@@ -145,6 +149,8 @@ func _connect_room(endpoint: String, player_name: String, room: String, now_us: 
 	if backend == "native":
 		_native_name = "%s-%d-%s" % [native_profile, slots, route]
 		game_match.game = Simulation.new(slots, Match.Driver.Native.INPUT_BYTES)
+	elif slots != 2:
+		game_match.game = Simulation.new(slots)
 	_cleanup_pending = false
 	all_ready = false
 	has_readied = false
@@ -179,6 +185,12 @@ func _connect_room(endpoint: String, player_name: String, room: String, now_us: 
 
 func room_code() -> String:
 	return client.call("get_room_code") if client != null else ""
+
+
+func _room_game_name() -> String:
+	if backend == "native":
+		return _native_name
+	return "fortress-online-integer-%d-relay" % player_count if _requested_route == "relay" else "fortress-online-integer"
 
 
 func ready() -> Error:
@@ -309,7 +321,7 @@ func _tick(now_us: int, buttons: int) -> void:
 			return
 	if state == "connecting" and authenticated and _info != null:
 		var params: RefCounted = _sdk.JoinRoomParams.new()
-		params.set("game_name", "fortress-online-integer" if _native_name.is_empty() else _native_name)
+		params.set("game_name", _room_game_name())
 		params.set("player_name", _name)
 		params.set("room_code", _room)
 		params.set("max_players", player_count)
@@ -340,7 +352,7 @@ func _tick(now_us: int, buttons: int) -> void:
 
 
 func _poll_client() -> int:
-	if backend != "native" or state != "playing":
+	if state != "playing" or (backend != "native" and _requested_route != "relay"):
 		client.call("poll")
 		return -1
 	var transport: RefCounted = client.get("transport")
@@ -354,7 +366,7 @@ func _poll_client() -> int:
 
 func _maybe_start_transport(route: String, now_us: int, revision: int) -> void:
 	var relay_fallback: bool = _requested_route == "relay" and route == "relay_required"
-	if backend == "native" and route != _requested_route and not relay_fallback:
+	if (backend == "native" or _requested_route == "relay") and route != _requested_route and not relay_fallback:
 		_fail("The server did not select the room's requested transport.")
 		return
 	if state == "lobby":
@@ -528,7 +540,7 @@ func _on_room(info_value: RefCounted) -> void:
 	if _joined:
 		_fail("Room baseline changed.")
 		return
-	if not _native_name.is_empty() and (info_value == null or info_value.get("game_name") != _native_name):
+	if (backend == "native" or _requested_route == "relay") and (info_value == null or info_value.get("game_name") != _room_game_name()):
 		_fail("This room uses a different backend, input schema, player count or transport.")
 		return
 	_joined = true
