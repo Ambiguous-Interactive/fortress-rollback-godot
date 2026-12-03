@@ -255,6 +255,7 @@ func _wide_recordings(context: RefCounted) -> void:
 		node._change_player.item_selected.emit(seats)
 		context.equal(node.viewer.change_player(), seats - 1, "scene selects the highest recorded slot")
 		context.equal(node.viewer.input_change_target(true), 1, "highest recorded slot has its own input changes")
+		context.equal(node.viewer.status_change_target(true), seats + 3 if seats > 2 else -1, "status navigation follows the selected seat")
 		var expected: Simulation = Simulation.new(seats)
 		for frame: int in replay.frame_count():
 			context.equal(expected.simulate_frame(frame, replay.inputs(frame)), true, "independent game consumes original row")
@@ -275,9 +276,15 @@ static func recording(frames: int = 24, players: int = 2) -> Replay:
 	var game: Simulation = Simulation.new(players)
 	for frame: int in range(frames):
 		var row: PackedByteArray = PackedByteArray([2 if frame < 12 else 8, 1 if frame % 2 == 0 else 4])
+		var statuses: PackedByteArray = PackedByteArray()
+		statuses.resize(players)
+		statuses.fill(Queue.Status.CONFIRMED)
 		for slot: int in range(2, players):
-			row.append((slot + frame) % 16)
-		replay._append(row, Simulation.checksum(game.canonical_bytes()), false)
+			var disconnect_at: int = 4 + slot
+			row.append((slot + mini(frame, disconnect_at - 1)) % 16)
+			if frame >= disconnect_at:
+				statuses[slot] = Queue.Status.DISCONNECTED
+		replay._append(row, Simulation.checksum(game.canonical_bytes()), false, statuses)
 		game.simulate_frame(frame, replay.inputs(frame))
 	return replay
 

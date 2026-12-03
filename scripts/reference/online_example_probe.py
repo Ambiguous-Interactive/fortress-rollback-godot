@@ -923,6 +923,9 @@ def validate_wide_replay(result, expected_engine):
                    for view, frame in ((opened, 0), (completed, frames)))
             or 'including the final state' not in completed['message']):
         raise ValueError('wide browser replay did not reach its validated canonical final state')
+    palette = [[255, 127, 80, 255], [100, 149, 237, 255], [255, 215, 0, 255], [60, 179, 113, 255]]
+    if recording['pixels'] != palette * 2:
+        raise ValueError(f'wide replay viewer did not draw all seats: {recording["pixels"]}')
     return frames
 
 

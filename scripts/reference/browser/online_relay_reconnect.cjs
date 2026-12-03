@@ -189,6 +189,15 @@ async function runRelayReconnect({ pages, proxyPairs, socketEndpoint, command, w
     await chooser.setFiles({ name: recording.filename, mimeType: 'application/octet-stream', buffer: Buffer.from(recording.hex, 'hex') });
     await wait(selectedPage, () => window.fortressOnline.viewer.frames > 0);
     recording.opened = await selectedPage.evaluate(() => window.fortressOnline.viewer);
+    await selectedPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const canvas = await selectedPage.locator('canvas').screenshot({ scale: 'css' });
+    recording.pixels = await selectedPage.evaluate(async ({ data, points }) => {
+      const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + data)).blob());
+      const scratch = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = scratch.getContext('2d');
+      context.drawImage(bitmap, 0, 0);
+      return points.map(([x, y]) => [...context.getImageData(Math.floor(x * bitmap.width), Math.floor(y * bitmap.height), 1, 1).data]);
+    }, { data: canvas.toString('base64'), points: recording.opened.draw_positions });
     await command(selectedPage, 'viewer_control', { button: 'Play' });
     await wait(selectedPage, () => window.fortressOnline.viewer.message.startsWith('Replay complete.'));
     recording.completed = await selectedPage.evaluate(() => window.fortressOnline.viewer);
