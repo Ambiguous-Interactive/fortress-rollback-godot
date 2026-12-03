@@ -8,6 +8,7 @@ const { instrument } = require('./webrtc.cjs');
 const { decodeRelayDelivery } = require('./native_relay_trace.cjs');
 const { instrumentRelayReconnect, runRelayReconnect } = require('./online_relay_reconnect.cjs');
 const { instrumentReplans, runOnlineReplans } = require('./online_replans.cjs');
+const { instrumentPromotion, runOnlinePromotion } = require('./online_promotion.cjs');
 const { instrumentWideMesh, runWideMesh } = require('./online_wide_mesh.cjs');
 
 function delayedInputs() {
@@ -123,8 +124,9 @@ async function registerOnlineInit(page, options) {
     (${instrument.toString()})(options);
     (${instrumentSockets.toString()})();
     (${delayedInputs.toString()})();
-    if (options.relayReconnect || options.onlineReplans || options.wideMesh) (${instrumentRelayReconnect.toString()})(${decodeRelayDelivery.toString()});
+    if (options.relayReconnect || options.onlineReplans || options.onlinePromotion || options.wideMesh) (${instrumentRelayReconnect.toString()})(${decodeRelayDelivery.toString()});
     if (options.onlineReplans) (${instrumentReplans.toString()})();
+    if (options.onlinePromotion) (${instrumentPromotion.toString()})();
     if (options.wideMesh) (${instrumentWideMesh.toString()})(options.count);
     window.fortressDisableRenderLoop = (options.relayReconnect || options.wideMesh) && options.count === 8;
     window.fortressOnlineCorrupt = options.onlineCorrupt;
@@ -369,6 +371,7 @@ async function main() {
   const corrupt = process.argv[4] === 'corrupt';
   const relayReconnect = process.argv[4] === 'relay-reconnect';
   const onlineReplans = process.argv[4] === 'replans';
+  const onlinePromotion = process.argv[4] === 'promotion';
   const wideMesh = process.argv[4] === 'wide-mesh';
   const diagnostic = process.argv[5];
   const playerCount = relayReconnect || wideMesh ? Number(process.argv[6]) : 2;
@@ -438,13 +441,13 @@ async function main() {
       // desync between them is a certainty rather than a coincidence of two matching corruptions.
       await registerOnlineInit(page, { endpoint, count: playerCount, index, faults: false, corrupt: false,
         defaultFactory: false, mixed: false, mixedDefault: false, disableFallback: false,
-        onlineCorrupt: corrupt && index === 1, relayReconnect, onlineReplans, wideMesh });
+        onlineCorrupt: corrupt && index === 1, relayReconnect, onlineReplans, onlinePromotion, wideMesh });
       pages.push(page);
       await page.goto(`https://127.0.0.1:${server.address().port}/index.html`);
       await wait(page, () => window.fortressOnlineReady === true);
     }
     const socketEndpoint = `wss://127.0.0.1:${server.address().port}/v3/ws`;
-    const gameplayRounds = relayReconnect || onlineReplans || wideMesh ? 0 : corrupt ? 1 : 5;
+    const gameplayRounds = relayReconnect || onlineReplans || onlinePromotion || wideMesh ? 0 : corrupt ? 1 : 5;
     for (let round = 0; round < gameplayRounds; round++) {
       await command(pages[0], 'create', { endpoint: socketEndpoint, name: 'Creator' });
       await wait(pages[0], () => window.fortressOnline.state === 'lobby' && window.fortressOnline.room !== '');
@@ -672,6 +675,8 @@ async function main() {
     let result;
     if (onlineReplans) {
       result = { passed: true, ...await runOnlineReplans({ pages, socketEndpoint, command, wait, resourceCounts }) };
+    } else if (onlinePromotion) {
+      result = await runOnlinePromotion({ pages, endpoint, socketEndpoint, command, wait, resourceCounts });
     } else if (relayReconnect) {
       result = await runRelayReconnect({ pages, proxyPairs, socketEndpoint, command, wait, resourceCounts });
     } else if (wideMesh) {

@@ -1212,8 +1212,127 @@ def run_wide_mesh(browser, environment, output, version, timings):
     return rooms
 
 
+def validate_promotion_room(phases, teardown, *, promoted):
+    if any(len(peers) != 2 for peers in (*phases, teardown)):
+        raise ValueError('promotion evidence is missing a browser seat')
+    phases = [sorted(peers, key=lambda peer: peer['slot']) for peers in phases]
+    final = phases[-1]
+    histories = [peer['inputs'] for peer in final]
+    expected = expected_states(histories, min(map(len, histories)))
+    roster = {peer['uuid'].replace('-', ''): peer for peer in final}
+    if ([peer['slot'] for peer in final] != [0, 1] or len(roster) != 2
+            or len({peer['session_id'] for peer in final}) != 1):
+        raise ValueError('promotion did not retain the original rollback roster')
+    initiators = []
+    comparisons = 0
+    for slot, (stages, closed) in enumerate(zip(zip(*phases, strict=True), teardown, strict=True)):
+        first, last = stages[0], stages[-1]
+        identity = ('room', 'room_id', 'slot', 'uuid', 'session_id', 'game_lifetime', 'epoch_us', 'socket_index')
+        if (any(any(peer[key] != first[key] for key in identity)
+                or peer['state'] != 'playing' or peer['failure'] or peer['terminal_reason'] != 0 or peer['socket_open'] is not True
+                for peer in stages)
+                or not all(first[key] for key in ('room', 'room_id', 'uuid', 'session_id', 'game_lifetime'))
+                or first['socket_index'] != int(promoted) or first['restores'] < 1):
+            raise ValueError('promotion replaced the original match or missed its correction')
+        floor = first['floor']
+        if (not isinstance(floor, dict) or floor['topology'] != 'relay' or floor['transport'] != 'relay' or floor['peers'] != []
+                or first['replan']['generation'] != floor['generation'] or first['replan']['route'] != 'relay'):
+            raise ValueError('promotion room did not start on the server relay floor')
+        donor = final[1 - slot]
+        if promoted:
+            warming = stages[1]
+            plan = last['mesh']
+            if (not isinstance(plan, dict) or plan['topology'] != 'mesh' or plan['transport'] != 'webrtc' or plan['fallback'] != 'relay'
+                    or len(plan['peers']) != 1 or plan['peers'][0]['player_id'] != donor['uuid']
+                    or type(plan['peers'][0]['initiate']) is not bool or warming['mesh'] != plan
+                    or plan['generation'] == floor['generation'] or plan['generation'] != last['replan']['generation']
+                    or last['replan']['route'] != 'mesh' or warming['replan'] != last['replan']
+                    or last['replan']['revision'] <= first['replan']['revision']
+                    or warming['signals_held'] is not True or warming['direct_wire'] or last['signals_held'] is not False
+                    or first['channels'] != 0 or last['channels'] != 3):
+                raise ValueError('promotion did not apply a fresh server mesh plan')
+            initiators.append(plan['peers'][0]['initiate'])
+            start, count = validate_held_input(last['direct_wire'], donor, donor, minimum_inputs=24)
+            if start + count <= warming['confirmed'] + 1:
+                raise ValueError('mesh did not carry new original input after promotion')
+            relay_stage = warming
+        else:
+            if any(peer['mesh'] is not None or peer['channels'] != 0 or peer['direct_wire'] or peer['replan'] != first['replan'] for peer in stages):
+                raise ValueError('refused promotion altered the relay plan')
+            relay_stage = last
+        for peer, minimum in ((first, 0), (relay_stage, first['confirmed'] + 1)):
+            _, _, _, _, start, count = relay_input_carrier(peer['relay_wire'], peer, roster, 2)
+            if start + count <= minimum:
+                raise ValueError('promotion did not carry new original relay input')
+        frontier = -1
+        for peer in stages:
+            confirmed = peer['confirmed']
+            snapshots = {int(frame): value for frame, value in peer['snapshots'].items()}
+            if (type(confirmed) is not int or not frontier < confirmed < len(expected)
+                    or sum(frontier < frame < confirmed for frame in snapshots) < 8
+                    or any(frame >= confirmed or expected.get(frame) != value for frame, value in snapshots.items())):
+                raise ValueError('promotion canonical history differs from the original inputs')
+            comparisons += len(snapshots)
+            frontier = confirmed
+        if (closed['websockets'] != 1 + int(promoted) or closed['websockets_closed'] != closed['websockets']
+                or closed['channels'] != 3 * int(promoted) or closed['channels_closed'] != closed['channels']
+                or closed['connections'] < int(promoted) or closed['connections_closed'] != closed['connections']
+                or closed['ice_closed'] != closed['connections']):
+            raise ValueError('promotion leaked a signaling socket, channel, or connection')
+    requester, = [peer for peer in final if peer['request'] is not None]
+    response, sdk = requester['response'], requester['promotion']
+    outcome = 'SessionPromoted' if promoted else 'OperationFailed'
+    if (not isinstance(response, dict) or response['operation_id'] != requester['request'] or sdk.get('code') != 0
+            or sdk.get('operation_id') != requester['request'] or sdk.get('result_type') != outcome
+            or response['result']['type'] != outcome):
+        raise ValueError('SDK did not receive the correlated server promotion outcome')
+    if promoted:
+        generation = requester['mesh']['generation']
+        if (generation != sdk['generation'] or generation != response['result']['data']['generation']
+                or any(peer['mesh']['generation'] != generation for peer in final)
+                or sorted(initiators) != [False, True] or not any(peer['signal_count'] > 0 for peer in phases[1])):
+            raise ValueError('promotion did not confirm the shared generation and reciprocal offerers')
+    elif sdk['error_code'] != 'ROOM_SESSION_INCOMPATIBLE' or response['result']['data']['error_code'] != sdk['error_code']:
+        raise ValueError('the server did not reject the incompatible seat')
+    return comparisons
+
+
+def validate_online_promotion(result):
+    if result.get('passed') is not True or result.get('errors') != []:
+        raise ValueError('online promotion browser flow failed')
+    return (validate_promotion_room([result['beforeRefusal'], result['refused']], result['refusedTeardown'], promoted=False)
+            + validate_promotion_room([result['initial'], result['warming'], result['direct']], result['teardown'], promoted=True))
+
+
+def run_online_promotion(browser, environment, output, version, timings):
+    launch = browser + ['promotion', str(output / f'{version}-online-promotion-events.log')]
+    with timings.measure('browser_promotion'):
+        result = json.loads(run_browser(launch, environment, output / f'{version}-online-promotion.log', rooms=2))
+        comparisons = validate_online_promotion(result)
+        controls = (
+            ('unrelated_reply', 'correlated server promotion outcome',
+             lambda sample: next(peer for peer in sample['direct'] if peer['response'])['response'].update(operation_id='foreign')),
+            ('replacement_match', 'replaced the original match', lambda sample: sample['direct'][0].update(game_lifetime=-1)),
+            ('duplicate_offerer', 'reciprocal offerers',
+             lambda sample: [peer['mesh']['peers'][0].update(initiate=True) for stage in ('warming', 'direct') for peer in sample[stage]]),
+        )
+        rejected = []
+        for name, reason, mutate in controls:
+            sample = deepcopy(result)
+            mutate(sample)
+            try:
+                validate_online_promotion(sample)
+            except ValueError as error:
+                if reason not in str(error):
+                    raise ValueError(f'online promotion control failed at the wrong boundary: {name}') from error
+                rejected.append(name)
+            else:
+                raise ValueError(f'online promotion control escaped detection: {name}')
+    return {'canonical_comparisons': comparisons, 'rejected_controls': rejected, 'result': result, 'command': launch}
+
+
 def run_online(root, version, engine, sdk, sources, environment, output, certificate, private_key, port, server, *,
-               relay_reconnect=False, online_replans=False, wide_mesh=False):
+               relay_reconnect=False, online_replans=False, wide_mesh=False, online_promotion=False):
     # The browser witness needs a responsive host. It waits for a local probe to finish and then holds
     # the host, so a native suite that starts meanwhile runs its wave serially instead of starving it.
     if not host_capacity.acquire_when_free(HOST_LEASE_NAME, HOST_WAIT_SECONDS):
@@ -1289,11 +1408,13 @@ def run_online(root, version, engine, sdk, sources, environment, output, certifi
         run(command + ['--export-release', 'Web', str(export / 'index.html')], environment, output / f'{version}-export.log')
     exported = inventory({'export': export})
     browser = [str(sources['node']), str(sources['online_browser']), str(export), f'ws://127.0.0.1:{port}/v3/ws']
-    if relay_reconnect or online_replans or wide_mesh:
+    if relay_reconnect or online_replans or wide_mesh or online_promotion:
         if relay_reconnect:
             evidence = {'rooms': run_relay_reconnect(browser, environment, output, version, timings, no_sdk['engine_identity'])}
         elif wide_mesh:
             evidence = {'rooms': run_wide_mesh(browser, environment, output, version, timings)}
+        elif online_promotion:
+            evidence = run_online_promotion(browser, environment, output, version, timings)
         else:
             evidence = run_online_replans(browser, environment, output, version, timings)
         server.verify_live()

@@ -35,6 +35,19 @@ The match ends when the frozen room membership changes. To play again, leave
 and share a fresh room code. The [reconnect qualification](signalfish-relay.md#browser-reconnect-qualification)
 exercises both match lifetimes in exported browsers.
 
+### Request mesh promotion
+
+A GDScript WebRTC match on a server-issued relay plan can request a switch to
+mesh. An integration can call `FortressOnlineLobby.promote_to_mesh()` on the
+room creator's active lobby. The SDK and server must negotiate
+`room_operation_ids`. `OK` means the SDK sent the request. Listen to its
+`mesh_promotion_result` signal for the server's decision.
+
+The relay carries gameplay while the accepted WebRTC plan connects. The same
+match switches each link to direct as it becomes ready. If a seat lacks WebRTC
+support, the server refuses the request and the match continues on relay.
+Rooms opened in **GDScript / relay** mode stay on relay.
+
 ## Try the native backend
 
 Install the [native addon archive](../experiments/gdextension/README.md) for the
@@ -521,6 +534,12 @@ controls in separate Chromium contexts. The witness closes one unreliable
 channel and holds replacement signaling while the affected pair sends inputs
 over private SignalFish relay. It checks confirmed state against original player inputs through
 direct restoration and requires physical teardown of all channels and sockets.
+
+Use `--online-promotion` to exercise server-issued relay-to-mesh promotion. The
+witness qualifies a refusal and a successful request after confirmed relay
+gameplay. It checks the server result and reciprocal offerer roles, continues
+on relay while signaling waits, and compares confirmed state through direct
+play on the original rollback match and signaling sockets.
 
 For each room, the witness holds bounded original input packets until both current
 game instances have successfully simulated a predicted remote input. Only then does

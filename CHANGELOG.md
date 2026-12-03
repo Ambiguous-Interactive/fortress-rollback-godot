@@ -4,6 +4,8 @@
 
 ### Added
 
+- Add a relay-to-mesh request for GDScript WebRTC rooms with a compatible SignalFish server. [Online guide](docs/online-example.md#request-mesh-promotion)
+
 - Add 2–8-player GDScript WebRTC rooms to the online example. [Setup guide](docs/online-example.md)
 
 - Record and watch replays from 2–8-player GDScript rooms. [Recording guide](docs/online-example.md#record-and-download-a-replay)
