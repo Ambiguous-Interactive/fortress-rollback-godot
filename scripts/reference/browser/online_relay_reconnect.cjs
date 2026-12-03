@@ -5,7 +5,7 @@ const { boundedRoom } = require('./webrtc_watchdog.cjs');
 function instrumentRelayReconnect(decodeDelivery) {
   const socketType = window.WebSocket;
   const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-  const gate = { hold: false, held: [], captured: null, captureAfterFrame: -1, bySender: {}, bypass: false, deliveries: 0 };
+  const gate = { hold: false, held: [], captured: null, captureAfterFrame: -1, discardAfterFrame: null, bySender: {}, bypass: false, deliveries: 0 };
   window.fortressRelayReconnect = gate;
   gate.deliver = (socket, carrier) => {
     const bytes = Uint8Array.from(carrier.match(/../g), value => parseInt(value, 16));
@@ -46,6 +46,10 @@ function instrumentRelayReconnect(decodeDelivery) {
         const body = new DataView(envelope.buffer, envelope.byteOffset + 57 + 44);
         const start = body.getInt32(0, true);
         const end = start + body.getUint16(8, true);
+        if (gate.discardAfterFrame !== null && end > gate.discardAfterFrame + 1) {
+          event.stopImmediatePropagation();
+          return;
+        }
         const row = { carrier: hex(bytes), envelope: hex(envelope), from: delivery.from, epoch: delivery.epoch, seq: delivery.seq };
         if (end > gate.captureAfterFrame + 1) gate.captured ??= row;
         gate.bySender[row.from] ??= row;

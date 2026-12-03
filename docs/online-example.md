@@ -541,9 +541,11 @@ direct restoration and requires physical teardown of all channels and sockets.
 
 Use `--online-promotion` to exercise server-issued relay-to-mesh promotion. The
 witness qualifies a refusal and a successful request after confirmed relay
-gameplay. It checks the server result and reciprocal offerer roles, continues
-on relay while signaling waits, and compares confirmed state through direct
-play on the original rollback match and signaling sockets.
+gameplay. It checks the server result and reciprocal offerer roles and
+continues on relay while signaling waits. After release it blocks relay input
+beyond each sender's recorded frontier. The original rollback match must
+confirm newer inputs received over direct and match their canonical state.
+Both rooms use a bounded 256-frame capture.
 
 For each room, the witness holds bounded original input packets until both current
 game instances have successfully simulated a predicted remote input. Only then does

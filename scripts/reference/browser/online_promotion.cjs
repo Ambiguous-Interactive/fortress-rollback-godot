@@ -4,13 +4,13 @@ const { boundedRoom } = require('./webrtc_watchdog.cjs');
 function instrumentPromotion() {
   const Socket = window.WebSocket;
   const probe = { incompatible: false, socket: null, floor: null, mesh: null,
-    request: null, response: null, signaling: [], holdSignals: true, direct: '' };
+    request: null, response: null, signaling: [], holdSignals: true, direct: '', directAfterFrame: null };
   window.fortressMeshPromotion = probe;
   window.WebSocket = new Proxy(Socket, {
     construct(target, args, type) {
       const socket = Reflect.construct(target, args, type);
       const send = socket.send.bind(socket);
-      Object.assign(probe, { socket, floor: null, mesh: null, request: null, response: null, signaling: [], holdSignals: true, direct: '' });
+      Object.assign(probe, { socket, floor: null, mesh: null, request: null, response: null, signaling: [], holdSignals: true, direct: '', directAfterFrame: null });
       socket.send = data => {
         if (typeof data !== 'string') return send(data);
         const envelope = JSON.parse(data);
@@ -42,9 +42,11 @@ function instrumentPromotion() {
     },
   });
   probe.observeDirect = channel => channel.addEventListener('message', event => {
-    if (probe.direct || !event.isTrusted || !(event.data instanceof ArrayBuffer)) return;
+    if (probe.direct || probe.directAfterFrame === null || !event.isTrusted || !(event.data instanceof ArrayBuffer)) return;
     const bytes = new Uint8Array(event.data);
     if (bytes.length < 54 || bytes.length > 1200 || bytes[6] !== 3 || bytes[7] !== 0) return;
+    const input = new DataView(event.data);
+    if (input.getInt32(44, true) + input.getUint16(52, true) <= probe.directAfterFrame + 1) return;
     probe.direct = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
   });
 }
@@ -99,10 +101,15 @@ async function runOnlinePromotion({ pages, endpoint, socketEndpoint, command, wa
     return { ...window.fortressOnline, floor: probe.floor, mesh: probe.mesh, request: probe.request, response: probe.response,
       signal_count: probe.signaling.length, signals_held: probe.holdSignals, direct_wire: probe.direct,
       relay_wire: window.fortressRelayReconnect.captured?.carrier,
+      relay_block_after: window.fortressRelayReconnect.discardAfterFrame,
       socket_open: probe.socket?.readyState === WebSocket.OPEN,
       socket_index: window.fortressResources.websockets.indexOf(probe.socket),
       channels: window.fortressResources.channels.length,
     };
+  }));
+  const originalInputs = () => all(page => page.evaluate(() => {
+    const { slot, inputs } = window.fortressOnline;
+    return { slot, inputs };
   }));
   const key = (method) => all((page, index) => page.keyboard[method](index === 0 ? 'KeyD' : 'KeyW'));
   const playWithCorrection = async start => {
@@ -152,8 +159,9 @@ async function runOnlinePromotion({ pages, endpoint, socketEndpoint, command, wa
   await command(pages[0], 'promote_to_mesh');
   await wait(pages[0], () => window.fortressOnline.promotion.result_type === 'OperationFailed');
   await confirm(Math.max(...beforeRefusal.map(peer => peer.confirmed)) + 20, 'relay');
-  await captureFreshRelay(beforeRefusal.map(peer => peer.confirmed));
+  await captureFreshRelay(beforeRefusal.map(peer => peer.inputs.length - 1));
   const refused = await observe();
+  const refusedInputs = await originalInputs();
   const refusedTeardown = await leave();
 
   const room = await create();
@@ -179,12 +187,21 @@ async function runOnlinePromotion({ pages, endpoint, socketEndpoint, command, wa
   const accepted = await observe();
   await captureFreshRelay(accepted.map(peer => peer.mesh_boundary.submitted));
   const warming = await observe();
-  await all(page => page.evaluate(() => window.fortressMeshPromotion.releaseSignals()));
-  await confirm(Math.max(...warming.map(peer => peer.confirmed)) + 36, 'mesh');
+  const release = await all(page => page.evaluate(() => {
+    const { slot, inputs } = window.fortressOnline;
+    return { slot, submitted: inputs.length - 1 };
+  }));
+  await all((page, index) => page.evaluate(frame => {
+    window.fortressMeshPromotion.directAfterFrame = frame;
+    window.fortressRelayReconnect.discardAfterFrame = frame;
+    window.fortressMeshPromotion.releaseSignals();
+  }, release[1 - index].submitted));
+  await confirm(Math.max(...release.map(peer => peer.submitted)) + 36, 'mesh');
   await all(page => wait(page, () => !!window.fortressMeshPromotion.direct));
   const direct = await observe();
+  const directInputs = await originalInputs();
   const teardown = await leave();
-  return { passed: true, beforeRefusal, refused, refusedTeardown, initial, warming, direct, teardown };
+  return { passed: true, beforeRefusal, refused, refusedInputs, refusedTeardown, initial, warming, release, direct, directInputs, teardown };
 }
 
 module.exports = { instrumentPromotion,
