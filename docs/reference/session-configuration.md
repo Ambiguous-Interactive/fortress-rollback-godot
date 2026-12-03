@@ -62,17 +62,23 @@ their existing runtime witnesses. [Rust runtime delay][runtime-delay],
 
 ## Feature effects
 
-There is no default Cargo feature list at the pin. `hot-join` is the feature
-that changes which delay, prediction and save combinations can start. An
-ordinary fixed-roster host keeps the same defaults. A host serving joins
-requires a nonzero prediction window. A serving host with at least three
-machines must also use zero delay, dense saves and at least one local slot.
-A joining peer requires zero delay, nonzero prediction and exactly one local
-slot. A joining peer with more than one remote machine also needs dense
-saves. Reserved-slot activation belongs to
+The `hot-join` feature adds startup guards. In `builder.rs`, markers 1491 and
+1512 guard hosts that accept hot join or reserve slots. A serving host needs a
+nonzero prediction window. With at least three machines, it also needs zero
+delay, dense saves and at least one local slot. Marker 1748 gates
+`start_hot_join_session`. A joiner needs zero delay, nonzero prediction and
+exactly one local slot. A joiner with more than one remote machine also needs
+dense saves. [Manifest][features], [host guards][hot-host],
+[joiner guards][hot-joiner], [joiner save mode][hot-joiner-save].
+
+The [supported profile](../supported.md#explicit-exclusions) excludes hot
+join. The [native extension manifest](../../experiments/gdextension/Cargo.toml)
+sets `default-features = false` for Fortress and leaves `hot-join` disabled.
+The ledger excludes these opt-in guards. The ordinary fixed-roster builder
+calls `validate_rollback_config` before the feature guards. The
+[fixed-roster cases](#effective-defaults-and-validation) cover the reviewed
+queue, prediction and save settings. Reserved-slot activation belongs to
 [#50](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/50).
-[Manifest][features], [host guards][hot-host], [joiner guards][hot-joiner],
-[joiner save mode][hot-joiner-save].
 
 `trace-validation` adds optional bounded handshake trace capacity. It starts
 disabled and does not set gameplay bounds. `sync-send` changes trait
@@ -149,7 +155,7 @@ still tracks the remaining families.
 [disconnect]: https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/config.rs#L47-L71
 [spectator]: https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/config.rs#L1087-L1153
 [hot-host]: https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L1483-L1552
-[hot-joiner]: https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L1749-L1778
+[hot-joiner]: https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L1748-L1778
 [hot-joiner-save]: https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L1865-L1898
 [builder-config]: https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L240-L264
 [peer-config]: https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6269-L6305
