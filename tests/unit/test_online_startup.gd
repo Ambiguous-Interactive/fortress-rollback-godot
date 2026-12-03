@@ -348,12 +348,21 @@ func _native_ingress_pressure(context: RefCounted) -> void:
 	game.relay.poll(8)
 	game.relay.poll(9)
 	lobby.backend = "legacy"
+	lobby._requested_route = "mesh"
+	var previous_guard: Callable = func() -> bool: return true
+	client.transport.can_receive_packet = previous_guard
+	var accepted_before: int = ingress.accepted.size()
 	for index: int in 129:
 		client.incoming.append(_native_envelope(game, burst[index]))
 	lobby._poll_client()
 	context.equal(game.relay.status().code, Match.Relay.Code.OK, "GDScript mesh profile preserves its fallback receive capacity")
-	context.equal(client.incoming.size(), 1, "a fallback burst leaves the excess frame with the SDK")
-	context.equal(client.transport.can_receive_packet.is_null(), true, "mesh profile also releases the scoped guard")
+	context.equal(client.incoming, [_native_envelope(game, burst[128])], "the SDK retains the exact trailing fallback frame")
+	context.equal(client.transport.can_receive_packet, previous_guard, "mesh profile restores the existing hook")
+	game.relay.poll(10)
+	lobby._poll_client()
+	game.relay.poll(11)
+	game.relay.poll(12)
+	context.equal(ingress.accepted.slice(accepted_before), burst.slice(0, 129), "every fallback frame reaches ingress once and in order")
 	lobby.client = null
 	game.detach()
 	mesh.free()
