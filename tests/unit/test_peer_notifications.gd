@@ -8,14 +8,15 @@ const L = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 const Protocol = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
+const Manual = preload("res://tests/unit/test_peer_expert.gd")
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["completion", "stall_and_repair", "failure", "callback_failure", "shared_engine", "handler_stop", "external_facade"])
+	return PackedStringArray(["completion", "stall_and_repair", "failure", "callback_failure", "shared_engine", "handler_stop", "external_facade", "capture_outcomes"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
-	if name in ["shared_engine", "handler_stop", "external_facade"]:
+	if name in ["shared_engine", "handler_stop", "external_facade", "capture_outcomes"]:
 		call("_" + name, context)
 		context.finish()
 		return
@@ -218,3 +219,58 @@ func _external_facade(context: RefCounted) -> void:
 		context.equal(peer.network_status(), before, "blocked shared-facade attempt preserves endpoints and clock")
 		context.equal(peer.status().lifecycle, Types.Lifecycle.RUNNING, "blocked shared-facade attempt preserves session")
 		context.equal(peer.poll(200001), I.Code.OK, "peer ownership releases after shared notification")
+
+
+# Value: protects=each configured capture reports its settled result once; fails_when=startup or stopped capture skips the signal;
+# why_new=existing capture witnesses observe successful batches and callback rejection; seam=none
+func _capture_outcomes(context: RefCounted) -> void:
+	var fixture: RefCounted = Fixture.new()
+	for expert: bool in [false, true]:
+		for start: bool in [false, true]:
+			var mesh: Dictionary = fixture._build(context, 2, 0, false, 128, start, false, 8, L.Options.new(), 60, 0, null, 128, 4, expert)
+			var peer: Peer = mesh.peers[0]
+			var peer_ref: WeakRef = weakref(peer)
+			var notices: Array[Vector3i] = []
+			var reentry: Array[int] = []
+			peer.step_completed.connect(
+				func(code: int, before: int, after: int) -> void:
+					notices.append(Vector3i(code, before, after))
+					var target: Peer = peer_ref.get_ref()
+					reentry.append(target.begin_capture_replay_boundary().code if expert else target.capture_replay_boundary().code)
+			)
+			var actions: Array[int] = [Types.Code.NOT_SYNCHRONIZED]
+			if start:
+				actions = [Types.Code.OK, Types.Code.PREDICTION_STALL, Types.Code.TERMINATED]
+			for expected: int in actions:
+				if expected == Types.Code.PREDICTION_STALL:
+					var samples: Array[Driver.LocalInput] = fixture._inputs(mesh, 0)
+					var stepped: Driver.StepResult
+					if expert:
+						var opened: Types.Result = peer.begin_step(1, samples)
+						context.equal(opened.code, Types.Code.READY, "manual prediction opens a batch")
+						stepped = Manual.new()._consume(peer, mesh.games[0], opened)
+					else:
+						stepped = peer.step(1, samples)
+					context.equal(stepped.code, Types.Code.OK, "predict a frame without receiving remote input")
+				elif expected == Types.Code.TERMINATED:
+					context.equal(peer.close(2), I.Code.OK, "close a configured capture owner")
+				notices.clear()
+				reentry.clear()
+				var before: int = peer.status().current_frame
+				var network: Dictionary = peer.network_status()
+				var game_calls: int = mesh.games[0].requests.size()
+				var code: int
+				if expert:
+					var opened: Types.Result = peer.begin_capture_replay_boundary()
+					code = opened.code
+					if code == Types.Code.READY:
+						context.equal(notices.is_empty(), true, "manual capture waits for SAVE acknowledgement")
+						code = Manual.new()._consume(peer, mesh.games[0], opened).code
+				else:
+					code = peer.capture_replay_boundary().code
+				var label: String = ("expert" if expert else "callback") + " capture outcome " + Types.reason_text(expected)
+				context.equal(code, expected, label + " returns the expected code")
+				context.equal(notices, [Vector3i(code, before, before)], label + " emits one notice")
+				context.equal(reentry, [Types.Code.BUSY], label + " holds ownership through the notice")
+				context.equal(peer.network_status(), network, label + " preserves peer services")
+				context.equal(mesh.games[0].requests.size(), game_calls + (1 if code == Types.Code.OK else 0), label + " dispatches SAVE only on success")

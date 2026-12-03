@@ -177,7 +177,8 @@ after `OK` for an owned FRRP v6 recording with a checksum at its exact final bou
 `PREDICTION_STALL` requires more confirmation, correction, or drop agreement first.
 `HISTORY_UNAVAILABLE` means the recording cap is behind the live state; capture at
 the cap before advancing past it. Disabled recording or checksums return `UNSUPPORTED`.
-Callbacks and completion handlers retain their ordinary mutation guards, and failed
-SAVE results retain the first callback kind, failure frame, and terminal reason.
+Configured capture attempts emit one guarded `step_completed` for their final
+outcome, including readiness failures. `BUSY` attempts emit nothing. Failed SAVE
+results retain the first callback kind, failure frame, and terminal reason.
 Capture must run before teardown. Ordinary exports retain v5 coverage unless a
 successful explicit capture already supplied terminal evidence for that prefix.

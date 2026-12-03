@@ -261,17 +261,10 @@ func capture_replay_boundary() -> Driver.StepResult:
 		return _result(Types.Code.BUSY, before, before)
 	if _core == null:
 		return _result(Types.Code.NOT_CONFIGURED, before, before)
-	if _core.status().lifecycle == Types.Lifecycle.TERMINATED:
-		return _result(Types.Code.TERMINATED, before, before)
-	if not _running():
-		return _result(Types.Code.NOT_SYNCHRONIZED, before, before)
-	var shared_gate: int = _core._mutation_code()
-	if shared_gate != Types.Code.OK:
-		return _result(shared_gate, before, before)
-	if _barrier_pending():
-		return _result(Types.Code.PREDICTION_STALL, before, before)
-	_busy = true
-	var captured: Driver.StepResult = _driver.capture_replay_boundary()
+	var opened: Types.Result = _prepare_capture()
+	if not _busy:
+		return _notify_completed(_result(opened.code, before, before))
+	var captured: Driver.StepResult = _driver._consume_prepared_requests(opened, before)
 	if _core.status().lifecycle == Types.Lifecycle.TERMINATED:
 		_remember_diagnostic()
 	return _notify_completed(captured)
@@ -320,17 +313,7 @@ func _begin_manual(now_us: Variant, local_inputs: Variant, operation: int) -> Ty
 	_manual_operation = operation
 	var opened: Types.Result
 	if operation == 2:
-		if _core.status().lifecycle == Types.Lifecycle.TERMINATED:
-			return Types.Result.new(Types.Code.TERMINATED)
-		if not _running():
-			return Types.Result.new(Types.Code.NOT_SYNCHRONIZED)
-		var shared_gate: int = _core._mutation_code()
-		if shared_gate != Types.Code.OK:
-			return Types.Result.new(shared_gate)
-		if _barrier_pending():
-			return Types.Result.new(Types.Code.PREDICTION_STALL)
-		_busy = true
-		opened = _core.begin_capture_replay_boundary()
+		opened = _prepare_capture()
 	else:
 		opened = _prepare_step(now_us, local_inputs) if operation == 0 else _prepare_recovery(now_us)
 	if opened.code == Types.Code.READY:
@@ -424,6 +407,18 @@ func _finish_requests(result: Driver.StepResult, forward: bool) -> Driver.StepRe
 	if _core.status().lifecycle == Types.Lifecycle.TERMINATED:
 		return _result(_core.status().reason, result.frame_before, _core.status().current_frame)
 	return result
+
+
+func _prepare_capture() -> Types.Result:
+	var code: int = _core._mutation_code()
+	if code != Types.Code.OK:
+		return Types.Result.new(code)
+	if not _running():
+		return Types.Result.new(Types.Code.NOT_SYNCHRONIZED)
+	if _barrier_pending():
+		return Types.Result.new(Types.Code.PREDICTION_STALL)
+	_busy = true
+	return _core.begin_capture_replay_boundary()
 
 
 func _prepare_recovery(now_us: Variant) -> Types.Result:
