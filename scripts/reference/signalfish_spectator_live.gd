@@ -65,7 +65,7 @@ func _run() -> void:
 		_fail("missing private runtime configuration")
 		return
 	if args.size() == 2:
-		if args[1] in ["host", "viewer"]:
+		if args[1] in ["host", "viewer", "host-after-end"]:
 			departure = args[1]
 		else:
 			late_signal = args[1]
@@ -121,7 +121,7 @@ func _run() -> void:
 		)
 		client.player_left.connect(
 			func(id: String) -> void:
-				if departure_started and departure == "host" and index in [1, 2] and id == admission.host:
+				if departure_started and departure != "viewer" and index in [1, 2] and id == admission.host:
 					departure_observed = departure_observed or index == 2
 				else:
 					_error("player_left", index)
@@ -198,7 +198,7 @@ func _run() -> void:
 		if frame == 20 and viewer_game.frame != paused_frame:
 			_fail("paused viewer advanced buffered rows")
 			return
-		if frame == 20 and not departure.is_empty():
+		if frame == 20 and departure in ["host", "viewer"]:
 			await _depart()
 			return
 		if frame >= 3:
@@ -224,6 +224,10 @@ func _run() -> void:
 		return
 	if publication.finish_host().code != Transport.Code.OK:
 		_fail("clean host tail refused")
+		return
+	if departure == "host-after-end":
+		if await _wait(_receive_clean_end, "complete authenticated tail before host departure"):
+			await _depart()
 		return
 	deadline = Time.get_ticks_usec() + 8000000
 	while not stream.playback_session().is_complete() and Time.get_ticks_usec() < deadline:
@@ -280,6 +284,14 @@ func _run() -> void:
 	quit(0)
 
 
+func _receive_clean_end() -> bool:
+	var sent: Transport.Result = publication.poll(_now())
+	var accepted: Transport.Result = relay.poll(_now())
+	if sent.code not in [Transport.Code.OK, Transport.Code.BACKPRESSURE] or accepted.code != Transport.Code.OK:
+		_error("clean tail transport")
+	return stream.host_status().input_closed
+
+
 func _depart() -> void:
 	var viewer: RefCounted = stream.playback_session()
 	var before: PackedByteArray = viewer_game.canonical_bytes()
@@ -289,28 +301,41 @@ func _depart() -> void:
 		_fail("departure needs real paused canonical buffered history")
 		return
 	departure_started = true
-	var selected: int = 0 if departure == "host" else 2
+	var selected: int = 2 if departure == "viewer" else 0
 	clients[selected].close()
 	if not await _wait(func() -> bool: return departure_observed, "physical selected participant departure"):
 		return
 	if clients[selected].get_connection_state() == Relay.CONNECTED:
 		_fail("selected socket stayed connected")
 		return
-	var observed: RefCounted = relay.poll(_now())
-	var empty: Array[Driver.LocalInput] = []
-	var stopped: RefCounted = viewer_driver.step(_now(), empty)
-	if (
-		observed.code != Transport.Code.WRONG_STATE
-		or viewer.status().lifecycle != S.Lifecycle.TERMINATED
-		or viewer.status().reason != S.Code.PROTOCOL_FAILED
-		or stopped.code != S.Code.TERMINATED
-		or viewer_game.canonical_bytes() != before
-		or viewer.status().current_frame != boundary
-		or publication.status().code != Transport.Code.WRONG_STATE
-		or not errors.is_empty()
-	):
-		_fail("physical departure allowed buffered playback or publication")
+	var clean_tail: bool = departure == "host-after-end"
+	var observed: Transport.Result = relay.poll(_now())
+	var expected_transport: int = Transport.Code.OK if clean_tail else Transport.Code.WRONG_STATE
+	if observed.code != expected_transport:
+		_fail("physical host departure interrupted the authenticated final tail" if clean_tail else "physical departure left viewer relay running")
 		return
+	if publication.status().code != Transport.Code.WRONG_STATE or not errors.is_empty():
+		_fail("physical departure left publication running or reported a late SDK failure")
+		return
+	if clean_tail:
+		for _turn: int in buffered + 1:
+			if viewer.is_complete() or not errors.is_empty():
+				break
+			_play_viewer()
+		if not viewer.is_complete() or compared != FRAMES or viewer_game.canonical_bytes() != _expected(FRAMES):
+			_fail("physical host departure interrupted the authenticated final tail")
+			return
+	else:
+		var empty: Array[Driver.LocalInput] = []
+		var stopped: RefCounted = viewer_driver.step(_now(), empty)
+		if (
+			viewer.status().lifecycle != S.Lifecycle.TERMINATED
+			or viewer.status().reason != S.Code.PROTOCOL_FAILED
+			or stopped.code != S.Code.TERMINATED
+			or viewer.status().current_frame != boundary
+		):
+			_fail("physical departure allowed buffered playback")
+			return
 	if departure == "viewer":
 		for frame: int in range(17, 20):
 			host_session.receive_input(1, frame, _input(frame, 1))
@@ -321,7 +346,8 @@ func _depart() -> void:
 			return
 	for _drain: int in 3:
 		await process_frame
-	if not errors.is_empty() or viewer_game.canonical_bytes() != before or (departure == "viewer" and clients[0].get_players().size() != 2):
+	var final_state: PackedByteArray = _expected(FRAMES) if clean_tail else before
+	if not errors.is_empty() or viewer_game.canonical_bytes() != final_state or (departure == "viewer" and clients[0].get_players().size() != 2):
 		_fail("late SDK failure after physical departure")
 		return
 	completed = true
@@ -335,8 +361,11 @@ func _depart() -> void:
 				"socket_closed": clients[selected].get_connection_state() != Relay.CONNECTED,
 				"buffered_rows": buffered,
 				"viewer_frame": boundary,
+				"final_frame": viewer_game.frame,
+				"clean_complete": viewer.is_complete(),
 				"compared": compared,
 				"host_frame": host_game.frame,
+				"host_confirmed": host_session.status().confirmed_frame,
 				"host_continued": departure == "viewer",
 				"viewer_binary_receives": viewer_receives
 			}
@@ -556,7 +585,7 @@ func _observe(value: Dictionary) -> void:
 
 func _error(reason: String, index: int = -1) -> void:
 	if departure_started:
-		if reason == "disconnected" and index == (0 if departure == "host" else 2):
+		if reason == "disconnected" and index == (2 if departure == "viewer" else 0):
 			return
 		if departure == "viewer" and reason == "spectator_disconnected" and index in [0, 1]:
 			return

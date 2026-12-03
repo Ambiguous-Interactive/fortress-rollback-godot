@@ -37,6 +37,18 @@ class SpectatorLiveTests(unittest.TestCase):
                 with self.subTest(code=code), self.assertRaises(ValueError):
                     validate_departure(code, text, departure)
 
+    def test_complete_tail_receipt_requires_preclose_buffer_and_postclose_playback(self):
+        departure = 'host-after-end'
+        healthy = {'passed': True, 'departure': departure, 'remote_departure': True, 'socket_closed': True,
+                   'host_continued': False, 'host_frame': 48, 'host_confirmed': 47, 'buffered_rows': 5,
+                   'viewer_frame': 43, 'final_frame': 48, 'clean_complete': True, 'compared': 48, 'viewer_binary_receives': 51}
+        self.assertEqual(validate_departure(0, DEPARTURE + json.dumps(healthy), departure), healthy)
+        controls = [{'host_confirmed': 46}, {'clean_complete': 1}, {'clean_complete': False}, {'final_frame': 48.0},
+                    {'final_frame': 47}, {'compared': 43}, {'buffered_rows': 4}, {'viewer_frame': 46}]
+        for changed in controls:
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                validate_departure(0, DEPARTURE + json.dumps({**healthy, **changed}), departure)
+
     def test_late_controls_require_the_actual_final_failure(self):
         for name in LATE_SIGNALS:
             row = {'reason': 'late SDK error or spectator altered host seats', 'errors': [name]}

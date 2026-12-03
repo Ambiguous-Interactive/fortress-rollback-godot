@@ -89,6 +89,8 @@
 
 - Keep sending over relay until the recovering WebRTC link can fit a full packet throughout the recovery grace period.
 
+- Fix interrupted spectator playback when the host leaves after the viewer has accepted END and every declared input row.
+
 - Keep queued player and spectator relay sends within both the adapter and SDK socket limits.
 
 - Fix live input delay updates to report invalid configuration for out-of-range values.

@@ -633,22 +633,26 @@ conflicting rows and malformed past or current rows keep their validation errors
 Capacity overflow ends playback explicitly and releases retained packets.
 SDK frame and buffer limits must keep fitting the agreed packet ceiling, including
 128 bytes of inbound framing allowance. An incompatible runtime change retires playback with `TOO_LARGE` before queued history is delivered.
-Connection loss, room replacement, identity changes and stream replacement retire
+Viewer connection loss, room or identity changes, and stream replacement retire
 that delivery lifetime. A terminal `status()` observation also stops buffered playback
 and releases queued rows and pending acceptance; it does not require another poll.
-Transient recursive observations preserve the active viewer. The selected host's `player_left` or `player_reconnected`
-notification immediately stops buffered playback and expires active request views.
-Another player's departure or reconnection leaves the viewer running. Retained callbacks from a detached bridge cannot deliver
-into a later configuration. Call `poll(now_us)` even while playback is paused;
-`detach()` also terminates the owned viewer. SDK getters may report a lifetime change
-synchronously. Old polls and packets stop before touching replacement playback;
-recursive polling returns `WRONG_STATE` without terminating the current viewer.
+Transient recursive observations preserve the active viewer. The selected host's
+`player_left` or `player_reconnected` notification immediately retires host delivery.
+For an open or incomplete stream, it stops buffered playback and expires active
+request views. Once the viewer accepts END and every declared row, playback can
+drain the complete tail after host departure. Later host packets are discarded.
+Another player's departure or reconnection leaves the viewer running. Retained
+callbacks from a detached bridge cannot deliver into a later configuration.
+Call `poll(now_us)` even while playback is paused. The `detach()` method terminates
+the owned viewer. SDK getters may report a lifetime change synchronously. Old
+polls and packets stop before touching replacement playback. Recursive polling
+returns `WRONG_STATE` while preserving the current viewer.
 
 After the authenticated END and final playback termination, relay polling returns
 `OK` with `peer_code == TERMINATED`. Queued and late packets are discarded without
-turning completion into a transport failure. SDK lifetime changes still fence the
-bridge. Only `viewer.is_complete()` establishes clean playback completion. Cancellation
-remains a failure even at the final boundary, before the clean terminal service call,
+turning completion into a transport failure. Changes to the viewer's own SDK
+lifetime still fence the bridge. Only `viewer.is_complete()` establishes clean
+playback completion. Cancellation remains a failure even at the final boundary, before the clean terminal service call,
 including an empty match. Actual playback failures remain failures too.
 
 SDK identity getters and configuration properties must return stable values without

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run the online leg's native probes in bounded parallel subprocesses.
 
-The serial chain of seven native probes is the Reference Baseline wall-time
-critical path (issue #340). Each probe already binds an ephemeral port, starts
+The native probes share the Reference Baseline wall-time critical path (issue
+#340). Each probe binds an ephemeral port, starts
 its own pinned server subprocess and writes to its own output directory, so two
 of them overlap safely when the host-capacity lease is held once for the whole
 wave: the children run with ``FORTRESS_HOST_LEASE_HELD`` naming the wave
@@ -38,6 +38,8 @@ PROBES = {
     'spectator-live': ('signalfish_spectator_live.py', (), 'spectator-live-{version}'),
     'spectator-departure-host': ('signalfish_spectator_live.py', ('--departure', 'host'),
                                  'spectator-live-{version}-departure-host'),
+    'spectator-departure-host-after-end': ('signalfish_spectator_live.py', ('--departure', 'host-after-end'),
+                                           'spectator-live-{version}-departure-host-after-end'),
     'spectator-departure-viewer': ('signalfish_spectator_live.py', ('--departure', 'viewer'),
                                    'spectator-live-{version}-departure-viewer'),
     'spectator-late-join-failed': ('signalfish_spectator_live.py', ('--late-signal', 'spectator_join_failed'),

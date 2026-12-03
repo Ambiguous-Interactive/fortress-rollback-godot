@@ -68,14 +68,25 @@ def validate_departure(returncode, output, departure):
     if returncode != 0 or 'ERROR:' in output or MARKER in output or FAILURE in output or len(rows) != 1 or not isinstance(rows[0], dict):
         raise ValueError('physical spectator departure was not verified')
     result = rows[0]
-    for field, expected in [('passed', True), ('departure', departure), ('remote_departure', True), ('socket_closed', True),
-                            ('host_continued', departure == 'viewer'), ('host_frame', 21 if departure == 'viewer' else 20)]:
+    clean_tail = departure == 'host-after-end'
+    published = 48 if clean_tail else 20
+    fields = {'passed': True, 'departure': departure, 'remote_departure': True, 'socket_closed': True,
+              'host_continued': departure == 'viewer', 'host_frame': published + int(departure == 'viewer')}
+    if clean_tail:
+        fields.update(clean_complete=True, host_confirmed=47, final_frame=48)
+    for field, expected in fields.items():
         if type(result.get(field)) is not type(expected) or result[field] != expected:
             raise ValueError('incomplete physical departure evidence: ' + field)
     for field, minimum in [('buffered_rows', 2), ('viewer_frame', 1), ('compared', 1), ('viewer_binary_receives', 1)]:
         if type(result.get(field)) is not int or result[field] < minimum:
             raise ValueError('missing paused history at physical departure: ' + field)
-    if result['viewer_frame'] != result['compared'] or result['viewer_frame'] >= 20 or result['viewer_frame'] + result['buffered_rows'] > 20:
+    boundary = result['viewer_frame']
+    if boundary >= published or boundary + result['buffered_rows'] > published:
+        raise ValueError('inconsistent physical departure history')
+    if clean_tail:
+        if result['compared'] != 48 or boundary + result['buffered_rows'] != 48:
+            raise ValueError('complete authenticated final tail was not played after departure')
+    elif boundary != result['compared']:
         raise ValueError('inconsistent physical departure history')
     return result
 
@@ -112,7 +123,7 @@ def parse_args(argv):
     parser.add_argument('--offline', action='store_true')
     scenario = parser.add_mutually_exclusive_group()
     scenario.add_argument('--late-signal', choices=LATE_SIGNALS)
-    scenario.add_argument('--departure', choices=['host', 'viewer'])
+    scenario.add_argument('--departure', choices=['host', 'viewer', 'host-after-end'])
     parser.add_argument('--browser-viewer', action='store_true')
     parser.add_argument('--acceptance-delay-ms', type=int)
     parser.add_argument('--browser-fault', choices=[*spectator_browser.ADMISSION_FAILURES, 'viewer-departure', 'host-departure',

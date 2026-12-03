@@ -28,9 +28,12 @@ class Client:
 	var connection: int = Relay.CONNECTED
 	var player: String = ""
 	var on_room: Callable
+	var reads_before_room_callback: int = 0
 
 	func get_room_id() -> String:
-		if on_room.is_valid():
+		if reads_before_room_callback > 0:
+			reads_before_room_callback -= 1
+		elif on_room.is_valid():
 			var callback: Callable = on_room
 			on_room = Callable()
 			callback.call()
@@ -136,7 +139,8 @@ func cases() -> PackedStringArray:
 			"status_lifetime",
 			"configure_lifetime",
 			"source_departures",
-			"source_callback_lifetime"
+			"source_callback_lifetime",
+			"closed_tail_departure"
 		]
 	)
 
@@ -801,10 +805,7 @@ func _getter_lifetime(context: RefCounted) -> void:
 					context.equal(observation.host, {}, "old status call cannot report replacement host liveness")
 				elif action == "control":
 					context.equal(observation.host.code, Types.Code.OK, "unchanged status lifetime retains host observation")
-			if (
-				action in ["detach", "replace", "signal", "signal_ingress", "terminate_ingress", "overflow_signal"]
-				or action in ["player_change", "config_change"]
-			):
+			if action in ["detach", "replace", "signal", "signal_ingress", "terminate_ingress", "overflow_signal"] or action in ["player_change", "config_change"]:
 				context.equal(previous.status().lifecycle, Types.Lifecycle.TERMINATED, "getter detach retires original viewer")
 			else:
 				context.equal(previous.status().lifecycle, Types.Lifecycle.RUNNING, "rejected recursion leaves original playback live")
@@ -1105,6 +1106,85 @@ func _source_callback_lifetime(context: RefCounted) -> void:
 			context.equal(fixture.client.get_signal_connection_list(source_signal).size(), 0, "detach releases source observers")
 
 
+# Value: protects=complete authenticated history through selected host departure; fails_when=source loss either cancels clean playback or releases an incomplete tail;
+# why_new=departure tests omit authenticated END and completion tests omit active final playback; seam=public SDK signals and driver
+func _closed_tail_departure(context: RefCounted) -> void:
+	for signal_name: String in ["player_left", "player_reconnected"]:
+		for boundary: String in [
+			"control", "missing", "idle", "getter", "receive_getter", "ingress_getter", "accept",
+			"accept_cancel_before", "accept_cancel_after", "callback", "cancel_playback", "viewer_change"
+		]:
+			var fixture: Dictionary = _fixture(context)
+			var row_zero: PackedByteArray = fixture.stream.encode_row(0, Fixture.new()._row(0))
+			var row_one: PackedByteArray = fixture.stream.encode_row(1, Fixture.new()._row(1))
+			_emit(fixture, row_zero)
+			_emit(fixture, fixture.stream.encode_end(2))
+			context.equal(fixture.relay.poll(1).received, 1, "original row precedes END")
+			context.equal(fixture.relay.poll(2).received, 1, "authentic END arrives ahead of its last row")
+			context.equal(fixture.relay.status().host.missing_frame, 1, "the missing final row remains required")
+			_emit(fixture, row_one)
+			var cancelled: bool = boundary.begins_with("accept_cancel")
+			var in_accept: bool = boundary.begins_with("accept")
+			if boundary != "missing":
+				context.equal(fixture.relay.poll(3).received, 1, "final row closes authenticated input")
+				context.equal(fixture.relay.status().host.input_closed, true, "complete tail is independent of future host data")
+				_emit(fixture, fixture.publisher.encode_offer() if in_accept else row_zero)
+			var client: Client = fixture.client
+			var client_ref: WeakRef = weakref(client)
+			var departure: Callable = func() -> void: client_ref.get_ref().emit_signal(signal_name, HOST)
+			if boundary in ["getter", "receive_getter", "ingress_getter"]:
+				client.on_room = departure
+				client.reads_before_room_callback = 2 if boundary == "receive_getter" else 0
+				if boundary == "ingress_getter":
+					_emit(fixture, row_zero)
+			elif boundary not in ["control", "callback"] and not in_accept:
+				departure.call()
+			if boundary == "viewer_change":
+				client.spectator_joined.emit(RefCounted.new())
+			var rejected: bool = boundary in ["missing", "viewer_change"]
+			var sender: Callable
+			if in_accept:
+				sender = func(_packet: PackedByteArray) -> int:
+					if boundary == "accept_cancel_before":
+						fixture.driver.terminate(Types.Code.DESYNC)
+					departure.call()
+					if boundary == "accept_cancel_after":
+						fixture.driver.terminate(Types.Code.DESYNC)
+					return ERR_CONNECTION_ERROR
+			var result: Relay.Types.Result = fixture.relay.poll(4, sender)
+			var expected_transport: int = Relay.Code.WRONG_STATE if rejected else (Relay.Code.PEER_FAILURE if cancelled else Relay.Code.OK)
+			context.equal(result.code, expected_transport, "tail departure preserves live service and surfaces viewer failure")
+			var game: RefCounted = fixture.game
+			var driver: Driver = fixture.driver
+			if boundary == "callback":
+				game = DepartureGame.new()
+				game.departure = departure
+				driver = Driver.new(fixture.stream.playback_session(), game)
+			var cancelled_after_poll: bool = boundary == "cancel_playback"
+			if cancelled_after_poll:
+				driver.terminate(Types.Code.DESYNC)
+			if rejected or cancelled or cancelled_after_poll:
+				context.equal(driver.step(4, _empty()).code, Types.Code.TERMINATED, "failed playback keeps its pinned boundary")
+				context.equal(game.value, 0, "failure keeps the last canonical state")
+				if cancelled or cancelled_after_poll:
+					_emit(fixture, row_zero)
+					var expected_relay: int = Relay.Code.PEER_FAILURE if cancelled else Relay.Code.WRONG_STATE
+					context.equal(fixture.relay.status().code, expected_relay, "retired source ingress still fences failed playback")
+					context.equal(driver.status().reason, Types.Code.DESYNC, "first viewer failure survives source departure")
+			else:
+				context.equal(driver.step(4, _empty()).code, Types.Code.OK, "the first final-tail row survives source departure")
+				context.equal(game.value, 1, "first final-tail boundary matches the original inputs")
+				if boundary != "control":
+					_emit(fixture, fixture.stream.encode_end(3))
+					context.equal(fixture.relay.status().received_packets, 0, "ended source cannot retain a contradictory late END")
+					context.equal(fixture.relay.poll(150).code, Relay.Code.OK, "local final-tail service remains independent of the retired source")
+				context.equal(driver.step(150, _empty()).code, Types.Code.OK, "declared final row still plays")
+				context.equal(game.value, 18, "second final-tail boundary matches the original inputs")
+				context.equal(driver.step(151, _empty()).code, Types.Code.TERMINATED, "final tail publishes normal termination")
+				context.equal(fixture.stream.playback_session().is_complete(), true, "clean playback completes after its final boundary")
+			fixture.relay.detach()
+
+
 # Value: protects=completed relay service and discarded late packets; fails_when=clean END becomes transport failure;
 # why_new=tail retries stop before final playback termination; seam=public SDK signals and driver
 func _post_completion(context: RefCounted) -> void:
@@ -1135,7 +1215,9 @@ func _post_completion(context: RefCounted) -> void:
 		context.equal(fixture.relay.poll(1001).code, Relay.Code.OK, "late ingress preserves completed service")
 		context.equal(fixture.game.value, 1 if frames == 1 else 0, "completion never simulates another frame")
 		fixture.client.player_left.emit(HOST)
-		context.equal(fixture.relay.poll(1002).code, Relay.Code.WRONG_STATE, "completion preserves SDK lifetime fencing")
+		context.equal(fixture.relay.poll(1002).code, Relay.Code.OK, "source departure preserves completed service")
+		fixture.client.spectator_joined.emit(RefCounted.new())
+		context.equal(fixture.relay.poll(1003).code, Relay.Code.WRONG_STATE, "completion preserves viewer SDK lifetime fencing")
 		context.equal(fixture.driver.status().reason, Types.Code.TERMINATED, "later lifetime loss preserves completed reason")
 		fixture.relay.detach()
 
