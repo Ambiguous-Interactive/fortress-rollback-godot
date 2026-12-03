@@ -113,6 +113,7 @@ class ObservedLobby:
 	var _observed_match: Variant = null
 	var relay_room: bool = false
 	var observe_wide_mesh: bool = false
+	var mesh_setup: Dictionary = {}
 	var mesh_queue_samples: Dictionary = {"relay_received": 0, "relay_pending": 0, "direct_pending": 0, "coordinator_pending": 0}
 	var mesh_relay_peers: Dictionary = {}
 	var reconnect_info: RefCounted
@@ -134,6 +135,13 @@ class ObservedLobby:
 				push_error("The shipped online example opened a WebSocket with the wrong receive or send reservation.")
 				disconnect_room()
 				return ERR_INVALID_DATA
+			if observe_wide_mesh:
+				# Capture the shipped setup before the fixture installs its observing game.
+				mesh_setup = {
+					"game_slots": game_match.game.x.size(),
+					"configured_poll_packets": _config.get("max_inbound_packets_per_poll"),
+					"socket_poll_packets": transport.get("max_packets_per_poll"),
+				}
 		if game_match != _observed_match:
 			_observed_match = game_match
 			scheduling.reset()
@@ -339,6 +347,7 @@ func _process(_delta: float) -> void:
 	if lobby.observe_wide_mesh:
 		var route: Dictionary = lobby.game_match.fallback.status()
 		var plan: Dictionary = lobby.game_match.adapter.status()
+		result["mesh_setup"] = lobby.mesh_setup
 		result["mesh_observation"] = {
 			"route": plan.route,
 			"generation": plan.generation,

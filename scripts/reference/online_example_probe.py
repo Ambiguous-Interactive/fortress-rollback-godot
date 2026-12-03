@@ -1065,6 +1065,9 @@ def validate_wide_mesh(result, count):
     comparisons = 0
     for index, (start, fallback, restored, closed) in enumerate(zip(before, during, after, result['teardown'], strict=True)):
         stages = (start, fallback, restored)
+        setup = {'game_slots': count, 'configured_poll_packets': 256, 'socket_poll_packets': 256}
+        if any(stage.get('mesh_setup') != setup for stage in stages):
+            raise ValueError('wide mesh production setup has the wrong simulation size or poll budget')
         slot = restored['slot']
         target = after[1 - index] if index < 2 else None
         mesh_slots = set(slots) - {slot}
@@ -1138,6 +1141,10 @@ def verify_wide_mesh_controls(result, count):
         sample['during'][2]['direct'].pop(str(sample['after'][0]['slot']))
 
     controls = (
+        ('two_seat_production_game', 'wrong simulation size or poll budget',
+         lambda sample: sample['before'][0]['mesh_setup'].update(game_slots=2)),
+        ('default_poll_budget', 'wrong simulation size or poll budget',
+         lambda sample: sample['before'][0]['mesh_setup'].update(configured_poll_packets=64, socket_poll_packets=64)),
         ('unaffected_relay_after_release', 'changed an unaffected route', relay_on_healthy_link),
         ('missing_healthy_link_input', 'missing a direct input', missing_direct_input),
         ('over_capacity_sample', 'exceeded its packet bound',
