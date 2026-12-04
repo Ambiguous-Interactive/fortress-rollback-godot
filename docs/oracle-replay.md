@@ -140,10 +140,22 @@ These cases qualify Godot playback of finalized disconnected statuses. They do
 not establish upstream status-sensitive recording parity. The ownership runner
 also supports the same complete replay inventory under pinned Firefox through
 `--web --browser firefox`, with exact native/browser record comparison and
-both control rounds for each engine pin. Firefox CI runs those rounds as
-separate declared partitions; one partition alone does not qualify a pin. Its receipts identify which browser
-actually ran; Chromium results do not qualify Firefox. WebKit and the remaining
-cross-platform release gates in #45 remain separate.
+both control rounds for each engine pin. Firefox CI declares each partition's
+inventory and identifies the browser from the executed test.
+
+The WebKit replay command exercises the same production replay suites and
+download checks on both pinned Godot exports. Run it after installing the
+[pinned headed WebKit bundle](signalfish-webrtc.md).
+
+```sh
+xvfb-run -a python3 scripts/reference/ownership_probes.py --web --browser webkit --suite-part replay
+```
+
+The nightly job runs both phases per pin. The receipt binds the WebKitGTK
+executable and runtime digest and compares the full selected native and Web
+results. It includes corrupted-input and checksum controls plus the viewer's
+download and re-import checks. Physical Safari and other cross-platform release
+gates remain in #45.
 
 
 ## Encoded donor-recovery recording witness

@@ -1,11 +1,8 @@
 name: Nightly Axes
 
 # Nightly tier: the verification axes that moved off the per-push Gate and the
-# merge-to-main qualification. The Firefox ownership matrix and the Firefox
-# transport witness keep their previous labels, receipts and artifacts; the
-# Java model checks (spectator, handshake, queue overwrite and rollback) run
-# here instead of inside the qualify oracle legs. A failure here catches a
-# regression in an axis the faster tiers do not exercise.
+# merge-to-main qualification. These jobs cover Firefox ownership and transport,
+# WebKit replay playback, and the Java spectator, handshake, queue and rollback models.
 
 on:
   schedule:
@@ -32,7 +29,7 @@ permissions:
 
 jobs:
   ownership:
-    name: Nightly Firefox snapshot ownership ${{ matrix.version }}${{ matrix.suffix }}
+    name: Nightly ${{ matrix.browser == 'webkit' && 'WebKit replay ownership' || 'Firefox snapshot ownership' }} ${{ matrix.version }}${{ matrix.suffix }}
     if: ${{ !inputs.webkit_recording && !inputs.p2p_failure_control }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -56,6 +53,8 @@ jobs:
           - {version: "4.7.2", browser: firefox, phase: positive, suite_part: "2", suffix: " positive part 2", part_suffix: "-part-2"}
           - {version: "4.7.2", browser: firefox, phase: positive, suite_part: "3", suffix: " positive part 3", part_suffix: "-part-3"}
           - {version: "4.7.2", browser: firefox, phase: positive, suite_part: "4", suffix: " positive part 4", part_suffix: "-part-4"}
+          - {version: "4.3", browser: webkit, phase: both, suite_part: replay, suffix: "", part_suffix: ""}
+          - {version: "4.7.2", browser: webkit, phase: both, suite_part: replay, suffix: "", part_suffix: ""}
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-python@v7.1.0
@@ -77,21 +76,31 @@ jobs:
       - name: Select Ubuntu HTTPS mirror alternatives
         run: sudo bash scripts/reference/prepare_ubuntu_apt.sh /etc/apt/sources.list.d/ubuntu.sources /etc/apt/apt-mirrors.txt
       - name: Install pinned browser runner and operating system dependencies
+        env:
+          OWNERSHIP_BROWSER: ${{ matrix.browser }}
         run: |
-          mkdir -p .cache/reference/browser
-          cp scripts/reference/browser/package*.json .cache/reference/browser/
-          npm ci --ignore-scripts --prefix .cache/reference/browser
-          bash scripts/reference/retry_apt_fetch.sh .cache/reference/browser/node_modules/.bin/playwright install-deps firefox
+          npm_root=.cache/reference/browser
+          mkdir -p "$npm_root"
+          cp scripts/reference/browser/package*.json "$npm_root/"
+          npm ci --ignore-scripts --prefix "$npm_root"
+          playwright="$npm_root/node_modules/.bin/playwright"
+          if [[ "$OWNERSHIP_BROWSER" == webkit ]]; then
+            playwright="$npm_root/node_modules/playwright-webkit/cli.js"
+            node "$playwright" install webkit
+          fi
+          bash scripts/reference/retry_apt_fetch.sh node "$playwright" install-deps "$OWNERSHIP_BROWSER"
           sudo apt-get update
           sudo bash scripts/reference/retry_apt_fetch.sh apt-get install -y xvfb xdotool
-      - name: Verify integer encoding, snapshot ownership and byte sessions
+      - name: Verify native and Web ownership
         run: |
-          export DEBUG=pw:browser
-          export DEBUG_FILE="$PWD/.cache/reference/results/ownership-firefox-process.log"
-          xvfb-run -a python3 scripts/reference/ownership_probes.py --web --browser firefox \
+          if [[ "${{ matrix.browser }}" == firefox ]]; then
+            export DEBUG=pw:browser
+            export DEBUG_FILE="$PWD/.cache/reference/results/ownership-firefox-process.log"
+          fi
+          xvfb-run -a python3 scripts/reference/ownership_probes.py --web --browser "${{ matrix.browser }}" \
             --version "${{ matrix.version }}" --phase "${{ matrix.phase }}" --suite-part "${{ matrix.suite_part }}"
       - name: Verify late Firefox updater lock cleanup
-        if: matrix.version == '4.3' && matrix.phase == 'positive' && matrix.suite_part == '1'
+        if: matrix.browser == 'firefox' && matrix.version == '4.3' && matrix.phase == 'positive' && matrix.suite_part == '1'
         run: |
           python3 scripts/reference/firefox_shutdown_control.py \
             --firefox .cache/reference/ownership-firefox/x86_64/firefox/firefox \
@@ -102,7 +111,7 @@ jobs:
         with:
           # The phase must stay in the name: both phases reuse the compact -part-N
           # suffixes, and upload-artifact v4+ rejects a colliding second upload.
-          name: nightly-ownership-firefox-results-${{ matrix.version }}-firefox-${{ matrix.phase }}${{ matrix.part_suffix }}
+          name: nightly-ownership-${{ matrix.browser }}-results-${{ matrix.version }}-${{ matrix.browser }}-${{ matrix.phase }}${{ matrix.part_suffix }}
           path: .cache/reference/results/
           if-no-files-found: error
 

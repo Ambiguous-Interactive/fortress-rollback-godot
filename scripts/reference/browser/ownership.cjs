@@ -22,7 +22,8 @@ const path = require('node:path');
   const root = path.resolve(process.argv[2]);
   if (!fs.statSync(root).isDirectory()) throw new Error('export root must be an existing directory');
   const selected = process.env.FORTRESS_OWNERSHIP_BROWSER || 'chromium';
-  if (!['chromium', 'firefox'].includes(selected)) throw new Error('unsupported ownership browser');
+  const browserNames = new Map([['chromium', 'Chromium'], ['firefox', 'Firefox'], ['webkit', 'WebKit']]);
+  if (!browserNames.has(selected)) throw new Error('unsupported ownership browser');
   const executable = process.env[`FORTRESS_${selected.toUpperCase()}_EXECUTABLE`];
   if (!executable) throw new Error('ownership browser needs a verified executable');
   const engines = require(process.env.FORTRESS_PLAYWRIGHT_PACKAGE);
@@ -48,10 +49,10 @@ const path = require('node:path');
   let observation;
   let verifyDownloads = () => {};
   try {
-    browser = await engines[selected].launch(selected === 'chromium' ? {
-      headless: true, executablePath: executable,
-      args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-    } : { headless: false, executablePath: executable, firefoxUserPrefs: preferences });
+    const options = { headless: selected === 'chromium', executablePath: executable };
+    if (selected === 'chromium') options.args = ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+    if (selected === 'firefox') options.firefoxUserPrefs = preferences;
+    browser = await engines[selected].launch(options);
     const page = await browser.newPage();
     page.on('pageerror', error => captureError('pageerror', error.message));
     page.on('console', message => { if (message.type() === 'error') captureError('console', message.text()); });
@@ -62,7 +63,7 @@ const path = require('node:path');
       const downloads = await replayDownloads(page, url.toString(), path.resolve(process.argv[4]), errors,
         selected === 'firefox' ? () => placeFirefox(page, 0) : async () => null, () => { lateErrorInjected = true; });
       verifyDownloads = downloads.verify;
-      observation = { browser: selected === 'chromium' ? 'Chromium' : 'Firefox', version: browser.version(), result: downloads.result, errors };
+      observation = { browser: browserNames.get(selected), version: browser.version(), result: downloads.result, errors };
       if (selected === 'firefox') Object.assign(observation, { firefox_preferences: preferences, display: downloads.display });
     } else {
       for (const suite of suites) url.searchParams.append('suite', suite);
@@ -105,7 +106,7 @@ const path = require('node:path');
       }
       if (errors.length) throw new Error(JSON.stringify(errors));
       const result = await page.evaluate(() => JSON.parse(document.body.dataset.fortressOwnership));
-      observation = { browser: selected === 'chromium' ? 'Chromium' : 'Firefox', version: browser.version(), result, errors };
+      observation = { browser: browserNames.get(selected), version: browser.version(), result, errors };
       if (selected === 'firefox') Object.assign(observation, { firefox_preferences: preferences, display });
     }
   } catch(error) {failures.push(error);} finally {

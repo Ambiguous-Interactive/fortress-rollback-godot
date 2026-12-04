@@ -25,7 +25,7 @@ function inject(phase) {
     capture(kind,kind==='pageerror'?new Error(message):{type:()=> 'error',text:()=>message});
 }
 module.exports.inject=inject;
-for (const engine of ['chromium', 'firefox']) module.exports[engine] = { async launch(options) {
+for (const engine of ['chromium', 'firefox', 'webkit']) module.exports[engine] = { async launch(options) {
   const contexts = [];
   return {
   version: () => 'fixture', contexts: () => contexts,
@@ -86,7 +86,7 @@ print(commands.get(sys.argv[1], ''))
     def run_browser(self, selector, *, timeout=False, root=None, selected="chromium", verified=True, case_name=None, cleanup=False, extra_env=None):
         env = {**os.environ, 'FORTRESS_PLAYWRIGHT_PACKAGE': str(self.mock),
                'FORTRESS_OWNERSHIP_BROWSER': selected, 'FORTRESS_XDOTOOL_EXECUTABLE': str(self.xdotool)}
-        for name in ('chromium', 'firefox'):
+        for name in BROWSER_NAMES:
             env.pop('FORTRESS_' + name.upper() + '_EXECUTABLE', None)
         if verified:
             env['FORTRESS_' + selected.upper() + '_EXECUTABLE'] = '/fixture/' + selected
@@ -191,20 +191,23 @@ helper.replayDownloads=async(page,url,output,errors,onLoaded,acknowledge)=>{
     # Value: protects=selected executable and Firefox WebGL launch; fails_when=Chromium silently substitutes;
     # why_new=URL tests do not inspect browser launch options; seam=module double
     def test_selected_browser_uses_verified_executable_and_preserves_page_result(self):
-        for selected in ('chromium', 'firefox'):
+        for selected in BROWSER_NAMES:
             with self.subTest(selected=selected):
                 child = self.run_browser(json.dumps(SUITES), selected=selected)
                 self.assertEqual(child.returncode, 0, child.stderr)
                 value = json.loads(child.stdout)
-                self.assertEqual(value['browser'], selected.title())
+                self.assertEqual(value['browser'], BROWSER_NAMES[selected])
                 self.assertEqual(value['result']['engine'], selected)
                 self.assertEqual(value['result']['options']['executablePath'], '/fixture/' + selected)
-                self.assertEqual(value['result']['options']['headless'], selected != 'firefox')
+                self.assertEqual(value['result']['options']['headless'], selected == 'chromium')
                 self.assertEqual(parse_qs(urlsplit(value['result']['url']).query), {'suite': SUITES})
                 if selected == 'firefox':
                     self.assertEqual(value['result']['options']['firefoxUserPrefs'], PREFERENCES)
                     self.assertEqual(value['firefox_preferences'], PREFERENCES)
                     self.assertEqual(value['display']['x'], 0)
+                else:
+                    self.assertNotIn('firefoxUserPrefs', value['result']['options'])
+                    self.assertNotIn('display', value)
 
     # Value: dispose owned windows before Firefox waits for startup idle tasks; fails_when=browser closes with a live context; seam=module double
     def test_contexts_close_before_browser_on_success_and_watchdog_failure(self):
@@ -229,7 +232,7 @@ helper.replayDownloads=async(page,url,output,errors,onLoaded,acknowledge)=>{
                 self.assertEqual(cleanup, [{'cleanup': 'context'}, {'cleanup': 'browser', 'open_contexts': 0}])
 
     def test_unknown_browser_or_missing_executable_never_publishes_success(self):
-        for selected, verified in [('webkit', True), ('chromium', False), ('firefox', False)]:
+        for selected, verified in [('safari', True), *((name, False) for name in BROWSER_NAMES)]:
             with self.subTest(selected=selected, verified=verified):
                 child = self.run_browser(json.dumps(SUITES[:1]), selected=selected, verified=verified)
                 self.assertNotEqual(child.returncode, 0)
@@ -272,12 +275,13 @@ helper.replayDownloads=async(page,url,output,errors,onLoaded,acknowledge)=>{
         self.assertEqual(details[-1]['errors'], [])
 
 
-PINS = {'browser': {'chromium_version': '141.0.7390.37', 'firefox_version': '142.0.1'}}
+BROWSER_NAMES = {'chromium': 'Chromium', 'firefox': 'Firefox', 'webkit': 'WebKit'}
+PINS = {'browser': {'chromium_version': '141.0.7390.37', 'firefox_version': '142.0.1', 'webkit_version': '27.2'}}
 PREFERENCES = {'webgl.force-enabled': True, 'webgl.disabled': False, 'toolkit.shutdown.fastShutdownStage': 0}
 
 
 def observed(name):
-    value = {'browser': name.title(), 'version': PINS['browser'][name + '_version'], 'errors': [], 'result': {}}
+    value = {'browser': BROWSER_NAMES[name], 'version': PINS['browser'][name + '_version'], 'errors': [], 'result': {}}
     if name == 'firefox':
         value.update(firefox_preferences=PREFERENCES.copy(), display={
             'x': 0, 'y': 0, 'width': 1280, 'height': 720, 'screen_width': 1280, 'screen_height': 1024})
@@ -288,9 +292,9 @@ class OwnershipBrowserIdentityTests(unittest.TestCase):
     # Value: protects=selected engine identity and WebGL evidence; fails_when=Chromium or unpinned Firefox substitutes;
     # why_new=existing browser tests only require a nonempty Chromium version; seam=none
     def test_pinned_selected_browser_acceptance_and_substitution_rejection(self):
-        for name in ('chromium', 'firefox'):
+        for name in BROWSER_NAMES:
             control = observed(name)
-            self.assertEqual(probes.validate_browser(control, None, name, PINS), (name.title(), control['version']))
+            self.assertEqual(probes.validate_browser(control, None, name, PINS), (BROWSER_NAMES[name], control['version']))
             for field, replacement in [('browser', 'Chromium' if name == 'firefox' else 'Firefox'),
                                        ('version', 'unverified'), ('errors', ['engine failed'])]:
                 changed = copy.deepcopy(control)

@@ -597,12 +597,18 @@ xvfb-run() {
         # name must carry the phase itself: upload-artifact v4+ fails a job whose
         # name collides with an already-uploaded artifact of the same run.
         text = read(NIGHTLY)
-        self.assertIn('nightly-ownership-firefox-results-${{ matrix.version }}-firefox-${{ matrix.phase }}'
-                      '${{ matrix.part_suffix }}', text)
+        self.assertIn('nightly-ownership-${{ matrix.browser }}-results-${{ matrix.version }}-'
+                      '${{ matrix.browser }}-${{ matrix.phase }}${{ matrix.part_suffix }}', text)
         rows = re.findall(r'version: "(4\.3|4\.7\.2)", browser: firefox, phase: (negative|positive), '
                           r'suite_part: "([1-4])"', text)
         self.assertEqual(len(rows), NIGHTLY_FIREFOX_PARTS)
         self.assertEqual(len(set(rows)), NIGHTLY_FIREFOX_PARTS, rows)
+        webkit_pins = re.findall(r'version: "(4\.3|4\.7\.2)", browser: webkit, phase: both, suite_part: replay', text)
+        self.assertEqual(webkit_pins, ['4.3', '4.7.2'])
+        ownership = '\n'.join(job_blocks(text)['ownership'])
+        self.assertIn('--web --browser "${{ matrix.browser }}"', ownership)
+        self.assertIn('--phase "${{ matrix.phase }}" --suite-part "${{ matrix.suite_part }}"', ownership)
+        self.assertIn('node "$playwright" install webkit', ownership)
 
     def test_handshake_formal_check_is_tier_scoped(self):
         launcher = read(HANDSHAKE)
