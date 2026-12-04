@@ -185,7 +185,7 @@ def _caller_retry(row, attempts, sends):
     previous_queue = None
     refused = False
     refusals = 0
-    retried = False
+    partitioned = False
     for segment in row['observed']:
         sample = segment['sample']
         if sample['period'] != 'sender':
@@ -218,19 +218,21 @@ def _caller_retry(row, attempts, sends):
             refused = True
             if not sample['released'] and sample['send_blocked_at'] is not None:
                 refusals += segment['last'] - segment['first'] + 1
-        elif code == 0 and refused:
+        elif accepted:
             first = sent + queued_before
-            suffix = attempts[first:first + accepted]
-            if (not sample['released'] or len(suffix) != accepted
-                    or any(not attempt['released'] or attempt['wire'][2 * (RELAY_HEADER_BYTES + sends[first + offset][1]):] != packet
-                           for offset, (attempt, packet) in enumerate(zip(suffix, offer)))):
+            transfers = attempts[first:first + accepted]
+            if ((refused and not sample['released']) or len(transfers) != accepted
+                    or any(attempt['wire'][2 * (RELAY_HEADER_BYTES + sends[first + offset][1]):] != packet
+                           for offset, (attempt, packet) in enumerate(zip(transfers, offer)))):
                 raise ValueError('physical relay caller retry changed bytes or send order')
-            retried = True
+            partitioned |= accepted < packet_count
             refused = False
         retained = batch[accepted:]
         sent += sent_now
-    if not refusals or not retried or retained:
+    if not refusals or retained:
         raise ValueError('physical relay caller was not refused by the socket-blocked queue and then drained')
+    if not partitioned:
+        raise ValueError('physical relay caller never retained a suffix after a partial transfer')
 
 
 def _sender_trial(receipt, refused, sends, records, uuids, session, sender_row):
@@ -469,19 +471,28 @@ def _receipt_controls(room):
         controls['changed-retry-framing'] = str(error)
     else:
         raise ValueError('physical legacy relay accepted altered retry framing')
-    changed = deepcopy(room['peers'][1]['result']['records'][0]['physical'])
-    refused = next(segment['sample'] for segment in changed['observed']
-                   if segment['sample']['period'] == 'sender' and segment['sample']['enqueue_code'] == 9)
-    original = refused['sender_offer'][0]
-    refused['sender_offer'][0] = ('1' if original[0] == '0' else '0') + original[1:]
     sender = room['peers'][1]['rtc']['physicalRelay']['senderSends']
-    _, sends = _ownership(changed, relay_seat=True, sender_trial=True)
-    try:
-        _caller_retry(changed, sender, sends)
-    except ValueError as error:
-        if 'caller batch changed before acceptance' not in str(error):
-            raise
-        controls['changed-caller-bytes'] = str(error)
-    else:
-        raise ValueError('physical relay accepted a same-size mutation of the retained caller batch')
+    for control, expected in (('changed-caller-bytes', 'caller batch changed before acceptance'),
+                              ('changed-partition-suffix', 'caller retry changed bytes or send order')):
+        changed = deepcopy(room['peers'][1]['result']['records'][0]['physical'])
+        sender_samples = [segment['sample'] for segment in changed['observed'] if segment['sample']['period'] == 'sender']
+        if control == 'changed-caller-bytes':
+            refused = next(sample for sample in sender_samples if sample['enqueue_code'] == 9)
+            original = refused['sender_offer'][0]
+            refused['sender_offer'][0] = ('1' if original[0] == '0' else '0') + original[1:]
+        else:
+            partial = next(sample for sample in sender_samples if sample['enqueue_code'] == 0 and sample['caller'][0])
+            original = partial['sender_offer'][partial['offered'][0]]
+            replacement = ('1' if original[0] == '0' else '0') + original[1:]
+            for sample in sender_samples:
+                sample['sender_offer'] = [replacement if packet == original else packet for packet in sample['sender_offer']]
+        _, sends = _ownership(changed, relay_seat=True, sender_trial=True)
+        try:
+            _caller_retry(changed, sender, sends)
+        except ValueError as error:
+            if expected not in str(error):
+                raise
+            controls[control] = str(error)
+        else:
+            raise ValueError(f'physical relay accepted the {control} receipt')
     return controls
