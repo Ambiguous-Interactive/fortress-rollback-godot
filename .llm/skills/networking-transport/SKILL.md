@@ -128,7 +128,7 @@ repairing a gap or affecting player confirmation. Keep deadline equality and
 foreign-packet inertness unchanged, and agree support for optional packet kinds.
 Discard validated obsolete spectator rows without renewing liveness, including during clean-tail playback; retain conflicts while rows remain in history.
 Test repeated keepalives with a one-packet budget and at queue capacity. A one-shot bypass can hide row starvation.
-Coalesce exact pending spectator OFFER and KEEPALIVE retries. Copies share a service time and deadline. Distinct offers still reach agreement validation.
+Coalesce byte-identical authenticated spectator packets only while queued. Preserve service time and expiry. Test distinct history, conflicts and retries after removal.
 For a lost ACCEPT, service the empty viewer relay across a host retry interval before allowing the next OFFER. Verify the wire retry and canonical playback.
 A confirmed-row publisher owns each refused packet until exact transport acceptance;
 re-reading the host ring on retry can lose already prepared history. Fence the
