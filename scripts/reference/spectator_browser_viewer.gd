@@ -22,7 +22,7 @@ const HOST_TIMEOUT_US: int = 10000000
 const GAP_FRAME: int = 44
 const GAP_PLAYBACK_FRAME: int = 42
 const KEEPALIVE_BURST: int = 4
-const KEEPALIVE_FENCE: String = "spectator keepalive batch end"
+const KEEPALIVE_FENCE: String = "spectator keepalive batch end %d"
 const BROWSER_WATCHDOG_US: int = 55000000
 var client: SDK
 var config: SDKConfig
@@ -54,7 +54,7 @@ var lifecycle_foreign: Dictionary
 var lifecycle_late: Dictionary
 var lifecycle_stale: Dictionary
 var stale_liveness_before: int = -1
-var observe_keepalives: bool = false
+var expected_keepalive_fence: PackedByteArray
 var keepalive_carriers: Array[String] = []
 var keepalive_probes: Array[Dictionary] = []
 var keepalive_fence: Dictionary
@@ -435,15 +435,27 @@ func _wire_receipt(sender: String, packet: PackedByteArray, status: Dictionary) 
 
 
 func _observe_keepalive_carrier(sender: String, encoding: int, bytes: PackedByteArray) -> void:
-	if not observe_keepalives or sender != admission.host or encoding != 1:
+	if expected_keepalive_fence.is_empty() or sender != admission.host or encoding != 1:
 		return
-	if bytes == KEEPALIVE_FENCE.to_ascii_buffer():
-		keepalive_fence = {"sender": sender, "wire": bytes.hex_encode(), "receive_code": relay.status().last_receive_code}
+	if bytes == expected_keepalive_fence:
+		if not keepalive_fence.is_empty():
+			_error("duplicate keepalive probe fence")
+			return
+		keepalive_fence = {
+			"sender": sender, "wire": bytes.hex_encode(), "receive_code": relay.status().last_receive_code,
+			"carriers_before_fence": keepalive_carriers.size(),
+		}
 	elif bytes.size() >= Stream.HEADER_BYTES and bytes.slice(0, 4) == "FRGS".to_ascii_buffer() and bytes[5] in [Stream.ROW, Stream.KEEPALIVE]:
-		if keepalive_carriers.size() >= KEEPALIVE_BURST + 1:
+		if not keepalive_fence.is_empty() or keepalive_carriers.size() >= KEEPALIVE_BURST + 1:
 			_error("unexpected extra keepalive probe carrier")
 			return
 		keepalive_carriers.append(bytes.hex_encode())
+
+
+func _begin_keepalive_hold(frame: int) -> void:
+	expected_keepalive_fence = (KEEPALIVE_FENCE % frame).to_ascii_buffer()
+	keepalive_carriers.clear()
+	keepalive_fence.clear()
 
 
 func _keepalive_queue_receipt() -> Dictionary:
@@ -471,13 +483,11 @@ func _verify_keepalives() -> bool:
 		if baseline.code != T.Code.OK or baseline.received_packets != 0:
 			_fail("browser keepalive probe started with pending ingress")
 			return false
-		observe_keepalives = true
-		keepalive_carriers.clear()
-		keepalive_fence.clear()
+		_begin_keepalive_hold(frame)
 		JavaScriptBridge.eval("window.fortressHoldKeepaliveFrame=%d" % frame)
 		if not await _wait(func() -> bool: return not keepalive_fence.is_empty(), 6000000, "browser keepalive probe ingress fence"):
 			return false
-		observe_keepalives = false
+		expected_keepalive_fence.clear()
 		var held: Dictionary = _keepalive_queue_receipt()
 		var now: int = _now()
 		var released: RefCounted = relay.poll(now, _accept)
@@ -543,13 +553,11 @@ func _verify_lost_tail() -> void:
 	):
 		_fail("browser foreign tail refreshed host liveness")
 		return
-	observe_keepalives = true
-	keepalive_carriers.clear()
-	keepalive_fence.clear()
+	_begin_keepalive_hold(GAP_FRAME)
 	JavaScriptBridge.eval("window.fortressForeignRejected=true")
 	if not await _wait(func() -> bool: return not keepalive_fence.is_empty()):
 		return
-	observe_keepalives = false
+	expected_keepalive_fence.clear()
 	var expiry_queue: Dictionary = _keepalive_queue_receipt()
 	var expired: RefCounted = relay.poll(deadline)
 	var queued_after_expiry: int = relay._received.size()

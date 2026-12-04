@@ -7,7 +7,7 @@ const Envelope = preload("res://addons/fortress_rollback/transport/signalfish_re
 const REMOTE_LAG: int = 3
 const GAP_FRAME: int = 44
 const KEEPALIVE_BURST: int = 4
-const KEEPALIVE_FENCE: String = "spectator keepalive batch end"
+const KEEPALIVE_FENCE: String = "spectator keepalive batch end %d"
 
 
 # Refuse the first packet for each lane. Both retries use the real socket.
@@ -318,7 +318,7 @@ func _send_keepalives(row: PackedByteArray, count: int) -> bool:
 			_fail("browser keepalive probe socket send")
 			return false
 		sends.append(witness_keepalive.hex_encode())
-	var fence: PackedByteArray = KEEPALIVE_FENCE.to_ascii_buffer()
+	var fence: PackedByteArray = (KEEPALIVE_FENCE % row.decode_u32(60)).to_ascii_buffer()
 	if host_client.send_witness_packet(fence) != OK:
 		_fail("browser keepalive probe fence send")
 		return false

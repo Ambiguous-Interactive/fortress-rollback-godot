@@ -23,14 +23,14 @@ def observations():
     first, second = (SimpleNamespace(admission=admission, received=1, done=done)
                      for admission, done in [(old, None), (fresh, {'complete': True})])
     keepalive = signed_packet(old, 3, 0)
-    fence = b'spectator keepalive batch end'.hex()
     probes, sends = [], []
     for frame, repeats, samples in [(0, 1, b'\x01\x01'), (1, 4, b'\x04\x08'), (44, 4, b'\x05\x05')]:
         row = signed_packet(old, 1, frame, samples + b'\x01\x01')
         carriers = [row, *([keepalive] * repeats)]
+        fence = f'spectator keepalive batch end {frame}'.encode('ascii').hex()
         sends.append({'confirmed_frame': 47 if frame == 44 else 1, 'carriers': carriers, 'fence': fence})
         held = {'sender': old['host'], 'carriers': carriers.copy(), 'retained': [keepalive, row], 'queued': 2, 'queued_bytes': 164,
-                'fence': {'sender': old['host'], 'wire': fence, 'receive_code': 4}}
+                'fence': {'sender': old['host'], 'wire': fence, 'receive_code': 4, 'carriers_before_fence': len(carriers)}}
         if frame == 44:
             expiry_queue = {**held, 'frame': 42, 'state': canonical(42), 'frontier': 43, 'liveness_us': 25}
             digest = sha256(bytes.fromhex(row)).hexdigest()
@@ -94,6 +94,7 @@ class LifecycleTest(unittest.TestCase):
             (0, ['result', 'keepalive_probes', 1, 'carriers', 4], 'ab' * 80, 'keepalive burst received carriers'),
             (0, ['result', 'keepalive_probes', 1, 'retained', 0], 'ab' * 80, 'keepalive burst retained FIFO'),
             (0, ['result', 'keepalive_probes', 1, 'fence', 'receive_code'], 0, 'keepalive burst ingress fence'),
+            (0, ['result', 'keepalive_probes', 1, 'fence', 'carriers_before_fence'], 1, 'keepalive burst ingress fence'),
             (0, ['result', 'keepalive_probes', 1, 'queued'], 5, 'keepalive burst retained FIFO'),
             (0, ['result', 'keepalive_probes', 1, 'playback', 'samples', 0, 'bytes'], 'ff', 'keepalive burst original confirmed inputs'),
             (0, ['result', 'keepalive_probes', 1, 'playback', 'state'], '00' * 24, 'keepalive burst canonical playback'),
