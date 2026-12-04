@@ -610,6 +610,7 @@ def main():
     parser = ReceiptParser(description=__doc__, receipt='signalfish-webrtc.json',
                            variants={'--relay-reconnect': 'online-relay-reconnect.json', '--online-replans': 'online-replans.json',
                                      '--online-wide-mesh': 'online-wide-mesh.json', '--online-promotion': 'online-promotion.json',
+                                     '--online-replay-interruption': 'online-replay-interruption.json',
                                      '--online-example': 'online-example.json', '--online-turn-mesh': 'online-turn-mesh.json',
                                      '--ice-failure': 'signalfish-webrtc-ice.json'})
     parser.add_argument('--server', type=Path, required=True)
@@ -627,6 +628,7 @@ def main():
     parser.add_argument('--online-replans', action='store_true', help='exercise live routing plan changes in the shipped online example')
     parser.add_argument('--online-promotion', action='store_true', help='exercise a server-issued relay-to-mesh promotion in the shipped example')
     parser.add_argument('--online-wide-mesh', action='store_true', help='exercise four- and eight-seat mesh rooms in the shipped scene')
+    parser.add_argument('--online-replay-interruption', action='store_true', help='verify pending replay capture after signaling loss')
     parser.add_argument('--online-turn-mesh', action='store_true', help='cut the selected UDP TURN route of a playable four-seat mesh')
     parser.add_argument('--ice-failure', action='store_true', help='exercise the selected ICE route and its independent controls using local coturn')
     parser.add_argument('--ice-turn-protocol', choices=('udp', 'tcp'), help='browser connection to coturn for --ice-failure (default: udp)')
@@ -635,7 +637,7 @@ def main():
     parser.add_argument('--performance', action='store_true', help='measure clean Chromium gameplay after eight warmup frames')
     parser.add_argument('--plan-replacement', choices=('roundtrip', 'offerer'), help='replace the live two-player plan while retaining its peer object')
     args = parser.parse_args()
-    focused_online = (args.relay_reconnect, args.online_replans, args.online_wide_mesh, args.online_promotion, args.online_turn_mesh)
+    focused_online = (args.relay_reconnect, args.online_replans, args.online_wide_mesh, args.online_promotion, args.online_turn_mesh, args.online_replay_interruption)
     if sum(focused_online) > 1:
         parser.error('select one online witness')
     if any(focused_online):
@@ -726,6 +728,9 @@ def main():
         from browser.online_turn_mesh import MODES
         owned_logs.extend(f'{version}-online-turn-mesh-{mode}{suffix}' for version in versions
                           for mode in MODES for suffix in ('.log', '-events.log', '-events.log.turn'))
+    if args.online_replay_interruption or (args.online_example and not any(focused_online)):
+        owned_logs.extend(f'{version}-online-replay-interruption{suffix}' for version in versions
+                          for suffix in ('.log', '-events.log', '-delivery.frrp', '-interruption.frrp'))
     for name in owned_logs:
         (args.output / name).unlink(missing_ok=True)
     sdk_pin, server_pin = pins['sources']['sdk'], pins['sources']['server']
@@ -794,6 +799,8 @@ def main():
                        online_replans_browser=ROOT / 'scripts/reference/browser/online_replans.cjs',
                        online_promotion_browser=ROOT / 'scripts/reference/browser/online_promotion.cjs',
                        online_wide_mesh_browser=ROOT / 'scripts/reference/browser/online_wide_mesh.cjs',
+                       online_replay_interruption_browser=ROOT / 'scripts/reference/browser/online_replay_interruption.cjs',
+                       online_replay_interruption_validator=ROOT / 'scripts/reference/browser/online_replay_interruption.py',
                        online_turn_browser=ROOT / 'scripts/reference/browser/online_turn_mesh.cjs',
                        integration_game=ROOT / 'examples/integration/game.gd', integration_game_uid=ROOT / 'examples/integration/game.gd.uid',
                        online_launcher=ROOT / 'scripts/reference/online_example_probe.py',
@@ -954,7 +961,7 @@ def main():
                                                                  args.output, certificate, tls_private_key, port, server,
                                                                  relay_reconnect=args.relay_reconnect, online_replans=args.online_replans,
                                                                  wide_mesh=args.online_wide_mesh, online_promotion=args.online_promotion,
-                                                                 turn_mesh=args.online_turn_mesh)
+                                                                 turn_mesh=args.online_turn_mesh, replay_interruption=args.online_replay_interruption)
                         except Exception as error:
                             # A rejected run names the step that failed and how long it took.
                             receipt.write_text(json.dumps({'passed': False, 'failure': str(error),
@@ -1239,6 +1246,9 @@ def main():
                             'The selected pair uses binary relay while its replacement signaling waits, then returns to direct play. '
                             'A separate four-seat room drops one direction at the open channel listener before replacing the channel. '
                             'Healthy links carry fresh input directly through the cut. Queue samples cover SDK poll and scene tick boundaries.')
+    if args.online_replay_interruption:
+        report['limits'] = ('Two shipped online Chromium rooms hold original direct inputs while Finish replay waits. '
+                            'One delivers the held inputs. One cuts the recorder signaling socket and downloads the unchanged confirmed prefix.')
     if args.online_turn_mesh:
         report['limits'] = ('Three playable four-seat Chromium rooms select the fixture-owned UDP TURN route for one pair. '
                             'The affected pair uses the existing addressed SignalFish fallback after TURN process loss. '

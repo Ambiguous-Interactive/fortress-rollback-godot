@@ -391,6 +391,8 @@ var command_id: int = 0
 var old_callbacks: Array[Dictionary] = []
 var stale_callbacks: Dictionary = {}
 var replay_playback: Dictionary = {}
+var replay_observation: Dictionary = {}
+var observe_replay_interruption: bool = false
 var diagnostic_scene: Node2D
 var viewer_scene: Node2D
 var game_lifetime: int = 0
@@ -403,6 +405,7 @@ func _ready() -> void:
 	# The eight-seat relay witness shares a host without measuring rendering.
 	if bool(JavaScriptBridge.eval("window.fortressDisableRenderLoop || false")):
 		RenderingServer.render_loop_enabled = false
+	observe_replay_interruption = bool(JavaScriptBridge.eval("Boolean(window.fortressReplayInterruption)"))
 	scene = Scene.instantiate()
 	scene.controller = ObservedLobby.new()
 	scene.controller.turn_mesh = bool(JavaScriptBridge.eval("Boolean(window.fortressTurnMesh)"))
@@ -482,6 +485,16 @@ func _process(_delta: float) -> void:
 		"host_now_us": lobby._last_now,
 		"epoch_us": lobby._epoch
 	}
+	if observe_replay_interruption:
+		result["replay_finish_enabled"] = not scene.finish_replay_button.disabled
+		result["replay_finishing"] = lobby.game_match.replay_finishing
+		var viewport: Vector2 = scene.get_viewport_rect().size
+		var finish_center: Vector2 = scene.finish_replay_button.get_global_rect().get_center() / viewport
+		var download_center: Vector2 = scene.replay_button.get_global_rect().get_center() / viewport
+		result["replay_finish_center"] = [finish_center.x, finish_center.y]
+		result["replay_download_center"] = [download_center.x, download_center.y]
+		result["replay_status_text"] = scene._status.text
+		result["replay_observation"] = replay_observation
 	if lobby.relay_room:
 		result["relay_route"] = lobby.game_match.adapter.status().route
 		result["relay_boundary"] = _relay_boundary(lobby)
@@ -602,6 +615,17 @@ func _command(value: Dictionary) -> void:
 			for button: Node in viewer_scene.find_children("*", "Button", true, false):
 				if button is Button and button.text == value.get("button", "") and not button.disabled:
 					button.pressed.emit()
+		"sample_replay":
+			if observe_replay_interruption:
+				var game_match: Lobby.Match = (scene.controller as Lobby).game_match
+				var recording: Replay = game_match.peer.replay()
+				replay_observation.clear()
+				if recording != null:
+					replay_observation = {
+						"bytes": recording.to_bytes().hex_encode(),
+						"frames": recording.frame_count(),
+						"terminal_checksum": recording.checksum(recording.frame_count()).hex_encode(),
+					}
 		"validate_replay":
 			replay_playback = _play_replay(str(value.get("hex", "")))
 		"diagnostics":

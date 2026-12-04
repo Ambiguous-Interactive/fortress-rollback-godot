@@ -1478,7 +1478,7 @@ def run_online_promotion(browser, environment, output, version, timings):
 
 
 def run_online(root, version, engine, sdk, sources, environment, output, certificate, private_key, port, server, *,
-               relay_reconnect=False, online_replans=False, wide_mesh=False, online_promotion=False, turn_mesh=False):
+               relay_reconnect=False, online_replans=False, wide_mesh=False, online_promotion=False, turn_mesh=False, replay_interruption=False):
     # The browser witness needs a responsive host. It waits for a local probe to finish and then holds
     # the host, so a native suite that starts meanwhile runs its wave serially instead of starving it.
     if not host_capacity.acquire_when_free(HOST_LEASE_NAME, HOST_WAIT_SECONDS):
@@ -1554,7 +1554,8 @@ def run_online(root, version, engine, sdk, sources, environment, output, certifi
         run(command + ['--export-release', 'Web', str(export / 'index.html')], environment, output / f'{version}-export.log')
     exported = inventory({'export': export})
     browser = [str(sources['node']), str(sources['online_browser']), str(export), f'ws://127.0.0.1:{port}/v3/ws']
-    if relay_reconnect or online_replans or wide_mesh or online_promotion or turn_mesh:
+    from browser.online_replay_interruption import run_replay_interruption
+    if relay_reconnect or online_replans or wide_mesh or online_promotion or turn_mesh or replay_interruption:
         if relay_reconnect:
             evidence = {'rooms': run_relay_reconnect(browser, environment, output, version, timings, no_sdk['engine_identity'])}
         elif wide_mesh:
@@ -1563,6 +1564,8 @@ def run_online(root, version, engine, sdk, sources, environment, output, certifi
         elif turn_mesh:
             from browser.online_turn_mesh import run_turn_mesh
             evidence = run_turn_mesh(browser, environment, output, version, timings, server)
+        elif replay_interruption:
+            evidence = run_replay_interruption(browser, environment, output, version, timings, no_sdk['engine_identity'])
         elif online_promotion:
             evidence = run_online_promotion(browser, environment, output, version, timings)
         else:
@@ -1605,6 +1608,7 @@ def run_online(root, version, engine, sdk, sources, environment, output, certifi
                                           'corrupt_control': control['rounds'][0].get('corrupt_control')}
         else:
             raise ValueError('online example accepted altered restored game state')
+    interruption = run_replay_interruption(browser, environment, output, version, timings, no_sdk['engine_identity'])
     replan = run_online_replans(browser, environment, output, version, timings)
     promotion = run_online_promotion(browser, environment, output, version, timings)
     silent_mesh = run_mesh_room(browser, environment, output, version, timings, 4, silent=True)
@@ -1616,7 +1620,7 @@ def run_online(root, version, engine, sdk, sources, environment, output, certifi
           file=sys.stderr, flush=True)
     host_capacity.release()
     return ({'engine': actual, 'command': clean_command, 'result': result, 'steps': timings.summary(), 'replans': replan, 'promotion': promotion,
-             'silent_mesh': silent_mesh,
+             'silent_mesh': silent_mesh, 'replay_interruption': interruption,
              'diagnostic_reproduction': {'command': diagnostic_command, 'result': diagnostic_result},
              'clean_install': {'install_command': install_command, 'sdk_command': sdk_command, 'no_sdk_command': no_sdk_command,
                                'import_commands': [command + ['--editor', '--quit']],
