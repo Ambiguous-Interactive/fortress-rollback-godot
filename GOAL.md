@@ -8,13 +8,11 @@ is not a result.
 
 ## Objective
 
-- Start from the baseline (main CI, open issues, open PRs, last retrospective)
-  and carry forward any in-progress work.
-- Address open [issues](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues), most gameplay impacting first.
-- Drive any relevant open dependency to green and any draft or in-progress PR from a previous session to completion.
-- If main CI is red, RCA the failure and implement a comprehensive fix before finishing.
-- Drive `PLAN.md` improvements as far forward as possible towards the next major milestone(s).
-- Aggregate all of one session's work into one PR; do not stack PRs.
+- Start from main CI, open PRs, [the launch queue](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/44), and the last retrospective.
+- If main CI is red, investigate and fix it first. Then take verified critical work, resume an eligible unfinished session PR, or select the first ready launch task.
+- Use the [selection and issue rules](docs/verification-policy.md#session-queue-and-discovery) to skip blocked work and rank new findings.
+- Land one independently verifiable slice in one PR. Update the issue with accepted evidence and keep the next task visible.
+- End after the merge, tracker update, and local synchronization. If no task is ready, report launch evidence or the specific remaining blockers.
 - Follow [.llm/skills/ship-session/SKILL.md](.llm/skills/ship-session/SKILL.md) for delivery.
 - Merge through the merge queue after the current-head Gate is green and the complete feedback scan is clean; the full matrix qualifies the merge and nightly owns the remaining axes, so do not wait on them. Verify the grouped qualification outcome and update local `main`.
 - Apply [.llm/skills/user-copy/SKILL.md](.llm/skills/user-copy/SKILL.md) to comments, PR titles/descriptions, commit messages and CHANGELOG entries.

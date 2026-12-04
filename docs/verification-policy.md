@@ -204,10 +204,64 @@ guarantee is bounded storage and no intentional steady-state growth. Claim
 zero allocations only for measured paths using instrumentation with a
 known-allocation positive control; flat memory alone is insufficient.
 
+## Session queue and discovery
+
+[The launch tracker](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/44)
+owns the ordered next tasks. The milestone tracks launch scope. GitHub sub-issues
+group work, and blocked-by relationships record actual prerequisites.
+
+1. Check current main CI. Fix a reproducible red main first, then any verified
+   critical issue. Resume an eligible unfinished session PR before choosing new
+   work. An eligible PR has a current in-scope task and a path to green.
+2. Read the ordered issue links from top to bottom. Skip closed, superseded,
+   blocked, and already-in-progress items. Verify live prerequisite state and record any
+   blocker on its owning issue. Select one distinct outcome with an acceptance
+   check that fits a session. Split broad items into GitHub children when needed.
+3. Record the hypothesis, baseline or red case, and command and result for
+   acceptance. At merge, update the owning issue and launch queue. If the list
+   runs out, check the milestone for ready work and refresh the list. If none is
+   ready, report the blocking issues or the verified release candidate.
+
+| Priority | Use |
+| --- | --- |
+| Critical | Fix first. Red main, confirmed-state corruption, or another verified unsafe condition. |
+| High | Blocks a criterion for the current supported release. |
+| Normal | Actionable independent work. |
+| Low | Deferred work or an optional improvement. |
+
+Use one category per task: bug, enhancement, documentation, task, or
+investigation. Search open and closed issues before filing. Add evidence to an
+existing issue when it covers the same outcome. Otherwise record impact,
+affected revision, reproduction or observation, an acceptance check, and the
+owning issue or dependency. Give uncertain attribution a falsifiable
+investigation in Fortress Godot. File upstream when evidence identifies the
+responsible component, only in `Ambiguous-Interactive` or `wallstop` repositories.
+Follow [GitHub operations](../.llm/skills/github-operations/SKILL.md).
+
+## First supported native release
+
+Launch the native backend on Linux, macOS, Windows, and Web. Advertise only the
+architectures and settings proved by the candidate archives. Start with the
+four-byte input schema, fixed membership of 2–8 seats, the GDScript driver and
+sync-test entry points, and the documented stock Rust interoperability profile.
+Exercise callback ordering, typed failures, bounded queues, mixed-backend
+refusal, and the upgrade path for existing callers and artifacts. Switch the
+default after replacement acceptance. Retain legacy callers, readers and
+fixtures where the replacement has yet to qualify.
+
+Use the installed native addon and both Godot pins. Run the configured
+Chromium, Firefox, WebKit and mixed-browser profiles over direct and forced
+relay at 2, 4 and 8 seats, plus the four-seat fallback and lifecycle cases.
+Require actual original confirmed inputs, byte-identical canonical state,
+observed route changes, and clean teardown or the expected terminal result.
+Keep physical Safari, signed mobile exports, and advanced native parity
+separately gated. The [migration contract](native-backend-migration.md)
+records the existing compatibility boundaries.
+
 ## Release checklist
 
 - Every supported API/behavior has a mapped passing port test or reviewed
-  applicability decision. Run [the coverage verifier](reference/README.md#coverage-certification)
+  applicability decision. Run the [coverage producer and verifier](reference/README.md#coverage-certification)
   with `--release` on each required engine bundle. Label experimental features
   and record their exclusion from supported claims.
 - Applicable differential, independent, property, fault, model and platform
@@ -219,6 +273,10 @@ known-allocation positive control; flat memory alone is insufficient.
 - Addon packaging contains only runtime files and required attribution;
   clean native/web installation works without Rust, model tools or reference
   caches. Constructing a candidate does not authorize publishing a release.
+- Bind packages, browser and platform receipts, performance measurements, and
+  coverage to the same candidate and pins. Reject missing or mismatched
+  evidence. Require zero open critical or high issues that affect the
+  advertised release, and verify a return to the known-good backend or package.
 - Reviewer feedback and CI failures are resolved, task/parent status reflects
   actual evidence, and the retrospective records the delivery. Publish exact
   evidence in the issue and PR. Keep the session log in local `progress/`.
