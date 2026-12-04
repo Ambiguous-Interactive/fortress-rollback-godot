@@ -42,7 +42,7 @@ function boundary() {
   return {
     state: value.state, frame: value.frame, confirmed: value.confirmed, session_id: value.session_id, room_id: value.room_id,
     finishing: value.replay_finishing, captured: value.replay_captured, code: value.replay_capture_code,
-    finish_enabled: value.replay_finish_enabled, download_enabled: value.replay_enabled,
+    finish_enabled: value.replay_finish_enabled, resume_enabled: value.replay_resume_enabled, download_enabled: value.replay_enabled,
     status_text: value.replay_status_text, recording: value.replay_observation, command_id: value.command_id,
   };
 }
@@ -50,7 +50,7 @@ function boundary() {
 async function clickReplayControl(page, control) {
   const point = await page.evaluate(name => {
     const value = window.fortressOnline;
-    const enabled = name === 'finish' ? value.replay_finish_enabled : value.replay_enabled;
+    const enabled = name === 'download' ? value.replay_enabled : value['replay_' + name + '_enabled'];
     return enabled ? value['replay_' + name + '_center'] : null;
   }, control);
   const canvas = await page.locator('canvas').boundingBox({ timeout: 10000 });
@@ -112,10 +112,16 @@ async function runReplayInterruption({ pages, socketEndpoint, proxyPairs, comman
     const originals = await onBoth(page => page.evaluate(originalInputs));
 
     let cut = null;
+    let resumed = null;
     if (mode === 'interruption') {
       cut = await closePair(pair);
       await wait(recorder, () => window.fortressOnline.state === 'failed');
     } else {
+      await clickReplayControl(recorder, 'resume');
+      await wait(recorder, () => !window.fortressOnline.replay_finishing && window.fortressOnline.replay_finish_enabled);
+      resumed = await sample();
+      await clickReplayControl(recorder, 'finish');
+      await wait(recorder, () => window.fortressOnline.replay_finishing && window.fortressOnline.replay_resume_enabled);
       await sender.evaluate(() => window.fortressReplayHold.release());
       await wait(recorder, () => window.fortressOnline.replay_captured);
     }
@@ -148,7 +154,7 @@ async function runReplayInterruption({ pages, socketEndpoint, proxyPairs, comman
         && resources.websockets.every(socket => socket.readyState === WebSocket.CLOSED);
     }));
     if (proxyPairs.size !== 0) throw new Error('replay witness left signaling proxy pairs open');
-    rounds.push({ mode, room, pending, originals, held, cut, settled, after, final_sender: finalSender, live, before_leave: beforeLeave,
+    rounds.push({ mode, room, pending, originals, held, cut, resumed, settled, after, final_sender: finalSender, live, before_leave: beforeLeave,
       download: { filename: download.suggestedFilename(), hex: bytes.toString('hex'), playback },
       teardown: await onBoth(page => page.evaluate(resourceCounts)) });
   }

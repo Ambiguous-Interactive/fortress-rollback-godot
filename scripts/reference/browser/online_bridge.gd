@@ -487,11 +487,14 @@ func _process(_delta: float) -> void:
 	}
 	if observe_replay_interruption:
 		result["replay_finish_enabled"] = not scene.finish_replay_button.disabled
+		result["replay_resume_enabled"] = scene.resume_match_button.visible
 		result["replay_finishing"] = lobby.game_match.replay_finishing
 		var viewport: Vector2 = scene.get_viewport_rect().size
 		var finish_center: Vector2 = scene.finish_replay_button.get_global_rect().get_center() / viewport
+		var resume_center: Vector2 = scene.resume_match_button.get_global_rect().get_center() / viewport
 		var download_center: Vector2 = scene.replay_button.get_global_rect().get_center() / viewport
 		result["replay_finish_center"] = [finish_center.x, finish_center.y]
+		result["replay_resume_center"] = [resume_center.x, resume_center.y]
 		result["replay_download_center"] = [download_center.x, download_center.y]
 		result["replay_status_text"] = scene._status.text
 		result["replay_observation"] = replay_observation

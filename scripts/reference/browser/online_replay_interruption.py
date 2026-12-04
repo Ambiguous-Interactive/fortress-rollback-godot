@@ -23,9 +23,11 @@ def validate_rounds(result, expected_engine, output, stem):
         cutoff = pending['frame']
         prefix = pending['recording']['frames']
         if (pending['state'] != 'playing' or pending['code'] not in (3, 22) or pending['finishing'] is not True
-                or pending['captured'] is not False or pending['finish_enabled'] is not False or pending['download_enabled'] is not True
+                or pending['captured'] is not False or pending['finish_enabled'] is not False or pending['resume_enabled'] is not True
+                or pending['download_enabled'] is not True
                 or 'Finishing replay: waiting for confirmed inputs and correction.' not in pending['status_text']
-                or not 100 <= prefix == pending['confirmed'] + 1 < cutoff <= 256 or pending['recording']['terminal_checksum'] != ''):
+                or not 100 <= prefix == pending['confirmed'] + 1 < cutoff <= 256 or cutoff - pending['confirmed'] != 8
+                or pending['recording']['terminal_checksum'] != ''):
             raise ValueError('Finish replay did not wait for a confirmed tail after a nonempty prefix')
         if (len(originals) != 2 or sorted(peer['slot'] for peer in originals) != [0, 1]
                 or any(peer['session_id'] != pending['session_id'] or peer['room_id'] != pending['room_id'] for peer in originals)
@@ -62,7 +64,8 @@ def validate_rounds(result, expected_engine, output, stem):
                 if live[total] != stopped[total] or stopped[total] != closed[total] or closed[total] != closed[done]:
                     raise ValueError('replay room replaced or leaked a signaling or RTC resource')
         if (settled['frame'] != cutoff or settled['session_id'] != pending['session_id']
-                or settled['finishing'] is not True or settled['download_enabled'] is not True or settled['command_id'] != pending['command_id'] + 1):
+                or settled['finishing'] is not True or settled['resume_enabled'] is not False or settled['download_enabled'] is not True
+                or settled['command_id'] != pending['command_id'] + (2 if mode == 'delivery' else 1)):
             raise ValueError('Finish replay did not settle at its requested boundary before Leave')
         download = round_['download']
         if (download['filename'] != 'fortress-online.frrp' or download['hex'] != settled['recording']['bytes']
@@ -75,7 +78,8 @@ def validate_rounds(result, expected_engine, output, stem):
         if (players, width, skipped, delay, prediction, sync) != (2, 1, 0, 2, 8, 0) or count != settled['recording']['frames']:
             raise ValueError('downloaded replay configuration differs from the played match')
         if mode == 'interruption':
-            if (round_['cut'] != {'path': '/v3/ws?replay=interruption-1', 'downstream_destroyed': True, 'upstream_destroyed': True}
+            if (round_['resumed'] is not None
+                    or round_['cut'] != {'path': '/v3/ws?replay=interruption-1', 'downstream_destroyed': True, 'upstream_destroyed': True}
                     or round_['before_leave'][1]['websockets'] != round_['before_leave'][1]['websockets_closed']
                     or after['released'] != 0 or settled['state'] != 'failed' or settled['code'] != 23 or settled['captured'] is not False
                     or settled['room_id'] != '' or settled['confirmed'] != pending['confirmed']
@@ -88,6 +92,14 @@ def validate_rounds(result, expected_engine, output, stem):
               or settled['room_id'] != pending['room_id'] or settled['confirmed'] < cutoff - 1
               or 'Replay final state captured.' not in settled['status_text'] or version != 6 or count != cutoff):
             raise ValueError('original input delivery did not finalize the requested replay boundary')
+        if mode == 'delivery':
+            resumed = round_['resumed']
+            retained = ('state', 'frame', 'confirmed', 'session_id', 'room_id', 'recording')
+            if (not isinstance(resumed, dict) or any(resumed[key] != pending[key] for key in retained)
+                    or resumed['command_id'] != pending['command_id'] + 1
+                    or resumed['finishing'] is not False or resumed['captured'] is not False or resumed['finish_enabled'] is not True
+                    or resumed['resume_enabled'] is not False or resumed['download_enabled'] is not True):
+                raise ValueError('Resume match did not release the held boundary without changing its confirmed recording')
 
         states = validate_online_replay_rows(raw, validate_online_replay_metadata(raw, expected_engine), version, histories, count)
         if mode == 'delivery' and settled['recording']['terminal_checksum'] != game_checksum(states[count]):
@@ -118,6 +130,9 @@ def run_replay_interruption(browser, environment, output, version, timings, expe
                 live['connections_closed'] = live['connections']
                 live['ice_closed'] = live['connections']
 
+        def remove_resume(round_):
+            round_['resumed'] = None
+
         def append_changed_packet(round_):
             after = round_['after']
             packet = after['packets'][-1]
@@ -128,6 +143,7 @@ def run_replay_interruption(browser, environment, output, version, timings, expe
             ('changed_confirmed_bytes', 1, change_prefix, 'socket interruption changed the confirmed bytes or added terminal evidence'),
             ('missing_resource_evidence', 0, remove_resources, 'replay room resource evidence must cover both seats'),
             ('historical_rtc_only', 1, close_live_resources, 'replay room had no live RTC and signaling resources'),
+            ('missing_resume', 0, remove_resume, 'Resume match did not release the held boundary without changing its confirmed recording'),
             ('changed_last_packet', 0, append_changed_packet, 'online example delayed packet differs from original submitted inputs'),
         )
         rejected = {}
