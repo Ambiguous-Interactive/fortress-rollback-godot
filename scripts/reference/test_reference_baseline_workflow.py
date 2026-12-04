@@ -16,6 +16,7 @@ SUITES_CHECKS = ['scripts/reference/package_audit.py', 'scripts/reference/test_p
                  'scripts/reference/signalfish_probe.py', 'scripts/reference/test_godot_runner.py',
                  'scripts/reference/diagnostic_json.py']
 TESTS_CHECKS = ['scripts/run_godot_tests.py', '--shard "$shard" --verify-inventory']
+MESH_PARTS = [f'p2p-mesh-{n}' for n in range(1, 4)]
 # The oracle leg keeps the differential launcher wave; the spectator model and the
 # handshake formal check are nightly-tier jobs (scripts/tests/test_workflow_tiers.py).
 # The runner's table owns the six upstream comparisons; a dropped entry would silently
@@ -125,7 +126,7 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
         self.assertIn('version: ["4.3", "4.7.2"]', block)
         parts = re.search(r'part: \[(.*?)\]', block).group(1).split(', ')
         self.assertCountEqual(parts, ['suites', 'integration', *[f'tests-{n}of3' for n in range(1, 4)],
-                                     *[f'oracle-{n}' for n in range(1, 5)]])
+                                     *[f'oracle-{n}' for n in range(1, 5)], *MESH_PARTS])
         tests = shared_leg_commands(text, "startsWith(matrix.part, 'tests')")
         for check in TESTS_CHECKS + ['shard="${part#tests-}"', '--results ".cache/tests/runner-$version-$part.json"']:
             self.assertIn(check, tests)
@@ -143,6 +144,16 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
         for invalid in ('0/2', '1/', '3/2', 'x/y', '1/2', '0of2', '3of2'):
             with self.subTest(shard=invalid), self.assertRaises(ValueError):
                 module.select_shard(suites, invalid)
+
+    def test_sustained_mesh_lanes_cover_every_peer_count_once(self):
+        commands = shared_leg_commands(WORKFLOW.read_text(), "startsWith(matrix.part, 'p2p-mesh-')")
+        groups = re.findall(r'(p2p-mesh-\d+)\) counts=\(([\d ]+)\) ;;', commands)
+        self.assertCountEqual([name for name, _ in groups], MESH_PARTS)
+        self.assertCountEqual([int(count) for _, counts in groups for count in counts.split()], range(2, 9))
+        for required in ('for players in "${counts[@]}"', 'scripts/run_godot_tests.py --godot "$editor" --category integration',
+                         '--suite res://tests/integration/test_peer_sustained_mesh.gd --filter "peers_$players"',
+                         '--timeout 120', '--results ".cache/tests/p2p-mesh-$version-$players.json"'):
+            self.assertIn(required, commands)
 
     def test_every_godot_lane_keeps_its_checks_and_editor(self):
         text = WORKFLOW.read_text()

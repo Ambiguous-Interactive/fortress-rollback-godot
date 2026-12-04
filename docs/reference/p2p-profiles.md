@@ -4,7 +4,7 @@ This page publishes the supported network profiles of the initial P2P scope and
 the reproducible report behind them: which simulated network shapes the
 differential oracle actually compares, which profiles are explicitly excluded,
 which differences are explained, and the single command that re-executes every
-committed case and fails closed on any unexplained divergence. It is the P5
+committed differential case and fails closed on any unexplained divergence. It is the P5
 completion evidence for
 [#34](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/34);
 per-case observation limits live in the [P2P oracle guide](../oracle-p2p.md) and
@@ -68,6 +68,84 @@ launcher. It is produced by `scripts/oracle/profile_report.py` from the same
 case tables the launchers execute, and `--check` fails when the committed block
 drifts from those tables, so the published inventory cannot outlive the
 evidence it names.
+
+## Sustained production mesh
+
+The [native integration suite](../../tests/integration/test_peer_sustained_mesh.gd)
+runs 2–8 independent Godot sessions and certifies at least 400 rows per peer
+across three wraps of the 128-row input queue. It uses four-byte inputs,
+prediction window eight, and starting delays that repeat `2, 0, 1` by slot.
+Each case handshakes real peers and routes their encoded packets. The inputs
+and virtual clock are deterministic with seed 1701.
+
+Every 10 ms service tick rotates the duplicate burst and assigns per-link delays
+of 0, 10 or 20 ms. Every third tick drops INPUT packets on a rotating link.
+Ready packets arrive newest first, with four deliveries per selected burst.
+Ticks 140 and 280 each start a 200 ms one-way cut across a different link.
+Each affected link must report interruption during its cut and produce a
+real prediction stall.
+
+During the 360 ms healing interval the reopened link loses no packets and
+delivers each outbound packet within 20 ms. Other links continue the ordinary
+fault schedule. The interval gives the 200 ms retransmission service time to
+fire and leaves time for receipt gossip and gameplay. Each target must report a resume for that link during its healing interval. Every peer must certify past the cut's prediction window
+within that interval.
+
+The witness records contiguous original deliveries and checks every reported
+frontier and prediction bound. It compares each newly eligible frame's public
+confirmed input export, callback input bytes, and full game state against
+uninterrupted original inputs before the runtime can evict the row. A later
+callback for an already certified frame must preserve those bytes. Speculative
+differences count separately until repair, and each route must compare at least
+four actual checksum reports.
+
+Run each count on both pinned editors. Set `minimum_editor` and
+`current_editor` to the local executable paths.
+
+```sh
+set -e
+for players in 2 3 4 5 6 7 8; do
+  for pin in 4.3 4.7.2; do
+    editor="$current_editor"
+    if [[ "$pin" == 4.3 ]]; then editor="$minimum_editor"; fi
+    out=".cache/tests/p2p-mesh-$pin-$players.json"
+    python3 scripts/run_godot_tests.py --godot "$editor" --category integration \
+      --suite res://tests/integration/test_peer_sustained_mesh.gd --filter "peers_$players" \
+      --seed 1701 --jobs 2 --timeout 120 --results "$out"
+    jq -S '.runs[0].result' "$out" > "$out.result"
+  done
+  cmp ".cache/tests/p2p-mesh-4.3-$players.json.result" ".cache/tests/p2p-mesh-4.7.2-$players.json.result"
+done
+```
+
+Each evidence frame ID is `frame * player_count + peer_index`. Its bytes
+contain the original input row followed by the exact state at the next game
+boundary. Frame ID `500 * player_count` holds four-byte counts for service ticks,
+LOAD callbacks, confirmed rows per peer, and speculative differences per peer.
+
+The eight-peer case certified 3,208 input rows and corresponding boundaries
+over 448 ticks and executed 3,211 LOAD callbacks. Two fresh runs per pin
+produced the same complete result on both Godot versions.
+
+The following isolated addon mutations use the two-peer case. Each pin rejects
+each mutation at the same first diagnostic in two fresh processes. Apply one
+change to a disposable copy of `addons/fortress_rollback/core/session.gd` and run
+the same command with `--filter peers_2`.
+
+| Mutation | First failure on both pins |
+| --- | --- |
+| Supply neutral bytes to remote slots during confirmed resimulation at frame 128 or later | Tick 131, peer 0, confirmed row 128, byte 4 |
+| Skip LOAD for repair boundaries at frame 128 or later | Tick 131, peer 0, `CALLBACK_FAILED` |
+| Publish at least `current_frame - 1` from `status()` once the current frame reaches 129 | Tick 129, peer 0, confirmation 128 exceeds original receipt 126 |
+
+Grouped Reference Baseline runs three independent lanes per pin with counts
+`[2, 8]`, `[4, 7]`, and `[3, 5, 6]`. This longer native witness complements
+the operation-bounded [pinned Rust differential](../oracle-p2p.md#asymmetric-recovery-across-queue-wrap).
+The differential lifecycle case supplies the
+[wrapped mismatch event control](../oracle-p2p.md#lifecycle-observations).
+The generated differential case inventory below counts those launchers.
+The sync-test prerequisite in [#28](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/28)
+still applies to #34.
 
 ## Declared exclusions
 

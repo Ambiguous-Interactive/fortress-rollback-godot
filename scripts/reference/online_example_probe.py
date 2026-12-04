@@ -1478,7 +1478,7 @@ def run_online_promotion(browser, environment, output, version, timings):
 
 
 def run_online(root, version, engine, sdk, sources, environment, output, certificate, private_key, port, server, *,
-               relay_reconnect=False, online_replans=False, wide_mesh=False, online_promotion=False):
+               relay_reconnect=False, online_replans=False, wide_mesh=False, online_promotion=False, turn_mesh=False):
     # The browser witness needs a responsive host. It waits for a local probe to finish and then holds
     # the host, so a native suite that starts meanwhile runs its wave serially instead of starving it.
     if not host_capacity.acquire_when_free(HOST_LEASE_NAME, HOST_WAIT_SECONDS):
@@ -1554,12 +1554,15 @@ def run_online(root, version, engine, sdk, sources, environment, output, certifi
         run(command + ['--export-release', 'Web', str(export / 'index.html')], environment, output / f'{version}-export.log')
     exported = inventory({'export': export})
     browser = [str(sources['node']), str(sources['online_browser']), str(export), f'ws://127.0.0.1:{port}/v3/ws']
-    if relay_reconnect or online_replans or wide_mesh or online_promotion:
+    if relay_reconnect or online_replans or wide_mesh or online_promotion or turn_mesh:
         if relay_reconnect:
             evidence = {'rooms': run_relay_reconnect(browser, environment, output, version, timings, no_sdk['engine_identity'])}
         elif wide_mesh:
             evidence = {'rooms': [run_mesh_room(browser, environment, output, version, timings, count, silent=silent)
                                   for count, silent in ((4, False), (8, False), (4, True))]}
+        elif turn_mesh:
+            from browser.online_turn_mesh import run_turn_mesh
+            evidence = run_turn_mesh(browser, environment, output, version, timings, server)
         elif online_promotion:
             evidence = run_online_promotion(browser, environment, output, version, timings)
         else:

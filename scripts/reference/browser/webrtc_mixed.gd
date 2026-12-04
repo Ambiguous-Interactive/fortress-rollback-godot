@@ -13,6 +13,7 @@ var relay_only: bool = false
 var relay: Relay = Relay.new()
 var fallback: Fallback = Fallback.new()
 var pending: Array[Peer.Packet] = []
+var caller_batch_limit: int = 0
 var switched: bool = false
 var restored: bool = false
 var maximum_pending: int = 0
@@ -52,6 +53,10 @@ func configure(host: Node, mode: Object) -> bool:
 	check_residual_pressure = JavaScriptBridge.eval("typeof window.fortressResidualDirectPressure === 'function'")
 	var options: Relay.Options = Relay.Options.new()
 	options.max_packet_bytes = 1024
+	if physical.enabled and host.player_count == 2 and host.local_index == 1:
+		options.max_pending_packets = Physical.SENDER_QUEUE_PACKETS
+		options.max_sends_per_poll = Physical.SENDER_QUEUE_PACKETS
+		caller_batch_limit = Physical.SENDER_QUEUE_PACKETS
 	if not physical.enabled and not JavaScriptBridge.eval("window.fortressMixedDefault || false"):
 		options.max_sends_per_poll = 32
 		options.max_receives_per_poll = 32
@@ -164,14 +169,17 @@ func service(host: Node) -> bool:
 		entry.channels[2].close()
 		physical_closed = true
 	if pending.is_empty(): pending = host.peers[0].drain_outbox()
-	if physical.active: physical.before_enqueue(self)
+	var offered: Array[Peer.Packet] = pending
+	if caller_batch_limit > 0 and pending.size() > caller_batch_limit:
+		offered = pending.slice(0, caller_batch_limit)
+	if physical.active: physical.before_enqueue(self, offered, host.local_index)
 	var enqueue_code: int = -1
 	if not pending.is_empty():
-		enqueue_code = relay.enqueue_batch(pending) if relay_only else fallback.enqueue_batch(pending)
+		enqueue_code = relay.enqueue_batch(offered) if relay_only else fallback.enqueue_batch(offered)
 		if enqueue_code == Relay.Code.OK:
 			if not physical.enabled and not host.drop_enabled and host.local_index == 0 and overlap == null and host.peers[0].status().current_frame == 3:
 				_capture_overlap(host)
-			pending = []
+			pending = pending.slice(offered.size())
 		elif enqueue_code != Relay.Code.BACKPRESSURE:
 			host.errors.append("mixed_enqueue_%d" % enqueue_code)
 			return false

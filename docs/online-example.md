@@ -246,6 +246,7 @@ Pending confirmation counts toward that limit. Once gameplay passes it, the reco
 For a final-state checksum, press **Finish replay** before leaving. This stops your local
 simulation, keeps transport delivery active, and applies pending corrections without another
 input frame. Once the status says the final state was captured, download the replay and leave.
+If the match is still synchronizing, the finish request waits for the handshake.
 The other player can continue sending while your final inputs settle; finishing is local,
 not an agreement to end both players at the same frame.
 
@@ -540,6 +541,16 @@ controls in separate Chromium contexts. The witness closes one unreliable
 channel and holds replacement signaling while the affected pair sends inputs
 over private SignalFish relay. It checks confirmed state against original player inputs through
 direct restoration and requires physical teardown of all channels and sockets.
+
+Use `--online-turn-mesh` with Coturn (`turnserver`) on PATH to exercise physical
+UDP TURN loss in a playable four-seat room. The witness verifies the selected
+TURN candidates on the affected pair and stops the listener during a pending
+rollback correction. It checks the accepted private SignalFish carrier, the
+corrected boundary and later confirmed states on all seats, and fresh direct
+inputs on the five unaffected pairs. A healthy control keeps TURN running and
+repairs through WebRTC. A second cut disables the receive watch and must reach
+the original protocol deadline while the affected browser connection is open.
+This fixture qualifies local UDP loss and relay recovery.
 
 Use `--online-promotion` to exercise server-issued relay-to-mesh promotion. The
 witness qualifies a refusal and a successful request after confirmed relay

@@ -9,6 +9,8 @@ from wire import INPUT_HEADER, decode_relay_carrier, original_sample, validate_o
 
 BASE = 8
 LIMIT = 13
+SENDER_QUEUE_PACKETS = 2
+SENDER_END = LIMIT + SENDER_QUEUE_PACKETS + 1
 FRAMES = 40
 UUID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 LABEL = 'physical legacy relay'
@@ -114,15 +116,17 @@ def _ownership(row, *, relay_seat, sender_trial=False):
         sent = sample['relay_sent']
         if sent and segment['first'] != cursor:
             raise ValueError('physical legacy relay grouped multiple sending turns')
-        for key in ('caller_before', 'caller', 'inbox_before', 'coordinator', 'relay_out', 'relay_in'):
+        for key in ('caller_before', 'offered', 'caller', 'inbox_before', 'coordinator', 'relay_out', 'relay_in'):
             packets, size = sample[key]
             header = PROTOCOL_HEADER_BYTES + (RELAY_HEADER_BYTES if key in ('inbox_before', 'relay_out', 'relay_in') else 0)
             if (type(packets) is not int or type(size) is not int or not 0 <= packets <= 128
                     or not packets * header <= size <= 1048576 or bool(packets) != bool(size)):
                 raise ValueError('physical legacy relay exceeded owned queue limits')
         caller_before, caller_after, enqueue = sample['caller_before'], sample['caller'], sample['enqueue_code']
-        if (enqueue not in (-1, 0, 9) or (enqueue == -1) != (caller_before[0] == 0)
-                or caller_after != ([0, 0] if enqueue == 0 else caller_before)):
+        offered = sample['offered']
+        if (enqueue not in (-1, 0, 9) or (enqueue == -1) != (caller_before[0] == 0) or bool(offered[0]) != bool(caller_before[0])
+                or any(value > before for value, before in zip(offered, caller_before))
+                or caller_after != ([before - value for before, value in zip(caller_before, offered)] if enqueue == 0 else caller_before)):
             raise ValueError('physical legacy relay caller ownership disagrees with enqueue disposition')
         caller_transfer |= enqueue == 0
         received = sample['relay_received']
@@ -175,7 +179,63 @@ def _ownership(row, *, relay_seat, sender_trial=False):
     return retries, sender_sends
 
 
-def _sender_trial(receipt, refused, sends, records, uuids, session):
+def _caller_retry(row, attempts, sends):
+    sent = 0
+    retained = []
+    previous_queue = None
+    refused = False
+    refusals = 0
+    partitioned = False
+    for segment in row['observed']:
+        sample = segment['sample']
+        if sample['period'] != 'sender':
+            continue
+        batch = sample.get('sender_offer')
+        queued_before = sample.get('sender_pending_before')
+        if type(batch) is not list or queued_before is None:
+            raise ValueError('physical relay caller batch bytes were not observed')
+        packet_count, byte_count = sample['caller_before']
+        offer = batch[:SENDER_QUEUE_PACKETS]
+        code = sample['enqueue_code']
+        accepted = len(offer) if code == 0 else 0
+        sent_now = sample['relay_sent']
+        queued_after = sample['relay_out'][0]
+        if (type(queued_before) is not int or not 0 <= queued_before <= SENDER_QUEUE_PACKETS or len(batch) != packet_count
+                or any(type(packet) is not str or not 88 <= len(packet) <= 2048
+                       or len(packet) % 2 or not re.fullmatch('[0-9a-f]+', packet) for packet in batch)
+                or sum(len(packet) // 2 for packet in batch) != byte_count
+                or sample['offered'] != [len(offer), sum(len(packet) // 2 for packet in offer)]
+                or (previous_queue is not None and queued_before != previous_queue)
+                or not 0 <= queued_after <= SENDER_QUEUE_PACKETS or sent_now > SENDER_QUEUE_PACKETS
+                or queued_before + accepted - sent_now != queued_after):
+            raise ValueError('physical relay caller batch accounting differs')
+        previous_queue = queued_after
+        if retained and batch != retained:
+            raise ValueError('physical relay caller batch changed before acceptance')
+        if code == 9:
+            if queued_before + len(offer) <= SENDER_QUEUE_PACKETS:
+                raise ValueError('physical relay caller refusal did not hit the packet limit')
+            refused = True
+            if not sample['released'] and sample['send_blocked_at'] is not None:
+                refusals += segment['last'] - segment['first'] + 1
+        elif accepted:
+            first = sent + queued_before
+            transfers = attempts[first:first + accepted]
+            if ((refused and not sample['released']) or len(transfers) != accepted
+                    or any(attempt['wire'][2 * (RELAY_HEADER_BYTES + sends[first + offset][1]):] != packet
+                           for offset, (attempt, packet) in enumerate(zip(transfers, offer)))):
+                raise ValueError('physical relay caller retry changed bytes or send order')
+            partitioned |= accepted < packet_count
+            refused = False
+        retained = batch[accepted:]
+        sent += sent_now
+    if not refusals or retained:
+        raise ValueError('physical relay caller was not refused by the socket-blocked queue and then drained')
+    if not partitioned:
+        raise ValueError('physical relay caller never retained a suffix after a partial transfer')
+
+
+def _sender_trial(receipt, refused, sends, records, uuids, session, sender_row):
     trial = receipt['senderTrial']
     fill, measured = trial['fill'], trial['observed']
     seat_ports = next(row['ports'] for row in receipt['samples'][0]['sockets'] if row['page'] == 1)
@@ -190,10 +250,11 @@ def _sender_trial(receipt, refused, sends, records, uuids, session):
             raise ValueError('physical legacy relay retry bytes were missing or sent before release')
         payload = _envelope(bytes.fromhex(head), uuids, 1, 0, session)
         if payload.startswith(INPUT_HEADER):
-            original |= bool(set(_packet(payload, uuids, 1, session, during=False)).intersection(range(BASE, LIMIT + 1)))
+            original |= bool(set(_packet(payload, uuids, 1, session, during=False)).intersection(range(LIMIT, SENDER_END)))
     if not original:
         raise ValueError('physical legacy relay refused payload did not contain the original sample')
     _sender_deliveries(attempts, sends, records[0]['senderReceived'], uuids, session)
+    _caller_retry(sender_row, attempts, sends)
 
 
 def _sender_deliveries(attempts, sends, received, uuids, session):
@@ -276,8 +337,8 @@ def _validate_room(room, count, held, *, relay_only=False):
             retries, sender_sends = refused, sends
         sender_after = row['sender_after']
         if trial:
-            if (sender_after['current'] != LIMIT + 1 or sender_after['confirmed'] != LIMIT or sender_after['identity'] != row['end_identity']
-                    or sender_after['state'] != history[LIMIT + 1] or sender_after['prefix'] != history[1:LIMIT + 2]):
+            if (sender_after['current'] != SENDER_END or sender_after['confirmed'] != SENDER_END - 1 or sender_after['identity'] != row['end_identity']
+                    or sender_after['state'] != history[SENDER_END] or sender_after['prefix'] != history[1:SENDER_END + 1]):
                 raise ValueError('physical legacy relay sender trial original prefix differs')
         elif sender_after:
             raise ValueError('physical legacy relay unexpected sender trial')
@@ -298,7 +359,7 @@ def _validate_room(room, count, held, *, relay_only=False):
     if trial:
         if not retries:
             raise ValueError('physical legacy relay is missing the refused sender bytes')
-        _sender_trial(receipt, retries, sender_sends, records, uuids, session)
+        _sender_trial(receipt, retries, sender_sends, records, uuids, session, rows[1])
     elif receipt['senderTrial'] is not None:
         raise ValueError('physical legacy relay unexpected sender socket hold')
     if count > 2:
@@ -373,7 +434,7 @@ def _receipt_controls(room):
             raise ValueError('physical legacy relay accepted a false throttle receipt')
     observed = deepcopy(room['peers'][0]['result']['records'][0]['physical'])
     for segment in observed['observed']:
-        for key in ('caller_before', 'caller', 'inbox_before', 'relay_in'):
+        for key in ('caller_before', 'offered', 'caller', 'inbox_before', 'relay_in'):
             segment['sample'][key] = [0, 0]
     try:
         _ownership(observed, relay_seat=True)
@@ -410,4 +471,28 @@ def _receipt_controls(room):
         controls['changed-retry-framing'] = str(error)
     else:
         raise ValueError('physical legacy relay accepted altered retry framing')
+    sender = room['peers'][1]['rtc']['physicalRelay']['senderSends']
+    for control, expected in (('changed-caller-bytes', 'caller batch changed before acceptance'),
+                              ('changed-partition-suffix', 'caller retry changed bytes or send order')):
+        changed = deepcopy(room['peers'][1]['result']['records'][0]['physical'])
+        sender_samples = [segment['sample'] for segment in changed['observed'] if segment['sample']['period'] == 'sender']
+        if control == 'changed-caller-bytes':
+            refused = next(sample for sample in sender_samples if sample['enqueue_code'] == 9)
+            original = refused['sender_offer'][0]
+            refused['sender_offer'][0] = ('1' if original[0] == '0' else '0') + original[1:]
+        else:
+            partial = next(sample for sample in sender_samples if sample['enqueue_code'] == 0 and sample['caller'][0])
+            original = partial['sender_offer'][partial['offered'][0]]
+            replacement = ('1' if original[0] == '0' else '0') + original[1:]
+            for sample in sender_samples:
+                sample['sender_offer'] = [replacement if packet == original else packet for packet in sample['sender_offer']]
+        _, sends = _ownership(changed, relay_seat=True, sender_trial=True)
+        try:
+            _caller_retry(changed, sender, sends)
+        except ValueError as error:
+            if expected not in str(error):
+                raise
+            controls[control] = str(error)
+        else:
+            raise ValueError(f'physical relay accepted the {control} receipt')
     return controls

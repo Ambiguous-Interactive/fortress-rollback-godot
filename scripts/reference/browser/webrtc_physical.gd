@@ -7,6 +7,8 @@ const Relay = preload("res://addons/fortress_rollback/transport/signalfish_relay
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
 const BASE: int = 8
 const LIMIT: int = 13
+const SENDER_QUEUE_PACKETS: int = 2
+const SENDER_FRAMES: int = SENDER_QUEUE_PACKETS + 1
 
 var enabled: bool = false
 var relay_only: bool = false
@@ -21,7 +23,10 @@ var sender_after: Dictionary = {}
 var observed: Array[Dictionary] = []
 var poll_ordinal: int = 0
 var caller_before: Array[int] = []
+var offered_size: Array[int] = []
 var inbox_before: Array[int] = []
+var sender_offer: Array[String] = []
+var sender_pending_before: int = 0
 
 
 class ObservedRelay extends Relay:
@@ -139,26 +144,34 @@ func _sender_case(host: Node) -> bool:
 		host.errors.append("physical_sender_start_timeout")
 		return false
 	phase = "start_sender"
-	if not host._step_frame(LIMIT) or not host._service_batch(): return false
+	for frame: int in range(LIMIT, LIMIT + SENDER_FRAMES):
+		if not host._step_frame(frame) or not host._service_batch(): return false
 	phase = "await_sender_release"
 	if not await host._wait(func() -> bool: return _command("SenderRelease"), true): return false
 	phase = "recover_sender"
 	if not await host._wait(func() -> bool:
-		return peer.status().confirmed_frame >= LIMIT and host.mixed.relay.status().pending_packets == 0 and not host.mixed.has_pending(), true):
+		return (peer.status().confirmed_frame >= LIMIT + SENDER_FRAMES - 1 and host.mixed.relay.status().pending_packets == 0
+			and not host.mixed.has_pending()), true):
 		return false
 	var correction: Driver.StepResult = peer.recover(host.transport_us)
-	if correction.code != S.Code.OK or not _canonical(host, LIMIT + 1):
+	if correction.code != S.Code.OK or not _canonical(host, LIMIT + SENDER_FRAMES):
 		host.errors.append("physical_sender_original_prefix")
 		return false
-	sender_after = _snapshot(host, LIMIT + 1)
-	cursor = LIMIT + 1
+	sender_after = _snapshot(host, LIMIT + SENDER_FRAMES)
+	cursor = LIMIT + SENDER_FRAMES
 	return true
 
 
-func before_enqueue(workload: Object) -> void:
+func before_enqueue(workload: Object, offered: Array[Peer.Packet], local_index: int) -> void:
 	caller_before = _caller_queue(workload.pending)
+	offered_size = _caller_queue(offered)
 	var queue: Dictionary = workload.relay.status()
 	inbox_before = [queue.received_packets, queue.received_bytes]
+	if period == "sender" and local_index == 1:
+		sender_pending_before = queue.pending_packets
+		sender_offer = []
+		for packet: Peer.Packet in workload.pending:
+			sender_offer.append(packet.bytes.hex_encode())
 
 
 func poll_observed(host: Node, result: Relay.Result, enqueue_code: int) -> void:
@@ -167,14 +180,18 @@ func poll_observed(host: Node, result: Relay.Result, enqueue_code: int) -> void:
 	var queue: Dictionary = relay.status()
 	var sample: Dictionary = {"period": period, "released": _command("SenderRelease" if period == "sender" else "Release"),
 		"caller_before": caller_before, "inbox_before": inbox_before, "caller": _caller_queue(host.mixed.pending), "relay_out": [queue.pending_packets, queue.pending_bytes],
+		"offered": offered_size,
 		"relay_in": [queue.received_packets, queue.received_bytes], "coordinator": [fallback.get("pending_packets", 0), fallback.get("pending_bytes", 0)],
 		"routes": fallback.get("relay_peers", []), "buffered": host.clients[0].transport.get_buffered_amount(),
 		"code": result.code, "enqueue_code": enqueue_code, "relay_code": relay.poll_code, "relay_sent": relay._sent,
 		"relay_received": relay.poll_received, "head": relay.head, "send_size": relay.send_size, "receive_blocked": relay.receive_blocked,
 		"send_blocked_at": relay.send_blocked_at if relay.send_capacity_blocked else null,
 		"wire_overhead": relay._wire_overhead, "socket_budget": relay._web_socket_budget}
-	if period == "sender" and host.local_index == 1 and relay.send_capacity_blocked and relay.send_blocked_at >= 0:
-		_mark("SenderRefused")
+	if period == "sender" and host.local_index == 1:
+		sample["sender_offer"] = sender_offer
+		sample["sender_pending_before"] = sender_pending_before
+		if enqueue_code == Relay.Code.BACKPRESSURE and relay.send_capacity_blocked and relay.send_blocked_at >= 0:
+			_mark("SenderRefused")
 	poll_ordinal += 1
 	if relay._sent == 0 and not observed.is_empty() and sample == observed[-1].sample:
 		observed[-1].last = poll_ordinal

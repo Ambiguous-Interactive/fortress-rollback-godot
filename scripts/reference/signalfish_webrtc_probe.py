@@ -610,7 +610,7 @@ def main():
     parser = ReceiptParser(description=__doc__, receipt='signalfish-webrtc.json',
                            variants={'--relay-reconnect': 'online-relay-reconnect.json', '--online-replans': 'online-replans.json',
                                      '--online-wide-mesh': 'online-wide-mesh.json', '--online-promotion': 'online-promotion.json',
-                                     '--online-example': 'online-example.json',
+                                     '--online-example': 'online-example.json', '--online-turn-mesh': 'online-turn-mesh.json',
                                      '--ice-failure': 'signalfish-webrtc-ice.json'})
     parser.add_argument('--server', type=Path, required=True)
     parser.add_argument('--server-source', type=Path, required=True)
@@ -627,6 +627,7 @@ def main():
     parser.add_argument('--online-replans', action='store_true', help='exercise live routing plan changes in the shipped online example')
     parser.add_argument('--online-promotion', action='store_true', help='exercise a server-issued relay-to-mesh promotion in the shipped example')
     parser.add_argument('--online-wide-mesh', action='store_true', help='exercise four- and eight-seat mesh rooms in the shipped scene')
+    parser.add_argument('--online-turn-mesh', action='store_true', help='cut the selected UDP TURN route of a playable four-seat mesh')
     parser.add_argument('--ice-failure', action='store_true', help='exercise the selected ICE route and its independent controls using local coturn')
     parser.add_argument('--ice-turn-protocol', choices=('udp', 'tcp'), help='browser connection to coturn for --ice-failure (default: udp)')
     parser.add_argument('--label', action='append', choices=LABELS + PHYSICAL_LABELS, help='transport witness label to run; the physical relay labels are opt-in')
@@ -634,7 +635,7 @@ def main():
     parser.add_argument('--performance', action='store_true', help='measure clean Chromium gameplay after eight warmup frames')
     parser.add_argument('--plan-replacement', choices=('roundtrip', 'offerer'), help='replace the live two-player plan while retaining its peer object')
     args = parser.parse_args()
-    focused_online = (args.relay_reconnect, args.online_replans, args.online_wide_mesh, args.online_promotion)
+    focused_online = (args.relay_reconnect, args.online_replans, args.online_wide_mesh, args.online_promotion, args.online_turn_mesh)
     if sum(focused_online) > 1:
         parser.error('select one online witness')
     if any(focused_online):
@@ -649,9 +650,9 @@ def main():
     if args.ice_turn_protocol and not args.ice_failure:
         parser.error('--ice-turn-protocol requires --ice-failure')
     ice_turn_protocol = args.ice_turn_protocol or 'udp'
-    turn_tool = shutil.which('turnserver') if args.ice_failure else None
-    if args.ice_failure and not turn_tool:
-        parser.error('--ice-failure requires coturn on PATH')
+    turn_tool = shutil.which('turnserver') if args.ice_failure or args.online_turn_mesh else None
+    if (args.ice_failure or args.online_turn_mesh) and not turn_tool:
+        parser.error('the TURN witness requires coturn on PATH')
     labels = ['ice-failure'] if args.ice_failure else [label for label in LABELS + PHYSICAL_LABELS if label in (args.label or LABELS)]
     physical = set(PHYSICAL_LABELS).intersection(labels)
     if physical:
@@ -721,6 +722,10 @@ def main():
                    for label in ('peer-drop-overlap', 'peer-drop-donor-process', 'recording-asymmetric')]
     if args.ice_failure:
         owned_logs.extend(f'{version}-ice-failure{suffix}' for version in versions for suffix in ('.log', '-events.log', '-events.log.turn'))
+    if args.online_turn_mesh:
+        from browser.online_turn_mesh import MODES
+        owned_logs.extend(f'{version}-online-turn-mesh-{mode}{suffix}' for version in versions
+                          for mode in MODES for suffix in ('.log', '-events.log', '-events.log.turn'))
     for name in owned_logs:
         (args.output / name).unlink(missing_ok=True)
     sdk_pin, server_pin = pins['sources']['sdk'], pins['sources']['server']
@@ -775,7 +780,7 @@ def main():
     sources.update(rendered_scene=ROOT / 'scripts/reference/browser/webrtc_rendered.gd',
                    rendered_profile=ROOT / 'scripts/reference/browser/webrtc_rendered.py',
                    browser_installer=ROOT / 'scripts/reference/devcontainer_browsers.py')
-    if args.ice_failure:
+    if turn_tool:
         sources['turn'] = Path(turn_tool).resolve()
     sources['ice_controller'] = ROOT / 'scripts/reference/browser/webrtc_ice.cjs'
     sources['ice_validator'] = ROOT / 'scripts/reference/browser/webrtc_ice.py'
@@ -789,6 +794,7 @@ def main():
                        online_replans_browser=ROOT / 'scripts/reference/browser/online_replans.cjs',
                        online_promotion_browser=ROOT / 'scripts/reference/browser/online_promotion.cjs',
                        online_wide_mesh_browser=ROOT / 'scripts/reference/browser/online_wide_mesh.cjs',
+                       online_turn_browser=ROOT / 'scripts/reference/browser/online_turn_mesh.cjs',
                        integration_game=ROOT / 'examples/integration/game.gd', integration_game_uid=ROOT / 'examples/integration/game.gd.uid',
                        online_launcher=ROOT / 'scripts/reference/online_example_probe.py',
                        online_diagnostics=ROOT / 'scripts/reference/online_diagnostics.py',
@@ -799,6 +805,8 @@ def main():
                        diagnostic_guide=ROOT / 'docs/diagnostic-viewer.md',
                        online_guide=ROOT / 'docs/online-example.md', integration_guide=ROOT / 'docs/integration.md',
                        online_bridge=ROOT / 'scripts/reference/browser/online_bridge.gd')
+        if args.online_turn_mesh:
+            sources['online_turn_validator'] = ROOT / 'scripts/reference/browser/online_turn_mesh.py'
         online_labels = ('online', 'online-corrupt', 'online-events', 'online-corrupt-events', 'install', 'no-sdk-import',
                          'no-sdk', 'install-sdk', 'sdk-import', 'documented-export')
         if args.relay_reconnect:
@@ -842,7 +850,7 @@ def main():
                        FORTRESS_BROWSER_PAIR=json.dumps(pair), FORTRESS_WEBRTC_RENDER_PROFILE=args.render_profile,
                        FORTRESS_WEBRTC_PERFORMANCE=str(int(args.performance)), FORTRESS_WEBRTC_PLAN_REPLACEMENT=args.plan_replacement or '',
                        FORTRESS_WEBRTC_RELAY_ONLY=str(int(args.physical_relay_only)))
-    if args.ice_failure:
+    if turn_tool:
         environment.update(FORTRESS_ICE_ADDRESS=stun_address(), FORTRESS_ICE_TURN=str(sources['turn']),
                            FORTRESS_ICE_TURN_PROTOCOL=ice_turn_protocol)
     browser_versions = {name: pins['browser'][name + '_version'] for name in ('chromium', 'firefox')}
@@ -917,7 +925,7 @@ def main():
         port = local_port()
         if args.online_example:
             from online_install import server_config
-            max_players = 8 if args.relay_reconnect or args.online_wide_mesh else (2 if any(focused_online) else 4)
+            max_players = 8 if args.relay_reconnect or args.online_wide_mesh else (2 if any(focused_online[:-1]) else 4)
             config = server_config(server_source, port, max_players=max_players)
         config['port'] = port
         config['session'].update(default_topology='mesh', enable_webrtc=True, enable_direct=False, enable_ice_pregather=False, ice_servers=[])
@@ -945,7 +953,8 @@ def main():
                             record, executed_record = run_online(root, version, engine, sdk, sources, environment,
                                                                  args.output, certificate, tls_private_key, port, server,
                                                                  relay_reconnect=args.relay_reconnect, online_replans=args.online_replans,
-                                                                 wide_mesh=args.online_wide_mesh, online_promotion=args.online_promotion)
+                                                                 wide_mesh=args.online_wide_mesh, online_promotion=args.online_promotion,
+                                                                 turn_mesh=args.online_turn_mesh)
                         except Exception as error:
                             # A rejected run names the step that failed and how long it took.
                             receipt.write_text(json.dumps({'passed': False, 'failure': str(error),
@@ -1230,6 +1239,11 @@ def main():
                             'The selected pair uses binary relay while its replacement signaling waits, then returns to direct play. '
                             'A separate four-seat room drops one direction at the open channel listener before replacing the channel. '
                             'Healthy links carry fresh input directly through the cut. Queue samples cover SDK poll and scene tick boundaries.')
+    if args.online_turn_mesh:
+        report['limits'] = ('Three playable four-seat Chromium rooms select the fixture-owned UDP TURN route for one pair. '
+                            'The affected pair uses the existing addressed SignalFish fallback after TURN process loss. '
+                            'The controls retain the route or disable the receive watch. '
+                            'The case qualifies local UDP loss through relay recovery. ICE failure events and restart have separate witnesses.')
     if args.online_promotion:
         report['limits'] = ('Two-seat Chromium rooms exercise an incompatible-seat refusal and a server-issued mesh promotion. '
                             'The successful room finalizes with a temporary relay-only seat before freezing the Godot gameplay roster. '

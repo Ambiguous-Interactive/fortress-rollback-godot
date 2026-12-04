@@ -137,7 +137,7 @@ jobs:
       fail-fast: false
       matrix:
         version: ["4.3", "4.7.2"]
-        part: [suites, oracle-1, oracle-2, oracle-3, oracle-4, tests-1of3, tests-2of3, tests-3of3, integration]
+        part: [suites, oracle-1, oracle-2, oracle-3, oracle-4, tests-1of3, tests-2of3, tests-3of3, integration, p2p-mesh-1, p2p-mesh-2, p2p-mesh-3]
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-python@v7.1.0
@@ -239,6 +239,22 @@ jobs:
               --results ".cache/tests/integration-$version-$case.json"
           done
           python3 scripts/run_godot_tests.py --godot "$editor" --category determinism --results ".cache/tests/determinism-$version.json"
+      - name: Qualify sustained peer meshes
+        if: startsWith(matrix.part, 'p2p-mesh-')
+        run: |
+          version="${{ matrix.version }}"
+          editor=".cache/reference/editors/$version/Godot_v${version}-stable_linux.x86_64"
+          case "${{ matrix.part }}" in
+            p2p-mesh-1) counts=(2 8) ;;
+            p2p-mesh-2) counts=(4 7) ;;
+            p2p-mesh-3) counts=(3 5 6) ;;
+            *) exit 1 ;;
+          esac
+          for players in "${counts[@]}"; do
+            python3 scripts/run_godot_tests.py --godot "$editor" --category integration \
+              --suite res://tests/integration/test_peer_sustained_mesh.gd --filter "peers_$players" --jobs 2 --timeout 120 \
+              --results ".cache/tests/p2p-mesh-$version-$players.json"
+          done
       - name: Compare actual upstream and Godot traces
         if: startsWith(matrix.part, 'oracle-')
         run: |
