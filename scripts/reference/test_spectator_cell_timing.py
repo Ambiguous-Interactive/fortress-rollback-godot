@@ -49,12 +49,13 @@ class SpectatorAdmissionProofTests(unittest.TestCase):
         executed = {'project': 'one', 'runtime': 'two', 'server_config': 'three', 'web_export/index.pck': 'four', 'sdk/client.gd': 'five', 'sdk/client.gd.uid': 'six'}
         executed.update({'addon/runtime.gd': 'authored script', 'addon/runtime.gd.uid': 'authored UID'})
         server = {'port': 20, 'session': {'enable_webrtc': False}}
-        runtime = {'key': 'value', 'control': 'provisioning', 'browser_fault': 'viewer-replacement'}
+        runtime = {'key': 'value', 'endpoint': 'ws://127.0.0.1:20/v3/ws', 'control': 'http://127.0.0.1:22', 'browser_fault': 'viewer-replacement'}
         configuration = comparison_configuration(server, runtime)
         report = common | {'executed': executed, 'comparison_configuration_sha256': configuration}
         fresh = report | {'executed': executed | {'runtime': 'new', 'server_config': 'other', 'web_export/index.pck': 'fresh', 'sdk/client.gd.uid': 'generated'},
                           'logs': {'browser.log': 'updated'},
-                          'comparison_configuration_sha256': comparison_configuration(server | {'port': 21}, runtime | {'key': 'fresh', 'control': 'new'})}
+                          'comparison_configuration_sha256': comparison_configuration(server | {'port': 21},
+                                                                                      runtime | {'key': 'fresh', 'control': 'http://127.0.0.1:23'})}
         self.assertEqual(proof_inventory(report), proof_inventory(fresh))
         with self.assertRaisesRegex(ValueError, 'import metadata differs'):
             proof_inventory(report | {'generated_import_metadata': ['addon/runtime.gd.uid', 'sdk/client.gd.uid']})
@@ -64,6 +65,8 @@ class SpectatorAdmissionProofTests(unittest.TestCase):
             ('authored UID bytes', {'executed': executed | {'addon/runtime.gd.uid': 'other'}}),
             ('server config', {'comparison_configuration_sha256': comparison_configuration(server | {'session': {'enable_webrtc': True}}, runtime)}),
             ('runtime config', {'comparison_configuration_sha256': comparison_configuration(server, runtime | {'browser_fault': None})}),
+            ('server route', {'comparison_configuration_sha256': comparison_configuration(server, runtime | {'endpoint': 'wss://127.0.0.1:20/v3/ws'})}),
+            ('control route', {'comparison_configuration_sha256': comparison_configuration(server, runtime | {'control': 'http://127.0.0.1:22/other'})}),
             ('missing output', {'executed': {key: value for key, value in executed.items() if key != 'web_export/index.pck'}}),
             ('missing log', {'logs': {}}),
         ]:

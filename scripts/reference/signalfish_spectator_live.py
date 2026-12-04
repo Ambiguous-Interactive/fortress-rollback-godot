@@ -13,6 +13,7 @@ import socket
 import subprocess
 import tempfile
 import threading
+from urllib.parse import urlsplit
 
 from fetch import CACHE, ROOT, digest, fetch, load_manifest
 from engine_path import resolve_engine
@@ -224,8 +225,14 @@ def has_membership_trace(args):
 
 def comparison_configuration(server, runtime):
     def scrub(room):
-        return {name: (None if name in ('endpoint', 'control', 'host_token', 'viewer_token', 'identity', 'key', 'session') else value)
-                for name, value in room.items()}
+        comparable = room.copy()
+        for name in ('endpoint', 'control'):
+            url = urlsplit(room[name])
+            comparable[name] = (url.scheme, url.hostname, url.username, url.password, url.path, url.query, url.fragment)
+        for name in ('host_token', 'viewer_token', 'identity', 'key', 'session'):
+            if name in comparable:
+                comparable[name] = None
+        return comparable
 
     comparable = scrub(runtime)
     if 'restart' in comparable:

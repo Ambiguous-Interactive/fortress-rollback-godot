@@ -42,6 +42,8 @@ def read_lane(directory, version, width):
     recorded = {name: duration(value) for name, value in lane['summed_cell_phase_us'].items()}
     if totals != recorded or sum(totals.values()) != duration(lane['summed_cell_us']):
         raise ValueError('spectator comparison lane timing differs')
+    duration(lane['cpu_us'])
+    duration(lane['summed_room_us'])
     return lane, reports
 
 
