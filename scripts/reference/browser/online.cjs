@@ -697,7 +697,16 @@ async function main() {
         for(const result of results)if(result.status==='rejected')failures.push(result.reason);
         return results.map(result=>result.status==='fulfilled'?result.value:null);
       };
-      const states=await readDiagnostics(()=>window.fortressOnline);
+      const states=await readDiagnostics(()=>{
+        const probe = window.fortressWideMesh;
+        if (!probe) return window.fortressOnline;
+        const relay = window.fortressRelayReconnect;
+        return { ...window.fortressOnline, mesh_wire: {
+          silent_drops: probe.silentDrops, original_channel: probe.original?.readyState,
+          direct_slots: Object.keys(probe.direct), relay_senders: Object.keys(relay.bySender),
+          correction_carrier: relay.repairRelay, later_carrier: relay.laterRelay,
+        } };
+      });
       const resources=await readDiagnostics(resourceCounts);
       console.error(JSON.stringify({ failure: describeFailure(error,failures,descriptions), states, resources, errors, logs }));
     } catch(diagnosticError) {failures.push(diagnosticError);}

@@ -7,6 +7,7 @@ playback and callback completion in one candidate.
 | Observation | Evidence and action |
 | --- | --- |
 | Local WebRTC send acceptance can outlive direct delivery. | The three-seat seed-1701 control sent on an open channel and reached local frames 16, 9 and 10 instead of 20. The repaired coordinator switched only the affected pair and both peers later used fresh channels. |
+| Two serial silence windows can exhaust a working relay's delivery budget. | Group 47235530918 expired the 4.3 receiver 2.043120 s after the last accepted donor packet. The 4.7.2 job passed. The coordinator now holds the due retry during the receive pass and gives an established peer a shorter reciprocal interval after newer accepted relay traffic. Both pins passed 51 focused cases with the original expiry. |
 | A timer keyed by recipient can survive the channel it describes. | A lone successful send on the replacement left the route unwatched. Another channel inherited an earlier candidate's ready time. The pinned route cases now cover both silent and unready fallback at exact grace boundaries. |
 | A direct refusal can let a later packet pass on relay. | The zero-grace regression sent the 40-byte tail before the one-byte head. The coordinator now keeps the tail until the direct head has been sent or reclaimed. |
 | A later valid relay input is weak evidence for a specific correction. | The Chromium receipt now requires a private carrier covering the predicted frame and the corrected boundary on all four seats. A later valid carrier is a negative control. |

@@ -9,10 +9,15 @@ const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.
 
 func cases() -> PackedStringArray:
 	return PackedStringArray(["send_failure", "receive_failure", "latched_failure", "busy_control", "failed_configuration", "healthy_configuration",
-		"opaque_overlap", "opaque_lifetime"])
+		"opaque_overlap", "opaque_lifetime", "reciprocal_silence"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
+	if name == "reciprocal_silence":
+		for mode: String in ["accepted", "boundary_relay", "new_direct", "rejected", "pressured", "startup_relay", "odd_window"]:
+			_reciprocal_silence(context, mode)
+		context.finish()
+		return
 	if name in ["opaque_overlap", "opaque_lifetime"]:
 		for stop_on: String in (["direct", "relay"] if name == "opaque_lifetime" else [""]):
 			_opaque(context, stop_on)
@@ -134,6 +139,67 @@ func _opaque(context: RefCounted, stop_on: String) -> void:
 		context.equal(seen, [[M.V, direct], [M.V, relay], [M.V, direct], [M.V, relay]], "callbacks use attributed UUID and exact payloads")
 	context.equal(fixture.direct.status().rejected, 1, "unknown direct sender never dispatched")
 	context.equal(fixture.relay.status().rejected, 1, "spoofed envelope sender never dispatched")
+	U.new().destroy(fixture)
+
+
+# Value: protects=reciprocal fallback before two serial silence windows; fails_when=the due retry leaves over the silent channel;
+# why_new=ordinary silence tests have effectively immediate delivery; seam=production adapters
+func _reciprocal_silence(context: RefCounted, mode: String) -> void:
+	var fixture: Dictionary = U.new().build(context)
+	var receive: Callable = func(_sender: String, bytes: PackedByteArray) -> int:
+		if bytes[0] == 3:
+			return I.Code.BACKPRESSURE
+		return I.Code.WRONG_CONNECTION if bytes[0] == 2 else I.Code.OK
+	fixture.fallback.detach()
+	fixture.direct.detach()
+	fixture.relay.detach()
+	context.equal(fixture.direct.configure_packet_receiver(fixture.mesh, fixture.membership, fixture.adapter, receive), F.Code.OK, "bind opaque direct")
+	var relay_options: U.Relay.Options = U.Relay.Options.new()
+	relay_options.max_packet_bytes = 512
+	context.equal(fixture.relay.configure_packet_receiver(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, receive,
+		relay_options), F.Code.OK, "bind opaque relay")
+	var options: F.Options = F.Options.new()
+	options.direct_silence_us = 21 if mode == "odd_window" else 20
+	var fallback: F = fixture.fallback
+	context.equal(fallback.configure_packet_receiver(fixture.direct, fixture.relay, fixture.membership, fixture.adapter, receive, options),
+		F.Code.OK, "opt in to direct receive watch")
+	var source: int = M.M.uuid_to_peer_id(M.V)
+	var direct: Dictionary = {"source": source, "channel": 0, "mode": 0, "bytes": PackedByteArray([1])}
+	if mode != "startup_relay":
+		fixture.mesh.transport.incoming.append(direct)
+	fallback.enqueue_batch([U.new().packet(fixture, 10)])
+	context.equal(fallback.poll(0).sent, 1, "first direct send starts the watch")
+	var payload: int = 2 if mode == "rejected" else (3 if mode == "pressured" else 1)
+	var incoming: PackedByteArray = PackedByteArray([payload])
+	var session: PackedByteArray = fixture.membership.handshake_message().session_id
+	var boundary_arrival: bool = mode in ["boundary_relay", "pressured"]
+	if boundary_arrival:
+		fallback.poll(9)
+	fixture.client.game_data_binary_received.emit(M.V, 1, U.E.encode(session, M.V, M.U, incoming))
+	if not boundary_arrival:
+		fallback.poll(9)
+	context.equal(fallback.status().relay_peers, [], "fresh relay still requires half a silence window")
+	if mode == "new_direct":
+		fixture.mesh.transport.incoming.append(direct)
+	var due_us: int = 10
+	if mode == "odd_window":
+		fallback.poll(10)
+		context.equal(fallback.status().relay_peers, [], "odd intervals round the half-window up")
+		due_us = 11
+	fallback.enqueue_batch([U.new().packet(fixture, 11)])
+	var due: F.Result = fallback.poll(due_us)
+	var accelerated: bool = mode in ["accepted", "boundary_relay", "odd_window"]
+	context.equal(due.sent, 0 if accelerated or mode in ["new_direct", "pressured"] else 1, "wait once for the incoming packets")
+	context.equal(fallback.status().relay_peers, [M.V] if accelerated else [], "reciprocal decision uses accepted traffic")
+	fallback.poll(due_us)
+	if accelerated:
+		context.equal(fixture.client.sent.size(), 1, "reciprocal relay sends before the full silence deadline")
+		if fixture.client.sent.size() == 1:
+			context.equal(U.E.decode(fixture.client.sent[0], 512).payload, PackedByteArray([11]), "relay carries the original due retry")
+		context.equal(fixture.mesh.transport.sent, [PackedByteArray([10])], "silent direct channel did not consume the retry")
+	else:
+		context.equal(fixture.client.sent.size(), 0, "active direct link keeps the relay empty")
+		context.equal(fixture.mesh.transport.sent, [PackedByteArray([10]), PackedByteArray([11])], "direct channel carries both packets")
 	U.new().destroy(fixture)
 
 

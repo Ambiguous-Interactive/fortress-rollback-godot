@@ -31,6 +31,7 @@ class Incoming:
 	extends RefCounted
 	var sender: String
 	var payload: PackedByteArray
+	var attempted: bool = false
 
 	func _init(from_uuid: String, bytes: PackedByteArray) -> void:
 		sender = from_uuid
@@ -57,6 +58,7 @@ var _web_socket_budget: int = Types.stock_web_socket_budget()
 var _received: Array[Incoming] = []
 var _pending_bytes: int = 0
 var _received_bytes: int = 0
+var _last_received_us: Dictionary = {}
 var _receive_overflow: Dictionary = {}
 # Variant carries the peer's nullable handshake token owned by the current FIFO head.
 var _receive_token: Variant = null
@@ -216,6 +218,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 		result.code = _gate()
 		if result.code != Code.OK:
 			break
+		incoming.attempted = true
 		if use_default_peer_delivery:
 			result.peer_code = _membership.receive(_peer, incoming.payload, incoming.sender, now_us, _receive_token)
 		elif _peer == null:
@@ -223,7 +226,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 		else:
 			result.peer_code = _adapter.receive_relay(_peer, incoming.payload, incoming.sender, now_us, _receive_token)
 		if result.peer_code == I.Code.OK and _peer != null:
-			_consume_incoming()
+			_consume_incoming(now_us)
 			result.received += 1
 		result.code = _gate(not use_default_peer_delivery)
 		if result.code != Code.OK:
@@ -231,7 +234,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 		if result.peer_code == I.Code.OK:
 			# Callable receivers confirm delivery only while their original binding remains live.
 			if _peer == null:
-				_consume_incoming()
+				_consume_incoming(now_us)
 				result.received += 1
 			continue
 		if result.peer_code in [I.Code.WRONG_SOURCE, I.Code.WRONG_CONNECTION]:
@@ -315,11 +318,27 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 	return result
 
 
-func _consume_incoming() -> void:
+func _consume_incoming(accepted_at_us: int = -1) -> void:
 	var incoming: Incoming = _received.pop_front()
+	if accepted_at_us >= 0:
+		_last_received_us[incoming.sender] = accepted_at_us
 	_received_bytes -= incoming.payload.size() + Envelope.HEADER_BYTES
 	_receive_token = null
 	_receive_token_ready = false
+
+
+func last_received_us(uuid: String) -> int:
+	return _last_received_us.get(uuid, -1)
+
+
+## An untried packet from this sender is within the next receive budget.
+func may_receive_from(uuid: String) -> bool:
+	if _received.is_empty() or _received[0].attempted:
+		return false
+	for index: int in mini(_options.max_receives_per_poll, _received.size()):
+		if _received[index].sender == uuid:
+			return true
+	return false
 
 
 ## True when the last poll took nothing off the wire, sent nothing and holds no queued work.
@@ -381,6 +400,7 @@ func detach() -> void:
 	_received.clear()
 	_pending_bytes = 0
 	_received_bytes = 0
+	_last_received_us.clear()
 	_receive_overflow.clear()
 	_receive_token = null
 	_receive_token_ready = false

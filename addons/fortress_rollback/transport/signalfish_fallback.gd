@@ -198,6 +198,11 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 			remaining.append(packet)
 			blocked[uuid] = true
 			continue
+		if not _relay_peers.has(uuid) and _direct_since.has(uuid) and _silence_due(uuid, _direct_since[uuid].since, now_us, true):
+			# Check newly arrived direct data before spending the next input retry.
+			remaining.append(packet)
+			blocked[uuid] = true
+			continue
 		var batch: Array[Peer.Packet] = [packet]
 		var code: int = _relay.enqueue_batch(batch) if _relay_peers.has(uuid) else (_direct.enqueue_batch(batch) if readiness == Code.OK else Code.BACKPRESSURE)
 		if code == Code.OK:
@@ -230,8 +235,6 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 	result.received += direct_result.received
 	result.activity = direct_result.activity
 	result.peer_code = direct_result.peer_code
-	if direct_result.code in [Code.OK, Code.BACKPRESSURE] and _failure == Code.OK:
-		_observe_direct_silence(now_us)
 	if direct_result.code in [Code.PEER_FAILURE, Code.INVALID_ARGUMENT, Code.SDK_FAILURE] \
 		or (direct_result.code == Code.WRONG_STATE and _adapter.status().route == "mesh"):
 		_failure = direct_result.code
@@ -243,10 +246,10 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 		result.peer_code = relay_result.peer_code
 		if relay_result.code not in [Code.OK, Code.BACKPRESSURE]:
 			_failure = relay_result.code
-		elif relay_result.code == Code.BACKPRESSURE or direct_result.code == Code.BACKPRESSURE or not _pending.is_empty():
-			result.code = Code.BACKPRESSURE
 		else:
-			result.code = Code.OK
+			result.code = Code.BACKPRESSURE if relay_result.code == Code.BACKPRESSURE or direct_result.code == Code.BACKPRESSURE \
+				or not _pending.is_empty() else Code.OK
+			_observe_direct_silence(now_us)
 	for uuid: String in _unavailable_since.keys():
 		if not _relay_peers.has(uuid) and not _has_pending(uuid):
 			_unavailable_since.erase(uuid)
@@ -400,8 +403,7 @@ func _observe_direct_silence(now_us: int) -> void:
 		return
 	for uuid: String in _direct_since.keys():
 		var watch: Dictionary = _direct_since[uuid]
-		var last_received: int = maxi(watch.since, _direct.last_received_us(uuid))
-		if now_us - last_received < _options.direct_silence_us:
+		if not _silence_due(uuid, watch.since, now_us):
 			continue
 		var channel: int = _direct.channel_instance_id(uuid)
 		if channel == 0 or _failure != Code.OK:
@@ -414,3 +416,17 @@ func _observe_direct_silence(now_us: int) -> void:
 		_silent_channels[uuid] = channel
 		_unavailable_since.erase(uuid)
 		_direct_since.erase(uuid)
+
+
+func _silence_due(uuid: String, since_us: int, now_us: int, wait_for_incoming: bool = false) -> bool:
+	var last_direct: int = _direct.last_received_us(uuid)
+	var elapsed_us: int = now_us - maxi(since_us, last_direct)
+	var silence_us: int = _options.direct_silence_us
+	if elapsed_us >= silence_us:
+		return true
+	# A peer already sending on relay needs the return route before a second full silence window elapses.
+	return (
+		last_direct >= since_us
+		and elapsed_us >= ((silence_us + 1) >> 1)
+		and (_relay.last_received_us(uuid) > last_direct or (wait_for_incoming and _relay.may_receive_from(uuid)))
+	)

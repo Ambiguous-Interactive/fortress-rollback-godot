@@ -11,6 +11,9 @@ watch for that peer. After 600 ms without an accepted direct packet, the
 affected pair can continue over relay even if the browser reports open
 channels. A new channel or accepted plan can restore direct service after
 the readiness grace and relay drain. Other links remain direct.
+Once a link has delivered direct packets, newer accepted relay traffic reduces
+the wait for reciprocal fallback to half a silence window. A due input retry
+waits while the coordinator checks for newly arrived direct traffic.
 
 ## Setup and service
 
