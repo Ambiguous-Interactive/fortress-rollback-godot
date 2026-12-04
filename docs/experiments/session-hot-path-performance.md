@@ -806,3 +806,44 @@ The emitted `replay_digest` matched before and after on each editor.
 `e682d5dd8409a794f67583bd17a55cd456dc15ca567a930b9cc1bd0d0b73cde2`
 on 4.3 and `a5226616ffe579affaec961b023cf5694b4799eb848e76a4e7510037f7487cae`
 on 4.7.2. The file includes editor version metadata.
+
+### Exporting a short finalized replay prefix
+
+The admission benchmark also exports 0, 1, 8,000 and 16,000 frames while
+the session retains all 16,000 rows. It raises the confirmation limit before
+each export and hashes the serialized replay outside the timed loop.
+
+Use the same benchmark script in baseline `ab200ce2` and the candidate.
+Run twice per editor, alternating the checkout order.
+
+```sh
+taskset -c 15 "$editor" --headless --path "$worktree" --script res://scripts/benchmark_session_admission.gd
+```
+
+Each entry is the median of two run medians. Each run measures five batches
+of 200 public `Session.replay()` calls on Linux ARM64.
+
+| Godot | Exported frames | Baseline µs per 200 calls | Candidate µs per 200 calls |
+| --- | ---: | ---: | ---: |
+| 4.3 | 0 | 1,087 | 1,110 |
+| 4.3 | 1 | 1,038,738 | 4,033 |
+| 4.3 | 8,000 | 1,510,666 | 478,436 |
+| 4.3 | 16,000 | 2,439 | 2,312 |
+| 4.7.2 | 0 | 933 | 954 |
+| 4.7.2 | 1 | 943 | 966 |
+| 4.7.2 | 8,000 | 42,385 | 41,954 |
+| 4.7.2 | 16,000 | 2,953 | 1,896 |
+
+All four serialized prefixes and the captured terminal replay matched
+byte-for-byte by SHA-256 within each editor. For the one-frame prefix, Godot
+4.3 printed `6add197f9df72aa69d5e2732f23a1ac4cc9c596e625fe822d888aa731dd6a66b`
+and Godot 4.7.2 printed
+`5ff162a4b6dc582b1b14fccd51dce4253d7c78dbe862619744d183df27ed8fbc`.
+
+Godot 4.3 and 4.4 copy a shared allocation before shrinking it. Godot 4.5
+copies only the retained elements. Use a slice for the input buffer on the
+older engines when the prefix contains at most half its bytes. A slice on
+Godot 4.7.2 increased the 8 MiB prefix median in a separate 128-row trial
+from 41,016 to 483,863 µs per 200 calls.
+[Godot 4.4 source](https://github.com/godotengine/godot/blob/4.4-stable/core/templates/cowdata.h)
+· [Godot 4.5 source](https://github.com/godotengine/godot/blob/4.5-stable/core/templates/cowdata.h)
