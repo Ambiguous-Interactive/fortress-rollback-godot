@@ -7,6 +7,7 @@ const Envelope = preload("res://addons/fortress_rollback/transport/signalfish_re
 const REMOTE_LAG: int = 3
 const GAP_FRAME: int = 44
 const KEEPALIVE_BURST: int = 4
+const KEEPALIVE_FENCE: String = "spectator keepalive batch end"
 
 
 # Refuse the first packet for each lane. Both retries use the real socket.
@@ -168,13 +169,10 @@ func _run() -> void:
 		if not await _exercise_tail(receipt):
 			return
 	elif status_control:
-		if (
-			not await _wait(
-				func() -> bool: return JavaScriptBridge.eval("window.fortressDropStatusRejected===true") or (viewer_left_frame < 0 and not _publish()),
-				"viewer status control rejection"
-			)
-			or not errors.is_empty()
-		):
+		if not await _wait(
+			func() -> bool: return JavaScriptBridge.eval("window.fortressDropStatusRejected===true") or (viewer_left_frame < 0 and not _publish()),
+			"viewer status control rejection"
+		) or not errors.is_empty():
 			return
 	elif late_signal.is_empty():
 		response = await _until("/done", not host_departure and not viewer_departure)
@@ -320,7 +318,11 @@ func _send_keepalives(row: PackedByteArray, count: int) -> bool:
 			_fail("browser keepalive probe socket send")
 			return false
 		sends.append(witness_keepalive.hex_encode())
-	keepalive_sends.append({"confirmed_frame": peer.status().confirmed_frame, "carriers": sends})
+	var fence: PackedByteArray = KEEPALIVE_FENCE.to_ascii_buffer()
+	if host_client.send_witness_packet(fence) != OK:
+		_fail("browser keepalive probe fence send")
+		return false
+	keepalive_sends.append({"confirmed_frame": peer.status().confirmed_frame, "carriers": sends, "fence": fence.hex_encode()})
 	return true
 
 

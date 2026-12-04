@@ -58,6 +58,7 @@ def validate_keepalives(original, host, admission, tail_digest, last):
     if type(sent) is not list or len(sent) != 3 or type(played) is not list or len(played) != 2:
         raise ValueError('missing keepalive send or playback probes')
     keepalive = signed_packet(admission, 3, 0)
+    fence = b'spectator keepalive batch end'.hex()
     prior_release = None
     for index, (frame, repeats) in enumerate(((0, 1), (1, 4), (HELD_ROW, 4))):
         expiry = frame == HELD_ROW
@@ -65,7 +66,7 @@ def validate_keepalives(original, host, admission, tail_digest, last):
         inputs = original_inputs(frame)
         row = signed_packet(admission, 1, frame, inputs + b'\x01\x01')
         carriers = [row, *([keepalive] * repeats)]
-        require(sent[index], {'carriers': carriers}, phase + ' host carriers')
+        require(sent[index], {'carriers': carriers, 'fence': fence}, phase + ' host carriers')
         confirmed = sent[index].get('confirmed_frame')
         if type(confirmed) is not int or not frame <= confirmed < END_FRAME or (expiry and confirmed != END_FRAME - 1):
             raise ValueError(phase + ' lacks hosted confirmation')
@@ -75,9 +76,10 @@ def validate_keepalives(original, host, admission, tail_digest, last):
             'state': canonical(PAUSED_FRAME if expiry else 0), 'frontier': HELD_ROW - 1 if expiry else frame - 1,
         }, phase + ' received carriers')
         require(held, {'retained': [keepalive, row], 'queued': 2, 'queued_bytes': 164}, phase + ' retained FIFO')
+        require(held.get('fence'), {'sender': admission['host'], 'wire': fence, 'receive_code': INVALID_ENVELOPE}, phase + ' ingress fence')
         if expiry:
             require(held, {'liveness_us': last}, phase + ' original liveness')
-            require(original, {'queued_after_expiry': 0}, phase + ' discarded ingress')
+            require(original, {'queued_after_expiry': 0, 'bytes_after_expiry': 0}, phase + ' discarded ingress')
             if hashlib.sha256(bytes.fromhex(row)).hexdigest() != tail_digest:
                 raise ValueError(phase + ' does not carry the original late row')
             continue

@@ -380,7 +380,8 @@ Add `--browser-fault lifecycle` with `--browser-viewer` to exercise two
 successive rooms on the same owned SignalFish server. The first host confirms
 48 original rows and publishes authenticated END. After admission, the viewer
 holds relay service while its SDK receives row zero and one keepalive, then row
-one and four copies of the same keepalive. Each hold retains one keepalive
+one and four copies of the same keepalive. A marker on the same socket closes
+each receive window without entering the spectator queue. Each hold retains one keepalive
 ahead of the original row. Service drains both packets and the viewer later checks
 the confirmed input bytes, statuses and canonical state for both frames.
 
