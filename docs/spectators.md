@@ -630,7 +630,9 @@ succeeds; continuous heartbeats cannot keep an eligible original row waiting for
 Authenticated late rows that playback already consumed and the bounded ring evicted
 are discarded without reporting peer failure or refreshing host liveness. Retained
 conflicting rows and malformed past or current rows keep their validation errors.
-Capacity overflow ends playback explicitly and releases retained packets.
+An authenticated keepalive identical to one already queued uses the existing slot.
+Its liveness observation occurs when the queued packet is serviced, subject to the
+existing expiry deadline. Capacity overflow ends playback and releases retained packets.
 SDK frame and buffer limits must keep fitting the agreed packet ceiling, including
 128 bytes of inbound framing allowance. An incompatible runtime change retires playback with `TOO_LARGE` before queued history is delivered.
 Viewer connection loss, room or identity changes, and stream replacement retire

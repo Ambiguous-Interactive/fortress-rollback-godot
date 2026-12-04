@@ -223,12 +223,12 @@ EXPECTED['res://tests/unit/test_replay_viewer.gd'].update({
 EXPECTED['res://tests/unit/test_signalfish_relay.gd'] = {
     'golden', 'negotiation', 'pressure', 'atomic', 'ingress', 'receive_budget', 'fences', 'overflow', 'traffic',
     'sdk_socket_budget', 'web_socket_budget', 'poll_pressure_causes', 'addressed_plan', 'addressed_gdscript', 'addressed_wire_caps',
-    'addressed_fences', 'addressed_reentry', 'addressed_replans'}
+    'addressed_fences', 'addressed_reentry', 'addressed_replans', 'setup_ownership'}
 EXPECTED['res://tests/unit/test_signalfish_spectator_relay.gd'] = {
     'startup', 'playback', 'refusal', 'queue_pressure', 'expiry', 'lifetimes', 'configuration', 'busy',
     'blocked_liveness', 'retained_callbacks', 'busy_deadline', 'control_retry', 'control_invalid',
     'control_lifetime', 'control_expiry', 'control_busy', 'control_row_pressure', 'reordered_recovery',
-    'heartbeat_fairness', 'clean_tail_retries', 'post_completion', 'terminal_failures', 'getter_lifetime', 'configure_lifetime', 'obsolete_rows'}
+    'heartbeat_fairness', 'heartbeat_burst', 'clean_tail_retries', 'post_completion', 'terminal_failures', 'getter_lifetime', 'configure_lifetime', 'obsolete_rows'}
 EXPECTED['res://tests/unit/test_signalfish_spectator_host.gd'] = {
     'startup', 'canonical_playback', 'corrected_drop_history', 'pressure', 'lifetimes', 'configuration', 'reentry', 'history_loss', 'player_coexistence', 'active_requests',
     'fair_liveness', 'finish_retry', 'callback_lifetimes', 'setup_callbacks', 'web_socket_budget'}
