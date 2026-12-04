@@ -47,7 +47,8 @@ def read_scenario(path):
 
 def replay_source(binary, submitted, scenario, output, name, *, source_revision, log_label='rust', phase=nullcontext):
     results = []
-    contents = submitted.read_text(encoding='utf-8')
+    with phase('comparison_validation'):
+        contents = submitted.read_text(encoding='utf-8')
     for repeat in (1, 2):
         with phase('upstream_subprocess'):
             stdout, stderr = execute([str(binary)], output / f'{name}-{log_label}-{repeat}.log', contents)
@@ -63,9 +64,10 @@ def replay_source(binary, submitted, scenario, output, name, *, source_revision,
     # The raw codec verifier needs the complete packets and their producer and
     # delivery order. Callback bytes and metrics were checked above and would
     # push a full eight-peer trace past the raw verifier's stdin limit.
-    trace = results[0]
-    raw_input = dict(trace, records=[{'outgoing': record['outgoing']} for record in trace['records']])
-    raw_text = json.dumps(raw_input, separators=(',', ':'))
+    with phase('comparison_validation'):
+        trace = results[0]
+        raw_input = dict(trace, records=[{'outgoing': record['outgoing']} for record in trace['records']])
+        raw_text = json.dumps(raw_input, separators=(',', ':'))
     with phase('upstream_subprocess'):
         verified, stderr = execute([str(binary), '--validate-trace'], output / f'{name}-raw-validate.log', raw_text)
     with phase('comparison_validation'):
@@ -74,7 +76,8 @@ def replay_source(binary, submitted, scenario, output, name, *, source_revision,
                 or validation['complete'] is not True or type(validation['packets']) is not int
                 or validation['packets'] != len(results[0]['packets'])):
             raise ValueError('raw compression validator completion')
-    (output / f'{name}-source.json').write_text(json.dumps(results[0], indent=2) + '\n', encoding='utf-8')
+    with phase('evidence_publication'):
+        (output / f'{name}-source.json').write_text(json.dumps(results[0], indent=2) + '\n', encoding='utf-8')
     return results[0]
 
 

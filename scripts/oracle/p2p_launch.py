@@ -766,7 +766,7 @@ def run(args, wrap_only, artifact=None):
     if needs_planner:
         require_unchanged('fleet planner executable', fleet_identity, executable_identity(fleet_binary))
     publication = failure_receipt if control else receipt
-    publication.write_text(json.dumps({'format': 1, 'complete': True, 'passed': not control,
+    receipt_text = json.dumps({'format': 1, 'complete': True, 'passed': not control,
         'upstream_revision': source_revision, 'upstream_archive_sha256': manifest['sources']['fortress']['archive']['digest'],
         'manifest_sha256': digest(ROOT / 'docs/reference/pins.json'), 'upstream_source_sha256': upstream_hashes,
         'upstream_lock_sha256': upstream_hashes['Cargo.lock'],
@@ -778,22 +778,32 @@ def run(args, wrap_only, artifact=None):
         'binary_identity': binary_identity, 'execution_identities_unchanged': True,
         'cargo': cargo_version.strip(), 'rustc': rust_version.strip(), 'default_features': False, 'features': [],
         'mesh_only': mesh_part is not None, 'mesh_part': mesh_part, 'includes_lifecycle_partition': wrap_only and args.include_lifecycle,
-        'wrap_part': wrap_part, 'process_controls': process_evidence, 'cases': evidence}, indent=2) + '\n')
-    if include_fleet:
-        p2p_fleet.report(evidence[0])
+        'wrap_part': wrap_part, 'process_controls': process_evidence, 'cases': evidence}, indent=2) + '\n'
     if include_pressure:
+        receipt_bytes = receipt_text.encode('utf-8')
+        publication.write_bytes(receipt_bytes)
         finished = monotonic_ns()
+        launcher_wall_us = (finished - started) // 1000
+        receipt_generation_us = (finished - receipt_started) // 1000
         runner_keys = ('RUNNER_OS', 'RUNNER_ARCH', 'ImageOS', 'ImageVersion', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_JOB')
         timing = {
-            'format': 1, 'argv': [sys.executable, *sys.argv], 'commit': identity['commit'], 'engine': engine_version.strip(),
-            'runner': {key: os.environ[key] for key in runner_keys if key in os.environ}, 'case_jobs': args.case_jobs,
-            'receipt_sha256': digest(publication), 'launcher_wall_us': (finished - started) // 1000,
-            'receipt_generation_us': (finished - receipt_started) // 1000, 'qualification': pressure_timing,
+            'format': 1, 'commit': identity['commit'], 'engine': engine_version.strip(),
+            'invocation': {'mode': 'wide-pressure', 'godot': str(args.godot), 'engine_path': str(engine),
+                           'offline': args.offline, 'case_jobs': args.case_jobs, 'output': str(args.output.resolve())},
+            'runner': {key: os.environ[key] for key in runner_keys if key in os.environ},
+            'subprocess_scope': 'Owned execution, output capture, and log publication',
+            'receipt_sha256': hashlib.sha256(receipt_bytes).hexdigest(), 'launcher_wall_us': launcher_wall_us,
+            'receipt_generation_us': receipt_generation_us, 'qualification': pressure_timing,
+            'launcher_other_us': launcher_wall_us - receipt_generation_us - pressure_timing['wall_us'],
         }
         temporary_timing_path = timing_path.with_suffix('.json.tmp')
         temporary_timing_path.write_text(json.dumps(timing, indent=2) + '\n', encoding='utf-8')
         temporary_timing_path.replace(timing_path)
         p2p_wide_pressure.report(evidence[0]['wide_pressure'])
+    else:
+        publication.write_text(receipt_text)
+        if include_fleet:
+            p2p_fleet.report(evidence[0])
     if control:
         print(f'Confirmed-prefix failure control: {evidence[0]["diagnostic"]}', file=sys.stderr, flush=True)
         return 1

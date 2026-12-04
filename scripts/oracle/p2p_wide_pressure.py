@@ -328,7 +328,8 @@ def qualify_case(binary, planner, engine, source_revision, output, profile, case
     name, shaped = case
     (output / f'{name}-first-divergence.json').unlink(missing_ok=True)
     path = output / f'{name}-planner-input.json'
-    planner_input_sha256 = write_json(path, {'wide_pressure': profile, 'shaped': shaped})
+    with phase('evidence_publication'):
+        planner_input_sha256 = write_json(path, {'wide_pressure': profile, 'shaped': shaped})
     plan, observed, evidence = qualify_plan(binary, planner, engine, path.read_text(encoding='utf-8'),
                                             partial(confirmed_history, profile=profile), source_revision, output, name, phase=phase)
     with phase('comparison_validation'):
@@ -340,10 +341,11 @@ def qualify_case(binary, planner, engine, source_revision, output, profile, case
             evidence['recovery'] = recovered = recovery(plan, profile, rows, flights)
         control = delivery_control(name, engine, plan['trace'], observed, recovered['first_recovery_operation'], output, phase=phase)
         control_path = output / f'{name}-control-scenario.json'
-        control_input = decode_trace(control_path.read_text(encoding='utf-8'))
-        source_control = replay_source(binary, control_path, control_input, output, f'{name}-control', source_revision=source_revision, phase=phase)
-        actual_control = decode_trace((output / f'{name}-control-godot.json').read_text(encoding='utf-8'))
         with phase('comparison_validation'):
+            control_input = decode_trace(control_path.read_text(encoding='utf-8'))
+        source_control = replay_source(binary, control_path, control_input, output, f'{name}-control', source_revision=source_revision, phase=phase)
+        with phase('comparison_validation'):
+            actual_control = decode_trace((output / f'{name}-control-godot.json').read_text(encoding='utf-8'))
             compare(actual_control, source_control, control_input, source_revision=source_revision)
             evidence['control'] = dict(control, diagnostic=f"operation {control['operation']}: confirmed_frame mismatch")
             operations = observed['scenario']['operations']
@@ -357,12 +359,14 @@ def qualify_case(binary, planner, engine, source_revision, output, profile, case
                 'post_wrap_delivery': confirmation_control(observed, profile, post_wrap, recovered['missing_frame']),
             }
     else:
-        heal = plan['wide_pressure']['heal']['operation']
-        recipient = profile['bandwidth']['to']
-        evidence['confirmation_before_heal'] = next(
-            record['confirmed_frame'] for record in reversed(plan['trace']['records'][:heal]) if record['peer'] == recipient
-        )
-    return evidence, rows, {'wall_us': (monotonic_ns() - start) // 1000, 'phases': phases}
+        with phase('comparison_validation'):
+            heal = plan['wide_pressure']['heal']['operation']
+            recipient = profile['bandwidth']['to']
+            evidence['confirmation_before_heal'] = next(
+                record['confirmed_frame'] for record in reversed(plan['trace']['records'][:heal]) if record['peer'] == recipient
+            )
+    wall_us = (monotonic_ns() - start) // 1000
+    return evidence, rows, {'wall_us': wall_us, 'other_us': wall_us - sum(item['wall_us'] for item in phases.values()), 'phases': phases}
 
 
 def qualify(binary, planner, engine, source_revision, output, jobs):

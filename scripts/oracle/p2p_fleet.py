@@ -130,14 +130,16 @@ def operation_observation(trace, index):
 
 def delivery_control(name, engine, expected, actual, recovery_operation, output, *, phase=nullcontext):
     """Replace the first recovered delivery with a poll at the same recipient and time."""
-    prefix = deepcopy(expected['scenario'])
-    prefix['operations'] = prefix['operations'][:recovery_operation + 1]
-    delivery = prefix['operations'][-1]
-    recipient = expected['packets'][delivery['packet']]['to']
-    replacement = {'kind': 'poll', 'peer': recipient, 'now_us': delivery['now_us']}
-    prefix['operations'][-1] = replacement
+    with phase('comparison_validation'):
+        prefix = deepcopy(expected['scenario'])
+        prefix['operations'] = prefix['operations'][:recovery_operation + 1]
+        delivery = prefix['operations'][-1]
+        recipient = expected['packets'][delivery['packet']]['to']
+        replacement = {'kind': 'poll', 'peer': recipient, 'now_us': delivery['now_us']}
+        prefix['operations'][-1] = replacement
     submitted = output / f'{name}-control-scenario.json'
-    scenario_sha256 = write_json(submitted, prefix)
+    with phase('evidence_publication'):
+        scenario_sha256 = write_json(submitted, prefix)
     with phase('comparison_validation'):
         unmodified = normalize(actual)
     observations = []
@@ -161,7 +163,8 @@ def delivery_control(name, engine, expected, actual, recovery_operation, output,
         if (after['confirmed_frame'] >= before['confirmed_frame'] or after['outgoing'] or len(sent) != 1
                 or sent[0]['semantic']['kind'] != 'input_ack'):
             raise ValueError(f'fleet control expected a changed confirmation and acknowledgement at operation {recovery_operation}')
-    observed_sha256 = write_json(output / f'{name}-control-godot.json', observations[0])
+    with phase('evidence_publication'):
+        observed_sha256 = write_json(output / f'{name}-control-godot.json', observations[0])
     return {'operation': recovery_operation, 'original': delivery, 'replacement': replacement,
             'different_fields': fields, 'original_record': before, 'observed_record': after,
             'scenario_sha256': scenario_sha256, 'observed_sha256': observed_sha256, 'fresh_process_repeat_equal': True}
@@ -199,7 +202,8 @@ def qualify_plan(binary, planner, engine, planner_input, confirmed_rows, source_
     expected = plan['trace']
     scenario = expected['scenario']
     submitted = output / f'{name}-scenario.json'
-    scenario_sha256 = write_json(submitted, scenario)
+    with phase('evidence_publication'):
+        scenario_sha256 = write_json(submitted, scenario)
     replayed = replay_source(binary, submitted, scenario, output, name, source_revision=source_revision, phase=phase)
     with phase('comparison_validation'):
         if replayed != expected:
@@ -221,9 +225,11 @@ def qualify_plan(binary, planner, engine, planner_input, confirmed_rows, source_
         rows = confirmed_rows(replayed)
         if confirmed_rows(observed[0]) != rows:
             raise ValueError('fleet canonical confirmed rows disagree')
-    actual_sha256 = write_json(output / f'{name}-godot.json', observed[0])
-    confirmed_sha256 = write_json(output / f'{name}-confirmed.json', rows)
-    evidence = {'name': name, 'scenario_sha256': scenario_sha256, 'source_sha256': digest(output / f'{name}-source.json'),
+    with phase('evidence_publication'):
+        actual_sha256 = write_json(output / f'{name}-godot.json', observed[0])
+        confirmed_sha256 = write_json(output / f'{name}-confirmed.json', rows)
+        source_sha256 = digest(output / f'{name}-source.json')
+    evidence = {'name': name, 'scenario_sha256': scenario_sha256, 'source_sha256': source_sha256,
                 'actual_sha256': actual_sha256, 'confirmed_rows_sha256': confirmed_sha256, 'confirmed_rows': len(rows),
                 'events': plan['events'], 'network': plan['network'], 'operations': len(scenario['operations']), 'packets': len(expected['packets']),
                 'fresh_process_repeat_equal': True}
