@@ -328,8 +328,9 @@ class HostSensitiveLauncherTest(unittest.TestCase):
     locks the call, the bounded wait and the lease name into the source.
     """
 
+    # The WebRTC entry point also owns the lease for run_online().
     LEASED = ('scripts/reference/signalfish_live_probe.py', 'scripts/reference/signalfish_webrtc_probe.py',
-              'scripts/reference/ownership_probes.py', 'scripts/reference/online_example_probe.py')
+              'scripts/reference/ownership_probes.py')
 
     @staticmethod
     def _calls(source, attribute):
@@ -373,12 +374,14 @@ class HostSensitiveLauncherTest(unittest.TestCase):
         # version validation in the transport witness.
         source = (SCRIPTS.parent / 'scripts/reference/signalfish_webrtc_probe.py').read_text(encoding='utf-8')
         tree = ast.parse(source)
-        acquire = self._calls(source, 'acquire_when_free')[0]
+        acquisitions = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+                        and isinstance(node.func, ast.Name) and node.func.id == 'acquire_host']
         rejections = [node for node in ast.walk(tree) if isinstance(node, ast.Raise)
                       and isinstance(node.exc, ast.Call) and isinstance(node.exc.func, ast.Name) and node.exc.func.id == 'ValueError'
                       and any(isinstance(arg, ast.Constant) and 'pinned engine versions' in str(arg.value) for arg in node.exc.args)]
         self.assertEqual(len(rejections), 1, 'the version rejection stays in the transport witness')
-        self.assertLess(rejections[0].lineno, acquire.lineno, 'the version check must run before the host wait')
+        self.assertTrue(acquisitions, 'the witness must call the lease helper')
+        self.assertLess(rejections[0].lineno, min(node.lineno for node in acquisitions), 'the version check must run before the host wait')
 
 
 
