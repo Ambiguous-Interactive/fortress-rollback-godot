@@ -327,8 +327,10 @@ func _on_binary(from_uuid: String, encoding: int, bytes: PackedByteArray) -> voi
 	if not Stream.tag_matches(bytes, _stream._key):
 		_reject(Code.INVALID_ENVELOPE)
 		return
-	# Exact queued keepalive retries carry no additional state or observation time.
-	if bytes[5] == Stream.KEEPALIVE and bytes.size() == Stream.HEADER_BYTES and _received.has(bytes):
+	var kind: int = bytes[5]
+	# Pending copies share one service time and, for OFFER, one ACCEPT.
+	var repeatable_control: bool = (kind == Stream.KEEPALIVE and bytes.size() == Stream.HEADER_BYTES) or (kind == Stream.OFFER and bytes.size() == Stream.NEGOTIATION_BYTES)
+	if repeatable_control and _received.has(bytes):
 		_last_receive = Code.OK
 		return
 	if _received.size() >= _options.max_received_packets or bytes.size() > _options.max_received_bytes - _received_bytes:
@@ -337,7 +339,7 @@ func _on_binary(from_uuid: String, encoding: int, bytes: PackedByteArray) -> voi
 		_stop_owned_viewer()
 		return
 	# Repeated heartbeats must yield to queued history after one liveness bypass.
-	if bytes[5] == Stream.KEEPALIVE and _can_prioritize_keepalive:
+	if kind == Stream.KEEPALIVE and _can_prioritize_keepalive:
 		_received.push_front(bytes.duplicate())
 		_receive_cursor = 0
 		_can_prioritize_keepalive = false

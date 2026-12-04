@@ -537,6 +537,13 @@ public hosting and WAN/NAT/TURN remain unverified release gates under
 The harness can reuse verified tool archives; none of that development cache enters the
 installed project or its fresh engine user directories.
 
+Replace `--online-example` with `--online-replay-interruption` to run only the
+paired Finish replay check. Both rooms hold original remote inputs and use the
+shipped Finish replay control. One releases the held packets and captures the
+final-state checksum. The other closes the recorder's signaling socket and
+verifies, before Leave, that the download contains the same confirmed bytes
+observed while capture was pending.
+
 Replace `--online-example` with `--online-wide-mesh` to exercise four- and
 eight-player GDScript WebRTC rooms. It uses the shipped create, join and ready
 controls in separate Chromium contexts. The witness closes one unreliable

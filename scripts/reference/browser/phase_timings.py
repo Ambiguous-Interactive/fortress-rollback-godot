@@ -1,5 +1,6 @@
 """Summarize wall clocks without conflating parallel labels with their rooms."""
 
+from contextlib import ExitStack, contextmanager
 import time
 
 
@@ -8,6 +9,39 @@ ROOM_PHASES = ('page_startup_us', 'session_setup_us', 'gameplay_us', 'teardown_u
 
 def elapsed_us(start):
     return (time.monotonic_ns() - start) // 1000
+
+
+class SpectatorCellClock:
+    """Account for the full cell by rounding shared interval boundaries."""
+
+    PHASES = ('cell_setup_us', 'input_verification_us', 'source_staging_us', 'browser_tool_preparation_us',
+              'export_preparation_us', 'server_startup_us', 'browser_execution_us', 'cleanup_us', 'receipt_preparation_us')
+
+    def __init__(self):
+        self._started = time.monotonic_ns()
+        self._boundary_us = 0
+        self._phase = 'cell_setup_us'
+        self._durations = dict.fromkeys(self.PHASES, 0)
+
+    def enter(self, phase):
+        boundary_us = elapsed_us(self._started)
+        self._durations[self._phase] += boundary_us - self._boundary_us
+        self._boundary_us = boundary_us
+        self._phase = phase
+
+    def finish(self):
+        wall = elapsed_us(self._started)
+        phases = self._durations.copy()
+        phases[self._phase] += wall - self._boundary_us
+        return {'witness_wall_us': wall, 'cell_phase_us': phases, 'export_preparation_us': phases['export_preparation_us']}
+
+    @contextmanager
+    def cleanup_scope(self):
+        with ExitStack() as owned:
+            try:
+                yield owned
+            finally:
+                self.enter('cleanup_us')
 
 
 def duration(value):

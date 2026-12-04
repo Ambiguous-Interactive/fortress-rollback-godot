@@ -219,7 +219,7 @@ The disabled-fallback watchdog control has label wall time only. Its room
 sum is null, and `label_waves.unmeasured_room_labels` names the omitted label.
 An all-unmeasured wave also reports a null room sum.
 
-Each spectator cell publishes its own `export_preparation_us`,
+Each spectator cell publishes its own `cell_phase_us`,
 `witness_wall_us` and `result.phase_timings`. Each lane binds its six cell
 receipts by digest and reports wall and CPU time for the selected width.
 The lifecycle cell reports two ordered rooms, expiry and restart, with a
@@ -243,7 +243,7 @@ outside export work stays in the enclosing wall.
 jq '{executed: [.executed[] | {engine, export_preparation_us, label_waves}],
      labels: [.records[] | {label: .command[4], label_wall_us, summed_room_us, phases: .result.phase_timings}]}' \
   .cache/reference/results/signalfish-webrtc/signalfish-webrtc.json
-jq -s 'map({browser_fault, negative_control, export_preparation_us, witness_wall_us, phases: .result.phase_timings})' \
+jq -s 'map({browser_fault, negative_control, cell_phase_us, witness_wall_us, phases: .result.phase_timings})' \
   .cache/reference/results/spectator-browser-4.3-*/spectator-live.json
 ```
 
@@ -473,9 +473,34 @@ The full-workflow runner budget and merge-candidate latency remain in
 [#148](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/148)
 and [#451](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/451).
 
-The unclassified cell time still includes source and tool verification,
-server startup and cleanup. [#634](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/634)
-tracks a disjoint breakdown before sharing those operations across cells.
+The cell clock covers the pending receipt, input and tool verification,
+source staging, import and export, service startup, browser execution,
+cleanup and receipt preparation. It stops before the final atomic receipt
+write. Its disjoint buckets in `cell_phase_us` sum exactly to
+`witness_wall_us`. The top-level `export_preparation_us` counts Godot
+project setup, import and export. Staging and verification have their own
+buckets. The existing browser-process wall in `result.phase_timings.wall_us`
+is part of `browser_execution_us`.
+
+Compare the widths on the same runner for each pin. Dispatch twice from the
+same commit and reverse the width order. The workflow installs and verifies
+the browser, templates, editor and Playwright install before either timed
+lane. The comparison receipt records these inputs and the runner class.
+Each cell still verifies
+its own tool and source inventories. The comparison checks both lane receipts,
+all six verdict digests, and matching sources, tools and staged proof inventories.
+
+```sh
+gh workflow run reference-baseline.yml --ref "$ref" -f admission_compare=true
+gh workflow run reference-baseline.yml --ref "$ref" -f admission_compare=true -f admission_paired_first=true
+jq '{checkout, version, width_order, widths: (.widths | map_values(
+      {wall_us, summed_cell_us, summed_cell_phase_us, cpu_us, peak_live_pages}))}' spectator-admission-comparison.json
+```
+
+Read `wall_us` as the critical path for the lane and `summed_cell_us` as
+work across all cells. Parallel cell intervals can overlap. Compare both
+measures and the phase sums before choosing between candidate optimizations.
+[#634](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/634)
 
 ## Chromium transport lane balance
 

@@ -139,12 +139,12 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
             self.assertEqual([name for name in names if (out / name).exists()], [])
             self.assertEqual(keep.read_text(), 'other tool\n')
 
-    def test_focused_plan_receipts_cannot_replace_the_full_online_receipt(self):
+    def test_focused_receipts_cannot_replace_the_full_online_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             full = output / 'online-example.json'
             full.write_text('{"passed": true}\n')
-            for mode in ('online-replans', 'online-promotion', 'online-wide-mesh'):
+            for mode in ('online-replans', 'online-promotion', 'online-wide-mesh', 'online-replay-interruption'):
                 for flags in ([f'--{mode}'], ['--online-example', f'--{mode}']):
                     with self.subTest(flags=flags), patch.object(sys, 'argv', ['probe', '--output', directory, *flags]), patch('sys.stderr', new=io.StringIO()):
                         with self.assertRaises(SystemExit) as exit_error:

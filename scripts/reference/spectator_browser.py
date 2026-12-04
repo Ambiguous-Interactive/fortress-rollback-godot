@@ -19,7 +19,7 @@ from godot_smoke import run
 from signalfish_probe import inventory
 from spectator_lifecycle import LIFECYCLE, validate_boundaries
 from spectator_membership import MEMBERSHIP_LOG
-from browser.phase_timings import browser_walls, duration, elapsed_us
+from browser.phase_timings import browser_walls, duration
 from browser.webrtc_import import freeze_after_import
 
 FILES = ['spectator_browser_scene.gd', 'spectator_browser_host.gd', 'spectator_browser_player.gd',
@@ -36,7 +36,8 @@ def browser_archives(data, version, arch, offline):
     return templates, browser
 
 
-def prepare(project, engine, version, data, arch, offline, output, authored_paths, authored_before, evidence, *, cancel=None):
+def prepare(project, engine, version, data, arch, offline, output, authored_paths, authored_before, evidence, clock, *, cancel=None):
+    clock.enter('browser_tool_preparation_us')
     templates, browser_archive = browser_archives(data, version, arch, offline)
     environment = os.environ.copy()
     environment['XDG_CACHE_HOME'] = str(project / 'engine-cache')
@@ -56,6 +57,7 @@ def prepare(project, engine, version, data, arch, offline, output, authored_path
     prepare_zip(browser_archive, browser_dir)
     environment['FORTRESS_CHROMIUM_EXECUTABLE'] = str(browser_dir / data['browser']['chromium_executables'][arch])
     environment['FORTRESS_PLAYWRIGHT_PACKAGE'] = str(CACHE / 'browser/node_modules/@playwright/test')
+    clock.enter('input_verification_us')
     registry = CACHE / 'browser/node_modules/playwright-core/browsers.json'
     if digest(registry) != data['browser']['browser_registry_sha256']:
         raise ValueError('spectator Playwright registry differs from pin')
@@ -67,7 +69,7 @@ def prepare(project, engine, version, data, arch, offline, output, authored_path
         ('playwright_test', '@playwright/test'), ('playwright', 'playwright'), ('playwright_core', 'playwright-core'))})
     environment['FORTRESS_NODE_EXECUTABLE'] = str(tools['node'])
     tool_inventory = evidence['browser_tools'] = inventory(tools)
-    export_started = time.monotonic_ns()
+    clock.enter('export_preparation_us')
     (project / 'project.godot').write_text('config_version=5\n[application]\nrun/main_scene="res://main.tscn"\n'
                                          '[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
     (project / 'main.tscn').write_text('[gd_scene load_steps=2 format=3]\n'
@@ -79,12 +81,14 @@ def prepare(project, engine, version, data, arch, offline, output, authored_path
         (project / extracted / '.gdignore').write_text('')
     base = [str(engine), '--headless', '--path', str(project)]
     run(base + ['--editor', '--import', '--quit'], environment, output / 'browser-import.log', cancel=cancel)
+    clock.enter('input_verification_us')
     imported = freeze_after_import(authored_paths, authored_before)
+    clock.enter('export_preparation_us')
     exported = project / 'export'
     exported.mkdir()
     run(base + ['--export-release', 'Web', str(exported / 'index.html')], environment, output / 'browser-export.log', cancel=cancel)
+    clock.enter('input_verification_us')
     verified_sources = inventory(authored_paths)
-    evidence['export_preparation_us'] += elapsed_us(export_started)
     if imported != verified_sources or tool_inventory != inventory(tools):
         raise ValueError('exported spectator authored sources or tools changed during import/export')
     return exported, environment, tools

@@ -697,8 +697,9 @@ viewer. The sender is supplied for each poll and is not retained by the adapter.
 
 Transport acceptance does not prove host receipt. The separate control path must
 deliver the authenticated bytes to `publisher.receive_accept()` before that
-publisher emits rows. If an accepted packet is lost afterward, retransmit the
-host's OFFER: each repeated valid OFFER stages the same acceptance again.
+publisher emits rows. If an accepted packet is lost afterward, the next valid
+OFFER stages the same acceptance again. Identical offers already waiting in the
+receive queue share one slot and one service time.
 The adapter never sends through the SDK spectator role or assumes host agreement.
 The native and [exported Chromium room](reference/spectator-relay-qualification.md#exported-chromium-spectator-room)
 witnesses provision initial state and return acceptance through a bounded loopback

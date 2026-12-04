@@ -511,11 +511,20 @@ func _busy_deadline(context: RefCounted) -> void:
 		fixture.relay.detach()
 
 
-# Value: protects=owned ACCEPT retries; fails_when=refusal loses bytes or invents host receipt; why_new=first control handoff; seam=caller transport
+# Value: protects=owned ACCEPT retries; fails_when=duplicate queued offers overflow or refusal loses bytes; seam=SDK signals and caller transport
 func _control_retry(context: RefCounted) -> void:
-	var fixture: Dictionary = _fixture(context, false)
-	_emit(fixture, fixture.publisher.encode_offer())
-	context.equal(fixture.relay.poll(1).code, Relay.Code.OK, "control sender is optional")
+	var fixture: Dictionary = _fixture(context, false, 1, 1)
+	var offer: PackedByteArray = fixture.publisher.encode_offer()
+	for _retry: int in 3:
+		_emit(fixture, offer)
+	context.equal(fixture.relay.status().received_packets, 1, "queued offer retries share one slot")
+	context.equal(fixture.relay.status().received_bytes, offer.size(), "only the pending offer is charged")
+	var first: Relay.Types.Result = fixture.relay.poll(1)
+	context.equal(first.code, Relay.Code.OK, "control sender is optional")
+	if first.code != Relay.Code.OK:
+		fixture.relay.detach()
+		return
+	context.equal(first.received, 1, "the original offer is serviced once")
 	context.equal(fixture.relay.status().accept_pending, true, "offer stages bounded authenticated acceptance")
 	var expected: PackedByteArray = fixture.stream.encode_accept()
 	for refusal: int in [ERR_BUSY, ERR_OUT_OF_MEMORY]:
@@ -536,12 +545,23 @@ func _control_retry(context: RefCounted) -> void:
 	context.equal(fixture.publisher.prepare_packet().code, Types.Code.NOT_SYNCHRONIZED, "transport acceptance alone is not host receipt")
 	context.equal(fixture.relay.poll(4, accept).code, Relay.Code.OK, "accepted control is not resent without another offer")
 	context.equal(delivered.size(), 1, "one send per pending offer")
-	context.equal(fixture.publisher.receive_accept(delivered[0]), Types.Code.OK, "actual authenticated host receipt completes agreement")
-	_emit(fixture, fixture.publisher.encode_offer())
+	for _retry: int in 3:
+		_emit(fixture, offer)
 	context.equal(fixture.relay.poll(5, accept).code, Relay.Code.OK, "lost-delivery recovery can repeat an offer")
-	context.equal(delivered.size(), 2, "repeated offer resends one acceptance")
+	context.equal(delivered.size(), 2, "repeated offers resend one acceptance")
 	context.equal(delivered[1], expected, "offer retry has identical agreement bytes")
+	context.equal(fixture.publisher.receive_accept(delivered[0]), Types.Code.OK, "actual authenticated host receipt completes agreement")
 	fixture.relay.detach()
+
+	var conflict: Dictionary = _fixture(context, false, 2, 2)
+	_emit(conflict, offer)
+	_emit(conflict, StreamFixture.new()._legacy_offer())
+	_emit(conflict, offer)
+	context.equal(conflict.relay.status().received_packets, 2, "a distinct authenticated offer keeps its slot")
+	var result: Relay.Types.Result = conflict.relay.poll(1)
+	context.equal(result.received, 1, "only the original agreement is accepted")
+	context.equal(result.peer_code, Types.Code.PROTOCOL_FAILED, "the conflicting agreement still terminates the viewer")
+	conflict.relay.detach()
 
 
 func _control_invalid(context: RefCounted) -> void:
@@ -601,7 +621,8 @@ func _control_expiry(context: RefCounted) -> void:
 		calls[0] += 1
 		return ERR_BUSY
 	context.equal(fixture.relay.poll(100, sender).code, Relay.Code.BACKPRESSURE, "control can retry just before host deadline")
-	context.equal(fixture.relay.poll(101, sender).code, Relay.Code.PEER_FAILURE, "deadline equality beats pending acceptance")
+	_emit(fixture, fixture.publisher.encode_offer())
+	context.equal(fixture.relay.poll(101, sender).code, Relay.Code.PEER_FAILURE, "deadline equality beats pending offer and acceptance")
 	context.equal(calls[0], 1, "expired acceptance never reaches control callback")
 	context.equal(fixture.relay.status().accept_pending, false, "expiry releases acceptance")
 	fixture.relay.detach()
