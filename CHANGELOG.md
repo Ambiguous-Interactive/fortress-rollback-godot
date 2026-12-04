@@ -52,6 +52,8 @@
 
 ### Fixed
 
+- Refuse SignalFish relay setup when the server's MessagePack limit is too small for the configured packets. [Relay guide](docs/signalfish-relay.md)
+
 - Keep spectator playback running when identical queued history rows or end markers arrive again. [Spectator guide](docs/spectators.md)
 
 - Keep an online match playing after its replay recording limit. The recorded prefix remains downloadable. [Recording guide](docs/online-example.md#record-and-download-a-replay)

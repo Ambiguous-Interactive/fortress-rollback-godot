@@ -65,6 +65,10 @@ when the SDK or server advertises a smaller cap.
 
 The adapter checks SDK outbound/inbound caps and the server's advertised maximum
 outbound message size. It reserves 128 bytes for the pinned SDK's server envelope.
+If the server advertises a MessagePack payload limit, configure
+`max_packet_bytes` so it and the 57-byte Fortress envelope fit that limit.
+The server strips the outer carrier before applying this payload limit.
+The SDK frame and socket limits still include the carrier.
 The socket budget must fit at least one maximum application envelope. A valid
 SDK receive budget is 1–4,096 packets per SDK poll. Production WebSocket polling
 uses that SDK limit; injected transports must enforce their own equivalent bound.
