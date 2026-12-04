@@ -20,8 +20,11 @@ test('wide mesh attributes retransmissions to the exact carrier taken from the S
   const gate = { repairCarriers: [first, retry] };
   const sandbox = vm.createContext({ window: { fortressRelayReconnect: gate, WebSocket: class {} }, RTCPeerConnection: class {} });
   vm.runInContext(`(${instrumentWideMesh.toString()})(8, true, true)`, sandbox);
-  sandbox.window.fortressWideMesh.repairOrder = 2;
-  sandbox.window.fortressWideMesh.recordRelayRepair(wire, '04', first.carrier, true);
+  const probe = sandbox.window.fortressWideMesh;
+  probe.repairOrder = 2;
+  assert.throws(() => probe.recordRelayRepair(wire, '04', '0125', true), /does not identify one private carrier/);
+  assert.equal(gate.repairRelay, undefined);
+  probe.recordRelayRepair(wire, '04', first.carrier, true);
   assert.equal(gate.repairRelay.carrier, first.carrier);
   assert.equal(gate.repairRelay.seq, '23');
   assert.equal(gate.repairRelay.accepted.order, 3);

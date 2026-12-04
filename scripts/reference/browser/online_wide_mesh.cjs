@@ -179,13 +179,17 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
     const page = pages[index];
     const requireCorrection = index === correction.index;
     const confirmed = Math.max(24, before[index].confirmed + 12, requireCorrection ? correction.predicted + 1 : 0);
-    return wait(page, expected => window.fortressWideMesh.original.readyState === expected.channel
-      && window.fortressOnline.confirmed >= expected.confirmed
-      && (!expected.requireCorrection || (window.fortressOnline.restores > expected.restores
-        && (!expected.verifyCarrier || window.fortressRelayReconnect.repairRelay)
-        && (expected.channel === 'closed' || window.fortressRelayReconnect.laterRelay)))
-      && window.fortressRelayReconnect.bySender[expected.uuid.replaceAll('-', '')]
-      && window.fortressOnline.mesh_observation.relay_peers.includes(expected.uuid), 30000,
+    return wait(page, expected => {
+      const state = window.fortressOnline;
+      if (state.mesh_repair_acceptance?.accepted === false) throw new Error('first original relay repair has no matching private carrier');
+      return window.fortressWideMesh.original.readyState === expected.channel
+        && state.confirmed >= expected.confirmed
+        && (!expected.requireCorrection || (state.restores > expected.restores
+          && (!expected.verifyCarrier || window.fortressRelayReconnect.repairRelay)
+          && (expected.channel === 'closed' || window.fortressRelayReconnect.laterRelay)))
+        && window.fortressRelayReconnect.bySender[expected.uuid.replaceAll('-', '')]
+        && state.mesh_observation.relay_peers.includes(expected.uuid);
+    }, 30000,
     { uuid: before[1 - index].uuid, confirmed, restores: correction.restores, requireCorrection,
       verifyCarrier: pages.length === 2 || exactRepair, channel: silent ? 'open' : 'closed' });
   }));

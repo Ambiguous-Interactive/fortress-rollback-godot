@@ -167,20 +167,26 @@ class ObservedRelay:
 		if accepted_at_us < 0 or not repair.is_empty():
 			return
 		var missing: int = _repair_frame
+		var slot: int = _repair_slot
 		if turn_mesh:
 			missing = int(JavaScriptBridge.eval("window.fortressTurnMesh.repair?.frame ?? -1"))
 			if incoming.sender != str(JavaScriptBridge.eval("window.fortressTurnMesh.target")) or not _covers(incoming.payload, missing):
 				return
-		elif carrier.is_empty():
+			slot = _membership.slot(incoming.sender)
+		elif missing < 0 or slot < 0:
 			return
-		var slot: int = _membership.slot(incoming.sender)
 		var sample: PackedByteArray = _peer._core.retained_input(slot, missing)
-		if not sample.is_empty():
-			var wire: String = incoming.payload.hex_encode()
-			var input: String = sample.hex_encode()
-			repair = {"slot": slot, "frame": missing, "wire": wire, "input": input, "accepted": true, "at_us": accepted_at_us}
-			if not turn_mesh:
-				repair["was_absent"] = _absent_at_poll
+		if sample.is_empty():
+			return
+		var wire: String = incoming.payload.hex_encode()
+		var input: String = sample.hex_encode()
+		var accepted: bool = turn_mesh or (_absent_at_poll and not carrier.is_empty())
+		repair = {"slot": slot, "frame": missing, "wire": wire, "input": input, "accepted": accepted, "at_us": accepted_at_us}
+		if not turn_mesh:
+			# The first retained original owns the verdict even if the delivery lacks a private carrier.
+			repair["was_absent"] = _absent_at_poll
+			repair["carrier_observed"] = not carrier.is_empty()
+			if accepted:
 				JavaScriptBridge.eval("window.fortressWideMesh.recordRelayRepair(...%s)" % JSON.stringify([wire, input, carrier, _absent_at_poll]))
 
 	static func _covers(payload: PackedByteArray, frame: int) -> bool:

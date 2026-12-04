@@ -1202,7 +1202,8 @@ def validate_wide_mesh(result, count, *, silent=False, role=None):
                                 or repair.get('epoch') != epoch or repair.get('seq') != str(seq) or repair.get('envelope') != repair_envelope
                                 or accepted.get('wire') != repair_envelope[114:] or accepted.get('input') != f"{target['inputs'][missing]:02x}"
                                 or accepted.get('was_absent') is not True or adapter.get('was_absent') is not True
-                                or adapter.get('accepted') is not True or adapter.get('frame') != missing or adapter.get('slot') != target['slot']
+                                or adapter.get('accepted') is not True or adapter.get('carrier_observed') is not True
+                                or adapter.get('frame') != missing or adapter.get('slot') != target['slot']
                                 or adapter.get('wire') != accepted['wire'] or adapter.get('input') != accepted['input']):
                             raise ValueError('mesh repair carrier does not match the accepted original input')
                     elif (arrival['order'], load['order']) != (1, 2):
@@ -1304,6 +1305,8 @@ def verify_wide_mesh_controls(result, count, *, silent=False, mixed_identity=Non
              lambda sample: sample['during'][receiver]['repair_relay']['accepted'].update(wire='00')),
             ('previously_received_repair', 'does not match the accepted original input',
              lambda sample: sample['during'][receiver]['mesh_repair_acceptance'].update(was_absent=False)),
+            ('unattributed_first_repair', 'does not match the accepted original input',
+             lambda sample: sample['during'][receiver]['mesh_repair_acceptance'].update(carrier_observed=False)),
             ('missing_post_repair_fence', 'missing its post-repair direct observation fence',
              lambda sample: sample['during'][2].pop('direct_fence')),
             ('changed_corrected_state', 'lacks the corrected boundary',
