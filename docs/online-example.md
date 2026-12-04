@@ -248,6 +248,8 @@ For a final-state checksum, press **Finish replay** before leaving. This stops y
 simulation, keeps transport delivery active, and applies pending corrections without another
 input frame. Once the status says the final state was captured, download the replay and leave.
 If the match is still synchronizing, the finish request waits for the handshake.
+While capture is pending, press **Resume match** to keep playing. The recording keeps its
+confirmed inputs, and you can request a final capture again at a later frame.
 If the match ends before capture, the finish request reports the interruption and the
 confirmed recording remains available for download.
 The other player can continue sending while your final inputs settle; finishing is local,
@@ -429,9 +431,9 @@ This report has a separate versioned schema and is not an input to **Inspect dia
 
 **Back to online** returns to room setup.
 
-The viewer accepts complete online integer recordings with seed 1701 and explicitly
-identified local spectator-example recordings. Both use two players and one-byte
-inputs, up to 36,000 frames. The selected game determines its initial state,
+The viewer accepts complete online integer recordings with seed 1701 for two to eight players.
+It also accepts explicitly identified local spectator-example recordings for two players.
+Both use one-byte inputs and support up to 36,000 frames. The selected game determines its initial state,
 state callbacks and control names: spectator input shows Fire instead of Up. The file-size limit includes
 every checksum and the maximum metadata header for that full ten-minute recording.
 Other games, unknown game/addon/upstream versions, missing-input rows and invalid button bytes are rejected.
@@ -540,8 +542,9 @@ installed project or its fresh engine user directories.
 
 Replace `--online-example` with `--online-replay-interruption` to run only the
 paired Finish replay check. Both rooms hold original remote inputs and use the
-shipped Finish replay control. One releases the held packets and captures the
-final-state checksum. The other closes the recorder's signaling socket and
+shipped Finish replay control. One uses **Resume match** while the packets are still held,
+checks the same confirmed prefix, then requests Finish again. Releasing the packets
+allows it to capture the final-state checksum. The other closes the recorder's signaling socket and
 verifies, before Leave, that the download contains the same confirmed bytes
 observed while capture was pending.
 
@@ -561,6 +564,28 @@ inputs on the five unaffected pairs. A healthy control keeps TURN running and
 repairs through WebRTC. A second cut disables the receive watch and must reach
 the original protocol deadline while the affected browser connection is open.
 This fixture qualifies local UDP loss and relay recovery.
+
+Run the two-seat mixed-browser match with the pinned SDK, server and templates.
+It uses headless Chromium, headed Firefox, local STUN and the shipped GDScript
+online scene. On Ubuntu 24.04, install Xvfb, xdotool and Coturn, and prepare the
+[pinned browsers](signalfish-webrtc.md#platform-and-evidence-limits).
+
+```sh
+build=.cache/reference/results/signalfish-server-build
+server_source=".cache/reference/$(jq -er .sources.server.root docs/reference/pins.json)"
+xvfb-run -a -s '-screen 0 1920x1080x24' python3 scripts/reference/signalfish_webrtc_probe.py \
+  --online-mixed-browser --offline --server "$build/target/debug/signal-fish-server" \
+  --server-source "$server_source" --build-receipt "$build/build-receipt.json" \
+  --output .cache/reference/results/online-mixed-browser
+```
+
+The witness closes the original unreliable channel during a pending correction.
+Both seats continue on addressed relay, then use replacement direct channels
+on the same match. The receiving page observes the matching private carrier
+while the original channel is closed and before the load that repairs the input.
+Both seats match the canonical state after 40 original input rows. The receipt
+includes bounded queues and physical teardown on both Godot pins.
+The Chromium–Firefox mixed jobs also run this witness in Nightly Axes.
 
 Use `--online-promotion` to exercise server-issued relay-to-mesh promotion. The
 witness qualifies a refusal and a successful request after confirmed relay

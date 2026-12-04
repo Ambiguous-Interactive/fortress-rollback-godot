@@ -4,6 +4,8 @@
 
 ### Added
 
+- Resume an online match while a replay finish is waiting for remote inputs. [Recording guide](docs/online-example.md#record-and-download-a-replay)
+
 - Add a relay-to-mesh request for GDScript WebRTC rooms with a compatible SignalFish server. [Online guide](docs/online-example.md#request-mesh-promotion)
 
 - Add 2–8-player GDScript WebRTC rooms to the online example. [Setup guide](docs/online-example.md)

@@ -25,6 +25,7 @@ var replay_checkbox: CheckBox
 var inspect_button: Button
 var watch_button: Button
 var finish_replay_button: Button
+var resume_match_button: Button
 var replay_button: Button
 var raise_delay_button: Button
 var apply_delay_button: Button
@@ -77,6 +78,7 @@ func _ready() -> void:
 	panel.add_child(replay_checkbox)
 	panel.add_child(replay_row)
 	finish_replay_button = _button(replay_row, "Finish replay", _finish_replay)
+	resume_match_button = _button(replay_row, "Resume match", _resume_match)
 	replay_button = _button(replay_row, "Download replay", _export_replay)
 	watch_button = _button(replay_row, "Watch replay", _watch_replay)
 	var delay_row: HBoxContainer = HBoxContainer.new()
@@ -252,6 +254,7 @@ func _update_status() -> void:
 	apply_delay_button.disabled = raise_delay_button.disabled or controller.game_match.suggested_delay < 0
 	var game: Lobby.Match = controller.game_match
 	var can_finish_replay: bool = false
+	var can_resume: bool = controller.state == "playing" and game.can_resume_match()
 	watch_button.disabled = connected
 	inspect_button.disabled = connected
 	create_button.disabled = connected
@@ -320,6 +323,7 @@ func _update_status() -> void:
 			% [counts.rollback_count, counts.max_rollback_depth, counts.resimulated_frames, game.fallback.status().relay_peers.size()]
 		)
 	finish_replay_button.disabled = not can_finish_replay
+	resume_match_button.visible = can_resume
 
 
 ## Export selected observations and explicitly enabled game evidence; no SDK config or room/player identities.
@@ -356,6 +360,18 @@ func _finish_replay() -> void:
 		"Gameplay stopped while final replay inputs settle." if code == Lobby.Match.Types.Code.OK
 		else "Could not finish replay: %s (code %d)." % [Lobby.Match.Types.reason_text(code), code]
 	)
+	_update_status()
+
+
+func _resume_match() -> void:
+	if controller.state != "playing":
+		return
+	var code: int = controller.game_match.resume_match()
+	if code == Lobby.Match.Types.Code.OK:
+		_release_gameplay_focus()
+		_replay_notice = "Match resumed."
+	else:
+		_replay_notice = "Could not resume match: %s (code %d)." % [Lobby.Match.Types.reason_text(code), code]
 	_update_status()
 
 

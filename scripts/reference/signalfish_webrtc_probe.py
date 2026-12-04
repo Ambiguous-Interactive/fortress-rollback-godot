@@ -606,10 +606,24 @@ def validate_restore_control(result, kind="corrupt"):
         if witness.get('passed') is not False or failure.get('stage') != ('handshake' if kind == 'default' else 'gameplay') or not expected:
             raise ValueError('snapshot corruption rejected outside canonical gameplay prefix comparison')
     return result
+
+
+def acquire_host(leases, name):
+    if not host_capacity.acquire_when_free(name, HOST_WAIT_SECONDS):
+        raise ValueError('the development host stayed busy; the browser witness needs a responsive host')
+    leases.callback(host_capacity.release)
+
+
 def main():
+    with ExitStack() as leases:
+        run_probe(leases)
+
+
+def run_probe(leases):
     parser = ReceiptParser(description=__doc__, receipt='signalfish-webrtc.json',
                            variants={'--relay-reconnect': 'online-relay-reconnect.json', '--online-replans': 'online-replans.json',
                                      '--online-wide-mesh': 'online-wide-mesh.json', '--online-promotion': 'online-promotion.json',
+                                     '--online-mixed-browser': 'online-mixed-browser.json',
                                      '--online-replay-interruption': 'online-replay-interruption.json',
                                      '--online-example': 'online-example.json', '--online-turn-mesh': 'online-turn-mesh.json',
                                      '--ice-failure': 'signalfish-webrtc-ice.json'})
@@ -627,6 +641,7 @@ def main():
     parser.add_argument('--relay-reconnect', action='store_true', help='run the relay-only socket reconnect witness')
     parser.add_argument('--online-replans', action='store_true', help='exercise live routing plan changes in the shipped online example')
     parser.add_argument('--online-promotion', action='store_true', help='exercise a server-issued relay-to-mesh promotion in the shipped example')
+    parser.add_argument('--online-mixed-browser', action='store_true', help='play a two-seat Chromium and Firefox match across channel replacement')
     parser.add_argument('--online-wide-mesh', action='store_true', help='exercise four- and eight-seat mesh rooms in the shipped scene')
     parser.add_argument('--online-replay-interruption', action='store_true', help='verify pending replay capture after signaling loss')
     parser.add_argument('--online-turn-mesh', action='store_true', help='cut the selected UDP TURN route of a playable four-seat mesh')
@@ -637,14 +652,19 @@ def main():
     parser.add_argument('--performance', action='store_true', help='measure clean Chromium gameplay after eight warmup frames')
     parser.add_argument('--plan-replacement', choices=('roundtrip', 'offerer'), help='replace the live two-player plan while retaining its peer object')
     args = parser.parse_args()
-    focused_online = (args.relay_reconnect, args.online_replans, args.online_wide_mesh, args.online_promotion, args.online_turn_mesh, args.online_replay_interruption)
+    focused_online = (args.relay_reconnect, args.online_replans, args.online_wide_mesh, args.online_promotion, args.online_turn_mesh,
+                      args.online_mixed_browser, args.online_replay_interruption)
     if sum(focused_online) > 1:
         parser.error('select one online witness')
     if any(focused_online):
         args.online_example = True
+    if args.online_mixed_browser:
+        if args.browser_pair not in ('chromium', 'chromium-firefox'):
+            parser.error('--online-mixed-browser requires a Chromium and Firefox pair')
+        args.browser_pair = 'chromium-firefox'
+    elif args.online_example and args.browser_pair != 'chromium':
+        parser.error('--browser-pair applies to the transport witness; use --online-mixed-browser for the playable mixed pair')
     pair = PAIRS[args.browser_pair]
-    if args.online_example and args.browser_pair != 'chromium':
-        parser.error('--browser-pair applies to the transport witness; online example currently requires Chromium')
     if args.online_example and args.label:
         parser.error('--label applies to the transport witness')
     if args.ice_failure and (args.online_example or args.label or args.browser_pair != 'chromium' or args.render_profile != 'default'):
@@ -691,12 +711,11 @@ def main():
         raise ValueError('only pinned engine versions are accepted')
     if args.godot and len(versions) != 1:
         raise ValueError('--godot requires exactly one --version')
-    # A browser witness needs a responsive host. The lease comes after the
-    # cheap argument checks so a rejected invocation never waits for the host.
-    # The online example takes its own lease in run_online; the transport
-    # witness takes it here, before it starts the heavy browser work.
-    if not args.online_example and not host_capacity.acquire_when_free(HOST_LEASE_NAME, HOST_WAIT_SECONDS):
-        raise ValueError('the development host stayed busy; the browser witness needs a responsive host')
+    # Firefox preparation replaces a shared install. Keep the same lease
+    # through preparation, both editor runs and browser cleanup.
+    lease_before_preparation = not args.online_example or args.online_mixed_browser
+    if lease_before_preparation:
+        acquire_host(leases, HOST_LEASE_NAME)
 
     owned_logs = ['server.log', 'stun.log', 'tls-certificate.log', 'instrument-controls.log', 'webkit-gtk-version.log'] + [f'{version}-{suffix}.log' for version in versions
         for suffix in ('version', 'import', 'clock-test', 'export', 'clean', 'faults', 'corrupt', 'clean-events',
@@ -822,6 +841,8 @@ def main():
             online_labels += ('online-replans', 'online-replans-events')
         if args.online_promotion or not any(focused_online):
             online_labels += ('online-promotion', 'online-promotion-events')
+        if args.online_mixed_browser:
+            online_labels += ('online-mesh-2-mixed-browser', 'online-mesh-2-mixed-browser-events')
         if args.online_wide_mesh:
             online_labels += tuple(f'online-mesh-{count}{suffix}' for count in (4, 8) for suffix in ('', '-events'))
         if args.online_wide_mesh or not any(focused_online):
@@ -957,11 +978,15 @@ def main():
                     if args.online_example:
                         from online_example_probe import run_online
                         try:
-                            record, executed_record = run_online(root, version, engine, sdk, sources, environment,
-                                                                 args.output, certificate, tls_private_key, port, server,
-                                                                 relay_reconnect=args.relay_reconnect, online_replans=args.online_replans,
-                                                                 wide_mesh=args.online_wide_mesh, online_promotion=args.online_promotion,
-                                                                 turn_mesh=args.online_turn_mesh, replay_interruption=args.online_replay_interruption)
+                            with ExitStack() as editor_lease:
+                                if not lease_before_preparation:
+                                    acquire_host(editor_lease, 'online-witness')
+                                record, executed_record = run_online(root, version, engine, sdk, sources, environment,
+                                                                     args.output, certificate, tls_private_key, port, server,
+                                                                     relay_reconnect=args.relay_reconnect, online_replans=args.online_replans,
+                                                                     wide_mesh=args.online_wide_mesh, online_promotion=args.online_promotion,
+                                                                     turn_mesh=args.online_turn_mesh, replay_interruption=args.online_replay_interruption,
+                                                                     mixed_identity=(pair, browser_versions) if args.online_mixed_browser else None)
                         except Exception as error:
                             # A rejected run names the step that failed and how long it took.
                             receipt.write_text(json.dumps({'passed': False, 'failure': str(error),
@@ -1246,6 +1271,10 @@ def main():
                             'The selected pair uses binary relay while its replacement signaling waits, then returns to direct play. '
                             'A separate four-seat room drops one direction at the open channel listener before replacing the channel. '
                             'Healthy links carry fresh input directly through the cut. Queue samples cover SDK poll and scene tick boundaries.')
+    if args.online_mixed_browser:
+        report['limits'] = ('Headless Chromium and headed Firefox use the shipped GDScript scene in a two-seat room. '
+                            'The original channel closes during prediction. Private relay repairs the missing input before '
+                            'replacement channels extend canonical confirmation on the original match. Local STUN supplies ICE discovery.')
     if args.online_replay_interruption:
         report['limits'] = ('Two shipped online Chromium rooms hold original direct inputs while Finish replay waits. '
                             'One delivers the held inputs. One cuts the recorder signaling socket and downloads the unchanged confirmed prefix.')

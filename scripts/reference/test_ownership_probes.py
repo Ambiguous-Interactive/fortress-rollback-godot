@@ -307,6 +307,16 @@ class OwnershipBatchTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     probes.aggregate_native(batches, True)
 
+    # Value: protects=WebKit replay inventory includes download controls and partial receipts cannot omit replay cases.
+    def test_replay_part_requires_the_declared_replay_inventory(self):
+        selected = probes.select_suites('replay')
+        self.assertTrue({probes.DOWNLOAD_SUITE, probes.ALIAS_CONTROL, 'res://tests/unit/test_peer_drop_replay.gd',
+                         'res://tests/unit/test_replay_terminal.gd', 'res://tests/unit/test_spectator_replay_viewer.gd'} <= selected.keys())
+        self.assertNotIn('res://tests/unit/test_protocol_codec.gd', selected)
+        subset = {suite: sorted(cases) for suite, cases in selected.items() if suite != probes.DOWNLOAD_SUITE}
+        with self.assertRaisesRegex(ValueError, 'declared ownership suite inventory'):
+            probes.validate_coverage([{}], 'replay', subset)
+
 
 class OwnershipExactSchemaTests(unittest.TestCase):
     # Value: protects=lossless batch metadata; fails_when=unknown evidence is dropped by aggregation; why_new=required-key tests omit extra fields; seam=none

@@ -45,12 +45,36 @@ class FleetTests(unittest.TestCase):
             ]
             for args, selected, untouched in cases:
                 previous = untouched.read_bytes()
+                timing = selected.with_name('pressure-timing.json')
+                untouched_timing = untouched.with_name(timing.name)
+                timing.write_text('{}', encoding='utf-8')
+                untouched_timing.write_text('{}', encoding='utf-8')
                 with patch.object(p2p_launch, 'CACHE', cache), patch.object(sys, 'argv', ['p2p_launch.py', '--godot', 'godot', *args]):
                     with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
                         p2p_launch.main()
                 self.assertEqual(error.exception.code, 2)
                 self.assertEqual(json.loads(selected.read_text(encoding='utf-8')), {'passed': False, 'failure': 'invalid_arguments'})
+                self.assertFalse(timing.exists())
                 self.assertEqual(untouched.read_bytes(), previous)
+                self.assertEqual(untouched_timing.read_text(encoding='utf-8'), '{}')
+
+    # Value: protects=reused output provenance; fails_when=a nonpressure launch leaves the old timing; seam=CLI before engine setup.
+    def test_nonpressure_launch_invalidates_reused_pressure_output(self):
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            receipt = output / 'receipt.json'
+            timing = output / 'pressure-timing.json'
+            for mode in ('--mesh-only', '--fleet'):
+                with self.subTest(mode=mode):
+                    receipt.write_text('{"passed": true}', encoding='utf-8')
+                    timing.write_text('{}', encoding='utf-8')
+                    arguments = ['p2p_launch.py', '--godot', 'godot', '--output', directory, mode]
+                    with (patch.object(sys, 'argv', arguments),
+                          patch.object(p2p_launch, 'resolve_engine', side_effect=ValueError('engine unavailable')),
+                          self.assertRaisesRegex(ValueError, 'engine unavailable')):
+                        p2p_launch.main()
+                    self.assertFalse(receipt.exists())
+                    self.assertFalse(timing.exists())
 
     def test_control_changes_one_delivery_and_refuses_an_earlier_difference(self):
         operations = [

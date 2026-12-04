@@ -11,7 +11,7 @@ func cases() -> PackedStringArray:
 	return PackedStringArray([
 		"consent", "capture", "replay", "replay_stall", "replay_finish", "replay_finish_empty",
 		"replay_finish_synchronizing", "replay_finish_interrupted", "replay_finish_terminal_reason",
-		"replay_finish_at_cap", "replay_finish_past_cap",
+		"replay_finish_at_cap", "replay_finish_past_cap", "replay_finish_cancel",
 	])
 
 
@@ -128,6 +128,9 @@ func _replay(context: RefCounted, mode: String) -> void:
 		for fixture: Dictionary in fixtures:
 			fixture.driver.tick(frame * 16667, Fixture.Simulation.RIGHT)
 		helper._deliver(fixtures)
+	if mode == "replay_finish_cancel":
+		_cancel_finish(context, fixtures, helper)
+		return
 	if mode in ["replay_finish_interrupted", "replay_finish_terminal_reason"]:
 		_interrupted_finish(context, fixtures, mode == "replay_finish_terminal_reason")
 		return
@@ -171,6 +174,69 @@ func _replay(context: RefCounted, mode: String) -> void:
 	var before_leave: PackedByteArray = node.replay_bytes()
 	node._leave()
 	context.equal(node.replay_bytes(), before_leave, "Leave retains the last recording alongside diagnostics")
+	node.free()
+
+
+# Value: protects=resuming a pending replay finish; fails_when=the Finish control locks a healthy match; seam=playable two-peer match.
+func _cancel_finish(context: RefCounted, fixtures: Array[Dictionary], helper: RefCounted) -> void:
+	var leader: Match = fixtures[0].driver
+	var follower: Match = fixtures[1].driver
+	for tick: int in range(100, 105):
+		follower.poll_protocol_time(tick * 16667)
+		follower._service(tick * 16667)
+		leader.tick(tick * 16667, Fixture.Simulation.LEFT)
+		helper._deliver(fixtures)
+	var boundary: int = leader.status().current_frame
+	context.equal(boundary > follower.status().current_frame + 2, true, "the leader needs inputs beyond the follower's delay")
+	var node: Node2D = Scene.new()
+	Engine.get_main_loop().root.add_child(node)
+	if not node.is_node_ready():
+		node._ready()
+	node.controller.game_match = leader
+	node.controller.state = "playing"
+	node._update_status()
+	node.finish_replay_button.pressed.emit()
+	for tick: int in range(105, 109):
+		follower.poll_protocol_time(tick * 16667)
+		follower._service(tick * 16667)
+		leader.tick(tick * 16667, Fixture.Simulation.LEFT)
+		helper._deliver(fixtures)
+	context.equal(leader.replay_capture_code, Match.Types.Code.PREDICTION_STALL, "the selected boundary still needs remote inputs")
+	context.equal(leader.status().current_frame, boundary, "pending Finish stops local advancement")
+	var before: PackedByteArray = node.replay_bytes()
+	var outbox_count: int = fixtures[0].transport.routed.size()
+	node._update_status()
+	context.equal(node.finish_replay_button.disabled, true, "Finish stays disabled during a pending capture")
+	context.equal(node.resume_match_button.visible, true, "Resume is available during a pending capture")
+	node.resume_match_button.pressed.emit()
+	context.equal(leader.replay_finishing, false, "resuming releases the pending capture")
+	context.equal(node.replay_bytes(), before, "resuming preserves the confirmed recording")
+	context.equal(leader.status().current_frame, boundary, "the resume action does not advance simulation")
+	context.equal(fixtures[0].transport.routed.size(), outbox_count, "the resume action sends no packets")
+	for tick: int in range(109, 120):
+		for fixture: Dictionary in fixtures:
+			fixture.driver.tick(tick * 16667, Fixture.Simulation.LEFT)
+		helper._deliver(fixtures)
+	context.equal(leader.status().current_frame > boundary, true, "the resumed match advances live input")
+	node._update_status()
+	context.equal(node.finish_replay_button.disabled, false, "the player can request Finish again")
+	node.finish_replay_button.pressed.emit()
+	boundary = leader.status().current_frame
+	for tick: int in range(120, 140):
+		for fixture: Dictionary in fixtures:
+			fixture.driver.tick(tick * 16667, Fixture.Simulation.LEFT)
+		helper._deliver(fixtures)
+	context.equal(leader.replay_captured, true, "the second Finish captures its new boundary")
+	var resumed_input: Match.Types.InputResult = leader.peer.replay().inputs(boundary - 1).read(leader.local_slot)
+	context.equal(resumed_input.bytes, PackedByteArray([Fixture.Simulation.LEFT]), "the final replay includes original resumed input")
+	context.equal(leader.peer.replay().checksum(boundary), Fixture.Simulation.checksum(leader.game.canonical_bytes()), "the final checksum matches the live state")
+	node._update_status()
+	context.equal(node.finish_replay_button.disabled, true, "a completed capture keeps its ending")
+	context.equal(node.resume_match_button.visible, false, "settled Finish does not offer resumption")
+	for fixture: Dictionary in fixtures:
+		fixture.driver.detach()
+		fixture.mesh.free()
+		fixture.client.free()
 	node.free()
 
 

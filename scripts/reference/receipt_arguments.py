@@ -1,4 +1,4 @@
-"""Invalidate only the selected launcher receipt when argument parsing or validation fails."""
+"""Invalidate receipt files in the selected output when argument validation fails."""
 import argparse
 from contextlib import nullcontext
 from pathlib import Path
@@ -25,13 +25,14 @@ class StrictHelp(argparse.Action):
 class ReceiptParser(argparse.ArgumentParser):
     """Use `receipt` in the last named `--output`, its default, or a fixed `output`; `variants` maps flags to other receipt names."""
 
-    def __init__(self, *args, receipt, output=None, variants=None, **kwargs) -> None:
+    def __init__(self, *args, receipt, output=None, variants=None, companion_receipts=(), **kwargs) -> None:
         kwargs['allow_abbrev'] = False
         kwargs['add_help'] = False
         super().__init__(*args, **kwargs)
         self.add_argument('-h', '--help', action=StrictHelp, nargs='?', const=True, default=argparse.SUPPRESS,
                           help='show this help message and exit')
         self.receipt, self.fixed_output, self.variants, self.receipt_preview = receipt, output, variants or {}, None
+        self.companion_receipts = companion_receipts
 
     def claim_output(self, directory):
         return nullcontext()
@@ -62,6 +63,8 @@ class ReceiptParser(argparse.ArgumentParser):
                 with self.claim_output(receipt.parent):
                     receipt.parent.mkdir(parents=True, exist_ok=True)
                     receipt.write_text('{"passed": false, "failure": "invalid_arguments"}\n', encoding='utf-8')
+                    for name in self.companion_receipts:
+                        receipt.with_name(name).unlink(missing_ok=True)
             except (OSError, ValueError) as error:
                 message += f'; unable to invalidate the selected receipt: {error}'
         super().error(message)

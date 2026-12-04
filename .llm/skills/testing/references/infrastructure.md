@@ -49,6 +49,8 @@ the inner timeout can occur later: include pending work and receipt/status
 gossip needed to distinguish throughput from confirmation stalls. Local passes
 do not supersede CI failures for the same source candidate. A failed rerun
 must never leave a stale success receipt beside logs from its replacement.
+Retire companion evidence such as timing metadata under the same output claim
+when a new invocation invalidates its receipt.
 Publish the terminal verdict atomically after retiring owned processes and
 services. When publishing to a new directory, use an atomic no-replace
 operation. Plain rename can replace an empty destination created between
@@ -112,6 +114,8 @@ Bind each partition to its inventory, engine, phase and source/tool identities;
 require the complete union and reject gaps or undeclared overlaps before qualification.
 Native runs wait within their host-capacity budget before starting engine children,
 then retain requested parallelism and known slow-case isolation under the lease.
+Acquire the lease before replacing a shared browser installation. Hold it
+through browser execution and verification of the final tool inventory.
 Timeouts must fail explicitly without starting children. Determine lease ownership
 from successful lock acquisition, never from matching owner names.
 Host-wide locks must coordinate independent checkout roots by default. Exercise real

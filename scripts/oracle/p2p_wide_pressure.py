@@ -1,8 +1,10 @@
 """Qualify a single post-wrap shaped direction on eight wide-input endpoints."""
 
 from collections import Counter
+from contextlib import contextmanager
 from functools import partial
 import json
+from time import monotonic_ns
 
 from contract import advance_game_state, initial_game_state
 from launch import qualify_cases
@@ -17,6 +19,17 @@ NAME = 'fleet_eight_peer_wide_pressure'
 FIXTURE = FIXTURE.with_name('eight-peer-wide-pressure.json')
 RING = 128
 WIDTH = 64
+
+
+@contextmanager
+def record_phase(timings, name):
+    start = monotonic_ns()
+    try:
+        yield
+    finally:
+        phase = timings.setdefault(name, {'wall_us': 0, 'calls': 0})
+        phase['wall_us'] += (monotonic_ns() - start) // 1000
+        phase['calls'] += 1
 
 
 def sample(frame, peer):
@@ -309,53 +322,69 @@ def recovery(plan, profile, rows, flights):
 
 
 def qualify_case(binary, planner, engine, source_revision, output, profile, case):
+    start = monotonic_ns()
+    phases = {}
+    phase = partial(record_phase, phases)
     name, shaped = case
     (output / f'{name}-first-divergence.json').unlink(missing_ok=True)
     path = output / f'{name}-planner-input.json'
-    planner_input_sha256 = write_json(path, {'wide_pressure': profile, 'shaped': shaped})
+    with phase('evidence_publication'):
+        planner_input_sha256 = write_json(path, {'wide_pressure': profile, 'shaped': shaped})
     plan, observed, evidence = qualify_plan(binary, planner, engine, path.read_text(encoding='utf-8'),
-                                            partial(confirmed_history, profile=profile), source_revision, output, name)
-    flights = inspect_flights(plan, profile, shaped)
-    rows = json.loads((output / f'{name}-confirmed.json').read_text(encoding='utf-8'))
+                                            partial(confirmed_history, profile=profile), source_revision, output, name, phase=phase)
+    with phase('comparison_validation'):
+        flights = inspect_flights(plan, profile, shaped)
+        rows = json.loads((output / f'{name}-confirmed.json').read_text(encoding='utf-8'))
     evidence.update(plan['wide_pressure'], planner_input_sha256=planner_input_sha256, dispositions=flights)
     if shaped:
-        evidence['recovery'] = recovered = recovery(plan, profile, rows, flights)
-        control = delivery_control(name, engine, plan['trace'], observed, recovered['first_recovery_operation'], output)
+        with phase('comparison_validation'):
+            evidence['recovery'] = recovered = recovery(plan, profile, rows, flights)
+        control = delivery_control(name, engine, plan['trace'], observed, recovered['first_recovery_operation'], output, phase=phase)
         control_path = output / f'{name}-control-scenario.json'
-        control_input = decode_trace(control_path.read_text(encoding='utf-8'))
-        source_control = replay_source(binary, control_path, control_input, output, f'{name}-control', source_revision=source_revision)
-        actual_control = decode_trace((output / f'{name}-control-godot.json').read_text(encoding='utf-8'))
-        compare(actual_control, source_control, control_input, source_revision=source_revision)
-        evidence['control'] = dict(control, diagnostic=f"operation {control['operation']}: confirmed_frame mismatch")
-        operations = observed['scenario']['operations']
-        startup = next(index for index, operation in enumerate(operations) if operation['kind'] == 'deliver')
-        startup_peer = observed['records'][startup]['peer']
-        if any(op['kind'] == 'step' and op['peer'] == startup_peer for op in operations[:startup]):
-            raise ValueError('wide pressure startup delivery followed the first recipient step')
-        post_wrap = recovered['first_recovery_operation']
-        evidence['confirmation_controls'] = {
-            'startup_delivery': confirmation_control(observed, profile, startup, 0),
-            'post_wrap_delivery': confirmation_control(observed, profile, post_wrap, recovered['missing_frame']),
-        }
+        with phase('comparison_validation'):
+            control_input = decode_trace(control_path.read_text(encoding='utf-8'))
+        source_control = replay_source(binary, control_path, control_input, output, f'{name}-control', source_revision=source_revision, phase=phase)
+        with phase('comparison_validation'):
+            actual_control = decode_trace((output / f'{name}-control-godot.json').read_text(encoding='utf-8'))
+            compare(actual_control, source_control, control_input, source_revision=source_revision)
+            evidence['control'] = dict(control, diagnostic=f"operation {control['operation']}: confirmed_frame mismatch")
+            operations = observed['scenario']['operations']
+            startup = next(index for index, operation in enumerate(operations) if operation['kind'] == 'deliver')
+            startup_peer = observed['records'][startup]['peer']
+            if any(op['kind'] == 'step' and op['peer'] == startup_peer for op in operations[:startup]):
+                raise ValueError('wide pressure startup delivery followed the first recipient step')
+            post_wrap = recovered['first_recovery_operation']
+            evidence['confirmation_controls'] = {
+                'startup_delivery': confirmation_control(observed, profile, startup, 0),
+                'post_wrap_delivery': confirmation_control(observed, profile, post_wrap, recovered['missing_frame']),
+            }
     else:
-        heal = plan['wide_pressure']['heal']['operation']
-        recipient = profile['bandwidth']['to']
-        evidence['confirmation_before_heal'] = next(
-            record['confirmed_frame'] for record in reversed(plan['trace']['records'][:heal]) if record['peer'] == recipient
-        )
-    return evidence, rows
+        with phase('comparison_validation'):
+            heal = plan['wide_pressure']['heal']['operation']
+            recipient = profile['bandwidth']['to']
+            evidence['confirmation_before_heal'] = next(
+                record['confirmed_frame'] for record in reversed(plan['trace']['records'][:heal]) if record['peer'] == recipient
+            )
+    wall_us = (monotonic_ns() - start) // 1000
+    return evidence, rows, {'wall_us': wall_us, 'other_us': wall_us - sum(item['wall_us'] for item in phases.values()), 'phases': phases}
 
 
 def qualify(binary, planner, engine, source_revision, output, jobs):
+    start = monotonic_ns()
     profile = decode_trace(FIXTURE.read_text(encoding='utf-8'))
     unlimited_name = f'{NAME}_unlimited'
     cases = {NAME: True, unlimited_name: False}
     run = partial(qualify_case, binary, planner, engine, source_revision, output, profile)
-    (shaped, shaped_rows), (unlimited, unlimited_rows) = qualify_cases(run, cases, jobs)
-    if (unlimited_rows[:len(shaped_rows)] != shaped_rows
-            or unlimited['confirmation_before_heal'] <= shaped['recovery']['confirmation_before_heal']):
-        raise ValueError('wide pressure unlimited control must lead at heal and confirm the same prefix')
-    return {NAME: shaped, unlimited_name: unlimited}
+    (shaped, shaped_rows, shaped_timing), (unlimited, unlimited_rows, unlimited_timing) = qualify_cases(run, cases, jobs)
+    phases = {}
+    with record_phase(phases, 'comparison_validation'):
+        if (unlimited_rows[:len(shaped_rows)] != shaped_rows
+                or unlimited['confirmation_before_heal'] <= shaped['recovery']['confirmation_before_heal']):
+            raise ValueError('wide pressure unlimited control must lead at heal and confirm the same prefix')
+    return {NAME: shaped, unlimited_name: unlimited}, {
+        'wall_us': (monotonic_ns() - start) // 1000, 'phases': phases,
+        'cases': {NAME: shaped_timing, unlimited_name: unlimited_timing},
+    }
 
 
 def report(cases):

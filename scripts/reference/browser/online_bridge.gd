@@ -344,6 +344,7 @@ class ObservedGame:
 	var saves: Dictionary = {}
 	var restores: int = 0
 	var first_restore_frame: int = -1
+	var report_mesh_load: bool = false
 	var is_corrupt: bool = false
 	var predicted_frame: int = -1
 	var predicted_boundary: String = ""
@@ -378,6 +379,8 @@ class ObservedGame:
 			if restores == 0:
 				first_restore_frame = saved_frame
 			restores += 1
+			if report_mesh_load:
+				JavaScriptBridge.eval("window.fortressWideMesh.recordLoad(%d, %d)" % [saved_frame, restores])
 			if is_corrupt:
 				x[0] = 20 + (x[0] - 20 + 1) % 441
 		return accepted
@@ -430,6 +433,7 @@ func _process(_delta: float) -> void:
 		game_lifetime += 1
 		observed.lifetime = game_lifetime
 		observed.is_corrupt = JavaScriptBridge.eval("window.fortressOnlineCorrupt || false")
+		observed.report_mesh_load = bool(JavaScriptBridge.eval("Boolean(window.fortressWideMesh?.recordLoad)"))
 		lobby.game_match.game = observed
 		inputs.clear()
 		snapshots.clear()
@@ -487,11 +491,14 @@ func _process(_delta: float) -> void:
 	}
 	if observe_replay_interruption:
 		result["replay_finish_enabled"] = not scene.finish_replay_button.disabled
+		result["replay_resume_enabled"] = scene.resume_match_button.visible
 		result["replay_finishing"] = lobby.game_match.replay_finishing
 		var viewport: Vector2 = scene.get_viewport_rect().size
 		var finish_center: Vector2 = scene.finish_replay_button.get_global_rect().get_center() / viewport
+		var resume_center: Vector2 = scene.resume_match_button.get_global_rect().get_center() / viewport
 		var download_center: Vector2 = scene.replay_button.get_global_rect().get_center() / viewport
 		result["replay_finish_center"] = [finish_center.x, finish_center.y]
+		result["replay_resume_center"] = [resume_center.x, resume_center.y]
 		result["replay_download_center"] = [download_center.x, download_center.y]
 		result["replay_status_text"] = scene._status.text
 		result["replay_observation"] = replay_observation

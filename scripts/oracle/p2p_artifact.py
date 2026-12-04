@@ -1,5 +1,6 @@
 """Replay a submitted P2P schedule and confirm a bounded reduction of a named disagreement."""
 
+from contextlib import nullcontext
 import hashlib
 import json
 import subprocess
@@ -44,37 +45,48 @@ def read_scenario(path):
     return value, hashlib.sha256(contents).hexdigest()
 
 
-def replay_source(binary, submitted, scenario, output, name, *, source_revision, log_label='rust'):
+def replay_source(binary, submitted, scenario, output, name, *, source_revision, log_label='rust', phase=nullcontext):
     results = []
-    contents = submitted.read_text(encoding='utf-8')
+    with phase('comparison_validation'):
+        contents = submitted.read_text(encoding='utf-8')
     for repeat in (1, 2):
-        stdout, stderr = execute([str(binary)], output / f'{name}-{log_label}-{repeat}.log', contents)
-        if stderr.strip():
-            raise ValueError('source stderr')
-        value = decode_trace(stdout)
-        validate(value, scenario, True, source_revision=source_revision)
+        with phase('upstream_subprocess'):
+            stdout, stderr = execute([str(binary)], output / f'{name}-{log_label}-{repeat}.log', contents)
+        with phase('comparison_validation'):
+            if stderr.strip():
+                raise ValueError('source stderr')
+            value = decode_trace(stdout)
+            validate(value, scenario, True, source_revision=source_revision)
         results.append(value)
-    if results[0] != results[1]:
-        raise ValueError('source process repeat mismatch')
+    with phase('comparison_validation'):
+        if results[0] != results[1]:
+            raise ValueError('source process repeat mismatch')
     # The raw codec verifier needs the complete packets and their producer and
     # delivery order. Callback bytes and metrics were checked above and would
     # push a full eight-peer trace past the raw verifier's stdin limit.
-    trace = results[0]
-    raw_input = dict(trace, records=[{'outgoing': record['outgoing']} for record in trace['records']])
-    verified, stderr = execute([str(binary), '--validate-trace'], output / f'{name}-raw-validate.log', json.dumps(raw_input, separators=(',', ':')))
-    validation = decode_trace(verified)
-    if (stderr.strip() or type(validation) is not dict or set(validation) != {'complete', 'packets'}
-            or validation['complete'] is not True or type(validation['packets']) is not int
-            or validation['packets'] != len(results[0]['packets'])):
-        raise ValueError('raw compression validator completion')
-    (output / f'{name}-source.json').write_text(json.dumps(results[0], indent=2) + '\n', encoding='utf-8')
+    with phase('comparison_validation'):
+        trace = results[0]
+        raw_input = dict(trace, records=[{'outgoing': record['outgoing']} for record in trace['records']])
+        raw_text = json.dumps(raw_input, separators=(',', ':'))
+    with phase('upstream_subprocess'):
+        verified, stderr = execute([str(binary), '--validate-trace'], output / f'{name}-raw-validate.log', raw_text)
+    with phase('comparison_validation'):
+        validation = decode_trace(verified)
+        if (stderr.strip() or type(validation) is not dict or set(validation) != {'complete', 'packets'}
+                or validation['complete'] is not True or type(validation['packets']) is not int
+                or validation['packets'] != len(results[0]['packets'])):
+            raise ValueError('raw compression validator completion')
+    with phase('evidence_publication'):
+        (output / f'{name}-source.json').write_text(json.dumps(results[0], indent=2) + '\n', encoding='utf-8')
     return results[0]
 
 
-def observe_godot(engine, submitted, log, observer=OBSERVER, *, project=ROOT):
-    stdout, stderr = execute([str(engine), '--headless', '--path', str(project), '--script',
-                             str(observer.resolve()), '--', '--scenario', str(submitted.resolve())], log)
-    return parse_godot(stdout, stderr)
+def observe_godot(engine, submitted, log, observer=OBSERVER, *, project=ROOT, phase=nullcontext):
+    with phase('godot_subprocess'):
+        stdout, stderr = execute([str(engine), '--headless', '--path', str(project), '--script',
+                                 str(observer.resolve()), '--', '--scenario', str(submitted.resolve())], log)
+    with phase('comparison_validation'):
+        return parse_godot(stdout, stderr)
 
 
 def comparison_diagnostic(actual, expected, scenario, source_revision):

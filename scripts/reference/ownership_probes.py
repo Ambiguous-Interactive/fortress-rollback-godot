@@ -51,7 +51,8 @@ class OwnershipHelperFinder:
 def load_helpers():
     global digest, fetch, load_manifest, prepare_zip, chromium_page_wave, minimum_chromium_cost, minimum_chromium_parts, web_template_archive
     global CONTROL_DIAGNOSTICS, validate_controls, validate_downloads, host_capacity, ReceiptParser, run, begin_results
-    global capture, captured_text, prepare_firefox, freeze_after_import, inventory, walk_entries
+    global capture, captured_text, prepare_firefox, prepare_webkit, webkit_gtk_inputs, validate_webkit_gtk_pin
+    global validate_webkit_gtk_inputs, webkit_runtime_version, freeze_after_import, inventory, walk_entries
 
     from fetch import digest, fetch, load_manifest, prepare_zip
     from ownership_schedule import chromium_page_wave, minimum_chromium_cost, minimum_chromium_parts
@@ -64,7 +65,8 @@ def load_helpers():
     from receipt_arguments import ReceiptParser
     from godot_smoke import run
     from run import begin_results, capture, captured_text
-    from browser.webrtc_matrix import prepare_firefox
+    from browser.webrtc_matrix import (prepare_firefox, prepare_webkit, validate_webkit_gtk_inputs,
+                                      validate_webkit_gtk_pin, webkit_gtk_inputs, webkit_runtime_version)
     from browser.webrtc_import import freeze_after_import
     from signalfish_probe import inventory, walk_entries
 
@@ -555,16 +557,17 @@ def same_json(first, second):
     return first == second
 
 
-def validate_browser(browser, identity, selected='chromium', pins=None):
+def validate_browser(browser, identity, selected, expected_version):
     """Do not discard an earlier batch's errors or browser identity."""
     fields = {'browser', 'version', 'result', 'errors'}
     if selected == 'firefox':
         fields |= {'firefox_preferences', 'display'}
     if not isinstance(browser, dict) or set(browser) != fields:
         raise ValueError('incorrect browser result fields')
-    if selected not in ('chromium', 'firefox') or browser['browser'] != selected.title() or type(browser['version']) is not str or not browser['version']:
+    names = {'chromium': 'Chromium', 'firefox': 'Firefox', 'webkit': 'WebKit'}
+    if selected not in names or browser['browser'] != names[selected] or type(browser['version']) is not str or not browser['version']:
         raise ValueError('incorrect browser identity')
-    if pins is not None and browser['version'] != pins['browser'][selected + '_version']:
+    if browser['version'] != expected_version:
         raise ValueError('browser version differs from selected pin')
     if selected == 'firefox':
         if not same_json(browser['firefox_preferences'], {'webgl.force-enabled': True, 'webgl.disabled': False,
@@ -684,11 +687,14 @@ def chromium_seconds(suite, phase='negative'):
 def select_suites(part, chromium_phase=None):
     """Keep the alias control in every part and the receipt inventory in suite order."""
     five = isinstance(part, str) and re.fullmatch(r'[1-5]of5', part)
-    if type(part) is not str or (part not in ('all', '1', '2', '3', '4') and not five):
+    if type(part) is not str or (part not in ('all', 'replay', '1', '2', '3', '4') and not five):
         raise ValueError('invalid ownership suite part')
     ordered = sorted(EXPECTED)
     if part == 'all':
         return {suite: EXPECTED[suite] for suite in ordered}
+    if part == 'replay':
+        return {suite: EXPECTED[suite] for suite in ordered
+                if suite == ALIAS_CONTROL or 'replay' in Path(suite).stem.split('_')}
     if five:
         groups = minimum_chromium_parts([s for s in ordered if s != ALIAS_CONTROL], chromium_phase, DOWNLOAD_SUITE, ALIAS_CONTROL)
         selected = groups[int(part[0]) - 1]
@@ -987,6 +993,18 @@ def export_chooser_control(project, staged_frozen, base, environment, export, to
 def prepare_browser(data, arch, offline, environment, selected):
     """Own an installation independently of the transport witness's Firefox."""
     paths = {}
+    node = shutil.which('node')
+    if node is None:
+        raise ValueError('ownership browser requires node')
+    paths['node'] = Path(node).resolve()
+    package = CACHE / 'browser/node_modules'
+    environment['FORTRESS_OWNERSHIP_BROWSER'] = selected
+    if selected == 'webkit':
+        paths['browser_lock'] = ROOT / 'scripts/reference/browser/package-lock.json'
+        version = prepare_webkit(data, paths, environment, node_modules=package)
+        paths['webkit_package'] = paths['webkit_package_manifest'].parent
+        paths.update(webkit_gtk_inputs(paths['webkit_executable']))
+        return f"webkit-{data['browser']['webkit_revision']}-ubuntu24.04-{arch}", paths, version
     if selected == 'firefox':
         prepare_firefox(data, arch, offline, paths, environment, installation=CACHE / 'ownership-firefox' / arch)
         artifact = f"firefox-{data['browser']['firefox_revision']}-ubuntu24.04-{arch}.zip"
@@ -1004,20 +1022,14 @@ def prepare_browser(data, arch, offline, environment, selected):
         environment['FORTRESS_CHROMIUM_EXECUTABLE'] = str(executable)
     if not executable.is_file() or not os.access(executable, os.X_OK):
         raise ValueError('selected ownership browser executable is unavailable')
-    package = CACHE / 'browser/node_modules'
     registry = package / 'playwright-core/browsers.json'
     if digest(registry) != data['browser']['browser_registry_sha256']:
         raise ValueError('browser registry differs from pin')
-    node = shutil.which('node')
-    if node is None:
-        raise ValueError('ownership browser requires node')
     # Node imports these packages directly; npm's unused .bin command links are not executed.
     paths.update({name: package / relative for name, relative in (
         ('playwright_test', '@playwright/test'), ('playwright', 'playwright'), ('playwright_core', 'playwright-core'))})
-    paths['node'] = Path(node).resolve()
     environment['FORTRESS_PLAYWRIGHT_PACKAGE'] = str(package / '@playwright/test')
-    environment['FORTRESS_OWNERSHIP_BROWSER'] = selected
-    return artifact, paths
+    return artifact, paths, data['browser'][selected + '_version']
 
 
 def validate_phases(records, rounds, versions, phases=None):
@@ -1067,10 +1079,10 @@ def main():
         parser = ReceiptParser(description=__doc__, receipt='ownership.json', output=CACHE / 'results')
         parser.add_argument('--offline', action='store_true')
         parser.add_argument('--web', action='store_true')
-        parser.add_argument('--browser', choices=['chromium', 'firefox'], default='chromium')
+        parser.add_argument('--browser', choices=['chromium', 'firefox', 'webkit'], default='chromium')
         parser.add_argument('--phase', choices=['both', 'negative', 'positive'], default='both')
         parser.add_argument('--balance-chromium', action='store_true', help='balance Chromium parts using hosted suite and replay download times')
-        parser.add_argument('--suite-part', choices=['all', '1', '2', '3', '4', *[f'{n}of5' for n in range(1, 6)]], default='all')
+        parser.add_argument('--suite-part', choices=['all', 'replay', '1', '2', '3', '4', *[f'{n}of5' for n in range(1, 6)]], default='all')
         pins = load_manifest()['godot']
         parser.add_argument('--version', choices=list(dict.fromkeys([pins['minimum'], pins['current_stable']])))
         try:
@@ -1081,8 +1093,8 @@ def main():
                     path.write_bytes(contents)
             raise
         if args.browser != 'chromium' and not args.web:
-            parser.error('--browser firefox requires --web')
-        if args.balance_chromium and (not args.web or args.browser != 'chromium' or args.suite_part == 'all'):
+            parser.error('--browser firefox and webkit require --web')
+        if args.balance_chromium and (not args.web or args.browser != 'chromium' or args.suite_part in ('all', 'replay')):
             parser.error('--balance-chromium requires a Chromium Web suite part')
         if args.suite_part.endswith('of5') and (not args.balance_chromium or args.version != pins['minimum'] or args.phase == 'both'):
             parser.error('five ownership partitions require one balanced minimum-pin Chromium phase')
@@ -1143,9 +1155,15 @@ def run_probes(args, results):
     browser_paths = {}
     browser_frozen = {}
     browser_artifact = None
+    webkit_runtime = None
     if args.web:
-        browser_artifact, browser_paths = prepare_browser(data, arch, args.offline, environment, args.browser)
+        browser_artifact, browser_paths, expected_browser_version = prepare_browser(data, arch, args.offline, environment, args.browser)
         browser_frozen = tool_inventory(browser_paths)
+        if args.browser == 'webkit':
+            runtime_digest = validate_webkit_gtk_pin(data, arch, browser_frozen)
+            version_output = run([str(browser_paths['webkit_executable']), '--version'], environment,
+                                 results / 'ownership-webkit-gtk-version.log', timeout=10)
+            webkit_runtime = {'gtk_version': webkit_runtime_version(version_output), 'gtk_sha256': runtime_digest}
     records = []
     versions_requested = [args.version] if args.version is not None else [data['godot']['minimum'], data['godot']['current_stable']]
     phases_requested = ['negative', 'positive'] if args.phase == 'both' else [args.phase]
@@ -1382,7 +1400,7 @@ def run_probes(args, results):
                             verify_staged(project, staged_frozen)
                             verify_browser_inputs(browser_paths, browser_frozen, export, exported_sources)
                             browser = json.loads(output)
-                            identity = validate_browser(browser, identity, args.browser, data)
+                            identity = validate_browser(browser, identity, args.browser, expected_browser_version)
                             validate(browser['result'], any(negative_suite(suite, negative) for suite in suites),
                                      {suite: EXPECTED[suite] if case_name is None else {case_name} for suite in suites})
                             pages.append(browser['result'])
@@ -1417,7 +1435,7 @@ def run_probes(args, results):
                 timings['browser_wave_seconds'] = round(time.monotonic() - browser_started, 3)
                 timings['browser_pages'] = []
                 for suites, (browser, page_timings) in zip(page_suites, completed):
-                    browser_identity = validate_browser(browser, browser_identity, args.browser, data)
+                    browser_identity = validate_browser(browser, browser_identity, args.browser, expected_browser_version)
                     timings['browser_pages'].extend(page_timings)
                     browser_batches.append((suites, browser['result']))
                 browser['result'] = aggregate_native(browser_batches, negative, selected)
@@ -1438,7 +1456,7 @@ def run_probes(args, results):
                         download = json.loads(run([str(browser_paths['node']), str(ROOT / 'scripts/reference/browser/ownership.cjs'),
                                                    str(export), '--replay-downloads', str(download_output)], environment,
                                                   results / ('ownership-' + label + '-downloads.log'), timeout=240))
-                        validate_browser(download, browser_identity, args.browser, data)
+                        validate_browser(download, browser_identity, args.browser, expected_browser_version)
                         record['replay_downloads'] = validate_downloads(download['result'], download_output)
                         controls = []
                         for control, diagnostic in CONTROL_DIAGNOSTICS.items():
@@ -1482,6 +1500,9 @@ def run_probes(args, results):
     verify_sources(frozen_sources)
     if digest(python_path) != python_binding['sha256']:
         raise ValueError('ownership interpreter changed during execution')
+    if webkit_runtime is not None:
+        validate_webkit_gtk_inputs(browser_paths['webkit_executable'],
+                                   {name: path for name, path in browser_paths.items() if name.startswith('webkit_gtk/')})
     if tool_inventory(browser_paths) != browser_frozen:
         raise ValueError('ownership browser runtime changed during execution')
     report = {'status': 'passed', 'web_requested': args.web, 'architecture': arch, 'seed': '1701',
@@ -1494,6 +1515,8 @@ def run_probes(args, results):
               'records': records, 'scope': 'For requested engine pins, phases and suite inventory only: '
               'Integer/ownership, byte handshakes, input recovery, 2–8-player gameplay and replay playback; '
               'no real transport, performance or unselected-browser/platform claim.'}
+    if webkit_runtime is not None:
+        report['webkit_runtime'] = webkit_runtime
     (results / 'ownership.json').write_text(json.dumps(report, indent=2) + '\n')
 
 

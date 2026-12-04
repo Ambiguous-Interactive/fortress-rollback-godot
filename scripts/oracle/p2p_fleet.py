@@ -1,5 +1,6 @@
 """Qualify the two-player, network-only smoke seed 3 from the pinned Fortress fleet."""
 
+from contextlib import nullcontext
 from copy import deepcopy
 from functools import partial
 import json
@@ -127,37 +128,43 @@ def operation_observation(trace, index):
     return record, [trace['packets'][packet_id] for packet_id in record['outgoing']]
 
 
-def delivery_control(name, engine, expected, actual, recovery_operation, output):
+def delivery_control(name, engine, expected, actual, recovery_operation, output, *, phase=nullcontext):
     """Replace the first recovered delivery with a poll at the same recipient and time."""
-    prefix = deepcopy(expected['scenario'])
-    prefix['operations'] = prefix['operations'][:recovery_operation + 1]
-    delivery = prefix['operations'][-1]
-    recipient = expected['packets'][delivery['packet']]['to']
-    replacement = {'kind': 'poll', 'peer': recipient, 'now_us': delivery['now_us']}
-    prefix['operations'][-1] = replacement
+    with phase('comparison_validation'):
+        prefix = deepcopy(expected['scenario'])
+        prefix['operations'] = prefix['operations'][:recovery_operation + 1]
+        delivery = prefix['operations'][-1]
+        recipient = expected['packets'][delivery['packet']]['to']
+        replacement = {'kind': 'poll', 'peer': recipient, 'now_us': delivery['now_us']}
+        prefix['operations'][-1] = replacement
     submitted = output / f'{name}-control-scenario.json'
-    scenario_sha256 = write_json(submitted, prefix)
-    unmodified = normalize(actual)
+    with phase('evidence_publication'):
+        scenario_sha256 = write_json(submitted, prefix)
+    with phase('comparison_validation'):
+        unmodified = normalize(actual)
     observations = []
     for repeat in (1, 2):
-        observed = observe_godot(engine, submitted, output / f'{name}-control-godot-{repeat}.log')
-        validate(observed, prefix)
-        mutated = normalize(observed)
-        first = next((index for index in range(recovery_operation + 1)
-                      if operation_observation(unmodified, index) != operation_observation(mutated, index)), None)
-        if first != recovery_operation:
-            raise ValueError(f'fleet control first divergence {first}, expected {recovery_operation}')
+        observed = observe_godot(engine, submitted, output / f'{name}-control-godot-{repeat}.log', phase=phase)
+        with phase('comparison_validation'):
+            validate(observed, prefix)
+            mutated = normalize(observed)
+            first = next((index for index in range(recovery_operation + 1)
+                          if operation_observation(unmodified, index) != operation_observation(mutated, index)), None)
+            if first != recovery_operation:
+                raise ValueError(f'fleet control first divergence {first}, expected {recovery_operation}')
         observations.append(observed)
-    if observations[0] != observations[1]:
-        raise ValueError('fleet delivery control repeat mismatch')
-    after = normalize(observations[0])['records'][-1]
-    before = unmodified['records'][recovery_operation]
-    fields = [key for key in before if before[key] != after[key]]
-    sent = [expected['packets'][packet_id] for packet_id in before['outgoing']]
-    if (after['confirmed_frame'] >= before['confirmed_frame'] or after['outgoing'] or len(sent) != 1
-            or sent[0]['semantic']['kind'] != 'input_ack'):
-        raise ValueError(f'fleet control expected a changed confirmation and acknowledgement at operation {recovery_operation}')
-    observed_sha256 = write_json(output / f'{name}-control-godot.json', observations[0])
+    with phase('comparison_validation'):
+        if observations[0] != observations[1]:
+            raise ValueError('fleet delivery control repeat mismatch')
+        after = normalize(observations[0])['records'][-1]
+        before = unmodified['records'][recovery_operation]
+        fields = [key for key in before if before[key] != after[key]]
+        sent = [expected['packets'][packet_id] for packet_id in before['outgoing']]
+        if (after['confirmed_frame'] >= before['confirmed_frame'] or after['outgoing'] or len(sent) != 1
+                or sent[0]['semantic']['kind'] != 'input_ack'):
+            raise ValueError(f'fleet control expected a changed confirmation and acknowledgement at operation {recovery_operation}')
+    with phase('evidence_publication'):
+        observed_sha256 = write_json(output / f'{name}-control-godot.json', observations[0])
     return {'operation': recovery_operation, 'original': delivery, 'replacement': replacement,
             'different_fields': fields, 'original_record': before, 'observed_record': after,
             'scenario_sha256': scenario_sha256, 'observed_sha256': observed_sha256, 'fresh_process_repeat_equal': True}
@@ -178,42 +185,51 @@ def reject_unsupported_event(planner, schedule, output):
     raise ValueError('fleet planner accepted an unsupported event')
 
 
-def qualify_plan(binary, planner, engine, planner_input, confirmed_rows, source_revision, output, name):
+def qualify_plan(binary, planner, engine, planner_input, confirmed_rows, source_revision, output, name, *, phase=nullcontext):
     difference_path = output / f'{name}-first-divergence.json'
     plans = []
     for repeat in (1, 2):
-        stdout, stderr = execute([str(planner)], output / f'{name}-plan-{repeat}.log', planner_input)
-        if stderr.strip():
-            raise ValueError('fleet planner stderr')
-        plans.append(decode_trace(stdout))
-    if plans[0] != plans[1]:
-        raise ValueError('fleet planning repeat mismatch')
+        with phase('upstream_subprocess'):
+            stdout, stderr = execute([str(planner)], output / f'{name}-plan-{repeat}.log', planner_input)
+        with phase('comparison_validation'):
+            if stderr.strip():
+                raise ValueError('fleet planner stderr')
+            plans.append(decode_trace(stdout))
+    with phase('comparison_validation'):
+        if plans[0] != plans[1]:
+            raise ValueError('fleet planning repeat mismatch')
     plan = plans[0]
     expected = plan['trace']
     scenario = expected['scenario']
     submitted = output / f'{name}-scenario.json'
-    scenario_sha256 = write_json(submitted, scenario)
-    replayed = replay_source(binary, submitted, scenario, output, name, source_revision=source_revision)
-    if replayed != expected:
-        raise ValueError('fleet planned trace differs from fresh Rust replay')
+    with phase('evidence_publication'):
+        scenario_sha256 = write_json(submitted, scenario)
+    replayed = replay_source(binary, submitted, scenario, output, name, source_revision=source_revision, phase=phase)
+    with phase('comparison_validation'):
+        if replayed != expected:
+            raise ValueError('fleet planned trace differs from fresh Rust replay')
     observed = []
     for repeat in (1, 2):
         actual = None
         try:
-            actual = observe_godot(engine, submitted, output / f'{name}-godot-{repeat}.log')
-            compare(actual, expected, scenario, source_revision=source_revision)
+            actual = observe_godot(engine, submitted, output / f'{name}-godot-{repeat}.log', phase=phase)
+            with phase('comparison_validation'):
+                compare(actual, expected, scenario, source_revision=source_revision)
         except ValueError as error:
             write_json(difference_path, {'diagnostic': str(error), 'repeat': repeat, 'actual': actual})
             raise
         observed.append(actual)
-    if observed[0] != observed[1]:
-        raise ValueError('fleet Godot repeat mismatch')
-    rows = confirmed_rows(replayed)
-    if confirmed_rows(observed[0]) != rows:
-        raise ValueError('fleet canonical confirmed rows disagree')
-    actual_sha256 = write_json(output / f'{name}-godot.json', observed[0])
-    confirmed_sha256 = write_json(output / f'{name}-confirmed.json', rows)
-    evidence = {'name': name, 'scenario_sha256': scenario_sha256, 'source_sha256': digest(output / f'{name}-source.json'),
+    with phase('comparison_validation'):
+        if observed[0] != observed[1]:
+            raise ValueError('fleet Godot repeat mismatch')
+        rows = confirmed_rows(replayed)
+        if confirmed_rows(observed[0]) != rows:
+            raise ValueError('fleet canonical confirmed rows disagree')
+    with phase('evidence_publication'):
+        actual_sha256 = write_json(output / f'{name}-godot.json', observed[0])
+        confirmed_sha256 = write_json(output / f'{name}-confirmed.json', rows)
+        source_sha256 = digest(output / f'{name}-source.json')
+    evidence = {'name': name, 'scenario_sha256': scenario_sha256, 'source_sha256': source_sha256,
                 'actual_sha256': actual_sha256, 'confirmed_rows_sha256': confirmed_sha256, 'confirmed_rows': len(rows),
                 'events': plan['events'], 'network': plan['network'], 'operations': len(scenario['operations']), 'packets': len(expected['packets']),
                 'fresh_process_repeat_equal': True}

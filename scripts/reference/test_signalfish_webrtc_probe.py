@@ -144,7 +144,7 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
             output = Path(directory)
             full = output / 'online-example.json'
             full.write_text('{"passed": true}\n')
-            for mode in ('online-replans', 'online-promotion', 'online-wide-mesh', 'online-replay-interruption'):
+            for mode in ('online-replans', 'online-promotion', 'online-wide-mesh', 'online-replay-interruption', 'online-mixed-browser'):
                 for flags in ([f'--{mode}'], ['--online-example', f'--{mode}']):
                     with self.subTest(flags=flags), patch.object(sys, 'argv', ['probe', '--output', directory, *flags]), patch('sys.stderr', new=io.StringIO()):
                         with self.assertRaises(SystemExit) as exit_error:
@@ -154,6 +154,36 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
                         focused = output / f'{mode}.json'
                         self.assertEqual(json.loads(focused.read_text())['failure'], 'invalid_arguments')
                         focused.unlink()
+
+    # Value: protects=the shared Firefox install; fails_when=blocked startup reaches shared input preparation; seam=launcher host lease
+    def test_mixed_online_preparation_starts_only_after_host_acquisition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            argv = ['probe', '--online-mixed-browser', '--version', '4.3', '--offline', '--output', directory,
+                    '--server', 'owned-server', '--server-source', 'owned-source', '--build-receipt', 'owned-receipt']
+            with patch.object(sys, 'argv', argv), patch.object(probe.shutil, 'which', return_value='turnserver'), \
+                    patch.object(probe.host_capacity, 'acquire_when_free', return_value=False) as acquire, \
+                    patch.object(probe, 'fetch', side_effect=AssertionError('shared preparation began without the host')) as fetch, \
+                    patch.object(probe.host_capacity, 'release') as release:
+                with self.assertRaisesRegex(ValueError, 'development host stayed busy'):
+                    probe.main()
+            acquire.assert_called_once()
+            fetch.assert_not_called()
+            release.assert_not_called()
+
+    def test_online_preparation_failure_releases_only_owned_early_lease(self):
+        for mode in ('--online-example', '--online-mixed-browser'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                argv = ['probe', mode, '--version', '4.3', '--offline', '--output', directory,
+                        '--server', 'owned-server', '--server-source', 'owned-source', '--build-receipt', 'owned-receipt']
+                with patch.object(sys, 'argv', argv), patch.object(probe.shutil, 'which', return_value='turnserver'), \
+                        patch.object(probe.host_capacity, 'acquire_when_free', return_value=True) as acquire, \
+                        patch.object(probe, 'fetch', side_effect=InterruptedError('input preparation')), \
+                        patch.object(probe.host_capacity, 'release') as release:
+                    with self.assertRaisesRegex(InterruptedError, 'input preparation'):
+                        probe.main()
+                early_leases = int(mode == '--online-mixed-browser')
+                self.assertEqual(acquire.call_count, early_leases)
+                self.assertEqual(release.call_count, early_leases)
 
     def test_physical_qualification_requires_the_held_and_unthrottled_pair(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -718,7 +748,7 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
                 probe.validate_restore_control(changed, 'default')
 
     def test_actual_browser_call_uses_room_count_budget_and_routes_capture_timeout(self):
-        source = ast.parse(inspect.getsource(probe.main))
+        source = ast.parse(inspect.getsource(probe.run_probe))
         calls = [node for node in ast.walk(source) if isinstance(node, ast.Call)
                  and isinstance(node.func, ast.Name) and node.func.id == 'run_browser']
         self.assertEqual(len(calls), 1)

@@ -1376,7 +1376,7 @@ async function main() {
 }
 
 module.exports = { instrument, isDropCanonicalFailure, isRoomContinueFailure, isProcessMissingFailure, resourcesClosed, closeDepartingRtc,
-  releaseRecordingTail };
+  releaseRecordingTail, FIREFOX_PREFS };
 if (require.main === module) main().catch(error => {
   process.exitCode=1;
   try {console.error(inspect(error,{customInspect:false,getters:false,depth:8}));} catch {console.error('Browser probe failed; diagnostic unavailable.');}

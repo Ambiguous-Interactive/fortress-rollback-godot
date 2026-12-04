@@ -4,9 +4,11 @@ from copy import deepcopy
 import hashlib
 import json
 from functools import partial
+import os
 from pathlib import Path
 import subprocess
 import sys
+from time import monotonic_ns
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'reference'))
 from fetch import ROOT, CACHE, digest, load_manifest, sources
@@ -47,6 +49,7 @@ def source(binary, scenario, *, source_revision=REVISION):
 
 
 FIXTURES = ROOT / 'scripts/oracle/fixtures/wrap_flood'
+PRESSURE_TIMING = 'pressure-timing.json'
 
 
 def wrap_fixture(name):
@@ -605,7 +608,7 @@ def executable_identity(path):
 def main(wrap_only=False):
     """Run the differential gates; wrap_only scopes the corpus to the committed
     wrap-flood fixtures for the wave's separate wrap launcher."""
-    parser = OwnedReceiptParser(description=__doc__, receipt='receipt.json')
+    parser = OwnedReceiptParser(description=__doc__, receipt='receipt.json', companion_receipts=(PRESSURE_TIMING,))
     parser.add_argument('--godot', required=True, help='engine name on PATH or a path to it')
     parser.add_argument('--offline', action='store_true')
     parser.add_argument('--case-jobs', type=int, choices=(1, 2), default=1, help='number of independent case workers')
@@ -659,8 +662,12 @@ def main(wrap_only=False):
 
 
 def run(args, wrap_only, artifact=None):
+    started = monotonic_ns()
     args.output.mkdir(parents=True, exist_ok=True)
     receipt = args.output / 'receipt.json'; receipt.unlink(missing_ok=True)
+    include_pressure = not wrap_only and args.wide_pressure
+    timing_path = args.output / PRESSURE_TIMING
+    timing_path.unlink(missing_ok=True)
     failure_receipt = args.output / 'failure-control.json'
     control = not wrap_only and args.confirmed_prefix_control
     if control:
@@ -699,7 +706,6 @@ def run(args, wrap_only, artifact=None):
     mesh_part = None if wrap_only else args.mesh_only
     seed = None if wrap_only else args.seed
     include_fleet = not wrap_only and args.fleet
-    include_pressure = not wrap_only and args.wide_pressure
     needs_planner = include_fleet or include_pressure
     if seed is not None:
         name = f'mesh_{args.players}_mixed_fault_wrap'
@@ -723,7 +729,8 @@ def run(args, wrap_only, artifact=None):
         if include_fleet:
             fleet_evidence = p2p_fleet.qualify(binary, fleet_binary, engine, trees['fortress'], source_revision, args.output)
         else:
-            fleet_evidence = {'wide_pressure': p2p_wide_pressure.qualify(binary, fleet_binary, engine, source_revision, args.output, args.case_jobs)}
+            pressure_evidence, pressure_timing = p2p_wide_pressure.qualify(binary, fleet_binary, engine, source_revision, args.output, args.case_jobs)
+            fleet_evidence = {'wide_pressure': pressure_evidence}
         evidence.append(dict(fleet_evidence, planner_identity=fleet_identity, planner_features=['fleet-oracle']))
     if artifact is not None:
         if control:
@@ -747,6 +754,7 @@ def run(args, wrap_only, artifact=None):
         json.loads((args.output / 'mesh_2_delay_0-source.json').read_text()),
         json.loads((args.output / 'mesh_2_delay_0-actual.json').read_text()), args.output, source_revision=source_revision) if 'mesh_2_delay_0' in cases else []
     process_evidence.extend(p2p_lifecycle_controls.process_controls(binary, engine, cases, args.output, source_revision=source_revision))
+    receipt_started = monotonic_ns()
     require_unchanged('local source inventory', hashes, {str(p.relative_to(ROOT)): digest(p) for p in sorted(source_files())})
     require_unchanged('upstream source inventory', upstream_hashes, upstream_inventory(trees['fortress']))
     require_unchanged('Godot executable', engine_identity, executable_identity(engine))
@@ -758,7 +766,7 @@ def run(args, wrap_only, artifact=None):
     if needs_planner:
         require_unchanged('fleet planner executable', fleet_identity, executable_identity(fleet_binary))
     publication = failure_receipt if control else receipt
-    publication.write_text(json.dumps({'format': 1, 'complete': True, 'passed': not control,
+    receipt_text = json.dumps({'format': 1, 'complete': True, 'passed': not control,
         'upstream_revision': source_revision, 'upstream_archive_sha256': manifest['sources']['fortress']['archive']['digest'],
         'manifest_sha256': digest(ROOT / 'docs/reference/pins.json'), 'upstream_source_sha256': upstream_hashes,
         'upstream_lock_sha256': upstream_hashes['Cargo.lock'],
@@ -770,11 +778,32 @@ def run(args, wrap_only, artifact=None):
         'binary_identity': binary_identity, 'execution_identities_unchanged': True,
         'cargo': cargo_version.strip(), 'rustc': rust_version.strip(), 'default_features': False, 'features': [],
         'mesh_only': mesh_part is not None, 'mesh_part': mesh_part, 'includes_lifecycle_partition': wrap_only and args.include_lifecycle,
-        'wrap_part': wrap_part, 'process_controls': process_evidence, 'cases': evidence}, indent=2) + '\n')
-    if include_fleet:
-        p2p_fleet.report(evidence[0])
+        'wrap_part': wrap_part, 'process_controls': process_evidence, 'cases': evidence}, indent=2) + '\n'
     if include_pressure:
+        receipt_bytes = receipt_text.encode('utf-8')
+        publication.write_bytes(receipt_bytes)
+        finished = monotonic_ns()
+        launcher_wall_us = (finished - started) // 1000
+        receipt_generation_us = (finished - receipt_started) // 1000
+        runner_keys = ('RUNNER_OS', 'RUNNER_ARCH', 'ImageOS', 'ImageVersion', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_JOB')
+        timing = {
+            'format': 1, 'commit': identity['commit'], 'engine': engine_version.strip(),
+            'invocation': {'mode': 'wide-pressure', 'godot': str(args.godot), 'engine_path': str(engine),
+                           'offline': args.offline, 'case_jobs': args.case_jobs, 'output': str(args.output.resolve())},
+            'runner': {key: os.environ[key] for key in runner_keys if key in os.environ},
+            'subprocess_scope': 'Owned execution, output capture, and log publication',
+            'receipt_sha256': hashlib.sha256(receipt_bytes).hexdigest(), 'launcher_wall_us': launcher_wall_us,
+            'receipt_generation_us': receipt_generation_us, 'qualification': pressure_timing,
+            'launcher_other_us': launcher_wall_us - receipt_generation_us - pressure_timing['wall_us'],
+        }
+        temporary_timing_path = timing_path.with_suffix('.json.tmp')
+        temporary_timing_path.write_text(json.dumps(timing, indent=2) + '\n', encoding='utf-8')
+        temporary_timing_path.replace(timing_path)
         p2p_wide_pressure.report(evidence[0]['wide_pressure'])
+    else:
+        publication.write_text(receipt_text)
+        if include_fleet:
+            p2p_fleet.report(evidence[0])
     if control:
         print(f'Confirmed-prefix failure control: {evidence[0]["diagnostic"]}', file=sys.stderr, flush=True)
         return 1

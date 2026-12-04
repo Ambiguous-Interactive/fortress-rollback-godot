@@ -434,6 +434,21 @@ func finish_replay() -> int:
 	return Types.Code.OK
 
 
+## Resume the live match while final-state capture still needs more work.
+func resume_match() -> int:
+	if _is_busy():
+		return Types.Code.BUSY
+	if not can_resume_match():
+		return Types.Code.NOT_SYNCHRONIZED
+	replay_finishing = false
+	replay_capture_code = Types.Code.NOT_CONFIGURED
+	return Types.Code.OK
+
+
+func can_resume_match() -> bool:
+	return has_started and failure.is_empty() and _replay_capture_pending() and peer.status().lifecycle == Types.Lifecycle.RUNNING
+
+
 func _finish_replay_boundary(now_us: int) -> void:
 	if not _replay_capture_pending():
 		return
