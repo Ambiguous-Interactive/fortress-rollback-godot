@@ -50,6 +50,8 @@
 
 ### Fixed
 
+- Keep an online match playing after its replay recording limit. The recorded prefix remains downloadable. [Recording guide](docs/online-example.md#record-and-download-a-replay)
+
 - Keep spectator startup from overflowing when identical offers arrive before the viewer polls. [Spectator guide](docs/spectators.md)
 
 - Fix interrupted online replay finish requests so they report failure and keep the confirmed recording available. [Recording guide](docs/online-example.md#record-and-download-a-replay)

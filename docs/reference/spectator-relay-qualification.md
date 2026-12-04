@@ -377,8 +377,17 @@ sockets close. The merge-group qualification runs these controls and the
 healthy room on both engine pins.
 
 Add `--browser-fault lifecycle` with `--browser-viewer` to exercise two
-successive rooms on the same owned SignalFish server. The first host confirms
-48 original rows and publishes authenticated END. After admission, the viewer
+successive rooms on the same owned SignalFish server. Before startup, the
+first viewer polls its SDK without servicing the relay. Four identical OFFERs
+from the original host publisher occupy one 88-byte queue slot. The first
+poll processes one OFFER and generates one ACCEPT. The fixture drops that
+ACCEPT after reporting successful delivery to the relay. No further ACCEPT
+appears until the host's next OFFER. That OFFER produces the same ACCEPT,
+which crosses the authenticated admission service and enables row publication.
+The viewer compares both original frame-zero inputs and the canonical state.
+
+The first host confirms 48 original rows and publishes authenticated END.
+After admission, the viewer
 holds relay service while its SDK receives row zero and one keepalive, then row
 one and four copies of the same keepalive. A marker on the same socket closes
 each receive window without entering the spectator queue. Each hold retains one keepalive
@@ -393,16 +402,19 @@ An extra driver step stalls with no change to state or simulation count.
 The remote seat sends the exact held row through its SDK socket. The viewer
 rejects its sender and verifies that liveness did not change. The selected
 host then sends those same bytes. The viewer verifies the live receive queue
-contains that row and one retained keepalive after receiving four identical copies.
+contains that row, one retained keepalive after receiving four identical copies,
+and the exact startup OFFER.
 It polls exactly at the original host deadline. The
 preceding poll at deadline minus one microsecond still succeeds. Expiry
-discards both queued packets, leaves playback unchanged and makes no completion
-request. The test injects monotonic protocol time at the boundary and uses
+discards all three queued packets, leaves playback unchanged and generates
+neither an ACCEPT nor a completion request. The test injects monotonic protocol time at the boundary and uses
 the live SDK to establish actual packet arrival and attribution.
 
 The second room starts only after the first browser and all three sockets
 close. Independent admission issues fresh room, player, viewer and stream
-identities. The new selected host sends the exact retired row before any
+identities. The new viewer holds and services a single OFFER as the startup
+control, then returns its first ACCEPT through the admission service.
+The new selected host sends the exact retired row before any
 new gameplay. The new viewer records the envelope rejection, unchanged
 liveness and unchanged initial state. It then verifies all 48 fresh
 canonical states. The receipt binds the one row digest across both rooms.

@@ -96,8 +96,11 @@ async function runReplayInterruption({ pages, socketEndpoint, proxyPairs, comman
         || live.some((sample, index) => sample.websockets !== previous[index].websockets + 1 || sample.websockets - sample.websockets_closed !== 1))
       throw new Error('replay fixture did not own both original signaling sockets');
 
-    await sender.evaluate(holdInputs);
     await sender.keyboard.down('KeyW');
+    await wait(sender, () => window.fortressOnline.inputs.includes(4));
+    const movingFrame = await sender.evaluate(() => window.fortressOnline.inputs.indexOf(4));
+    await wait(recorder, frame => window.fortressOnline.confirmed >= frame, 30000, movingFrame);
+    await sender.evaluate(holdInputs);
     await wait(sender, () => window.fortressReplayHold.count > 0);
     // Stop at the actual prediction horizon so in-flight older packets have finished confirming.
     await wait(recorder, () => window.fortressOnline.replay_finish_enabled && window.fortressOnline.frame - window.fortressOnline.confirmed === 8);

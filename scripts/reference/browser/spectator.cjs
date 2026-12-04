@@ -329,6 +329,10 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
       await wait(openViewer);
     }
     gameplayStarted=clock();
+    if(lifecycle || runtime.stale_row){
+      phase='startup-offer';
+      await exerciseStartupOffers(host,page,wait,lifecycle?4:1);
+    }
     if(fault==='viewer-departure'){
       phase='departure';
       await wait(()=>page.waitForFunction(()=>window.fortressSpectatorDepartureReady===true || window.fortressSpectatorResult!==undefined,null,{timeout:45000}));
@@ -472,6 +476,24 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
     fs.appendFileSync(timingOutput,JSON.stringify({browser,socket_wait_us,page_lifetimes_us:pageLifetimes})+'\n');
   }
   return retainedWire;
+}
+
+async function exerciseStartupOffers(host,viewer,wait,count){
+  const ready=await wait(()=>viewer.waitForFunction(expected=>window.fortressOfferHold===expected
+    || window.fortressSpectatorResult, count, {timeout:15000}));
+  if(await ready.jsonValue()!==true) throw Error('Viewer did not arm startup offer hold.');
+  await wait(()=>host.evaluate(limit=>{window.fortressOfferLimit=limit;},count));
+  if(count===1) return;
+  const dropped=await wait(()=>viewer.waitForFunction(()=>window.fortressFirstAcceptDropped===true
+    || window.fortressSpectatorResult, null, {timeout:8000}));
+  if(await dropped.jsonValue()!==true){
+    const failure=await wait(()=>viewer.evaluate(()=>{
+      const {reason,held}=window.fortressSpectatorResult || {};
+      return {reason,packets:held?.queued,bytes:held?.queued_bytes};
+    }));
+    throw Error('Viewer did not drop its first startup ACCEPT. '+JSON.stringify(failure));
+  }
+  await wait(()=>host.evaluate(limit=>{window.fortressOfferLimit=limit;},count+1));
 }
 
 async function exerciseGap(host,remote,viewer,wait){

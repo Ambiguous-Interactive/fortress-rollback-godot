@@ -154,6 +154,8 @@ committing a restored frame or publishing validation coverage.
 When a player queues replay capture during synchronization, continue servicing the handshake before running recovery or capture.
 If transport failure or Leave retires the session first, settle pending capture with the terminal result
 and keep previously finalized replay bytes available.
+Check recording capacity before switching the match to capture mode. The exact cap can include the ending.
+A later refusal leaves local input and the previous download available.
 Replacing an owned example match must retire its prior sessions and replay player, including retained public handles.
 Stage replacement first and refuse it during callbacks, notifications or active expert batches.
 Cross both endpoint positions in composed examples; invalid replacement settings must preserve the current match, queues and clocks.

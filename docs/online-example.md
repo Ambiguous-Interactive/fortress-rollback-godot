@@ -241,7 +241,8 @@ same prefix.
 The live status shows finalized frames against the recording limit and counts pending frames.
 After the limit, it also counts later gameplay omitted from the recording.
 During the last 300 simulated frames, the status prompts you to finish the replay before its limit.
-Pending confirmation counts toward that limit. Once gameplay passes it, the recording cannot include the current ending.
+Pending confirmation counts toward that limit. **Finish replay** stays available at the exact
+limit. On the next frame it becomes unavailable, while gameplay and **Download replay** continue.
 
 For a final-state checksum, press **Finish replay** before leaving. This stops your local
 simulation, keeps transport delivery active, and applies pending corrections without another

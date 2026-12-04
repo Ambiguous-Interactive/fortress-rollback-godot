@@ -19,6 +19,7 @@ var first_state_mismatch: int = -1
 var status_control: bool = false
 
 const HOST_TIMEOUT_US: int = 10000000
+const OFFER_RETRY_US: int = 1000000
 const GAP_FRAME: int = 44
 const GAP_PLAYBACK_FRAME: int = 42
 const KEEPALIVE_BURST: int = 4
@@ -58,6 +59,8 @@ var expected_keepalive_fence: PackedByteArray
 var keepalive_carriers: Array[String] = []
 var keepalive_probes: Array[Dictionary] = []
 var keepalive_fence: Dictionary
+var startup_offers: Array[String] = []
+var startup_probe: Dictionary
 
 
 func _ready() -> void:
@@ -202,6 +205,8 @@ func _run() -> void:
 		client.game_data_binary_received.connect(_observe_lifecycle_row)
 	if lifecycle:
 		client.game_data_binary_received.connect(_observe_keepalive_carrier)
+	if (lifecycle or not stale_row.is_empty()) and not await _verify_startup_offers(4 if lifecycle else 1):
+		return
 	while not stream.playback_session().is_complete() and errors.is_empty():
 		var polled: RefCounted = relay.poll(_now(), _accept)
 		if polled.code not in [T.Code.OK, T.Code.BACKPRESSURE]:
@@ -250,6 +255,11 @@ func _run() -> void:
 				if result.code == S.Code.OK:
 					compared += 1
 					var actual: PackedByteArray = game.canonical_bytes()
+					if not startup_probe.is_empty() and game.frame == 1:
+						startup_probe["playback"] = _confirmed_playback(actual)
+						if startup_probe.playback.is_empty():
+							_fail("browser startup probe missing first confirmed inputs")
+							return
 					if lifecycle and game.frame <= keepalive_probes.size() and not _record_keepalive_playback(actual):
 						return
 					var original: PackedByteArray = _expected(game.frame)
@@ -316,6 +326,7 @@ func _run() -> void:
 	receipt["passed"] = true
 	if not stale_row.is_empty():
 		receipt["stale_wire"] = lifecycle_stale
+		receipt["startup_probe"] = startup_probe
 		receipt["state"] = game.canonical_bytes().hex_encode()
 		receipt["room"] = admission.room
 		receipt["viewer"] = viewer_uuid
@@ -434,6 +445,71 @@ func _wire_receipt(sender: String, packet: PackedByteArray, status: Dictionary) 
 	}
 
 
+func _verify_startup_offers(count: int) -> bool:
+	var baseline: Dictionary = relay.status()
+	client.game_data_binary_received.connect(_observe_startup_offer)
+	JavaScriptBridge.eval("window.fortressOfferHold=%d" % count)
+	if not await _wait(func() -> bool: return startup_offers.size() == count, 6000000, "browser startup offer hold"):
+		return false
+	var held: Dictionary = _queue_receipt()
+	held["carriers"] = startup_offers.duplicate()
+	var accepts: Array[String] = []
+	var release: Callable = func(packet: PackedByteArray) -> Error:
+		accepts.append(packet.hex_encode())
+		return OK if count > 1 and accepts.size() == 1 else _accept(packet)
+	var now: int = _now()
+	var result: RefCounted = relay.poll(now, release)
+	startup_probe = {
+		"held": held, "baseline_liveness_us": baseline.host.liveness_time_us, "release_us": now,
+		"release": _offer_release(result), "after": _queue_receipt(), "accepts": accepts,
+	}
+	if held.queued != 1 or held.queued_bytes != Stream.NEGOTIATION_BYTES or result.received != 1 or accepts.size() != 1:
+		_fail("browser startup offer retained FIFO", startup_probe)
+		return false
+	if count > 1:
+		var idle_polls: int = 0
+		while not completed and errors.is_empty():
+			var idle_now: int = _now()
+			var idle: RefCounted = relay.poll(idle_now, release)
+			startup_probe["idle"] = _offer_release(idle)
+			idle_polls += 1
+			if idle.code != T.Code.OK or idle.received != 0 or accepts.size() != 1 or accept_pending or accept_delivered or startup_offers.size() != count:
+				_fail("browser startup sent another ACCEPT without a new OFFER", startup_probe)
+				return false
+			if idle_now >= now + OFFER_RETRY_US:
+				startup_probe["idle_until_us"] = idle_now
+				break
+			await get_tree().process_frame
+		startup_probe["idle_polls"] = idle_polls
+		if not startup_probe.has("idle_until_us"):
+			_fail("browser startup hold ended before the offer retry interval", startup_probe)
+			return false
+		JavaScriptBridge.eval("window.fortressFirstAcceptDropped=true")
+		if not await _wait(func() -> bool: return startup_offers.size() == count + 1, 6000000, "browser startup retry after lost ACCEPT"):
+			return false
+		startup_probe["retry_held"] = _queue_receipt()
+		startup_probe["retry_carrier"] = startup_offers[count]
+		var retry_now: int = _now()
+		startup_probe["retry_release_us"] = retry_now
+		startup_probe["retry_release"] = _offer_release(relay.poll(retry_now, release))
+		startup_probe["retry_after"] = _queue_receipt()
+	client.game_data_binary_received.disconnect(_observe_startup_offer)
+	return true
+
+
+func _observe_startup_offer(sender: String, encoding: int, bytes: PackedByteArray) -> void:
+	if sender != admission.host or encoding != 1 or bytes.size() != Stream.NEGOTIATION_BYTES or bytes[5] != Stream.OFFER:
+		return
+	if startup_offers.size() >= 5:
+		_error("unexpected extra startup offer")
+		return
+	startup_offers.append(bytes.hex_encode())
+
+
+func _offer_release(result: RefCounted) -> Dictionary:
+	return {"code": result.code, "peer_code": result.peer_code, "received": result.received, "pending": relay.status().accept_pending}
+
+
 func _observe_keepalive_carrier(sender: String, encoding: int, bytes: PackedByteArray) -> void:
 	if expected_keepalive_fence.is_empty() or sender != admission.host or encoding != 1:
 		return
@@ -445,8 +521,8 @@ func _observe_keepalive_carrier(sender: String, encoding: int, bytes: PackedByte
 			"sender": sender, "wire": bytes.hex_encode(), "receive_code": relay.status().last_receive_code,
 			"carriers_before_fence": keepalive_carriers.size(),
 		}
-	elif bytes.size() >= Stream.HEADER_BYTES and bytes.slice(0, 4) == "FRGS".to_ascii_buffer() and bytes[5] in [Stream.ROW, Stream.KEEPALIVE]:
-		if not keepalive_fence.is_empty() or keepalive_carriers.size() >= KEEPALIVE_BURST + 1:
+	elif bytes.size() >= Stream.HEADER_BYTES and bytes.slice(0, 4) == "FRGS".to_ascii_buffer() and bytes[5] in [Stream.ROW, Stream.KEEPALIVE, Stream.OFFER]:
+		if not keepalive_fence.is_empty() or keepalive_carriers.size() >= KEEPALIVE_BURST + 2:
 			_error("unexpected extra keepalive probe carrier")
 			return
 		keepalive_carriers.append(bytes.hex_encode())
@@ -459,14 +535,19 @@ func _begin_keepalive_hold(frame: int) -> void:
 
 
 func _keepalive_queue_receipt() -> Dictionary:
+	var receipt: Dictionary = _queue_receipt()
+	receipt["carriers"] = keepalive_carriers.duplicate()
+	receipt["fence"] = keepalive_fence.duplicate()
+	return receipt
+
+
+func _queue_receipt() -> Dictionary:
 	var status: Dictionary = relay.status()
 	var retained: Array[String] = []
 	for packet: PackedByteArray in relay._received:
 		retained.append(packet.hex_encode())
 	return {
 		"sender": admission.host,
-		"carriers": keepalive_carriers.duplicate(),
-		"fence": keepalive_fence.duplicate(),
 		"retained": retained,
 		"queued": status.received_packets,
 		"queued_bytes": status.received_bytes,
@@ -513,16 +594,23 @@ func _verify_keepalives() -> bool:
 
 
 func _record_keepalive_playback(state: PackedByteArray) -> bool:
-	var row: S.FrameInputs = stream.playback_session().confirmed_inputs(game.frame - 1)
-	if row == null:
+	var receipt: Dictionary = _confirmed_playback(state)
+	if receipt.is_empty():
 		_fail("browser keepalive probe missing confirmed row")
 		return false
+	keepalive_probes[game.frame - 1]["playback"] = receipt
+	return true
+
+
+func _confirmed_playback(state: PackedByteArray) -> Dictionary:
+	var row: S.FrameInputs = stream.playback_session().confirmed_inputs(game.frame - 1)
+	if row == null:
+		return {}
 	var samples: Array[Dictionary] = []
 	for player: int in player_count:
 		var sample: S.InputResult = row.read(player)
 		samples.append({"code": sample.code, "bytes": sample.bytes.hex_encode(), "status": sample.status})
-	keepalive_probes[game.frame - 1]["playback"] = {"samples": samples, "frame": game.frame, "state": state.hex_encode()}
-	return true
+	return {"samples": samples, "frame": game.frame, "state": state.hex_encode()}
 
 
 func _verify_lost_tail() -> void:
@@ -559,7 +647,11 @@ func _verify_lost_tail() -> void:
 		return
 	expected_keepalive_fence.clear()
 	var expiry_queue: Dictionary = _keepalive_queue_receipt()
-	var expired: RefCounted = relay.poll(deadline)
+	var expiry_accepts: Array[String] = []
+	var expired: RefCounted = relay.poll(deadline, func(packet: PackedByteArray) -> Error:
+		expiry_accepts.append(packet.hex_encode())
+		return OK
+	)
 	var queued_after_expiry: int = relay._received.size()
 	var bytes_after_expiry: int = relay._received_bytes
 	var stopped: RefCounted = driver.step(deadline, empty)
@@ -579,6 +671,7 @@ func _verify_lost_tail() -> void:
 		"deadline_us": deadline, "expiry_code": expired.code, "expiry_peer_code": expired.peer_code, "accepted_at_expiry": expired.received,
 		"foreign": lifecycle_foreign, "late": lifecycle_late, "selected_host": admission.host,
 		"keepalive_probes": keepalive_probes, "expiry_queue": expiry_queue,
+		"startup_probe": startup_probe, "expiry_accepts": expiry_accepts,
 		"queued_after_expiry": queued_after_expiry, "bytes_after_expiry": bytes_after_expiry,
 		"room": admission.room, "viewer": viewer_uuid,
 	})
