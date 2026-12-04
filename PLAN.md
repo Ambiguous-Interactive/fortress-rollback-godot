@@ -13,7 +13,7 @@ dependencies, progress and acceptance. `docs/` owns contracts and evidence;
 `.llm/` owns agent procedure; `progress/` is the machine-local session log.
 Past work stays in git history, CHANGELOG and `.llm/retrospectives/`.
 
-- Roadmap and backlog: [issue #2](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/2).
+- Roadmap: [#2](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/2). First supported native release and session queue: [#44](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/44).
 - Start point for the pinned baseline: [issue #12](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/12).
 - Parent/child checklists provide the epic hierarchy. Task prerequisites, not
   issue-number order, determine readiness.
