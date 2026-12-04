@@ -155,6 +155,8 @@ class ObservedLobby:
 	var turn_watch_us: int = -1
 	var turn_disconnect_us: int = -1
 	var turn_expiry_clocks: Dictionary = {}
+	var _previous_turn_clocks: Dictionary = {}
+	var _previous_turn_host_us: int = -1
 	var turn_queue_bytes: Dictionary = {"relay_received": 0, "relay_pending": 0, "direct_pending": 0, "coordinator_pending": 0}
 	var mesh_setup: Dictionary = {}
 	var mesh_queue_samples: Dictionary = {"relay_received": 0, "relay_pending": 0, "direct_pending": 0, "coordinator_pending": 0}
@@ -211,14 +213,21 @@ class ObservedLobby:
 			turn_watch_us = options.get("direct_silence_us")
 			turn_disconnect_us = game_match.peer._lifecycle.disconnect_timeout_us
 
+	func _turn_clocks(peers: Dictionary) -> Dictionary:
+		var clocks: Dictionary = {}
+		for identity: String in peers:
+			var uuid: String = game_match.membership.uuid_for_remote_identity(identity.hex_decode())
+			var endpoint: Dictionary = peers[identity]
+			clocks[uuid] = {"identity": identity, "state": endpoint.state,
+				"now_us": endpoint.now_us, "last_recv_us": endpoint.last_recv_us}
+		return clocks
+
 	func _fail(reason: String) -> void:
 		if turn_mesh and state == "playing":
-			var peers: Dictionary = game_match.peer.network_status().peers
-			for identity: String in peers:
-				var uuid: String = game_match.membership.uuid_for_remote_identity(identity.hex_decode())
-				var endpoint: Dictionary = peers[identity]
-				turn_expiry_clocks[uuid] = {"identity": identity, "state": endpoint.state,
-					"now_us": endpoint.now_us, "last_recv_us": endpoint.last_recv_us}
+			turn_expiry_clocks = _turn_clocks(game_match.peer.network_status().peers)
+			for uuid: String in turn_expiry_clocks:
+				turn_expiry_clocks[uuid]["previous"] = _previous_turn_clocks.get(uuid, {})
+				turn_expiry_clocks[uuid]["previous_host_us"] = _previous_turn_host_us
 			JavaScriptBridge.eval("window.fortressTurnMesh.terminal()")
 		super._fail(reason)
 
@@ -294,8 +303,12 @@ class ObservedLobby:
 			resume.clear()
 		var before: int = game_match.peer.status().current_frame
 		var clock_before: int = _last_now
-		var protocol_before: int = game_match.peer.network_status().last_now_us
+		var network_before: Dictionary = game_match.peer.network_status()
+		var protocol_before: int = network_before.last_now_us
 		var was_playing: bool = state == "playing"
+		if turn_watch_us == 0 and was_playing:
+			_previous_turn_clocks = _turn_clocks(network_before.peers)
+			_previous_turn_host_us = clock_before
 		super.tick(now_us, buttons)
 		if observe_wide_mesh and state == "playing":
 			var routes: Dictionary = game_match.fallback.status()
