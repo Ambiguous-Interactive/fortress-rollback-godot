@@ -108,6 +108,7 @@ function instrumentTurnMesh(configuration, mode, decodeRelayDelivery) {
 }
 
 async function runTurnMesh({ pages, socketEndpoint, command, wait, resourceCounts, mode, turn }) {
+  pages = [...pages];
   const all = callback => Promise.all(pages.map(callback));
   const observe = () => all(page => page.evaluate(() => {
     const probe = window.fortressTurnMesh;
@@ -125,26 +126,37 @@ async function runTurnMesh({ pages, socketEndpoint, command, wait, resourceCount
   const players = await all(page => page.evaluate(() => ({ uuid: window.fortressOnline.uuid, slot: window.fortressOnline.slot })));
   await all((page, index) => page.evaluate(uuid => { window.fortressTurnMesh.target = uuid; }, index < 2 ? players[1 - index].uuid : ''));
   await wait(pages[0], () => window.fortressOnline.start_enabled);
-  await all((page, index) => index === 1 ? null : page.keyboard.down(['KeyD', '', 'KeyA', 'KeyS'][index]));
+  await all((page, index) => index < 2 ? null : page.keyboard.down(['', '', 'KeyA', 'KeyS'][index]));
   await command(pages[0], 'start');
   await all(page => wait(page, () => window.fortressOnline.state === 'playing' && window.fortressOnline.confirmed >= 8
     && Object.keys(window.fortressTurnMesh.latest).length === 3, 30000));
   const before = await observe();
+  // Choose a direction with room to predict before the fixture's bounded history fills.
+  const prepareDeadline = performance.now() + 10000;
+  while (true) {
+    const seats = await Promise.all(pages.slice(0, 2).map(page => page.evaluate(() => {
+      const { confirmed, frame } = window.fortressOnline;
+      return { confirmed, frame };
+    })));
+    if (seats.some(seat => seat.frame >= 200) || performance.now() >= prepareDeadline)
+      throw new Error('TURN pair did not enter a predictive input boundary within the capture window');
+    const receiver = seats[0].frame === seats[1].frame
+      ? seats.findIndex(({ confirmed, frame }) => frame <= confirmed + 5)
+      : Number(seats[1].frame > seats[0].frame);
+    if (receiver >= 0) {
+      if (receiver === 1) {
+        [pages[0], pages[1]] = [pages[1], pages[0]];
+        [players[0], players[1]] = [players[1], players[0]];
+        [before[0], before[1]] = [before[1], before[0]];
+      }
+      break;
+    }
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
   await pages[0].evaluate(slot => {
     window.fortressTurnMesh.holdSlot = slot;
     window.fortressTurnMesh.holding = true;
   }, players[1].slot);
-  // Sample the two live seats before withholding input so the changed frame is within prediction reach.
-  const prepareDeadline = performance.now() + 10000;
-  while (true) {
-    const [confirmed, sourceFrame] = await Promise.all([
-      pages[0].evaluate(() => window.fortressOnline.confirmed),
-      pages[1].evaluate(() => window.fortressOnline.frame),
-    ]);
-    if (sourceFrame <= confirmed + 3) break;
-    if (performance.now() >= prepareDeadline) throw new Error('TURN donor stayed beyond the receiver prediction window');
-    await new Promise(resolve => setTimeout(resolve, 25));
-  }
   await pages[1].keyboard.down('KeyW');
   await wait(pages[0], slot => {
     const repair = window.fortressTurnMesh.repair;
