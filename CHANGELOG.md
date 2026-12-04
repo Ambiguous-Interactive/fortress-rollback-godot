@@ -50,6 +50,8 @@
 
 ### Fixed
 
+- Keep spectator startup from overflowing when identical offers arrive before the viewer polls. [Spectator guide](docs/spectators.md)
+
 - Fix interrupted online replay finish requests so they report failure and keep the confirmed recording available. [Recording guide](docs/online-example.md#record-and-download-a-replay)
 - Fix SignalFish relay setup so a canceled attempt cannot attach to a retired room. [Relay guide](docs/signalfish-relay.md)
 - Fix spectator playback when repeated pending keepalives would fill the receive queue. [Spectator guide](docs/spectators.md)
