@@ -468,16 +468,22 @@ func _verify_startup_offers(count: int) -> bool:
 		return false
 	if count > 1:
 		var idle_polls: int = 0
-		while _now() < now + OFFER_RETRY_US and not completed and errors.is_empty():
-			var idle: RefCounted = relay.poll(_now(), release)
+		while not completed and errors.is_empty():
+			var idle_now: int = _now()
+			var idle: RefCounted = relay.poll(idle_now, release)
 			startup_probe["idle"] = _offer_release(idle)
 			idle_polls += 1
 			if idle.code != T.Code.OK or idle.received != 0 or accepts.size() != 1 or accept_pending or accept_delivered or startup_offers.size() != count:
 				_fail("browser startup sent another ACCEPT without a new OFFER", startup_probe)
 				return false
+			if idle_now >= now + OFFER_RETRY_US:
+				startup_probe["idle_until_us"] = idle_now
+				break
 			await get_tree().process_frame
 		startup_probe["idle_polls"] = idle_polls
-		startup_probe["idle_until_us"] = _now()
+		if not startup_probe.has("idle_until_us"):
+			_fail("browser startup hold ended before the offer retry interval", startup_probe)
+			return false
 		JavaScriptBridge.eval("window.fortressFirstAcceptDropped=true")
 		if not await _wait(func() -> bool: return startup_offers.size() == count + 1, 6000000, "browser startup retry after lost ACCEPT"):
 			return false
