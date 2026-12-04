@@ -1200,12 +1200,13 @@ def main():
     if args.online_example:
         report['limits'] = ('Clean runtime installation without repository cache, fresh engine user directories, missing-SDK guidance '
                             'and offline canonical replay, then optional SDK installation and the documented production-scene export. '
-                            'The observation wrapper runs the shipped online scene in two independent Chromium processes on each selected pinned engine; '
+                            'The two-seat matches run the shipped online scene in independent Chromium processes on each selected engine; '
                             'physical keyboard movement, sender-owned original input histories, corrected canonical prefixes, '
                             'actual rollback, suspension/expiry and pre-Leave RTC/WebSocket closure. Both signaling socket pairs '
                             'are cut during gameplay. The owned server then exits with SIGKILL and restarts on the same endpoint; '
                             'a fifth room establishes a new identity and corrected gameplay after delayed old-room inputs. '
                             'Separate rooms exercise controlled routing changes and a server-issued relay-to-mesh promotion. '
+                            'A four-seat room drops one direction at the open-channel callback and verifies the corrected frame over relay. '
                             'Local ICE and injected input delivery delay/send pressure; no WAN/NAT/TURN, other browser, transparent reconnect '
                             'or ICE restoration claim.')
     if args.ice_failure:
