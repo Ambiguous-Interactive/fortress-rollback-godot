@@ -809,6 +809,8 @@ def main():
             online_labels += ('online-promotion', 'online-promotion-events')
         if args.online_wide_mesh:
             online_labels += tuple(f'online-mesh-{count}{suffix}' for count in (4, 8) for suffix in ('', '-events'))
+        if args.online_wide_mesh or not any(focused_online):
+            online_labels += ('online-mesh-4-silent', 'online-mesh-4-silent-events')
         owned_logs.extend(f'{version}-{label}.log' for version in versions for label in online_labels)
         owned_logs.extend(f'{version}-online.png' for version in versions)
         owned_logs.extend(f'{version}-online-replay.frrp' for version in versions)
@@ -915,7 +917,8 @@ def main():
         port = local_port()
         if args.online_example:
             from online_install import server_config
-            config = server_config(server_source, port, max_players=8 if args.relay_reconnect or args.online_wide_mesh else 2)
+            max_players = 8 if args.relay_reconnect or args.online_wide_mesh else (2 if any(focused_online) else 4)
+            config = server_config(server_source, port, max_players=max_players)
         config['port'] = port
         config['session'].update(default_topology='mesh', enable_webrtc=True, enable_direct=False, enable_ice_pregather=False, ice_servers=[])
         if args.relay_reconnect:
@@ -1197,12 +1200,13 @@ def main():
     if args.online_example:
         report['limits'] = ('Clean runtime installation without repository cache, fresh engine user directories, missing-SDK guidance '
                             'and offline canonical replay, then optional SDK installation and the documented production-scene export. '
-                            'The observation wrapper runs the shipped online scene in two independent Chromium processes on each selected pinned engine; '
+                            'The two-seat matches run the shipped online scene in independent Chromium processes on each selected engine; '
                             'physical keyboard movement, sender-owned original input histories, corrected canonical prefixes, '
                             'actual rollback, suspension/expiry and pre-Leave RTC/WebSocket closure. Both signaling socket pairs '
                             'are cut during gameplay. The owned server then exits with SIGKILL and restarts on the same endpoint; '
                             'a fifth room establishes a new identity and corrected gameplay after delayed old-room inputs. '
                             'Separate rooms exercise controlled routing changes and a server-issued relay-to-mesh promotion. '
+                            'A four-seat room drops one direction at the open-channel callback and verifies the corrected frame over relay. '
                             'Local ICE and injected input delivery delay/send pressure; no WAN/NAT/TURN, other browser, transparent reconnect '
                             'or ICE restoration claim.')
     if args.ice_failure:
@@ -1224,6 +1228,7 @@ def main():
     if args.online_wide_mesh:
         report['limits'] = ('Four- and eight-seat Chromium rooms use the shipped GDScript WebRTC scene. A physical unreliable channel closes. '
                             'The selected pair uses binary relay while its replacement signaling waits, then returns to direct play. '
+                            'A separate four-seat room drops one direction at the open channel listener before replacing the channel. '
                             'Healthy links carry fresh input directly through the cut. Queue samples cover SDK poll and scene tick boundaries.')
     if args.online_promotion:
         report['limits'] = ('Two-seat Chromium rooms exercise an incompatible-seat refusal and a server-issued mesh promotion. '

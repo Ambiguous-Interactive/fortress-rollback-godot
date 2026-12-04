@@ -15,7 +15,7 @@ const E = preload("res://addons/fortress_rollback/transport/signalfish_relay_env
 func cases() -> PackedStringArray:
 	return PackedStringArray(["overlap", "unready", "busy", "atomic", "clock", "relay_plan", "plan_fence", "room_fence", "reentry", "fatal_relay",
 		"fairness", "restore", "readiness_gap", "restoration_headroom", "transport_replacement", "timer_recovery", "routing_lifetime", "untried_tail",
-		"restore_with_other_relay_backlog"])
+		"restore_with_other_relay_backlog", "replacement_grace", "mixed_fifo", "replan_capacity"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -26,8 +26,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_untried_tail(context)
 		context.finish()
 		return
-	var fixture: Dictionary = build(context, name in ["fairness", "restore_with_other_relay_backlog"], 10,
-		2 if name == "restore_with_other_relay_backlog" else -1)
+	var fixture: Dictionary = build(context, name in ["fairness", "restore_with_other_relay_backlog"], 0 if name == "mixed_fifo" else 10,
+		2 if name == "restore_with_other_relay_backlog" else -1, 10 if name == "replacement_grace" else 0)
 	match name:
 		"overlap":
 			context.equal(fixture.relay.poll(0).code, F.Code.OK, "relay serviceable during mesh plan")
@@ -49,6 +49,12 @@ func run_case(name: String, context: RefCounted) -> void:
 			_restoration_headroom(context, fixture)
 		"restore_with_other_relay_backlog":
 			_restore_with_other_relay_backlog(context, fixture)
+		"replacement_grace":
+			_replacement_grace(context, fixture)
+		"mixed_fifo":
+			_mixed_fifo(context, fixture)
+		"replan_capacity":
+			_replan_capacity(context, fixture)
 		"transport_replacement":
 			(fixture.fallback as F).enqueue_batch([packet(fixture, 9)])
 			fixture.mesh.transport = SelectiveTransport.new()
@@ -80,7 +86,7 @@ func run_case(name: String, context: RefCounted) -> void:
 	context.finish()
 
 
-func build(context: RefCounted, three_peers: bool = false, grace: int = 10, route_budget: int = -1) -> Dictionary:
+func build(context: RefCounted, three_peers: bool = false, grace: int = 10, route_budget: int = -1, silence_us: int = 0) -> Dictionary:
 	var helper: RefCounted = M.new()
 	var roster: PackedStringArray = PackedStringArray([M.U, M.V, M.W]) if three_peers else PackedStringArray([M.U, M.V])
 	var membership: RefCounted = helper._membership(context, M.U, roster)
@@ -116,6 +122,7 @@ func build(context: RefCounted, three_peers: bool = false, grace: int = 10, rout
 	options.max_pending_bytes = 512
 	options.max_routes_per_poll = route_budget if route_budget > 0 else (1 if three_peers else 2)
 	options.restore_after_us = 5
+	options.direct_silence_us = silence_us
 	var fallback: F = F.new()
 	context.equal(fallback.configure(direct, relay, membership, adapter, peer, options), F.Code.OK, "coordinator configured")
 	return {"fallback": fallback, "direct": direct, "relay": relay, "membership": membership, "peer": peer,
@@ -186,6 +193,71 @@ func _atomic(context: RefCounted, fixture: Dictionary) -> void:
 	context.equal(fixture.fallback.poll(0).sent, 1, "direct adapter send work retained")
 	context.equal(fixture.fallback.poll(1).sent, 1, "reclaimed unsent tail retried")
 	context.equal(fixture.fallback.status().pending_bytes, 0, "all ownership released")
+
+
+func _replacement_grace(context: RefCounted, fixture: Dictionary) -> void:
+	var fallback: F = fixture.fallback
+	var transport: D.Transport = fixture.mesh.transport
+	fallback.enqueue_batch([packet(fixture, 1)])
+	context.equal(fallback.poll(0).sent, 1, "original channel sends")
+	transport.channel = D.Channel.new()
+	fallback.enqueue_batch([packet(fixture, 2)])
+	context.equal(fallback.poll(5).sent, 1, "replacement sends once")
+	fallback.poll(14)
+	context.equal(fallback.status().relay_peers, [], "replacement gets its own silence window")
+	fallback.poll(15)
+	context.equal(fallback.status().relay_peers, [M.V], "single accepted replacement send starts its own watch")
+	transport.channel = D.Channel.new()
+	fallback.poll(16)
+	transport.channel = D.Channel.new()
+	fallback.poll(21)
+	context.equal(fallback.status().relay_peers, [M.V], "second candidate cannot inherit first candidate readiness")
+	fallback.poll(26)
+	context.equal(fallback.status().relay_peers, [], "one stable replacement completes the grace")
+	transport.connected = false
+	fallback.enqueue_batch([packet(fixture, 3)])
+	fallback.poll(27)
+	fallback.poll(37)
+	context.equal(fallback.status().relay_peers, [M.V], "unready link also uses relay")
+	transport.connected = true
+	fallback.poll(38)
+	transport.channel = D.Channel.new()
+	fallback.poll(43)
+	context.equal(fallback.status().relay_peers, [M.V], "unready recovery also binds grace to the replacement")
+	fallback.poll(48)
+	context.equal(fallback.status().relay_peers, [], "unready recovery completes after stable readiness")
+
+
+func _mixed_fifo(context: RefCounted, fixture: Dictionary) -> void:
+	var fallback: F = fixture.fallback
+	var transport: D.Transport = fixture.mesh.transport
+	var tail: P.Packet = packet(fixture, 2)
+	tail.bytes.resize(40)
+	transport.channel.buffered = 262128
+	transport.busy = true
+	context.equal(fallback.enqueue_batch([packet(fixture, 1), tail]), F.Code.OK, "own head and tail")
+	context.equal(fallback.poll(0).sent, 0, "refused direct head keeps same-peer relay tail waiting")
+	context.equal(fallback.status().pending_packets, 2, "coordinator retains both original packets")
+	fallback.poll(1)
+	fallback.poll(2)
+	context.equal(fixture.client.sent.size(), 2, "both packets reach relay")
+	if fixture.client.sent.size() == 2:
+		context.equal(E.decode(fixture.client.sent[0], 512).payload, PackedByteArray([1]), "earlier refused bytes go first")
+		context.equal(E.decode(fixture.client.sent[1], 512).payload, tail.bytes, "later bytes stay second")
+
+
+func _replan_capacity(context: RefCounted, fixture: Dictionary) -> void:
+	var fallback: F = F.new()
+	var options: F.Options = F.Options.new()
+	var direct_options: Direct.Options = Direct.Options.new()
+	var direct: Direct = Direct.new()
+	direct_options.max_packet_bytes = 512
+	for size: int in [0, 511, 512]:
+		options.max_pending_bytes = size
+		var code: int = fallback.configure_replanning_with_options(direct, fixture.relay, fixture.membership, fixture.adapter,
+			fixture.peer, fixture.mesh, direct_options, options)
+		context.equal(code, F.Code.OK if size == 512 else F.Code.INVALID_ARGUMENT, "capacity must fit the effective replan packet limit")
+		fallback.detach()
 
 
 func _fences(context: RefCounted, fixture: Dictionary, name: String) -> void:

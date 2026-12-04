@@ -216,7 +216,12 @@ that exact host or viewer departure through the real server before success.
 Both cells require terminated playback with unchanged canonical bytes and a
 stopped publisher. Viewer departure additionally requires the seated host to
 repair its original inputs and advance through canonical boundary 21.
-These cells and the final-drain controls run on both pinned native engines in CI.
+Use `--departure host-after-end` to close the host after the viewer accepts
+authenticated END and every declared row, with at least two rows still waiting
+for playback. The viewer observes the exact host UUID depart through SignalFish,
+then compares the remaining canonical boundaries through clean completion at 48.
+The host's confirmation remains 47. These cells and the final-drain controls
+run on both pinned native engines in CI.
 
 Both SDK roles run in one native process. Seated remote input uses an injected
 schedule, and spectator data and admission use real sockets with a development

@@ -16,18 +16,18 @@ const ROSTER: PackedStringArray = [M.U, M.V, M.W]
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["mixed_restore"])
+	return PackedStringArray(["mixed_restore", "silent_link"])
 
 
-func run_case(_name: String, context: RefCounted) -> void:
-	var baseline: PackedByteArray = _exercise(context, false)
-	var switched: PackedByteArray = _exercise(context, true)
+func run_case(case_name: String, context: RefCounted) -> void:
+	var baseline: PackedByteArray = _exercise(context, "clean")
+	var switched: PackedByteArray = _exercise(context, case_name)
 	context.bytes_equal(switched, baseline, 20, "fallback and overlap match canonical direct baseline")
 	context.state(20, switched)
 	context.finish()
 
 
-func _build(context: RefCounted, index: int, replay_frames: int = 0, client_override: Client = null) -> Dictionary:
+func _build(context: RefCounted, index: int, replay_frames: int = 0, client_override: Client = null, silence_us: int = 0) -> Dictionary:
 	var helper: RefCounted = M.new()
 	var membership: RefCounted = helper._membership(context, ROSTER[index], ROSTER)
 	var config: M.C = M.C.new()
@@ -75,6 +75,7 @@ func _build(context: RefCounted, index: int, replay_frames: int = 0, client_over
 	var options: F.Options = F.Options.new()
 	options.fallback_after_us = 20
 	options.restore_after_us = 10
+	options.direct_silence_us = silence_us
 	var fallback: F = F.new()
 	context.equal(fallback.configure(direct, relay, membership, adapter, peer, options), F.Code.OK, "configure mixed coordinator")
 	return {
@@ -100,13 +101,15 @@ func _build(context: RefCounted, index: int, replay_frames: int = 0, client_over
 	}
 
 
-func _exercise(context: RefCounted, switch_paths: bool) -> PackedByteArray:
+func _exercise(context: RefCounted, scenario: String) -> PackedByteArray:
+	var switch_paths: bool = scenario != "clean"
+	var silent: bool = scenario == "silent_link"
 	var fixtures: Array[Dictionary] = []
 	for index: int in 3:
-		fixtures.append(_build(context, index))
+		fixtures.append(_build(context, index, 0, null, 16 if silent else 0))
 	var now: int = 0
 	for _round: int in 12:
-		_service(context, fixtures, now, switch_paths)
+		_service(context, fixtures, now, scenario == "mixed_restore")
 		now += 1
 	for fixture: Dictionary in fixtures:
 		context.equal(fixture.peer.network_status().state, "running", "actual mesh synchronized")
@@ -115,11 +118,21 @@ func _exercise(context: RefCounted, switch_paths: bool) -> PackedByteArray:
 	var saw_restored: bool = false
 	var sends_before_restore: int = 0
 	for frame: int in 20:
-		if switch_paths and frame == 3:
+		if silent and frame == 3:
+			fixtures[0].transport.silent[M.M.uuid_to_peer_id(M.V)] = true
+		elif switch_paths and frame == 3:
 			fixtures[0].transport.blocked[M.M.uuid_to_peer_id(M.V)] = true
 			fixtures[1].transport.blocked[M.M.uuid_to_peer_id(M.U)] = true
 		if frame == 10:
 			sends_before_restore = fixtures[0].transport.direct_sends.get(M.M.uuid_to_peer_id(M.V), 0)
+			if silent:
+				context.equal(fixtures[0].fallback.status().relay_peers, [M.V], "one-way silence shifts sender to relay")
+				context.equal(fixtures[1].fallback.status().relay_peers, [M.U], "one-way silence shifts receiver to relay")
+				context.equal(fixtures[0].transport.channel.get_ready_state(), WebRTCDataChannel.STATE_OPEN, "silent channel still open")
+				context.equal(fixtures[0].transport.silent_sends > 0, true, "silent channel accepted real input carriers")
+				fixtures[0].transport.silent.clear()
+				fixtures[0].transport.link_channels[M.M.uuid_to_peer_id(M.V)] = D.Channel.new()
+				fixtures[1].transport.link_channels[M.M.uuid_to_peer_id(M.U)] = D.Channel.new()
 			fixtures[0].transport.blocked.clear()
 			fixtures[1].transport.blocked.clear()
 		for index: int in 3:
@@ -144,7 +157,7 @@ func _exercise(context: RefCounted, switch_paths: bool) -> PackedByteArray:
 						fixture.fault_comparisons += 1
 			fixture.game.requests.clear()
 		for _round: int in 8:
-			_service(context, fixtures, now, switch_paths)
+			_service(context, fixtures, now, scenario == "mixed_restore")
 			now += 1
 		var routes: Array = fixtures[0].fallback.status().relay_peers
 		if frame >= 6 and frame < 10 and switch_paths:
@@ -164,7 +177,8 @@ func _exercise(context: RefCounted, switch_paths: bool) -> PackedByteArray:
 		if switch_paths:
 			context.equal(fixture.fault_comparisons > 0, true, "confirmed canonical prefixes compared while fault remains active")
 			context.equal(fixture.fault_loads > 0, true, "actual rollback repairs gameplay while fallback fault remains active")
-			context.equal(fixture.transport.duplicates > 0, true, "identical valid bytes overlap on direct and relay")
+			if not silent:
+				context.equal(fixture.transport.duplicates > 0, true, "identical valid bytes overlap on direct and relay")
 		context.bytes_equal(fixture.membership.handshake_message().session_id, fixture.session_id, 20, "fallback preserves frozen rollback lifetime")
 		context.equal(fixture.peer.status().current_frame, 20, "same session retains full completed history")
 		context.equal(fixture.peer.status().confirmed_frame >= 18, true, "remote receipt confirms advanced history")
@@ -244,6 +258,9 @@ class Transport:
 	extends D.Transport
 	var local: String = ""
 	var blocked: Dictionary = {}
+	var silent: Dictionary = {}
+	var link_channels: Dictionary = {}
+	var silent_sends: int = 0
 	var routed: Array[Dictionary] = []
 	var direct_deliveries: int = 0
 	var relay_deliveries: int = 0
@@ -254,9 +271,12 @@ class Transport:
 		return M.M.uuid_to_peer_id(local)
 
 	func get_peer(id: int) -> Dictionary:
-		return {"connected": not blocked.has(id), "channels": [channel, channel, channel]}
+		return {"connected": not blocked.has(id), "channels": [channel, channel, link_channels.get(id, channel)]}
 
 	func put_packet(bytes: PackedByteArray) -> Error:
 		direct_sends[target] = int(direct_sends.get(target, 0)) + 1
-		routed.append({"target": target, "bytes": bytes.duplicate()})
+		if silent.has(target):
+			silent_sends += 1
+		else:
+			routed.append({"target": target, "bytes": bytes.duplicate()})
 		return OK

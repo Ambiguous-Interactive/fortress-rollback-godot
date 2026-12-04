@@ -38,6 +38,8 @@ var _consumed: int = 0
 var _activity: int = 0
 var _sent: int = 0
 var _refused_destination: PackedByteArray = PackedByteArray()
+var _last_received_us: Dictionary = {}
+var _sent_channels: Dictionary = {}
 
 
 ## Exclusive PacketPeer consumer: never assign this mesh peer to MultiplayerAPI.
@@ -128,6 +130,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 	if _busy or now_us < 0:
 		return Types.Result.new(Code.INVALID_ARGUMENT)
 	_refused_destination.clear()
+	_sent_channels.clear()
 	var gate: int = _gate()
 	if gate != Code.OK:
 		return Types.Result.new(gate)
@@ -147,7 +150,10 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 				break
 			var packet: Peer.Packet = _pending[0]
 			var destination: int = packet.to.decode_u32(0)
-			var readiness: int = _channel_gate(transport, destination, packet.bytes.size())
+			var entry: Dictionary = _peer_entry(transport, destination)
+			var channel: Object = _gameplay_channel(entry)
+			var readiness: int = _channel_gate(entry, channel, packet.bytes.size())
+			var channel_id: int = channel.get_instance_id() if is_instance_valid(channel) else 0
 			result.code = _gate()
 			if result.code != Code.OK:
 				break
@@ -170,6 +176,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 				break
 			_pending_bytes -= packet.bytes.size()
 			_pending.pop_front()
+			_sent_channels[_membership.uuid_for_peer_id(destination)] = channel_id
 			result.sent += 1
 	if receive_pressure and result.code == Code.OK:
 		result.code = Code.BACKPRESSURE
@@ -257,24 +264,27 @@ func _receive(transport: Object, now_us: int, factory: Callable, result: Types.R
 				_failure = Code.PEER_FAILURE
 				result.code = _failure
 			return
+		_last_received_us[_membership.uuid_for_peer_id(_source)] = now_us
 		_incoming.clear()
 		_token = null
 		_token_ready = false
 		result.received += 1
 
 
-func _channel_gate(transport: Object, destination: int, size: int) -> int:
-	if not transport.call("has_peer", destination):
-		return Code.BACKPRESSURE
-	var entry: Dictionary = transport.call("get_peer", destination)
+func _peer_entry(transport: Object, destination: int) -> Dictionary:
+	return transport.call("get_peer", destination) if transport.call("has_peer", destination) else {}
+
+
+func _gameplay_channel(entry: Dictionary) -> Object:
+	# Engine channel zero selects array index 2 (SCTP id 3) for UNRELIABLE.
+	if not entry.get("channels") is Array or entry.channels.size() < 3 or not entry.channels[2] is Object:
+		return null
+	return entry.channels[2]
+
+
+func _channel_gate(entry: Dictionary, channel: Object, size: int) -> int:
 	if not entry.get("connected", false):
 		return Code.BACKPRESSURE
-	if not entry.get("channels") is Array or entry.channels.size() < 3:
-		return Code.INCOMPATIBLE_MODE
-	# Engine channel zero selects array index 2 (SCTP id 3) for UNRELIABLE.
-	if not entry.channels[2] is Object:
-		return Code.INCOMPATIBLE_MODE
-	var channel: Object = entry.channels[2]
 	for method: String in ["get_ready_state", "is_ordered", "get_buffered_amount", "get_max_packet_life_time"]:
 		if not is_instance_valid(channel) or not channel.has_method(method):
 			return Code.INCOMPATIBLE_MODE
@@ -334,6 +344,8 @@ func detach() -> void:
 	_activity = 0
 	_sent = 0
 	_refused_destination.clear()
+	_last_received_us.clear()
+	_sent_channels.clear()
 
 
 ## Return unsent packets to their owner, including after a transport lifetime ends.
@@ -361,7 +373,8 @@ func send_readiness(identity: PackedByteArray, size: int) -> int:
 	var uuid: String = _membership.uuid_for_remote_identity(identity)
 	if uuid.is_empty():
 		return Code.WRONG_SOURCE
-	var readiness: int = _channel_gate(_transport.get_ref(), Membership.uuid_to_peer_id(uuid), size)
+	var entry: Dictionary = _peer_entry(_transport.get_ref(), Membership.uuid_to_peer_id(uuid))
+	var readiness: int = _channel_gate(entry, _gameplay_channel(entry), size)
 	gate = _gate()
 	return readiness if gate == Code.OK else gate
 
@@ -376,6 +389,25 @@ func matches_packet_receiver(membership: Membership, adapter: Adapter, receive_p
 
 func packet_limit() -> int:
 	return 0 if _options == null else _options.max_packet_bytes
+
+
+func last_received_us(uuid: String) -> int:
+	return _last_received_us.get(uuid, -1)
+
+
+func sent_channel_instance_id(uuid: String) -> int:
+	return _sent_channels.get(uuid, 0)
+
+
+## The channel object identifies a physical route. For a positive size, require send readiness too.
+func channel_instance_id(uuid: String, ready_for_bytes: int = 0) -> int:
+	if _gate() != Code.OK:
+		return 0
+	var entry: Dictionary = _peer_entry(_transport.get_ref(), Membership.uuid_to_peer_id(uuid))
+	var channel: Object = _gameplay_channel(entry)
+	if ready_for_bytes > 0 and _channel_gate(entry, channel, ready_for_bytes) != Code.OK:
+		return 0
+	return channel.get_instance_id() if _gate() == Code.OK and is_instance_valid(channel) else 0
 
 
 ## Owned destination of the actual send refusal in the last poll, or empty.

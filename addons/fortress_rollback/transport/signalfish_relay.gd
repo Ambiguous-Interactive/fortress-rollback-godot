@@ -48,6 +48,7 @@ var _session: PackedByteArray = PackedByteArray()
 var _local_wire_uuid: PackedByteArray
 var _remote_wire_uuids: Dictionary = {}
 var _pending: Array[Outgoing] = []
+var _attachment_revision: int = -1
 var _addressed_revision: int = -1
 var _tracks_addressed_plan: bool = false
 var _addressed_active: bool = false
@@ -56,6 +57,7 @@ var _web_socket_budget: int = Types.stock_web_socket_budget()
 var _received: Array[Incoming] = []
 var _pending_bytes: int = 0
 var _received_bytes: int = 0
+var _last_received_us: Dictionary = {}
 var _receive_overflow: Dictionary = {}
 # Variant carries the peer's nullable handshake token owned by the current FIFO head.
 var _receive_token: Variant = null
@@ -116,9 +118,10 @@ func _configure(client: Object, sdk_config: Object, protocol_info: Object, membe
 	var negotiated: bool = capability is bool and capability
 	var can_address: bool = negotiated and client.has_method("send_game_data_binary_to")
 	var tracks_addressed_plan: bool = can_address and adapter.follows_transport_plans()
-	var revision: int = adapter.addressed_binary_revision(client, membership) if can_address and not tracks_addressed_plan else -1
-	if _client != null or not is_instance_valid(client):
+	var state: Dictionary = _adapter_status(adapter, client, membership, true)
+	if _client != null or not is_instance_valid(client) or state.attachment_revision < 0:
 		return Code.WRONG_STATE
+	var revision: int = state.lifetime_revision if can_address and not tracks_addressed_plan and state.addressed else -1
 	# A retained envelope reserves enough room for any carrier it can use after a replan.
 	var overhead: int = ADDRESSED_WIRE_OVERHEAD if revision >= 0 or tracks_addressed_plan else (NEGOTIATED_WIRE_OVERHEAD if negotiated else 0)
 	var envelope_size: int = controls.max_packet_bytes + Envelope.HEADER_BYTES
@@ -131,6 +134,7 @@ func _configure(client: Object, sdk_config: Object, protocol_info: Object, membe
 		or not protocol_info.get("max_outbound_message_size") is int or protocol_info.get("max_outbound_message_size") < receive_size:
 		return Code.TOO_LARGE
 	_client = weakref(client)
+	_attachment_revision = state.attachment_revision
 	_addressed_revision = revision
 	_tracks_addressed_plan = tracks_addressed_plan
 	_wire_overhead = overhead
@@ -195,6 +199,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 		return Types.Result.new(Code.INVALID_ARGUMENT)
 	_busy = true
 	var result: Types.Result = Types.Result.new()
+	var use_default_peer_delivery: bool = _peer != null and _adapter.get_script() == Adapter
 	for _index: int in mini(_options.max_receives_per_poll, _received.size()):
 		var incoming: Incoming = _received[0]
 		if _peer != null and not _receive_token_ready:
@@ -212,33 +217,35 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 		result.code = _gate()
 		if result.code != Code.OK:
 			break
-		if _peer != null:
-			result.peer_code = _adapter.receive_relay(_peer, incoming.payload, incoming.sender, now_us, _receive_token)
-		else:
+		if use_default_peer_delivery:
+			result.peer_code = _membership.receive(_peer, incoming.payload, incoming.sender, now_us, _receive_token)
+		elif _peer == null:
 			result.peer_code = _receive_packet.call(incoming.sender, incoming.payload.duplicate())
-			result.code = _gate()
-			if result.code != Code.OK:
-				break
+		else:
+			result.peer_code = _adapter.receive_relay(_peer, incoming.payload, incoming.sender, now_us, _receive_token)
+		if result.peer_code == I.Code.OK and _peer != null:
+			_consume_incoming(now_us)
+			result.received += 1
+		result.code = _gate(not use_default_peer_delivery)
+		if result.code != Code.OK:
+			break
+		if result.peer_code == I.Code.OK:
+			# Callable receivers confirm delivery only while their original binding remains live.
+			if _peer == null:
+				_consume_incoming(now_us)
+				result.received += 1
+			continue
 		if result.peer_code in [I.Code.WRONG_SOURCE, I.Code.WRONG_CONNECTION]:
 			_rejected += 1
-			_received.pop_front()
-			_received_bytes -= incoming.payload.size() + Envelope.HEADER_BYTES
-			_receive_token = null
-			_receive_token_ready = false
+			_consume_incoming()
 			continue
-		if result.peer_code != I.Code.OK:
-			# Event-capacity pressure can commit termination; only a live peer can retry.
-			if result.peer_code == I.Code.BACKPRESSURE and (_peer == null or _peer.status().lifecycle == S.Lifecycle.RUNNING):
-				result.code = Code.BACKPRESSURE
-				break
-			result.code = Code.PEER_FAILURE
-			_failure = result.code
+		# Event-capacity pressure can commit termination. Only a live peer can retry.
+		if result.peer_code == I.Code.BACKPRESSURE and (_peer == null or _peer.status().lifecycle == S.Lifecycle.RUNNING):
+			result.code = Code.BACKPRESSURE
 			break
-		_received.pop_front()
-		_received_bytes -= incoming.payload.size() + Envelope.HEADER_BYTES
-		_receive_token = null
-		_receive_token_ready = false
-		result.received += 1
+		result.code = Code.PEER_FAILURE
+		_failure = result.code
+		break
 	result.receive_blocked = result.code == Code.BACKPRESSURE
 	if result.code in [Code.OK, Code.BACKPRESSURE]:
 		for _index: int in mini(_options.max_sends_per_poll, _pending.size()):
@@ -255,18 +262,23 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 			result.code = _gate()
 			if result.code != Code.OK:
 				break
+			var approved_revision: int = _adapter.recorded_lifetime_revision()
+			var use_addressed: bool = _addressed_active
+			var config: Object = _sdk_config.get_ref()
+			if not is_instance_valid(config):
+				result.code = Code.INCOMPATIBLE_MODE
+				break
+			var socket_budget: int = mini(_options.max_socket_buffered_bytes, config.get("max_buffered_bytes"))
 			var current_transport: Object = client.get("transport") if is_instance_valid(client) else null
+			result.code = _gate(false, approved_revision)
+			if result.code != Code.OK:
+				break
 			if not is_instance_valid(transport) or current_transport != transport:
 				_failure = Code.SDK_FAILURE
 				result.code = _failure
 				break
 			var pending: Outgoing = _pending[0]
 			var send_size: int = pending.envelope.size() + _wire_overhead
-			var config: Object = _sdk_config.get_ref()
-			if not is_instance_valid(config):
-				result.code = Code.INCOMPATIBLE_MODE
-				break
-			var socket_budget: int = mini(_options.max_socket_buffered_bytes, config.get("max_buffered_bytes"))
 			if _web_socket_budget > 0:
 				socket_budget = mini(socket_budget, _web_socket_budget)
 			if buffered < 0 or socket_budget < send_size or buffered > socket_budget - send_size:
@@ -275,7 +287,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 				result.code = Code.BACKPRESSURE
 				break
 			var bytes: PackedByteArray = pending.envelope.duplicate()
-			var sent: Error = client.call("send_game_data_binary_to", pending.recipient, bytes) if _addressed_active \
+			var sent: Error = client.call("send_game_data_binary_to", pending.recipient, bytes) if use_addressed \
 				else client.call("send_game_data_binary", bytes)
 			# A callback can fence the session after the SDK has accepted these bytes.
 			if sent == OK:
@@ -302,6 +314,29 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 		result.code = Code.WRONG_STATE
 		detach()
 	return result
+
+
+func _consume_incoming(accepted_at_us: int = -1) -> void:
+	var incoming: Incoming = _received.pop_front()
+	if accepted_at_us >= 0:
+		_last_received_us[incoming.sender] = accepted_at_us
+	_received_bytes -= incoming.payload.size() + Envelope.HEADER_BYTES
+	_receive_token = null
+	_receive_token_ready = false
+
+
+func last_received_us(uuid: String) -> int:
+	return _last_received_us.get(uuid, -1)
+
+
+## A queued packet from this sender is within the next receive budget.
+func may_receive_from(uuid: String) -> bool:
+	if _received.is_empty():
+		return false
+	for index: int in mini(_options.max_receives_per_poll, _received.size()):
+		if _received[index].sender == uuid:
+			return true
+	return false
 
 
 ## True when the last poll took nothing off the wire, sent nothing and holds no queued work.
@@ -355,6 +390,7 @@ func detach() -> void:
 	_local_wire_uuid.clear()
 	_remote_wire_uuids.clear()
 	_pending.clear()
+	_attachment_revision = -1
 	_addressed_revision = -1
 	_tracks_addressed_plan = false
 	_addressed_active = false
@@ -362,6 +398,7 @@ func detach() -> void:
 	_received.clear()
 	_pending_bytes = 0
 	_received_bytes = 0
+	_last_received_us.clear()
 	_receive_overflow.clear()
 	_receive_token = null
 	_receive_token_ready = false
@@ -410,7 +447,7 @@ func _on_binary(from_uuid: String, encoding: int, bytes: PackedByteArray) -> voi
 	_last_receive = Code.OK
 
 
-func _gate() -> int:
+func _gate(observe_sdk: bool = true, approved_revision: int = -1) -> int:
 	if _client == null:
 		return Code.WRONG_STATE
 	if _failure != Code.OK:
@@ -419,19 +456,36 @@ func _gate() -> int:
 	var adapter: Adapter = _adapter
 	var client: Object = binding.get_ref()
 	var config: Object = _sdk_config.get_ref()
-	if not is_instance_valid(client) or not is_instance_valid(config) or not _raw_mode(config) or config.get("max_inbound_packets_per_poll") > 4096:
+	if not is_instance_valid(client) or not is_instance_valid(config):
 		return Code.INCOMPATIBLE_MODE
-	var state: Dictionary = adapter.relay_status(client, _membership) if _tracks_addressed_plan else adapter.status()
+	if observe_sdk and (not _raw_mode(config) or config.get("max_inbound_packets_per_poll") > 4096):
+		return Code.INCOMPATIBLE_MODE
+	var state: Dictionary = _adapter_status(adapter, client, _membership, observe_sdk)
 	if _client != binding:
 		return Code.WRONG_STATE
 	if _failure != Code.OK:
 		return _failure
-	if state.route not in ["mesh", "relay", "relay_required"] or (_peer == null and not _receive_packet.is_valid()):
+	if state.attachment_revision != _attachment_revision or state.route not in ["mesh", "relay", "relay_required"] \
+		or (_peer == null and not _receive_packet.is_valid()):
 		return Code.WRONG_STATE
-	if _addressed_revision >= 0 and state.lifetime_revision != _addressed_revision:
+	if _addressed_revision >= 0 and (observe_sdk or adapter.get_script() == Adapter) and state.lifetime_revision != _addressed_revision:
 		return Code.WRONG_STATE
+	if not observe_sdk:
+		# A new valid plan requires a fresh authority observation before publication.
+		return Code.BACKPRESSURE if approved_revision >= 0 and state.lifetime_revision != approved_revision else Code.OK
 	_addressed_active = _addressed_revision >= 0 or (_tracks_addressed_plan and state.addressed)
 	return Code.OK
+
+
+static func _adapter_status(adapter: Adapter, client: Object, membership: Membership, observe_sdk: bool) -> Dictionary:
+	if not observe_sdk:
+		return adapter.recorded_relay_status(client, membership)
+	var state: Dictionary = adapter.relay_status(client, membership)
+	if adapter.get_script() != Adapter:
+		# A derived adapter can return the original status shape without the attachment stamp.
+		state = state.duplicate()
+		state["attachment_revision"] = adapter.recorded_relay_status(client, membership).attachment_revision
+	return state
 
 
 func _reject(code: int) -> void:

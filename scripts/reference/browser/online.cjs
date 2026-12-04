@@ -372,7 +372,8 @@ async function main() {
   const relayReconnect = process.argv[4] === 'relay-reconnect';
   const onlineReplans = process.argv[4] === 'replans';
   const onlinePromotion = process.argv[4] === 'promotion';
-  const wideMesh = process.argv[4] === 'wide-mesh';
+  const silentMesh = process.argv[4] === 'wide-mesh-silent';
+  const wideMesh = process.argv[4] === 'wide-mesh' || silentMesh;
   const diagnostic = process.argv[5];
   const playerCount = relayReconnect || wideMesh ? Number(process.argv[6]) : 2;
   if (![2, 4, 8].includes(playerCount)) throw new Error('online witness requires 2, 4 or 8 seats');
@@ -680,7 +681,7 @@ async function main() {
     } else if (relayReconnect) {
       result = await runRelayReconnect({ pages, proxyPairs, socketEndpoint, command, wait, resourceCounts });
     } else if (wideMesh) {
-      result = await runWideMesh({ pages, socketEndpoint, command, wait, resourceCounts });
+      result = await runWideMesh({ pages, socketEndpoint, command, wait, resourceCounts, silent: silentMesh });
     } else {
       const viewer = corrupt ? null : await watchReplay(pages[1], command, rounds[0].replay_download, diagnostic, timings);
       const diagnostic_viewer = corrupt ? null : await inspectDiagnostic(pages[0], command, rounds[0].diagnostics[0].report, diagnostic, timings);
@@ -696,7 +697,16 @@ async function main() {
         for(const result of results)if(result.status==='rejected')failures.push(result.reason);
         return results.map(result=>result.status==='fulfilled'?result.value:null);
       };
-      const states=await readDiagnostics(()=>window.fortressOnline);
+      const states=await readDiagnostics(()=>{
+        const probe = window.fortressWideMesh;
+        if (!probe) return window.fortressOnline;
+        const relay = window.fortressRelayReconnect;
+        return { ...window.fortressOnline, mesh_wire: {
+          silent_drops: probe.silentDrops, original_channel: probe.original?.readyState,
+          direct_slots: Object.keys(probe.direct), relay_senders: Object.keys(relay.bySender),
+          correction_carrier: relay.repairRelay, later_carrier: relay.laterRelay,
+        } };
+      });
       const resources=await readDiagnostics(resourceCounts);
       console.error(JSON.stringify({ failure: describeFailure(error,failures,descriptions), states, resources, errors, logs }));
     } catch(diagnosticError) {failures.push(diagnosticError);}

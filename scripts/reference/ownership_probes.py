@@ -243,8 +243,8 @@ EXPECTED['res://tests/unit/test_peer_drop_multi_slot.gd'] = {
     'interleaved_slots', 'reversed_slot_ownership', 'last_survivor_multi_slot', 'last_survivor_missing_slot'}
 EXPECTED['res://tests/unit/test_peer_drop_overlap.gd'] = {'ready_commit_overlap', 'asymmetric_ack_departure', 'committed_abort_receiver'}
 EXPECTED['res://tests/unit/test_peer_notifications.gd'] = {
-    'completion', 'stall_and_repair', 'failure', 'callback_failure', 'shared_engine', 'handler_stop', 'external_facade'}
-EXPECTED['res://tests/unit/test_signalfish_spectator_relay.gd'].update({'source_departures', 'source_callback_lifetime', 'status_lifetime'})
+    'completion', 'stall_and_repair', 'failure', 'callback_failure', 'shared_engine', 'handler_stop', 'external_facade', 'capture_outcomes'}
+EXPECTED['res://tests/unit/test_signalfish_spectator_relay.gd'].update({'source_departures', 'source_callback_lifetime', 'status_lifetime', 'closed_tail_departure'})
 EXPECTED['res://tests/unit/test_signalfish_spectator_host.gd'].add('viewer_departures')
 EXPECTED['res://tests/unit/test_replay_configuration.gd'] = {
     'malformed_storage', 'malformed_metadata', 'valid_recording_ownership', 'invalid_config_type', 'recording_accessors'}
@@ -265,7 +265,7 @@ for _suite in ['host', 'relay']:
     EXPECTED[f'res://tests/unit/test_signalfish_spectator_{_suite}.gd'].add('sdk_numbers')
 EXPECTED['res://tests/unit/test_signalfish_fallback_failure.gd'] = {
     'send_failure', 'receive_failure', 'latched_failure', 'busy_control', 'failed_configuration', 'healthy_configuration',
-    'opaque_overlap', 'opaque_lifetime'}
+    'opaque_overlap', 'opaque_lifetime', 'reciprocal_silence'}
 EXPECTED['res://tests/unit/test_replay_viewer_lifetime.gd'] = {
     'replacement', 'callback_controls', 'callback_termination', 'expert_controls', 'scene_busy_controls', 'scene_exit', 'scene_exit_callbacks'}
 EXPECTED['res://tests/unit/test_replay_input_navigation.gd'] = {'status_navigation', 'input_change_navigation', 'input_change_integrity', 'input_change_controls',

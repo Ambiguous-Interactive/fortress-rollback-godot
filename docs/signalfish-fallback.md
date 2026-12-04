@@ -6,6 +6,18 @@ Player slots, protocol identity, input history and confirmed frames remain owned
 by that session. Incoming packets from both paths reach its existing decoder;
 protocol duplicate handling applies to overlapping delivery.
 
+In the GDScript online example, an accepted direct send starts a receive
+watch for that peer. The silence window is 600 ms in two-seat meshes and
+1.2 seconds in wider meshes, with respective peer disconnect deadlines of
+two and four seconds. The additional time lets wider rooms ride out bursts
+of service delay and still complete relay handoff before expiry. The affected
+pair can continue over relay even if the browser reports open channels. A new
+channel or accepted plan can restore direct service after the readiness grace
+and relay drain. Other links remain direct.
+Once a link has delivered direct packets, newer accepted relay traffic reduces
+the wait for reciprocal fallback to half a silence window. A due input retry
+waits while the coordinator checks for newly arrived direct traffic.
+
 ## Setup and service
 
 Configure direct and relay adapters with the same membership, plan adapter and
@@ -33,6 +45,12 @@ configuration and protocol information alive. Use one shared handshake token
 factory that supplies distinct 16-byte tokens across both receive paths.
 Continue peer polling and game advancement through the [peer session API](peer-session.md).
 The coordinator routes bytes; it does not advance simulation or run protocol retries.
+
+Set `options.direct_silence_us` on both ends to use the receive watch in
+another match. The default of zero disables it. Choose a threshold above
+the protocol's routine packet interval with room for two silence windows
+and relay progress before disconnect. Pass the same options to
+`configure_replanning_with_options()` when following routing plans.
 
 Drain the peer's outgoing batches only when the previous refused batch is empty:
 
@@ -229,6 +247,14 @@ with fresh ICE credentials. Healthy links keep their original direct channels.
 The generation, frozen roster, rollback identity and confirmed history persist
 through the switch. Run the two cases with `--label mixed-close --label mixed-restore`.
 
+The playable Chromium mesh also drops one direction at the receive callback
+while the original channel stays open. A private relay carrier supplies the
+missing original input. Both peers stay on relay until the SDK installs fresh
+channels. The other pairs carry fresh direct inputs throughout. Run this case
+with `--online-example` or `--online-wide-mesh` on both Godot pins.
+[Physical TURN loss](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/656)
+tracks the selected-route test in the playable match.
+
 The `mixed`, `mixed-default`, `mixed-close` and `mixed-restore` rooms also export each endpoint's
 40-frame recording. Final receipt service uses recovery without submitting another
 local input or advancing gameplay. The witness captures the final boundary, decodes
@@ -253,8 +279,8 @@ that pair through restart. [SignalFish SDK negotiation](https://github.com/Ambig
 
 The [native relay witness](native-backend-migration.md) covers a physically
 slow recipient in a four-player Chromium relay room on both Godot pins.
-Mixed-route congestion, a server-originated relay-to-mesh transition, browser lifecycle
-qualification and [in-place ICE restart](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/638) remain
+Mixed-route congestion, browser lifecycle qualification and
+[in-place ICE restart](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/638) remain
 [S4 follow-up work](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38)
 and [live recovery acceptance](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75).
 Firefox, WebKit, mixed browsers and sustained release workloads remain in S5.

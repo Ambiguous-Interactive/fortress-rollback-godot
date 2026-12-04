@@ -55,8 +55,10 @@ This loop calls the application's own game methods; the peer only validates
 acknowledgements. The application owns callback dispatch, ordering and success
 validation. SAVE must write full canonical state and supply the configured
 checksum; LOAD must consume the whole snapshot; ADVANCE must simulate once.
-Check each returned code, including non-READY begin outcomes. A null request can
-also indicate a terminal snapshot failure; inspect `peer.status()`.
+Check each returned code, including non-READY begin outcomes. The configured
+capture API emits one guarded completion for a final outcome such as
+`NOT_SYNCHRONIZED`, `PREDICTION_STALL`, or `TERMINATED`. A null request can also
+indicate a terminal snapshot failure. Inspect `peer.status()`.
 
 ## Ownership and completion
 

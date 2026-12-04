@@ -35,6 +35,7 @@ var _revision: int = 0
 var _callbacks: Dictionary = {}
 var _room: String
 var _host: String
+var _host_departed: bool = false
 var _options: Options
 var _received: Array[PackedByteArray] = []
 var _received_bytes: int = 0
@@ -167,7 +168,7 @@ func _configure(client: Object, sdk_config: Object, protocol_info: Object, strea
 			_callbacks[signal_name] = func(player_uuid: String) -> void:
 				var target: RefCounted = owner.get_ref()
 				if target != null and target._revision == installed_revision and player_uuid == target._host:
-					target._on_lifetime_ended()
+					target._on_host_departed()
 			client.connect(signal_name, _callbacks[signal_name])
 	return Code.OK
 
@@ -204,7 +205,7 @@ func poll(now_us: int, send_accept: Callable = Callable()) -> Types.Result:
 	if result.peer_code == SessionTypes.Code.OK:
 		for _index: int in mini(_options.max_receives_per_poll, _received.size()):
 			result.code = _gate()
-			if result.code != Code.OK:
+			if result.code != Code.OK or _host_departed:
 				break
 			var received_kind: int = _received[_receive_cursor][5]
 			result.peer_code = _stream.receive_packet(_received[_receive_cursor], now_us)
@@ -287,11 +288,7 @@ func detach() -> void:
 	_stream = null
 	_session = null
 	_source_config = null
-	_received.clear()
-	_received_bytes = 0
-	_receive_cursor = 0
-	_can_prioritize_keepalive = true
-	_accept = PackedByteArray()
+	_host_departed = false
 	_failure = Code.OK
 	_last_receive = Code.OK
 	_rejected = 0
@@ -315,6 +312,8 @@ func _on_binary(from_uuid: String, encoding: int, bytes: PackedByteArray) -> voi
 	if code != Code.OK:
 		_last_receive = code
 		_stop_owned_viewer()
+		return
+	if _host_departed:
 		return
 	if from_uuid != _host or encoding != 1:
 		_reject(Code.WRONG_SOURCE if from_uuid != _host else Code.INCOMPATIBLE_MODE)
@@ -409,6 +408,14 @@ func _read_config(config: Object, revision: int) -> Dictionary:
 	return observed if revision == _revision else {}
 
 
+func _on_host_departed() -> void:
+	if _failure != Code.OK or _stream.playback_session() != _session or _session._config != _source_config or not _stream._is_finished:
+		_on_lifetime_ended()
+		return
+	_host_departed = true
+	_clear_received()
+
+
 func _on_lifetime_ended() -> void:
 	if _client != null:
 		if _failure == Code.OK:
@@ -454,6 +461,8 @@ func _send_accept(sender: Callable) -> int:
 	if state not in [SessionTypes.Code.OK, SessionTypes.Code.BUSY] and not (state == SessionTypes.Code.TERMINATED and _completed_cleanly()):
 		_failure = Code.PEER_FAILURE
 		return _failure
+	if _host_departed:
+		return Code.BACKPRESSURE if state == SessionTypes.Code.BUSY else Code.OK
 	if not sent is int:
 		_failure = Code.SDK_FAILURE
 		return _failure

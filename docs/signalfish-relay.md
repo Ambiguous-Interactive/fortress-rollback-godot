@@ -185,6 +185,9 @@ The adapter checks current public SDK connection, authentication, player UUID an
 frozen room identity before servicing queued bytes. Closing a socket blocks work
 before its disconnect callback; a spectator baseline and a known-player reconnect
 also require a new rollback session.
+Bind the relay to the same SDK client and membership as its adapter. After
+adapter detach and reattachment, detach the old relay to release its queues.
+Configure a fresh relay for the new attachment.
 Keep the SDK Nodes alive, detach the relay before freeing them, and explicitly
 start a new session after an unrecoverable lifetime change.
 
