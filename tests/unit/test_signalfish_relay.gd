@@ -931,7 +931,7 @@ func _send_lifetime_getters(context: RefCounted) -> void:
 
 # Value: protects=single setup owner; fails_when=an SDK getter starts a second binding or resurrects a canceled one; seam=public configuration
 func _setup_ownership(context: RefCounted) -> void:
-	for mode: String in ["continue", "cancel", "adapter_detach", "limit_changed", "late_limit_changed", "format_getter"]:
+	for mode: String in ["continue", "cancel", "adapter_detach", "limit_changed", "late_limit_changed", "format_getter", "server_limit_changed"]:
 		var cancel: bool = mode != "continue"
 		var fixture: Dictionary = _build(context)
 		var relay: Relay = fixture.relay
@@ -943,6 +943,8 @@ func _setup_ownership(context: RefCounted) -> void:
 			context.equal(nested, Relay.Code.WRONG_STATE, "nested setup cannot publish a binding")
 			if mode == "cancel":
 				relay.detach()
+			elif mode == "server_limit_changed":
+				fixture.info.max_outbound_message_size = 1
 		if mode == "adapter_detach":
 			fixture.info.on_outbound_limit = fixture.adapter.detach
 		elif mode == "limit_changed":
@@ -969,6 +971,8 @@ func _setup_ownership(context: RefCounted) -> void:
 			fixture.client.session_plan.emit(plan)
 		if mode in ["limit_changed", "late_limit_changed", "format_getter"]:
 			fixture.config.max_inbound_frame_bytes = 4096
+		if mode == "server_limit_changed":
+			fixture.info.max_outbound_message_size = 4096
 		if cancel:
 			var retry: int = relay.configure(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, fixture.peer, options)
 			context.equal(retry, Relay.Code.OK, "fresh setup can retry after cancellation")

@@ -117,7 +117,6 @@ func _bind(client: Object, sdk_config: Object, protocol_info: Object, membership
 	var version: Variant = protocol_info.get("protocol_version")
 	if not version is int or version < 3 or "message_pack" not in data.game_data_formats or not _raw_mode(sdk_config):
 		return Code.INCOMPATIBLE_MODE
-	var server_limit: Variant = protocol_info.get("max_outbound_message_size")
 	if _detach_requested or not is_instance_valid(client) or not is_instance_valid(sdk_config):
 		return Code.WRONG_STATE
 	if membership.handshake_message() == null or client.call("get_player_id") != membership.local_uuid():
@@ -133,13 +132,11 @@ func _bind(client: Object, sdk_config: Object, protocol_info: Object, membership
 	if _detach_requested or not is_instance_valid(client) or not is_instance_valid(sdk_config) or attachment < 0 or state.attachment_revision != attachment:
 		return Code.WRONG_STATE
 	var observed_revision: int = adapter.recorded_lifetime_revision()
-	if not _raw_mode(sdk_config):
-		return Code.WRONG_STATE
-	# Take consecutive limit observations after the other SDK reads.
-	var limits: Dictionary = _sdk_limits(sdk_config)
+	# Read the local and advertised limits together after the other SDK callbacks.
+	var limits: Dictionary = _relay_limits(protocol_info, sdk_config)
 	if limits.is_empty():
 		return Code.INVALID_ARGUMENT
-	if _sdk_limits(sdk_config) != limits or _detach_requested or not is_instance_valid(client) \
+	if _relay_limits(protocol_info, sdk_config) != limits or _detach_requested or not is_instance_valid(client) \
 		or adapter.recorded_lifetime_revision() != observed_revision:
 		return Code.WRONG_STATE
 	var revision: int = state.lifetime_revision if can_address and not tracks_addressed_plan and state.addressed else -1
@@ -151,7 +148,7 @@ func _bind(client: Object, sdk_config: Object, protocol_info: Object, membership
 	if limits.max_buffered_bytes < send_size or limits.max_outbound_frame_bytes < send_size \
 		or controls.max_pending_bytes < send_size or controls.max_socket_buffered_bytes < send_size:
 		return Code.TOO_LARGE
-	if limits.max_inbound_frame_bytes < receive_size or not server_limit is int or server_limit < receive_size:
+	if limits.max_inbound_frame_bytes < receive_size or limits.server_frame_bytes < receive_size:
 		return Code.TOO_LARGE
 	_client = weakref(client)
 	_attachment_revision = state.attachment_revision
@@ -513,12 +510,17 @@ func _reject(code: int) -> void:
 	_rejected += 1
 
 
-static func _sdk_limits(config: Object) -> Dictionary:
-	var limits: Dictionary = {}
+static func _relay_limits(protocol_info: Object, config: Object) -> Dictionary:
+	if not is_instance_valid(protocol_info):
+		return {}
+	# The optional SDK exposes configuration values through Object.get().
+	var advertised: Variant = protocol_info.get("max_outbound_message_size")
+	if not is_instance_valid(config) or not _raw_mode(config):
+		return {}
+	var limits: Dictionary = {"server_frame_bytes": advertised if advertised is int else 0}
 	for field: String in ["max_outbound_frame_bytes", "max_inbound_frame_bytes", "max_buffered_bytes", "max_inbound_packets_per_poll"]:
 		if not is_instance_valid(config):
 			return {}
-		# The optional SDK exposes configuration values through Object.get().
 		var value: Variant = config.get(field)
 		if not value is int or value < 1:
 			return {}

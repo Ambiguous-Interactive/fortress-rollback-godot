@@ -19,6 +19,9 @@ codes 3 and 22 when the peer terminated with either reason. It now reports
 TERMINATED and leaves the peer reason available. A ProtocolInfo getter armed a
 configuration write in the final limit scan. The stale mixed observation returned
 OK and installed an observer. Both observations now run after the SDK and adapter
-reads. The setup case rejects the change and verifies a successful fresh retry.
+reads. A later SDK getter also changed the cached server frame ceiling. The first
+candidate reported OK and installed an observer. The final setup compares both
+local and advertised limits in the same pair of observations. The setup case
+rejects either change and verifies a successful fresh retry.
 
 Outcome is `findings-acted`.
