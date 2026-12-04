@@ -18,7 +18,7 @@ const GRACE_US: int = 3000000
 func cases() -> PackedStringArray:
 	return PackedStringArray([
 		"ready_mesh", "relay_plan", "explicit_relay_fallback", "mesh_room_sizes", "missing_links", "missing_multiplayer_peer",
-		"connection_deadline", "wide_relay", "live_replan", "explicit_fallback_replan",
+		"connection_deadline", "wide_relay", "wide_mesh_service_budget", "live_replan", "explicit_fallback_replan",
 	])
 
 
@@ -29,6 +29,8 @@ func run_case(name: String, context: RefCounted) -> void:
 		_connection_deadline(context)
 	elif name == "wide_relay":
 		_wide_relay(context)
+	elif name == "wide_mesh_service_budget":
+		_wide_mesh_service_budget(context)
 	elif name in ["live_replan", "explicit_fallback_replan"]:
 		_live_replan(context, "relay_plan" if name == "live_replan" else "explicit_relay_fallback")
 	else:
@@ -157,6 +159,37 @@ func _wide_relay(context: RefCounted) -> void:
 	context.equal(lobby.state, "failed", "a relay-only lobby refuses a mesh plan")
 	context.equal(wrong_plan.transport.direct_sends.is_empty(), true, "the wrong plan cannot publish a handshake")
 	lobby.disconnect_room()
+
+
+func _wide_mesh_service_budget(context: RefCounted) -> void:
+	for sample: Array in [[2, true, 2000000, 600000], [4, true, 4000000, 1200000], [8, false, 2000000, 0]]:
+		var count: int = sample[0]
+		var roster: PackedStringArray = []
+		for seat: int in count:
+			roster.append("20000000-0000-0000-0000-%012d" % (seat + 1))
+		var client: Client = Client.new()
+		client.local = roster[0]
+		var mesh: StartupMesh = StartupMesh.new()
+		var game: Match = Match.new()
+		game.game = Simulation.new(count)
+		game.follow_transport_plans = sample[1]
+		context.equal(game.freeze(client, mesh, roster, PackedByteArray([1, 2, 3, 4, 5, 6, 7, 8])), OK, "freeze the selected room profile")
+		game.follow_transport_plans = not game.follow_transport_plans
+		context.equal(game.freeze(client, mesh, roster, PackedByteArray([2, 3, 4, 5, 6, 7, 8, 9])), ERR_ALREADY_IN_USE, "refuse a second freeze")
+		context.equal(game.peer._lifecycle.disconnect_timeout_us, sample[2], "only wider mesh rooms extend the peer expiry budget")
+		var plan: Fixture.MembershipFixture.Plan = Fixture.MembershipFixture.Plan.new()
+		plan.data.topology = "relay"
+		plan.data.transport = "relay"
+		plan.data.peers.clear()
+		client.session_plan.emit(plan)
+		var config: Fixture.RelayFixture.SDKConfig = Fixture.RelayFixture.SDKConfig.new()
+		config.max_buffered_bytes = 4096
+		config.max_outbound_frame_bytes = 4096
+		context.equal(game.start_transport(client, mesh, config, Fixture.RelayFixture.Info.new(), 0), OK, "start the authorized relay route")
+		context.equal(game.fallback._options != null, sample[1], "the frozen mesh policy decides whether fallback is configured")
+		var fallback_budget: int = 0 if game.fallback._options == null else game.fallback._options.direct_silence_us
+		context.equal(fallback_budget, sample[3], "the fallback silence window matches the room's expiry budget")
+		game.detach()
 
 
 func _check_handshakes(context: RefCounted, game: Match, packets: Array[Match.Peer.Packet]) -> void:

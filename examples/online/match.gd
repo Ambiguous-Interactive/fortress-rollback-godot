@@ -8,6 +8,7 @@ const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Protocol = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 const Handshake = preload("res://addons/fortress_rollback/protocol/handshake_types.gd")
 const Inputs = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
+const Lifecycle = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
 const Membership = preload("res://addons/fortress_rollback/transport/signalfish_membership.gd")
 const Adapter = preload("res://addons/fortress_rollback/transport/signalfish_adapter.gd")
 const Direct = preload("res://addons/fortress_rollback/transport/signalfish_webrtc.gd")
@@ -27,8 +28,9 @@ const SUGGESTION_FRAMES: int = 600
 const REPLAY_FRAMES: int = 36000
 ## Bounded service rounds per tick. The batch stops early once the transport is idle.
 const SERVICE_ROUNDS: int = 8
-# Both ends of a silent one-way link need time to fall back before the two-second protocol deadline.
 const DIRECT_SILENCE_US: int = 600000
+const WIDE_MESH_SILENCE_US: int = 1200000
+const WIDE_MESH_DISCONNECT_US: int = 4000000
 
 var game: Simulation = Simulation.new()
 var peer: Peer = Peer.new()
@@ -104,16 +106,19 @@ func _freeze_room(client: Object, mesh: Object, roster: PackedStringArray, incar
 		return ERR_BUSY
 	_is_servicing = true
 	var revision: int = _revision
-	_follow_replans = native_name.is_empty() and follow_transport_plans
-	var code: Error = _freeze(client, mesh, roster, incarnation, revision, native_name)
+	var follow_replans: bool = native_name.is_empty() and follow_transport_plans
+	var code: Error = _freeze(client, mesh, roster, incarnation, revision, native_name, follow_replans)
 	if revision != _revision:
 		detach()
 		code = ERR_UNAVAILABLE
+	elif code == OK:
+		_follow_replans = follow_replans
 	_is_servicing = false
 	return code
 
 
-func _freeze(client: Object, mesh: Object, roster: PackedStringArray, incarnation: PackedByteArray, revision: int, native_name: String) -> Error:
+func _freeze(client: Object, mesh: Object, roster: PackedStringArray, incarnation: PackedByteArray, revision: int, native_name: String,
+		follow_replans: bool) -> Error:
 	if game.x.size() != roster.size():
 		return ERR_INVALID_DATA
 	var room: String = client.call("get_room_id")
@@ -159,9 +164,13 @@ func _freeze(client: Object, mesh: Object, roster: PackedStringArray, incarnatio
 	var handshake: Handshake.Options = Handshake.Options.new()
 	handshake.timeout_us = 30000000
 	handshake.max_packet_bytes = PACKET_BYTES
-	if membership.configure_peer(peer, config, game, handshake, Inputs.Options.new()) != Inputs.Code.OK:
+	var lifecycle: Lifecycle.Options = Lifecycle.Options.new()
+	if follow_replans and membership.roster().size() > 2:
+		# Allow for bursts of service delay across several links before declaring a route lost.
+		lifecycle.disconnect_timeout_us = WIDE_MESH_DISCONNECT_US
+	if membership.configure_peer(peer, config, game, handshake, Inputs.Options.new(), lifecycle) != Inputs.Code.OK:
 		return ERR_INVALID_DATA
-	return adapter.attach(client, mesh, membership, _follow_replans)
+	return adapter.attach(client, mesh, membership, follow_replans)
 
 
 func start_transport(client: Object, mesh: Object, sdk_config: Object, info: Object, now_us: int) -> Error:
@@ -199,7 +208,8 @@ func _start_transport(client: Object, mesh: Object, sdk_config: Object, info: Ob
 		return ERR_UNAVAILABLE
 	if not _relay_only:
 		var fallback_options: Fallback.Options = Fallback.Options.new()
-		fallback_options.direct_silence_us = DIRECT_SILENCE_US
+		var wide_mesh: bool = _follow_replans and membership.roster().size() > 2
+		fallback_options.direct_silence_us = WIDE_MESH_SILENCE_US if wide_mesh else DIRECT_SILENCE_US
 		var code: int = fallback.configure_replanning_with_options(direct, relay, membership, adapter, peer, mesh, options, fallback_options) if _follow_replans \
 			else fallback.configure(direct, relay, membership, adapter, peer, fallback_options)
 		if code != Fallback.Code.OK:
