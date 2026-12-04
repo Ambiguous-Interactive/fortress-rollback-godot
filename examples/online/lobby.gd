@@ -14,6 +14,7 @@ const MESH_PATH: String = "res://addons/signal_fish/webrtc/sf_webrtc_mesh.gd"
 const JOIN_TIMEOUT_US: int = 30_000_000
 const START_TIMEOUT_US: int = 30_000_000
 const MESH_START_GRACE_US: int = 3_000_000
+const WIDE_MESH_PAIR_RECOVERY_MS: int = 8000
 const MESH_LEAVE_WAIT_US: int = 2_000_000
 # Keep an additional second for signaling delivery after the initiator's full wait.
 const MESH_SURVIVOR_WAIT_US: int = MESH_LEAVE_WAIT_US + 1_000_000
@@ -114,6 +115,8 @@ func _connect_room(endpoint: String, player_name: String, room: String, now_us: 
 	mesh = mesh_script.new()
 	if route == "mesh" and "pair_recovery_enabled" in mesh:
 		mesh.set("pair_recovery_enabled", true)
+		if backend_choice == "legacy" and slots > 2 and "pair_recovery_timeout_msec" in mesh:
+			mesh.set("pair_recovery_timeout_msec", WIDE_MESH_PAIR_RECOVERY_MS)
 	_config = config_script.new()
 	_config.set("app_id", "fortress-live-webrtc")
 	_config.set("endpoint_url", endpoint)

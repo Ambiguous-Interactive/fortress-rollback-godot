@@ -97,7 +97,7 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
     && window.fortressOnline.confirmed < window.fortressWideMesh.missingFrame
     && window.fortressOnline.mesh_observation.predicted_inputs[donor] >= window.fortressWideMesh.missingFrame, 5000, slots[1]);
   const before = await observe();
-  await all((page, index) => page.evaluate(target => {
+  await all((page, index) => page.evaluate(({ target, holdSignals }) => {
     const probe = window.fortressWideMesh;
     probe.direct = {};
     window.fortressRelayReconnect.bySender = {};
@@ -105,9 +105,9 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
       probe.original = probe.channels[target];
       if (probe.original?.readyState !== 'open') throw new Error('selected direct channel is not open');
       probe.targetSlot = target;
-      probe.holdSignals = true;
+      probe.holdSignals = holdSignals;
     }
-  }, index < 2 ? slots[1 - index] : -1));
+  }, { target: index < 2 ? slots[1 - index] : -1, holdSignals: !silent }));
   const correction = await pages[0].evaluate(({ donor, donorUuid, silence }) => {
     const probe = window.fortressWideMesh;
     const state = window.fortressOnline;
