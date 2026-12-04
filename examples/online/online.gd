@@ -251,7 +251,7 @@ func _update_status() -> void:
 	raise_delay_button.disabled = not _can_change_delay()
 	apply_delay_button.disabled = raise_delay_button.disabled or controller.game_match.suggested_delay < 0
 	var game: Lobby.Match = controller.game_match
-	var can_finish_replay: bool = controller.state == "playing" and game.record_replay and not game.replay_finishing and game.has_started and game.failure.is_empty()
+	var can_finish_replay: bool = false
 	watch_button.disabled = connected
 	inspect_button.disabled = connected
 	create_button.disabled = connected
@@ -260,7 +260,6 @@ func _update_status() -> void:
 	diagnostics_button.disabled = controller.game_match.local_slot < 0
 	trace_checkbox.disabled = controller.has_readied or native or target != 2
 	replay_checkbox.disabled = controller.has_readied or native
-	finish_replay_button.disabled = not can_finish_replay
 	replay_button.disabled = not controller.game_match.has_recorded_replay
 	endpoint.editable = not connected
 	player_name.editable = not connected
@@ -292,6 +291,10 @@ func _update_status() -> void:
 		if game.suggested_delay >= 0:
 			_status.text += "\nSuggested delay for this connection: %d%s" % [game.suggested_delay, " (R applies)" if _can_change_delay() else ""]
 		var recording: Lobby.Match.Types.RecordingStatus = game.peer.recording_status()
+		can_finish_replay = (
+			controller.state == "playing" and game.has_started and game.failure.is_empty() and game.record_replay
+			and not game.replay_finishing and recording.capacity_frames > 0 and recording.omitted_frames == 0
+		)
 		if recording.capacity_frames > 0:
 			_status.text += "\nReplay: %d/%d frames recorded | %d pending" % [recording.finalized_frames, recording.capacity_frames, recording.pending_frames]
 			if recording.omitted_frames > 0:
@@ -316,6 +319,7 @@ func _update_status() -> void:
 			"\nRollbacks: %d | max depth: %d | replayed frames: %d | relay links: %d"
 			% [counts.rollback_count, counts.max_rollback_depth, counts.resimulated_frames, game.fallback.status().relay_peers.size()]
 		)
+	finish_replay_button.disabled = not can_finish_replay
 
 
 ## Export selected observations and explicitly enabled game evidence; no SDK config or room/player identities.

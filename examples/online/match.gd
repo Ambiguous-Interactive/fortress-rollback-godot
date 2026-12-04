@@ -427,6 +427,8 @@ func finish_replay() -> int:
 		return Types.Code.UNSUPPORTED
 	if replay_finishing:
 		return Types.Code.OK
+	if peer.recording_status().omitted_frames > 0:
+		return Types.Code.HISTORY_UNAVAILABLE
 	replay_finishing = true
 	replay_capture_code = Types.Code.PREDICTION_STALL
 	return Types.Code.OK

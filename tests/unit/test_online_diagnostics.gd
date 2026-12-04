@@ -11,6 +11,7 @@ func cases() -> PackedStringArray:
 	return PackedStringArray([
 		"consent", "capture", "replay", "replay_stall", "replay_finish", "replay_finish_empty",
 		"replay_finish_synchronizing", "replay_finish_interrupted", "replay_finish_terminal_reason",
+		"replay_finish_at_cap", "replay_finish_past_cap",
 	])
 
 
@@ -84,6 +85,7 @@ func run_case(name: String, context: RefCounted) -> void:
 func _replay(context: RefCounted, mode: String) -> void:
 	var helper: RefCounted = Fixture.new()
 	var fixtures: Array[Dictionary] = []
+	var small_cap: bool = mode in ["replay_finish_at_cap", "replay_finish_past_cap"]
 	for uuid: String in [Fixture.U, Fixture.V]:
 		var client: Fixture.Client = Fixture.Client.new()
 		client.local = uuid
@@ -102,6 +104,8 @@ func _replay(context: RefCounted, mode: String) -> void:
 		context.equal(game.peer.diagnostics().has("trace"), false, "recording retains no diagnostic payload window")
 		context.equal(game.peer.replay().game_seed(), "1701", "replay seed remains available without trace")
 		context.equal(game.peer.replay().game_version(), "fortress-online-integer-v1", "replay identifies game revision")
+		if small_cap:
+			game.peer._core._config.replay_max_frames = 3
 		var plan: Fixture.MembershipFixture.Plan = Fixture.MembershipFixture.Plan.new()
 		plan.data.peers = [{"player_id": Fixture.V if uuid == Fixture.U else Fixture.U, "initiate": uuid == Fixture.U}]
 		client.session_plan.emit(plan)
@@ -116,6 +120,9 @@ func _replay(context: RefCounted, mode: String) -> void:
 		return
 	if mode == "replay_stall":
 		_stalled_start(context, fixtures, helper)
+		return
+	if small_cap:
+		_finish_at_recording_limit(context, fixtures, helper, mode == "replay_finish_past_cap")
 		return
 	for frame: int in 100:
 		for fixture: Dictionary in fixtures:
@@ -164,6 +171,56 @@ func _replay(context: RefCounted, mode: String) -> void:
 	var before_leave: PackedByteArray = node.replay_bytes()
 	node._leave()
 	context.equal(node.replay_bytes(), before_leave, "Leave retains the last recording alongside diagnostics")
+	node.free()
+
+
+# Value: protects=live gameplay beyond the replay limit; fails_when=unavailable capture stops sampling; seam=two-peer match and online controls.
+func _finish_at_recording_limit(context: RefCounted, fixtures: Array[Dictionary], helper: RefCounted, past_cap: bool) -> void:
+	var node: Node2D = Scene.new()
+	Engine.get_main_loop().root.add_child(node)
+	if not node.is_node_ready():
+		node._ready()
+	var game: Match = fixtures[0].driver
+	node.controller.game_match = game
+	node.controller.state = "playing"
+	var cap: int = game.peer.recording_status().capacity_frames
+	var target: int = cap + int(past_cap)
+	var round: int = 0
+	while round < 100 and game.status().current_frame < target:
+		for fixture: Dictionary in fixtures:
+			fixture.driver.tick(round * 16667, Fixture.Simulation.RIGHT)
+		helper._deliver(fixtures)
+		round += 1
+	var frame: int = game.status().current_frame
+	var recording: Match.Types.RecordingStatus = game.peer.recording_status()
+	context.equal(frame, target, "live frame at the requested recording boundary")
+	context.equal(recording.omitted_frames, int(past_cap), "recording cap excludes only later frames")
+	node._update_status()
+	context.equal(node.finish_replay_button.disabled, past_cap, "Finish replay reflects live boundary availability")
+	var before: PackedByteArray = node.replay_bytes()
+	if past_cap:
+		context.equal(recording.finalized_frames, cap, "complete prefix remains recorded")
+		context.equal(node.replay_button.disabled, false, "the existing replay remains downloadable")
+		context.equal(game.finish_replay(), Match.Types.Code.HISTORY_UNAVAILABLE, "past-cap capture returns without finishing")
+		context.equal(game.replay_finishing, false, "refused capture leaves gameplay active")
+	else:
+		node.finish_replay_button.pressed.emit()
+		context.equal(game.replay_finishing, true, "the exact cap still allows final capture")
+	for tick: int in range(round, round + 12):
+		for fixture: Dictionary in fixtures:
+			fixture.driver.tick(tick * 16667, Fixture.Simulation.LEFT)
+		helper._deliver(fixtures)
+	if past_cap:
+		context.equal(game.status().current_frame > frame, true, "new local inputs still advance the match")
+		context.equal(node.replay_bytes(), before, "later gameplay preserves the original downloadable recording")
+	else:
+		context.equal(game.status().current_frame, frame, "legal finish holds the exact recording boundary")
+		context.equal(game.replay_captured, true, "exact-cap capture includes final state")
+		context.equal(game.peer.replay().checksum(cap), Fixture.Simulation.checksum(game.game.canonical_bytes()), "the recording binds the live ending")
+	for fixture: Dictionary in fixtures:
+		fixture.driver.detach()
+		fixture.mesh.free()
+		fixture.client.free()
 	node.free()
 
 
