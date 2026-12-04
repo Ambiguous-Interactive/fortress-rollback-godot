@@ -38,6 +38,7 @@ var _host: String
 var _host_departed: bool = false
 var _options: Options
 var _received: Array[PackedByteArray] = []
+var _queued_packets: Dictionary = {}
 var _received_bytes: int = 0
 var _receive_cursor: int = 0
 var _can_prioritize_keepalive: bool = true
@@ -207,15 +208,17 @@ func poll(now_us: int, send_accept: Callable = Callable()) -> Types.Result:
 			result.code = _gate()
 			if result.code != Code.OK or _host_departed:
 				break
-			var received_kind: int = _received[_receive_cursor][5]
-			result.peer_code = _stream.receive_packet(_received[_receive_cursor], now_us)
+			var packet: PackedByteArray = _received[_receive_cursor]
+			var received_kind: int = packet[5]
+			result.peer_code = _stream.receive_packet(packet, now_us)
 			if result.peer_code == SessionTypes.Code.BUSY:
 				break
 			if result.peer_code == SessionTypes.Code.NETWORK_BACKPRESSURE:
 				blocked = true
 				_receive_cursor = (_receive_cursor + 1) % _received.size()
 				continue
-			_received_bytes -= _received[_receive_cursor].size()
+			_received_bytes -= packet.size()
+			_queued_packets.erase(packet)
 			_received.remove_at(_receive_cursor)
 			if _receive_cursor >= _received.size():
 				_receive_cursor = 0
@@ -328,9 +331,8 @@ func _on_binary(from_uuid: String, encoding: int, bytes: PackedByteArray) -> voi
 		_reject(Code.INVALID_ENVELOPE)
 		return
 	var kind: int = bytes[5]
-	# Pending copies share one service time and, for OFFER, one ACCEPT.
-	var repeatable_control: bool = (kind == Stream.KEEPALIVE and bytes.size() == Stream.HEADER_BYTES) or (kind == Stream.OFFER and bytes.size() == Stream.NEGOTIATION_BYTES)
-	if repeatable_control and _received.has(bytes):
+	# Identical authenticated packets share one queue slot and one service time.
+	if _queued_packets.has(bytes):
 		_last_receive = Code.OK
 		return
 	if _received.size() >= _options.max_received_packets or bytes.size() > _options.max_received_bytes - _received_bytes:
@@ -338,13 +340,15 @@ func _on_binary(from_uuid: String, encoding: int, bytes: PackedByteArray) -> voi
 		_reject(_failure)
 		_stop_owned_viewer()
 		return
+	var packet: PackedByteArray = bytes.duplicate()
+	_queued_packets[packet] = true
 	# Repeated heartbeats must yield to queued history after one liveness bypass.
 	if kind == Stream.KEEPALIVE and _can_prioritize_keepalive:
-		_received.push_front(bytes.duplicate())
+		_received.push_front(packet)
 		_receive_cursor = 0
 		_can_prioritize_keepalive = false
 	else:
-		_received.append(bytes.duplicate())
+		_received.append(packet)
 	_received_bytes += bytes.size()
 	_last_receive = Code.OK
 
@@ -448,6 +452,7 @@ func _stop_owned_viewer() -> void:
 
 func _clear_received() -> void:
 	_received.clear()
+	_queued_packets.clear()
 	_received_bytes = 0
 	_receive_cursor = 0
 	_can_prioritize_keepalive = true
