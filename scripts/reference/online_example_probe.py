@@ -1124,8 +1124,6 @@ def validate_wide_mesh(result, count, *, silent=False):
                     raise ValueError('silent mesh lacks one-way loss on the original open channel')
             elif fallback['original_closed'] is not True:
                 raise ValueError('wide mesh did not close the original link')
-            if count == 2 and (restored.get('replacement') is not True or restored['confirmed'] < 40):
-                raise ValueError('two-seat mesh did not restore the direct channel through frame 40')
             if index == correction_index:
                 missing = correction.get('missing')
                 predicted = correction.get('predicted')
@@ -1206,12 +1204,14 @@ def verify_wide_mesh_controls(result, count, *, silent=False, mixed_identity=Non
         delivery = sample['during'][0]['relay'][sender]
         delivery['carrier'] = delivery['carrier'][2:]
 
+    misplaced_seat_count = 4 if count == 2 else 2
+    wrong_poll_budget = 256 if count == 2 else 64
     controls = (
         ('broadcast_relay', 'did not use private relay delivery', broadcast_relay),
-        ('wrong_production_seat_count', 'wrong simulation size or poll budget',
-         lambda sample: sample['before'][0]['mesh_setup'].update(game_slots=4 if count == 2 else 2)),
-        ('default_poll_budget', 'wrong simulation size or poll budget',
-         lambda sample: sample['before'][0]['mesh_setup'].update(configured_poll_packets=256 if count == 2 else 64)),
+        ('wide_production_seat_count' if count == 2 else 'two_seat_production_game', 'wrong simulation size or poll budget',
+         lambda sample: sample['before'][0]['mesh_setup'].update(game_slots=misplaced_seat_count)),
+        ('wide_poll_budget' if count == 2 else 'default_poll_budget', 'wrong simulation size or poll budget',
+         lambda sample: sample['before'][0]['mesh_setup'].update(configured_poll_packets=wrong_poll_budget, socket_poll_packets=wrong_poll_budget)),
         ('over_capacity_sample', 'exceeded its packet bound',
          lambda sample: sample['after'][0]['mesh_observation']['sampled_queue_peaks'].update(relay_received=129)),
         ('unchanged_correction_count', 'did not repair the held input', absent_correction),

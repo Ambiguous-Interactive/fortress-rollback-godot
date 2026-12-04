@@ -231,6 +231,21 @@ jobs:
             --server-source "$SERVER_SOURCE" \
             --build-receipt .cache/reference/results/signalfish-server-build/build-receipt.json \
             --output .cache/reference/results/signalfish-webrtc
+      - name: Verify the playable mixed-browser match
+        if: matrix.pair == 'chromium-firefox' && matrix.part == 'mixed'
+        env:
+          SERVER_SOURCE: ${{ steps.pinned.outputs.source }}
+          GODOT_VERSION: ${{ matrix.version }}
+        run: |
+          results=.cache/reference/results/online-mixed-browser
+          mkdir -p "$results"
+          printf '%s\n' '{"passed":false,"failure":"display_or_probe_startup"}' > "$results/online-mixed-browser.json"
+          xvfb-run -a -s '-screen 0 1920x1080x24' python3 scripts/reference/signalfish_webrtc_probe.py \
+            --online-mixed-browser --version "$GODOT_VERSION" --offline \
+            --server .cache/reference/results/signalfish-server-build/target/debug/signal-fish-server \
+            --server-source "$SERVER_SOURCE" \
+            --build-receipt .cache/reference/results/signalfish-server-build/build-receipt.json \
+            --output "$results"
       - name: Verify stock WebKit rendering and recording controls
         if: matrix.pair == 'webkit'
         shell: bash

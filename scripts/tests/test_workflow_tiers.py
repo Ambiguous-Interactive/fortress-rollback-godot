@@ -529,6 +529,33 @@ xvfb-run() {
                         self.assertEqual(args.count('--label=recording-asymmetric'), int(part == 'mixed'))
                         self.assertEqual(args.count('--label=recording-pressure'), int(part == 'mixed' and pair == 'firefox'))
 
+    # Value: protects=the playable mixed browser Nightly cells; fails_when=the job skips the shipped scene or overwrites transport evidence; seam=workflow shell
+    def test_nightly_playable_mixed_browser_uses_both_pinned_editors_and_own_receipt(self):
+        transport = '\n'.join(job_blocks(active_lines(read(NIGHTLY)))['signalfish'])
+        step = transport.split('      - name: Verify the playable mixed-browser match\n', 1)[1].split('      - name:', 1)[0]
+        self.assertIn("if: matrix.pair == 'chromium-firefox' && matrix.part == 'mixed'", step)
+        self.assertIn('SERVER_SOURCE: ${{ steps.pinned.outputs.source }}', step)
+        self.assertIn('GODOT_VERSION: ${{ matrix.version }}', step)
+        commands = step.split('        run: |\n', 1)[1]
+        mock = 'xvfb-run() { printf "%s\\n" "$@"; return 7; }\n'
+        for version in ('4.3', '4.7.2'):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory)
+                output = '.cache/reference/results/online-mixed-browser'
+                result = subprocess.run(['bash', '-eu', '-c', mock + commands],
+                                        env={'SERVER_SOURCE': 'pinned-source', 'GODOT_VERSION': version},
+                                        cwd=path, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 7, result.stderr)
+                receipt = json.loads((path / output / 'online-mixed-browser.json').read_text())
+                self.assertEqual(receipt, {'passed': False, 'failure': 'display_or_probe_startup'})
+                self.assertEqual(result.stdout.splitlines(), [
+                    '-a', '-s', '-screen 0 1920x1080x24', 'python3', 'scripts/reference/signalfish_webrtc_probe.py',
+                    '--online-mixed-browser', '--version', version, '--offline',
+                    '--server', '.cache/reference/results/signalfish-server-build/target/debug/signal-fish-server',
+                    '--server-source', 'pinned-source', '--build-receipt', '.cache/reference/results/signalfish-server-build/build-receipt.json',
+                    '--output', output,
+                ])
+
     @staticmethod
     def recording_axes(transport):
         pattern = r"^        (part|pair): \$\{\{ fromJSON\(inputs\.webkit_recording && '([^']+)' \|\| '([^']+)'\) \}\}$"

@@ -583,6 +583,7 @@ The witness closes the original unreliable channel during a pending correction.
 Both seats continue on addressed relay, then use replacement direct channels
 on the same match. It checks original keyboard inputs, corrected canonical
 history through frame 40, bounded queues and physical teardown on both Godot pins.
+The Chromium–Firefox mixed jobs also run this witness in Nightly Axes.
 
 Use `--online-promotion` to exercise server-issued relay-to-mesh promotion. The
 witness qualifies a refusal and a successful request after confirmed relay
