@@ -10,16 +10,37 @@ import unittest
 from unittest import mock
 
 from spectator_browser import _execute, BrowserFailure, owned_process, validate_lifecycle
-from spectator_lifecycle import canonical, signed_packet, validate_boundaries
+from spectator_lifecycle import canonical, signed_packet, startup_wire, validate_boundaries
 
 
 def uuid(value):
     return f'00000000-0000-0000-0000-{value:012d}'
 
 
+def startup(admission, count):
+    offer, accept = (startup_wire(admission, kind) for kind in (4, 5))
+    stable = {'sender': admission['host'], 'frame': 0, 'frontier': -1, 'state': canonical(0)}
+    held = {**stable, 'retained': [offer], 'queued': 1, 'queued_bytes': 88, 'liveness_us': 10}
+    after = {**stable, 'retained': [], 'queued': 0, 'queued_bytes': 0, 'liveness_us': 12}
+    dispatched = {'code': 9, 'peer_code': 0, 'received': 1, 'pending': True}
+    playback = {'frame': 1, 'state': canonical(1), 'samples': [{'code': 0, 'bytes': '01', 'status': 1}] * 2}
+    probe = {'held': {**held, 'carriers': [offer] * count}, 'baseline_liveness_us': 10, 'release_us': 12,
+             'release': dispatched.copy(), 'after': after, 'accepts': [accept], 'playback': playback}
+    if count > 1:
+        probe['accepts'].append(accept)
+        probe['release'].update(code=0, pending=False)
+        probe.update(idle={'code': 0, 'peer_code': 0, 'received': 0, 'pending': False},
+                     retry_carrier=offer, retry_held={**held, 'liveness_us': 12}, retry_release=dispatched,
+                     idle_until_us=1_000_012, idle_polls=50, retry_release_us=1_000_014, retry_after={**after, 'liveness_us': 1_000_014})
+    total = count + int(count > 1)
+    return {'offer_sends': [offer] * total, 'offer_times': [1_000_000 * index for index in range(total)], 'startup_accept': accept}, probe
+
+
 def observations():
     old = {'room': uuid(1), 'host': uuid(2), 'viewer': uuid(3), 'identity': 'ab' * 32, 'key': 'ac' * 32, 'digest': '12' * 16}
-    fresh = {'room': uuid(5), 'host': uuid(6), 'viewer': uuid(7), 'identity': 'ad' * 32, 'key': 'ae' * 32}
+    fresh = {'room': uuid(5), 'host': uuid(6), 'viewer': uuid(7), 'identity': 'ad' * 32, 'key': 'ae' * 32, 'digest': '34' * 16}
+    old_host, old_startup = startup(old, 4)
+    fresh_host, fresh_startup = startup(fresh, 1)
     first, second = (SimpleNamespace(admission=admission, received=1, done=done)
                      for admission, done in [(old, None), (fresh, {'complete': True})])
     keepalive = signed_packet(old, 3, 0)
@@ -27,9 +48,14 @@ def observations():
     for frame, repeats, samples in [(0, 1, b'\x01\x01'), (1, 4, b'\x04\x08'), (44, 4, b'\x05\x05')]:
         row = signed_packet(old, 1, frame, samples + b'\x01\x01')
         carriers = [row, *([keepalive] * repeats)]
+        retained = [keepalive, row]
+        if frame == 44:
+            offer = startup_wire(old, 4)
+            carriers.append(offer)
+            retained.append(offer)
         fence = f'spectator keepalive batch end {frame}'.encode('ascii').hex()
         sends.append({'confirmed_frame': 47 if frame == 44 else 1, 'carriers': carriers, 'fence': fence})
-        held = {'sender': old['host'], 'carriers': carriers.copy(), 'retained': [keepalive, row], 'queued': 2, 'queued_bytes': 164,
+        held = {'sender': old['host'], 'carriers': carriers.copy(), 'retained': retained, 'queued': len(retained), 'queued_bytes': 252 if frame == 44 else 164,
                 'fence': {'sender': old['host'], 'wire': fence, 'receive_code': 4, 'carriers_before_fence': len(carriers)}}
         if frame == 44:
             expiry_queue = {**held, 'frame': 42, 'state': canonical(42), 'frontier': 43, 'liveness_us': 25}
@@ -51,19 +77,20 @@ def observations():
             'tail_gap': {'end_frame': 48, 'missing_frame': 44, 'input_closed': False, 'liveness_time_us': 25},
             'foreign': {'sender': uuid(4), 'sha256': digest, 'receive_code': 5, 'queued': 0, 'liveness_us': 25},
             'late': {'sender': old['host'], 'sha256': digest, 'receive_code': 0, 'queued': 1, 'liveness_us': 25},
-            'keepalive_probes': probes, 'expiry_queue': expiry_queue, 'queued_after_expiry': 0, 'bytes_after_expiry': 0,
+            'keepalive_probes': probes, 'expiry_queue': expiry_queue, 'queued_after_expiry': 0, 'bytes_after_expiry': 0, 'expiry_accepts': [],
+            'startup_probe': old_startup,
         }
     }
     restarted = {
         'viewerSocketClosed': True, 'result': {
-            'room': fresh['room'], 'viewer': fresh['viewer'], 'state': pack('<qqq', 48, 5400, 5208).hex(), 'stale_wire': {
+            'room': fresh['room'], 'viewer': fresh['viewer'], 'state': pack('<qqq', 48, 5400, 5208).hex(), 'startup_probe': fresh_startup, 'stale_wire': {
                 'sender': fresh['host'], 'sha256': digest, 'receive_code': 4, 'queued': 0, 'before_playback': True,
                 'frame': 0, 'state': '00' * 24, 'liveness_before_us': 60, 'liveness_us': 60,
             }
         }
     }
-    seats = {'host': {'tail_frame': 44, 'tail_sha256': digest, 'host_rollbacks': 47, 'keepalive_sends': sends}, 'remote': {'player_uuid': uuid(4)}}
-    fresh_seats = {'host': {}, 'remote': {'player_uuid': uuid(8)}}
+    seats = {'host': {**old_host, 'tail_frame': 44, 'tail_sha256': digest, 'host_rollbacks': 47, 'keepalive_sends': sends}, 'remote': {'player_uuid': uuid(4)}}
+    fresh_seats = {'host': fresh_host, 'remote': {'player_uuid': uuid(8)}}
     return expired, restarted, seats, fresh_seats, first, second
 
 
@@ -101,6 +128,16 @@ class LifecycleTest(unittest.TestCase):
             (0, ['result', 'expiry_queue', 'liveness_us'], 26, 'keepalive burst at expiry original liveness'),
             (0, ['result', 'queued_after_expiry'], 1, 'keepalive burst at expiry discarded ingress'),
             (0, ['result', 'bytes_after_expiry'], 80, 'keepalive burst at expiry discarded ingress'),
+            (0, ['result', 'expiry_accepts'], ['extra'], 'no ACCEPT at deadline'),
+            (0, ['result', 'startup_probe', 'held', 'queued'], 4, 'startup offer retained FIFO'),
+            (0, ['result', 'startup_probe', 'held', 'carriers'], [], 'startup SDK carriers'),
+            (0, ['result', 'startup_probe', 'idle', 'pending'], True, 'startup no ACCEPT without retry'),
+            (0, ['result', 'startup_probe', 'idle_until_us'], 99, 'empty relay across a retry interval'),
+            (0, ['result', 'startup_probe', 'retry_carrier'], '', 'startup retry carrier after loss'),
+            (0, ['result', 'startup_probe', 'playback', 'samples', 0, 'status'], 0, 'startup first frame original confirmed inputs'),
+            (1, ['result', 'startup_probe', 'release', 'received'], 0, 'startup offer service'),
+            (2, ['host', 'offer_times', 1], 999_999, 'bounded host retries'),
+            (3, ['host', 'startup_accept'], '', 'startup host wire'),
             (2, ['host', 'keepalive_sends', 1, 'confirmed_frame'], 0, 'keepalive burst lacks hosted confirmation'),
             (1, ['result', 'stale_wire', 'receive_code'], 0, 'retired bytes rejected'),
             (1, ['result', 'stale_wire', 'liveness_us'], 61, 'retired row refreshed'),

@@ -11,6 +11,8 @@ HELD_ROW, PAUSED_FRAME, END_FRAME = 44, 42, 48
 # The GDScript session and transport codes live in separate enums.
 STALL, PROTOCOL_FAILED = 3, 23
 INVALID_ENVELOPE, WRONG_SOURCE, PEER_FAILURE = 4, 5, 12
+BACKPRESSURE = 9
+OFFER_RETRY_US = 1_000_000
 
 
 def require(row, expected, label):
@@ -51,6 +53,57 @@ def signed_packet(admission, kind, frame, body=b''):
     return (header + tag + body).hex()
 
 
+def startup_wire(admission, kind):
+    return signed_packet(admission, kind, 0, pack('<II', 1 << 3, 7))
+
+
+def validate_startup(viewer, host, admission, count):
+    if type(admission.get('digest')) is not str or re.fullmatch(r'[0-9a-f]{32}', admission['digest']) is None:
+        raise ValueError('missing startup configuration digest')
+    offer, accept = (startup_wire(admission, kind) for kind in (4, 5))
+    replay = count > 1
+    total = count + int(replay)
+    require(host, {'offer_sends': [offer] * total, 'startup_accept': accept}, 'startup host wire')
+    times = host.get('offer_times')
+    if (type(times) is not list or len(times) != total or any(type(mark) is not int or mark < 0 for mark in times)
+            or any(right - left < OFFER_RETRY_US for left, right in zip(times, times[1:]))):
+        raise ValueError('startup offers did not follow bounded host retries')
+    probe = viewer.get('startup_probe')
+    require(probe, {'accepts': [accept] * (2 if replay else 1)}, 'startup ACCEPT attempts')
+    held = probe.get('held')
+    require(held, {'carriers': [offer] * count}, 'startup SDK carriers')
+
+    def check_release(dispatched, before, after, last, now, pending):
+        if type(last) is not int or type(now) is not int or not 0 <= last <= now < last + HOST_TIMEOUT_US:
+            raise ValueError('startup offer service did not precede expiry')
+        stable = {'sender': admission['host'], 'state': canonical(0), 'frame': 0, 'frontier': -1}
+        require(before, {**stable, 'retained': [offer], 'queued': 1, 'queued_bytes': 88, 'liveness_us': last}, 'startup offer retained FIFO')
+        require(dispatched, {'code': BACKPRESSURE if pending else 0, 'peer_code': 0, 'received': 1, 'pending': pending}, 'startup offer service')
+        require(after, {**stable, 'retained': [], 'queued': 0, 'queued_bytes': 0, 'liveness_us': now}, 'startup offer service clock')
+
+    check_release(probe.get('release'), held, probe.get('after'), probe.get('baseline_liveness_us'), probe.get('release_us'), not replay)
+    if replay:
+        require(probe, {'retry_carrier': offer}, 'startup retry carrier after loss')
+        require(probe.get('idle'), {'code': 0, 'peer_code': 0, 'received': 0, 'pending': False}, 'startup no ACCEPT without retry')
+        polls, idle_until, retried = (probe.get(field) for field in ('idle_polls', 'idle_until_us', 'retry_release_us'))
+        if (any(type(value) is not int for value in (polls, idle_until, retried)) or polls < 1
+                or not probe['release_us'] + OFFER_RETRY_US <= idle_until <= retried):
+            raise ValueError('startup did not service the empty relay across a retry interval')
+        check_release(probe.get('retry_release'), probe.get('retry_held'), probe.get('retry_after'),
+                      probe.get('release_us'), probe.get('retry_release_us'), True)
+    verify_playback(probe.get('playback'), 0, 'startup first frame')
+
+
+def verify_playback(playback, frame, phase):
+    inputs = original_inputs(frame)
+    require(playback, {'frame': frame + 1, 'state': canonical(frame + 1)}, phase + ' canonical playback')
+    samples = playback.get('samples')
+    if type(samples) is not list or len(samples) != len(inputs):
+        raise ValueError(phase + ' missing original confirmed inputs')
+    for observed, value in zip(samples, inputs):
+        require(observed, {'code': 0, 'bytes': f'{value:02x}', 'status': 1}, phase + ' original confirmed inputs')
+
+
 def validate_keepalives(original, host, admission, tail_digest, last):
     if type(admission.get('digest')) is not str or re.fullmatch(r'[0-9a-f]{32}', admission['digest']) is None:
         raise ValueError('missing keepalive configuration digest')
@@ -62,9 +115,13 @@ def validate_keepalives(original, host, admission, tail_digest, last):
     for index, (frame, repeats) in enumerate(((0, 1), (1, 4), (HELD_ROW, 4))):
         expiry = frame == HELD_ROW
         phase = ('single keepalive', 'keepalive burst', 'keepalive burst at expiry')[index]
-        inputs = original_inputs(frame)
-        row = signed_packet(admission, 1, frame, inputs + b'\x01\x01')
+        row = signed_packet(admission, 1, frame, original_inputs(frame) + b'\x01\x01')
         carriers = [row, *([keepalive] * repeats)]
+        retained = [keepalive, row]
+        if expiry:
+            offer = startup_wire(admission, 4)
+            carriers.append(offer)
+            retained.append(offer)
         fence = f'spectator keepalive batch end {frame}'.encode('ascii').hex()
         require(sent[index], {'carriers': carriers, 'fence': fence}, phase + ' host carriers')
         confirmed = sent[index].get('confirmed_frame')
@@ -75,13 +132,14 @@ def validate_keepalives(original, host, admission, tail_digest, last):
             'sender': admission['host'], 'carriers': carriers, 'frame': PAUSED_FRAME if expiry else 0,
             'state': canonical(PAUSED_FRAME if expiry else 0), 'frontier': HELD_ROW - 1 if expiry else frame - 1,
         }, phase + ' received carriers')
-        require(held, {'retained': [keepalive, row], 'queued': 2, 'queued_bytes': 164}, phase + ' retained FIFO')
+        require(held, {'retained': retained, 'queued': len(retained), 'queued_bytes': sum(len(packet) // 2 for packet in retained)}, phase + ' retained FIFO')
         require(held.get('fence'), {
             'sender': admission['host'], 'wire': fence, 'receive_code': INVALID_ENVELOPE, 'carriers_before_fence': len(carriers),
         }, phase + ' ingress fence')
         if expiry:
             require(held, {'liveness_us': last}, phase + ' original liveness')
             require(original, {'queued_after_expiry': 0, 'bytes_after_expiry': 0}, phase + ' discarded ingress')
+            require(original, {'expiry_accepts': []}, phase + ' no ACCEPT at deadline')
             if hashlib.sha256(bytes.fromhex(row)).hexdigest() != tail_digest:
                 raise ValueError(phase + ' does not carry the original late row')
             continue
@@ -95,12 +153,7 @@ def validate_keepalives(original, host, admission, tail_digest, last):
             'retained': [], 'queued': 0, 'queued_bytes': 0, 'frontier': frame, 'frame': 0,
             'liveness_us': release, 'state': canonical(0),
         }, phase + ' confirmed frontier')
-        require(held.get('playback'), {'frame': frame + 1, 'state': canonical(frame + 1)}, phase + ' canonical playback')
-        samples = held['playback'].get('samples')
-        if type(samples) is not list or len(samples) != len(inputs):
-            raise ValueError(phase + ' missing original confirmed inputs')
-        for observed, value in zip(samples, inputs):
-            require(observed, {'code': 0, 'bytes': f'{value:02x}', 'status': 1}, phase + ' original confirmed inputs')
+        verify_playback(held.get('playback'), frame, phase)
 
 
 def validate_boundaries(expired, restarted, expired_seats, fresh_seats, control, fresh_control):
@@ -145,3 +198,5 @@ def validate_boundaries(expired, restarted, expired_seats, fresh_seats, control,
     if type(before) is not int or before < 0 or type(stale.get('liveness_us')) is not int or stale['liveness_us'] != before:
         raise ValueError('retired row refreshed the fresh lifetime')
     validate_keepalives(original, old_host, control.admission, row_digest, last)
+    validate_startup(original, old_host, control.admission, 4)
+    validate_startup(fresh, fresh_seats['host'], fresh_control.admission, 1)

@@ -21,8 +21,18 @@ class RefusingHost:
 	# -2 restores normal publication. -1 holds every row while the viewer arms.
 	var probe_frame: int = -2
 	var probe_row: PackedByteArray
+	var probe_offers: bool = false
+	var offer_sends: Array[String] = []
 
 	func send_game_data_binary(bytes: PackedByteArray) -> Error:
+		if probe_offers and bytes.size() == Stream.NEGOTIATION_BYTES and bytes[5] == Stream.OFFER:
+			var limit: int = int(JavaScriptBridge.eval("window.fortressOfferLimit || 0"))
+			if offer_sends.size() >= limit:
+				return ERR_BUSY
+			var sent: Error = super.send_game_data_binary(bytes)
+			if sent == OK:
+				offer_sends.append(bytes.hex_encode())
+			return sent
 		var lane: String = ""
 		if bytes.size() > Envelope.HEADER_BYTES and bytes.slice(0, 4) == PackedByteArray(Envelope.MAGIC):
 			lane = "seated"
@@ -77,9 +87,12 @@ var host_resumed_frame: int = -1
 var late_viewer_disconnection: bool = false
 var keepalive_sends: Array[Dictionary] = []
 var witness_keepalive: PackedByteArray
+var startup_accept: String
+var offer_times: Array[int] = []
 
 
 func _run() -> void:
+	host_client.probe_offers = runtime.browser_fault == "lifecycle" or not String(runtime.get("stale_row", "")).is_empty()
 	if not await _connect_seat(host_client):
 		return
 	if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressRoomStart === true"), "seated room startup", BROWSER_WATCHDOG_US - _now()):
@@ -196,6 +209,10 @@ func _run() -> void:
 		return
 	receipt["exact_first_row_retry"] = true
 	receipt["exact_first_seated_retry"] = true
+	if host_client.probe_offers:
+		receipt["offer_sends"] = host_client.offer_sends
+		receipt["offer_times"] = offer_times
+		receipt["startup_accept"] = startup_accept
 	_emit(receipt)
 
 
@@ -247,6 +264,7 @@ func _provision() -> bool:
 		and response.body.has("packet")
 		and (publication.receive_accept(response.body.viewer, String(response.body.packet).hex_decode()).code == Transport.Code.OK)
 	):
+		startup_accept = response.body.packet
 		return true
 	_fail("browser authenticated ACCEPT")
 	return false
@@ -318,6 +336,15 @@ func _send_keepalives(row: PackedByteArray, count: int) -> bool:
 			_fail("browser keepalive probe socket send")
 			return false
 		sends.append(witness_keepalive.hex_encode())
+	if row.decode_u32(60) == GAP_FRAME:
+		if host_client.offer_sends.is_empty():
+			_fail("browser expiry offer missing startup carrier")
+			return false
+		var offer: String = host_client.offer_sends[0]
+		if host_client.send_witness_packet(offer.hex_decode()) != OK:
+			_fail("browser expiry offer socket send")
+			return false
+		sends.append(offer)
 	var fence: PackedByteArray = (KEEPALIVE_FENCE % row.decode_u32(60)).to_ascii_buffer()
 	if host_client.send_witness_packet(fence) != OK:
 		_fail("browser keepalive probe fence send")
@@ -343,7 +370,10 @@ func _service_final_drain() -> bool:
 
 
 func _publish() -> bool:
-	var result: Transport.Result = publication.poll(_now())
+	var now: int = _now()
+	var result: Transport.Result = publication.poll(now)
+	if offer_times.size() < host_client.offer_sends.size():
+		offer_times.append(now)
 	if result.code not in [Transport.Code.OK, Transport.Code.BACKPRESSURE]:
 		_error("spectator publication %d" % result.code)
 		return false
