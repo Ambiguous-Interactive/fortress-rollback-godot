@@ -64,6 +64,7 @@ import tarfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fetch
+import native_p2p_coverage
 import python_coverage
 from engine_path import executable_fingerprint, resolve_engine
 from inventory import (
@@ -197,7 +198,7 @@ def pinned_editor(godot, manifest, cache):
         sys.path[:] = original_path
 
 
-def receipt_errors(artifact_bytes, origin, identity, commit, pins_digest, engine, seed, *, native_cases, engine_digest, registered, spectator):
+def receipt_errors(artifact_bytes, origin, identity, commit, pins_digest, engine, seed, *, native_cases, engine_digest, registered, spectator, p2p=None):
     try:
         receipt = parse_json(artifact_bytes)
     except ValueError as error:
@@ -205,7 +206,7 @@ def receipt_errors(artifact_bytes, origin, identity, commit, pins_digest, engine
     match = IDENTITY_PATTERN.fullmatch(identity)
     if script := match.group('script'):
         error = python_coverage.receipt_error(receipt, script, match.group('qualname'), REPO, commit, pins_digest,
-                                              seed=seed, registered=registered, spectator=spectator)
+                                              seed=seed, registered=registered, spectator=spectator, p2p=p2p)
         return [f'{origin}: {error}'] if error else []
     errors = result_bundle_errors(receipt, origin, commit, pins_digest)
     if errors:
@@ -286,6 +287,19 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
     native_cases, engine_digest, invalid_mappings = resolve_mappings(supported, godot, gate_engine, manifest, cache)
     registered = memoize(python_coverage.registered_cases)
 
+    @memoize
+    def p2p_context():
+        version, fingerprint = pinned_editor(resolve_engine(godot), manifest, cache)
+        if version != gate_engine:
+            raise ValueError('pinned editor version differs from the bundle engine gate')
+        addon = Path(artifacts_dir) / native_p2p_coverage.ADDON_NAME
+        addon_digest = fetch.digest(addon) if addon.is_file() and not addon.is_symlink() else None
+        return {**fingerprint, 'version': version}, addon_digest
+
+    def p2p(receipt, case):
+        editor, addon_digest = p2p_context()
+        return native_p2p_coverage.receipt_error(receipt, editor, case, addon_digest)
+
     spectator_results = {}
     verified = set()
     for key, identities in supported:
@@ -348,7 +362,7 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
                 return spectator_results[actual]
 
             receipt_failures = receipt_errors(artifact_bytes, f'{key}: {name}', identity, commit, pins_digest, gate_engine, entry['seed'],
-                                              native_cases=native_cases, engine_digest=engine_digest, registered=registered, spectator=spectator)
+                                              native_cases=native_cases, engine_digest=engine_digest, registered=registered, spectator=spectator, p2p=p2p)
             if receipt_failures:
                 reasons.extend(receipt_failures)
                 continue

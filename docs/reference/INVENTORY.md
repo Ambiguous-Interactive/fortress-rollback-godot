@@ -538,8 +538,20 @@ event drain with no production emitters.
 [Event enum](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/lib.rs#L1813-L1978),
 [request enum](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/lib.rs#L2168-L2198),
 [sync-test drain](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/sync_test_session.rs#L543-L565).
-Event declarations, emitters, and runtime mappings remain separate audit
-obligations for the mixed library and session families.
+The [installed native P2P coverage command](README.md#coverage-certification)
+maps the fixed-roster driver surface on both Godot pins.
+
+| Rust contract | Public driver observation |
+| --- | --- |
+| Frame sentinel and ordered save, load and advance | `synchronization` checks current frame 0, confirmation and failure frame -1, then no advance or game work before contact. `ordered_frame_requests` requires restored and corrected game state, original confirmed inputs through frame 47, retained input while stalled, and callback cancellation before the frontier advances. |
+| `Synchronizing`, `Synchronized`, `SyncTimeout` | `synchronization` sees a typed wait and confirmation after handshake. `sync_timeout` sees a terminal protocol failure with detail `sync_timeout` after silence. The Rust progress count and Rust timeout continuation policy are outside the driver contract. |
+| `NetworkInterrupted`, `NetworkResumed`, `Disconnected` | `interruption_and_resume` checks the projected endpoint ID and resumed confirmation. `disconnected` checks terminal cause, endpoint ID and a stopped retry. The raw warning margin is outside the driver contract. |
+| `DesyncDetected` | `desync` starts one peer with different game state and observes a typed terminal checksum failure without another game tick. Checksum payload and first-divergence diagnostics remain separate acceptance. |
+| `IncompatibleSession`, `WaitRecommendation`, `InputDelayRecommendation` | The native driver does not expose these Rust event variants. Mixed-backend refusal and application pacing have separate gates in the [launch contract](../native-launch-contract.md). |
+| `PeerDropped`, `JoinRequested`, `PeerJoined`, `ReplayDesync`, `SpectatorDivergence` | Coordinated drop, hot join, replay and spectator consumers remain outside fixed-roster native P2P coverage. |
+
+The scoped mapping leaves upstream event production, raw payload parity and
+confirmation publication in their owning session audits.
 
 ## Scoped running liveness audit
 

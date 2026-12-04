@@ -71,7 +71,8 @@ Godot retains game callbacks, the driver, and transport integration.
 
 The [migration contract](docs/native-backend-migration.md) records the native
 API and input schemas. The [launch contract](docs/native-launch-contract.md)
-maps release scope, packages and legacy compatibility. Use [packaged local sync tests](docs/native-backend-migration.md#session-boundary)
+maps release scope, packages and legacy compatibility. The [native P2P audit](docs/reference/INVENTORY.md#pinned-event-surface) maps installed driver coverage and separate event gates.
+Use [packaged local sync tests](docs/native-backend-migration.md#session-boundary)
 to verify game state capture. Qualify live transports and prebuilt packages before switching the default.
 Retain end-to-end tests for supported behavior. The epics track the existing
 port until their acceptance criteria are met or explicitly superseded.
