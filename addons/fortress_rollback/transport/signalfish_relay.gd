@@ -89,37 +89,55 @@ func configure_packet_receiver(client: Object, sdk_config: Object, protocol_info
 
 func _configure(client: Object, sdk_config: Object, protocol_info: Object, membership: Membership, adapter: Adapter, peer: Peer,
 		options: Types.Options, receive_packet: Callable) -> int:
-	if _client != null:
+	if _client != null or _busy:
 		return Code.WRONG_STATE
-	var controls: Types.Options = Types.Options.new() if options == null else options
+	_busy = true
+	var code: int = _bind(client, sdk_config, protocol_info, membership, adapter, peer, options, receive_packet)
+	_busy = false
+	if _detach_requested:
+		detach()
+		return Code.WRONG_STATE
+	return code
+
+
+func _bind(client: Object, sdk_config: Object, protocol_info: Object, membership: Membership, adapter: Adapter, peer: Peer,
+		options: Types.Options, receive_packet: Callable) -> int:
+	var controls: Types.Options = Types.Options.new() if options == null else Types.copy_options(options)
 	if client == null or sdk_config == null or protocol_info == null or membership == null or adapter == null or not Types.valid_options(controls):
 		return Code.INVALID_ARGUMENT
 	if (peer != null) == receive_packet.is_valid():
 		return Code.INVALID_ARGUMENT
 	if not client.has_method("send_game_data_binary") or not client.has_signal("game_data_binary_received") or not protocol_info.has_method("to_dict"):
 		return Code.INVALID_ARGUMENT
+	var attachment: int = adapter.recorded_relay_status(client, membership).attachment_revision
 	# Variant is the optional SDK's public protocol-info object boundary.
 	var data: Variant = protocol_info.call("to_dict")
 	if not data is Dictionary or not data.get("game_data_formats") is Array or data.game_data_formats.size() > 16:
 		return Code.INCOMPATIBLE_MODE
-	if not protocol_info.get("protocol_version") is int or protocol_info.get("protocol_version") < 3 or "message_pack" not in data.game_data_formats or not _raw_mode(sdk_config):
+	var version: Variant = protocol_info.get("protocol_version")
+	if not version is int or version < 3 or "message_pack" not in data.game_data_formats or not _raw_mode(sdk_config):
 		return Code.INCOMPATIBLE_MODE
-	for field: String in ["max_outbound_frame_bytes", "max_inbound_frame_bytes", "max_buffered_bytes", "max_inbound_packets_per_poll"]:
-		if not sdk_config.get(field) is int or sdk_config.get(field) < 1:
-			return Code.INVALID_ARGUMENT
-	if sdk_config.get("max_inbound_packets_per_poll") > 4096:
-		return Code.INVALID_ARGUMENT
+	if _detach_requested or not is_instance_valid(client) or not is_instance_valid(sdk_config):
+		return Code.WRONG_STATE
 	if membership.handshake_message() == null or client.call("get_player_id") != membership.local_uuid():
 		return Code.INVALID_ARGUMENT
 	# Variant is the optional SDK capability return. Require an explicit boolean confirmation.
 	var capability: Variant = client.call("has_addressed_binary_game_data") if client.has_method("has_addressed_binary_game_data") else false
-	if _client != null or not is_instance_valid(client):
+	if _detach_requested or not is_instance_valid(client):
 		return Code.WRONG_STATE
 	var negotiated: bool = capability is bool and capability
 	var can_address: bool = negotiated and client.has_method("send_game_data_binary_to")
 	var tracks_addressed_plan: bool = can_address and adapter.follows_transport_plans()
 	var state: Dictionary = _adapter_status(adapter, client, membership, true)
-	if _client != null or not is_instance_valid(client) or state.attachment_revision < 0:
+	if _detach_requested or not is_instance_valid(client) or not is_instance_valid(sdk_config) or attachment < 0 or state.attachment_revision != attachment:
+		return Code.WRONG_STATE
+	var observed_revision: int = adapter.recorded_lifetime_revision()
+	# Read the local and advertised limits together after the other SDK callbacks.
+	var limits: Dictionary = _relay_limits(protocol_info, sdk_config)
+	if limits.is_empty():
+		return Code.INVALID_ARGUMENT
+	if _relay_limits(protocol_info, sdk_config) != limits or _detach_requested or not is_instance_valid(client) \
+		or adapter.recorded_lifetime_revision() != observed_revision:
 		return Code.WRONG_STATE
 	var revision: int = state.lifetime_revision if can_address and not tracks_addressed_plan and state.addressed else -1
 	# A retained envelope reserves enough room for any carrier it can use after a replan.
@@ -127,11 +145,10 @@ func _configure(client: Object, sdk_config: Object, protocol_info: Object, membe
 	var envelope_size: int = controls.max_packet_bytes + Envelope.HEADER_BYTES
 	var send_size: int = envelope_size + overhead
 	var receive_size: int = envelope_size + 128 + (NEGOTIATED_WIRE_OVERHEAD if negotiated else 0)
-	if sdk_config.get("max_buffered_bytes") < send_size or sdk_config.get("max_outbound_frame_bytes") < send_size \
+	if limits.max_buffered_bytes < send_size or limits.max_outbound_frame_bytes < send_size \
 		or controls.max_pending_bytes < send_size or controls.max_socket_buffered_bytes < send_size:
 		return Code.TOO_LARGE
-	if sdk_config.get("max_inbound_frame_bytes") < receive_size \
-		or not protocol_info.get("max_outbound_message_size") is int or protocol_info.get("max_outbound_message_size") < receive_size:
+	if limits.max_inbound_frame_bytes < receive_size or limits.server_frame_bytes < receive_size:
 		return Code.TOO_LARGE
 	_client = weakref(client)
 	_attachment_revision = state.attachment_revision
@@ -143,7 +160,7 @@ func _configure(client: Object, sdk_config: Object, protocol_info: Object, membe
 	_adapter = adapter
 	_peer = peer
 	_receive_packet = receive_packet
-	_options = Types.copy_options(controls)
+	_options = controls
 	_session = membership.handshake_message().session_id
 	var local_uuid: String = membership.local_uuid()
 	_local_wire_uuid = local_uuid.replace("-", "").hex_decode()
@@ -491,6 +508,24 @@ static func _adapter_status(adapter: Adapter, client: Object, membership: Member
 func _reject(code: int) -> void:
 	_last_receive = code
 	_rejected += 1
+
+
+static func _relay_limits(protocol_info: Object, config: Object) -> Dictionary:
+	if not is_instance_valid(protocol_info):
+		return {}
+	# The optional SDK exposes configuration values through Object.get().
+	var advertised: Variant = protocol_info.get("max_outbound_message_size")
+	if not is_instance_valid(config) or not _raw_mode(config):
+		return {}
+	var limits: Dictionary = {"server_frame_bytes": advertised if advertised is int else 0}
+	for field: String in ["max_outbound_frame_bytes", "max_inbound_frame_bytes", "max_buffered_bytes", "max_inbound_packets_per_poll"]:
+		if not is_instance_valid(config):
+			return {}
+		var value: Variant = config.get(field)
+		if not value is int or value < 1:
+			return {}
+		limits[field] = value
+	return limits if is_instance_valid(config) and limits.max_inbound_packets_per_poll <= 4096 else {}
 
 
 static func _raw_mode(config: Object) -> bool:

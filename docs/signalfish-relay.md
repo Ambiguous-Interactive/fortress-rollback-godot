@@ -185,7 +185,10 @@ The adapter checks current public SDK connection, authentication, player UUID an
 frozen room identity before servicing queued bytes. Closing a socket blocks work
 before its disconnect callback; a spectator baseline and a known-player reconnect
 also require a new rollback session.
-Bind the relay to the same SDK client and membership as its adapter. After
+Bind the relay to the same SDK client and membership as its adapter.
+A setup attempt holds the relay until its SDK reads return. Recursive setup reports
+`WRONG_STATE`. Detaching the relay or replacing the adapter attachment during setup
+cancels the attempt. After
 adapter detach and reattachment, detach the old relay to release its queues.
 Configure a fresh relay for the new attachment.
 Keep the SDK Nodes alive, detach the relay before freeing them, and explicitly

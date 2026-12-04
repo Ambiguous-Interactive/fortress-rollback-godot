@@ -50,6 +50,10 @@
 
 ### Fixed
 
+- Fix interrupted online replay finish requests so they report failure and keep the confirmed recording available. [Recording guide](docs/online-example.md#record-and-download-a-replay)
+- Fix SignalFish relay setup so a canceled attempt cannot attach to a retired room. [Relay guide](docs/signalfish-relay.md)
+- Fix spectator playback when repeated pending keepalives would fill the receive queue. [Spectator guide](docs/spectators.md)
+
 - Fix **Finish replay** during online startup so the request waits for synchronization and captures the initial state. [Recording guide](docs/online-example.md#record-and-download-a-replay)
 
 - Keep GDScript WebRTC matches playing over relay when an open direct channel stops delivering packets. [Fallback guide](docs/signalfish-fallback.md)

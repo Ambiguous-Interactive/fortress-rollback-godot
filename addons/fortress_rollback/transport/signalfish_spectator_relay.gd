@@ -327,6 +327,10 @@ func _on_binary(from_uuid: String, encoding: int, bytes: PackedByteArray) -> voi
 	if not Stream.tag_matches(bytes, _stream._key):
 		_reject(Code.INVALID_ENVELOPE)
 		return
+	# Exact queued keepalive retries carry no additional state or observation time.
+	if bytes[5] == Stream.KEEPALIVE and bytes.size() == Stream.HEADER_BYTES and _received.has(bytes):
+		_last_receive = Code.OK
+		return
 	if _received.size() >= _options.max_received_packets or bytes.size() > _options.max_received_bytes - _received_bytes:
 		_failure = Code.RECEIVE_OVERFLOW
 		_reject(_failure)

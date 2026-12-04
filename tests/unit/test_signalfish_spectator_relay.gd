@@ -132,6 +132,7 @@ func cases() -> PackedStringArray:
 			"control_row_pressure",
 			"reordered_recovery",
 			"heartbeat_fairness",
+			"heartbeat_burst",
 			"clean_tail_retries",
 			"post_completion",
 			"terminal_failures",
@@ -704,11 +705,11 @@ func _heartbeat_fairness(context: RefCounted) -> void:
 			var result: Relay.Types.Result = fixture.relay.poll(now_us)
 			context.equal(result.received <= 1, true, "each turn stays within its one-packet budget")
 		context.equal(fixture.stream.playback_session().host_frontier(), 0, "continued heartbeats cannot starve the original confirmed row")
-		var pending_heartbeats: int = turns - 1 if repeated else 0
+		var pending_heartbeats: int = 1 if repeated else 0
 		context.equal(
 			fixture.relay.status().received_bytes,
 			blocked * (Stream.HEADER_BYTES + 4) + pending_heartbeats * Stream.HEADER_BYTES,
-			"only exact refused rows and unprocessed heartbeats remain charged"
+			"exact refused rows and at most one unprocessed heartbeat remain charged"
 		)
 		if fixture.stream.playback_session().host_frontier() == 0:
 			context.equal(fixture.driver.step(0, _empty()).code, Types.Code.OK, "viewer plays its original row despite ongoing heartbeats")
@@ -718,6 +719,26 @@ func _heartbeat_fairness(context: RefCounted) -> void:
 			context.equal(fixture.game.value, expected, "fair service preserves independent original state")
 		context.equal(fixture.relay.poll(turns + 100).peer_code, Types.Code.PROTOCOL_FAILED, "deadline equality beats queued heartbeat and future rows")
 		context.equal(fixture.relay.status().received_bytes, 0, "expiry releases every pending original packet")
+		fixture.relay.detach()
+
+
+# Value: protects=canonical playback under repeated liveness traffic; fails_when=identical heartbeats fill every queue slot; seam=SDK signals
+func _heartbeat_burst(context: RefCounted) -> void:
+	for repeated: bool in [false, true]:
+		var fixture: Dictionary = _fixture(context, true, 1, 2)
+		var heartbeat: PackedByteArray = fixture.stream.encode_keepalive()
+		_emit(fixture, fixture.stream.encode_row(0, Fixture.new()._row(0)))
+		for _index: int in (8 if repeated else 1):
+			_emit(fixture, heartbeat)
+		context.equal(fixture.relay.status().received_packets, 2, "identical pending heartbeats occupy one slot")
+		context.equal(fixture.relay.poll(1).received, 1, "bounded service admits the first heartbeat")
+		context.equal(fixture.relay.poll(2).received, 1, "original input follows the heartbeat")
+		context.equal(fixture.driver.step(2, _empty()).code, Types.Code.OK, "the original row still plays")
+		context.equal(fixture.game.value, 1, "canonical state includes original inputs")
+		_emit(fixture, heartbeat)
+		context.equal(fixture.relay.status().received_packets, 1, "later heartbeat can be admitted")
+		context.equal(fixture.relay.poll(102).peer_code, Types.Code.PROTOCOL_FAILED, "elapsed deadline still wins over queued liveness")
+		context.equal(fixture.relay.status().received_bytes, 0, "expiry releases all retained bytes")
 		fixture.relay.detach()
 
 
