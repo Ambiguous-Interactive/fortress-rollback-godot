@@ -43,9 +43,9 @@ class SpectatorAdmissionProofTests(unittest.TestCase):
 
         common = dict(sources={'engine': 'one'}, server_source={'Cargo.lock': 'two'}, template_artifacts={'web': 'three'},
                       sdk_revision='sdk', server_revision='server', logs={'browser.log': 'four'})
-        executed = {'project': 'one', 'runtime': 'two', 'server_config': 'three', 'web_export/index.pck': 'four'}
+        executed = {'project': 'one', 'runtime': 'two', 'server_config': 'three', 'web_export/index.pck': 'four', 'sdk/client.gd': 'five', 'sdk/client.gd.uid': 'six'}
         report = common | {'executed': executed}
-        fresh = report | {'executed': executed | {'runtime': 'new', 'server_config': 'other', 'web_export/index.pck': 'fresh'},
+        fresh = report | {'executed': executed | {'runtime': 'new', 'server_config': 'other', 'web_export/index.pck': 'fresh', 'sdk/client.gd.uid': 'generated'},
                           'logs': {'browser.log': 'updated'}}
         self.assertEqual(proof_inventory(report), proof_inventory(fresh))
         for label, changes in [

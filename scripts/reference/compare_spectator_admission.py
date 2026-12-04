@@ -14,6 +14,7 @@ from godot_smoke import prepare_editor
 from qualification_transport import REFERENCE, SPECTATORS, spectator_cell_phase_totals, spectator_waves
 from signalfish_spectator_live import linux_architecture, publish
 from spectator_browser import browser_archives
+from browser.webrtc_import import metadata_source
 from browser.webrtc_runner import MAX_CONCURRENT_PLAYERS
 
 
@@ -43,11 +44,12 @@ def read_lane(directory, version, width):
 
 
 def proof_inventory(report):
+    executed = report['executed']
     return {key: report[key] for key in ('sources', 'server_source', 'template_artifacts', 'sdk_revision', 'server_revision')} | {
-        # Ports and capabilities vary per room. Godot may lay out generated export bytes differently.
-        'executed_source': {name: sha for name, sha in report['executed'].items()
-                            if name not in ('runtime', 'server_config') and not name.startswith('web_export/')},
-        'executed_paths': sorted(report['executed']),
+        # Each cell freezes its own runtime, generated metadata and Web export.
+        'executed_source': {name: sha for name, sha in executed.items() if name not in ('runtime', 'server_config')
+                            and not name.startswith('web_export/') and metadata_source(name, ('.gd.uid',)) not in executed},
+        'executed_paths': sorted(executed),
         'logs': sorted(report['logs']),
     }
 
