@@ -26,6 +26,7 @@ var mesh: Dictionary
 var limits: T.Limits = T.Limits.new()
 var delays: Array[int] = []
 var links: Array[Vector2i] = []
+var slots_by_identity: Dictionary = {}
 var peers: Array[Peer] = []
 var network: Array[Dictionary] = []
 var receipts: Array[Array] = []
@@ -59,6 +60,7 @@ func run_case(name: String, context: RefCounted) -> void:
 	limits.player_count = count
 	limits.input_width = 4
 	for sender: int in count:
+		slots_by_identity[fixture._id(sender).hex_encode()] = sender
 		delays.append((sender + 2) % 3)
 		for target: int in count:
 			if sender != target:
@@ -199,11 +201,14 @@ func _queue(context: RefCounted, cut: Vector2i, healing: Vector2i) -> bool:
 func _drain_events(context: RefCounted) -> bool:
 	for index: int in peers.size():
 		for event: Dictionary in peers[index].drain_events():
-			var remote: PackedByteArray = event.get("peer", PackedByteArray())
-			if event.kind == "network_interrupted":
-				interruptions[Vector2i(remote[0] - 1, index)] = true
-			elif event.kind == "network_resumed":
-				resumes[Vector2i(remote[0] - 1, index)] = true
+			if event.kind in ["network_interrupted", "network_resumed"]:
+				var remote: PackedByteArray = event.get("peer", PackedByteArray())
+				var sender: int = slots_by_identity.get(remote.hex_encode(), -1)
+				if sender < 0 or sender == index:
+					context.equal(false, true, _label(index, "lifecycle event identifies an actual remote peer"))
+					return false
+				var observations: Dictionary = interruptions if event.kind == "network_interrupted" else resumes
+				observations[Vector2i(sender, index)] = tick
 			elif event.kind not in ["inputs_received", "input_delay_recommendation", "wait_recommendation"]:
 				context.equal(event.kind, "inputs_received", _label(index, "no terminal or unexpected event"))
 				return false
@@ -309,8 +314,12 @@ func _check_recovery(context: RefCounted) -> void:
 		if tick != CUTS[index] + CUT_TICKS + HEAL_TICKS:
 			continue
 		var link: Vector2i = links[index * (links.size() - 1)]
-		context.equal(interruptions.has(link), true, _label(link.y, "directed cut publishes interruption"))
-		context.equal(resumes.has(link), true, _label(link.y, "healing publishes attributed resume"))
+		var cut_start: int = CUTS[index]
+		var heal_start: int = cut_start + CUT_TICKS
+		var interruption: int = interruptions.get(link, -1)
+		var resume: int = resumes.get(link, -1)
+		context.equal(interruption >= cut_start and interruption < heal_start, true, _label(link.y, "cut publishes interruption on its own link"))
+		context.equal(resume >= heal_start and resume <= tick and resume > interruption, true, _label(link.y, "resume follows the cut during healing"))
 		context.equal(stalled[link.y] > cut_stalls, true, _label(link.y, "cut reaches prediction stall"))
 		context.equal(checked.min() >= cut_prefix, true, _label(link.y, "healing certifies %d of %d required rows" % [checked.min(), cut_prefix]))
 

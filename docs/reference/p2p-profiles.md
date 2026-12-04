@@ -4,7 +4,7 @@ This page publishes the supported network profiles of the initial P2P scope and
 the reproducible report behind them: which simulated network shapes the
 differential oracle actually compares, which profiles are explicitly excluded,
 which differences are explained, and the single command that re-executes every
-committed case and fails closed on any unexplained divergence. It is the P5
+committed differential case and fails closed on any unexplained divergence. It is the P5
 completion evidence for
 [#34](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/34);
 per-case observation limits live in the [P2P oracle guide](../oracle-p2p.md) and
@@ -82,13 +82,13 @@ Every 10 ms service tick rotates the duplicate burst and assigns per-link delays
 of 0, 10 or 20 ms. Every third tick drops INPUT packets on a rotating link.
 Ready packets arrive newest first, with four deliveries per selected burst.
 Ticks 140 and 280 each start a 200 ms one-way cut across a different link.
-Both cuts must cause an attributed interruption and a real prediction stall.
+Each affected link must report interruption during its cut and produce a
+real prediction stall.
 
 During the 360 ms healing interval the reopened link loses no packets and
 delivers each outbound packet within 20 ms. Other links continue the ordinary
 fault schedule. The interval gives the 200 ms retransmission service time to
-fire and leaves time for receipt gossip and gameplay. Each target must publish
-an attributed resume. Every peer must certify past the cut's prediction window
+fire and leaves time for receipt gossip and gameplay. Each target must report a resume for that link during its healing interval. Every peer must certify past the cut's prediction window
 within that interval.
 
 The witness records contiguous original deliveries and checks every reported
