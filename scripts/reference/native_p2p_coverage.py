@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 from fetch import CACHE, MANIFEST, ROOT, digest
 from receipt_arguments import OwnedReceiptParser
@@ -19,12 +20,30 @@ ADDON_NAME = 'native-p2p-addon.zip'
 CASES = ('ordered_frame_requests', 'synchronization', 'interruption_and_resume', 'disconnected', 'desync', 'sync_timeout')
 
 
+def addon_digest(path):
+    if not path.is_file() or path.is_symlink():
+        return None
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = archive.namelist()
+            required = {'addons/fortress_native/fortress.gdextension',
+                        'addons/fortress_native/libfortress_gdextension_experiment.so',
+                        'addons/fortress_rollback/core/driver.gd'}
+            if required.issubset(names) and len(names) == len(set(names)) and archive.testzip() is None:
+                return digest(path)
+    except zipfile.BadZipFile:
+        return None
+    return None
+
+
 def receipt_error(receipt, editor, case, addon_digest):
     if case not in CASES:
         return f'unknown native P2P case: {case}'
     if receipt.get('engine') != editor['version'] or receipt.get('engine_sha256') != editor['sha256']:
         return 'native P2P receipt editor differs from the verified pin'
-    if not re.fullmatch('[0-9a-f]{64}', addon_digest or '') or receipt.get('addon_sha256') != addon_digest:
+    if addon_digest is None:
+        return 'native P2P addon archive is missing or incomplete'
+    if not re.fullmatch('[0-9a-f]{64}', addon_digest) or receipt.get('addon_sha256') != addon_digest:
         return 'native P2P receipt addon digest differs from the retained archive'
     if receipt.get('runs') != [list(CASES), list(CASES)]:
         return 'incomplete native P2P case inventory across two fresh runs'
@@ -32,8 +51,8 @@ def receipt_error(receipt, editor, case, addon_digest):
 
 
 def run(godot, output):
-    from coverage import checkout_commit, executable_fingerprint, pinned_editor, resolve_engine
-    from fetch import digest_bytes, parse_manifest
+    from coverage import checkout_commit, digest_bytes, executable_fingerprint, pinned_editor, resolve_engine
+    from fetch import parse_manifest
     from local_ownership import claim
 
     output.mkdir(parents=True, exist_ok=True)
@@ -66,7 +85,7 @@ def run(godot, output):
         receipt = {'format': 1, 'kind': KIND, 'passed': True, 'complete': True, 'commit': commit,
                    'working_tree_dirty': False, 'pin_manifest_sha256': digest_bytes(pins), 'engine': version,
                    'engine_sha256': fingerprint['sha256'], 'addon_sha256': addon_sha256, 'runs': runs}
-        if error := receipt_error(receipt, {**fingerprint, 'version': version}, CASES[0], digest(addon)):
+        if error := receipt_error(receipt, {**fingerprint, 'version': version}, CASES[0], addon_digest(addon)):
             raise ValueError(error)
         if checkout_commit() != commit or MANIFEST.read_bytes() != pins or executable_fingerprint(editor) != fingerprint:
             raise ValueError('native P2P coverage inputs changed during execution')

@@ -3,6 +3,7 @@ extends SceneTree
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Simulation = preload("res://examples/offline/simulation.gd")
+const SYNC_TIMEOUT_MS: int = 20000
 
 var _drivers: Array[Driver] = []
 var _games: Array[Simulation] = []
@@ -19,11 +20,13 @@ func _initialize() -> void:
 	quit(0)
 
 
-func _start(count: int) -> bool:
+func _start(count: int, divergent: bool = false) -> bool:
 	_drivers.clear()
 	_games.clear()
 	for slot: int in count:
 		var game: Simulation = Simulation.new(2, 4)
+		if divergent and slot == 1:
+			game.rng_state = 1702
 		var driver: Driver = Driver.new()
 		var roster: PackedInt32Array = PackedInt32Array([0, 7] if slot == 0 else [3, 0])
 		if driver.configure_native(roster, game, game.snapshot_bytes()) != Types.Code.OK:
@@ -71,6 +74,8 @@ func _liveness() -> bool:
 		return false
 	print("Native P2P case: synchronization")
 	var driver: Driver = _drivers[0]
+	if not driver.native_interrupted_endpoints().is_empty() or driver.native_terminal_endpoint() != 0:
+		return false
 	var deadline: int = Time.get_ticks_msec() + 1500
 	while driver.native_interrupted_endpoints().is_empty() and Time.get_ticks_msec() < deadline:
 		if _step(0).code not in [Types.Code.OK, Types.Code.PREDICTION_STALL]:
@@ -94,9 +99,8 @@ func _liveness() -> bool:
 
 
 func _desync() -> bool:
-	if not _start(2):
+	if not _start(2, true) or not _sync():
 		return false
-	_games[1].rng_state = 1702
 	for tick: int in 500:
 		for slot: int in 2:
 			var step: Driver.StepResult = _step(slot)
@@ -112,19 +116,25 @@ func _desync() -> bool:
 
 
 func _sync_timeout() -> bool:
-	return _start(1) and _expect_terminal(Types.Code.PROTOCOL_FAILED, "sync_timeout", 0, 23000, true)
+	var started: int = Time.get_ticks_msec()
+	if not _start(1):
+		return false
+	var wait: Driver.StepResult = _step(0)
+	if wait.code != Types.Code.NOT_SYNCHRONIZED or wait.frame_before != 0 or wait.frame_after != 0 or _games[0].frame != 0:
+		return false
+	return _expect_terminal(Types.Code.PROTOCOL_FAILED, "sync_timeout", 0, SYNC_TIMEOUT_MS + 3000, started + SYNC_TIMEOUT_MS)
 
 
-func _expect_terminal(code: int, detail: String, endpoint: int, timeout: int, synchronizing: bool = false) -> bool:
+func _expect_terminal(code: int, detail: String, endpoint: int, timeout: int, earliest_sync_timeout: int = -1) -> bool:
 	var deadline: int = Time.get_ticks_msec() + timeout
 	while Time.get_ticks_msec() < deadline:
 		var step: Driver.StepResult = _step(0)
 		if step.code == code:
-			if not _stopped(0, step, code, detail, endpoint):
+			if Time.get_ticks_msec() < earliest_sync_timeout or not _stopped(0, step, code, detail, endpoint):
 				return false
 			print("Native P2P case: %s" % detail)
 			return true
-		if synchronizing:
+		if earliest_sync_timeout >= 0:
 			if step.code != Types.Code.NOT_SYNCHRONIZED or step.frame_after != 0 or _games[0].frame != 0:
 				return false
 		elif step.code not in [Types.Code.OK, Types.Code.PREDICTION_STALL]:
@@ -137,9 +147,16 @@ func _expect_terminal(code: int, detail: String, endpoint: int, timeout: int, sy
 func _stopped(slot: int, step: Driver.StepResult, code: int, detail: String, endpoint: int) -> bool:
 	var driver: Driver = _drivers[slot]
 	var status: Types.Status = driver.status()
+	if step.reason != code or step.frame_after != step.frame_before or step.failure_frame != step.frame_before or status.lifecycle != Types.Lifecycle.TERMINATED:
+		return false
+	if not _terminal_observation(slot, step.frame_after, detail, endpoint):
+		return false
 	var retry: Driver.StepResult = _step(slot)
-	return (step.reason == code and step.frame_after == step.frame_before and _games[slot].frame == step.frame_before
-		and step.failure_frame == step.frame_before and status.lifecycle == Types.Lifecycle.TERMINATED
-		and retry.code == Types.Code.TERMINATED and retry.reason == code and retry.frame_after == step.frame_after
-		and driver.native_terminal_detail() == detail and driver.native_terminal_endpoint() == endpoint
+	return (retry.code == Types.Code.TERMINATED and retry.reason == code and retry.frame_after == step.frame_after
+		and _terminal_observation(slot, step.frame_after, detail, endpoint))
+
+
+func _terminal_observation(slot: int, frame: int, detail: String, endpoint: int) -> bool:
+	var driver: Driver = _drivers[slot]
+	return (_games[slot].frame == frame and driver.native_terminal_detail() == detail and driver.native_terminal_endpoint() == endpoint
 		and driver.native_interrupted_endpoints().is_empty() and driver.drain_native_packets().is_empty())

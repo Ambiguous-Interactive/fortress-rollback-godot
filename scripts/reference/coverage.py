@@ -293,8 +293,7 @@ def verify(ledger_path, bundle_path, artifacts_dir, *, cache=fetch.CACHE, godot=
         if version != gate_engine:
             raise ValueError('pinned editor version differs from the bundle engine gate')
         addon = Path(artifacts_dir) / native_p2p_coverage.ADDON_NAME
-        addon_digest = fetch.digest(addon) if addon.is_file() and not addon.is_symlink() else None
-        return {**fingerprint, 'version': version}, addon_digest
+        return {**fingerprint, 'version': version}, native_p2p_coverage.addon_digest(addon)
 
     def p2p(receipt, case):
         editor, addon_digest = p2p_context()

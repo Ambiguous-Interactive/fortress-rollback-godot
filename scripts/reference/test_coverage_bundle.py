@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 import coverage
@@ -154,7 +155,11 @@ class CoverageBundleTests(unittest.TestCase):
         evidence.mkdir()
         self.args.native_p2p = evidence
         addon = evidence / p2p.ADDON_NAME
-        addon.write_bytes(b'addon')
+        with zipfile.ZipFile(addon, 'w') as archive:
+            for name in ('addons/fortress_native/fortress.gdextension', 'addons/fortress_native/libfortress_gdextension_experiment.so',
+                         'addons/fortress_rollback/core/driver.gd'):
+                archive.writestr(name, b'fixture')
+        package_bytes = addon.read_bytes()
         receipt = {'format': 1, 'kind': p2p.KIND, 'passed': True, 'complete': True, 'commit': COMMIT,
                    'working_tree_dirty': False, 'pin_manifest_sha256': self.pins, 'engine': ENGINE, 'engine_sha256': self.engine_digest,
                    'addon_sha256': coverage.fetch.digest(addon), 'runs': [list(p2p.CASES), list(p2p.CASES)]}
@@ -164,9 +169,14 @@ class CoverageBundleTests(unittest.TestCase):
                 coverage_bundle.write_json(target, {**receipt, 'runs': [list(p2p.CASES), damaged]})
                 self.reject('incomplete native P2P case inventory')
         coverage_bundle.write_json(target, receipt)
-        addon.write_bytes(b'tampered')
+        addon.write_bytes(package_bytes + b'changed')
         self.reject('addon digest differs')
-        addon.write_bytes(b'addon')
+        for damaged in (b'tampered', b'X' + package_bytes[1:]):
+            addon.write_bytes(damaged)
+            coverage_bundle.write_json(target, {**receipt, 'addon_sha256': coverage.fetch.digest(addon)})
+            self.reject('addon archive is missing or incomplete')
+        addon.write_bytes(package_bytes)
+        coverage_bundle.write_json(target, receipt)
         coverage_bundle.produce(self.args)
         self.assertEqual(addon.read_bytes(), (self.output / 'artifacts' / p2p.ADDON_NAME).read_bytes())
 
