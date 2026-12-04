@@ -1,0 +1,225 @@
+# Native browser release matrix
+
+This inventory records retained hosted results for [#670](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/670)
+from the [native qualification workflow](../.github/workflows/gdextension-experiment.yml).
+It covers six browser profiles on Godot 4.3 and 4.7.2. The
+[release criteria](verification-policy.md#first-supported-native-release)
+require all applicable results on the same release candidate and its packages.
+Every cell still needs that candidate evidence.
+
+## Retained room coverage
+
+The table gives completed room results from the stock SignalFish server and
+default room timing. A dash means no qualifying receipt was found in the
+inspected artifacts. `Mesh` is direct WebRTC. `Relay` is forced SignalFish
+relay. The four lifecycle columns correspond to `mesh-startup:4`,
+`mesh-close:4`, `mesh-recovery:4`, and `mesh-recovery-overlap:4`. A mark names
+the evidence row below. Mixed profiles alternate browsers in seat order.
+
+| Profile | Godot | Mesh 2 / 4 / 8 | Relay 2 / 4 / 8 | Startup | Close | Replacement | Overlap |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Chromium | 4.3 | 2, 4, 8 **C** | 2, 4, 8 **C** | **C** | **C** | **C** | **C** |
+| Chromium | 4.7.2 | 2, 4, 8 **C** | 2, 4, 8 **C** | **C** | **C** | **C** | **C** |
+| Firefox | 4.3 | 2, 4, 8 **F** | 2, 4, 8 **F** | **F** | **F** | — | — |
+| Firefox | 4.7.2 | — | 4 **FR4**, 8 **FR8** | — | — | — | — |
+| WebKit | 4.3 | 2, 4, 8 **W** | 2, 4, 8 **W** | **W** | **W** | **W** | **WO** |
+| WebKit | 4.7.2 | 2, 4, 8 **W** | 2, 4, 8 **W** | **W** | **W** | **W** | **WO** |
+| Chromium / Firefox | 4.3 | 2, 4, 8 **CF** | 2, 4, 8 **CF** | **CF** | **CF** | — | — |
+| Chromium / Firefox | 4.7.2 | 2, 4, 8 **CF** | 2, 4, 8 **CF** | **CF** | **CF** | — | — |
+| Chromium / WebKit | 4.3 | 2, 4, 8 **CW** | 2, 4, 8 **CW** | **CW** | **CW** | **CW** | — |
+| Chromium / WebKit | 4.7.2 | 2, 4, 8 **CW** | 2, 4, 8 **CW** | **CW** | **CW** | **CW** | — |
+| Firefox / WebKit | 4.3 | 2, 4, 8 **FW** | 2, 4, 8 **FW** | **FW** | **FW** | **FW** | — |
+| Firefox / WebKit | 4.7.2 | 2, 4, 8 **FW** | 2, 4, 8 **FW** | **FW** | **FW** | **FW** | — |
+
+The inventory has **102 of 120** historical stock cells. **20 of 120** have
+stock evidence at the current Fortress source pin, all from Chromium. The
+Firefox-containing traced receipts at the current pin are listed separately.
+
+## Checkout, package and receipt
+
+The checkout in each row is the run's full `head_sha`. Each artifact contains
+`addon.zip` and `qualification.json` for its Godot pin. The package SHA-256 must
+match both `qualification.json:addon_sha256` and the room receipt's `inputs.addon`.
+The receipt is `native-online/native-online.json` except for **FR4**, which uses
+`native-release-controls/firefox-4/native-online.json`. **FR4** and **FR8** use
+the baseline rooms in that workflow. The `delivery` and `continuation` rooms
+change release timing and carry no baseline credit.
+
+The editor receipts identify `4.3.stable.official.77dcf97d8` and
+`4.7.2.stable.official.ed1daf0bf`; the browser versions and seat order are in
+each result's `browser_peers`. The stock rows use Chromium 156.0.8078.4,
+Firefox 157.0 and Playwright WebKit 27.2 where applicable.
+
+| Evidence | Godot | Workflow run | Checkout | Web artifact | Addon SHA-256 |
+| --- | --- | --- | --- | --- | --- |
+| C | 4.3 | [46072793492](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46072793492) | `fc9d3f9eaf5ae6996023bd74612ae871e591209d` | [15234790590](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46072793492/artifacts/15234790590) | `511770e5ce4219a9ede6000f1b201116fde5846c96c12dbad3d2032341aedaf9` |
+| C | 4.7.2 | [46072793492](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46072793492) | `fc9d3f9eaf5ae6996023bd74612ae871e591209d` | [15234262022](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46072793492/artifacts/15234262022) | `164008f6342d38c1ba75a1ddfe4af6b7a3d226d88567b3491a7b826300b3bebe` |
+| F | 4.3 | [45251673430](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45251673430) | `f6f2f8c4302ce94e989f62ac4fc236c404098595` | [14856818512](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45251673430/artifacts/14856818512) | `677c57bf35a8985020c87fae28cd64c8a0c04b0d540f495598106b90f63a4391` |
+| FR4, FR8 | 4.7.2 | [45803872317](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45803872317) | `f854b94386be28f22ec7bd2587270e13b03df506` | [15109300700](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45803872317/artifacts/15109300700) | `b03a31b0de563a8fed7417442c914822b437eb8f1031e102eb6bb5dec0861a0c` |
+| W | 4.3 | [45893140490](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45893140490) | `98096997bc7d6ef55377fd7fe97b9532dbd7feab` | [15152044942](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45893140490/artifacts/15152044942) | `9ba932cc19509ea3a03898ca22a6576bcc4d0c3d62c6825fb30855d928f44590` |
+| W | 4.7.2 | [45893140490](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45893140490) | `98096997bc7d6ef55377fd7fe97b9532dbd7feab` | [15152244305](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45893140490/artifacts/15152244305) | `fd6d67bb781ea55e1c1b1dd5a3468139c1f8bd72f14137089f76ec7a07e92a58` |
+| WO | 4.3 | [45906785811](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45906785811) | `6a5921dbbeee740c236c1c25bb92643fb1673001` | [15158492325](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45906785811/artifacts/15158492325) | `b967b73c5fc9cfabdfac61726d7296b38aa6f1da85c6b87c3082c8d190d58577` |
+| WO | 4.7.2 | [45906785811](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45906785811) | `6a5921dbbeee740c236c1c25bb92643fb1673001` | [15158323084](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45906785811/artifacts/15158323084) | `ba02d5d53ca84e92ac3681f11f718fce29caf4fba103e0c9ba05458818c79c04` |
+| CF | 4.3 | [45241170239](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45241170239) | `ff7d36c1dad633d01befe0e8cb9a2288da025c7e` | [14852622388](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45241170239/artifacts/14852622388) | `4b117fe41bc4c7115566b3769985ea34b99669e3a0627c54559414a8ea716f15` |
+| CF | 4.7.2 | [45251693988](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45251693988) | `f6f2f8c4302ce94e989f62ac4fc236c404098595` | [14856159118](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45251693988/artifacts/14856159118) | `387797a730dfcb95ac19a1e5bdda0512f49eac9cbdc62d84245f1609d6027a86` |
+| CW | 4.3 | [45893143724](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45893143724) | `98096997bc7d6ef55377fd7fe97b9532dbd7feab` | [15152609360](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45893143724/artifacts/15152609360) | `6710a99b465355674c9111d7c3e618a444d37d86ff8f213e37f2637758381b31` |
+| CW | 4.7.2 | [45893143724](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45893143724) | `98096997bc7d6ef55377fd7fe97b9532dbd7feab` | [15153027504](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45893143724/artifacts/15153027504) | `b9c783c1254bc8bc1d3b6c2c39e102bb40bc6604851bf2b93bd5356f402c8331` |
+| FW | 4.3 | [45893146630](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45893146630) | `98096997bc7d6ef55377fd7fe97b9532dbd7feab` | [15153086911](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45893146630/artifacts/15153086911) | `5ba18f1b19f836459919b437e13410f14f593cf6abb4a0dd95e34453784c5e02` |
+| FW | 4.7.2 | [45893146630](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45893146630) | `98096997bc7d6ef55377fd7fe97b9532dbd7feab` | [15151964669](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45893146630/artifacts/15151964669) | `bb61e357b37293608331ba065402a57c68819652e1b8c11ba9b89190505f66bd` |
+
+**C** used the current Fortress pin `25e8020d1a5fd40c4f16b37f97b5ec5329a8566d` (wire v6). The other stock
+rows used `d124c89080004d96971a629bb0427056ee1805e3` (wire v2). The later
+[Chromium smoke run](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46774423880)
+used wire v6 and covers only `mesh:2` on each pin.
+
+Overall workflow failure can coexist with a complete receipt on the other
+Godot pin. **F** and **CF** use only the passing job's Web archive. In the
+[Firefox run](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/45251673430/artifacts/14857670837)
+Godot 4.7.2 emitted passing direct, startup, close and two relay room logs
+before `relay:8` failed. The launcher at that checkout writes the
+package-bound receipt only after the requested rooms finish and the input
+inventory is checked again. The isolated logs are useful for reruns. Only
+**FR4** and **FR8** meet the historical receipt criteria for Firefox 4.7.2.
+
+### Traced relay and failed receipts
+
+On wire v6 at checkout `dadb0b33b8a2c00e95569d4b94f3ce4a2aa45fb5`, these
+`native-online/native-online.json` receipts cover eight seats under tracing,
+with an instrumented server and browser receive hooks. The workflow
+archive omitted the request-marker file referenced by each receipt.
+The stock matrix above does not use these artifacts.
+
+| Profile | Run | 4.3 Web artifact | 4.7.2 Web artifact |
+| --- | --- | --- | --- |
+| Firefox | [46330555844](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46330555844) | [15338161941](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46330555844/artifacts/15338161941) | [15338326053](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46330555844/artifacts/15338326053) |
+| Chromium / Firefox | [46332038952](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46332038952) | [15338503040](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46332038952/artifacts/15338503040) | [15338109274](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46332038952/artifacts/15338109274) |
+
+The [previous attempt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/46330546087/artifacts/15338062370)
+had the same checkout and labeled the 4.3 cell `relay:8`. Its receipt records
+`passed: false` and no completed results. The run label gives it zero credit.
+
+## Search scope
+
+The audit enumerated 161 runs of `gdextension-experiment.yml` through
+`46774423880` inclusive. It listed Web artifacts for every full, mesh or
+mesh-lifecycle run labeled Firefox, WebKit or a mixed profile, regardless of the
+workflow conclusion. It also inspected the cited Chromium baseline and smoke,
+stock relay comparisons in runs `45803872317` and `45803872539`, the three
+wire-v6 trace runs above, and the older Chromium baseline `45262081011`.
+The audit verified the digests of 134 Web artifacts. Of those, 47 contained
+room receipts, with 55 receipts in total. An expired
+archive or an incomplete room receipt cannot establish coverage.
+
+To repeat the search, list runs with
+`gh api --paginate 'repos/{owner}/{repo}/actions/workflows/gdextension-experiment.yml/runs?per_page=100'`.
+Read each selected run's Web artifact metadata with
+`gh api --paginate 'repos/{owner}/{repo}/actions/runs/<run>/artifacts?per_page=100'`.
+Filter for names ending in `-web` and verify each available ZIP before using
+its receipt.
+
+## Audit a room archive
+
+Download the exact artifact ID with authenticated GitHub CLI and verify the
+GitHub ZIP digest before reading its members. This example uses **C** on
+Godot 4.3. For other stock rows set the artifact, checkout, receipt path and
+expected room list independently of the downloaded receipt. Set the exact
+engine string, pin and browser profile from the matrix.
+
+```bash
+set -euo pipefail
+repo=Ambiguous-Interactive/fortress-rollback-godot
+artifact=${artifact:-15234790590}
+checkout=${checkout:-fc9d3f9eaf5ae6996023bd74612ae871e591209d}
+pin=${pin:-4.3}
+engine=${engine:-4.3.stable.official.77dcf97d8}
+profile=${profile:-chromium}
+cells=${cells:-mesh:2 mesh:4 mesh:8 relay:2 relay:4 relay:8 mesh-startup:4 mesh-close:4 mesh-recovery:4 mesh-recovery-overlap:4}
+member=${member:-native-online/native-online.json}
+zip=".cache/native-browser-audit/$artifact.zip"
+mkdir -p "$(dirname "$zip")"
+metadata="$(gh api "repos/$repo/actions/artifacts/$artifact")"
+jq -e --arg checkout "$checkout" \
+  '.expired == false and .workflow_run.head_sha == $checkout' <<<"$metadata" > /dev/null
+digest="$(jq -er .digest <<<"$metadata")"
+gh api "repos/$repo/actions/artifacts/$artifact/zip" > "$zip"
+printf '%s  %s\n' "${digest#sha256:}" "$zip" | sha256sum -c -
+addon="$(unzip -p "$zip" addon.zip | sha256sum | cut -d ' ' -f 1)"
+source="$(git show "$checkout:docs/reference/pins.json" | jq -er .sources.fortress.revision)"
+pins="$(git show "$checkout:docs/reference/pins.json" | sha256sum | cut -d ' ' -f 1)"
+unzip -p "$zip" qualification.json | jq -e --arg addon "$addon" --arg pin "$pin" --arg source "$source" '
+  .target == "web" and .version == $pin and .addon_sha256 == $addon and .fortress_revision == $source'
+unzip -p "$zip" "$member" | jq -e --arg addon "$addon" --arg engine "$engine" \
+  --arg profile "$profile" --arg cells "$cells" --arg source "$source" --arg pins "$pins" '
+  ($profile | split("-")) as $browsers | ($cells | split(" ") | sort) as $expected |
+  select(($expected | length) > 0 and ($expected | unique) == $expected and
+         .passed == true and .inputs.addon == $addon and .engine == $engine and
+         .browser_pair == $profile and .control == null and .inputs.relay_trace_build == null and
+         ((has("source_revision") | not) or .source_revision == $source) and
+         ((.inputs | has("pins") | not) or .inputs.pins == $pins) and
+         (.cells | type) == "array" and (.cells | sort) == $expected and (.results | type) == "array" and
+         ([.results[] | .route + ":" + (.players | tostring)] | sort) == $expected) |
+  select(all(.results[];
+    . as $room | $room.passed == true and $room.releaseDelay == null and
+    ($room.players | type) == "number" and ($room.compared_frames | type) == "number" and
+    $room.compared_frames >= 40 and ($room.compared_frames | floor) == $room.compared_frames and
+    ($room.browser_peers | type) == "array" and ($room.browser_peers | length) == $room.players and
+    all($room.browser_peers | to_entries[];
+        .key == .value.index and .value.name == $browsers[.key % ($browsers | length)] and
+        (.value.version | type) == "string" and (.value.version | test("\\S"))))) |
+  {engine, browser_pair, passed, cells: (.results | length)}'
+```
+
+Output for **C**, shortened to one line per result
+
+```text
+.cache/native-browser-audit/15234790590.zip: OK
+true
+{"engine":"4.3.stable.official.77dcf97d8","browser_pair":"chromium","passed":true,"cells":10}
+```
+
+For a negative control, save the example as `audit-native-browser.sh` and
+run the failed 4.3 relay attempt with its observed profile and checkout.
+
+```sh
+if artifact=15338062370 checkout=dadb0b33b8a2c00e95569d4b94f3ce4a2aa45fb5 \
+  profile=chromium-firefox cells=relay:8 bash audit-native-browser.sh; then
+  exit 1
+else
+  test "$?" -eq 4
+fi
+```
+
+The archive and package checks print `.cache/native-browser-audit/15338062370.zip: OK`
+and `true`, then the room check exits `4` without a result.
+
+A run from a different checkout remains historical even when the engine
+and Fortress pins match. Candidate qualification also needs the reported log
+and export evidence bound to the candidate as specified in the
+[release checklist](verification-policy.md#release-checklist).
+
+## Remaining acceptance
+
+- [#39](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/39)
+  owns the same-candidate direct and forced-relay matrix, including the Firefox
+  4.7.2 gaps. Run the existing hosted selector for Firefox `mesh:4` and
+  `relay:2` on one current checkout, both pins, with unmodified server and
+  default timing. Require four passing, package-bound receipts before expanding
+  those routes to the remaining scales and profiles.
+- [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75)
+  owns native path restoration and mixed-path recovery, including every
+  missing four-seat replacement or overlap cell. The hosted close case
+  checks actual link loss, relay continuation and terminal expiry. Replacement
+  checks a new direct connection and overlap requires two replacements.
+- [#38](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38)
+  owns suspension, server restart and room-incarnation outcomes outside those
+  four room modes. The
+  [same-channel resume witness](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/667),
+  [ICE failure](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/612)
+  and [ICE restart](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/638)
+  have their own acceptance.
+- [#498](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/498),
+  [#542](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/542)
+  and [#561](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/561)
+  own relay expiry and warmup investigations.
+  [#457](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/457)
+  tracks physical Safari separately from Playwright WebKit on Linux.
