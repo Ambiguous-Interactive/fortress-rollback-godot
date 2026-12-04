@@ -222,13 +222,17 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 			result.peer_code = _receive_packet.call(incoming.sender, incoming.payload.duplicate())
 		else:
 			result.peer_code = _adapter.receive_relay(_peer, incoming.payload, incoming.sender, now_us, _receive_token)
-		if result.peer_code == I.Code.OK:
+		if result.peer_code == I.Code.OK and _peer != null:
 			_consume_incoming()
 			result.received += 1
 		result.code = _gate(not use_default_peer_delivery)
 		if result.code != Code.OK:
 			break
 		if result.peer_code == I.Code.OK:
+			# Callable receivers confirm delivery only while their original binding remains live.
+			if _peer == null:
+				_consume_incoming()
+				result.received += 1
 			continue
 		if result.peer_code in [I.Code.WRONG_SOURCE, I.Code.WRONG_CONNECTION]:
 			_rejected += 1
