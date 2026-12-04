@@ -1,6 +1,7 @@
 """Qualify a physical TURN cut in the playable Web export."""
 
 from copy import deepcopy
+import hashlib
 import json
 
 from browser.webrtc_runner import run_browser
@@ -139,9 +140,19 @@ def validate_room(result, mode):
         sample = after[0]
         require(sample['state'] == 'failed' and sample['confirmed'] < missing
                 and not sample.get('direct_repair') and not sample.get('relay_repair'), 'disabled receive watch repaired the missing input')
-        expired = [index for index in (0, 1) if any(clock['last_recv_us'] >= 0
-                   and clock['now_us'] - clock['last_recv_us'] > after[index]['turn_disconnect_us'] for clock in after[index]['failure_clocks'])]
-        require(expired, 'disabled receive watch did not reach the original expiry')
+        expired = []
+        for index in (0, 1):
+            peer = after[index]
+            clocks = peer['turn_expiry_clocks']
+            if not clocks:
+                continue
+            require(set(clocks) == roster - {peer['uuid']} and all(
+                clock['identity'] == hashlib.sha256(uuid.encode('ascii')).hexdigest()[:16] for uuid, clock in clocks.items()),
+                'expiry clocks do not name the original endpoint identities')
+            clock = clocks[before[1 - index]['uuid']]
+            if clock['state'] == 'terminated' and clock['last_recv_us'] >= 0 and clock['now_us'] - clock['last_recv_us'] > peer['turn_disconnect_us']:
+                expired.append(index)
+        require(expired, 'disabled receive watch did not expire on the selected pair')
         for index in expired:
             terminal = after[index]['terminal_browser']
             validate_live_browser(terminal, roster - {after[index]['uuid']}, 'peers')
@@ -179,6 +190,24 @@ def verify_cut_controls(result):
     return rejected
 
 
+def verify_watch_disabled_control(result):
+    sample = deepcopy(result)
+    peers = sample['after']
+    healthy = sample['before'][2]['uuid']
+    for index in (0, 1):
+        clocks = peers[index]['turn_expiry_clocks']
+        if clocks:
+            selected = sample['before'][1 - index]['uuid']
+            clocks[healthy].update(state=clocks[selected]['state'], now_us=clocks[selected]['now_us'], last_recv_us=clocks[selected]['last_recv_us'])
+            clocks[selected].update(state='connected', last_recv_us=clocks[selected]['now_us'])
+    try:
+        validate_room(sample, 'watch-disabled')
+    except ValueError as error:
+        require('disabled receive watch did not expire on the selected pair' in str(error), f'expiry substitution failed at the wrong boundary: {error}')
+        return ['unaffected_peer_expiry']
+    raise ValueError('unaffected endpoint expiry satisfied the cut control')
+
+
 def run_turn_mesh(browser, environment, output, version, timings, server):
     rooms = []
     for mode in MODES:
@@ -188,7 +217,11 @@ def run_turn_mesh(browser, environment, output, version, timings, server):
             result = json.loads(run_browser(launch, environment, output / f'{stem}.log', rooms=1))
             server.verify_live()
             comparisons = validate_room(result, mode)
-            rejected = verify_cut_controls(result) if mode == 'cut' else []
+            rejected = []
+            if mode == 'cut':
+                rejected = verify_cut_controls(result)
+            elif mode == 'watch-disabled':
+                rejected = verify_watch_disabled_control(result)
         rooms.append({'result': result, 'command': launch, 'canonical_comparisons': comparisons, 'rejected_controls': rejected})
     require(len({room['result']['before'][0]['room_id'] for room in rooms}) == len(MODES), 'control rooms reused the cut room')
     return {'rooms': rooms}

@@ -154,6 +154,7 @@ class ObservedLobby:
 	var turn_mesh: bool = false
 	var turn_watch_us: int = -1
 	var turn_disconnect_us: int = -1
+	var turn_expiry_clocks: Dictionary = {}
 	var turn_queue_bytes: Dictionary = {"relay_received": 0, "relay_pending": 0, "direct_pending": 0, "coordinator_pending": 0}
 	var mesh_setup: Dictionary = {}
 	var mesh_queue_samples: Dictionary = {"relay_received": 0, "relay_pending": 0, "direct_pending": 0, "coordinator_pending": 0}
@@ -211,7 +212,13 @@ class ObservedLobby:
 			turn_disconnect_us = game_match.peer._lifecycle.disconnect_timeout_us
 
 	func _fail(reason: String) -> void:
-		if turn_mesh:
+		if turn_mesh and state == "playing":
+			var peers: Dictionary = game_match.peer.network_status().peers
+			for identity: String in peers:
+				var uuid: String = game_match.membership.uuid_for_remote_identity(identity.hex_decode())
+				var endpoint: Dictionary = peers[identity]
+				turn_expiry_clocks[uuid] = {"identity": identity, "state": endpoint.state,
+					"now_us": endpoint.now_us, "last_recv_us": endpoint.last_recv_us}
 			JavaScriptBridge.eval("window.fortressTurnMesh.terminal()")
 		super._fail(reason)
 
@@ -497,6 +504,7 @@ func _process(_delta: float) -> void:
 	if lobby.turn_mesh:
 		result["turn_watch_us"] = lobby.turn_watch_us
 		result["turn_disconnect_us"] = lobby.turn_disconnect_us
+		result["turn_expiry_clocks"] = lobby.turn_expiry_clocks
 		result["turn_queue_bytes"] = lobby.turn_queue_bytes
 		var relay: TurnRelay = lobby.game_match.relay as TurnRelay
 		result["turn_repair"] = relay.repair if relay != null else {}
