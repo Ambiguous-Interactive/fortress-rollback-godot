@@ -10,6 +10,8 @@ const { instrumentRelayReconnect, runRelayReconnect } = require('./online_relay_
 const { instrumentReplans, runOnlineReplans } = require('./online_replans.cjs');
 const { instrumentPromotion, runOnlinePromotion } = require('./online_promotion.cjs');
 const { instrumentWideMesh, runWideMesh } = require('./online_wide_mesh.cjs');
+const { instrumentTurnMesh, runTurnMesh } = require('./online_turn_mesh.cjs');
+const { startTurn } = require('./webrtc_ice.cjs');
 
 function delayedInputs() {
   window.fortressRestartFault = { armed: false, pressure: false, held: [], dropped: 0, pending: 0, reads: 0 };
@@ -127,6 +129,7 @@ async function registerOnlineInit(page, options) {
     if (options.relayReconnect || options.onlineReplans || options.onlinePromotion || options.wideMesh) (${instrumentRelayReconnect.toString()})(${decodeRelayDelivery.toString()});
     if (options.onlineReplans) (${instrumentReplans.toString()})();
     if (options.onlinePromotion) (${instrumentPromotion.toString()})();
+    if (options.turnMesh) (${instrumentTurnMesh.toString()})(options.turnConfiguration, options.turnMesh, ${decodeRelayDelivery.toString()});
     if (options.wideMesh) (${instrumentWideMesh.toString()})(options.count);
     window.fortressDisableRenderLoop = (options.relayReconnect || options.wideMesh) && options.count === 8;
     window.fortressOnlineCorrupt = options.onlineCorrupt;
@@ -374,8 +377,10 @@ async function main() {
   const onlinePromotion = process.argv[4] === 'promotion';
   const silentMesh = process.argv[4] === 'wide-mesh-silent';
   const wideMesh = process.argv[4] === 'wide-mesh' || silentMesh;
+  const turnMesh = process.argv[4]?.startsWith('turn-mesh-') ? process.argv[4].slice('turn-mesh-'.length) : '';
+  if (turnMesh && !['healthy', 'cut', 'watch-disabled'].includes(turnMesh)) throw new Error('unknown online TURN case');
   const diagnostic = process.argv[5];
-  const playerCount = relayReconnect || wideMesh ? Number(process.argv[6]) : 2;
+  const playerCount = relayReconnect || wideMesh || turnMesh ? Number(process.argv[6]) : 2;
   if (![2, 4, 8].includes(playerCount)) throw new Error('online witness requires 2, 4 or 8 seats');
   const errors = [];
   const logs = [];
@@ -415,11 +420,16 @@ async function main() {
       peers: await Promise.all(pages.map(page => page.evaluate(() => ({ ...window.fortressOnline.resume,
         session_id: window.fortressOnline.session_id, epoch_us: window.fortressOnline.epoch_us })))) };
   };
+  let turnDirectory, turn;
   try {
+    if (turnMesh) {
+      turnDirectory = fs.mkdtempSync(path.join(path.dirname(root), 'turn-mesh-'));
+      turn = await startTurn(turnDirectory, diagnostic);
+    }
     const launch = () => chromium.launch({ headless: true, timeout: 30000, executablePath: process.env.FORTRESS_CHROMIUM_EXECUTABLE,
       args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-background-timer-throttling'] });
     // Wide witnesses isolate page state and sockets while sharing a browser process.
-    const wideBrowser = playerCount === 8 || wideMesh ? await launch() : null;
+    const wideBrowser = playerCount === 8 || wideMesh || turnMesh ? await launch() : null;
     if (wideBrowser) browsers.push(wideBrowser);
     for (let index = 0; index < playerCount; index++) {
       const browser = wideBrowser ?? await launch();
@@ -442,13 +452,13 @@ async function main() {
       // desync between them is a certainty rather than a coincidence of two matching corruptions.
       await registerOnlineInit(page, { endpoint, count: playerCount, index, faults: false, corrupt: false,
         defaultFactory: false, mixed: false, mixedDefault: false, disableFallback: false,
-        onlineCorrupt: corrupt && index === 1, relayReconnect, onlineReplans, onlinePromotion, wideMesh });
+        onlineCorrupt: corrupt && index === 1, relayReconnect, onlineReplans, onlinePromotion, wideMesh, turnMesh, turnConfiguration: turn?.configuration });
       pages.push(page);
       await page.goto(`https://127.0.0.1:${server.address().port}/index.html`);
       await wait(page, () => window.fortressOnlineReady === true);
     }
     const socketEndpoint = `wss://127.0.0.1:${server.address().port}/v3/ws`;
-    const gameplayRounds = relayReconnect || onlineReplans || onlinePromotion || wideMesh ? 0 : corrupt ? 1 : 5;
+    const gameplayRounds = relayReconnect || onlineReplans || onlinePromotion || wideMesh || turnMesh ? 0 : corrupt ? 1 : 5;
     for (let round = 0; round < gameplayRounds; round++) {
       await command(pages[0], 'create', { endpoint: socketEndpoint, name: 'Creator' });
       await wait(pages[0], () => window.fortressOnline.state === 'lobby' && window.fortressOnline.room !== '');
@@ -680,6 +690,10 @@ async function main() {
       result = await runOnlinePromotion({ pages, endpoint, socketEndpoint, command, wait, resourceCounts });
     } else if (relayReconnect) {
       result = await runRelayReconnect({ pages, proxyPairs, socketEndpoint, command, wait, resourceCounts });
+    } else if (turnMesh) {
+      result = await runTurnMesh({ pages, socketEndpoint, command, wait, resourceCounts, mode: turnMesh, turn });
+      result.listener_exit = await turn.stop();
+      result.browser = wideBrowser.version();
     } else if (wideMesh) {
       result = await runWideMesh({ pages, socketEndpoint, command, wait, resourceCounts, silent: silentMesh });
     } else {
@@ -698,6 +712,8 @@ async function main() {
         return results.map(result=>result.status==='fulfilled'?result.value:null);
       };
       const states=await readDiagnostics(()=>{
+        const turn = window.fortressTurnMesh;
+        if (turn) return { ...window.fortressOnline, links: turn.states(), held: turn.repair, relay_repair: turn.repairRelay };
         const probe = window.fortressWideMesh;
         if (!probe) return window.fortressOnline;
         const relay = window.fortressRelayReconnect;
@@ -711,6 +727,10 @@ async function main() {
       console.error(JSON.stringify({ failure: describeFailure(error,failures,descriptions), states, resources, errors, logs }));
     } catch(diagnosticError) {failures.push(diagnosticError);}
   } finally {
+    if (turn) {
+      try { await turn.stop(); } catch (error) { failures.push(error); }
+    }
+    try { if (turnDirectory) fs.rmSync(turnDirectory, { recursive: true, force: true }); } catch (error) { failures.push(error); }
     const closed=await Promise.allSettled(browsers.map(browser=>Promise.resolve().then(()=>browser.close())));
     for(const result of closed) if(result.status==='rejected') failures.push(result.reason);
     try {await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));} catch(error) {failures.push(error);}

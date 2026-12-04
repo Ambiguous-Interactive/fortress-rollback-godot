@@ -1,0 +1,194 @@
+"""Qualify a physical TURN cut in the playable Web export."""
+
+from copy import deepcopy
+import json
+
+from browser.webrtc_runner import run_browser
+from online_example_probe import expected_states, validate_held_input
+from wire import decode_relay_carrier
+
+MODES = ('healthy', 'cut', 'watch-disabled')
+TURN_EXIT = {'code': None, 'signal': 'SIGKILL'}
+HEALTHY_CHANNELS = [[1, 'open'], [2, 'open'], [3, 'open']]
+QUEUE_CAP = 128
+PROTOCOL_FAILED_REASON = 23
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def validate_live_browser(row, uuids, peer_key):
+    require(row['sockets'] == [1] and set(row[peer_key]) == uuids, 'original signaling socket or browser pair missing')
+    for pair in row[peer_key].values():
+        require(pair['connection'] == 'connected' and pair['ice'] in ('connected', 'completed')
+                and pair['transport_ice'] in ('connected', 'completed') and pair['channels'] == HEALTHY_CHANNELS,
+                'original browser route or data channels closed')
+
+
+def validate_identity(current, original):
+    keys = ('room', 'room_id', 'session_id', 'uuid', 'game_lifetime', 'slot', 'epoch_us')
+    require(all(current[key] == original[key] for key in keys) and all(original[key] for key in keys if key != 'slot'),
+            'rollback identity changed')
+    require(all(current['mesh_observation'][key] == original['mesh_observation'][key] for key in ('route', 'generation', 'revision')),
+            'mesh plan changed')
+
+
+def validate_packet(wire, donor, frame=None):
+    first, count = validate_held_input(wire, donor, donor, minimum_inputs=8, players=4)
+    require(frame is None or first <= frame < first + count, 'packet omits the missing original frame')
+    return first + count - 1
+
+
+def validate_repair(after, donor, release, pending):
+    frame = pending['frame']
+    sample = after[0]
+    carrier = sample.get('relay_repair', {})
+    require(not sample.get('direct_repair') and carrier.get('us', -1) > release['us'], 'missing post-cut relay-only repair')
+    raw = bytes.fromhex(carrier['carrier'])
+    require(raw[:1] == bytes([1]), 'repair carrier was not private and addressed')
+    sender, envelope, _, _ = decode_relay_carrier(raw)
+    source = donor['uuid'].replace('-', '')
+    header = '4653523101' + sample['session_id'] + source + sample['uuid'].replace('-', '')
+    require(sender == source and envelope[:106] == header, 'repair carrier was not private and addressed')
+    wire = envelope[114:]
+    validate_packet(wire, donor, frame)
+    require(wire[64:80] == pending['wire'][64:80], 'repair packet changed the donor connection identity')
+    repair = sample['turn_repair']
+    require(repair.get('accepted') is True and repair['slot'] == donor['slot'] and repair['frame'] == frame and repair['wire'] == wire
+            and repair['input'] == f"{donor['inputs'][frame]:02x}", 'accepted repair bytes differ from the addressed carrier')
+
+
+def validate_room(result, mode):
+    require(result['passed'] is True and result['mode'] == mode and result['errors'] == [], 'incomplete browser run')
+    require(result['listener_exit'] == TURN_EXIT and result['turn']['exit'] == (None if mode == 'healthy' else TURN_EXIT),
+            'missing physical TURN process exit')
+    before, release, after = (result[name] for name in ('before', 'release', 'after'))
+    require(all(len(rows) == 4 for rows in (before, release, after, result['teardown'], result['routes'], result['frontiers'])),
+            'missing browser seat')
+    roster = {peer['uuid'] for peer in before}
+    owners = {peer['slot']: peer for peer in after}
+    require(len(roster) == 4 and set(owners) == set(range(4)) and len({row['session_id'] for row in before}) == 1
+            and len({row['room_id'] for row in before}) == 1, 'four-seat room or session roster differs')
+    original = [owners[slot]['inputs'] for slot in range(4)]
+    expected = expected_states(original, min(map(len, original)))
+    pending = result['pending']
+    missing = pending['frame']
+    donor = after[1]
+    require(before[0]['confirmed'] <= pending['confirmed'] < missing <= pending['predicted']
+            and pending['received'] < missing and missing >= 8 and donor['inputs'][missing - 1:missing + 1] == [0, 4]
+            and pending['boundary'] != expected[missing + 1] and pending['held'] > 0
+            and pending['held_us'] <= pending['us'] < release[0]['us'] < pending['held_us'] + 1200000,
+            'correction was not pending when the TURN action began')
+    validate_packet(pending['wire'], donor, missing)
+
+    comparisons = 0
+    for index, (start, action, end, teardown) in enumerate(zip(before, release, after, result['teardown'], strict=True)):
+        uuids = roster - {start['uuid']}
+        terminal = end.get('terminal_browser')
+        validate_identity(terminal['identity'] if mode == 'watch-disabled' and terminal else end, start)
+        for sample in (start, end):
+            require(sample['turn_watch_us'] == (0 if mode == 'watch-disabled' else 1200000)
+                    and sample['turn_disconnect_us'] == 4000000
+                    and sample['mesh_setup'] == {'game_slots': 4, 'configured_poll_packets': 256, 'socket_poll_packets': 256},
+                    'production mesh setup or rollback deadlines changed')
+            peaks = sample['mesh_observation']['sampled_queue_peaks']
+            require(set(peaks) == {'relay_received', 'relay_pending', 'direct_pending', 'coordinator_pending'}
+                    and all(type(value) is int and 0 <= value <= QUEUE_CAP for value in peaks.values()), 'mesh queue packet cap exceeded')
+            require(all(type(value) is int and 0 <= value <= 1048576 for value in sample['turn_queue_bytes'].values())
+                    and len(sample['turn_queue_bytes']) == 4, 'mesh queue byte cap exceeded')
+            require(all(expected.get(int(frame)) == value and int(frame) < sample['confirmed'] for frame, value in sample['snapshots'].items()),
+                    'canonical game state differs from original inputs')
+            comparisons += len(sample['snapshots'])
+        validate_live_browser(start, uuids, 'browser_peers')
+        validate_live_browser(action, uuids, 'peers')
+        require(start['state'] == 'playing' and start['confirmed'] >= 8 and not start['mesh_observation']['relay_peers_seen']
+                and set(start['direct']) == {str(peer['slot']) for peer in before if peer['uuid'] in uuids}, 'incomplete initial direct play')
+        require(teardown == {'channels': 9, 'channels_closed': 9, 'connections': teardown['connections'],
+                             'connections_closed': teardown['connections'], 'ice_closed': teardown['connections'],
+                             'websockets': 1, 'websockets_closed': 1} and teardown['connections'] >= 3, 'incomplete physical teardown')
+        if mode != 'watch-disabled':
+            validate_live_browser(end, uuids, 'browser_peers')
+            unaffected = uuids - ({before[1 - index]['uuid']} if mode == 'cut' and index < 2 else set())
+            routes = end['mesh_observation']
+            require(set(routes['relay_peers']) == set(routes['relay_peers_seen']) == uuids - unaffected, 'an unaffected link changed route')
+            require(end['state'] == 'playing' and not end['failure'] and end['terminal_reason'] == 0
+                    and end['confirmed'] >= max(result['frontiers'] + [pending['predicted']]) + 12, 'play did not advance beyond the cut')
+            checkpoints = range(missing + 1, missing + 8)
+            require(all(end['snapshots'].get(str(frame)) == expected[frame] for frame in checkpoints), 'repaired canonical boundary or later frames missing')
+            direct_senders = {peer['uuid'] for peer in before if str(peer['slot']) in end['direct']}
+            require(direct_senders == unaffected, 'post-action direct traffic contains the wrong links')
+            for peer in after:
+                if peer['uuid'] in unaffected:
+                    received = end['direct'][str(peer['slot'])]
+                    require(received['us'] > action['us'] and validate_packet(received['wire'], peer) > max(result['frontiers']),
+                            'unaffected link carried only pre-cut direct input')
+        else:
+            require(not end['mesh_observation']['relay_peers_seen'] and not end['turn_repair'], 'disabled watch admitted relay')
+    if mode == 'cut':
+        require(after[0]['restores'] > pending['restores'], 'play resumed without a rollback restore')
+        validate_repair(after, donor, release[0], pending)
+    elif mode == 'healthy':
+        sample = after[0]
+        direct = sample.get('direct_repair', {})
+        require(not sample.get('relay_repair') and not sample['turn_repair'] and direct.get('us', -1) > release[0]['us']
+                and sample['restores'] > pending['restores'], 'healthy room did not repair through the intact TURN route')
+        validate_packet(direct['wire'], donor, missing)
+    else:
+        sample = after[0]
+        require(sample['state'] == 'failed' and sample['confirmed'] < missing
+                and not sample.get('direct_repair') and not sample.get('relay_repair'), 'disabled receive watch repaired the missing input')
+        expired = [index for index in (0, 1) if any(clock['last_recv_us'] >= 0
+                   and clock['now_us'] - clock['last_recv_us'] > after[index]['turn_disconnect_us'] for clock in after[index]['failure_clocks'])]
+        require(expired, 'disabled receive watch did not reach the original expiry')
+        for index in expired:
+            terminal = after[index]['terminal_browser']
+            validate_live_browser(terminal, roster - {after[index]['uuid']}, 'peers')
+            require(after[index]['terminal_reason'] == PROTOCOL_FAILED_REASON and terminal['us'] > release[index]['us'], 'expected protocol expiry after the TURN cut')
+    return comparisons
+
+
+def verify_cut_controls(result):
+    def change_relay_carrier(sample):
+        carrier = sample['after'][0]['relay_repair']
+        carrier['carrier'] = carrier['carrier'][2:]
+
+    def remove_direct_pair(sample):
+        sample['after'][2]['direct'].pop(str(sample['after'][0]['slot']))
+
+    controls = (
+        ('no_physical_cut', 'missing physical TURN process exit', lambda sample: sample['turn'].update(exit=None)),
+        ('missing_accepted_wire', 'accepted repair bytes differ', lambda sample: sample['after'][0]['turn_repair'].update(wire='00')),
+        ('wrong_relay_carrier', 'repair carrier was not private', change_relay_carrier),
+        ('missing_healthy_pair', 'post-action direct traffic', remove_direct_pair),
+        ('missing_repaired_state', 'repaired canonical boundary',
+         lambda sample: sample['after'][3]['snapshots'].pop(str(sample['pending']['frame'] + 1))),
+    )
+    rejected = []
+    for name, reason, mutate in controls:
+        sample = deepcopy(result)
+        mutate(sample)
+        try:
+            validate_room(sample, 'cut')
+        except ValueError as error:
+            require(reason in str(error), f'TURN cut control failed at the wrong boundary: {name}, {error}')
+            rejected.append(name)
+        else:
+            raise ValueError(f'TURN cut control escaped detection: {name}')
+    return rejected
+
+
+def run_turn_mesh(browser, environment, output, version, timings, server):
+    rooms = []
+    for mode in MODES:
+        stem = f'{version}-online-turn-mesh-{mode}'
+        launch = browser + [f'turn-mesh-{mode}', str(output / f'{stem}-events.log'), '4']
+        with timings.measure(f'browser_turn_mesh_{mode}'):
+            result = json.loads(run_browser(launch, environment, output / f'{stem}.log', rooms=1))
+            server.verify_live()
+            comparisons = validate_room(result, mode)
+            rejected = verify_cut_controls(result) if mode == 'cut' else []
+        rooms.append({'result': result, 'command': launch, 'canonical_comparisons': comparisons, 'rejected_controls': rejected})
+    require(len({room['result']['before'][0]['room_id'] for room in rooms}) == len(MODES), 'control rooms reused the cut room')
+    return {'rooms': rooms}

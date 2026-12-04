@@ -104,6 +104,44 @@ class Scheduling:
 		}
 
 
+class TurnMultiplayer:
+	extends "res://addons/fortress_rollback/transport/signalfish_webrtc_multiplayer_peer.gd"
+
+	var sdk_client: Node
+	var mesh_script: Script
+
+	@warning_ignore("native_method_override")
+	func add_peer(connection: WebRTCPeerConnection, peer_id: int, unreliable_lifetime: int = 1) -> Error:
+		for player: RefCounted in sdk_client.call("get_players"):
+			var uuid: String = player.get("id")
+			if mesh_script.call("uuid_to_peer_id", uuid) == peer_id:
+				JavaScriptBridge.eval("window.fortressTurnMesh.configurePeer(" + JSON.stringify(uuid) + ")")
+				return super.add_peer(connection, peer_id, unreliable_lifetime)
+		return ERR_INVALID_DATA
+
+
+class TurnRelay:
+	extends "res://addons/fortress_rollback/transport/signalfish_relay.gd"
+
+	var repair: Dictionary = {}
+
+	func _consume_incoming(accepted_at_us: int = -1) -> void:
+		var incoming: Incoming = _received[0]
+		super._consume_incoming(accepted_at_us)
+		if accepted_at_us < 0 or not repair.is_empty() or incoming.payload.size() < 54 or incoming.payload.decode_u16(6) != 3:
+			return
+		var missing: int = int(JavaScriptBridge.eval("window.fortressTurnMesh.repair?.frame ?? -1"))
+		var first: int = incoming.payload.decode_s32(44)
+		if missing < first or missing >= first + incoming.payload.decode_u16(52) \
+			or incoming.sender != str(JavaScriptBridge.eval("window.fortressTurnMesh.target")):
+			return
+		var slot: int = _membership.slot(incoming.sender)
+		var sample: Queue.Result = _peer._core._queues[slot].retained_confirmed_input(missing)
+		if sample.code == Queue.Code.OK:
+			repair = {"slot": slot, "frame": missing, "wire": incoming.payload.hex_encode(),
+				"input": sample.bytes.hex_encode(), "accepted": true, "at_us": accepted_at_us}
+
+
 class ObservedLobby:
 	extends Lobby
 	var resume: Dictionary = {}
@@ -113,6 +151,10 @@ class ObservedLobby:
 	var _observed_match: Variant = null
 	var relay_room: bool = false
 	var observe_wide_mesh: bool = false
+	var turn_mesh: bool = false
+	var turn_watch_us: int = -1
+	var turn_disconnect_us: int = -1
+	var turn_queue_bytes: Dictionary = {"relay_received": 0, "relay_pending": 0, "direct_pending": 0, "coordinator_pending": 0}
 	var mesh_setup: Dictionary = {}
 	var mesh_queue_samples: Dictionary = {"relay_received": 0, "relay_pending": 0, "direct_pending": 0, "coordinator_pending": 0}
 	var mesh_relay_peers: Dictionary = {}
@@ -138,6 +180,9 @@ class ObservedLobby:
 				push_error("The shipped online example opened a WebSocket with the wrong receive or send reservation.")
 				disconnect_room()
 				return ERR_INVALID_DATA
+			if turn_mesh:
+				game_match.relay = TurnRelay.new()
+				mesh.set("multiplayer_peer_factory", _turn_multiplayer.bind(client, mesh.get_script()))
 			if observe_wide_mesh:
 				# Capture the shipped setup before the fixture installs its observing game.
 				mesh_setup = {
@@ -149,6 +194,26 @@ class ObservedLobby:
 			_observed_match = game_match
 			scheduling.reset()
 		return code
+
+	func _turn_multiplayer(sdk_client: Node, mesh_script: Script) -> WebRTCMultiplayerPeer:
+		var peer: TurnMultiplayer = TurnMultiplayer.new()
+		peer.sdk_client = sdk_client
+		peer.mesh_script = mesh_script
+		return peer
+
+	func _maybe_start_transport(route: String, now_us: int, revision: int) -> void:
+		super._maybe_start_transport(route, now_us, revision)
+		if turn_mesh and state == "playing":
+			var options: RefCounted = game_match.fallback.get("_options")
+			if bool(JavaScriptBridge.eval("window.fortressTurnMesh.watchDisabled")):
+				options.set("direct_silence_us", 0)
+			turn_watch_us = options.get("direct_silence_us")
+			turn_disconnect_us = game_match.peer._lifecycle.disconnect_timeout_us
+
+	func _fail(reason: String) -> void:
+		if turn_mesh:
+			JavaScriptBridge.eval("window.fortressTurnMesh.terminal()")
+		super._fail(reason)
 
 	func _on_room(info: RefCounted) -> void:
 		super._on_room(info)
@@ -207,6 +272,8 @@ class ObservedLobby:
 		var budget: int = super._poll_client()
 		if observe_wide_mesh and state == "playing":
 			mesh_queue_samples.relay_received = maxi(mesh_queue_samples.relay_received, game_match.relay.status().received_packets)
+			if turn_mesh:
+				turn_queue_bytes.relay_received = maxi(turn_queue_bytes.relay_received, game_match.relay.status().received_bytes)
 		return budget
 
 	func tick(now_us: int, buttons: int) -> void:
@@ -228,6 +295,10 @@ class ObservedLobby:
 			mesh_queue_samples.direct_pending = maxi(mesh_queue_samples.direct_pending, routes.direct.get("pending_packets", 0))
 			mesh_queue_samples.coordinator_pending = maxi(mesh_queue_samples.coordinator_pending, routes.pending_packets)
 			mesh_queue_samples.relay_pending = maxi(mesh_queue_samples.relay_pending, routes.relay.pending_packets)
+			if turn_mesh:
+				turn_queue_bytes.direct_pending = maxi(turn_queue_bytes.direct_pending, routes.direct.get("pending_bytes", 0))
+				turn_queue_bytes.relay_pending = maxi(turn_queue_bytes.relay_pending, routes.relay.pending_bytes)
+				turn_queue_bytes.coordinator_pending = maxi(turn_queue_bytes.coordinator_pending, routes.pending_bytes)
 			for uuid: String in routes.relay_peers:
 				mesh_relay_peers[uuid] = true
 		if was_playing and not label.is_empty() and now_us - clock_before > int(resume.get("gap_us", 0)):
@@ -314,7 +385,8 @@ func _ready() -> void:
 		RenderingServer.render_loop_enabled = false
 	scene = Scene.instantiate()
 	scene.controller = ObservedLobby.new()
-	scene.controller.observe_wide_mesh = bool(JavaScriptBridge.eval("Boolean(window.fortressWideMesh)"))
+	scene.controller.turn_mesh = bool(JavaScriptBridge.eval("Boolean(window.fortressTurnMesh)"))
+	scene.controller.observe_wide_mesh = scene.controller.turn_mesh or bool(JavaScriptBridge.eval("Boolean(window.fortressWideMesh)"))
 	add_child(scene)
 	JavaScriptBridge.eval("window.fortressOnlineReady = true")
 
@@ -422,6 +494,15 @@ func _process(_delta: float) -> void:
 			"sampled_queue_peaks": lobby.mesh_queue_samples,
 			"predicted_inputs": observed.predicted_inputs if observed != null else {},
 		}
+	if lobby.turn_mesh:
+		result["turn_watch_us"] = lobby.turn_watch_us
+		result["turn_disconnect_us"] = lobby.turn_disconnect_us
+		result["turn_queue_bytes"] = lobby.turn_queue_bytes
+		var relay: TurnRelay = lobby.game_match.relay as TurnRelay
+		result["turn_repair"] = relay.repair if relay != null else {}
+		result["received_frames"] = lobby.game_match.peer._core.received_frames()
+		var frame: int = int(JavaScriptBridge.eval("window.fortressTurnMesh.repair?.frame ?? -2"))
+		result["repair_boundary"] = observed.saves.get(frame + 1, "") if observed != null else ""
 	JavaScriptBridge.eval("window.fortressOnline = " + JSON.stringify(result))
 
 
