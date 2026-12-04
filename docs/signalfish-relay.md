@@ -65,6 +65,10 @@ when the SDK or server advertises a smaller cap.
 
 The adapter checks SDK outbound/inbound caps and the server's advertised maximum
 outbound message size. It reserves 128 bytes for the pinned SDK's server envelope.
+If the server advertises a MessagePack payload limit, configure
+`max_packet_bytes` so it and the 57-byte Fortress envelope fit that limit.
+The server strips the outer carrier before applying this payload limit.
+The SDK frame and socket limits still include the carrier.
 The socket budget must fit at least one maximum application envelope. A valid
 SDK receive budget is 1–4,096 packets per SDK poll. Production WebSocket polling
 uses that SDK limit; injected transports must enforce their own equivalent bound.
@@ -88,7 +92,8 @@ identity, and recipient.
 
 ## Preserve output ownership during pressure
 
-Keep an application-held batch between draining the peer and acceptance:
+Keep the peer drain at the caller and transfer an ordered prefix each turn.
+This loop offers at most eight packets per turn, one packet per enqueue.
 
 ```gdscript
 var retry_batch: Array[Peer.Packet] = []
@@ -96,12 +101,15 @@ var retry_batch: Array[Peer.Packet] = []
 func service_network(now_us: int) -> void:
     if retry_batch.is_empty():
         retry_batch = peer.drain_outbox()
-    var accepted: int = relay.enqueue_batch(retry_batch)
-    if accepted == Relay.Code.OK:
-        retry_batch.clear()
-    elif accepted != Relay.Code.BACKPRESSURE:
-        handle_transport_failure(accepted)
-        return
+    for _index: int in mini(retry_batch.size(), 8):
+        var head: Array[Peer.Packet] = [retry_batch[0]]
+        var accepted: int = relay.enqueue_batch(head)
+        if accepted == Relay.Code.BACKPRESSURE:
+            break
+        if accepted != Relay.Code.OK:
+            handle_transport_failure(accepted)
+            return
+        retry_batch.pop_front()
     var serviced: Relay.Result = relay.poll(now_us, next_handshake_token)
     if serviced.code not in [Relay.Code.OK, Relay.Code.BACKPRESSURE]:
         handle_transport_failure(serviced.code)
@@ -126,9 +134,9 @@ If the batch exceeds the packet or byte capacity of an empty queue, the call
 returns `TOO_LARGE`. Split it in order if each packet fits on its own. Handle
 an oversized individual packet as a packet size error.
 `BACKPRESSURE` means a fitting batch must wait for current output to drain.
-The online example transfers a bounded packet prefix each turn. It retains
-the first refused packet and the rest of the drain while servicing the
-transport. [Online match source](../examples/online/match.gd)
+The loop stops offering packets at the first refusal and still polls the
+relay. The next turn retries the same head before any later packet.
+The shipped example uses this loop for relay and fallback. [Online match source](../examples/online/match.gd)
 
 The adapter retains the exact FIFO head when the SDK returns `ERR_BUSY` or when
 socket backlog plus the next envelope exceeds the smaller of the adapter

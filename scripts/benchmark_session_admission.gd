@@ -12,6 +12,7 @@ const SNAPSHOT_BYTES: int = 1048576
 var capture_us: Array[int] = []
 var correction_us: Array[int] = []
 var rejected_us: Array[int] = []
+var replay_exports: Array[Dictionary] = []
 var digest: String
 var check: PackedByteArray = PackedByteArray()
 
@@ -23,7 +24,9 @@ func _initialize() -> void:
 		push_error("Workload did not execute as specified")
 		quit(1)
 		return
-	print(JSON.stringify({"capture_us": capture_us, "rejected_us": rejected_us, "correction_us": correction_us, "replay_digest": digest}))
+	print(JSON.stringify({
+		"capture_us": capture_us, "rejected_us": rejected_us, "correction_us": correction_us, "replay_digest": digest, "replay_exports": replay_exports,
+	}))
 	quit(0)
 
 
@@ -61,7 +64,7 @@ func _measure_capture() -> bool:
 		rejected_us.append(Time.get_ticks_usec() - start)
 		if refused.code != Types.Code.PREDICTION_STALL:
 			return false
-	if session.set_confirmation_limit(REPLAY_FRAMES - 1).code != Types.Code.OK:
+	if not _measure_exports(session):
 		return false
 	for attempt: int in 12:
 		var start: int = Time.get_ticks_usec()
@@ -81,6 +84,31 @@ func _measure_capture() -> bool:
 	sha.start(HashingContext.HASH_SHA256)
 	sha.update(replay.to_bytes())
 	digest = sha.finish().hex_encode()
+	return true
+
+
+func _measure_exports(session: Session) -> bool:
+	const REPETITIONS: int = 200
+	for frames: int in [0, 1, REPLAY_FRAMES / 2, REPLAY_FRAMES]:
+		if session.set_confirmation_limit(frames - 1).code != Types.Code.OK or session.recording_status().finalized_frames != frames:
+			return false
+		var samples: Array[int] = []
+		for trial: int in 5:
+			var start: int = Time.get_ticks_usec()
+			for attempt: int in REPETITIONS:
+				session.replay()
+			samples.append(Time.get_ticks_usec() - start)
+		var replay: RefCounted = session.replay()
+		if replay.frame_count() != frames:
+			return false
+		var bytes: PackedByteArray = replay.to_bytes()
+		if bytes.is_empty():
+			return false
+		var sha: HashingContext = HashingContext.new()
+		sha.start(HashingContext.HASH_SHA256)
+		sha.update(bytes)
+		samples.sort()
+		replay_exports.append({"frames": frames, "median_us_for_200": samples[2], "digest": sha.finish().hex_encode()})
 	return true
 
 

@@ -144,7 +144,8 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
             output = Path(directory)
             full = output / 'online-example.json'
             full.write_text('{"passed": true}\n')
-            for mode in ('online-replans', 'online-promotion', 'online-wide-mesh', 'online-replay-interruption', 'online-mixed-browser'):
+            for mode in ('online-replans', 'online-promotion', 'online-wide-mesh', 'online-replay-interruption',
+                         'online-mixed-browser', 'online-wide-mixed-browser'):
                 for flags in ([f'--{mode}'], ['--online-example', f'--{mode}']):
                     with self.subTest(flags=flags), patch.object(sys, 'argv', ['probe', '--output', directory, *flags]), patch('sys.stderr', new=io.StringIO()):
                         with self.assertRaises(SystemExit) as exit_error:
@@ -171,7 +172,7 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
             release.assert_not_called()
 
     def test_online_preparation_failure_releases_only_owned_early_lease(self):
-        for mode in ('--online-example', '--online-mixed-browser'):
+        for mode in ('--online-example', '--online-mixed-browser', '--online-wide-mixed-browser'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
                 argv = ['probe', mode, '--version', '4.3', '--offline', '--output', directory,
                         '--server', 'owned-server', '--server-source', 'owned-source', '--build-receipt', 'owned-receipt']
@@ -181,7 +182,7 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
                         patch.object(probe.host_capacity, 'release') as release:
                     with self.assertRaisesRegex(InterruptedError, 'input preparation'):
                         probe.main()
-                early_leases = int(mode == '--online-mixed-browser')
+                early_leases = int(mode != '--online-example')
                 self.assertEqual(acquire.call_count, early_leases)
                 self.assertEqual(release.call_count, early_leases)
 

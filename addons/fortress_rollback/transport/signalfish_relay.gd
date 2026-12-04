@@ -15,6 +15,8 @@ const Result = Types.Result
 const ADDRESSED_BINARY_GAME_DATA_CAPABILITY: String = "addressed_binary_game_data"
 const ADDRESSED_WIRE_OVERHEAD: int = 17
 const NEGOTIATED_WIRE_OVERHEAD: int = 1
+# The server's per-encoding limit fits inside its 64 MiB maximum frame size.
+const MAX_ADVERTISED_PAYLOAD_BYTES: int = 67108864
 
 
 class Outgoing:
@@ -114,6 +116,11 @@ func _bind(client: Object, sdk_config: Object, protocol_info: Object, membership
 	var data: Variant = protocol_info.call("to_dict")
 	if not data is Dictionary or not data.get("game_data_formats") is Array or data.game_data_formats.size() > 16:
 		return Code.INCOMPATIBLE_MODE
+	if not is_instance_valid(protocol_info):
+		return Code.WRONG_STATE
+	var initial_payload_limit: int = _message_pack_payload_limit(data)
+	if initial_payload_limit < 0:
+		return Code.INVALID_ARGUMENT
 	var version: Variant = protocol_info.get("protocol_version")
 	if not version is int or version < 3 or "message_pack" not in data.game_data_formats or not _raw_mode(sdk_config):
 		return Code.INCOMPATIBLE_MODE
@@ -136,7 +143,8 @@ func _bind(client: Object, sdk_config: Object, protocol_info: Object, membership
 	var limits: Dictionary = _relay_limits(protocol_info, sdk_config)
 	if limits.is_empty():
 		return Code.INVALID_ARGUMENT
-	if _relay_limits(protocol_info, sdk_config) != limits or _detach_requested or not is_instance_valid(client) \
+	if limits.message_pack_payload_bytes != initial_payload_limit or _relay_limits(protocol_info, sdk_config) != limits \
+		or _detach_requested or not is_instance_valid(client) or not is_instance_valid(sdk_config) or not is_instance_valid(protocol_info) \
 		or adapter.recorded_lifetime_revision() != observed_revision:
 		return Code.WRONG_STATE
 	var revision: int = state.lifetime_revision if can_address and not tracks_addressed_plan and state.addressed else -1
@@ -147,6 +155,9 @@ func _bind(client: Object, sdk_config: Object, protocol_info: Object, membership
 	var receive_size: int = envelope_size + 128 + (NEGOTIATED_WIRE_OVERHEAD if negotiated else 0)
 	if limits.max_buffered_bytes < send_size or limits.max_outbound_frame_bytes < send_size \
 		or controls.max_pending_bytes < send_size or controls.max_socket_buffered_bytes < send_size:
+		return Code.TOO_LARGE
+	# The server strips the outer binary carrier before checking the payload allowance.
+	if initial_payload_limit > 0 and envelope_size > initial_payload_limit:
 		return Code.TOO_LARGE
 	if limits.max_inbound_frame_bytes < receive_size or limits.server_frame_bytes < receive_size:
 		return Code.TOO_LARGE
@@ -513,11 +524,17 @@ func _reject(code: int) -> void:
 static func _relay_limits(protocol_info: Object, config: Object) -> Dictionary:
 	if not is_instance_valid(protocol_info):
 		return {}
+	var data: Variant = protocol_info.call("to_dict")
+	if not data is Dictionary or not is_instance_valid(protocol_info):
+		return {}
+	var payload_limit: int = _message_pack_payload_limit(data)
+	if payload_limit < 0:
+		return {}
 	# The optional SDK exposes configuration values through Object.get().
 	var advertised: Variant = protocol_info.get("max_outbound_message_size")
 	if not is_instance_valid(config) or not _raw_mode(config):
 		return {}
-	var limits: Dictionary = {"server_frame_bytes": advertised if advertised is int else 0}
+	var limits: Dictionary = {"server_frame_bytes": advertised if advertised is int else 0, "message_pack_payload_bytes": payload_limit}
 	for field: String in ["max_outbound_frame_bytes", "max_inbound_frame_bytes", "max_buffered_bytes", "max_inbound_packets_per_poll"]:
 		if not is_instance_valid(config):
 			return {}
@@ -525,7 +542,32 @@ static func _relay_limits(protocol_info: Object, config: Object) -> Dictionary:
 		if not value is int or value < 1:
 			return {}
 		limits[field] = value
-	return limits if is_instance_valid(config) and limits.max_inbound_packets_per_poll <= 4096 else {}
+	return limits if is_instance_valid(protocol_info) and is_instance_valid(config) and limits.max_inbound_packets_per_poll <= 4096 else {}
+
+
+static func _message_pack_payload_limit(data: Dictionary) -> int:
+	# The pinned SDK preserves optional v3 disclosures in the public dictionary.
+	if not data.has("game_data_limits"):
+		return 0
+	# SDK dictionaries carry JSON numbers as floats and may include other encodings.
+	var disclosures: Variant = data.game_data_limits
+	if not disclosures is Array or disclosures.is_empty() or disclosures.size() > 16:
+		return -1
+	var encodings: Dictionary = {}
+	var message_pack_limit: int = 0
+	for entry: Variant in disclosures:
+		if not entry is Dictionary or not entry.get("encoding") is String:
+			return -1
+		var encoding: String = entry.encoding
+		if encoding.is_empty() or encoding.length() > 64 or encodings.has(encoding):
+			return -1
+		var amount: Variant = entry.get("max_bytes")
+		if not (amount is int or amount is float) or not (amount >= 1 and amount <= MAX_ADVERTISED_PAYLOAD_BYTES) or amount != floorf(float(amount)):
+			return -1
+		encodings[encoding] = true
+		if encoding == "message_pack":
+			message_pack_limit = int(amount)
+	return message_pack_limit
 
 
 static func _raw_mode(config: Object) -> bool:

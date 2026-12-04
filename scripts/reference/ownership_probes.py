@@ -226,11 +226,13 @@ EXPECTED['res://tests/unit/test_signalfish_relay.gd'] = {
     'golden', 'negotiation', 'pressure', 'atomic', 'ingress', 'receive_budget', 'fences', 'overflow', 'traffic',
     'sdk_socket_budget', 'web_socket_budget', 'poll_pressure_causes', 'addressed_plan', 'addressed_gdscript', 'addressed_wire_caps',
     'addressed_fences', 'addressed_reentry', 'addressed_replans', 'setup_ownership'}
+EXPECTED['res://tests/unit/test_signalfish_relay_limits.gd'] = {'server_payload_allowance'}
 EXPECTED['res://tests/unit/test_signalfish_spectator_relay.gd'] = {
     'startup', 'playback', 'refusal', 'queue_pressure', 'expiry', 'lifetimes', 'configuration', 'busy',
     'blocked_liveness', 'retained_callbacks', 'busy_deadline', 'control_retry', 'control_invalid',
     'control_lifetime', 'control_expiry', 'control_busy', 'control_row_pressure', 'reordered_recovery',
-    'heartbeat_fairness', 'heartbeat_burst', 'clean_tail_retries', 'post_completion', 'terminal_failures', 'getter_lifetime', 'configure_lifetime', 'obsolete_rows'}
+    'heartbeat_fairness', 'heartbeat_burst', 'pending_history_retries', 'clean_tail_retries', 'post_completion', 'terminal_failures', 'getter_lifetime',
+    'configure_lifetime', 'obsolete_rows'}
 EXPECTED['res://tests/unit/test_signalfish_spectator_host.gd'] = {
     'startup', 'canonical_playback', 'corrected_drop_history', 'pressure', 'lifetimes', 'configuration', 'reentry', 'history_loss', 'player_coexistence', 'active_requests',
     'fair_liveness', 'finish_retry', 'callback_lifetimes', 'setup_callbacks', 'web_socket_budget'}
@@ -363,6 +365,7 @@ FILES += ['addons/fortress_rollback/transport/signalfish_adapter.gd', 'addons/fo
           'addons/fortress_rollback/transport/signalfish_relay_types.gd', 'addons/fortress_rollback/transport/signalfish_spectator_relay.gd',
           'tests/unit/test_signalfish_membership.gd', 'tests/unit/test_signalfish_relay.gd', 'tests/unit/test_signalfish_spectator_relay.gd']
 FILES += ['addons/fortress_rollback/transport/signalfish_spectator_host.gd', 'tests/unit/test_signalfish_spectator_host.gd']
+FILES += ['tests/unit/test_signalfish_relay_limits.gd']
 FILES += ['tests/unit/test_signalfish_fallback_failure.gd', 'tests/unit/test_signalfish_fallback.gd', 'tests/unit/test_signalfish_webrtc.gd',
           'addons/fortress_rollback/transport/signalfish_fallback.gd', 'addons/fortress_rollback/transport/signalfish_webrtc.gd',
           'addons/fortress_rollback/transport/signalfish_webrtc_types.gd']
@@ -467,6 +470,7 @@ const DriverPeerParity = preload("res://tests/unit/test_driver_peer_parity.gd")
 const DriverLifecycleParity = preload("res://tests/unit/test_driver_lifecycle_parity.gd")
 const DriverDropParity = preload("res://tests/unit/test_driver_drop_parity.gd")
 const PlayerRelay = preload("res://tests/unit/test_signalfish_relay.gd")
+const RelayLimits = preload("res://tests/unit/test_signalfish_relay_limits.gd")
 const SpectatorRelay = preload("res://tests/unit/test_signalfish_spectator_relay.gd")
 const FallbackFailure = preload("res://tests/unit/test_signalfish_fallback_failure.gd")
 const SpectatorHost = preload("res://tests/unit/test_signalfish_spectator_host.gd")
@@ -492,7 +496,8 @@ func _run_suites() -> void:
 		DropDonorDeparture,
 		DropPlanFairness, DropReadyPressure, DropRemoteDonorPressure, DropLateAck, DropCommit, DropOverlap,
 		DriverInputPolicy, DriverTermination, PeerExampleOwnership, ExampleSceneExit, ExampleShortcuts, SpectatorRelay, SpectatorHost, ReplayValidation, ReplayNavigation,
-		FallbackFailure, SpectatorRecordingFeedback, DriverLifecycleParity, AdapterReentry, OfflineSceneControls, PeerSceneControls, SpectatorHostStep, PlayerRelay]
+		FallbackFailure, SpectatorRecordingFeedback, DriverLifecycleParity, AdapterReentry, OfflineSceneControls, PeerSceneControls, SpectatorHostStep, PlayerRelay,
+		RelayLimits]
 \tscripts.sort_custom(func(first: Script, second: Script) -> bool: return first.resource_path < second.resource_path)
 \t# The launcher sends a bounded set of suites in URL parameters.
 \t# JSON decoding is a dynamic boundary; reject unknown or repeated paths.

@@ -132,7 +132,8 @@ async function registerOnlineInit(page, options) {
     if (options.onlineReplans) (${instrumentReplans.toString()})();
     if (options.onlinePromotion) (${instrumentPromotion.toString()})();
     if (options.turnMesh) (${instrumentTurnMesh.toString()})(options.turnConfiguration, options.turnMesh, ${decodeRelayDelivery.toString()});
-    if (options.wideMesh) (${instrumentWideMesh.toString()})(options.count, options.mixedBrowser && options.index === 0);
+    const isReceiver = options.mixedBrowser && options.index === options.receiver;
+    if (options.wideMesh) (${instrumentWideMesh.toString()})(options.count, isReceiver, isReceiver && options.exactRepair);
     window.fortressDisableRenderLoop = (options.relayReconnect || options.wideMesh) && options.count === 8;
     window.fortressReplayInterruption = options.replayInterruption;
     window.fortressOnlineCorrupt = options.onlineCorrupt;
@@ -387,8 +388,12 @@ async function main() {
   const diagnostic = process.argv[5];
   const playerCount = relayReconnect || wideMesh || turnMesh ? Number(process.argv[6]) : 2;
   const inputBoundary = mixedBrowser ? Number(process.argv[7]) : 0;
-  if (mixedBrowser && (playerCount !== 2 || !Number.isSafeInteger(inputBoundary) || inputBoundary < 1 || inputBoundary >= 256))
-    throw new Error('online mixed-browser witness requires two seats and a bounded input boundary');
+  const wideMixed = mixedBrowser && playerCount !== 2;
+  const receiverRole = process.argv[8];
+  if (wideMixed && !['healthy', 'chromium', 'firefox'].includes(receiverRole)) throw new Error('wide mixed-browser case requires a receiver role');
+  const receiver = wideMixed && receiverRole === 'healthy' ? null : wideMixed && receiverRole === 'firefox' ? 1 : 0;
+  if (mixedBrowser && (!Number.isSafeInteger(inputBoundary) || inputBoundary < 1 || inputBoundary >= 256))
+    throw new Error('online mixed-browser witness requires a bounded input boundary');
   if (turnMesh && playerCount !== 4) throw new Error('online TURN witness requires exactly four seats');
   if (![2, 4, 8].includes(playerCount)) throw new Error('online witness requires 2, 4 or 8 seats');
   const errors = [];
@@ -441,7 +446,7 @@ async function main() {
     const wideBrowser = !mixedBrowser && (playerCount === 8 || wideMesh || turnMesh) ? await launch() : null;
     if (wideBrowser) browsers.push(wideBrowser);
     for (let index = 0; index < playerCount; index++) {
-      const name = mixedBrowser && index === 1 ? 'firefox' : 'chromium';
+      const name = mixedBrowser && index % 2 === 1 ? 'firefox' : 'chromium';
       const browser = wideBrowser ?? await (name === 'chromium' ? launch() : firefox.launch({
         headless: false, timeout: 30000, executablePath: process.env.FORTRESS_FIREFOX_EXECUTABLE, firefoxUserPrefs: FIREFOX_PREFS,
       }));
@@ -469,7 +474,7 @@ async function main() {
       // desync between them is a certainty rather than a coincidence of two matching corruptions.
       await registerOnlineInit(page, { endpoint, count: playerCount, index, faults: false, corrupt: false,
         defaultFactory: false, mixed: false, mixedDefault: false, disableFallback: false,
-        onlineCorrupt: corrupt && index === 1, relayReconnect, onlineReplans, onlinePromotion, wideMesh, mixedBrowser,
+        onlineCorrupt: corrupt && index === 1, relayReconnect, onlineReplans, onlinePromotion, wideMesh, mixedBrowser, receiver, exactRepair: wideMixed,
         replayInterruption, turnMesh, turnConfiguration: turn?.configuration });
       pages.push(page);
       await page.goto(`https://127.0.0.1:${server.address().port}/index.html`);
@@ -715,10 +720,11 @@ async function main() {
       result.listener_exit = await turn.stop();
       result.browser = wideBrowser.version();
     } else if (wideMesh) {
-      result = await runWideMesh({ pages, socketEndpoint, command, wait, resourceCounts, silent: silentMesh, inputBoundary });
+      result = await runWideMesh({ pages, socketEndpoint, command, wait, resourceCounts, silent: silentMesh, inputBoundary, receiver, exactRepair: wideMixed });
       if (mixedBrowser) {
         result.browser_identity = {
-          browsers: displays.map(({ browser: name }, index) => ({ name, version: browsers[index].version() })),
+          browsers: displays.slice(0, 2).map(({ browser: name }, index) => ({ name, version: browsers[index].version() })),
+          ...(wideMixed ? { seat_versions: browsers.map(browser => browser.version()) } : {}),
           browser: 'chromium/firefox', version: browsers[0].version(), firefox_preferences: FIREFOX_PREFS,
         };
         result.after.forEach((peer, index) => Object.assign(peer, displays[index]));
@@ -748,6 +754,10 @@ async function main() {
           silent_drops: probe.silentDrops, original_channel: probe.original?.readyState,
           direct_slots: Object.keys(probe.direct), relay_senders: Object.keys(relay.bySender),
           correction_carrier: relay.repairRelay, later_carrier: relay.laterRelay,
+          missing_frame: probe.missingFrame, repair_frame: relay.repairFrame, repair_sender: relay.repairSender,
+          repair_order: probe.repairOrder, repair_candidates: relay.repairCarriers?.map(({ seq, arrival }) => ({ seq, arrival })),
+          repair_load: probe.repairLoad, direct_fence: probe.directFence, signals_held: probe.holdSignals,
+          replacement_channel: probe.channels[probe.targetSlot]?.readyState,
         } };
       });
       const resources=await readDiagnostics(resourceCounts);

@@ -133,6 +133,7 @@ func cases() -> PackedStringArray:
 			"reordered_recovery",
 			"heartbeat_fairness",
 			"heartbeat_burst",
+			"pending_history_retries",
 			"clean_tail_retries",
 			"post_completion",
 			"terminal_failures",
@@ -763,6 +764,64 @@ func _heartbeat_burst(context: RefCounted) -> void:
 		fixture.relay.detach()
 
 
+# Value: protects=bounded original history and exclusive END under exact retries; fails_when=duplicate packets consume data capacity; seam=SDK signals
+func _pending_history_retries(context: RefCounted) -> void:
+	for repeats: Array in [[1, 1], [8, 1], [1, 8], [8, 8]]:
+		var fixture: Dictionary = _fixture(context, true, 1, 2, 2)
+		var viewer: RefCounted = fixture.stream.playback_session()
+		context.equal(viewer.set_playback(1, 1, 1), Types.Code.OK, "viewer retains a one-frame delayed tail")
+		for frame: int in 2:
+			var packet: PackedByteArray = fixture.stream.encode_row(frame, Fixture.new()._row(frame))
+			_emit(fixture, packet)
+			context.equal(fixture.relay.poll(frame + 1).received, 1, "original prefix fills the viewer ring")
+			_emit(fixture, packet)
+			context.equal(fixture.relay.poll(frame + 1).received, 1, "a retry after service occupies a fresh queue slot")
+		var final_row: PackedByteArray = fixture.stream.encode_row(2, Fixture.new()._row(2))
+		var end: PackedByteArray = fixture.stream.encode_end(3)
+		_emit(fixture, final_row)
+		context.equal(fixture.relay.poll(3).code, Relay.Code.BACKPRESSURE, "next original row awaits free playback capacity")
+		for _retry: int in range(1, repeats[0]):
+			_emit(fixture, final_row)
+		for _retry: int in repeats[1]:
+			_emit(fixture, end)
+		var status: Dictionary = fixture.relay.status()
+		context.equal(status.code, Relay.Code.OK, "exact pending row and END retries preserve the live transport: %s" % str(repeats))
+		context.equal(status.received_bytes, final_row.size() + end.size(), "only distinct authenticated packets consume capacity")
+		if status.code != Relay.Code.OK:
+			fixture.relay.detach()
+			continue
+		context.equal(fixture.relay.poll(4).code, Relay.Code.BACKPRESSURE, "one receive turn leaves the original row blocked")
+		var observed: Relay.Types.Result = fixture.relay.poll(4)
+		context.equal(observed.received, 1, "END overtakes the retained future row within the service budget")
+		context.equal(fixture.relay.status().host.missing_frame, 2, "the unchanged exclusive end waits for the final row")
+		var expected: int = 0
+		for frame: int in 3:
+			context.equal(fixture.driver.step(frame + 4, _empty()).code, Types.Code.OK, "viewer plays original finalized history")
+			for player: int in 2:
+				expected = expected * 3 + Fixture.new()._row(frame)[player][0] + frame
+			context.equal(fixture.game.value, expected, "canonical state includes each original row exactly once")
+			if frame == 0:
+				context.equal(fixture.relay.poll(5).received, 1, "original future row fits after playback frees its slot")
+				context.equal(fixture.relay.status().host.input_closed, true, "the contiguous tail closes only after accepting the original row")
+				context.equal(fixture.relay.status().received_bytes, 0, "all accepted packets release their slots")
+		context.equal(fixture.driver.step(7, _empty()).code, Types.Code.TERMINATED, "viewer reaches clean completion")
+		context.equal(viewer.is_complete(), true, "retries preserve clean finalization")
+		fixture.relay.detach()
+
+	for kind: int in [Stream.ROW, Stream.END]:
+		var fixture: Dictionary = _fixture(context)
+		var original: PackedByteArray = fixture.stream.encode_row(0, Fixture.new()._row(0)) if kind == Stream.ROW else fixture.stream.encode_end(1)
+		var conflict: PackedByteArray = fixture.stream.encode_row(0, Fixture.new()._row(1)) if kind == Stream.ROW else fixture.stream.encode_end(2)
+		_emit(fixture, original)
+		_emit(fixture, conflict)
+		context.equal(fixture.relay.status().received_packets, 2, "different authenticated bytes retain distinct slots")
+		context.equal(fixture.relay.poll(1).received, 1, "original packet is accepted")
+		context.equal(fixture.relay.poll(2).peer_code, Types.Code.PROTOCOL_FAILED, "conflicting signed history still fails closed")
+		context.equal(fixture.driver.step(2, _empty()).code, Types.Code.TERMINATED, "conflicting packets cannot change canonical gameplay")
+		context.equal(fixture.game.value, 0, "no callback after conflicting signed history")
+		fixture.relay.detach()
+
+
 # Value: protects=relay clean tail with reordered controls; fails_when=trailing retries report peer failure;
 # why_new=playback case stops polling at END; seam=public SDK signals
 func _clean_tail_retries(context: RefCounted) -> void:
@@ -798,7 +857,7 @@ func _getter_lifetime(context: RefCounted) -> void:
 					context.equal(fixture.relay.status().code, Relay.Code.WRONG_STATE, "SDK getter cannot recursively inspect its own gate")
 					context.equal(fixture.relay.poll(1).code, Relay.Code.WRONG_STATE, "SDK getter cannot recursively poll its own gate")
 				elif action == "ingress":
-					_emit(fixture, packet)
+					_emit(fixture, fixture.stream.encode_row(1, Fixture.new()._row(1)))
 				elif action == "player_change":
 					fixture.client.player = FOREIGN
 				elif action == "config_change":
@@ -807,7 +866,7 @@ func _getter_lifetime(context: RefCounted) -> void:
 					fixture.client.spectator_left.emit("room-one", "ROOM", 0, [])
 				elif action == "overflow_signal":
 					for index: int in 3:
-						_emit(fixture, packet)
+						_emit(fixture, fixture.stream.encode_row(index, Fixture.new()._row(index)))
 					fixture.client.spectator_left.emit("room-one", "ROOM", 0, [])
 				elif action in ["signal_ingress", "terminate_ingress"]:
 					if action == "signal_ingress":

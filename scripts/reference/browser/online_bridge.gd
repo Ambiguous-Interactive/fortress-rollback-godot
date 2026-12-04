@@ -120,26 +120,80 @@ class TurnMultiplayer:
 		return ERR_INVALID_DATA
 
 
-class TurnRelay:
+class ObservedRelay:
 	extends "res://addons/fortress_rollback/transport/signalfish_relay.gd"
 
+	const RelayTypes = preload("res://addons/fortress_rollback/transport/signalfish_relay_types.gd")
+
 	var repair: Dictionary = {}
+	var turn_mesh: bool = false
+	var _repair_frame: int = -1
+	var _repair_slot: int = -1
+	var _absent_at_poll: bool = false
+	var _queued_capture: Incoming
+	var _carriers: Dictionary = {}
+
+	func _on_binary(from_uuid: String, encoding: int, bytes: PackedByteArray) -> void:
+		var before: int = _received.size()
+		super._on_binary(from_uuid, encoding, bytes)
+		if turn_mesh or not repair.is_empty() or _received.size() <= before:
+			return
+		var target: String = str(JavaScriptBridge.eval("window.fortressRelayReconnect.repairSender ?? ''"))
+		if from_uuid.replace("-", "") != target:
+			return
+		var incoming: Incoming = _received.back()
+		var missing: int = int(JavaScriptBridge.eval("window.fortressRelayReconnect.repairFrame ?? -1"))
+		if _covers(incoming.payload, missing):
+			_repair_frame = missing
+			_repair_slot = _membership.slot(from_uuid)
+			_queued_capture = incoming
+
+	# The SDK emits game_data_binary_received synchronously during this transport signal.
+	func capture_carrier(bytes: PackedByteArray, is_text: bool) -> void:
+		if _queued_capture != null and not is_text:
+			_carriers[_queued_capture] = bytes.hex_encode()
+		_queued_capture = null
+
+	func poll(now_us: int, next_token_factory: Callable = Callable()) -> RelayTypes.Result:
+		if _repair_frame >= 0 and repair.is_empty() and _peer != null:
+			_absent_at_poll = _peer._core.retained_input(_repair_slot, _repair_frame).is_empty()
+		return super.poll(now_us, next_token_factory)
 
 	func _consume_incoming(accepted_at_us: int = -1) -> void:
 		var incoming: Incoming = _received[0]
+		var carrier: String = _carriers.get(incoming, "")
+		_carriers.erase(incoming)
 		super._consume_incoming(accepted_at_us)
-		if accepted_at_us < 0 or not repair.is_empty() or incoming.payload.size() < 54 or incoming.payload.decode_u16(6) != 3:
+		if accepted_at_us < 0 or not repair.is_empty():
 			return
-		var missing: int = int(JavaScriptBridge.eval("window.fortressTurnMesh.repair?.frame ?? -1"))
-		var first: int = incoming.payload.decode_s32(44)
-		if missing < first or missing >= first + incoming.payload.decode_u16(52) \
-			or incoming.sender != str(JavaScriptBridge.eval("window.fortressTurnMesh.target")):
+		var missing: int = _repair_frame
+		var slot: int = _repair_slot
+		if turn_mesh:
+			missing = int(JavaScriptBridge.eval("window.fortressTurnMesh.repair?.frame ?? -1"))
+			if incoming.sender != str(JavaScriptBridge.eval("window.fortressTurnMesh.target")) or not _covers(incoming.payload, missing):
+				return
+			slot = _membership.slot(incoming.sender)
+		elif missing < 0 or slot < 0:
 			return
-		var slot: int = _membership.slot(incoming.sender)
-		var sample: Queue.Result = _peer._core._queues[slot].retained_confirmed_input(missing)
-		if sample.code == Queue.Code.OK:
-			repair = {"slot": slot, "frame": missing, "wire": incoming.payload.hex_encode(),
-				"input": sample.bytes.hex_encode(), "accepted": true, "at_us": accepted_at_us}
+		var sample: PackedByteArray = _peer._core.retained_input(slot, missing)
+		if sample.is_empty():
+			return
+		var wire: String = incoming.payload.hex_encode()
+		var input: String = sample.hex_encode()
+		var accepted: bool = turn_mesh or (_absent_at_poll and not carrier.is_empty())
+		repair = {"slot": slot, "frame": missing, "wire": wire, "input": input, "accepted": accepted, "at_us": accepted_at_us}
+		if not turn_mesh:
+			# The first retained original owns the verdict even if the delivery lacks a private carrier.
+			repair["was_absent"] = _absent_at_poll
+			repair["carrier_observed"] = not carrier.is_empty()
+			if accepted:
+				JavaScriptBridge.eval("window.fortressWideMesh.recordRelayRepair(...%s)" % JSON.stringify([wire, input, carrier, _absent_at_poll]))
+
+	static func _covers(payload: PackedByteArray, frame: int) -> bool:
+		if payload.size() < 54 or payload.decode_u16(6) != 3:
+			return false
+		var first: int = payload.decode_s32(44)
+		return first <= frame and frame < first + payload.decode_u16(52)
 
 
 class ObservedLobby:
@@ -183,8 +237,13 @@ class ObservedLobby:
 				push_error("The shipped online example opened a WebSocket with the wrong receive or send reservation.")
 				disconnect_room()
 				return ERR_INVALID_DATA
+			if turn_mesh or bool(JavaScriptBridge.eval("window.fortressWideMesh?.exactRepair === true")):
+				var relay: ObservedRelay = ObservedRelay.new()
+				relay.turn_mesh = turn_mesh
+				game_match.relay = relay
+				if not turn_mesh:
+					transport.connect("packet_received", relay.capture_carrier)
 			if turn_mesh:
-				game_match.relay = TurnRelay.new()
 				mesh.set("multiplayer_peer_factory", _turn_multiplayer.bind(client, mesh.get_script()))
 			if observe_wide_mesh:
 				# Capture the shipped setup before the fixture installs its observing game.
@@ -534,13 +593,15 @@ func _process(_delta: float) -> void:
 			"sampled_queue_peaks": lobby.mesh_queue_samples,
 			"predicted_inputs": observed.predicted_inputs if observed != null else {},
 		}
+	var observed_relay: ObservedRelay = lobby.game_match.relay as ObservedRelay
+	if observed_relay != null and not lobby.turn_mesh:
+		result["mesh_repair_acceptance"] = observed_relay.repair
 	if lobby.turn_mesh:
 		result["turn_watch_us"] = lobby.turn_watch_us
 		result["turn_disconnect_us"] = lobby.turn_disconnect_us
 		result["turn_expiry_clocks"] = lobby.turn_expiry_clocks
 		result["turn_queue_bytes"] = lobby.turn_queue_bytes
-		var relay: TurnRelay = lobby.game_match.relay as TurnRelay
-		result["turn_repair"] = relay.repair if relay != null else {}
+		result["turn_repair"] = observed_relay.repair if observed_relay != null else {}
 		var core: Session = lobby.game_match.peer._core
 		result["received_frames"] = core.received_frames() if core != null else PackedInt32Array()
 		var frame: int = int(JavaScriptBridge.eval("window.fortressTurnMesh.repair?.frame ?? -2"))

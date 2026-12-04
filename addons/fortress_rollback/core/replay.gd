@@ -29,6 +29,9 @@ const MAX_BYTES: int = 268435456
 const FLAG_CHECKSUM: int = 1
 const FLAG_SKIPPED: int = 2
 
+# Before Godot 4.5, shrinking shared storage copies the whole buffer first.
+static var _legacy_shared_resize: bool = int(Engine.get_version_info().hex) < 0x040500
+
 var _terminal_checksum: PackedByteArray = PackedByteArray()
 var _format_version: int = FORMAT_VERSION
 var _statuses: PackedByteArray = PackedByteArray()
@@ -433,7 +436,11 @@ func owned_prefix(frames: int) -> RefCounted:
 	if _format_version not in [4, FORMAT_VERSION, TERMINAL_VERSION] or not valid_shape(_players, _width, _frames, _format_version):
 		return copy
 	copy._frames = clampi(frames, 0, _frames)
-	copy._inputs.resize(mini(copy._inputs.size(), copy._frames * _players * _width))
+	var input_bytes: int = mini(_inputs.size(), copy._frames * _players * _width)
+	if _legacy_shared_resize and input_bytes > 0 and input_bytes * 2 <= _inputs.size():
+		copy._inputs = _inputs.slice(0, input_bytes)
+	else:
+		copy._inputs.resize(input_bytes)
 	copy._statuses.resize(mini(copy._statuses.size(), copy._frames * _players))
 	copy._checksums.resize(mini(copy._checksums.size(), copy._frames * CHECKSUM_BYTES))
 	copy._flags.resize(mini(copy._flags.size(), copy._frames))
