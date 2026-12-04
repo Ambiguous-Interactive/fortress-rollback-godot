@@ -14,7 +14,7 @@ func cases() -> PackedStringArray:
 
 func run_case(name: String, context: RefCounted) -> void:
 	if name == "reciprocal_silence":
-		for mode: String in ["accepted", "boundary_relay", "new_direct", "rejected", "pressured", "startup_relay", "odd_window"]:
+		for mode: String in ["accepted", "boundary_relay", "new_direct", "rejected", "pressured", "recovered_pressure", "startup_relay", "odd_window"]:
 			_reciprocal_silence(context, mode)
 		context.finish()
 		return
@@ -146,8 +146,9 @@ func _opaque(context: RefCounted, stop_on: String) -> void:
 # why_new=ordinary silence tests have effectively immediate delivery; seam=production adapters
 func _reciprocal_silence(context: RefCounted, mode: String) -> void:
 	var fixture: Dictionary = U.new().build(context)
+	var released: Array[bool] = [false]
 	var receive: Callable = func(_sender: String, bytes: PackedByteArray) -> int:
-		if bytes[0] == 3:
+		if bytes[0] == 3 and not released[0]:
 			return I.Code.BACKPRESSURE
 		return I.Code.WRONG_CONNECTION if bytes[0] == 2 else I.Code.OK
 	fixture.fallback.detach()
@@ -169,7 +170,7 @@ func _reciprocal_silence(context: RefCounted, mode: String) -> void:
 		fixture.mesh.transport.incoming.append(direct)
 	fallback.enqueue_batch([U.new().packet(fixture, 10)])
 	context.equal(fallback.poll(0).sent, 1, "first direct send starts the watch")
-	var payload: int = 2 if mode == "rejected" else (3 if mode == "pressured" else 1)
+	var payload: int = 2 if mode == "rejected" else (3 if mode in ["pressured", "recovered_pressure"] else 1)
 	var incoming: PackedByteArray = PackedByteArray([payload])
 	var session: PackedByteArray = fixture.membership.handshake_message().session_id
 	var boundary_arrival: bool = mode in ["boundary_relay", "pressured"]
@@ -178,6 +179,7 @@ func _reciprocal_silence(context: RefCounted, mode: String) -> void:
 	fixture.client.game_data_binary_received.emit(M.V, 1, U.E.encode(session, M.V, M.U, incoming))
 	if not boundary_arrival:
 		fallback.poll(9)
+	released[0] = mode == "recovered_pressure"
 	context.equal(fallback.status().relay_peers, [], "fresh relay still requires half a silence window")
 	if mode == "new_direct":
 		fixture.mesh.transport.incoming.append(direct)
@@ -188,7 +190,7 @@ func _reciprocal_silence(context: RefCounted, mode: String) -> void:
 		due_us = 11
 	fallback.enqueue_batch([U.new().packet(fixture, 11)])
 	var due: F.Result = fallback.poll(due_us)
-	var accelerated: bool = mode in ["accepted", "boundary_relay", "odd_window"]
+	var accelerated: bool = mode in ["accepted", "boundary_relay", "odd_window", "recovered_pressure"]
 	context.equal(due.sent, 0 if accelerated or mode in ["new_direct", "pressured"] else 1, "wait once for the incoming packets")
 	context.equal(fallback.status().relay_peers, [M.V] if accelerated else [], "reciprocal decision uses accepted traffic")
 	fallback.poll(due_us)

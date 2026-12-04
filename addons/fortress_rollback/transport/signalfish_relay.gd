@@ -31,7 +31,6 @@ class Incoming:
 	extends RefCounted
 	var sender: String
 	var payload: PackedByteArray
-	var attempted: bool = false
 
 	func _init(from_uuid: String, bytes: PackedByteArray) -> void:
 		sender = from_uuid
@@ -218,7 +217,6 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 		result.code = _gate()
 		if result.code != Code.OK:
 			break
-		incoming.attempted = true
 		if use_default_peer_delivery:
 			result.peer_code = _membership.receive(_peer, incoming.payload, incoming.sender, now_us, _receive_token)
 		elif _peer == null:
@@ -331,9 +329,9 @@ func last_received_us(uuid: String) -> int:
 	return _last_received_us.get(uuid, -1)
 
 
-## An untried packet from this sender is within the next receive budget.
+## A queued packet from this sender is within the next receive budget.
 func may_receive_from(uuid: String) -> bool:
-	if _received.is_empty() or _received[0].attempted:
+	if _received.is_empty():
 		return false
 	for index: int in mini(_options.max_receives_per_poll, _received.size()):
 		if _received[index].sender == uuid:

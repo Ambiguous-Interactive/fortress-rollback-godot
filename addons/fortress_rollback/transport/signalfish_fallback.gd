@@ -198,7 +198,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 			remaining.append(packet)
 			blocked[uuid] = true
 			continue
-		if not _relay_peers.has(uuid) and _direct_since.has(uuid) and _silence_due(uuid, _direct_since[uuid].since, now_us, true):
+		if not _relay_peers.has(uuid) and _wait_for_receive(uuid, now_us):
 			# Check newly arrived direct data before spending the next input retry.
 			remaining.append(packet)
 			blocked[uuid] = true
@@ -416,6 +416,17 @@ func _observe_direct_silence(now_us: int) -> void:
 		_silent_channels[uuid] = channel
 		_unavailable_since.erase(uuid)
 		_direct_since.erase(uuid)
+
+
+func _wait_for_receive(uuid: String, now_us: int) -> bool:
+	if not _direct_since.has(uuid):
+		return false
+	var watch: Dictionary = _direct_since[uuid]
+	var already_waited: bool = watch.erase("waited")
+	if not _silence_due(uuid, watch.since, now_us, not already_waited):
+		return false
+	watch["waited"] = true
+	return true
 
 
 func _silence_due(uuid: String, since_us: int, now_us: int, wait_for_incoming: bool = false) -> bool:
