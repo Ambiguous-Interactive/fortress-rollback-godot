@@ -1,0 +1,62 @@
+import unittest
+from unittest.mock import patch
+
+from browser import phase_timings
+
+
+class SpectatorCellTimingTests(unittest.TestCase):
+    # Value: protects=every measured microsecond is accounted for; fails_when=repeated spans or sub-microsecond boundaries lose time; seam=monotonic clock
+    def test_disjoint_intervals_cover_cell_wall(self):
+        with patch.object(phase_timings.time, 'monotonic_ns', side_effect=[50_800, 51_400, 52_100, 53_800, 54_000]):
+            clock = phase_timings.SpectatorCellClock()
+            clock.enter('input_verification_us')
+            clock.enter('export_preparation_us')
+            clock.enter('input_verification_us')
+            wall, phases = clock.finish()
+        self.assertEqual(phases, dict.fromkeys(clock.PHASES, 0) | {'input_verification_us': 1, 'export_preparation_us': 2})
+        self.assertEqual(wall, 3)
+        self.assertEqual(sum(phases.values()), wall)
+
+    # Value: protects=lane aggregation rejects overlapping or missing phases; fails_when=cell and process bounds are ignored; seam=lane receipt aggregation
+    def test_lane_sums_parallel_cells_and_refuses_inconsistent_clocks(self):
+        from qualification_transport import spectator_cell_phase_totals
+
+        phases = dict.fromkeys(phase_timings.SpectatorCellClock.PHASES, 0) | {'browser_execution_us': 2, 'export_preparation_us': 3}
+        cell = {'cell_phase_us': phases, 'witness_wall_us': 5, 'export_preparation_us': 3, 'result': {'phase_timings': {'wall_us': 2}}}
+        self.assertEqual(spectator_cell_phase_totals([cell, cell], 5), {name: 2 * value for name, value in phases.items()})
+        for label, changes in [
+            ('lost time', {'witness_wall_us': 4}),
+            ('outside lane', {'witness_wall_us': 6, 'cell_phase_us': phases | {'cleanup_us': 1}}),
+            ('overlapping browser time', {'result': {'phase_timings': {'wall_us': 3}}}),
+            ('overlapping export time', {'export_preparation_us': 4}),
+            ('unclassified time', {'cell_phase_us': phases | {'uncategorized_us': 0}}),
+        ]:
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, 'does not account for the cell wall'):
+                spectator_cell_phase_totals([cell | changes], 5)
+
+
+class SpectatorAdmissionProofTests(unittest.TestCase):
+    # Value: protects=warm comparisons bind fixed provenance and proof paths; fails_when=volatile values block equivalence or stable evidence is ignored;
+    # seam=comparison proof inventory
+    def test_proof_comparison_allows_fresh_runtime_values(self):
+        from compare_spectator_admission import proof_inventory
+
+        common = dict(sources={'engine': 'one'}, server_source={'Cargo.lock': 'two'}, template_artifacts={'web': 'three'},
+                      sdk_revision='sdk', server_revision='server', logs={'browser.log': 'four'})
+        executed = {'project': 'one', 'runtime': 'two', 'server_config': 'three', 'web_export/index.pck': 'four'}
+        report = common | {'executed': executed}
+        fresh = report | {'executed': executed | {'runtime': 'new', 'server_config': 'other', 'web_export/index.pck': 'fresh'},
+                          'logs': {'browser.log': 'updated'}}
+        self.assertEqual(proof_inventory(report), proof_inventory(fresh))
+        for label, changes in [
+            ('tool bytes', {'sources': {'engine': 'other'}}),
+            ('staged source bytes', {'executed': executed | {'project': 'other'}}),
+            ('missing output', {'executed': {key: value for key, value in executed.items() if key != 'web_export/index.pck'}}),
+            ('missing log', {'logs': {}}),
+        ]:
+            with self.subTest(label=label):
+                self.assertNotEqual(proof_inventory(report), proof_inventory(fresh | changes))
+
+
+if __name__ == '__main__':
+    unittest.main()

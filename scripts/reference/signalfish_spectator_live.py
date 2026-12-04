@@ -14,7 +14,6 @@ import socket
 import subprocess
 import tempfile
 import threading
-import time
 
 from fetch import CACHE, ROOT, digest, fetch, load_manifest
 from engine_path import resolve_engine
@@ -26,7 +25,7 @@ import host_capacity
 import owned_process
 import spectator_browser
 import spectator_membership
-from browser.phase_timings import elapsed_us
+from browser.phase_timings import SpectatorCellClock
 from browser.webrtc_import import freeze_after_import
 from browser.webrtc_runner import cancel_on_interrupt, run_waves
 
@@ -225,7 +224,7 @@ def has_membership_trace(args):
 
 
 def run(args, cancel=None, *, shared_host=False):
-    started = time.monotonic_ns()
+    clock = SpectatorCellClock()
     receipt = args.output / 'spectator-live.json'
     publish(receipt, {'passed': False, 'failure': 'in_progress'})
     evidence = attempt_evidence(args)
@@ -244,18 +243,22 @@ def run(args, cancel=None, *, shared_host=False):
                 if not host_capacity.acquire_when_free('live-spectator-witness', 900,
                                                        check_cancel=cancel.refuse_cancelled if cancel else None):
                     raise ValueError('development host stayed busy before spectator witness')
-            witness(args, evidence, cleanup_failures, scratch, cancel)
+            witness(args, evidence, cleanup_failures, scratch, clock, cancel)
+            clock.enter('cleanup_us')
         evidence['phase'] = 'cleanup'
         if cleanup_failures:
             raise cleanup_failures[0][1]
         evidence['phase'] = 'publication'
+        clock.enter('receipt_preparation_us')
         evidence['logs'] = {name: digest(args.output / name) for name in LOGS
                             if name == 'server.log' or name.startswith('browser') == args.browser_viewer}
         if has_membership_trace(args):
             evidence['membership'] = spectator_membership.verify(args.output)
             evidence['logs'][membership_log.name] = digest(membership_log)
         if args.browser_viewer:
-            evidence['witness_wall_us'] = elapsed_us(started)
+            evidence['witness_wall_us'], phases = clock.finish()
+            evidence['cell_phase_us'] = phases
+            evidence['export_preparation_us'] = phases['export_preparation_us']
         report = {'passed': True, **{key: value for key, value in evidence.items() if key != 'phase'}}
         publish(receipt, report)
     except BaseException as failure:
@@ -289,9 +292,10 @@ def run(args, cancel=None, *, shared_host=False):
     return report
 
 
-def witness(args, evidence, cleanup_failures, scratch, cancel=None):
+def witness(args, evidence, cleanup_failures, scratch, clock, cancel=None):
     if cancel is not None:
         cancel.refuse_cancelled()
+    clock.enter('input_verification_us')
     data = load_manifest()
     sdk = data['sources']['sdk']
     server_pin = data['sources']['server']
@@ -339,6 +343,7 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
     before.update(inventory(tool_paths))
     builder_hashes = {name: before['build_' + name] for name in [*builder_files, 'cargo', 'rustc']}
     validate_build_receipt(build, server_pin['revision'], server_before, before['server'], builder_hashes, before['build_log'])
+    clock.enter('source_staging_us')
     scratch_dir = CACHE / 'scratch'
     scratch_dir.mkdir(parents=True, exist_ok=True)
     temporary = tempfile.TemporaryDirectory(prefix='spectator-live-', dir=scratch_dir)
@@ -346,16 +351,16 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
     project = Path(temporary.name)
     sdk_source = extract(sdk_archive, sdk, project / 'sdk')
     server_source = extract(server_archive, server_pin, project / 'server')
+    clock.enter('input_verification_us')
     if source_inventory(server_source) != server_before:
         raise ValueError('server source differs from verified archive')
-    preparing_export = time.monotonic_ns()
+    clock.enter('source_staging_us')
     shutil.copytree(ROOT / 'addons/fortress_rollback', project / 'addons/fortress_rollback')
     shutil.copytree(sdk_source / 'addons/signal_fish', project / 'addons/signal_fish')
     for name in FILES + (spectator_browser.FILES if args.browser_viewer else []):
         shutil.copyfile(sources[name], project / name)
-    if args.browser_viewer:
-        evidence['export_preparation_us'] = elapsed_us(preparing_export)
     (project / 'project.godot').write_text('config_version=5\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
+    clock.enter('server_startup_us')
     config = json.loads((server_source / 'config.example.json').read_text())
     selection = scratch.enter_context(socket.socket())
     with _RELAY_PORT_LOCK:
@@ -367,6 +372,7 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
                                                rate_limit_per_minute=100000)
     server_config = project / 'server-config.json'
     server_config.write_text(json.dumps(config))
+    clock.enter('input_verification_us')
     authored_paths = {'addon': project / 'addons/fortress_rollback', 'sdk': project / 'addons/signal_fish',
                       **{name: project / name for name in FILES + (spectator_browser.FILES if args.browser_viewer else [])}}
     staged_authored = inventory(authored_paths)
@@ -388,7 +394,7 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
             evidence['template_artifacts'] = template_artifacts
             try:
                 exported, browser_environment, browser_sources = spectator_browser.prepare(
-                    project, engine, engine_version, data, arch, offline, args.output, authored_paths, staged_authored, evidence, cancel=cancel)
+                    project, engine, engine_version, data, arch, offline, args.output, authored_paths, staged_authored, evidence, clock, cancel=cancel)
             except Exception as failure:
                 partial_export = project / 'export'
                 if partial_export.is_dir():
@@ -397,9 +403,7 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
                     except (OSError, ValueError) as error:
                         failure.add_note(f'could not hash partial export: {error}')
                 raise
-            hashing_export = time.monotonic_ns()
             evidence['exported'] = inventory({'web_export': exported})
-            evidence['export_preparation_us'] += elapsed_us(hashing_export)
             sources.update(browser_sources)
             expanded = inventory(sources)
             if any(expanded.get(name) != value for name, value in before.items()):
@@ -407,6 +411,7 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
             before = expanded
             evidence['sources'] = before
             evidence.pop('browser_tools', None)
+            clock.enter('server_startup_us')
             with _RELAY_PORT_LOCK:
                 export_server = spectator_browser.ExportServer(exported)
             resources.callback(retire, cleanup_failures, 'export', export_server.close)
@@ -414,6 +419,7 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
         if cancel is not None:
             cancel.refuse_cancelled()
         evidence['phase'] = 'startup'
+        clock.enter('server_startup_us')
         with _RELAY_PORT_LOCK:
             control = Control(allowed_origin=export_server.url if export_server else None,
                               player_count=3 if args.browser_fault in spectator_browser.COORDINATED_DROP else 2)
@@ -441,6 +447,7 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
         runtime_path = project / 'runtime.json'
         runtime_path.write_text(json.dumps(runtime))
         runtime_path.chmod(0o600)
+        clock.enter('input_verification_us')
         executed = {'addon': project / 'addons/fortress_rollback', 'sdk': project / 'addons/signal_fish',
                     **{name: project / name for name in FILES + (spectator_browser.FILES if args.browser_viewer else [])},
                     'project': project / 'project.godot', 'runtime': runtime_path, 'server_config': server_config}
@@ -453,6 +460,7 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
             freeze_after_import(authored_paths, staged_authored)
         elif inventory(authored_paths) != staged_authored:
             raise ValueError('staged native sources changed')
+        clock.enter('server_startup_us')
         environment = {'PATH': os.environ.get('PATH', ''), 'SIGNAL_FISH_CONFIG_JSON': json.dumps(config), 'RUST_LOG': 'error'}
         if has_membership_trace(args):
             environment['RUST_LOG'] = 'error,signal_fish_server::server::room_service=info'
@@ -472,6 +480,7 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
                 resources.callback(retire, cleanup_failures, 'relay', lambda: retire_native_relay(server))
             wait_ready(server, port, check_cancel=cancel.refuse_cancelled if cancel is not None else None)
         evidence['phase'] = 'browser' if args.browser_viewer else 'native'
+        clock.enter('browser_execution_us')
         if args.browser_viewer:
             result = spectator_browser.execute(
                 runtime_path, export_server.url, browser_environment, args.output, control,
@@ -506,11 +515,14 @@ def witness(args, evidence, cleanup_failures, scratch, cancel=None):
                 result = validate_late_failure(process.returncode, text, args.late_signal) if args.late_signal else validate_result(process.returncode, text)
             if control.received < 1 or control.rejected < 2:
                 raise ValueError('authenticated control or rejection controls missing')
+        clock.enter('input_verification_us')
         evidence.update(phase='validation', result=result)
         if server.poll() is not None:
             raise ValueError('owned server exited during spectator witness')
         if before != inventory(sources) or frozen != inventory(executed) or source_inventory(args.server_source) != server_before:
             raise ValueError('live witness sources or runtime changed')
+        clock.enter('cleanup_us')
+    clock.enter('input_verification_us')
     if cleanup_failures:
         evidence['phase'] = 'cleanup'
         raise cleanup_failures[0][1]

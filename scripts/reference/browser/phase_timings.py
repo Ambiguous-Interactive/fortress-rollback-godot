@@ -10,6 +10,29 @@ def elapsed_us(start):
     return (time.monotonic_ns() - start) // 1000
 
 
+class SpectatorCellClock:
+    """Account for the full cell by rounding shared interval boundaries."""
+
+    PHASES = ('cell_setup_us', 'input_verification_us', 'source_staging_us', 'browser_tool_preparation_us',
+              'export_preparation_us', 'server_startup_us', 'browser_execution_us', 'cleanup_us', 'receipt_preparation_us')
+
+    def __init__(self):
+        self._started = time.monotonic_ns()
+        self._boundary_us = 0
+        self._phase = 'cell_setup_us'
+        self._durations = dict.fromkeys(self.PHASES, 0)
+
+    def enter(self, phase):
+        boundary_us = elapsed_us(self._started)
+        self._durations[self._phase] += boundary_us - self._boundary_us
+        self._boundary_us = boundary_us
+        self._phase = phase
+
+    def finish(self):
+        self.enter(None)
+        return self._boundary_us, self._durations
+
+
 def duration(value):
     if type(value) is not int or value < 0:
         raise ValueError('browser phase duration must be a nonnegative integer')

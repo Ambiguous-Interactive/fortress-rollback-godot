@@ -1,5 +1,6 @@
 """Value: keep the exported web probes on one leg without losing a check from either leg."""
 import importlib.util
+import json
 import re
 import sys
 import tempfile
@@ -210,7 +211,12 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
         self.assertIn('qualification_transport.py --version "${{ matrix.version }}" --part "${{ matrix.part }}"', relay)
         self.assertIn('--spectator-jobs "${{ (matrix.part == \'admission\' || matrix.part == \'spectator-late\') && \'2\' || \'1\' }}"', relay)
         self.assertIn('version: ["4.3", "4.7.2"]', relay)
-        self.assertCountEqual(re.search(r'part: \[(.*?)\]', relay).group(1).split(', '), transport.PARTS)
+        compare_matrix = re.search(r"part: \$\{\{ fromJSON\(inputs.admission_compare && '(.+?)' \|\|\s+'(.+?)'\) \}\}", relay)
+        self.assertEqual(json.loads(compare_matrix[1]), ['admission'])
+        self.assertCountEqual(json.loads(compare_matrix[2]), transport.PARTS)
+        self.assertIn('if: inputs.admission_compare\n', relay)
+        self.assertIn('compare_spectator_admission.py --version "${{ matrix.version }}"', relay)
+        self.assertIn("inputs.admission_paired_first && '--paired-first'", relay)
         self.assertCountEqual([label for labels in transport.TRANSPORT.values() for label in labels], transport.LABELS)
         self.assertIn('recording-asymmetric', transport.TRANSPORT['clean'])
         self.assertIn('peer-drop-room-after-drop', transport.TRANSPORT['mixed'])
@@ -299,7 +305,6 @@ class ReferenceBaselineWorkflowTests(unittest.TestCase):
     # Value: protects=qualification prefetch precedes the leased wave; fails_when=download failure keeps a prior successful lane or dispatches workers;
     # why_new=the mocked CLI inventory only checks lane selection; seam=qualification receipt
     def test_spectator_lane_records_foreground_download_failure(self):
-        import json
         import qualification_transport as transport
 
         with tempfile.TemporaryDirectory() as temporary:

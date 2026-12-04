@@ -5,6 +5,15 @@ name: Reference Baseline
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      admission_compare:
+        description: Measure both spectator admission widths on each pinned engine
+        type: boolean
+        default: false
+      admission_paired_first:
+        description: Run width two before width one in the admission comparison
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,7 +22,7 @@ jobs:
   contracts:
     name: Reference negative controls
     runs-on: ubuntu-24.04
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.admission_compare
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
@@ -24,6 +33,7 @@ jobs:
       - run: make test-oracle
 
   rust:
+    if: ${{ !inputs.admission_compare }}
     name: Pinned Rust reference
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -60,6 +70,7 @@ jobs:
           if-no-files-found: error
 
   ownership:
+    if: ${{ !inputs.admission_compare }}
     name: Native and Chromium snapshot ownership ${{ matrix.version }}${{ matrix.suffix }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -130,6 +141,7 @@ jobs:
           if-no-files-found: error
 
   godot:
+    if: ${{ !inputs.admission_compare }}
     name: Godot ${{ matrix.version }} and Chromium ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -357,7 +369,8 @@ jobs:
       fail-fast: false
       matrix:
         version: ["4.3", "4.7.2"]
-        part: [clean, faults, mixed, mixed-default, mixed-close, departures, admission, spectator-late, online, native]
+        part: ${{ fromJSON(inputs.admission_compare && '["admission"]' ||
+          '["clean","faults","mixed","mixed-default","mixed-close","departures","admission","spectator-late","online","native"]') }}
         pair: [chromium]
     steps:
       - uses: actions/checkout@v7.0.1
@@ -415,9 +428,15 @@ jobs:
           wait "$preparing"
           trap - EXIT
       - name: Verify transport witnesses on the pinned engine
+        if: ${{ !inputs.admission_compare }}
         run: >-
           python3 scripts/reference/qualification_transport.py --version "${{ matrix.version }}" --part "${{ matrix.part }}"
           --spectator-jobs "${{ (matrix.part == 'admission' || matrix.part == 'spectator-late') && '2' || '1' }}"
+      - name: Compare warm admission widths
+        if: inputs.admission_compare
+        run: >-
+          python3 scripts/reference/compare_spectator_admission.py --version "${{ matrix.version }}"
+          --results .cache/reference/results ${{ inputs.admission_paired_first && '--paired-first' || '' }}
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
@@ -428,7 +447,7 @@ jobs:
   qualification:
     name: Verify qualification families
     needs: [contracts, rust, ownership, godot, server, signalfish]
-    if: always()
+    if: always() && !inputs.admission_compare
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

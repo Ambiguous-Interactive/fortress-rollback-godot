@@ -16,7 +16,7 @@ from web_templates import web_template_archive
 from spectator_browser import LATE_SIGNALS, LIFECYCLE
 from signalfish_spectator_live import host_capacity, prepare_browser_downloads, publish, run_cell
 from local_ownership import claim
-from browser.phase_timings import elapsed_us
+from browser.phase_timings import SpectatorCellClock, duration, elapsed_us
 from browser.webrtc_runner import MAX_CONCURRENT_PLAYERS, cancel_on_interrupt, run_waves
 
 # Balance both pins with the probe's eight-live-page packing.
@@ -78,6 +78,20 @@ def peak_pages(lifetimes):
     return maximum
 
 
+def spectator_cell_phase_totals(reports, wall):
+    totals = dict.fromkeys(SpectatorCellClock.PHASES, 0)
+    for report in reports:
+        phases = report['cell_phase_us']
+        cell_wall = duration(report['witness_wall_us'])
+        if (set(phases) != totals.keys() or sum(map(duration, phases.values())) != cell_wall or cell_wall > wall
+                or report['export_preparation_us'] != phases['export_preparation_us']
+                or duration(report['result']['phase_timings']['wall_us']) > phases['browser_execution_us']):
+            raise ValueError('spectator timing does not account for the cell wall')
+        for phase, measured in phases.items():
+            totals[phase] += measured
+    return totals
+
+
 def run_spectator_lane(part, arguments, results, version, jobs, data):
     output = results / f'{part}-{version}'
     output.mkdir(parents=True, exist_ok=True)
@@ -113,8 +127,9 @@ def _run_spectator_lane(arguments, receipt, version, jobs):
         peak = peak_pages(life for timing in timings.values() for life in timing['page_lifetimes_us'])
         if not 3 <= peak <= MAX_CONCURRENT_PLAYERS:
             raise ValueError(f'unexpected spectator lane peak: {peak} live pages')
+        phase_totals = spectator_cell_phase_totals(reports.values(), wall)
         lane = {'passed': True, 'version': version, 'waves': waves, 'rooms': rooms, 'peak_live_pages': peak, 'wall_us': wall,
-                'cpu_us': cpu_us, 'summed_cell_us': sum(report['witness_wall_us'] for report in reports.values()),
+                'cpu_us': cpu_us, 'summed_cell_us': sum(phase_totals.values()), 'summed_cell_phase_us': phase_totals,
                 'summed_room_us': sum(timing['summed_room_us'] for timing in timings.values()), 'launcher_sha256': digest(Path(__file__)),
                 'cell_receipts': {cell: results[cell][1] for cell in arguments}}
         publish(receipt, lane)
