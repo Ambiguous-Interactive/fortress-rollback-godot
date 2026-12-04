@@ -134,6 +134,17 @@ async function runTurnMesh({ pages, socketEndpoint, command, wait, resourceCount
     window.fortressTurnMesh.holdSlot = slot;
     window.fortressTurnMesh.holding = true;
   }, players[1].slot);
+  // Sample the two live seats before withholding input so the changed frame is within prediction reach.
+  const prepareDeadline = performance.now() + 10000;
+  while (true) {
+    const [confirmed, sourceFrame] = await Promise.all([
+      pages[0].evaluate(() => window.fortressOnline.confirmed),
+      pages[1].evaluate(() => window.fortressOnline.frame),
+    ]);
+    if (sourceFrame <= confirmed + 3) break;
+    if (performance.now() >= prepareDeadline) throw new Error('TURN donor stayed beyond the receiver prediction window');
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
   await pages[1].keyboard.down('KeyW');
   await wait(pages[0], slot => {
     const repair = window.fortressTurnMesh.repair;
