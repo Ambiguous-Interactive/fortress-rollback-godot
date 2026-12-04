@@ -50,6 +50,8 @@
 
 ### Fixed
 
+- Fix **Finish replay** during online startup so the request waits for synchronization and captures the initial state. [Recording guide](docs/online-example.md#record-and-download-a-replay)
+
 - Keep GDScript WebRTC matches playing over relay when an open direct channel stops delivering packets. [Fallback guide](docs/signalfish-fallback.md)
 
 - Fix stale SignalFish relay queues resuming after the membership adapter is reattached.

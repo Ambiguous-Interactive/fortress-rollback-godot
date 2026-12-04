@@ -378,7 +378,8 @@ func _tick(now_us: int, buttons: int) -> void:
 	if not has_started:
 		return
 	if failure.is_empty() and replay_finishing:
-		_finish_replay_boundary(now_us)
+		if peer._running():
+			_finish_replay_boundary(now_us)
 	elif failure.is_empty() and peer.network_status().state == "running":
 		if _held < 0:
 			_held = buttons

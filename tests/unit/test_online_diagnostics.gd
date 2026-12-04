@@ -8,7 +8,7 @@ const Replay = preload("res://addons/fortress_rollback/core/replay.gd")
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["consent", "capture", "replay", "replay_stall", "replay_finish", "replay_finish_empty"])
+	return PackedStringArray(["consent", "capture", "replay", "replay_stall", "replay_finish", "replay_finish_empty", "replay_finish_synchronizing"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -42,8 +42,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			node._update_status()
 			context.equal(toggle.disabled, false, "fresh room permits a new choice")
 		node.free()
-	elif name in ["replay", "replay_stall", "replay_finish", "replay_finish_empty"]:
-		_replay(context, name == "replay_stall", name == "replay_finish", name == "replay_finish_empty")
+	elif name.begins_with("replay"):
+		_replay(context, name)
 	else:
 		for enabled: bool in [false, true]:
 			var client: Fixture.Client = Fixture.Client.new()
@@ -78,7 +78,7 @@ func run_case(name: String, context: RefCounted) -> void:
 
 
 # Value: protects=confirmed recording without diagnostic consent; fails_when=recording is empty, predicted, or lost on failure; seam=real two-peer game.
-func _replay(context: RefCounted, stalled_start: bool = false, finishing: bool = false, empty_finish: bool = false) -> void:
+func _replay(context: RefCounted, mode: String) -> void:
 	var helper: RefCounted = Fixture.new()
 	var fixtures: Array[Dictionary] = []
 	for uuid: String in [Fixture.U, Fixture.V]:
@@ -108,17 +108,17 @@ func _replay(context: RefCounted, stalled_start: bool = false, finishing: bool =
 		var info: Fixture.RelayFixture.Info = Fixture.RelayFixture.Info.new()
 		context.equal(game.start_transport(client, mesh, config, info, 0), OK, "start recorded match")
 		fixtures.append({"driver": game, "client": client, "mesh": mesh, "transport": transport, "config": config, "info": info})
-	if empty_finish:
-		_empty_finish(context, fixtures, helper)
+	if mode in ["replay_finish_empty", "replay_finish_synchronizing"]:
+		_empty_finish(context, fixtures, helper, mode == "replay_finish_synchronizing")
 		return
-	if stalled_start:
+	if mode == "replay_stall":
 		_stalled_start(context, fixtures, helper)
 		return
 	for frame: int in 100:
 		for fixture: Dictionary in fixtures:
 			fixture.driver.tick(frame * 16667, Fixture.Simulation.RIGHT)
 		helper._deliver(fixtures)
-	if finishing:
+	if mode == "replay_finish":
 		var ending: Match = fixtures[1].driver
 		var boundary: int = ending.peer.status().current_frame
 		context.equal(ending.finish_replay(), Match.Types.Code.OK, "request final capture before teardown")
@@ -194,12 +194,13 @@ func _stalled_start(context: RefCounted, fixtures: Array[Dictionary], helper: Re
 		fixture.client.free()
 
 
-# Value: protects=frame-zero final evidence downloads; fails_when=empty v6 is treated as absent v5; seam=actual two-peer finish and UI bytes.
-func _empty_finish(context: RefCounted, fixtures: Array[Dictionary], helper: RefCounted) -> void:
-	for round: int in 20:
-		for fixture: Dictionary in fixtures:
-			fixture.driver._service(round)
-		helper._deliver(fixtures)
+# Value: protects=frame-zero final evidence before and after synchronization; fails_when=unfinished handshake or empty v6 loses the download; seam=two-peer finish and UI bytes.
+func _empty_finish(context: RefCounted, fixtures: Array[Dictionary], helper: RefCounted, before_sync: bool) -> void:
+	if not before_sync:
+		for round: int in 20:
+			for fixture: Dictionary in fixtures:
+				fixture.driver._service(round)
+			helper._deliver(fixtures)
 	var node: Node2D = Scene.new()
 	Engine.get_main_loop().root.add_child(node)
 	if not node.is_node_ready():
@@ -208,18 +209,23 @@ func _empty_finish(context: RefCounted, fixtures: Array[Dictionary], helper: Ref
 		node.controller.game_match = fixture.driver
 		node.controller.state = "playing"
 		node._update_status()
-		context.equal(fixture.driver.peer.network_status().state, "running", "empty finish starts after synchronization")
+		context.equal(fixture.driver.peer.network_status().state == "running", not before_sync, "finish starts at the selected handshake boundary")
 		context.equal(fixture.driver.peer.status().current_frame, 0, "empty finish has no gameplay inputs")
 		context.equal(node.finish_replay_button.disabled, false, "frame-zero finish remains available")
 		context.equal(node.replay_bytes().is_empty(), true, "ordinary empty v5 does not create a download")
 		context.equal(node.replay_button.disabled, true, "empty v5 has no available recording")
 		node._finish_replay()
+		if before_sync:
+			fixture.driver.tick(0, Fixture.Simulation.RIGHT)
+			context.equal(fixture.driver.replay_capture_code, Match.Types.Code.PREDICTION_STALL, "capture remains pending while the handshake cannot finish")
 	for round: int in 20:
 		for fixture: Dictionary in fixtures:
 			fixture.driver.tick(100 + round, Fixture.Simulation.RIGHT)
 		helper._deliver(fixtures)
 	for fixture: Dictionary in fixtures:
 		node.controller.game_match = fixture.driver
+		context.equal(fixture.driver.peer.network_status().state, "running", "peer handshake completes while finish is queued")
+		context.equal(fixture.driver.peer.status().current_frame, 0, "queued finish submits no local gameplay")
 		context.equal(fixture.driver.replay_captured, true, "empty replay captures its real initial boundary")
 		context.equal(fixture.driver.has_recorded_replay, true, "captured empty replay is available")
 		node._update_status()

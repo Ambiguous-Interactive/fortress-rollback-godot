@@ -246,6 +246,7 @@ Pending confirmation counts toward that limit. Once gameplay passes it, the reco
 For a final-state checksum, press **Finish replay** before leaving. This stops your local
 simulation, keeps transport delivery active, and applies pending corrections without another
 input frame. Once the status says the final state was captured, download the replay and leave.
+If the match is still synchronizing, the finish request waits for the handshake.
 The other player can continue sending while your final inputs settle; finishing is local,
 not an agreement to end both players at the same frame.
 
