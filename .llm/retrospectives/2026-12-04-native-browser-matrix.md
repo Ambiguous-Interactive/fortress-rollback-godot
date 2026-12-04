@@ -14,7 +14,6 @@ historical stock cells. Twenty use the current Fortress pin.
 | --- | --- | --- |
 | Workflow-level state can misclassify a room on one engine pin. | The audit read 55 receipts in 47 GitHub-digest-verified ZIPs. In run `45251673430`, the 4.3 archive `14856818512` carries a complete passing Firefox receipt. The 4.7.2 archive contains isolated passing cell logs and no final package-bound receipt. | Match the exact archive and receipt to the engine pin. Preserve the isolated logs as diagnostic evidence. |
 | Traced relay and stock relay evidence have different execution inputs. | At the same checkout, artifact `15338062370` labels `relay:8` but reports `passed: false` with zero completed results. The passing traced rerun uses an instrumented server and receive hooks. Its upload omits the trace request marker. | Audit the actual room results and record traced receipts separately. Capture the procedure in [harness tooling facts](../knowledge/harness-tooling.md). |
-
 | A receipt can agree with its own incomplete expectations. | A cold review passed an empty result through the draft audit. The revised audit uses a separately supplied checkout, exact engine, profile and room list. The genuine failed artifact passes the ZIP and addon checks and the room check exits 4. | Compare actual results to the selected cells and check field types before crediting them. |
 
 ## Prune ledger
