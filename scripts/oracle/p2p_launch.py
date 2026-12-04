@@ -49,6 +49,7 @@ def source(binary, scenario, *, source_revision=REVISION):
 
 
 FIXTURES = ROOT / 'scripts/oracle/fixtures/wrap_flood'
+PRESSURE_TIMING = 'pressure-timing.json'
 
 
 def wrap_fixture(name):
@@ -607,7 +608,7 @@ def executable_identity(path):
 def main(wrap_only=False):
     """Run the differential gates; wrap_only scopes the corpus to the committed
     wrap-flood fixtures for the wave's separate wrap launcher."""
-    parser = OwnedReceiptParser(description=__doc__, receipt='receipt.json')
+    parser = OwnedReceiptParser(description=__doc__, receipt='receipt.json', companion_receipts=(PRESSURE_TIMING,))
     parser.add_argument('--godot', required=True, help='engine name on PATH or a path to it')
     parser.add_argument('--offline', action='store_true')
     parser.add_argument('--case-jobs', type=int, choices=(1, 2), default=1, help='number of independent case workers')
@@ -665,9 +666,8 @@ def run(args, wrap_only, artifact=None):
     args.output.mkdir(parents=True, exist_ok=True)
     receipt = args.output / 'receipt.json'; receipt.unlink(missing_ok=True)
     include_pressure = not wrap_only and args.wide_pressure
-    timing_path = args.output / 'pressure-timing.json'
-    if include_pressure:
-        timing_path.unlink(missing_ok=True)
+    timing_path = args.output / PRESSURE_TIMING
+    timing_path.unlink(missing_ok=True)
     failure_receipt = args.output / 'failure-control.json'
     control = not wrap_only and args.confirmed_prefix_control
     if control:
