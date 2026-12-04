@@ -276,12 +276,12 @@ helper.replayDownloads=async(page,url,output,errors,onLoaded,acknowledge)=>{
 
 
 BROWSER_NAMES = {'chromium': 'Chromium', 'firefox': 'Firefox', 'webkit': 'WebKit'}
-PINS = {'browser': {'chromium_version': '141.0.7390.37', 'firefox_version': '142.0.1', 'webkit_version': '27.2'}}
+PINNED_VERSIONS = {'chromium': '141.0.7390.37', 'firefox': '142.0.1', 'webkit': '27.2'}
 PREFERENCES = {'webgl.force-enabled': True, 'webgl.disabled': False, 'toolkit.shutdown.fastShutdownStage': 0}
 
 
 def observed(name):
-    value = {'browser': BROWSER_NAMES[name], 'version': PINS['browser'][name + '_version'], 'errors': [], 'result': {}}
+    value = {'browser': BROWSER_NAMES[name], 'version': PINNED_VERSIONS[name], 'errors': [], 'result': {}}
     if name == 'firefox':
         value.update(firefox_preferences=PREFERENCES.copy(), display={
             'x': 0, 'y': 0, 'width': 1280, 'height': 720, 'screen_width': 1280, 'screen_height': 1024})
@@ -294,19 +294,19 @@ class OwnershipBrowserIdentityTests(unittest.TestCase):
     def test_pinned_selected_browser_acceptance_and_substitution_rejection(self):
         for name in BROWSER_NAMES:
             control = observed(name)
-            self.assertEqual(probes.validate_browser(control, None, name, PINS), (BROWSER_NAMES[name], control['version']))
+            self.assertEqual(probes.validate_browser(control, None, name, PINNED_VERSIONS[name]), (BROWSER_NAMES[name], control['version']))
             for field, replacement in [('browser', 'Chromium' if name == 'firefox' else 'Firefox'),
                                        ('version', 'unverified'), ('errors', ['engine failed'])]:
                 changed = copy.deepcopy(control)
                 changed[field] = replacement
                 with self.subTest(name=name, field=field), self.assertRaises(ValueError):
-                    probes.validate_browser(changed, None, name, PINS)
+                    probes.validate_browser(changed, None, name, PINNED_VERSIONS[name])
         for field in ('firefox_preferences', 'display'):
             for replacement in (None, {}, {'x': False}, {'webgl.force-enabled': 1, 'webgl.disabled': False}):
                 changed = observed('firefox')
                 changed[field] = replacement
                 with self.subTest(field=field, replacement=replacement), self.assertRaises(ValueError):
-                    probes.validate_browser(changed, None, 'firefox', PINS)
+                    probes.validate_browser(changed, None, 'firefox', PINNED_VERSIONS['firefox'])
 
     # Value: late updater locks require full shutdown; missing, coerced or fast settings cannot qualify Firefox.
     def test_full_shutdown_preference_requires_exact_integer_zero(self):
@@ -317,7 +317,7 @@ class OwnershipBrowserIdentityTests(unittest.TestCase):
             else:
                 changed['firefox_preferences']['toolkit.shutdown.fastShutdownStage'] = replacement
             with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, 'preferences'):
-                probes.validate_browser(changed, None, 'firefox', PINS)
+                probes.validate_browser(changed, None, 'firefox', PINNED_VERSIONS['firefox'])
 
 
 if __name__ == '__main__':

@@ -557,7 +557,7 @@ def same_json(first, second):
     return first == second
 
 
-def validate_browser(browser, identity, selected='chromium', pins=None):
+def validate_browser(browser, identity, selected, expected_version):
     """Do not discard an earlier batch's errors or browser identity."""
     fields = {'browser', 'version', 'result', 'errors'}
     if selected == 'firefox':
@@ -567,7 +567,7 @@ def validate_browser(browser, identity, selected='chromium', pins=None):
     names = {'chromium': 'Chromium', 'firefox': 'Firefox', 'webkit': 'WebKit'}
     if selected not in names or browser['browser'] != names[selected] or type(browser['version']) is not str or not browser['version']:
         raise ValueError('incorrect browser identity')
-    if pins is not None and browser['version'] != pins['browser'][selected + '_version']:
+    if browser['version'] != expected_version:
         raise ValueError('browser version differs from selected pin')
     if selected == 'firefox':
         if not same_json(browser['firefox_preferences'], {'webgl.force-enabled': True, 'webgl.disabled': False,
@@ -1157,10 +1157,9 @@ def run_probes(args, results):
     browser_artifact = None
     webkit_runtime = None
     if args.web:
-        browser_artifact, browser_paths, browser_version = prepare_browser(data, arch, args.offline, environment, args.browser)
+        browser_artifact, browser_paths, expected_browser_version = prepare_browser(data, arch, args.offline, environment, args.browser)
         browser_frozen = tool_inventory(browser_paths)
         if args.browser == 'webkit':
-            data['browser']['webkit_version'] = browser_version
             runtime_digest = validate_webkit_gtk_pin(data, arch, browser_frozen)
             version_output = run([str(browser_paths['webkit_executable']), '--version'], environment,
                                  results / 'ownership-webkit-gtk-version.log', timeout=10)
@@ -1401,7 +1400,7 @@ def run_probes(args, results):
                             verify_staged(project, staged_frozen)
                             verify_browser_inputs(browser_paths, browser_frozen, export, exported_sources)
                             browser = json.loads(output)
-                            identity = validate_browser(browser, identity, args.browser, data)
+                            identity = validate_browser(browser, identity, args.browser, expected_browser_version)
                             validate(browser['result'], any(negative_suite(suite, negative) for suite in suites),
                                      {suite: EXPECTED[suite] if case_name is None else {case_name} for suite in suites})
                             pages.append(browser['result'])
@@ -1436,7 +1435,7 @@ def run_probes(args, results):
                 timings['browser_wave_seconds'] = round(time.monotonic() - browser_started, 3)
                 timings['browser_pages'] = []
                 for suites, (browser, page_timings) in zip(page_suites, completed):
-                    browser_identity = validate_browser(browser, browser_identity, args.browser, data)
+                    browser_identity = validate_browser(browser, browser_identity, args.browser, expected_browser_version)
                     timings['browser_pages'].extend(page_timings)
                     browser_batches.append((suites, browser['result']))
                 browser['result'] = aggregate_native(browser_batches, negative, selected)
@@ -1457,7 +1456,7 @@ def run_probes(args, results):
                         download = json.loads(run([str(browser_paths['node']), str(ROOT / 'scripts/reference/browser/ownership.cjs'),
                                                    str(export), '--replay-downloads', str(download_output)], environment,
                                                   results / ('ownership-' + label + '-downloads.log'), timeout=240))
-                        validate_browser(download, browser_identity, args.browser, data)
+                        validate_browser(download, browser_identity, args.browser, expected_browser_version)
                         record['replay_downloads'] = validate_downloads(download['result'], download_output)
                         controls = []
                         for control, diagnostic in CONTROL_DIAGNOSTICS.items():
