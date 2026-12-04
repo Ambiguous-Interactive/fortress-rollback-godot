@@ -222,6 +222,18 @@ def has_membership_trace(args):
     return args.browser_viewer and args.browser_fault is None and args.late_signal is None and args.acceptance_delay_ms is None
 
 
+def comparison_configuration(server, runtime):
+    def scrub(room):
+        return {name: (None if name in ('endpoint', 'control', 'host_token', 'viewer_token', 'identity', 'key', 'session') else value)
+                for name, value in room.items()}
+
+    comparable = scrub(runtime)
+    if 'restart' in comparable:
+        comparable['restart'] = scrub(runtime['restart'])
+    payload = json.dumps({'server': server | {'port': None}, 'runtime': comparable}, sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
 def run(args, cancel=None, *, shared_host=False):
     clock = SpectatorCellClock()
     receipt = args.output / 'spectator-live.json'
@@ -457,7 +469,9 @@ def witness(args, evidence, cleanup_failures, scratch, clock, cancel=None):
         evidence.pop('exported', None)
         if args.browser_viewer:
             imported = freeze_after_import(authored_paths, staged_authored)
+            evidence['authored_before_import'] = staged_authored
             evidence['generated_import_metadata'] = sorted(imported.keys() - staged_authored.keys())
+            evidence['comparison_configuration_sha256'] = comparison_configuration(config, runtime)
         elif inventory(authored_paths) != staged_authored:
             raise ValueError('staged native sources changed')
         clock.enter('server_startup_us')

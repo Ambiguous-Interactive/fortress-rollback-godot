@@ -41,19 +41,29 @@ class SpectatorAdmissionProofTests(unittest.TestCase):
     # seam=comparison proof inventory
     def test_proof_comparison_allows_fresh_runtime_values(self):
         from compare_spectator_admission import proof_inventory
+        from signalfish_spectator_live import comparison_configuration
 
         common = dict(sources={'engine': 'one'}, server_source={'Cargo.lock': 'two'}, template_artifacts={'web': 'three'},
-                      sdk_revision='sdk', server_revision='server', logs={'browser.log': 'four'}, generated_import_metadata=['sdk/client.gd.uid'])
+                      sdk_revision='sdk', server_revision='server', logs={'browser.log': 'four'}, generated_import_metadata=['sdk/client.gd.uid'],
+                      authored_before_import={'sdk/client.gd': 'five', 'addon/runtime.gd': 'authored script', 'addon/runtime.gd.uid': 'authored UID'})
         executed = {'project': 'one', 'runtime': 'two', 'server_config': 'three', 'web_export/index.pck': 'four', 'sdk/client.gd': 'five', 'sdk/client.gd.uid': 'six'}
         executed.update({'addon/runtime.gd': 'authored script', 'addon/runtime.gd.uid': 'authored UID'})
-        report = common | {'executed': executed}
+        server = {'port': 20, 'session': {'enable_webrtc': False}}
+        runtime = {'key': 'value', 'control': 'provisioning', 'browser_fault': 'viewer-replacement'}
+        configuration = comparison_configuration(server, runtime)
+        report = common | {'executed': executed, 'comparison_configuration_sha256': configuration}
         fresh = report | {'executed': executed | {'runtime': 'new', 'server_config': 'other', 'web_export/index.pck': 'fresh', 'sdk/client.gd.uid': 'generated'},
-                          'logs': {'browser.log': 'updated'}}
+                          'logs': {'browser.log': 'updated'},
+                          'comparison_configuration_sha256': comparison_configuration(server | {'port': 21}, runtime | {'key': 'fresh', 'control': 'new'})}
         self.assertEqual(proof_inventory(report), proof_inventory(fresh))
+        with self.assertRaisesRegex(ValueError, 'import metadata differs'):
+            proof_inventory(report | {'generated_import_metadata': ['addon/runtime.gd.uid', 'sdk/client.gd.uid']})
         for label, changes in [
             ('tool bytes', {'sources': {'engine': 'other'}}),
             ('staged source bytes', {'executed': executed | {'project': 'other'}}),
             ('authored UID bytes', {'executed': executed | {'addon/runtime.gd.uid': 'other'}}),
+            ('server config', {'comparison_configuration_sha256': comparison_configuration(server | {'session': {'enable_webrtc': True}}, runtime)}),
+            ('runtime config', {'comparison_configuration_sha256': comparison_configuration(server, runtime | {'browser_fault': None})}),
             ('missing output', {'executed': {key: value for key, value in executed.items() if key != 'web_export/index.pck'}}),
             ('missing log', {'logs': {}}),
         ]:

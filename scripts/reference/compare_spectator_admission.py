@@ -48,10 +48,12 @@ def read_lane(directory, version, width):
 def proof_inventory(report):
     executed = report['executed']
     generated = report['generated_import_metadata']
-    if (not isinstance(generated, list) or any(not isinstance(name, str) or name not in executed or name in report['sources']
+    authored = report['authored_before_import']
+    if (not isinstance(generated, list) or any(not isinstance(name, str) or name not in executed or name in authored or name in report['sources']
             or metadata_source(name, ('.gd.uid',)) not in executed for name in generated) or generated != sorted(set(generated))):
         raise ValueError('spectator comparison import metadata differs')
-    return {key: report[key] for key in ('sources', 'server_source', 'template_artifacts', 'sdk_revision', 'server_revision')} | {
+    stable = ('sources', 'server_source', 'template_artifacts', 'sdk_revision', 'server_revision', 'authored_before_import', 'comparison_configuration_sha256')
+    return {key: report[key] for key in stable} | {
         # Each cell freezes its own runtime, generated metadata and Web export.
         'executed_source': {name: sha for name, sha in executed.items() if name not in ('runtime', 'server_config')
                             and not name.startswith('web_export/') and name not in generated},
