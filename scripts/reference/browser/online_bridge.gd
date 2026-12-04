@@ -344,6 +344,7 @@ class ObservedGame:
 	var saves: Dictionary = {}
 	var restores: int = 0
 	var first_restore_frame: int = -1
+	var report_mesh_load: bool = false
 	var is_corrupt: bool = false
 	var predicted_frame: int = -1
 	var predicted_boundary: String = ""
@@ -378,6 +379,8 @@ class ObservedGame:
 			if restores == 0:
 				first_restore_frame = saved_frame
 			restores += 1
+			if report_mesh_load:
+				JavaScriptBridge.eval("window.fortressWideMesh.recordLoad(%d, %d)" % [saved_frame, restores])
 			if is_corrupt:
 				x[0] = 20 + (x[0] - 20 + 1) % 441
 		return accepted
@@ -430,6 +433,7 @@ func _process(_delta: float) -> void:
 		game_lifetime += 1
 		observed.lifetime = game_lifetime
 		observed.is_corrupt = JavaScriptBridge.eval("window.fortressOnlineCorrupt || false")
+		observed.report_mesh_load = bool(JavaScriptBridge.eval("Boolean(window.fortressWideMesh?.recordLoad)"))
 		lobby.game_match.game = observed
 		inputs.clear()
 		snapshots.clear()

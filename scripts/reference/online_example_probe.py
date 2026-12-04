@@ -31,6 +31,7 @@ HOST_LEASE_NAME = "online-witness"
 HOST_WAIT_SECONDS = 900.0
 # examples/online/match.gd schedules local input this many frames ahead of the current frame.
 INPUT_DELAY = 2
+MIXED_BROWSER_INPUT_BOUNDARY = 40
 
 
 class StepTimings:
@@ -1070,10 +1071,13 @@ def validate_wide_mesh(result, count, *, silent=False):
     comparisons = 0
     for index, (start, fallback, restored, closed) in enumerate(zip(before, during, after, result['teardown'], strict=True)):
         stages = (start, fallback, restored)
-        if count == 2 and (type(restored.get('confirmed')) is not int or restored['confirmed'] < 40 or restored.get('replacement') is not True):
-            raise ValueError('two-seat mesh did not confirm frame 40 on the replacement channel')
-        if count == 2 and '39' not in restored['snapshots']:
-            raise ValueError('two-seat mesh omitted the final canonical boundary')
+        if count == 2:
+            # Snapshot N is the state after applying rows [0, N).
+            boundary = MIXED_BROWSER_INPUT_BOUNDARY
+            if type(restored.get('confirmed')) is not int or restored['confirmed'] <= boundary or restored.get('replacement') is not True:
+                raise ValueError('two-seat mesh did not confirm the input boundary on the replacement channel')
+            if str(boundary) not in restored['snapshots']:
+                raise ValueError('two-seat mesh omitted the final canonical boundary')
         poll_packets = 64 if count == 2 else 256
         setup = {'game_slots': count, 'configured_poll_packets': poll_packets, 'socket_poll_packets': poll_packets}
         if any(stage.get('mesh_setup') != setup for stage in stages):
@@ -1162,6 +1166,14 @@ def validate_wide_mesh(result, count, *, silent=False):
                 repair_first, repair_length = validate_held_input(repair_envelope[114:], target, target, minimum_inputs=24, players=count)
                 if not repair_first <= missing < repair_first + repair_length:
                     raise ValueError('mesh relay packet omits the predicted input')
+                if count == 2:
+                    arrival, load = repair.get('arrival'), fallback.get('repair_load')
+                    if (not isinstance(arrival, dict) or not isinstance(load, dict)
+                            or any(type(event.get(key)) is not int for event, key in
+                                   ((arrival, 'order'), (arrival, 'restores'), (load, 'order'), (load, 'restores'), (load, 'frame')))
+                            or (arrival['order'], load['order']) != (1, 2) or arrival.get('original_channel') != 'closed'
+                            or load['frame'] != missing or not restores_at_cut <= arrival['restores'] < load['restores'] <= fallback['restores']):
+                        raise ValueError('two-seat mesh repair carrier did not precede its load on the closed channel')
         previous = -1
         for stage in stages:
             snapshots = {int(frame): value for frame, value in stage['snapshots'].items()}
@@ -1228,8 +1240,14 @@ def verify_wide_mesh_controls(result, count, *, silent=False, mixed_identity=Non
     else:
         controls += (
             ('no_fresh_channel', 'on the replacement channel', lambda sample: sample['after'][1].update(replacement=False)),
-            ('truncated_confirmed_prefix', 'did not confirm frame 40', lambda sample: sample['after'][1].update(confirmed=39)),
-            ('missing_final_state', 'omitted the final canonical boundary', lambda sample: sample['after'][1]['snapshots'].pop('39')),
+            ('truncated_confirmed_prefix', 'did not confirm the input boundary',
+             lambda sample: sample['after'][1].update(confirmed=MIXED_BROWSER_INPUT_BOUNDARY)),
+            ('missing_final_state', 'omitted the final canonical boundary',
+             lambda sample: sample['after'][1]['snapshots'].pop(str(MIXED_BROWSER_INPUT_BOUNDARY))),
+            ('stale_repair_carrier', 'repair carrier did not precede its load',
+             lambda sample: sample['during'][0]['repair_relay']['arrival'].update(order=sample['during'][0]['repair_load']['order'])),
+            ('preclose_repair_carrier', 'repair carrier did not precede its load',
+             lambda sample: sample['during'][0]['repair_relay']['arrival'].update(original_channel='open')),
         )
     if silent:
         controls += (
@@ -1272,6 +1290,8 @@ def run_mesh_room(browser, environment, output, version, timings, count, *, sile
     stem = f'{version}-online-mesh-{count}{suffix}'
     mode = 'mixed-browser' if mixed_identity else f'wide-mesh{suffix}'
     launch = browser + [mode, str(output / f'{stem}-events.log'), str(count)]
+    if mixed_identity:
+        launch.append(str(MIXED_BROWSER_INPUT_BOUNDARY))
     with timings.measure(f'browser_mesh_{count}{suffix}'):
         result = json.loads(run_browser(launch, environment, output / f'{stem}.log', rooms=1))
         comparisons = validate_online_mesh(result, count, silent=silent, mixed_identity=mixed_identity)

@@ -132,7 +132,7 @@ async function registerOnlineInit(page, options) {
     if (options.onlineReplans) (${instrumentReplans.toString()})();
     if (options.onlinePromotion) (${instrumentPromotion.toString()})();
     if (options.turnMesh) (${instrumentTurnMesh.toString()})(options.turnConfiguration, options.turnMesh, ${decodeRelayDelivery.toString()});
-    if (options.wideMesh) (${instrumentWideMesh.toString()})(options.count);
+    if (options.wideMesh) (${instrumentWideMesh.toString()})(options.count, options.mixedBrowser && options.index === 0);
     window.fortressDisableRenderLoop = (options.relayReconnect || options.wideMesh) && options.count === 8;
     window.fortressReplayInterruption = options.replayInterruption;
     window.fortressOnlineCorrupt = options.onlineCorrupt;
@@ -386,7 +386,9 @@ async function main() {
   if (turnMesh && !['healthy', 'cut', 'watch-disabled'].includes(turnMesh)) throw new Error('unknown online TURN case');
   const diagnostic = process.argv[5];
   const playerCount = relayReconnect || wideMesh || turnMesh ? Number(process.argv[6]) : 2;
-  if (mixedBrowser && playerCount !== 2) throw new Error('online mixed-browser witness requires exactly two seats');
+  const inputBoundary = mixedBrowser ? Number(process.argv[7]) : 0;
+  if (mixedBrowser && (playerCount !== 2 || !Number.isSafeInteger(inputBoundary) || inputBoundary < 1 || inputBoundary >= 256))
+    throw new Error('online mixed-browser witness requires two seats and a bounded input boundary');
   if (turnMesh && playerCount !== 4) throw new Error('online TURN witness requires exactly four seats');
   if (![2, 4, 8].includes(playerCount)) throw new Error('online witness requires 2, 4 or 8 seats');
   const errors = [];
@@ -467,7 +469,8 @@ async function main() {
       // desync between them is a certainty rather than a coincidence of two matching corruptions.
       await registerOnlineInit(page, { endpoint, count: playerCount, index, faults: false, corrupt: false,
         defaultFactory: false, mixed: false, mixedDefault: false, disableFallback: false,
-        onlineCorrupt: corrupt && index === 1, relayReconnect, onlineReplans, onlinePromotion, wideMesh, replayInterruption, turnMesh, turnConfiguration: turn?.configuration });
+        onlineCorrupt: corrupt && index === 1, relayReconnect, onlineReplans, onlinePromotion, wideMesh, mixedBrowser,
+        replayInterruption, turnMesh, turnConfiguration: turn?.configuration });
       pages.push(page);
       await page.goto(`https://127.0.0.1:${server.address().port}/index.html`);
       await wait(page, () => window.fortressOnlineReady === true);
@@ -712,7 +715,7 @@ async function main() {
       result.listener_exit = await turn.stop();
       result.browser = wideBrowser.version();
     } else if (wideMesh) {
-      result = await runWideMesh({ pages, socketEndpoint, command, wait, resourceCounts, silent: silentMesh, minimumConfirmed: mixedBrowser ? 40 : 0 });
+      result = await runWideMesh({ pages, socketEndpoint, command, wait, resourceCounts, silent: silentMesh, inputBoundary });
       if (mixedBrowser) {
         result.browser_identity = {
           browsers: displays.map(({ browser: name }, index) => ({ name, version: browsers[index].version() })),

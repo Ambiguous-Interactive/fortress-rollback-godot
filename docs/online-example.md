@@ -581,8 +581,10 @@ xvfb-run -a -s '-screen 0 1920x1080x24' python3 scripts/reference/signalfish_web
 
 The witness closes the original unreliable channel during a pending correction.
 Both seats continue on addressed relay, then use replacement direct channels
-on the same match. It checks original keyboard inputs, corrected canonical
-history through frame 40, bounded queues and physical teardown on both Godot pins.
+on the same match. The receiving page observes the matching private carrier
+while the original channel is closed and before the load that repairs the input.
+Both seats match the canonical state after 40 original input rows. The receipt
+includes bounded queues and physical teardown on both Godot pins.
 The Chromium–Firefox mixed jobs also run this witness in Nightly Axes.
 
 Use `--online-promotion` to exercise server-issued relay-to-mesh promotion. The
