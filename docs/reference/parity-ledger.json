@@ -2279,9 +2279,16 @@
       "review": null,
       "scopes": {
         "p2p-event-and-frame-surface": {
-          "applicability": "deferred",
-          "port_test_ids": [],
-          "rationale": "The current public request and event enums, the optional hot-join variants and the frame sentinel have been checked. The P2P session audit retains separate confirmation publication and event-production obligations.",
+          "applicability": "supported",
+          "port_test_ids": [
+            "scripts/reference/native_p2p_coverage.py::ordered_frame_requests",
+            "scripts/reference/native_p2p_coverage.py::synchronization",
+            "scripts/reference/native_p2p_coverage.py::interruption_and_resume",
+            "scripts/reference/native_p2p_coverage.py::disconnected",
+            "scripts/reference/native_p2p_coverage.py::desync",
+            "scripts/reference/native_p2p_coverage.py::sync_timeout"
+          ],
+          "rationale": "The installed native driver verifies frame sentinels, ordered requests and the supported fixed-roster lifecycle projections. The reviewed event table records variants and payloads outside this boundary. Confirmation publication and upstream event production remain separate audit obligations.",
           "review": {
             "evidence": "docs/reference/INVENTORY.md#pinned-event-surface",
             "reviewer": "Codex",
@@ -2297,7 +2304,7 @@
             2168
           ],
           "source_sha256": "4101b6c9d9532274060adb5449e4ef36bdc112b6f437b877c586df71baf99680",
-          "status": "deferred"
+          "status": "covered"
         }
       },
       "status": "pending"

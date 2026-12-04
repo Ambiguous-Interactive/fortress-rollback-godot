@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 from fetch import CACHE, MANIFEST, ROOT, digest
+import native_p2p_coverage
 from receipt_arguments import OwnedReceiptParser
 
 UNIT_KIND = 'python-unittest'
@@ -21,7 +22,8 @@ RECEIPT_NAME = 'python-unittest.json'
 
 
 def mapping_supported(script, case):
-    return UNIT_FILE.fullmatch(script) is not None or (script, case) == (SPECTATOR_SCRIPT, 'check')
+    return (UNIT_FILE.fullmatch(script) is not None or (script, case) == (SPECTATOR_SCRIPT, 'check')
+            or (script == native_p2p_coverage.SCRIPT and case in native_p2p_coverage.CASES))
 
 
 def envelope_error(receipt, commit, pins_digest):
@@ -58,7 +60,7 @@ def unit_error(receipt, script, case, root, registered):
     return None
 
 
-def receipt_error(receipt, script, case, root, commit, pins_digest, *, seed, registered, spectator):
+def receipt_error(receipt, script, case, root, commit, pins_digest, *, seed, registered, spectator, p2p=None):
     if error := envelope_error(receipt, commit, pins_digest):
         return error
     if seed != 0:
@@ -69,6 +71,8 @@ def receipt_error(receipt, script, case, root, commit, pins_digest, *, seed, reg
         return unit_error(receipt, script, case, root, registered)
     if receipt.get('kind') == SPECTATOR_KIND and (script, case) == (SPECTATOR_SCRIPT, 'check'):
         return spectator(receipt)
+    if receipt.get('kind') == native_p2p_coverage.KIND and script == native_p2p_coverage.SCRIPT and p2p:
+        return p2p(receipt, case)
     return 'receipt did not execute the mapped Python script or witness'
 
 

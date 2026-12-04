@@ -5,10 +5,12 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 import coverage
 import coverage_bundle
+import native_p2p_coverage as p2p
 from run_godot_tests import PREFIX
 
 SUITE = 'res://tests/unit/test_input_endpoint.gd'
@@ -42,7 +44,7 @@ class CoverageBundleTests(unittest.TestCase):
             patcher = patch(target, return_value=result)
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.args = Namespace(ledger=self.ledger, native=[self.native], python=[], spectator=None, output=self.output,
+        self.args = Namespace(ledger=self.ledger, native=[self.native], python=[], spectator=None, native_p2p=None, output=self.output,
                               godot=str(self.engine), seed=SEED, cache=self.root, release=False)
         self.write_ledger(SUITE)
         self.write_native(['loss_ack', 'ownership'])
@@ -146,6 +148,37 @@ class CoverageBundleTests(unittest.TestCase):
     def test_release_mode_rejects_pending_semantic_audit(self):
         self.args.release = True
         self.reject('incomplete semantic audit')
+    def test_native_p2p_receipt_requires_both_complete_runs_and_preserved_addon(self):
+        self.write_ledger(p2p.SCRIPT + '::desync')
+        self.args.native = []
+        evidence = self.root / 'native-p2p'
+        evidence.mkdir()
+        self.args.native_p2p = evidence
+        addon = evidence / p2p.ADDON_NAME
+        with zipfile.ZipFile(addon, 'w') as archive:
+            for name in ('addons/fortress_native/fortress.gdextension', 'addons/fortress_native/libfortress_gdextension_experiment.so',
+                         'addons/fortress_rollback/core/driver.gd'):
+                archive.writestr(name, b'fixture')
+        package_bytes = addon.read_bytes()
+        receipt = {'format': 1, 'kind': p2p.KIND, 'passed': True, 'complete': True, 'commit': COMMIT,
+                   'working_tree_dirty': False, 'pin_manifest_sha256': self.pins, 'engine': ENGINE, 'engine_sha256': self.engine_digest,
+                   'addon_sha256': coverage.fetch.digest(addon), 'runs': [list(p2p.CASES), list(p2p.CASES)]}
+        target = evidence / p2p.RECEIPT_NAME
+        for damaged in ([], list(p2p.CASES[:-1]), [p2p.CASES[0], *p2p.CASES[:-1]], list(reversed(p2p.CASES))):
+            with self.subTest(second_run=damaged):
+                coverage_bundle.write_json(target, {**receipt, 'runs': [list(p2p.CASES), damaged]})
+                self.reject('incomplete native P2P case inventory')
+        coverage_bundle.write_json(target, receipt)
+        addon.write_bytes(package_bytes + b'changed')
+        self.reject('addon digest differs')
+        for damaged in (b'tampered', b'X' + package_bytes[1:]):
+            addon.write_bytes(damaged)
+            coverage_bundle.write_json(target, {**receipt, 'addon_sha256': coverage.fetch.digest(addon)})
+            self.reject('addon archive is missing or incomplete')
+        addon.write_bytes(package_bytes)
+        coverage_bundle.write_json(target, receipt)
+        coverage_bundle.produce(self.args)
+        self.assertEqual(addon.read_bytes(), (self.output / 'artifacts' / p2p.ADDON_NAME).read_bytes())
 
 
 if __name__ == '__main__':

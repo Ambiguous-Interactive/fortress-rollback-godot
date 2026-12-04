@@ -363,6 +363,14 @@ formal projections, checks TLC configurations and matches logged completion
 or rejection to each trace. Model-only execution cannot verify that
 mapping. Use seed 0 for both Python receipt types.
 
+The [native P2P coverage launcher](../../scripts/reference/native_p2p_coverage.py)
+builds the locked native addon and checks the
+[public driver surface](INVENTORY.md#pinned-event-surface) in two fresh
+installations. The verifier requires every case in both runs, the pinned
+editor digest, and the retained addon archive. Use the same Rust toolchain
+as the native qualification workflow and prepare the digest-verified
+Fortress source and editor archives first.
+
 Run these commands from a clean Linux checkout. Set `editor` to one pinned Godot
 executable and `evidence` to a new directory under `.cache/scratch/`. Repeat
 with separate evidence for the other editor pin. The reference cache must
@@ -377,10 +385,12 @@ python3 scripts/run_godot_tests.py --godot "$editor" --jobs 1 --seed 1701 --veri
     --suite res://tests/unit/test_handshake.gd --suite res://tests/unit/test_peer_drop.gd \
     --suite res://tests/unit/test_peer_lifecycle.gd \
     --results "$evidence/native.json"
+python3 scripts/reference/native_p2p_coverage.py --godot "$editor" --output "$evidence/p2p"
 python3 scripts/reference/python_coverage.py scripts/oracle/test_spectator_runtime.py --output "$evidence/unit"
 python3 scripts/oracle/spectator_launch.py --godot "$editor" --output "$evidence/model"
 python3 scripts/reference/coverage_bundle.py --ledger docs/reference/parity-ledger.json --godot "$editor" --seed 1701 \
-    --native "$evidence/native.json" --python "$evidence/unit" --spectator "$evidence/model" --output "$evidence/coverage"
+    --native "$evidence/native.json" --native-p2p "$evidence/p2p" --python "$evidence/unit" \
+    --spectator "$evidence/model" --output "$evidence/coverage"
 python3 scripts/reference/coverage.py --ledger "$evidence/coverage/ledger.json" --godot "$editor" \
     --bundle "$evidence/coverage/bundle.json" --artifacts "$evidence/coverage/artifacts"
 ```

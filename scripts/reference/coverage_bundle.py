@@ -14,6 +14,7 @@ import tempfile
 
 import coverage
 import fetch
+import native_p2p_coverage
 import python_coverage
 from engine_path import executable_fingerprint, resolve_engine
 from inventory import IDENTITY_PATTERN, executed_suite_cases, result_bundle_errors, scoped_decisions
@@ -76,6 +77,19 @@ def stage_receipts(args, artifacts, identities, commit, pins, editor, engine, en
                    and any(suite == 'res://' + match.group('suite') and match.group('case') in (None, case) for suite, case in cases)}
         commands = [[shard['command'] for shard in run['shards']] for run in native['runs']]
         yield Receipt(target, coverage.digest_bytes(evidence), args.seed, matches, {'recorded_runs': commands})
+
+    if args.native_p2p:
+        source = args.native_p2p
+        name = native_p2p_coverage.RECEIPT_NAME
+        addon = native_p2p_coverage.ADDON_NAME
+        target = artifacts / name
+        copy_receipt(source / name, target)
+        copy_receipt(source / addon, artifacts / addon)
+        evidence = target.read_bytes()
+        script = native_p2p_coverage.SCRIPT
+        matches = {identity for identity, match in identities.items() if match.group('script') == script}
+        command = [sys.executable, script, '--godot', str(editor), '--output', str(source)]
+        yield Receipt(target, coverage.digest_bytes(evidence), 0, matches, {'reproduction': command})
 
     inputs = [(source, python_coverage.UNIT_KIND, python_coverage.RECEIPT_NAME) for source in args.python]
     if args.spectator:
@@ -161,7 +175,7 @@ def produce(args):
     if output.exists() or output.is_symlink():
         raise ValueError(f'coverage output already exists: {output}')
     output = output.resolve()
-    sources = [*args.python, *([args.spectator] if args.spectator else [])]
+    sources = [*args.python, *(path for path in (args.spectator, args.native_p2p) if path)]
     if any(output.is_relative_to(source.resolve()) for source in sources):
         raise ValueError('coverage output must be outside the launcher evidence directories')
 
@@ -205,6 +219,7 @@ def main(argv=None):
     parser.add_argument('--godot', required=True, help='one verified pinned Godot editor')
     parser.add_argument('--seed', type=int, default=1701, help='seed shared by the native receipts')
     parser.add_argument('--native', action='append', default=[], type=Path, help='native launcher receipt JSON (repeatable)')
+    parser.add_argument('--native-p2p', type=Path, help='installed native P2P driver evidence directory')
     parser.add_argument('--python', action='append', default=[], type=Path, help='complete Python unittest evidence directory (repeatable)')
     parser.add_argument('--spectator', type=Path, help='complete spectator model launcher evidence directory')
     parser.add_argument('--cache', type=Path, default=fetch.CACHE, help='cache containing verified source and editor archives')

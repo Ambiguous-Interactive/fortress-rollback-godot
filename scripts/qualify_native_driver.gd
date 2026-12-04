@@ -70,6 +70,7 @@ func _initialize() -> void:
 	if not _qualify(PackedInt32Array([1, 2]), true):
 		quit(1)
 		return
+	print("Native P2P case: ordered_frame_requests")
 	quit(0)
 
 

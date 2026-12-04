@@ -50,16 +50,17 @@ def qualify_driver(binary, addon):
         (project / ".godot/extension_list.cfg").write_text("res://addons/fortress_native/fortress.gdextension\n")
         peer_script = "qualify_native_driver.gd"
         sync_script = "qualify_native_sync.gd"
+        event_script = "qualify_native_p2p_events.gd"
         (project / "scripts").mkdir()
         shutil.copyfile(ROOT / "scripts/native_sync_scenarios.gd", project / "scripts/native_sync_scenarios.gd")
-        for script in (peer_script, sync_script):
+        for script in (peer_script, sync_script, event_script):
             shutil.copyfile(ROOT / "scripts" / script, project / script)
         command = [str(binary), "--headless", "--path", str(project)]
         subprocess.run(command + ["--editor", "--import", "--quit"], check=True, timeout=120)
         peer_command = command + ["--script", peer_script]
         result = subprocess.run(peer_command, capture_output=True, text=True, timeout=60)
         print(result.stdout, end="")
-        if result.returncode != 0:
+        if result.returncode != 0 or result.stderr:
             raise RuntimeError(result.stderr)
         control = subprocess.run(peer_command + ["--", "--wrong-sample"], capture_output=True, text=True, timeout=60)
         if control.returncode != 1 or "incorrect confirmed input at frame 12" not in control.stderr:
@@ -80,10 +81,16 @@ def qualify_driver(binary, addon):
         ]
         if sync_evidence != expected_sync:
             raise RuntimeError(f"incomplete native sync test evidence: {sync_evidence}")
+        events = subprocess.run(command + ["--script", event_script], capture_output=True, text=True, timeout=45)
+        print(events.stdout, end="")
+        if events.returncode != 0 or events.stderr:
+            raise RuntimeError(f"native P2P event test failed: {events.stderr}")
         return {
             "layouts": [line for line in result.stdout.splitlines() if line.startswith("Native driver slots=")],
             "negative_control": diagnostic,
             "sync_test": sync_evidence,
+            "p2p_cases": [line.removeprefix("Native P2P case: ") for line in (result.stdout + events.stdout).splitlines()
+                          if line.startswith("Native P2P case: ")],
         }
 
 
