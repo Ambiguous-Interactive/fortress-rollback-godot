@@ -6,7 +6,7 @@ from browser.webrtc_physical import _ownership, _sender_deliveries
 
 
 def sample(**changes):
-    return {'caller_before': [1, 76], 'caller': [0, 0], 'inbox_before': [2, 260], 'relay_in': [1, 130],
+    return {'caller_before': [1, 76], 'offered': [1, 76], 'caller': [0, 0], 'inbox_before': [2, 260], 'relay_in': [1, 130],
             'coordinator': [0, 0], 'relay_out': [0, 0], 'enqueue_code': 0, 'relay_received': 1,
             'socket_budget': 65534, 'buffered': 0, 'relay_sent': 0, 'wire_overhead': 0, 'send_size': 0,
             'head': '', 'code': 0, 'relay_code': 0, 'period': 'downstream', 'released': False,

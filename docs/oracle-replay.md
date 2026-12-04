@@ -604,12 +604,16 @@ continues carrying original inputs during the mixed-room hold. The healthy
 control sends over the same routes without a socket hold.
 
 The two-seat sender trial separately pauses its own socket reader and queues
-bounded Ping traffic to fill Chromium's real send buffer. It verifies that
-the adapter keeps the refused head until the same bytes can reach its
-recipient. The stock Godot WebSocket limit applies before an engine send
-can terminate the SDK. The launcher requires both labels. Its controls
-reject absent or wrong-seat throttles, erased queue ownership, confirmation
-that stops before the held input, and a retry with altered wire framing.
+bounded Ping traffic to fill Chromium's real send buffer. The sender submits
+three original inputs with a two-packet relay queue. The socket holds the
+relay head and fills the relay queue, so the caller retains its refused batch.
+The caller offers at most two packets per service turn and keeps the rest of
+the peer outbox drain. After release, the witness joins the exact refused
+caller bytes to the same ordered socket sends and recipient deliveries.
+The stock Godot WebSocket limit applies before an engine send can terminate
+the SDK. The launcher requires both labels. Its controls reject absent or
+wrong-seat throttles, erased queue ownership, confirmation that stops before
+the held input, and altered retry bytes or wire framing.
 The validator follows the refused head on each service turn and verifies its
 socket send and addressed receive in order. On failure, the browser harness
 preserves observed socket samples and the exported probe records the phase,
