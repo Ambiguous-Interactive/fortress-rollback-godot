@@ -381,6 +381,7 @@ async function main() {
   if (turnMesh && !['healthy', 'cut', 'watch-disabled'].includes(turnMesh)) throw new Error('unknown online TURN case');
   const diagnostic = process.argv[5];
   const playerCount = relayReconnect || wideMesh || turnMesh ? Number(process.argv[6]) : 2;
+  if (turnMesh && playerCount !== 4) throw new Error('online TURN witness requires exactly four seats');
   if (![2, 4, 8].includes(playerCount)) throw new Error('online witness requires 2, 4 or 8 seats');
   const errors = [];
   const logs = [];

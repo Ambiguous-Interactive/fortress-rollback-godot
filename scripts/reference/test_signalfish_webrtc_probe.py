@@ -121,6 +121,24 @@ def mixed_evidence():
 
 
 class BrowserWebRtcEvidenceControls(unittest.TestCase):
+    def test_turn_witness_clears_every_mode_before_input_preparation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            names = [f'4.3-online-turn-mesh-{mode}{suffix}' for mode in ('healthy', 'cut', 'watch-disabled')
+                     for suffix in ('.log', '-events.log', '-events.log.turn')]
+            for name in names:
+                (out / name).write_text('prior run\n')
+            keep = out / 'unrelated.log'
+            keep.write_text('other tool\n')
+            argv = ['probe', '--online-turn-mesh', '--version', '4.3', '--offline', '--output', directory,
+                    '--server', 'owned-server', '--server-source', 'owned-source', '--build-receipt', 'owned-receipt']
+            with patch.object(sys, 'argv', argv), patch.object(probe.shutil, 'which', return_value='turnserver'), \
+                    patch.object(probe, 'fetch', side_effect=InterruptedError('input preparation')):
+                with self.assertRaisesRegex(InterruptedError, 'input preparation'):
+                    probe.main()
+            self.assertEqual([name for name in names if (out / name).exists()], [])
+            self.assertEqual(keep.read_text(), 'other tool\n')
+
     def test_focused_plan_receipts_cannot_replace_the_full_online_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)

@@ -521,7 +521,8 @@ func _process(_delta: float) -> void:
 		result["turn_queue_bytes"] = lobby.turn_queue_bytes
 		var relay: TurnRelay = lobby.game_match.relay as TurnRelay
 		result["turn_repair"] = relay.repair if relay != null else {}
-		result["received_frames"] = lobby.game_match.peer._core.received_frames()
+		var core: Session = lobby.game_match.peer._core
+		result["received_frames"] = core.received_frames() if core != null else PackedInt32Array()
 		var frame: int = int(JavaScriptBridge.eval("window.fortressTurnMesh.repair?.frame ?? -2"))
 		result["repair_boundary"] = observed.saves.get(frame + 1, "") if observed != null else ""
 	JavaScriptBridge.eval("window.fortressOnline = " + JSON.stringify(result))

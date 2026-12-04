@@ -722,6 +722,10 @@ def main():
                    for label in ('peer-drop-overlap', 'peer-drop-donor-process', 'recording-asymmetric')]
     if args.ice_failure:
         owned_logs.extend(f'{version}-ice-failure{suffix}' for version in versions for suffix in ('.log', '-events.log', '-events.log.turn'))
+    if args.online_turn_mesh:
+        from browser.online_turn_mesh import MODES
+        owned_logs.extend(f'{version}-online-turn-mesh-{mode}{suffix}' for version in versions
+                          for mode in MODES for suffix in ('.log', '-events.log', '-events.log.turn'))
     for name in owned_logs:
         (args.output / name).unlink(missing_ok=True)
     sdk_pin, server_pin = pins['sources']['sdk'], pins['sources']['server']
@@ -802,10 +806,7 @@ def main():
                        online_guide=ROOT / 'docs/online-example.md', integration_guide=ROOT / 'docs/integration.md',
                        online_bridge=ROOT / 'scripts/reference/browser/online_bridge.gd')
         if args.online_turn_mesh:
-            from browser.online_turn_mesh import MODES
             sources['online_turn_validator'] = ROOT / 'scripts/reference/browser/online_turn_mesh.py'
-            owned_logs.extend(f'{version}-online-turn-mesh-{mode}{suffix}' for version in versions
-                              for mode in MODES for suffix in ('.log', '-events.log', '-events.log.turn'))
         online_labels = ('online', 'online-corrupt', 'online-events', 'online-corrupt-events', 'install', 'no-sdk-import',
                          'no-sdk', 'install-sdk', 'sdk-import', 'documented-export')
         if args.relay_reconnect:

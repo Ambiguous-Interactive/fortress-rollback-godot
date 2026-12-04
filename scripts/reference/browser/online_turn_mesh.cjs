@@ -115,6 +115,7 @@ async function runTurnMesh({ pages, socketEndpoint, command, wait, resourceCount
       browser_peers: probe.states(), sockets: probe.socketStates(), terminal_browser: probe.failure };
   }));
   const options = index => ({ endpoint: socketEndpoint, name: 'Player ' + (index + 1), seats: pages.length });
+  await all(page => wait(page, () => window.fortressOnline?.state === 'offline' && window.fortressOnline.received_frames?.length === 0));
   await command(pages[0], 'create', options(0));
   await wait(pages[0], () => window.fortressOnline.state === 'lobby' && window.fortressOnline.room);
   const room = await pages[0].evaluate(() => window.fortressOnline.room);
