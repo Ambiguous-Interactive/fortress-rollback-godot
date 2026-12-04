@@ -52,25 +52,9 @@ the protocol's routine packet interval with room for two silence windows
 and relay progress before disconnect. Pass the same options to
 `configure_replanning_with_options()` when following routing plans.
 
-Drain the peer's outgoing batches only when the previous refused batch is empty:
-
-```gdscript
-var retained: Array[FortressPeerSession.Packet] = []
-
-func service_transport(now_us: int) -> void:
-    if retained.is_empty():
-        retained = peer.drain_outbox()
-    if not retained.is_empty():
-        var accepted: int = fallback.enqueue_batch(retained)
-        if accepted == Fallback.Code.OK:
-            retained.clear()
-        elif accepted != Fallback.Code.BACKPRESSURE:
-            stop_transport(accepted)
-            return
-    var serviced: Fallback.Result = fallback.poll(now_us, next_handshake_token)
-    if serviced.code not in [Fallback.Code.OK, Fallback.Code.BACKPRESSURE]:
-        stop_transport(serviced.code)
-```
+Use the [bounded caller loop](signalfish-relay.md#preserve-output-ownership-during-pressure)
+with `fallback.enqueue_batch()` and `fallback.poll()`. Keep the refused head
+and its suffix at the caller while polling the coordinator.
 
 `enqueue_batch` validates the entire batch before copying it. The accepted packet
 limit is the smaller of the direct and relay limits. Refusal leaves all caller

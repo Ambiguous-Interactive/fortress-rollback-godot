@@ -31,33 +31,15 @@ services the multiplayer peer. Reserve packet consumption for this adapter.
 Assigning the peer to a `MultiplayerAPI`, or calling `get_packet()` elsewhere,
 can steal protocol packets and invalidate the ownership contract.
 
-Retain a drained peer batch until `enqueue_batch()` accepts it in full. This is
-the same ownership rule as the relay adapter:
-
-```gdscript
-var retry_batch: Array[Peer.Packet] = []
-
-func service_direct(now_us: int) -> void:
-    client.poll()
-    mesh.poll()
-    if retry_batch.is_empty():
-        retry_batch = peer.drain_outbox()
-    var accepted: int = direct.enqueue_batch(retry_batch)
-    if accepted == Direct.Code.OK:
-        retry_batch.clear()
-    elif accepted != Direct.Code.BACKPRESSURE:
-        handle_transport_failure(accepted)
-        return
-    var result: Direct.Result = direct.poll(now_us, next_handshake_token)
-    if result.code not in [Direct.Code.OK, Direct.Code.BACKPRESSURE]:
-        handle_transport_failure(result.code)
-```
+Call `client.poll()` and `mesh.poll()`, then use the
+[bounded caller loop](signalfish-relay.md#preserve-output-ownership-during-pressure)
+with `direct.enqueue_batch()` and `direct.poll()`. Use `Direct.Code` and
+`Direct.Result` from the direct adapter.
 
 An outgoing batch larger than the empty queue's packet or byte capacity returns
 `TOO_LARGE`. Split it in order if each packet fits on its own. A fitting batch
 that must wait for current output to drain returns `BACKPRESSURE`.
 
-`Peer` is the `FortressPeerSession` preload from the membership guide.
 `next_handshake_token(from_uuid)` supplies unique owned 16-byte tokens for
 multi-round handshakes; a single-round handshake can omit the callback.
 The callback may return `null` or exactly 16 bytes. Other values latch
