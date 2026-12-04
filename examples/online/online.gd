@@ -369,7 +369,7 @@ func _resume_match() -> void:
 	var code: int = controller.game_match.resume_match()
 	if code == Lobby.Match.Types.Code.OK:
 		_release_gameplay_focus()
-		_replay_notice = "Match resumed. You can finish the replay again."
+		_replay_notice = "Match resumed."
 	else:
 		_replay_notice = "Could not resume match: %s (code %d)." % [Lobby.Match.Types.reason_text(code), code]
 	_update_status()
