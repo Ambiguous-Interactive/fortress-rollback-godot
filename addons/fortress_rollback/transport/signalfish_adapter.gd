@@ -233,11 +233,17 @@ func addressed_binary_revision(client: Object, membership: Membership) -> int:
 	return result.lifetime_revision if result.addressed else -1
 
 
-## Relay queues belong to one attachment. Read the recorded state after SDK getters return.
-func relay_status(client: Object, membership: Membership, observe_sdk: bool = true) -> Dictionary:
-	if observe_sdk:
-		_check_lifetime()
-	var result: Dictionary = _status_snapshot()
+## Relay queues belong to one attachment. Observe the SDK before reporting its state.
+func relay_status(client: Object, membership: Membership) -> Dictionary:
+	return _relay_status(client, membership, status())
+
+
+## Check the binding after a synchronous SDK call without invoking another getter.
+func recorded_relay_status(client: Object, membership: Membership) -> Dictionary:
+	return _relay_status(client, membership, _status_snapshot())
+
+
+func _relay_status(client: Object, membership: Membership, result: Dictionary) -> Dictionary:
 	var bound: bool = _client != null and _client.get_ref() == client and _membership == membership
 	result["attachment_revision"] = _attachment_revision if bound else -1
 	result["addressed"] = result.attachment_revision >= 0 and not _addressed_peers.is_empty()

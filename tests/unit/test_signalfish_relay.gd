@@ -63,13 +63,13 @@ func run_case(name: String, context: RefCounted) -> void:
 	context.finish()
 
 
-func _build(context: RefCounted, max_received_bytes: int = 1048576, socket_budget: int = 1024) -> Dictionary:
+func _build(context: RefCounted, max_received_bytes: int = 1048576, socket_budget: int = 1024, member_adapter: Adapter = null) -> Dictionary:
 	var fixture: RefCounted = Fixtures.new()
 	var membership: Membership = fixture._membership(context, U, PackedStringArray([U, V]))
 	var peer: Peer = fixture._peer(context, membership)
 	var client: Client = Client.new()
 	var mesh: Fixtures.FakeMesh = Fixtures.FakeMesh.new()
-	var adapter: Adapter = Adapter.new()
+	var adapter: Adapter = member_adapter if member_adapter != null else Adapter.new()
 	context.equal(adapter.attach(client, mesh, membership), OK, "relay plan attachment")
 	var plan: Fixtures.Plan = Fixtures.Plan.new()
 	plan.data.topology = "relay"
@@ -333,6 +333,7 @@ func _fences(context: RefCounted) -> void:
 	context.equal(fixture.client.sent.size(), 0, "no SDK send after lifecycle fence")
 	_destroy(fixture)
 	_reattachment_fences(context)
+	_custom_adapter(context)
 
 
 func _reattachment_fences(context: RefCounted) -> void:
@@ -387,6 +388,39 @@ func _reattachment_fences(context: RefCounted) -> void:
 			unbound_relay.detach()
 			unbound_client.free()
 			_destroy(fixture)
+
+
+func _custom_adapter(context: RefCounted) -> void:
+	var adapter: ReceivingAdapter = ReceivingAdapter.new()
+	var fixture: Dictionary = _build(context, 1048576, 1024, adapter)
+	var payload: PackedByteArray = PackedByteArray([21])
+	var bytes: PackedByteArray = Envelope.encode(fixture.membership.handshake_message().session_id, V, U, payload)
+	fixture.client.game_data_binary_received.emit(V, 1, bytes)
+	var result: Relay.Result = fixture.relay.poll(0)
+	context.equal(result.code, Relay.Code.OK, "legacy adapter status can serve the relay")
+	context.equal(result.received, 1, "the derived adapter accepts the packet")
+	context.equal(adapter.observed_payload, payload, "the relay calls the derived receiver")
+	context.equal(adapter.status_observed, true, "relay status still invokes the public status override")
+	_destroy(fixture)
+
+
+class ReceivingAdapter:
+	extends Adapter
+	var status_observed: bool = false
+	var observed_payload: PackedByteArray
+
+	func status() -> Dictionary:
+		status_observed = true
+		return super.status()
+
+	func relay_status(client: Object, membership: Membership) -> Dictionary:
+		var data: Dictionary = super.relay_status(client, membership)
+		data.erase("attachment_revision")
+		return data
+
+	func receive_relay(_peer: Peer, packet: PackedByteArray, _from: String, _now_us: int, _next_token: Variant = null) -> int:
+		observed_payload = packet.duplicate()
+		return I.Code.OK
 
 
 func _overflow(context: RefCounted) -> void:

@@ -117,7 +117,7 @@ func _configure(client: Object, sdk_config: Object, protocol_info: Object, membe
 	var negotiated: bool = capability is bool and capability
 	var can_address: bool = negotiated and client.has_method("send_game_data_binary_to")
 	var tracks_addressed_plan: bool = can_address and adapter.follows_transport_plans()
-	var state: Dictionary = adapter.relay_status(client, membership)
+	var state: Dictionary = _adapter_status(adapter, client, membership, true)
 	if _client != null or not is_instance_valid(client) or state.attachment_revision < 0:
 		return Code.WRONG_STATE
 	var revision: int = state.lifetime_revision if can_address and not tracks_addressed_plan and state.addressed else -1
@@ -198,6 +198,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 		return Types.Result.new(Code.INVALID_ARGUMENT)
 	_busy = true
 	var result: Types.Result = Types.Result.new()
+	var use_default_peer_delivery: bool = _peer != null and _adapter.get_script() == Adapter
 	for _index: int in mini(_options.max_receives_per_poll, _received.size()):
 		var incoming: Incoming = _received[0]
 		if _peer != null and not _receive_token_ready:
@@ -215,14 +216,16 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 		result.code = _gate()
 		if result.code != Code.OK:
 			break
-		if _peer != null:
+		if use_default_peer_delivery:
 			result.peer_code = _membership.receive(_peer, incoming.payload, incoming.sender, now_us, _receive_token)
-		else:
+		elif _peer == null:
 			result.peer_code = _receive_packet.call(incoming.sender, incoming.payload.duplicate())
+		else:
+			result.peer_code = _adapter.receive_relay(_peer, incoming.payload, incoming.sender, now_us, _receive_token)
 		if result.peer_code == I.Code.OK:
 			_consume_incoming()
 			result.received += 1
-		result.code = _gate(_peer == null)
+		result.code = _gate(not use_default_peer_delivery)
 		if result.code != Code.OK:
 			break
 		if result.peer_code == I.Code.OK:
@@ -433,7 +436,7 @@ func _gate(observe_sdk: bool = true) -> int:
 		return Code.INCOMPATIBLE_MODE
 	if observe_sdk and (not _raw_mode(config) or config.get("max_inbound_packets_per_poll") > 4096):
 		return Code.INCOMPATIBLE_MODE
-	var state: Dictionary = adapter.relay_status(client, _membership, observe_sdk)
+	var state: Dictionary = _adapter_status(adapter, client, _membership, observe_sdk)
 	if _client != binding:
 		return Code.WRONG_STATE
 	if _failure != Code.OK:
@@ -445,6 +448,17 @@ func _gate(observe_sdk: bool = true) -> int:
 		return Code.WRONG_STATE
 	_addressed_active = _addressed_revision >= 0 or (_tracks_addressed_plan and state.addressed)
 	return Code.OK
+
+
+static func _adapter_status(adapter: Adapter, client: Object, membership: Membership, observe_sdk: bool) -> Dictionary:
+	if not observe_sdk:
+		return adapter.recorded_relay_status(client, membership)
+	var state: Dictionary = adapter.relay_status(client, membership)
+	if adapter.get_script() != Adapter:
+		# A derived adapter can return the original status shape without the attachment stamp.
+		state = state.duplicate()
+		state["attachment_revision"] = adapter.recorded_relay_status(client, membership).attachment_revision
+	return state
 
 
 func _reject(code: int) -> void:
