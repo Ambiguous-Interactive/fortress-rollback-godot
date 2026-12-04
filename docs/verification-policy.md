@@ -255,8 +255,8 @@ relay at 2, 4 and 8 seats, plus the four-seat fallback and lifecycle cases.
 Require actual original confirmed inputs, byte-identical canonical state,
 observed route changes, and clean teardown or the expected terminal result.
 Keep physical Safari, signed mobile exports, and advanced native parity
-separately gated. The [migration contract](native-backend-migration.md)
-records the existing compatibility boundaries.
+separately gated. The [launch contract](native-launch-contract.md) maps each
+candidate surface, archive and compatibility path to its evidence or gate.
 
 ## Release checklist
 
