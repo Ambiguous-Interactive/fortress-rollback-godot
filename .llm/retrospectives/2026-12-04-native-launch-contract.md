@@ -2,9 +2,8 @@
 
 ## Work under review
 
-Launch queue pilot session 1 selected #669 from #44. Main Gate
-[47437099211](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47437099211)
-passed, the open PR list was empty, and the issue's blocked-by list was empty.
+Launch queue pilot session 1 selected #669 from #44. Main Gate run
+`47437099211` passed. There were no open PRs, and #669 had no prerequisites.
 The baseline migration guide had separate API and compatibility notes.
 It lacked a single map from roadmap and package requirements to dispositions.
 
