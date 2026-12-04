@@ -4,9 +4,11 @@ from copy import deepcopy
 import hashlib
 import json
 from functools import partial
+import os
 from pathlib import Path
 import subprocess
 import sys
+from time import monotonic_ns
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'reference'))
 from fetch import ROOT, CACHE, digest, load_manifest, sources
@@ -659,8 +661,13 @@ def main(wrap_only=False):
 
 
 def run(args, wrap_only, artifact=None):
+    started = monotonic_ns()
     args.output.mkdir(parents=True, exist_ok=True)
     receipt = args.output / 'receipt.json'; receipt.unlink(missing_ok=True)
+    include_pressure = not wrap_only and args.wide_pressure
+    timing_path = args.output / 'pressure-timing.json'
+    if include_pressure:
+        timing_path.unlink(missing_ok=True)
     failure_receipt = args.output / 'failure-control.json'
     control = not wrap_only and args.confirmed_prefix_control
     if control:
@@ -699,7 +706,6 @@ def run(args, wrap_only, artifact=None):
     mesh_part = None if wrap_only else args.mesh_only
     seed = None if wrap_only else args.seed
     include_fleet = not wrap_only and args.fleet
-    include_pressure = not wrap_only and args.wide_pressure
     needs_planner = include_fleet or include_pressure
     if seed is not None:
         name = f'mesh_{args.players}_mixed_fault_wrap'
@@ -723,7 +729,8 @@ def run(args, wrap_only, artifact=None):
         if include_fleet:
             fleet_evidence = p2p_fleet.qualify(binary, fleet_binary, engine, trees['fortress'], source_revision, args.output)
         else:
-            fleet_evidence = {'wide_pressure': p2p_wide_pressure.qualify(binary, fleet_binary, engine, source_revision, args.output, args.case_jobs)}
+            pressure_evidence, pressure_timing = p2p_wide_pressure.qualify(binary, fleet_binary, engine, source_revision, args.output, args.case_jobs)
+            fleet_evidence = {'wide_pressure': pressure_evidence}
         evidence.append(dict(fleet_evidence, planner_identity=fleet_identity, planner_features=['fleet-oracle']))
     if artifact is not None:
         if control:
@@ -747,6 +754,7 @@ def run(args, wrap_only, artifact=None):
         json.loads((args.output / 'mesh_2_delay_0-source.json').read_text()),
         json.loads((args.output / 'mesh_2_delay_0-actual.json').read_text()), args.output, source_revision=source_revision) if 'mesh_2_delay_0' in cases else []
     process_evidence.extend(p2p_lifecycle_controls.process_controls(binary, engine, cases, args.output, source_revision=source_revision))
+    receipt_started = monotonic_ns()
     require_unchanged('local source inventory', hashes, {str(p.relative_to(ROOT)): digest(p) for p in sorted(source_files())})
     require_unchanged('upstream source inventory', upstream_hashes, upstream_inventory(trees['fortress']))
     require_unchanged('Godot executable', engine_identity, executable_identity(engine))
@@ -774,6 +782,17 @@ def run(args, wrap_only, artifact=None):
     if include_fleet:
         p2p_fleet.report(evidence[0])
     if include_pressure:
+        finished = monotonic_ns()
+        runner_keys = ('RUNNER_OS', 'RUNNER_ARCH', 'ImageOS', 'ImageVersion', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_JOB')
+        timing = {
+            'format': 1, 'argv': [sys.executable, *sys.argv], 'commit': identity['commit'], 'engine': engine_version.strip(),
+            'runner': {key: os.environ[key] for key in runner_keys if key in os.environ}, 'case_jobs': args.case_jobs,
+            'receipt_sha256': digest(publication), 'launcher_wall_us': (finished - started) // 1000,
+            'receipt_generation_us': (finished - receipt_started) // 1000, 'qualification': pressure_timing,
+        }
+        temporary_timing_path = timing_path.with_suffix('.json.tmp')
+        temporary_timing_path.write_text(json.dumps(timing, indent=2) + '\n', encoding='utf-8')
+        temporary_timing_path.replace(timing_path)
         p2p_wide_pressure.report(evidence[0]['wide_pressure'])
     if control:
         print(f'Confirmed-prefix failure control: {evidence[0]["diagnostic"]}', file=sys.stderr, flush=True)
