@@ -613,7 +613,7 @@ func _fail(reason: String) -> void:
 	state = "failed"
 	message = reason + " Leave, then create or join a fresh room."
 	_cleanup_pending = true
-	game_match.detach(keep_mesh)
+	game_match.detach_for_protocol_failure(keep_mesh)
 	if client == null:
 		return
 	if keep_mesh:

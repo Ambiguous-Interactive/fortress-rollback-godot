@@ -337,11 +337,14 @@ func poll_protocol_time(now_us: int) -> bool:
 		return false
 	if now_us < 0 or now_us < _last_now:
 		failure = "Invalid clock or input. Leave and create a new room."
+		_interrupt_replay_capture(Types.Code.INVALID_TIME)
 		return false
 	_last_now = now_us
 	_is_servicing = true
 	var healthy: bool = _native_sync_is_live(now_us) if driver.uses_native_backend() else _poll_protocol(now_us)
 	_is_servicing = false
+	if not healthy and not failure.is_empty():
+		_interrupt_replay_capture(Types.Code.PROTOCOL_FAILED)
 	return healthy
 
 
@@ -352,6 +355,8 @@ func tick(now_us: int, buttons: int) -> void:
 	_is_servicing = true
 	_tick(now_us, buttons)
 	_is_servicing = false
+	if not failure.is_empty():
+		_interrupt_replay_capture(Types.Code.PROTOCOL_FAILED)
 
 
 func _tick(now_us: int, buttons: int) -> void:
@@ -427,7 +432,7 @@ func finish_replay() -> int:
 
 
 func _finish_replay_boundary(now_us: int) -> void:
-	if replay_captured or replay_capture_code not in [Types.Code.PREDICTION_STALL, Types.Code.NETWORK_BACKPRESSURE]:
+	if not _replay_capture_pending():
 		return
 	var recovered: Driver.StepResult = peer.recover(now_us)
 	if not has_started:
@@ -546,7 +551,23 @@ func _stopped_text(prefix: String, text: String, code: int) -> String:
 	return "%s: %s (code %d). Leave and create a new room." % [prefix, text, code]
 
 
+func _replay_capture_pending() -> bool:
+	return replay_finishing and replay_capture_code in [Types.Code.PREDICTION_STALL, Types.Code.NETWORK_BACKPRESSURE]
+
+
+func _interrupt_replay_capture(code: int) -> void:
+	if _replay_capture_pending():
+		var state: Types.Status = peer.status()
+		replay_capture_code = state.reason if state.lifecycle == Types.Lifecycle.TERMINATED else code
+
+
+func detach_for_protocol_failure(retain_room_mesh: bool) -> void:
+	_interrupt_replay_capture(Types.Code.PROTOCOL_FAILED)
+	detach(retain_room_mesh)
+
+
 func detach(retain_room_mesh: bool = false) -> void:
+	_interrupt_replay_capture(Types.Code.TERMINATED)
 	_revision += 1
 	has_started = false
 	if driver.uses_native_backend():

@@ -8,7 +8,7 @@ const Replay = preload("res://addons/fortress_rollback/core/replay.gd")
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["consent", "capture", "replay", "replay_stall", "replay_finish", "replay_finish_empty", "replay_finish_synchronizing"])
+	return PackedStringArray(["consent", "capture", "replay", "replay_stall", "replay_finish", "replay_finish_empty", "replay_finish_synchronizing", "replay_finish_interrupted"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -118,6 +118,9 @@ func _replay(context: RefCounted, mode: String) -> void:
 		for fixture: Dictionary in fixtures:
 			fixture.driver.tick(frame * 16667, Fixture.Simulation.RIGHT)
 		helper._deliver(fixtures)
+	if mode == "replay_finish_interrupted":
+		_interrupted_finish(context, fixtures)
+		return
 	if mode == "replay_finish":
 		var ending: Match = fixtures[1].driver
 		var boundary: int = ending.peer.status().current_frame
@@ -246,3 +249,27 @@ func _empty_finish(context: RefCounted, fixtures: Array[Dictionary], helper: Ref
 		fixture.mesh.free()
 		fixture.client.free()
 	node.free()
+
+
+# Value: protects=terminal final-capture result and prior confirmed download; fails_when=route failure leaves capture pending; seam=active peer teardown
+func _interrupted_finish(context: RefCounted, fixtures: Array[Dictionary]) -> void:
+	for index: int in fixtures.size():
+		var fixture: Dictionary = fixtures[index]
+		var game: Match = fixture.driver
+		var original: PackedByteArray = game.peer.replay().to_bytes()
+		context.equal(game.peer.replay().frame_count() > 0, true, "control has a confirmed recording")
+		context.equal(game.finish_replay(), Match.Types.Code.OK, "queue final capture")
+		if index == 0:
+			game.adapter.detach()
+			game.tick(100 * 16667, Fixture.Simulation.LEFT)
+			context.equal(game.failure.is_empty(), false, "route failure stops service")
+		else:
+			game.detach()
+		var expected: int = Match.Types.Code.PROTOCOL_FAILED if index == 0 else Match.Types.Code.TERMINATED
+		context.equal(game.replay_capture_code, expected, "terminal outcome replaces pending capture")
+		context.equal(game.replay_captured, false, "interruption cannot manufacture final evidence")
+		context.equal(game.peer.replay().to_bytes(), original, "confirmed recording remains downloadable")
+		game.detach()
+		context.equal(game.replay_capture_code, expected, "cleanup preserves first capture outcome")
+		fixture.mesh.free()
+		fixture.client.free()
