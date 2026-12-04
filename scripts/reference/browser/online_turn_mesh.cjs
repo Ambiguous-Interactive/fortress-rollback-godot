@@ -141,7 +141,16 @@ async function runTurnMesh({ pages, socketEndpoint, command, wait, resourceCount
     return repair && game.repair_boundary && game.confirmed < repair.frame && game.received_frames[slot] < repair.frame
       && game.mesh_observation.predicted_inputs[slot] >= repair.frame;
   }, 5000, players[1].slot);
-  const routes = await all(page => page.evaluate(() => window.fortressTurnMesh.routes()));
+  const routes = await all(async page => {
+    await wait(page, async () => {
+      const probe = window.fortressTurnMesh;
+      const sample = await probe.routes();
+      if (Object.keys(sample).length !== 3 || Object.values(sample).some(route => route.state !== 'succeeded')) return false;
+      probe.selectedRoutes = sample;
+      return true;
+    }, 500);
+    return page.evaluate(() => window.fortressTurnMesh.selectedRoutes);
+  });
   for (const [index, player] of players.entries()) {
     if (Object.keys(routes[index]).length !== 3) throw new Error('incomplete ICE pair inventory');
     for (const [otherIndex, other] of players.entries()) {
