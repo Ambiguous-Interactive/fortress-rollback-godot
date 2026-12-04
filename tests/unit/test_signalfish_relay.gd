@@ -931,7 +931,7 @@ func _send_lifetime_getters(context: RefCounted) -> void:
 
 # Value: protects=single setup owner; fails_when=an SDK getter starts a second binding or resurrects a canceled one; seam=public configuration
 func _setup_ownership(context: RefCounted) -> void:
-	for mode: String in ["continue", "cancel", "adapter_detach", "limit_changed"]:
+	for mode: String in ["continue", "cancel", "adapter_detach", "limit_changed", "late_limit_changed", "format_getter"]:
 		var cancel: bool = mode != "continue"
 		var fixture: Dictionary = _build(context)
 		var relay: Relay = fixture.relay
@@ -947,8 +947,18 @@ func _setup_ownership(context: RefCounted) -> void:
 			fixture.info.on_outbound_limit = fixture.adapter.detach
 		elif mode == "limit_changed":
 			fixture.info.on_outbound_limit = func() -> void: fixture.config.max_inbound_frame_bytes = 1
+		elif mode in ["late_limit_changed", "format_getter"]:
+			var lower_limit: Callable = func() -> void: fixture.config.max_inbound_frame_bytes = 1
+			fixture.info.on_outbound_limit = func() -> void:
+				if mode == "format_getter":
+					fixture.config.on_format = func() -> void: fixture.config.on_buffered_limit = lower_limit
+				else:
+					fixture.config.on_buffered_limit = lower_limit
 		var code: int = relay.configure(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, fixture.peer, options)
-		context.equal(code, Relay.Code.WRONG_STATE if cancel else Relay.Code.OK, "only a live outer setup commits")
+		var expected: int = Relay.Code.OK
+		if cancel:
+			expected = Relay.Code.TOO_LARGE if mode == "limit_changed" else Relay.Code.WRONG_STATE
+		context.equal(code, expected, "only a live outer setup with sufficient limits commits")
 		context.equal(fixture.client.get_signal_connection_list("game_data_binary_received").size(), 0 if cancel else 1, "only a committed binding connects ingress")
 		if mode == "adapter_detach":
 			context.equal(fixture.adapter.attach(fixture.client, fixture.mesh, fixture.membership), OK, "fresh adapter attachment")
@@ -957,7 +967,7 @@ func _setup_ownership(context: RefCounted) -> void:
 			plan.data.transport = "relay"
 			plan.data.peers.clear()
 			fixture.client.session_plan.emit(plan)
-		if mode == "limit_changed":
+		if mode in ["limit_changed", "late_limit_changed", "format_getter"]:
 			fixture.config.max_inbound_frame_bytes = 4096
 		if cancel:
 			var retry: int = relay.configure(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, fixture.peer, options)
@@ -1035,7 +1045,14 @@ class Transport:
 
 class SDKConfig:
 	extends RefCounted
-	var game_data_format: String = "message_pack"
+	var on_format: Callable
+	var game_data_format: String = "message_pack":
+		get:
+			if on_format.is_valid():
+				var callback: Callable = on_format
+				on_format = Callable()
+				callback.call()
+			return game_data_format
 	var decode_msgpack_payloads: bool = false
 	var max_inbound_packets_per_poll: int = 2
 	var on_buffered_limit: Callable

@@ -14,4 +14,11 @@ in each fresh run, covering the replay example and both relay suites at seed
 1701. The spectator fairness case now measures the coalesced pending occupancy.
 The existing release prerequisites in the [plan](../../PLAN.md) still apply.
 
+Hosted review supplied two additional controls. The replay case reported pending
+codes 3 and 22 when the peer terminated with either reason. It now reports
+TERMINATED and leaves the peer reason available. A ProtocolInfo getter armed a
+configuration write in the final limit scan. The stale mixed observation returned
+OK and installed an observer. Both observations now run after the SDK and adapter
+reads. The setup case rejects the change and verifies a successful fresh retry.
+
 Outcome is `findings-acted`.

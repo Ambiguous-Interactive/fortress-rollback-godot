@@ -117,9 +117,6 @@ func _bind(client: Object, sdk_config: Object, protocol_info: Object, membership
 	var version: Variant = protocol_info.get("protocol_version")
 	if not version is int or version < 3 or "message_pack" not in data.game_data_formats or not _raw_mode(sdk_config):
 		return Code.INCOMPATIBLE_MODE
-	var limits: Dictionary = _sdk_limits(sdk_config)
-	if limits.is_empty():
-		return Code.INVALID_ARGUMENT
 	var server_limit: Variant = protocol_info.get("max_outbound_message_size")
 	if _detach_requested or not is_instance_valid(client) or not is_instance_valid(sdk_config):
 		return Code.WRONG_STATE
@@ -136,7 +133,13 @@ func _bind(client: Object, sdk_config: Object, protocol_info: Object, membership
 	if _detach_requested or not is_instance_valid(client) or not is_instance_valid(sdk_config) or attachment < 0 or state.attachment_revision != attachment:
 		return Code.WRONG_STATE
 	var observed_revision: int = adapter.recorded_lifetime_revision()
-	if not _raw_mode(sdk_config) or _sdk_limits(sdk_config) != limits or _detach_requested or not is_instance_valid(client) \
+	if not _raw_mode(sdk_config):
+		return Code.WRONG_STATE
+	# Take consecutive limit observations after the other SDK reads.
+	var limits: Dictionary = _sdk_limits(sdk_config)
+	if limits.is_empty():
+		return Code.INVALID_ARGUMENT
+	if _sdk_limits(sdk_config) != limits or _detach_requested or not is_instance_valid(client) \
 		or adapter.recorded_lifetime_revision() != observed_revision:
 		return Code.WRONG_STATE
 	var revision: int = state.lifetime_revision if can_address and not tracks_addressed_plan and state.addressed else -1

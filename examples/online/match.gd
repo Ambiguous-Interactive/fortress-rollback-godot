@@ -26,6 +26,7 @@ const NATIVE_SYNC_TIMEOUT_US: int = 30000000
 ## Frames a suggestion stays on offer. Latency can recover, and a raise cannot be undone.
 const SUGGESTION_FRAMES: int = 600
 const REPLAY_FRAMES: int = 36000
+const REPLAY_RETRY_CODES: Array[int] = [Types.Code.PREDICTION_STALL, Types.Code.NETWORK_BACKPRESSURE]
 ## Bounded service rounds per tick. The batch stops early once the transport is idle.
 const SERVICE_ROUNDS: int = 8
 const DIRECT_SILENCE_US: int = 600000
@@ -437,12 +438,14 @@ func _finish_replay_boundary(now_us: int) -> void:
 	var recovered: Driver.StepResult = peer.recover(now_us)
 	if not has_started:
 		return
-	replay_capture_code = recovered.code
-	if recovered.code == Types.Code.OK:
-		replay_capture_code = peer.capture_replay_boundary().code
+	var code: int = recovered.code
+	if code == Types.Code.OK:
+		code = peer.capture_replay_boundary().code
 		if not has_started:
 			return
-		replay_captured = replay_capture_code == Types.Code.OK
+	replay_capture_code = code
+	if recovered.code == Types.Code.OK:
+		replay_captured = code == Types.Code.OK
 		has_recorded_replay = has_recorded_replay or replay_captured or (peer.replay() != null and peer.replay().frame_count() > 0)
 	if peer.status().lifecycle == Types.Lifecycle.TERMINATED:
 		failure = "Final replay state could not be captured: %s (code %d). Download the available replay before leaving." % [
@@ -552,13 +555,13 @@ func _stopped_text(prefix: String, text: String, code: int) -> String:
 
 
 func _replay_capture_pending() -> bool:
-	return replay_finishing and replay_capture_code in [Types.Code.PREDICTION_STALL, Types.Code.NETWORK_BACKPRESSURE]
+	return replay_finishing and replay_capture_code in REPLAY_RETRY_CODES
 
 
 func _interrupt_replay_capture(code: int) -> void:
 	if _replay_capture_pending():
 		var state: Types.Status = peer.status()
-		replay_capture_code = state.reason if state.lifecycle == Types.Lifecycle.TERMINATED else code
+		replay_capture_code = state.reason if state.lifecycle == Types.Lifecycle.TERMINATED and state.reason not in REPLAY_RETRY_CODES else code
 
 
 func detach_for_protocol_failure(retain_room_mesh: bool) -> void:
