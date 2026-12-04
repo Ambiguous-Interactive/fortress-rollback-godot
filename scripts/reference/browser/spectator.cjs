@@ -475,6 +475,12 @@ async function run(failureSignal,registerGuard,runtime,write=output=>process.std
 }
 
 async function exerciseGap(host,remote,viewer,wait){
+  for(const frame of [0,1,2]){
+    const holding=await wait(()=>viewer.waitForFunction(expected=>window.fortressHoldKeepaliveFrame===expected
+      || window.fortressSpectatorResult,frame,{timeout:15000}));
+    if(await holding.jsonValue()!==true) throw Error('Viewer did not reach keepalive probe boundary '+frame+'.');
+    await wait(()=>host.evaluate(expected=>{window.fortressSendKeepaliveFrame=expected;},frame));
+  }
   const gap=await wait(()=>viewer.waitForFunction(()=>window.fortressGapWaiting || window.fortressSpectatorResult,null,{timeout:30000}));
   if(await gap.jsonValue()!==true) throw Error('Viewer did not reach the authenticated tail gap.');
   const row=await wait(()=>host.evaluate(()=>window.fortressHeldTailRow));

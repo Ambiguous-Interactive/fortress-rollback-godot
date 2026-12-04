@@ -1,5 +1,6 @@
 """Regression controls for the exported spectator lifecycle receipt."""
 import copy
+from hashlib import sha256
 import json
 from pathlib import Path
 import tempfile
@@ -9,7 +10,7 @@ import unittest
 from unittest import mock
 
 from spectator_browser import _execute, BrowserFailure, owned_process, validate_lifecycle
-from spectator_lifecycle import validate_boundaries
+from spectator_lifecycle import canonical, signed_packet, validate_boundaries
 
 
 def uuid(value):
@@ -17,11 +18,29 @@ def uuid(value):
 
 
 def observations():
-    digest = '12' * 32
-    old = {'room': uuid(1), 'host': uuid(2), 'viewer': uuid(3), 'identity': 'ab' * 32, 'key': 'ac' * 32}
+    old = {'room': uuid(1), 'host': uuid(2), 'viewer': uuid(3), 'identity': 'ab' * 32, 'key': 'ac' * 32, 'digest': '12' * 16}
     fresh = {'room': uuid(5), 'host': uuid(6), 'viewer': uuid(7), 'identity': 'ad' * 32, 'key': 'ae' * 32}
     first, second = (SimpleNamespace(admission=admission, received=1, done=done)
                      for admission, done in [(old, None), (fresh, {'complete': True})])
+    keepalive = signed_packet(old, 3, 0)
+    probes, sends = [], []
+    for frame, repeats, samples in [(0, 1, b'\x01\x01'), (1, 4, b'\x04\x08'), (44, 4, b'\x05\x05')]:
+        row = signed_packet(old, 1, frame, samples + b'\x01\x01')
+        carriers = [row, *([keepalive] * repeats)]
+        sends.append({'confirmed_frame': 47 if frame == 44 else 1, 'carriers': carriers})
+        held = {'sender': old['host'], 'carriers': carriers.copy(), 'retained': [keepalive, row], 'queued': 2, 'queued_bytes': 164}
+        if frame == 44:
+            expiry_queue = {**held, 'frame': 42, 'state': canonical(42), 'frontier': 43, 'liveness_us': 25}
+            digest = sha256(bytes.fromhex(row)).hexdigest()
+            continue
+        release = 15 + frame
+        probes.append({
+            **held, 'frame': 0, 'state': canonical(0), 'frontier': frame - 1, 'liveness_us': release - 1,
+            'liveness_before_us': release - 1, 'release_us': release, 'released': 2, 'release_code': 0, 'release_peer_code': 0,
+            'after': {'retained': [], 'queued': 0, 'queued_bytes': 0, 'frontier': frame, 'frame': 0, 'liveness_us': release, 'state': canonical(0)},
+            'playback': {'frame': frame + 1, 'state': canonical(frame + 1),
+                         'samples': [{'code': 0, 'bytes': f'{value:02x}', 'status': 1} for value in samples]},
+        })
     expired = {
         'donePostCount': 0, 'viewerSocketClosed': True, 'result': {
             'passed': True, 'room': old['room'], 'viewer': old['viewer'], 'selected_host': old['host'], 'viewer_seated': False,
@@ -30,6 +49,7 @@ def observations():
             'tail_gap': {'end_frame': 48, 'missing_frame': 44, 'input_closed': False, 'liveness_time_us': 25},
             'foreign': {'sender': uuid(4), 'sha256': digest, 'receive_code': 5, 'queued': 0, 'liveness_us': 25},
             'late': {'sender': old['host'], 'sha256': digest, 'receive_code': 0, 'queued': 1, 'liveness_us': 25},
+            'keepalive_probes': probes, 'expiry_queue': expiry_queue, 'queued_after_expiry': 0,
         }
     }
     restarted = {
@@ -40,7 +60,7 @@ def observations():
             }
         }
     }
-    seats = {'host': {'tail_frame': 44, 'tail_sha256': digest, 'host_rollbacks': 47}, 'remote': {'player_uuid': uuid(4)}}
+    seats = {'host': {'tail_frame': 44, 'tail_sha256': digest, 'host_rollbacks': 47, 'keepalive_sends': sends}, 'remote': {'player_uuid': uuid(4)}}
     fresh_seats = {'host': {}, 'remote': {'player_uuid': uuid(8)}}
     return expired, restarted, seats, fresh_seats, first, second
 
@@ -68,6 +88,15 @@ class LifecycleTest(unittest.TestCase):
             (0, ['result', 'late', 'queued'], 0, 'queued at expiry'),
             (0, ['result', 'late', 'sha256'], '34' * 32, 'queued at expiry'),
             (0, ['result', 'accepted_at_expiry'], 1, 'exact expiry'),
+            (0, ['result', 'keepalive_probes', 0, 'carriers'], [], 'single keepalive received carriers'),
+            (0, ['result', 'keepalive_probes', 1, 'carriers', 4], 'ab' * 80, 'keepalive burst received carriers'),
+            (0, ['result', 'keepalive_probes', 1, 'retained', 0], 'ab' * 80, 'keepalive burst retained FIFO'),
+            (0, ['result', 'keepalive_probes', 1, 'queued'], 5, 'keepalive burst retained FIFO'),
+            (0, ['result', 'keepalive_probes', 1, 'playback', 'samples', 0, 'bytes'], 'ff', 'keepalive burst original confirmed inputs'),
+            (0, ['result', 'keepalive_probes', 1, 'playback', 'state'], '00' * 24, 'keepalive burst canonical playback'),
+            (0, ['result', 'expiry_queue', 'liveness_us'], 26, 'keepalive burst at expiry original liveness'),
+            (0, ['result', 'queued_after_expiry'], 1, 'keepalive burst at expiry discarded ingress'),
+            (2, ['host', 'keepalive_sends', 1, 'confirmed_frame'], 0, 'keepalive burst lacks hosted confirmation'),
             (1, ['result', 'stale_wire', 'receive_code'], 0, 'retired bytes rejected'),
             (1, ['result', 'stale_wire', 'liveness_us'], 61, 'retired row refreshed'),
             (3, ['remote', 'player_uuid'], uuid(3), 'independently authorized lifetime'),

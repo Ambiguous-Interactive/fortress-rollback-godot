@@ -6,6 +6,7 @@ const Host = preload("res://addons/fortress_rollback/transport/signalfish_specta
 const Envelope = preload("res://addons/fortress_rollback/transport/signalfish_relay_envelope.gd")
 const REMOTE_LAG: int = 3
 const GAP_FRAME: int = 44
+const KEEPALIVE_BURST: int = 4
 
 
 # Refuse the first packet for each lane. Both retries use the real socket.
@@ -16,6 +17,9 @@ class RefusingHost:
 	var hold_tail: bool = false
 	var status_control_key: PackedByteArray
 	var held_tail: PackedByteArray
+	# -2 restores normal publication. -1 holds every row while the viewer arms.
+	var probe_frame: int = -2
+	var probe_row: PackedByteArray
 
 	func send_game_data_binary(bytes: PackedByteArray) -> Error:
 		var lane: String = ""
@@ -23,10 +27,16 @@ class RefusingHost:
 			lane = "seated"
 		elif bytes.size() >= Stream.HEADER_BYTES and bytes.slice(0, 4) == "FRGS".to_ascii_buffer() and bytes[5] == Stream.ROW:
 			lane = "spectator"
+			if probe_frame >= -1:
+				if bytes.decode_u32(60) > probe_frame:
+					return ERR_BUSY
+				probe_row = bytes.duplicate()
 			if hold_tail and bytes.decode_u32(60) == GAP_FRAME:
 				held_tail = bytes.duplicate()
 				_show_held_tail()
 				return OK
+		elif probe_frame >= -1 and bytes.size() == Stream.HEADER_BYTES and bytes[5] == Stream.KEEPALIVE:
+			return ERR_BUSY
 		if lane == "spectator" and not status_control_key.is_empty():
 			var edited: PackedByteArray = bytes.slice(0, Stream.HEADER_BYTES - Stream.TAG_BYTES)
 			var body: PackedByteArray = bytes.slice(Stream.HEADER_BYTES)
@@ -46,12 +56,12 @@ class RefusingHost:
 		if code == OK:
 			retried[lane] = bytes.duplicate()
 		return code
+
 	func _show_held_tail() -> void:
 		JavaScriptBridge.eval("window.fortressHeldTailRow=" + JSON.stringify(held_tail.hex_encode()))
 
-	func send_witness_row(packet: PackedByteArray) -> Error:
+	func send_witness_packet(packet: PackedByteArray) -> Error:
 		return super.send_game_data_binary(packet)
-
 
 	func verified_retries() -> bool:
 		return refused.size() == 2 and refused == retried and refused.spectator.decode_u32(60) == 0
@@ -64,6 +74,8 @@ var departure_started: bool = false
 var viewer_left_frame: int = -1
 var host_resumed_frame: int = -1
 var late_viewer_disconnection: bool = false
+var keepalive_sends: Array[Dictionary] = []
+var witness_keepalive: PackedByteArray
 
 
 func _run() -> void:
@@ -102,6 +114,8 @@ func _run() -> void:
 		return
 	var lifecycle: bool = runtime.browser_fault == "lifecycle"
 	host_client.hold_tail = lifecycle
+	if lifecycle:
+		host_client.probe_frame = -1
 	var status_control: bool = runtime.browser_fault == "coordinated-drop-status-control"
 	if status_control:
 		host_client.status_control_key = String(runtime.key).hex_decode()
@@ -109,6 +123,8 @@ func _run() -> void:
 	var viewer_departure: bool = runtime.browser_fault == "viewer-departure"
 	var boundary: int = DEPARTURE_FRAME if host_departure else FRAMES
 	for frame: int in boundary:
+		if lifecycle and frame == REMOTE_LAG + 3 and not await _exercise_keepalives():
+			return
 		if player_count == Drop.PLAYERS and frame == Drop.OPENING_ROWS:
 			_allow_remote(frame)
 			if not await _opening_confirmed(_publish) or not await _wait_for_drop(_publish):
@@ -152,10 +168,13 @@ func _run() -> void:
 		if not await _exercise_tail(receipt):
 			return
 	elif status_control:
-		if not await _wait(
-			func() -> bool: return JavaScriptBridge.eval("window.fortressDropStatusRejected===true") or (viewer_left_frame < 0 and not _publish()),
-			"viewer status control rejection"
-		) or not errors.is_empty():
+		if (
+			not await _wait(
+				func() -> bool: return JavaScriptBridge.eval("window.fortressDropStatusRejected===true") or (viewer_left_frame < 0 and not _publish()),
+				"viewer status control rejection"
+			)
+			or not errors.is_empty()
+		):
 			return
 	elif late_signal.is_empty():
 		response = await _until("/done", not host_departure and not viewer_departure)
@@ -250,29 +269,59 @@ func _advance_game() -> bool:
 
 
 func _reject_retired_row(packet: PackedByteArray) -> bool:
-	if host_client.send_witness_row(packet) != OK:
+	if host_client.send_witness_packet(packet) != OK:
 		_fail("browser new host stale wire send")
 		return false
-	return await _wait(
-		func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressStaleRowRejected===true"),
-		"new viewer stale wire rejection"
-	)
+	return await _wait(func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressStaleRowRejected===true"), "new viewer stale wire rejection")
 
 
 func _exercise_tail(receipt: Dictionary) -> bool:
-	var ready: Callable = func() -> bool:
-		return _service() and _publish() and JavaScriptBridge.eval("window.fortressReleaseTailRow===true")
+	var ready: Callable = func() -> bool: return _service() and _publish() and JavaScriptBridge.eval("window.fortressReleaseTailRow===true")
 	if not await _wait(ready, "lost tail late-carrier release"):
 		return false
-	if host_client.held_tail.is_empty() or host_client.send_witness_row(host_client.held_tail) != OK:
+	if host_client.held_tail.is_empty() or host_client.send_witness_packet(host_client.held_tail) != OK:
 		_fail("browser host withheld row send")
 		return false
+	if not _send_keepalives(host_client.held_tail, KEEPALIVE_BURST):
+		return false
+	receipt["keepalive_sends"] = keepalive_sends
 	receipt["tail_sha256"] = Game.sha256(host_client.held_tail).hex_encode()
 	receipt["tail_frame"] = host_client.held_tail.decode_u32(60)
-	return await _wait(
-		func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressGapViewerAudited===true"),
-		"late carrier viewer audit"
-	)
+	return await _wait(func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressGapViewerAudited===true"), "late carrier viewer audit")
+
+
+func _exercise_keepalives() -> bool:
+	for frame: int in 2:
+		if not await _wait(
+			func() -> bool: return _recover() and peer.status().confirmed_frame >= frame and JavaScriptBridge.eval("window.fortressSendKeepaliveFrame") == frame,
+			"viewer hold before confirmed row"
+		):
+			return false
+		host_client.probe_frame = frame
+		if not await _wait(func() -> bool: return _publish() and publication.status().next_frame == frame + 1, "keepalive probe row publication"):
+			return false
+		if not _send_keepalives(host_client.probe_row, 1 if frame == 0 else KEEPALIVE_BURST):
+			return false
+	if not await _wait(func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressSendKeepaliveFrame") == 2, "viewer keepalive probe drained"):
+		return false
+	host_client.probe_frame = -2
+	return true
+
+
+func _send_keepalives(row: PackedByteArray, count: int) -> bool:
+	if witness_keepalive.is_empty():
+		witness_keepalive = publication._publisher.encode_keepalive()
+	if row.size() != Stream.HEADER_BYTES + 4 or witness_keepalive.size() != Stream.HEADER_BYTES:
+		_fail("browser keepalive probe wire preparation")
+		return false
+	var sends: Array[String] = [row.hex_encode()]
+	for _repeat: int in count:
+		if host_client.send_witness_packet(witness_keepalive) != OK:
+			_fail("browser keepalive probe socket send")
+			return false
+		sends.append(witness_keepalive.hex_encode())
+	keepalive_sends.append({"confirmed_frame": peer.status().confirmed_frame, "carriers": sends})
+	return true
 
 
 func _service_final_drain() -> bool:

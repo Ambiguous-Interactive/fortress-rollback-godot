@@ -21,6 +21,7 @@ var status_control: bool = false
 const HOST_TIMEOUT_US: int = 10000000
 const GAP_FRAME: int = 44
 const GAP_PLAYBACK_FRAME: int = 42
+const KEEPALIVE_BURST: int = 4
 const BROWSER_WATCHDOG_US: int = 55000000
 var client: SDK
 var config: SDKConfig
@@ -52,6 +53,9 @@ var lifecycle_foreign: Dictionary
 var lifecycle_late: Dictionary
 var lifecycle_stale: Dictionary
 var stale_liveness_before: int = -1
+var observe_keepalives: bool = false
+var keepalive_carriers: Array[String] = []
+var keepalive_probes: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -194,6 +198,8 @@ func _run() -> void:
 		client.game_data_binary_received.connect(_observe_drop_row)
 	if lifecycle or not stale_row.is_empty():
 		client.game_data_binary_received.connect(_observe_lifecycle_row)
+	if lifecycle:
+		client.game_data_binary_received.connect(_observe_keepalive_carrier)
 	while not stream.playback_session().is_complete() and errors.is_empty():
 		var polled: RefCounted = relay.poll(_now(), _accept)
 		if polled.code not in [T.Code.OK, T.Code.BACKPRESSURE]:
@@ -208,6 +214,8 @@ func _run() -> void:
 		if not accept_delivered:
 			await get_tree().process_frame
 			continue
+		if lifecycle and keepalive_probes.is_empty() and not await _verify_keepalives():
+			return
 		if runtime.get("browser_fault") in ["viewer-departure", "host-departure"] and game.frame >= 8:
 			paused_rows = stream.playback_session().host_frontier() - game.frame + 1
 			if paused_rows >= 2:
@@ -240,6 +248,8 @@ func _run() -> void:
 				if result.code == S.Code.OK:
 					compared += 1
 					var actual: PackedByteArray = game.canonical_bytes()
+					if lifecycle and game.frame <= keepalive_probes.size() and not _record_keepalive_playback(actual):
+						return
 					var original: PackedByteArray = _expected(game.frame)
 					if actual != original and first_state_mismatch < 0:
 						first_state_mismatch = game.frame
@@ -422,6 +432,89 @@ func _wire_receipt(sender: String, packet: PackedByteArray, status: Dictionary) 
 	}
 
 
+func _observe_keepalive_carrier(sender: String, encoding: int, bytes: PackedByteArray) -> void:
+	if (
+		observe_keepalives
+		and sender == admission.host
+		and encoding == 1
+		and bytes.size() >= Stream.HEADER_BYTES
+		and bytes.slice(0, 4) == "FRGS".to_ascii_buffer()
+		and bytes[5] in [Stream.ROW, Stream.KEEPALIVE]
+	):
+		if keepalive_carriers.size() >= KEEPALIVE_BURST + 1:
+			_error("unexpected extra keepalive probe carrier")
+			return
+		keepalive_carriers.append(bytes.hex_encode())
+
+
+func _keepalive_queue_receipt() -> Dictionary:
+	var status: Dictionary = relay.status()
+	var retained: Array[String] = []
+	for packet: PackedByteArray in relay._received:
+		retained.append(packet.hex_encode())
+	return {
+		"sender": admission.host,
+		"carriers": keepalive_carriers.duplicate(),
+		"retained": retained,
+		"queued": status.received_packets,
+		"queued_bytes": status.received_bytes,
+		"liveness_us": status.host.liveness_time_us,
+		"frontier": stream.playback_session().host_frontier(),
+		"frame": game.frame,
+		"state": game.canonical_bytes().hex_encode(),
+	}
+
+
+func _verify_keepalives() -> bool:
+	for frame: int in 2:
+		var baseline: Dictionary = relay.status()
+		if baseline.code != T.Code.OK or baseline.received_packets != 0:
+			_fail("browser keepalive probe started with pending ingress")
+			return false
+		observe_keepalives = true
+		keepalive_carriers.clear()
+		JavaScriptBridge.eval("window.fortressHoldKeepaliveFrame=%d" % frame)
+		var carriers: int = 2 if frame == 0 else KEEPALIVE_BURST + 1
+		if not await _wait(func() -> bool: return keepalive_carriers.size() == carriers, 6000000, "browser keepalive probe ingress"):
+			return false
+		observe_keepalives = false
+		var held: Dictionary = _keepalive_queue_receipt()
+		var now: int = _now()
+		var released: RefCounted = relay.poll(now, _accept)
+		(
+			held
+			. merge(
+				{
+					"liveness_before_us": baseline.host.liveness_time_us,
+					"release_us": now,
+					"release_code": released.code,
+					"release_peer_code": released.peer_code,
+					"released": released.received,
+					"after": _keepalive_queue_receipt(),
+				}
+			)
+		)
+		keepalive_probes.append(held)
+		if released.code != T.Code.OK:
+			_fail("browser keepalive probe release", held)
+			return false
+	JavaScriptBridge.eval("window.fortressHoldKeepaliveFrame=2")
+	return true
+
+
+func _record_keepalive_playback(state: PackedByteArray) -> bool:
+	var row: S.FrameInputs = stream.playback_session().confirmed_inputs(game.frame - 1)
+	if row == null:
+		_fail("browser keepalive probe missing confirmed row")
+		return false
+	var samples: Array[Dictionary] = []
+	for player: int in player_count:
+		var sample: S.InputResult = row.read(player)
+		samples.append({"code": sample.code, "bytes": sample.bytes.hex_encode(), "status": sample.status})
+	keepalive_probes[game.frame - 1]["playback"] = {"samples": samples, "frame": game.frame, "state": state.hex_encode()}
+	return true
+
+
 func _verify_lost_tail() -> void:
 	var gap: Dictionary = stream.host_status()
 	var playback: Dictionary = stream.playback_session().playback_status()
@@ -450,9 +543,13 @@ func _verify_lost_tail() -> void:
 	):
 		_fail("browser foreign tail refreshed host liveness")
 		return
+	observe_keepalives = true
+	keepalive_carriers.clear()
 	JavaScriptBridge.eval("window.fortressForeignRejected=true")
-	if not await _wait(func() -> bool: return not lifecycle_late.is_empty()):
+	if not await _wait(func() -> bool: return not lifecycle_late.is_empty() and keepalive_carriers.size() == KEEPALIVE_BURST + 1):
 		return
+	observe_keepalives = false
+	var expiry_queue: Dictionary = _keepalive_queue_receipt()
 	var expired: RefCounted = relay.poll(deadline)
 	var stopped: RefCounted = driver.step(deadline, empty)
 	if (
@@ -470,6 +567,7 @@ func _verify_lost_tail() -> void:
 		"stalled": stalled.code, "state": before.hex_encode(), "before_timeout_us": at_boundary.timeout_remaining_us,
 		"deadline_us": deadline, "expiry_code": expired.code, "expiry_peer_code": expired.peer_code, "accepted_at_expiry": expired.received,
 		"foreign": lifecycle_foreign, "late": lifecycle_late, "selected_host": admission.host,
+		"keepalive_probes": keepalive_probes, "expiry_queue": expiry_queue, "queued_after_expiry": relay.status().received_packets,
 		"room": admission.room, "viewer": viewer_uuid,
 	})
 	completed = true
@@ -532,6 +630,7 @@ func _wait(condition: Callable, timeout_us: int = 15000000, reason: String = "br
 
 func _expected(frame: int) -> PackedByteArray:
 	return Drop.expected(frame, player_count, departing_slot)
+
 
 func _now() -> int:
 	return Time.get_ticks_usec() - started

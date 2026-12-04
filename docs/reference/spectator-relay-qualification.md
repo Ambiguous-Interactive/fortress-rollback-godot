@@ -378,7 +378,13 @@ healthy room on both engine pins.
 
 Add `--browser-fault lifecycle` with `--browser-viewer` to exercise two
 successive rooms on the same owned SignalFish server. The first host confirms
-48 original rows and publishes authenticated END. The witness withholds
+48 original rows and publishes authenticated END. After admission, the viewer
+holds relay service while its SDK receives row zero and one keepalive, then row
+one and four copies of the same keepalive. Each hold retains one keepalive
+ahead of the original row. Service drains both packets and the viewer later checks
+the confirmed input bytes, statuses and canonical state for both frames.
+
+The witness withholds
 only row 44 while the later rows travel over the real relay. After draining
 the available prefix, the viewer verifies 42 original canonical states.
 An extra driver step stalls with no change to state or simulation count.
@@ -386,9 +392,10 @@ An extra driver step stalls with no change to state or simulation count.
 The remote seat sends the exact held row through its SDK socket. The viewer
 rejects its sender and verifies that liveness did not change. The selected
 host then sends those same bytes. The viewer verifies the live receive queue
-contains that row and polls exactly at the original host deadline. The
+contains that row and one retained keepalive after receiving four identical copies.
+It polls exactly at the original host deadline. The
 preceding poll at deadline minus one microsecond still succeeds. Expiry
-discards the queued row, leaves playback unchanged and makes no completion
+discards both queued packets, leaves playback unchanged and makes no completion
 request. The test injects monotonic protocol time at the boundary and uses
 the live SDK to establish actual packet arrival and attribution.
 
