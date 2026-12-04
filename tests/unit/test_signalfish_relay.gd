@@ -403,11 +403,34 @@ func _custom_adapter(context: RefCounted) -> void:
 	context.equal(adapter.status_observed, true, "relay status still invokes the public status override")
 	_destroy(fixture)
 
+	adapter = ReceivingAdapter.new()
+	adapter.allow_addressed = false
+	var client: AddressedClient = AddressedClient.new()
+	var addressed: Array = [{"player_id": V, "epoch": 2}, {"player_id": W, "epoch": 3}]
+	fixture = _addressed_fixture(context, client, addressed, _addressed_controls(), true, adapter)
+	var packets: Array[Peer.Packet] = [_packet(fixture, 22)]
+	context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.OK, "own a frame with custom broadcast authority")
+	context.equal(fixture.relay.poll(1).sent, 1, "the observed authority permits delivery")
+	context.equal(client.sent.size(), 1, "the relay preserves the custom broadcast route")
+	context.equal(client.attempts.size(), 0, "the recorded binding cannot select private delivery")
+	context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.OK, "own a new frame before an in-place replan")
+	fixture.config.on_buffered_limit = func() -> void:
+		fixture.plan.data.generation = "10000000-0000-0000-0000-000000000075"
+		adapter.allow_addressed = true
+		client.session_plan.emit(fixture.plan)
+	var replanned: Relay.Result = fixture.relay.poll(2)
+	context.equal(replanned.code, Relay.Code.BACKPRESSURE, "observe the new plan before publishing with its authority")
+	context.equal(replanned.sent, 0, "the queued frame waits through the plan callback")
+	context.equal(fixture.relay.poll(3).sent, 1, "the next poll observes and uses the new private route")
+	context.equal(client.attempts.size(), 1, "the newly authorized private send happens once")
+	_destroy(fixture)
+
 
 class ReceivingAdapter:
 	extends Adapter
 	var status_observed: bool = false
 	var observed_payload: PackedByteArray
+	var allow_addressed: bool = true
 
 	func status() -> Dictionary:
 		status_observed = true
@@ -416,6 +439,7 @@ class ReceivingAdapter:
 	func relay_status(client: Object, membership: Membership) -> Dictionary:
 		var data: Dictionary = super.relay_status(client, membership)
 		data.erase("attachment_revision")
+		data.addressed = data.addressed and allow_addressed
 		return data
 
 	func receive_relay(_peer: Peer, packet: PackedByteArray, _from: String, _now_us: int, _next_token: Variant = null) -> int:
@@ -549,11 +573,12 @@ class ReplanMesh:
 		return null
 
 
-func _addressed_fixture(context: RefCounted, client: Client, entries: Variant, controls: Relay.Options, follow_replans: bool = false) -> Dictionary:
+func _addressed_fixture(context: RefCounted, client: Client, entries: Variant, controls: Relay.Options, follow_replans: bool = false,
+		selected_adapter: Adapter = null) -> Dictionary:
 	var fixture: RefCounted = Fixtures.new()
 	var membership: Membership = fixture._membership(context, U, PackedStringArray([U, V, W]))
 	var mesh: ReplanMesh = ReplanMesh.new()
-	var adapter: Adapter = Adapter.new()
+	var adapter: Adapter = Adapter.new() if selected_adapter == null else selected_adapter
 	context.equal(adapter.attach(client, mesh, membership, follow_replans), OK, "three frozen relay seats")
 	var plan: Fixtures.Plan = Fixtures.Plan.new()
 	plan.data.topology = "relay"

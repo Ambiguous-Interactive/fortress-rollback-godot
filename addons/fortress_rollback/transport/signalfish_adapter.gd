@@ -243,6 +243,10 @@ func recorded_relay_status(client: Object, membership: Membership) -> Dictionary
 	return _relay_status(client, membership, _status_snapshot())
 
 
+func recorded_lifetime_revision() -> int:
+	return _lifetime_revision
+
+
 func _relay_status(client: Object, membership: Membership, result: Dictionary) -> Dictionary:
 	var bound: bool = _client != null and _client.get_ref() == client and _membership == membership
 	result["attachment_revision"] = _attachment_revision if bound else -1

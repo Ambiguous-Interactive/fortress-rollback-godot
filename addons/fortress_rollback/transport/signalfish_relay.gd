@@ -261,13 +261,15 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 			result.code = _gate()
 			if result.code != Code.OK:
 				break
+			var approved_revision: int = _adapter.recorded_lifetime_revision()
+			var use_addressed: bool = _addressed_active
 			var config: Object = _sdk_config.get_ref()
 			if not is_instance_valid(config):
 				result.code = Code.INCOMPATIBLE_MODE
 				break
 			var socket_budget: int = mini(_options.max_socket_buffered_bytes, config.get("max_buffered_bytes"))
 			var current_transport: Object = client.get("transport") if is_instance_valid(client) else null
-			result.code = _gate(false)
+			result.code = _gate(false, approved_revision)
 			if result.code != Code.OK:
 				break
 			if not is_instance_valid(transport) or current_transport != transport:
@@ -284,7 +286,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 				result.code = Code.BACKPRESSURE
 				break
 			var bytes: PackedByteArray = pending.envelope.duplicate()
-			var sent: Error = client.call("send_game_data_binary_to", pending.recipient, bytes) if _addressed_active \
+			var sent: Error = client.call("send_game_data_binary_to", pending.recipient, bytes) if use_addressed \
 				else client.call("send_game_data_binary", bytes)
 			# A callback can fence the session after the SDK has accepted these bytes.
 			if sent == OK:
@@ -427,7 +429,7 @@ func _on_binary(from_uuid: String, encoding: int, bytes: PackedByteArray) -> voi
 	_last_receive = Code.OK
 
 
-func _gate(observe_sdk: bool = true) -> int:
+func _gate(observe_sdk: bool = true, approved_revision: int = -1) -> int:
 	if _client == null:
 		return Code.WRONG_STATE
 	if _failure != Code.OK:
@@ -448,8 +450,11 @@ func _gate(observe_sdk: bool = true) -> int:
 	if state.attachment_revision != _attachment_revision or state.route not in ["mesh", "relay", "relay_required"] \
 		or (_peer == null and not _receive_packet.is_valid()):
 		return Code.WRONG_STATE
-	if _addressed_revision >= 0 and state.lifetime_revision != _addressed_revision:
+	if _addressed_revision >= 0 and (observe_sdk or adapter.get_script() == Adapter) and state.lifetime_revision != _addressed_revision:
 		return Code.WRONG_STATE
+	if not observe_sdk:
+		# A new valid plan requires a fresh authority observation before publication.
+		return Code.BACKPRESSURE if approved_revision >= 0 and state.lifetime_revision != approved_revision else Code.OK
 	_addressed_active = _addressed_revision >= 0 or (_tracks_addressed_plan and state.addressed)
 	return Code.OK
 
