@@ -32,6 +32,11 @@ function holdInputs() {
   };
 }
 
+function originalInputs() {
+  const { uuid, slot, inputs, session_id, room_id } = window.fortressOnline;
+  return { uuid, slot, inputs, session_id, room_id };
+}
+
 function boundary() {
   const value = window.fortressOnline;
   return {
@@ -101,10 +106,7 @@ async function runReplayInterruption({ pages, socketEndpoint, proxyPairs, comman
     const pending = await sample();
     await wait(sender, cutoff => window.fortressOnline.inputs.length >= cutoff, 30000, pending.frame);
     const held = await sender.evaluate(() => window.fortressReplayHold.snapshot());
-    const originals = await onBoth(page => page.evaluate(() => {
-      const { uuid, slot, inputs, session_id, room_id } = window.fortressOnline;
-      return { uuid, slot, inputs, session_id, room_id };
-    }));
+    const originals = await onBoth(page => page.evaluate(originalInputs));
 
     let cut = null;
     if (mode === 'interruption') {
@@ -119,6 +121,9 @@ async function runReplayInterruption({ pages, socketEndpoint, proxyPairs, comman
       ? 'Final-state evidence unavailable:' : 'Replay final state captured.');
     const settled = await sample();
     const after = await sender.evaluate(() => window.fortressReplayHold.snapshot());
+    // Sample again after a bridge turn so it has observed the newest held sends.
+    await command(sender, 'sample_replay');
+    const finalSender = await sender.evaluate(originalInputs);
     const beforeLeave = await onBoth(page => page.evaluate(resourceCounts));
     const click = await Promise.allSettled([
       recorder.waitForEvent('download', { timeout: 10000 }), Promise.resolve().then(() => clickReplayControl(recorder, 'download')),
@@ -140,7 +145,7 @@ async function runReplayInterruption({ pages, socketEndpoint, proxyPairs, comman
         && resources.websockets.every(socket => socket.readyState === WebSocket.CLOSED);
     }));
     if (proxyPairs.size !== 0) throw new Error('replay witness left signaling proxy pairs open');
-    rounds.push({ mode, room, pending, originals, held, cut, settled, after, live, before_leave: beforeLeave,
+    rounds.push({ mode, room, pending, originals, held, cut, settled, after, final_sender: finalSender, live, before_leave: beforeLeave,
       download: { filename: download.suggestedFilename(), hex: bytes.toString('hex'), playback },
       teardown: await onBoth(page => page.evaluate(resourceCounts)) });
   }

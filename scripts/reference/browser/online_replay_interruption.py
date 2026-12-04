@@ -43,6 +43,12 @@ def validate_rounds(result, expected_engine, output, stem):
             covered.update(range(start, start + count))
         if not covered.issuperset(range(prefix, cutoff)) or not any(originals[0]['inputs'][prefix:cutoff]):
             raise ValueError('gate did not hold the original moving input through the requested final frame')
+        final_sender = round_['final_sender']
+        if (any(final_sender[key] != originals[0][key] for key in ('slot', 'uuid', 'session_id'))
+                or final_sender['inputs'][:len(originals[0]['inputs'])] != originals[0]['inputs']):
+            raise ValueError('the held input sender changed identity or submitted history')
+        for packet in after['packets'][len(held['packets']):]:
+            validate_held_input(packet, final_sender, originals[0])
 
         resources = [round_[phase] for phase in ('live', 'before_leave', 'teardown')]
         if any(len(phase) != 2 for phase in resources):
@@ -112,10 +118,17 @@ def run_replay_interruption(browser, environment, output, version, timings, expe
                 live['connections_closed'] = live['connections']
                 live['ice_closed'] = live['connections']
 
+        def append_changed_packet(round_):
+            after = round_['after']
+            packet = after['packets'][-1]
+            after['packets'].append(packet[:-1] + ('0' if packet[-1] != '0' else '1'))
+            after['released'] += 1
+
         controls = (
             ('changed_confirmed_bytes', 1, change_prefix, 'socket interruption changed the confirmed bytes or added terminal evidence'),
             ('missing_resource_evidence', 0, remove_resources, 'replay room resource evidence must cover both seats'),
             ('historical_rtc_only', 1, close_live_resources, 'replay room had no live RTC and signaling resources'),
+            ('changed_last_packet', 0, append_changed_packet, 'online example delayed packet differs from original submitted inputs'),
         )
         rejected = {}
         for name, room, mutate, expected in controls:
