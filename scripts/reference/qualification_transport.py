@@ -84,7 +84,7 @@ def spectator_cell_phase_totals(reports, wall):
         phases = report['cell_phase_us']
         cell_wall = duration(report['witness_wall_us'])
         if (set(phases) != totals.keys() or sum(map(duration, phases.values())) != cell_wall or cell_wall > wall
-                or report['export_preparation_us'] != phases['export_preparation_us']
+                or duration(report['export_preparation_us']) != phases['export_preparation_us']
                 or duration(report['result']['phase_timings']['wall_us']) > phases['browser_execution_us']):
             raise ValueError('spectator timing does not account for the cell wall')
         for phase, measured in phases.items():

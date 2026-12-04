@@ -12,7 +12,8 @@ class SpectatorCellTimingTests(unittest.TestCase):
             clock.enter('input_verification_us')
             clock.enter('export_preparation_us')
             clock.enter('input_verification_us')
-            wall, phases = clock.finish()
+            timing = clock.finish()
+        wall, phases = timing['witness_wall_us'], timing['cell_phase_us']
         self.assertEqual(phases, dict.fromkeys(clock.PHASES, 0) | {'input_verification_us': 1, 'export_preparation_us': 2})
         self.assertEqual(wall, 3)
         self.assertEqual(sum(phases.values()), wall)
@@ -42,8 +43,9 @@ class SpectatorAdmissionProofTests(unittest.TestCase):
         from compare_spectator_admission import proof_inventory
 
         common = dict(sources={'engine': 'one'}, server_source={'Cargo.lock': 'two'}, template_artifacts={'web': 'three'},
-                      sdk_revision='sdk', server_revision='server', logs={'browser.log': 'four'})
+                      sdk_revision='sdk', server_revision='server', logs={'browser.log': 'four'}, generated_import_metadata=['sdk/client.gd.uid'])
         executed = {'project': 'one', 'runtime': 'two', 'server_config': 'three', 'web_export/index.pck': 'four', 'sdk/client.gd': 'five', 'sdk/client.gd.uid': 'six'}
+        executed.update({'addon/runtime.gd': 'authored script', 'addon/runtime.gd.uid': 'authored UID'})
         report = common | {'executed': executed}
         fresh = report | {'executed': executed | {'runtime': 'new', 'server_config': 'other', 'web_export/index.pck': 'fresh', 'sdk/client.gd.uid': 'generated'},
                           'logs': {'browser.log': 'updated'}}
@@ -51,6 +53,7 @@ class SpectatorAdmissionProofTests(unittest.TestCase):
         for label, changes in [
             ('tool bytes', {'sources': {'engine': 'other'}}),
             ('staged source bytes', {'executed': executed | {'project': 'other'}}),
+            ('authored UID bytes', {'executed': executed | {'addon/runtime.gd.uid': 'other'}}),
             ('missing output', {'executed': {key: value for key, value in executed.items() if key != 'web_export/index.pck'}}),
             ('missing log', {'logs': {}}),
         ]:

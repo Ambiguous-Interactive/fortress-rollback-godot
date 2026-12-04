@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
+from browser import phase_timings
 from fetch import digest, fetch
 from signalfish_probe import inventory as inventory_files
 
@@ -136,6 +137,8 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                 manifest = {'sources': {name: {'archive': {}, 'revision': name} for name in ('sdk', 'server')},
                             'artifacts': {'Godot_v4.3-stable_export_templates.tpz': {}}}
                 owned = []
+                clock_ns = [0]
+                stack.enter_context(mock.patch.object(phase_timings, 'time', SimpleNamespace(monotonic_ns=lambda: clock_ns[0])))
                 cancel = launcher.owned_process.CancelHandle() if outcome == 'startup-cancel' else None
 
                 def still_running():
@@ -144,6 +147,7 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                 def close(name):
                     still_running()
                     owned.append(name)
+                    clock_ns[0] += 1_000_000
                     if name == 'relay' and cleanup_fails:
                         raise OSError('relay wait failed')
 
@@ -223,8 +227,9 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
 
                 for name, value in dict(load_manifest=manifest, fetch=root / 'archive', resolve_engine=root / 'editor',
                                         verify_engine=(root / 'archive', '4.3'), build_cargo=root / 'cargo', source_inventory={'input': identity},
-                                        validate_build_receipt=None, freeze_after_import=None).items():
+                                        validate_build_receipt=None).items():
                     stack.enter_context(mock.patch.object(launcher, name, return_value=value))
+                stack.enter_context(mock.patch.object(launcher, 'freeze_after_import', side_effect=lambda _paths, before: before.copy()))
                 if outcome == 'startup-cancel':
                     def refuse_connection(*_args, **_options):
                         still_running()
@@ -287,6 +292,10 @@ class SpectatorFailureReceiptTests(unittest.TestCase):
                     'native-log-write': ['relay', 'control'],
                 }.get(outcome, ['relay', 'control', 'export'])
                 self.assertEqual(owned, [*owned_resources, 'host_capacity'])
+                if args.browser_viewer:
+                    phases = failure['cell_phase_us']
+                    self.assertEqual(phases['cleanup_us'], 1000 * len(owned))
+                    self.assertEqual(sum(phases.values()), failure['witness_wall_us'])
                 if 'relay' in owned:
                     self.assertEqual((native_relay.call_count, browser_relay.call_count), (0, 1) if args.browser_viewer else (1, 0))
                     if not args.browser_viewer:

@@ -57,6 +57,7 @@ def prepare(project, engine, version, data, arch, offline, output, authored_path
     prepare_zip(browser_archive, browser_dir)
     environment['FORTRESS_CHROMIUM_EXECUTABLE'] = str(browser_dir / data['browser']['chromium_executables'][arch])
     environment['FORTRESS_PLAYWRIGHT_PACKAGE'] = str(CACHE / 'browser/node_modules/@playwright/test')
+    clock.enter('input_verification_us')
     registry = CACHE / 'browser/node_modules/playwright-core/browsers.json'
     if digest(registry) != data['browser']['browser_registry_sha256']:
         raise ValueError('spectator Playwright registry differs from pin')

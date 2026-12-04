@@ -1,5 +1,6 @@
 """Summarize wall clocks without conflating parallel labels with their rooms."""
 
+from contextlib import ExitStack, contextmanager
 import time
 
 
@@ -29,8 +30,18 @@ class SpectatorCellClock:
         self._phase = phase
 
     def finish(self):
-        self.enter(None)
-        return self._boundary_us, self._durations
+        wall = elapsed_us(self._started)
+        phases = self._durations.copy()
+        phases[self._phase] += wall - self._boundary_us
+        return {'witness_wall_us': wall, 'cell_phase_us': phases, 'export_preparation_us': phases['export_preparation_us']}
+
+    @contextmanager
+    def cleanup_scope(self):
+        with ExitStack() as owned:
+            try:
+                yield owned
+            finally:
+                self.enter('cleanup_us')
 
 
 def duration(value):

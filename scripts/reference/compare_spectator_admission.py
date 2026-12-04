@@ -14,6 +14,7 @@ from godot_smoke import prepare_editor
 from qualification_transport import REFERENCE, SPECTATORS, spectator_cell_phase_totals, spectator_waves
 from signalfish_spectator_live import linux_architecture, publish
 from spectator_browser import browser_archives
+from browser.phase_timings import duration
 from browser.webrtc_import import metadata_source
 from browser.webrtc_runner import MAX_CONCURRENT_PLAYERS
 
@@ -21,9 +22,9 @@ from browser.webrtc_runner import MAX_CONCURRENT_PLAYERS
 def read_lane(directory, version, width):
     cells = SPECTATORS['admission']
     lane = json.loads((directory / f'admission-{version}/spectator-lane.json').read_text())
-    if (lane['passed'] is not True or lane['version'] != version or lane['rooms'] != len(cells)
+    if (lane['passed'] is not True or lane['version'] != version or duration(lane['rooms']) != len(cells)
             or lane['waves'] != [list(wave) for wave in spectator_waves(cells, width)]
-            or not 4 <= lane['peak_live_pages'] <= min(4 * width, MAX_CONCURRENT_PLAYERS)
+            or not 4 <= duration(lane['peak_live_pages']) <= min(4 * width, MAX_CONCURRENT_PLAYERS)
             or set(lane['cell_receipts']) != set(cells)
             or lane['launcher_sha256'] != digest(REFERENCE / 'qualification_transport.py')):
         raise ValueError('spectator comparison lane inventory differs')
@@ -37,19 +38,25 @@ def read_lane(directory, version, width):
                 or any(report[key] is not None for key in ['negative_control', 'departure', 'acceptance_delay_ms'])):
             raise ValueError(f'spectator comparison cell differs: {cell}')
         reports[cell] = report
-    totals = spectator_cell_phase_totals(reports.values(), lane['wall_us'])
-    if totals != lane['summed_cell_phase_us'] or sum(totals.values()) != lane['summed_cell_us']:
+    totals = spectator_cell_phase_totals(reports.values(), duration(lane['wall_us']))
+    recorded = {name: duration(value) for name, value in lane['summed_cell_phase_us'].items()}
+    if totals != recorded or sum(totals.values()) != duration(lane['summed_cell_us']):
         raise ValueError('spectator comparison lane timing differs')
     return lane, reports
 
 
 def proof_inventory(report):
     executed = report['executed']
+    generated = report['generated_import_metadata']
+    if (not isinstance(generated, list) or any(not isinstance(name, str) or name not in executed or name in report['sources']
+            or metadata_source(name, ('.gd.uid',)) not in executed for name in generated) or generated != sorted(set(generated))):
+        raise ValueError('spectator comparison import metadata differs')
     return {key: report[key] for key in ('sources', 'server_source', 'template_artifacts', 'sdk_revision', 'server_revision')} | {
         # Each cell freezes its own runtime, generated metadata and Web export.
         'executed_source': {name: sha for name, sha in executed.items() if name not in ('runtime', 'server_config')
-                            and not name.startswith('web_export/') and metadata_source(name, ('.gd.uid',)) not in executed},
+                            and not name.startswith('web_export/') and name not in generated},
         'executed_paths': sorted(executed),
+        'generated_import_metadata': generated,
         'logs': sorted(report['logs']),
     }
 

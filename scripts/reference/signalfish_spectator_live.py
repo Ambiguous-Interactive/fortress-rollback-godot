@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Run production Fortress spectator adapters over actual SignalFish and authenticated loopback control."""
-from contextlib import ExitStack
 import json
 import hashlib
 import platform
@@ -237,14 +236,13 @@ def run(args, cancel=None, *, shared_host=False):
         membership_log = args.output / spectator_membership.MEMBERSHIP_LOG
         membership_log.unlink(missing_ok=True)
         started_logs.append(membership_log.name)
-        with ExitStack() as scratch:
+        with clock.cleanup_scope() as scratch:
             if not shared_host:
                 scratch.callback(retire, cleanup_failures, 'host_capacity', host_capacity.release)
                 if not host_capacity.acquire_when_free('live-spectator-witness', 900,
                                                        check_cancel=cancel.refuse_cancelled if cancel else None):
                     raise ValueError('development host stayed busy before spectator witness')
             witness(args, evidence, cleanup_failures, scratch, clock, cancel)
-            clock.enter('cleanup_us')
         evidence['phase'] = 'cleanup'
         if cleanup_failures:
             raise cleanup_failures[0][1]
@@ -256,12 +254,11 @@ def run(args, cancel=None, *, shared_host=False):
             evidence['membership'] = spectator_membership.verify(args.output)
             evidence['logs'][membership_log.name] = digest(membership_log)
         if args.browser_viewer:
-            evidence['witness_wall_us'], phases = clock.finish()
-            evidence['cell_phase_us'] = phases
-            evidence['export_preparation_us'] = phases['export_preparation_us']
+            evidence.update(clock.finish())
         report = {'passed': True, **{key: value for key, value in evidence.items() if key != 'phase'}}
         publish(receipt, report)
     except BaseException as failure:
+        clock.enter('receipt_preparation_us')
         summary = {'passed': False, 'failure': str(failure) or type(failure).__name__, **evidence}
         if isinstance(failure, spectator_browser.BrowserFailure):
             if failure.phase:
@@ -283,6 +280,8 @@ def run(args, cancel=None, *, shared_host=False):
                 pass
             except OSError as error:
                 failure.add_note(f'could not hash {name}: {error}')
+        if args.browser_viewer:
+            summary.update(clock.finish())
         try:
             publish(receipt, summary)
         except Exception as error:
@@ -385,7 +384,7 @@ def witness(args, evidence, cleanup_failures, scratch, clock, cancel=None):
         raise ValueError('copied SDK source differs before import')
     export_server = None
     template_artifacts = {}
-    with ExitStack() as resources:
+    with clock.cleanup_scope() as resources:
         if args.browser_viewer:
             evidence['phase'] = 'export'
             arch = linux_architecture()
@@ -457,7 +456,8 @@ def witness(args, evidence, cleanup_failures, scratch, clock, cancel=None):
         evidence['executed'] = frozen
         evidence.pop('exported', None)
         if args.browser_viewer:
-            freeze_after_import(authored_paths, staged_authored)
+            imported = freeze_after_import(authored_paths, staged_authored)
+            evidence['generated_import_metadata'] = sorted(imported.keys() - staged_authored.keys())
         elif inventory(authored_paths) != staged_authored:
             raise ValueError('staged native sources changed')
         clock.enter('server_startup_us')
@@ -521,7 +521,6 @@ def witness(args, evidence, cleanup_failures, scratch, clock, cancel=None):
             raise ValueError('owned server exited during spectator witness')
         if before != inventory(sources) or frozen != inventory(executed) or source_inventory(args.server_source) != server_before:
             raise ValueError('live witness sources or runtime changed')
-        clock.enter('cleanup_us')
     clock.enter('input_verification_us')
     if cleanup_failures:
         evidence['phase'] = 'cleanup'
