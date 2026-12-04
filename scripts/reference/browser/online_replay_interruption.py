@@ -44,8 +44,12 @@ def validate_rounds(result, expected_engine, output, stem):
         if not covered.issuperset(range(prefix, cutoff)) or not any(originals[0]['inputs'][prefix:cutoff]):
             raise ValueError('gate did not hold the original moving input through the requested final frame')
 
-        for live, stopped, closed in zip(round_['live'], round_['before_leave'], round_['teardown'], strict=True):
-            if len(round_['live']) != 2 or not live['channels'] or not live['connections'] or live['websockets'] - live['websockets_closed'] != 1:
+        resources = [round_[phase] for phase in ('live', 'before_leave', 'teardown')]
+        if any(len(phase) != 2 for phase in resources):
+            raise ValueError('replay room resource evidence must cover both seats')
+        for live, stopped, closed in zip(*resources, strict=True):
+            if (live['channels'] - live['channels_closed'] != 3 or live['connections'] - live['connections_closed'] != 1
+                    or live['connections'] - live['ice_closed'] != 1 or live['websockets'] - live['websockets_closed'] != 1):
                 raise ValueError('replay room had no live RTC and signaling resources')
             for total, done in (('channels', 'channels_closed'), ('connections', 'connections_closed'), ('connections', 'ice_closed'),
                                 ('websockets', 'websockets_closed')):
@@ -94,15 +98,35 @@ def run_replay_interruption(browser, environment, output, version, timings, expe
     with timings.measure('replay_interruption'):
         result = json.loads(run_browser(launch, environment, output / f'{stem}.log', rooms=2))
         frames = validate_rounds(result, expected_engine, output, stem)
-        control = deepcopy(result)
-        original = result['rounds'][1]['pending']['recording']['bytes']
-        control['rounds'][1]['pending']['recording']['bytes'] = original[:-1] + ('0' if original[-1] != '0' else '1')
-        try:
-            validate_rounds(control, expected_engine, output, stem)
-        except ValueError as error:
-            if str(error) != 'socket interruption changed the confirmed bytes or added terminal evidence':
-                raise
-            rejection = str(error)
-        else:
-            raise ValueError('replay interruption accepted a changed confirmed-prefix sample')
-    return {'command': launch, 'frames': frames, 'rejected_prefix_mutation': rejection, 'result': result}
+        def change_prefix(round_):
+            original = round_['pending']['recording']['bytes']
+            round_['pending']['recording']['bytes'] = original[:-1] + ('0' if original[-1] != '0' else '1')
+
+        def remove_resources(round_):
+            for phase in ('live', 'before_leave', 'teardown'):
+                round_[phase].clear()
+
+        def close_live_resources(round_):
+            for live in round_['live']:
+                live['channels_closed'] = live['channels']
+                live['connections_closed'] = live['connections']
+                live['ice_closed'] = live['connections']
+
+        controls = (
+            ('changed_confirmed_bytes', 1, change_prefix, 'socket interruption changed the confirmed bytes or added terminal evidence'),
+            ('missing_resource_evidence', 0, remove_resources, 'replay room resource evidence must cover both seats'),
+            ('historical_rtc_only', 1, close_live_resources, 'replay room had no live RTC and signaling resources'),
+        )
+        rejected = {}
+        for name, room, mutate, expected in controls:
+            control = deepcopy(result)
+            mutate(control['rounds'][room])
+            try:
+                validate_rounds(control, expected_engine, output, stem)
+            except ValueError as error:
+                if str(error) != expected:
+                    raise
+                rejected[name] = str(error)
+            else:
+                raise ValueError('replay interruption validator accepted mutation: ' + name)
+    return {'command': launch, 'frames': frames, 'rejected_controls': rejected, 'result': result}
