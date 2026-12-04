@@ -764,8 +764,9 @@ func _recording_warning(context: RefCounted, node: Node) -> void:
 			node.controller.state = row.state
 		game_match.failure = row.get("failure", "")
 		node.call("_update_status")
-		var unavailable: bool = detached or row.capacity == 0 or row.get("finishing", false) or not game_match.failure.is_empty()
-		context.equal(node.finish_replay_button.disabled, unavailable, "finish button agrees with actual match lifetime")
+		var beyond_cap: bool = row.capacity > 0 and row.frames > row.capacity
+		var unavailable: bool = detached or row.capacity == 0 or beyond_cap or row.get("finishing", false) or not game_match.failure.is_empty()
+		context.equal(node.finish_replay_button.disabled, unavailable, "finish button agrees with match lifetime and recording limit")
 		if row.warning.is_empty():
 			context.equal(node._status.text.contains("Replay limit in") or node._status.text.contains("Replay recording limit"), false, row.label)
 		else:
@@ -775,7 +776,7 @@ func _recording_warning(context: RefCounted, node: Node) -> void:
 		if row.capacity == 3 and row.frames == 4:
 			context.equal(node._status.text.contains("Replay: 3/3 frames recorded | 0 pending | 1 later frames omitted"), true, "omitted count remains visible")
 		var capture: int = Types.Code.UNSUPPORTED if row.capacity == 0 else Types.Code.OK
-		if row.capacity > 0 and row.frames > row.capacity:
+		if beyond_cap:
 			capture = Types.Code.HISTORY_UNAVAILABLE
 		elif not row.deliver:
 			capture = Types.Code.PREDICTION_STALL
