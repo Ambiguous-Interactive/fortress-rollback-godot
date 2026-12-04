@@ -26,6 +26,7 @@ RELAY_WRONG_SESSION = 6
 # examples/online/match.gd schedules local input this many frames ahead of the current frame.
 INPUT_DELAY = 2
 MIXED_BROWSER_INPUT_BOUNDARY = 40
+WIDE_MIXED_ROLES = ('healthy', 'chromium', 'firefox')
 
 
 class StepTimings:
@@ -1047,37 +1048,46 @@ def validate_online_replan_controls(result):
     return rejected
 
 
-def validate_wide_mesh(result, count, *, silent=False):
-    phases = ('before', 'during', 'after')
+def validate_wide_mesh(result, count, *, silent=False, role=None):
+    receiver = {'healthy': None, 'firefox': 1}.get(role, 0)
+    phases = ('before', 'after') if receiver is None else ('before', 'during', 'after')
     if result.get('passed') is not True or any(len(result[key]) != count for key in (*phases, 'teardown')):
         raise ValueError('wide mesh receipt is incomplete')
-    before, during, after = (result[key] for key in phases)
-    correction = result.get('correction', {})
-    correction_index = correction.get('index')
-    if type(correction_index) is not int or correction_index not in (0, 1):
-        raise ValueError('wide mesh correction lacks an affected endpoint')
+    before, after = result['before'], result['after']
+    during = result.get('during')
+    correction = result.get('correction')
+    if receiver is None:
+        if correction is not None or during is not None:
+            raise ValueError('healthy mesh contains a channel fault')
+    elif not isinstance(correction, dict) or type(correction.get('index')) is not int or correction['index'] != receiver:
+        raise ValueError('wide mesh correction lacks the selected receiver')
     slots = {peer['slot']: peer for peer in after}
     if set(slots) != set(range(count)) or len({peer['uuid'] for peer in after}) != count or len({peer['session_id'] for peer in after}) != 1:
         raise ValueError('wide mesh peers disagree on the original roster')
+    if role and any(len({peer[key] for peer in after}) != 1 for key in ('room', 'room_id')):
+        raise ValueError('wide mesh peers disagree on the original room')
     histories = [slots[slot]['inputs'] for slot in range(count)]
     common = min(map(len, histories))
     expected = expected_states(histories, common)
     comparisons = 0
-    for index, (start, fallback, restored, closed) in enumerate(zip(before, during, after, result['teardown'], strict=True)):
-        stages = (start, fallback, restored)
-        if count == 2:
+    for index, (*stages, closed) in enumerate(zip(*(result[key] for key in phases), result['teardown'], strict=True)):
+        start, restored = stages[0], stages[-1]
+        fallback = stages[1] if during else None
+        target = after[1 - index] if fallback and index < 2 else None
+        if count == 2 or role:
             # Snapshot N is the state after applying rows [0, N).
             boundary = MIXED_BROWSER_INPUT_BOUNDARY
-            if type(restored.get('confirmed')) is not int or restored['confirmed'] <= boundary or restored.get('replacement') is not True:
-                raise ValueError('two-seat mesh did not confirm the input boundary on the replacement channel')
-            if str(boundary) not in restored['snapshots']:
-                raise ValueError('two-seat mesh omitted the final canonical boundary')
+            if (type(restored.get('confirmed')) is not int or restored['confirmed'] <= boundary
+                    or (target and restored.get('replacement') is not True)):
+                raise ValueError('mesh did not confirm the input boundary on the expected channel')
+            required = (boundary,) if count == 2 else range(1, boundary + 1)
+            if any(str(frame) not in restored['snapshots'] for frame in required):
+                raise ValueError('mesh omitted the final canonical boundary or an earlier required row')
         poll_packets = 64 if count == 2 else 256
         setup = {'game_slots': count, 'configured_poll_packets': poll_packets, 'socket_poll_packets': poll_packets}
         if any(stage.get('mesh_setup') != setup for stage in stages):
             raise ValueError('wide mesh production setup has the wrong simulation size or poll budget')
         slot = restored['slot']
-        target = after[1 - index] if index < 2 else None
         mesh_slots = set(slots) - {slot}
         for stage in stages:
             route = stage['mesh_observation']
@@ -1093,36 +1103,52 @@ def validate_wide_mesh(result, count, *, silent=False):
                 amount = route['sampled_queue_peaks'].get(key)
                 if type(amount) is not int or not 0 <= amount <= 128:
                     raise ValueError('wide mesh queue exceeded its packet bound')
-        if not start['confirmed'] < fallback['confirmed'] < restored['confirmed']:
-            raise ValueError('wide mesh did not extend the confirmed prefix through each route')
-        if start['mesh_observation']['relay_peers'] or restored['mesh_observation']['relay_peers']:
-            raise ValueError('wide mesh direct phase still uses fallback')
         expected_relay = [target['uuid']] if target else []
-        if (fallback['mesh_observation']['relay_peers'] != expected_relay
-                or restored['mesh_observation']['relay_peers_seen'] != expected_relay
-                or any(set(stage['relay']) != {uuid.replace('-', '') for uuid in expected_relay} for stage in (fallback, restored))):
-            raise ValueError('wide mesh fallback changed an unaffected route')
-        for stage, peers in ((start, mesh_slots), (fallback, mesh_slots - ({target['slot']} if target else set())), (restored, mesh_slots)):
+        target_slots = {target['slot']} if target else set()
+        previous = None
+        for stage in stages:
+            is_fallback = stage is fallback
+            if previous is not None and stage['confirmed'] <= previous['confirmed']:
+                raise ValueError('wide mesh did not extend the confirmed prefix through each route')
+            relay_routes = stage['mesh_observation']
+            active_relay = expected_relay if is_fallback else []
+            allowed_carriers = [] if stage is start else expected_relay
+            if (relay_routes['relay_peers'] != active_relay
+                    or (stage is restored and relay_routes['relay_peers_seen'] != expected_relay)
+                    or ((stage is not start or role) and set(stage['relay']) != {uuid.replace('-', '') for uuid in allowed_carriers})):
+                raise ValueError('wide mesh fallback changed an unaffected route')
+
+            peers = mesh_slots - target_slots if is_fallback else mesh_slots
+            direct_fence = stage.get('direct_fence') if role and is_fallback else None
+            if role and is_fallback and (type(direct_fence) is not int or not start['confirmed'] < direct_fence < stage['confirmed']):
+                raise ValueError('wide mesh is missing its post-repair direct observation fence')
             observed = {int(sender): wire for sender, wire in stage['direct'].items()}
             if not peers <= observed.keys():
                 raise ValueError('wide mesh is missing a direct input from a healthy link')
             for sender in peers:
                 first, length = validate_held_input(observed[sender], slots[sender], slots[sender], minimum_inputs=24, players=count)
-                if stage is fallback and first + length <= start['confirmed'] + 1:
-                    raise ValueError('wide mesh healthy link carried only old direct inputs')
-                if stage is restored and first + length <= fallback['confirmed'] + 1:
-                    raise ValueError('wide mesh direct restoration replayed only old inputs')
+                if previous is not None and first + length <= previous['confirmed'] + 1:
+                    raise ValueError('wide mesh direct link carried only old inputs')
+                if direct_fence is not None and first + length <= direct_fence + 1:
+                    raise ValueError('healthy link carried no new original input during fallback')
+                if role:
+                    channel = stage['direct_channels'][str(sender)]
+                    original = start['direct_channels'][str(sender)]
+                    replacement = target is not None and stage is restored and sender in target_slots
+                    if type(channel) is not int or channel < 1 or (channel != original) != replacement:
+                        raise ValueError('wide mesh changed the wrong physical channel')
+            previous = stage
         if target:
             if silent:
                 if (fallback.get('original_open') is not True or fallback.get('original_closed') is not False
                         or restored.get('original_closed') is not True or restored.get('replacement') is not True):
                     raise ValueError('silent mesh did not use relay on an open channel and restore its replacement')
                 drops = fallback.get('silent_drops')
-                if type(drops) is not int or (drops <= 0 if index == correction_index else drops != 0):
+                if type(drops) is not int or (drops <= 0 if index == receiver else drops != 0):
                     raise ValueError('silent mesh lacks one-way loss on the original open channel')
             elif fallback['original_closed'] is not True:
                 raise ValueError('wide mesh did not close the original link')
-            if index == correction_index:
+            if index == receiver:
                 missing = correction.get('missing')
                 predicted = correction.get('predicted')
                 confirmed_at_cut = correction.get('confirmed')
@@ -1136,7 +1162,7 @@ def validate_wide_mesh(result, count, *, silent=False):
                 held_first, held_length = validate_held_input(correction['wire'], target, target, minimum_inputs=24, players=count)
                 if not held_first <= missing < held_first + held_length:
                     raise ValueError('wide mesh held packet does not contain the missing frame')
-                if (silent or count == 2) and any(peer['snapshots'].get(str(missing + 1)) != expected[missing + 1] for peer in during):
+                if (silent or count == 2 or role) and any(peer['snapshots'].get(str(missing + 1)) != expected[missing + 1] for peer in during):
                     raise ValueError('mesh lacks the corrected boundary on every seat')
             from_id = target['uuid'].replace('-', '')
             carrier = bytes.fromhex(fallback['relay'][from_id]['carrier'])
@@ -1149,7 +1175,7 @@ def validate_wide_mesh(result, count, *, silent=False):
             first, length = validate_held_input(envelope[114:], target, target, minimum_inputs=24, players=count)
             if first + length <= start['confirmed'] + 1:
                 raise ValueError('wide mesh relay carried only old inputs')
-            if (silent or count == 2) and index == correction_index:
+            if (silent or count == 2 or role) and index == receiver:
                 repair = fallback.get('repair_relay', {})
                 repair_wire = bytes.fromhex(repair.get('carrier', ''))
                 if repair_wire[:1] != b'\x01':
@@ -1160,14 +1186,27 @@ def validate_wide_mesh(result, count, *, silent=False):
                 repair_first, repair_length = validate_held_input(repair_envelope[114:], target, target, minimum_inputs=24, players=count)
                 if not repair_first <= missing < repair_first + repair_length:
                     raise ValueError('mesh relay packet omits the predicted input')
-                if count == 2:
+                if count == 2 or role:
                     arrival, load = repair.get('arrival'), fallback.get('repair_load')
                     if (not isinstance(arrival, dict) or not isinstance(load, dict)
                             or any(type(event.get(key)) is not int for event, key in
                                    ((arrival, 'order'), (arrival, 'restores'), (load, 'order'), (load, 'restores'), (load, 'frame')))
-                            or (arrival['order'], load['order']) != (1, 2) or arrival.get('original_channel') != 'closed'
-                            or load['frame'] != missing or not restores_at_cut <= arrival['restores'] < load['restores'] <= fallback['restores']):
-                        raise ValueError('two-seat mesh repair carrier did not precede its load on the closed channel')
+                            or arrival.get('original_channel') != 'closed' or load['frame'] != missing or arrival['order'] >= load['order']
+                            or not restores_at_cut <= arrival['restores'] < load['restores'] <= fallback['restores']):
+                        raise ValueError('mesh repair carrier did not precede its load on the closed channel')
+                    if role:
+                        accepted = repair.get('accepted', {})
+                        adapter = fallback.get('mesh_repair_acceptance', {})
+                        _, _, epoch, seq = decode_relay_carrier(repair_wire)
+                        if (type(accepted.get('order')) is not int or not 0 < arrival['order'] < accepted['order'] < load['order']
+                                or repair.get('epoch') != epoch or repair.get('seq') != str(seq) or repair.get('envelope') != repair_envelope
+                                or accepted.get('wire') != repair_envelope[114:] or accepted.get('input') != f"{target['inputs'][missing]:02x}"
+                                or accepted.get('was_absent') is not True or adapter.get('was_absent') is not True
+                                or adapter.get('accepted') is not True or adapter.get('frame') != missing or adapter.get('slot') != target['slot']
+                                or adapter.get('wire') != accepted['wire'] or adapter.get('input') != accepted['input']):
+                            raise ValueError('mesh repair carrier does not match the accepted original input')
+                    elif (arrival['order'], load['order']) != (1, 2):
+                        raise ValueError('mesh repair carrier did not precede its load on the closed channel')
         previous = -1
         for stage in stages:
             snapshots = {int(frame): value for frame, value in stage['snapshots'].items()}
@@ -1184,19 +1223,22 @@ def validate_wide_mesh(result, count, *, silent=False):
     return comparisons
 
 
-def validate_online_mesh(result, count, *, silent=False, mixed_identity=None):
-    comparisons = validate_wide_mesh(result, count, silent=silent)
+def validate_online_mesh(result, count, *, silent=False, mixed_identity=None, role=None):
+    comparisons = validate_wide_mesh(result, count, silent=silent, role=role)
     if mixed_identity:
         identity = result.get('browser_identity')
         if not isinstance(identity, dict):
             raise ValueError('mixed-browser process identities missing')
         validate_identity({**identity, 'records': [{'peers': result['after']}]}, *mixed_identity)
+        pair, versions = mixed_identity
+        if role and identity.get('seat_versions') != [versions[pair[index % 2]] for index in range(count)]:
+            raise ValueError('wide mesh seat process versions differ from the selected pins')
     return comparisons
 
 
-def verify_wide_mesh_controls(result, count, *, silent=False, mixed_identity=None):
+def verify_wide_mesh_controls(result, count, *, silent=False, mixed_identity=None, role=None):
     def relay_on_healthy_link(sample):
-        sample['after'][2]['relay'].update(sample['after'][0]['relay'])
+        sample['after'][2]['relay'].update(sample['after'][sample['correction']['index']]['relay'])
 
     def missing_direct_input(sample):
         sample['during'][2]['direct'].pop(str(sample['after'][0]['slot']))
@@ -1206,42 +1248,66 @@ def verify_wide_mesh_controls(result, count, *, silent=False, mixed_identity=Non
         sample['during'][corrected]['restores'] = sample['correction']['restores']
 
     def broadcast_relay(sample):
-        sender = sample['before'][1]['uuid'].replace('-', '')
-        delivery = sample['during'][0]['relay'][sender]
+        receiver = sample['correction']['index']
+        sender = sample['before'][1 - receiver]['uuid'].replace('-', '')
+        delivery = sample['during'][receiver]['relay'][sender]
         delivery['carrier'] = delivery['carrier'][2:]
 
     misplaced_seat_count = 4 if count == 2 else 2
     wrong_poll_budget = 256 if count == 2 else 64
     controls = (
-        ('broadcast_relay', 'did not use private relay delivery', broadcast_relay),
         ('wide_production_seat_count' if count == 2 else 'two_seat_production_game', 'wrong simulation size or poll budget',
          lambda sample: sample['before'][0]['mesh_setup'].update(game_slots=misplaced_seat_count)),
         ('wide_poll_budget' if count == 2 else 'default_poll_budget', 'wrong simulation size or poll budget',
          lambda sample: sample['before'][0]['mesh_setup'].update(configured_poll_packets=wrong_poll_budget, socket_poll_packets=wrong_poll_budget)),
         ('over_capacity_sample', 'exceeded its packet bound',
          lambda sample: sample['after'][0]['mesh_observation']['sampled_queue_peaks'].update(relay_received=129)),
-        ('unchanged_correction_count', 'did not repair the held input', absent_correction),
-        ('already_confirmed_at_cut', 'did not repair the held input',
-         lambda sample: sample['correction'].update(confirmed=sample['correction']['missing'])),
         ('changed_canonical_state', 'canonical state diverged',
          lambda sample: sample['after'][0]['snapshots'].update({'0': '00'})),
     )
-    if count > 2:
+    if role == 'healthy':
+        controls += (
+            ('unexpected_channel_fault', 'contains a channel fault', lambda sample: sample.update(correction={'index': 0})),
+            ('healthy_link_replaced', 'changed the wrong physical channel',
+             lambda sample: sample['after'][2]['direct_channels'].update({str(sample['after'][0]['slot']): 99})),
+        )
+    else:
+        receiver = result['correction']['index']
+        controls += (
+            ('broadcast_relay', 'did not use private relay delivery', broadcast_relay),
+            ('unchanged_correction_count', 'did not repair the held input', absent_correction),
+            ('already_confirmed_at_cut', 'did not repair the held input',
+             lambda sample: sample['correction'].update(confirmed=sample['correction']['missing'])),
+        )
+    if count > 2 and role != 'healthy':
         controls += (
             ('unaffected_relay_after_release', 'changed an unaffected route', relay_on_healthy_link),
             ('missing_healthy_link_input', 'missing a direct input', missing_direct_input),
         )
-    else:
+    if count == 2 or (role and role != 'healthy'):
         controls += (
-            ('no_fresh_channel', 'on the replacement channel', lambda sample: sample['after'][1].update(replacement=False)),
+            ('no_fresh_channel', 'on the expected channel', lambda sample: sample['after'][1].update(replacement=False)),
             ('truncated_confirmed_prefix', 'did not confirm the input boundary',
              lambda sample: sample['after'][1].update(confirmed=MIXED_BROWSER_INPUT_BOUNDARY)),
             ('missing_final_state', 'omitted the final canonical boundary',
              lambda sample: sample['after'][1]['snapshots'].pop(str(MIXED_BROWSER_INPUT_BOUNDARY))),
             ('stale_repair_carrier', 'repair carrier did not precede its load',
-             lambda sample: sample['during'][0]['repair_relay']['arrival'].update(order=sample['during'][0]['repair_load']['order'])),
+             lambda sample: sample['during'][receiver]['repair_relay']['arrival'].update(order=sample['during'][receiver]['repair_load']['order'])),
             ('preclose_repair_carrier', 'repair carrier did not precede its load',
-             lambda sample: sample['during'][0]['repair_relay']['arrival'].update(original_channel='open')),
+             lambda sample: sample['during'][receiver]['repair_relay']['arrival'].update(original_channel='open')),
+        )
+    if role and role != 'healthy':
+        controls += (
+            ('removed_exact_repair_carrier', 'lacks a private relay carrier at the correction',
+             lambda sample: sample['during'][receiver]['repair_relay'].pop('carrier')),
+            ('wrong_accepted_repair', 'does not match the accepted original input',
+             lambda sample: sample['during'][receiver]['repair_relay']['accepted'].update(wire='00')),
+            ('previously_received_repair', 'does not match the accepted original input',
+             lambda sample: sample['during'][receiver]['mesh_repair_acceptance'].update(was_absent=False)),
+            ('missing_post_repair_fence', 'missing its post-repair direct observation fence',
+             lambda sample: sample['during'][2].pop('direct_fence')),
+            ('changed_corrected_state', 'lacks the corrected boundary',
+             lambda sample: sample['during'][receiver]['snapshots'].update({str(sample['correction']['missing'] + 1): '00'})),
         )
     if silent:
         controls += (
@@ -1269,7 +1335,7 @@ def verify_wide_mesh_controls(result, count, *, silent=False, mixed_identity=Non
         sample = deepcopy(result)
         mutate(sample)
         try:
-            validate_online_mesh(sample, count, silent=silent, mixed_identity=mixed_identity)
+            validate_online_mesh(sample, count, silent=silent, mixed_identity=mixed_identity, role=role)
         except ValueError as error:
             if message not in str(error):
                 raise ValueError(f'wide mesh control failed at the wrong boundary: {name}') from error
@@ -1279,18 +1345,25 @@ def verify_wide_mesh_controls(result, count, *, silent=False, mixed_identity=Non
     return rejected
 
 
-def run_mesh_room(browser, environment, output, version, timings, count, *, silent=False, mixed_identity=None):
-    suffix = '-mixed-browser' if mixed_identity else '-silent' if silent else ''
-    stem = f'{version}-online-mesh-{count}{suffix}'
-    mode = 'mixed-browser' if mixed_identity else f'wide-mesh{suffix}'
+def mesh_room_label(count, *, silent=False, mixed=False, role=None):
+    suffix = '-mixed-browser' if mixed else '-silent' if silent else ''
+    return f'online-mesh-{count}{suffix}' + (f'-{role}' if role else '')
+
+
+def run_mesh_room(browser, environment, output, version, timings, count, *, silent=False, mixed_identity=None, role=None):
+    label = mesh_room_label(count, silent=silent, mixed=bool(mixed_identity), role=role)
+    stem = f'{version}-{label}'
+    mode = 'mixed-browser' if mixed_identity else 'wide-mesh-silent' if silent else 'wide-mesh'
     launch = browser + [mode, str(output / f'{stem}-events.log'), str(count)]
     if mixed_identity:
         launch.append(str(MIXED_BROWSER_INPUT_BOUNDARY))
-    with timings.measure(f'browser_mesh_{count}{suffix}'):
+    if role:
+        launch.append(role)
+    with timings.measure(f'browser_{label.removeprefix("online-").replace("mesh-", "mesh_", 1)}'):
         result = json.loads(run_browser(launch, environment, output / f'{stem}.log', rooms=1))
-        comparisons = validate_online_mesh(result, count, silent=silent, mixed_identity=mixed_identity)
-        controls = verify_wide_mesh_controls(result, count, silent=silent, mixed_identity=mixed_identity)
-    return {'players': count, 'silent': silent, 'canonical_comparisons': comparisons,
+        comparisons = validate_online_mesh(result, count, silent=silent, mixed_identity=mixed_identity, role=role)
+        controls = verify_wide_mesh_controls(result, count, silent=silent, mixed_identity=mixed_identity, role=role)
+    return {'players': count, 'silent': silent, **({'role': role} if role else {}), 'canonical_comparisons': comparisons,
             'rejected_controls': controls, 'result': result, 'command': launch}
 
 
@@ -1532,7 +1605,7 @@ def run_online_promotion(browser, environment, output, version, timings):
 
 def run_online(root, version, engine, sdk, sources, environment, output, certificate, private_key, port, server, *,
                relay_reconnect=False, online_replans=False, wide_mesh=False, online_promotion=False, turn_mesh=False, replay_interruption=False,
-               mixed_identity=None):
+               mixed_identity=None, wide_mixed=False):
     project, export = root / version, root / ('export-' + version)
     export.mkdir()
     timings = StepTimings()
@@ -1609,7 +1682,12 @@ def run_online(root, version, engine, sdk, sources, environment, output, certifi
         if relay_reconnect:
             evidence = {'rooms': run_relay_reconnect(browser, environment, output, version, timings, no_sdk['engine_identity'])}
         elif mixed_identity:
-            evidence = {'rooms': [run_mesh_room(browser, environment, output, version, timings, 2, mixed_identity=mixed_identity)]}
+            cases = ((count, role) for count in (4, 8) for role in WIDE_MIXED_ROLES) if wide_mixed else ((2, None),)
+            rooms = [run_mesh_room(browser, environment, output, version, timings, count, mixed_identity=mixed_identity, role=role)
+                     for count, role in cases]
+            if wide_mixed and len({room['result']['after'][0]['room_id'] for room in rooms}) != len(rooms):
+                raise ValueError('wide mixed-browser cases did not use fresh rooms')
+            evidence = {'rooms': rooms}
         elif wide_mesh:
             evidence = {'rooms': [run_mesh_room(browser, environment, output, version, timings, count, silent=silent)
                                   for count, silent in ((4, False), (8, False), (4, True))]}

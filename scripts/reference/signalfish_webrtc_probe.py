@@ -624,6 +624,7 @@ def run_probe(leases):
                            variants={'--relay-reconnect': 'online-relay-reconnect.json', '--online-replans': 'online-replans.json',
                                      '--online-wide-mesh': 'online-wide-mesh.json', '--online-promotion': 'online-promotion.json',
                                      '--online-mixed-browser': 'online-mixed-browser.json',
+                                     '--online-wide-mixed-browser': 'online-wide-mixed-browser.json',
                                      '--online-replay-interruption': 'online-replay-interruption.json',
                                      '--online-example': 'online-example.json', '--online-turn-mesh': 'online-turn-mesh.json',
                                      '--ice-failure': 'signalfish-webrtc-ice.json'})
@@ -642,6 +643,7 @@ def run_probe(leases):
     parser.add_argument('--online-replans', action='store_true', help='exercise live routing plan changes in the shipped online example')
     parser.add_argument('--online-promotion', action='store_true', help='exercise a server-issued relay-to-mesh promotion in the shipped example')
     parser.add_argument('--online-mixed-browser', action='store_true', help='play a two-seat Chromium and Firefox match across channel replacement')
+    parser.add_argument('--online-wide-mixed-browser', action='store_true', help='play four- and eight-seat mixed-browser recovery and healthy rooms')
     parser.add_argument('--online-wide-mesh', action='store_true', help='exercise four- and eight-seat mesh rooms in the shipped scene')
     parser.add_argument('--online-replay-interruption', action='store_true', help='verify pending replay capture after signaling loss')
     parser.add_argument('--online-turn-mesh', action='store_true', help='cut the selected UDP TURN route of a playable four-seat mesh')
@@ -653,14 +655,15 @@ def run_probe(leases):
     parser.add_argument('--plan-replacement', choices=('roundtrip', 'offerer'), help='replace the live two-player plan while retaining its peer object')
     args = parser.parse_args()
     focused_online = (args.relay_reconnect, args.online_replans, args.online_wide_mesh, args.online_promotion, args.online_turn_mesh,
-                      args.online_mixed_browser, args.online_replay_interruption)
+                      args.online_mixed_browser, args.online_wide_mixed_browser, args.online_replay_interruption)
     if sum(focused_online) > 1:
         parser.error('select one online witness')
     if any(focused_online):
         args.online_example = True
-    if args.online_mixed_browser:
+    mixed_online = args.online_mixed_browser or args.online_wide_mixed_browser
+    if mixed_online:
         if args.browser_pair not in ('chromium', 'chromium-firefox'):
-            parser.error('--online-mixed-browser requires a Chromium and Firefox pair')
+            parser.error('mixed-browser online witnesses require a Chromium and Firefox pair')
         args.browser_pair = 'chromium-firefox'
     elif args.online_example and args.browser_pair != 'chromium':
         parser.error('--browser-pair applies to the transport witness; use --online-mixed-browser for the playable mixed pair')
@@ -713,7 +716,7 @@ def run_probe(leases):
         raise ValueError('--godot requires exactly one --version')
     # Firefox preparation replaces a shared install. Keep the same lease
     # through preparation, both editor runs and browser cleanup.
-    lease_before_preparation = not args.online_example or args.online_mixed_browser
+    lease_before_preparation = not args.online_example or mixed_online
     if lease_before_preparation:
         acquire_host(leases, HOST_LEASE_NAME)
 
@@ -843,6 +846,10 @@ def run_probe(leases):
             online_labels += ('online-promotion', 'online-promotion-events')
         if args.online_mixed_browser:
             online_labels += ('online-mesh-2-mixed-browser', 'online-mesh-2-mixed-browser-events')
+        if args.online_wide_mixed_browser:
+            from online_example_probe import WIDE_MIXED_ROLES, mesh_room_label
+            online_labels += tuple(mesh_room_label(count, mixed=True, role=role) + suffix
+                                   for count in (4, 8) for role in WIDE_MIXED_ROLES for suffix in ('', '-events'))
         if args.online_wide_mesh:
             online_labels += tuple(f'online-mesh-{count}{suffix}' for count in (4, 8) for suffix in ('', '-events'))
         if args.online_wide_mesh or not any(focused_online):
@@ -953,7 +960,7 @@ def run_probe(leases):
         port = local_port()
         if args.online_example:
             from online_install import server_config
-            max_players = 8 if args.relay_reconnect or args.online_wide_mesh else (2 if any(focused_online[:-1]) else 4)
+            max_players = 8 if args.relay_reconnect or args.online_wide_mesh or args.online_wide_mixed_browser else (2 if any(focused_online[:-1]) else 4)
             config = server_config(server_source, port, max_players=max_players)
         config['port'] = port
         config['session'].update(default_topology='mesh', enable_webrtc=True, enable_direct=False, enable_ice_pregather=False, ice_servers=[])
@@ -986,7 +993,8 @@ def run_probe(leases):
                                                                      relay_reconnect=args.relay_reconnect, online_replans=args.online_replans,
                                                                      wide_mesh=args.online_wide_mesh, online_promotion=args.online_promotion,
                                                                      turn_mesh=args.online_turn_mesh, replay_interruption=args.online_replay_interruption,
-                                                                     mixed_identity=(pair, browser_versions) if args.online_mixed_browser else None)
+                                                                     mixed_identity=(pair, browser_versions) if mixed_online else None,
+                                                                     wide_mixed=args.online_wide_mixed_browser)
                         except Exception as error:
                             # A rejected run names the step that failed and how long it took.
                             receipt.write_text(json.dumps({'passed': False, 'failure': str(error),
@@ -1275,6 +1283,11 @@ def run_probe(leases):
         report['limits'] = ('Headless Chromium and headed Firefox use the shipped GDScript scene in a two-seat room. '
                             'The original channel closes during prediction. Private relay repairs the missing input before '
                             'replacement channels extend canonical confirmation on the original match. Local STUN supplies ICE discovery.')
+    if args.online_wide_mixed_browser:
+        report['limits'] = ('Alternating pinned Chromium and Firefox seats play fresh four- and eight-seat rooms with local STUN. '
+                            'Independent rooms close one unreliable channel during prediction for each receiver browser. '
+                            'The accepted private SignalFish carrier supplies the original correction while unaffected channels keep moving. '
+                            'Both endpoints resume direct play on replacement channels. Same-size healthy rooms retain all original channels.')
     if args.online_replay_interruption:
         report['limits'] = ('Two shipped online Chromium rooms hold original direct inputs while Finish replay waits. '
                             'One delivers the held inputs. One cuts the recorder signaling socket and downloads the unchanged confirmed prefix.')

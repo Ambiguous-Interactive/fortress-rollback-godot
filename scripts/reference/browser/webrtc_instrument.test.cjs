@@ -8,8 +8,25 @@ const vm = require('node:vm');
 const path = require('node:path');
 const { pauseElapsed, registerOnlineInit, collectDiagnostics, measured } = require('./online.cjs');
 const { runAsymmetric } = require('./webrtc_asymmetric.cjs');
+const { instrumentWideMesh } = require('./online_wide_mesh.cjs');
 const { interruptIce } = require('./webrtc_ice.cjs');
 const { capturePhysicalFailure, createPhysicalReceipt, runPhysical } = require('./webrtc_physical.cjs');
+
+// Value: protects=exact relay carrier attribution; fails_when=identical inner wires alias distinct outer deliveries; seam=live page observer
+test('wide mesh attributes retransmissions to the exact carrier taken from the SDK', () => {
+  const wire = 'ef';
+  const first = { carrier: '0123', envelope: '00'.repeat(57) + wire, epoch: 1, seq: '23', arrival: { order: 1 } };
+  const retry = { ...first, carrier: '0124', seq: '24', arrival: { order: 2 } };
+  const gate = { repairCarriers: [first, retry] };
+  const sandbox = vm.createContext({ window: { fortressRelayReconnect: gate, WebSocket: class {} }, RTCPeerConnection: class {} });
+  vm.runInContext(`(${instrumentWideMesh.toString()})(8, true, true)`, sandbox);
+  sandbox.window.fortressWideMesh.repairOrder = 2;
+  sandbox.window.fortressWideMesh.recordRelayRepair(wire, '04', first.carrier, true);
+  assert.equal(gate.repairRelay.carrier, first.carrier);
+  assert.equal(gate.repairRelay.seq, '23');
+  assert.equal(gate.repairRelay.accepted.order, 3);
+  assert.equal(gate.repairRelay.accepted.was_absent, true);
+});
 
 // A finished page without the marker must stop the controller before it releases inputs.
 test('ICE intervention preserves a premature page result', async () => {

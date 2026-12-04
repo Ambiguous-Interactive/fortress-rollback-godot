@@ -587,6 +587,19 @@ Both seats match the canonical state after 40 original input rows. The receipt
 includes bounded queues and physical teardown on both Godot pins.
 The Chromium–Firefox mixed jobs also run this witness in Nightly Axes.
 
+Replace `--online-mixed-browser` with `--online-wide-mixed-browser` and
+use a new output directory to qualify four- and eight-seat mixed rooms.
+Each size runs three fresh matches with alternating Chromium and Firefox seats.
+One keeps every original channel. The other two cut the original unreliable
+channel while either Chromium or Firefox predicts the withheld input.
+
+The receiver matches the exact private SignalFish carrier to the accepted
+input and the rollback load. Untouched channels carry new input during repair.
+Both affected seats then receive original input on replacement channels.
+Each seat checks the canonical state after each of the first 40 original input
+rows. The receipt records the frozen match, queue peaks, physical teardown,
+and controls that remove the repair carrier or alter the corrected state.
+
 Use `--online-promotion` to exercise server-issued relay-to-mesh promotion. The
 witness qualifies a refusal and a successful request after confirmed relay
 gameplay. It checks the server result and reciprocal offerer roles and
