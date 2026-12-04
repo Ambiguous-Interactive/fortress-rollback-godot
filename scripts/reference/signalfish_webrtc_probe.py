@@ -606,7 +606,20 @@ def validate_restore_control(result, kind="corrupt"):
         if witness.get('passed') is not False or failure.get('stage') != ('handshake' if kind == 'default' else 'gameplay') or not expected:
             raise ValueError('snapshot corruption rejected outside canonical gameplay prefix comparison')
     return result
+
+
+def acquire_host(leases, name):
+    if not host_capacity.acquire_when_free(name, HOST_WAIT_SECONDS):
+        raise ValueError('the development host stayed busy; the browser witness needs a responsive host')
+    leases.callback(host_capacity.release)
+
+
 def main():
+    with ExitStack() as leases:
+        run_probe(leases)
+
+
+def run_probe(leases):
     parser = ReceiptParser(description=__doc__, receipt='signalfish-webrtc.json',
                            variants={'--relay-reconnect': 'online-relay-reconnect.json', '--online-replans': 'online-replans.json',
                                      '--online-wide-mesh': 'online-wide-mesh.json', '--online-promotion': 'online-promotion.json',
@@ -698,12 +711,11 @@ def main():
         raise ValueError('only pinned engine versions are accepted')
     if args.godot and len(versions) != 1:
         raise ValueError('--godot requires exactly one --version')
-    # A browser witness needs a responsive host. The lease comes after the
-    # cheap argument checks so a rejected invocation never waits for the host.
-    # The online example takes its own lease in run_online; the transport
-    # witness takes it here, before it starts the heavy browser work.
-    if not args.online_example and not host_capacity.acquire_when_free(HOST_LEASE_NAME, HOST_WAIT_SECONDS):
-        raise ValueError('the development host stayed busy; the browser witness needs a responsive host')
+    # Firefox preparation replaces a shared install. Keep the same lease
+    # through preparation, both editor runs and browser cleanup.
+    lease_before_preparation = not args.online_example or args.online_mixed_browser
+    if lease_before_preparation:
+        acquire_host(leases, HOST_LEASE_NAME)
 
     owned_logs = ['server.log', 'stun.log', 'tls-certificate.log', 'instrument-controls.log', 'webkit-gtk-version.log'] + [f'{version}-{suffix}.log' for version in versions
         for suffix in ('version', 'import', 'clock-test', 'export', 'clean', 'faults', 'corrupt', 'clean-events',
@@ -966,12 +978,15 @@ def main():
                     if args.online_example:
                         from online_example_probe import run_online
                         try:
-                            record, executed_record = run_online(root, version, engine, sdk, sources, environment,
-                                                                 args.output, certificate, tls_private_key, port, server,
-                                                                 relay_reconnect=args.relay_reconnect, online_replans=args.online_replans,
-                                                                 wide_mesh=args.online_wide_mesh, online_promotion=args.online_promotion,
-                                                                 turn_mesh=args.online_turn_mesh, replay_interruption=args.online_replay_interruption,
-                                                                 mixed_identity=(pair, browser_versions) if args.online_mixed_browser else None)
+                            with ExitStack() as editor_lease:
+                                if not lease_before_preparation:
+                                    acquire_host(editor_lease, 'online-witness')
+                                record, executed_record = run_online(root, version, engine, sdk, sources, environment,
+                                                                     args.output, certificate, tls_private_key, port, server,
+                                                                     relay_reconnect=args.relay_reconnect, online_replans=args.online_replans,
+                                                                     wide_mesh=args.online_wide_mesh, online_promotion=args.online_promotion,
+                                                                     turn_mesh=args.online_turn_mesh, replay_interruption=args.online_replay_interruption,
+                                                                     mixed_identity=(pair, browser_versions) if args.online_mixed_browser else None)
                         except Exception as error:
                             # A rejected run names the step that failed and how long it took.
                             receipt.write_text(json.dumps({'passed': False, 'failure': str(error),
