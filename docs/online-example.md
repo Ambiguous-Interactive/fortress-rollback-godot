@@ -565,6 +565,25 @@ repairs through WebRTC. A second cut disables the receive watch and must reach
 the original protocol deadline while the affected browser connection is open.
 This fixture qualifies local UDP loss and relay recovery.
 
+Run the two-seat mixed-browser match with the pinned SDK, server and templates.
+It uses headless Chromium, headed Firefox, local STUN and the shipped GDScript
+online scene. On Ubuntu 24.04, install Xvfb, xdotool and Coturn, and prepare the
+[pinned browsers](signalfish-webrtc.md#platform-and-evidence-limits).
+
+```sh
+build=.cache/reference/results/signalfish-server-build
+server_source=".cache/reference/$(jq -er .sources.server.root docs/reference/pins.json)"
+xvfb-run -a -s '-screen 0 1920x1080x24' python3 scripts/reference/signalfish_webrtc_probe.py \
+  --online-mixed-browser --offline --server "$build/target/debug/signal-fish-server" \
+  --server-source "$server_source" --build-receipt "$build/build-receipt.json" \
+  --output .cache/reference/results/online-mixed-browser
+```
+
+The witness closes the original unreliable channel during a pending correction.
+Both seats continue on addressed relay, then use replacement direct channels
+on the same match. It checks original keyboard inputs, corrected canonical
+history through frame 40, bounded queues and physical teardown on both Godot pins.
+
 Use `--online-promotion` to exercise server-issued relay-to-mesh promotion. The
 witness qualifies a refusal and a successful request after confirmed relay
 gameplay. It checks the server result and reciprocal offerer roles and

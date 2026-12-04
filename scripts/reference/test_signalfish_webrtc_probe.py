@@ -144,7 +144,7 @@ class BrowserWebRtcEvidenceControls(unittest.TestCase):
             output = Path(directory)
             full = output / 'online-example.json'
             full.write_text('{"passed": true}\n')
-            for mode in ('online-replans', 'online-promotion', 'online-wide-mesh', 'online-replay-interruption'):
+            for mode in ('online-replans', 'online-promotion', 'online-wide-mesh', 'online-replay-interruption', 'online-mixed-browser'):
                 for flags in ([f'--{mode}'], ['--online-example', f'--{mode}']):
                     with self.subTest(flags=flags), patch.object(sys, 'argv', ['probe', '--output', directory, *flags]), patch('sys.stderr', new=io.StringIO()):
                         with self.assertRaises(SystemExit) as exit_error:

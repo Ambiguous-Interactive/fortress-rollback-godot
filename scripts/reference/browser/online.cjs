@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const https = require('node:https');
 const { createHost } = require('./online_host.cjs');
 const path = require('node:path');
-const { instrument } = require('./webrtc.cjs');
+const { instrument, FIREFOX_PREFS } = require('./webrtc.cjs');
+const { placeFirefox } = require('./webrtc_display.cjs');
 const { decodeRelayDelivery } = require('./native_relay_trace.cjs');
 const { instrumentRelayReconnect, runRelayReconnect } = require('./online_relay_reconnect.cjs');
 const { instrumentReplans, runOnlineReplans } = require('./online_replans.cjs');
@@ -370,7 +371,7 @@ function describeFailure(value,failures,descriptions) {
 }
 
 async function main() {
-  const { chromium } = require(process.env.FORTRESS_PLAYWRIGHT_PACKAGE);
+  const { chromium, firefox } = require(process.env.FORTRESS_PLAYWRIGHT_PACKAGE);
   const root = path.resolve(process.argv[2]);
   const endpoint = process.argv[3];
   const corrupt = process.argv[4] === 'corrupt';
@@ -379,17 +380,19 @@ async function main() {
   const onlinePromotion = process.argv[4] === 'promotion';
   const replayInterruption = process.argv[4] === 'replay-interruption';
   const silentMesh = process.argv[4] === 'wide-mesh-silent';
-  const wideMesh = process.argv[4] === 'wide-mesh' || silentMesh;
+  const mixedBrowser = process.argv[4] === 'mixed-browser';
+  const wideMesh = process.argv[4] === 'wide-mesh' || silentMesh || mixedBrowser;
   const turnMesh = process.argv[4]?.startsWith('turn-mesh-') ? process.argv[4].slice('turn-mesh-'.length) : '';
   if (turnMesh && !['healthy', 'cut', 'watch-disabled'].includes(turnMesh)) throw new Error('unknown online TURN case');
   const diagnostic = process.argv[5];
   const playerCount = relayReconnect || wideMesh || turnMesh ? Number(process.argv[6]) : 2;
+  if (mixedBrowser && playerCount !== 2) throw new Error('online mixed-browser witness requires exactly two seats');
   if (turnMesh && playerCount !== 4) throw new Error('online TURN witness requires exactly four seats');
   if (![2, 4, 8].includes(playerCount)) throw new Error('online witness requires 2, 4 or 8 seats');
   const errors = [];
   const logs = [];
   const { server, proxyPairs, proxy } = await createHost(root, endpoint, process.env.FORTRESS_TLS_CERT, process.env.FORTRESS_TLS_KEY);
-  const browsers = [], pages = [], sessions = [], rounds = [];
+  const browsers = [], pages = [], sessions = [], rounds = [], mixedContexts = [], displays = [];
   const failures=[];
   const descriptions=new Map();
   let nextCommand = 0;
@@ -433,16 +436,24 @@ async function main() {
     const launch = () => chromium.launch({ headless: true, timeout: 30000, executablePath: process.env.FORTRESS_CHROMIUM_EXECUTABLE,
       args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-background-timer-throttling'] });
     // Wide witnesses isolate page state and sockets while sharing a browser process.
-    const wideBrowser = playerCount === 8 || wideMesh || turnMesh ? await launch() : null;
+    const wideBrowser = !mixedBrowser && (playerCount === 8 || wideMesh || turnMesh) ? await launch() : null;
     if (wideBrowser) browsers.push(wideBrowser);
     for (let index = 0; index < playerCount; index++) {
-      const browser = wideBrowser ?? await launch();
+      const name = mixedBrowser && index === 1 ? 'firefox' : 'chromium';
+      const browser = wideBrowser ?? await (name === 'chromium' ? launch() : firefox.launch({
+        headless: false, timeout: 30000, executablePath: process.env.FORTRESS_FIREFOX_EXECUTABLE, firefoxUserPrefs: FIREFOX_PREFS,
+      }));
       if (!wideBrowser) browsers.push(browser);
       const context = await browser.newContext({ ignoreHTTPSErrors: true });
+      if (mixedBrowser) mixedContexts.push(context);
       const page = await context.newPage();
-      const session = await context.newCDPSession(page);
-      await session.send('Debugger.enable');
-      sessions.push(session);
+      if (mixedBrowser) {
+        displays.push({ browser: name, display: name === 'firefox' ? await placeFirefox(page, index) : null });
+      } else {
+        const session = await context.newCDPSession(page);
+        await session.send('Debugger.enable');
+        sessions.push(session);
+      }
       page.on('pageerror', error => errors.push(String(error)));
       page.on('console', message => {
         const text = message.text();
@@ -701,7 +712,14 @@ async function main() {
       result.listener_exit = await turn.stop();
       result.browser = wideBrowser.version();
     } else if (wideMesh) {
-      result = await runWideMesh({ pages, socketEndpoint, command, wait, resourceCounts, silent: silentMesh });
+      result = await runWideMesh({ pages, socketEndpoint, command, wait, resourceCounts, silent: silentMesh, minimumConfirmed: mixedBrowser ? 40 : 0 });
+      if (mixedBrowser) {
+        result.browser_identity = {
+          browsers: displays.map(({ browser: name }, index) => ({ name, version: browsers[index].version() })),
+          browser: 'chromium/firefox', version: browsers[0].version(), firefox_preferences: FIREFOX_PREFS,
+        };
+        result.after.forEach((peer, index) => Object.assign(peer, displays[index]));
+      }
     } else {
       const viewer = corrupt ? null : await watchReplay(pages[1], command, rounds[0].replay_download, diagnostic, timings);
       const diagnostic_viewer = corrupt ? null : await inspectDiagnostic(pages[0], command, rounds[0].diagnostics[0].report, diagnostic, timings);
@@ -737,6 +755,8 @@ async function main() {
       try { await turn.stop(); } catch (error) { failures.push(error); }
     }
     try { if (turnDirectory) fs.rmSync(turnDirectory, { recursive: true, force: true }); } catch (error) { failures.push(error); }
+    const contexts=await Promise.allSettled(mixedContexts.map(context=>Promise.resolve().then(()=>context.close())));
+    for(const result of contexts) if(result.status==='rejected') failures.push(result.reason);
     const closed=await Promise.allSettled(browsers.map(browser=>Promise.resolve().then(()=>browser.close())));
     for(const result of closed) if(result.status==='rejected') failures.push(result.reason);
     try {await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));} catch(error) {failures.push(error);}
