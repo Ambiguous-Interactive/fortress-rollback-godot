@@ -70,13 +70,11 @@ owns the transition. The upstream crate will own the rollback engine and wire pr
 Godot retains game callbacks, the driver, and transport integration.
 
 The [migration contract](docs/native-backend-migration.md) records the native
-API, input schemas and migration paths. Use [packaged local sync tests](docs/native-backend-migration.md#session-boundary)
-to verify game state capture. Qualify live transports and prebuilt packages
-before switching the default. Each package installs the
-GDScript runtime and its target-specific extension together. Remove each superseded GDScript
-runtime path when its replacement passes acceptance. Retain the end-to-end
-tests for supported behavior. The epics below track the existing port until
-their acceptance criteria are met or explicitly superseded.
+API and input schemas. The [launch contract](docs/native-launch-contract.md)
+maps release scope, packages and legacy compatibility. Use [packaged local sync tests](docs/native-backend-migration.md#session-boundary)
+to verify game state capture. Qualify live transports and prebuilt packages before switching the default.
+Retain end-to-end tests for supported behavior. The epics track the existing
+port until their acceptance criteria are met or explicitly superseded.
 
 Qualify clean Web installs in [playable browser rooms](docs/experiments/upstream-binding.md#playable-web-rooms)
 at 2, 4 and 8 peers on both Godot pins. Keep native WebRTC and SignalFish relay

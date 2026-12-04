@@ -582,16 +582,9 @@ Legacy gameplay datagrams and runtime snapshots belong to their original backend
 Application save bytes can move if the new game callbacks preserve the application's snapshot format and rules. Prove it with old saved bytes before claiming compatibility.
 Recording, spectator and diagnostic formats have their own version and checksum domains. A codec change in the gameplay layer cannot silently replace those formats.
 
-| Existing surface | Migration and acceptance |
-| --- | --- |
-| Driver, expert API, typed lifecycle and external-input sessions | Adapt the driver first. Keep expert batches and external-input callers on the legacy path until their ordered request, error and ownership guarantees have replacements. See [local sessions](session.md), [fixed peers](peer-session.md), and [#40](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/40). |
-| Delay increases and advisory measurement | Preserve fixed delay in the initial driver contract if qualified. Keep callers that rely on live retuning or delay suggestions on the legacy path pending dedicated tests. |
-| SignalFish membership, binary relay, WebRTC, and fallback | Keep the SDK optional and reuse the room and transport boundaries where possible. Qualify backend agreement at admission, opaque upstream gameplay bytes on each route, path switching and browser recovery. See [#38](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38) and [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75). |
-| Coordinated drop and donor repair | Existing matches keep the legacy barrier. Pin the native disconnect behavior first. Keep the coordinated feature behind its agreement, history and live-browser gates. See [#48](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/48) and [#166](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/166). |
-| Existing recording files and playback navigation | Keep the legacy reader and playback path available. Before changing the writer or default player, compare old recording fixtures, final state, frame navigation, and browser downloads. See [#45](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/45) and [#290](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/290). |
-| Authenticated spectator playback | Keep existing v3 streams on the legacy path. A native publisher must export confirmed inputs, finalized statuses and startup state that legacy readers can validate, or introduce a separately negotiated format and keep old playback available. See [#47](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/47) and [#245](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/245). |
-| Diagnostics and desync files | Preserve the legacy reader and export path. Expose versioned native reports with enough frame, checksum and input history to diagnose failed agreement, and test browser downloads. |
-| Redundant spectator hosts and hot join | Keep as independently gated work. See [#49](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/49) and [#50](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/50). |
+The [launch contract](native-launch-contract.md#existing-callers-and-artifacts)
+records which callers, readers and formats remain available and which gates
+apply before replacing them.
 
 ## Delivery and retirement
 
