@@ -390,8 +390,9 @@ async function main() {
   const inputBoundary = mixedBrowser ? Number(process.argv[7]) : 0;
   const wideMixed = mixedBrowser && playerCount !== 2;
   const receiverRole = process.argv[8];
-  if (wideMixed && !['healthy', 'chromium', 'firefox'].includes(receiverRole)) throw new Error('wide mixed-browser case requires a receiver role');
-  const receiver = wideMixed && receiverRole === 'healthy' ? null : wideMixed && receiverRole === 'firefox' ? 1 : 0;
+  const suspensionRole = wideMixed && playerCount === 4 && ['suspended', 'suspended-silent'].includes(receiverRole) ? receiverRole : '';
+  if (wideMixed && !suspensionRole && !['healthy', 'chromium', 'firefox'].includes(receiverRole)) throw new Error('wide mixed-browser case requires a receiver role');
+  const receiver = wideMixed && (suspensionRole || receiverRole === 'healthy') ? null : wideMixed && receiverRole === 'firefox' ? 1 : 0;
   if (mixedBrowser && (!Number.isSafeInteger(inputBoundary) || inputBoundary < 1 || inputBoundary >= 256))
     throw new Error('online mixed-browser witness requires a bounded input boundary');
   if (turnMesh && playerCount !== 4) throw new Error('online TURN witness requires exactly four seats');
@@ -419,19 +420,21 @@ async function main() {
     corrupt: window.fortressOnline?.corrupt, terminal_reason: window.fortressOnline?.terminal_reason,
     failure: window.fortressOnline?.failure, inputs: (window.fortressOnline?.inputs || []).slice(-8),
   }), index).catch(() => null)));
-  const suspend = async (label, duration) => {
-    await Promise.all(pages.map(page => page.evaluate(value => { window.fortressOnlineResumeLabel = value; }, label)));
-    await Promise.all(sessions.map(async session => {
+  const suspend = async (label, duration, indices = pages.map((_, index) => index)) => {
+    const targets = indices.map(index => pages[index]);
+    await Promise.all(targets.map(page => page.evaluate(value => { window.fortressOnlineResumeLabel = value; }, label)));
+    const debuggers = indices.map(index => sessions[index]);
+    await Promise.all(debuggers.map(async session => {
       const paused = new Promise(resolve => session.once('Debugger.paused', resolve));
       await session.send('Debugger.pause');
       await paused;
     }));
     const elapsed = await pauseElapsed(duration);
-    await Promise.all(sessions.map(session => session.send('Debugger.resume')));
-    await Promise.all(pages.map(page => page.waitForFunction(value => window.fortressOnline?.resume?.label === value.label
+    await Promise.all(debuggers.map(session => session.send('Debugger.resume')));
+    await Promise.all(targets.map(page => page.waitForFunction(value => window.fortressOnline?.resume?.label === value.label
       && window.fortressOnline.resume.gap_us >= value.minimum, { label, minimum: duration * 1000 }, { timeout: 30000 })));
     return { label, method: 'cdp-debugger-pause', requested_ms: duration, frozen_elapsed_us: elapsed,
-      peers: await Promise.all(pages.map(page => page.evaluate(() => ({ ...window.fortressOnline.resume,
+      peers: await Promise.all(targets.map(page => page.evaluate(() => ({ ...window.fortressOnline.resume,
         session_id: window.fortressOnline.session_id, epoch_us: window.fortressOnline.epoch_us })))) };
   };
   let turnDirectory, turn;
@@ -462,10 +465,11 @@ async function main() {
       if (mixedBrowser) {
         displays.push({ browser: name, display: name === 'firefox' ? await placeFirefox(page, index) : null });
         seatVersions.push(browser.version());
-      } else {
+      }
+      if (!mixedBrowser || (suspensionRole && index === 0)) {
         const session = await context.newCDPSession(page);
         await session.send('Debugger.enable');
-        sessions.push(session);
+        sessions[index] = session;
       }
       page.on('pageerror', error => errors.push(String(error)));
       page.on('console', message => {
@@ -726,7 +730,8 @@ async function main() {
       result.listener_exit = await turn.stop();
       result.browser = browsers[0].version();
     } else if (wideMesh) {
-      result = await runWideMesh({ pages, socketEndpoint, command, wait, resourceCounts, silent: silentMesh, inputBoundary, receiver, exactRepair: wideMixed });
+      result = await runWideMesh({ pages, socketEndpoint, command, wait, resourceCounts, silent: silentMesh, inputBoundary, receiver, exactRepair: wideMixed,
+        suspensionRole, suspend });
       if (mixedBrowser) {
         result.browser_identity = {
           browsers: browsers.map(browser => ({ name: browser.browserType().name(), version: browser.version() })),

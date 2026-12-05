@@ -7,6 +7,8 @@ const Relay = preload("res://addons/fortress_rollback/transport/signalfish_relay
 const Membership = preload("res://addons/fortress_rollback/transport/signalfish_membership.gd")
 const Adapter = preload("res://addons/fortress_rollback/transport/signalfish_adapter.gd")
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
+const Protocol = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
+const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
 const Code = Relay.Code
 const Result = Relay.Result
 
@@ -17,9 +19,23 @@ class Options:
 	var restore_after_us: int = 1000000
 	## Zero disables receive-based fallback. Both seats should leave time for relay before protocol expiry.
 	var direct_silence_us: int = 0
+	## Both legacy peers must enable this and send periodic quality reports.
+	var probe_silent_channels: bool = false
 	var max_pending_packets: int = 128
 	var max_pending_bytes: int = 1048576
 	var max_routes_per_poll: int = 8
+
+
+class SilentRoute:
+	extends RefCounted
+	var channel: int
+	var report_on_relay: bool = false
+	var token: PackedByteArray = PackedByteArray()
+	var sent_at: int = -1
+	var confirmed_at: int = -1
+
+	func _init(instance_id: int) -> void:
+		channel = instance_id
 
 
 var _direct: Direct
@@ -101,7 +117,7 @@ func _configure(direct: Direct, relay: Relay, membership: Membership, adapter: A
 		or controls.max_pending_bytes < packet_limit or controls.max_pending_bytes > 16777216 \
 		or controls.max_routes_per_poll < 1 or controls.max_routes_per_poll > controls.max_pending_packets:
 		return Code.INVALID_ARGUMENT
-	if (peer != null) == receive_packet.is_valid():
+	if (peer != null) == receive_packet.is_valid() or (controls.probe_silent_channels and peer == null):
 		return Code.INVALID_ARGUMENT
 	if peer != null:
 		if (not replanning and not direct.matches_session(membership, adapter, peer)) or not relay.matches_session(membership, adapter, peer):
@@ -119,7 +135,8 @@ func _configure(direct: Direct, relay: Relay, membership: Membership, adapter: A
 	_packet_limit = packet_limit
 	_revision = adapter.status().lifetime_revision
 	_options = Options.new()
-	for field: String in ["fallback_after_us", "restore_after_us", "direct_silence_us", "max_pending_packets", "max_pending_bytes", "max_routes_per_poll"]:
+	for field: String in ["fallback_after_us", "restore_after_us", "direct_silence_us", "probe_silent_channels",
+			"max_pending_packets", "max_pending_bytes", "max_routes_per_poll"]:
 		_options.set(field, controls.get(field))
 	return Code.OK
 
@@ -174,6 +191,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 	var blocked: Dictionary = {}
 	var remaining: Array[Peer.Packet] = []
 	var direct_batch: Array[Peer.Packet] = []
+	var probes: Array[Peer.Packet] = []
 	var direct_destinations: Dictionary = {}
 	var work: int = 0
 	for packet: Peer.Packet in _fair_pending():
@@ -203,8 +221,11 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 			remaining.append(packet)
 			blocked[uuid] = true
 			continue
-		var batch: Array[Peer.Packet] = [packet]
-		var code: int = _relay.enqueue_batch(batch) if _relay_peers.has(uuid) else (_direct.enqueue_batch(batch) if readiness == Code.OK else Code.BACKPRESSURE)
+		var code: int = Code.BACKPRESSURE
+		if _relay_peers.has(uuid):
+			code = _queue_relay_or_probe(uuid, packet, readiness, now_us, probes)
+		elif readiness == Code.OK:
+			code = _direct.enqueue_batch([packet])
 		if code == Code.OK:
 			_pending_bytes -= packet.bytes.size()
 			if not _relay_peers.has(uuid):
@@ -215,8 +236,12 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 			blocked[uuid] = true
 			result.code = code
 	_pending = remaining
+	# Normal direct packets get first use of the send budget. Probes are expendable.
+	if not probes.is_empty() and _direct.enqueue_probe_batch(probes) != Code.OK:
+		probes.clear()
 	var direct_result: Relay.Result = _direct.poll(now_us, next_token_factory) if _direct_active else Result.new()
-	for index: int in direct_result.sent:
+	var primary_sent: int = mini(direct_result.sent, direct_batch.size())
+	for index: int in primary_sent:
 		var uuid: String = _membership.uuid_for_remote_identity(direct_batch[index].to)
 		_unavailable_since.erase(uuid)
 		if _options.direct_silence_us > 0 and not _relay_peers.has(uuid):
@@ -224,6 +249,8 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 			var watch: Dictionary = _direct_since.get(uuid, {})
 			if channel != 0 and channel != watch.get("channel"):
 				_direct_since[uuid] = {"since": now_us, "channel": channel}
+	if _options.probe_silent_channels:
+		_observe_probes(now_us, probes, direct_result.sent - primary_sent)
 	var refused: String = _membership.uuid_for_remote_identity(_direct.refused_destination())
 	if not refused.is_empty() and not _unavailable_since.has(refused):
 		_unavailable_since[refused] = now_us
@@ -384,18 +411,60 @@ func _observe_readiness(now_us: int) -> void:
 			_ready_since.erase(uuid)
 			continue
 		var channel: int = _direct.channel_instance_id(uuid, _packet_limit)
-		if channel == 0 or channel == _silent_channels.get(uuid, 0):
+		var silent: SilentRoute = _silent_channels.get(uuid)
+		var needs_proof: bool = silent != null and channel == silent.channel
+		if channel == 0 or (needs_proof and silent.confirmed_at < 0):
 			_ready_since.erase(uuid)
 			continue
 		var ready: Dictionary = _ready_since.get(uuid, {})
 		if ready.get("channel") != channel:
 			ready = {"since": now_us, "channel": channel}
 			_ready_since[uuid] = ready
-		if now_us - int(ready.since) >= _options.restore_after_us and not _relay.has_pending_for(uuid):
+		var fresh: bool = not needs_proof or now_us - silent.confirmed_at < _options.direct_silence_us
+		if fresh and now_us - int(ready.since) >= _options.restore_after_us and not _relay.has_pending_for(uuid):
 			_relay_peers.erase(uuid)
 			_unavailable_since.erase(uuid)
 			_ready_since.erase(uuid)
 			_silent_channels.erase(uuid)
+
+
+func _queue_relay_or_probe(uuid: String, packet: Peer.Packet, readiness: int, now_us: int, probes: Array[Peer.Packet]) -> int:
+	var silent: SilentRoute = _silent_channels.get(uuid) if _options.probe_silent_channels else null
+	if silent == null or readiness != Code.OK or _direct.channel_instance_id(uuid) != silent.channel:
+		return _relay.enqueue_batch([packet])
+	var report: PackedByteArray = Codec.quality_token(packet.bytes, Protocol.Kind.QUALITY_REPORT)
+	var waiting: bool = not silent.token.is_empty() and now_us - silent.sent_at < _options.direct_silence_us
+	if not report.is_empty() and silent.report_on_relay and not waiting and silent.sent_at != now_us:
+		# A matching reply can prove the outbound direction only if this report never uses relay.
+		silent.report_on_relay = false
+		silent.token.clear()
+		silent.sent_at = now_us
+		probes.append(packet)
+		return Code.OK
+	var code: int = _relay.enqueue_batch([packet])
+	if code == Code.OK:
+		if not report.is_empty():
+			silent.report_on_relay = true
+		elif not Codec.quality_token(packet.bytes, Protocol.Kind.QUALITY_REPLY).is_empty():
+			probes.append(packet)
+	return code
+
+
+func _observe_probes(now_us: int, probes: Array[Peer.Packet], sent: int) -> void:
+	for uuid: String in _silent_channels:
+		var silent: SilentRoute = _silent_channels[uuid]
+		if not silent.token.is_empty() and now_us - silent.sent_at < _options.direct_silence_us \
+			and _direct.accepted_quality_reply(uuid, silent.channel, silent.token):
+			silent.confirmed_at = now_us
+			silent.token.clear()
+	for index: int in sent:
+		var probe: Peer.Packet = probes[index]
+		var uuid: String = _membership.uuid_for_remote_identity(probe.to)
+		var silent: SilentRoute = _silent_channels[uuid]
+		var report: PackedByteArray = Codec.quality_token(probe.bytes, Protocol.Kind.QUALITY_REPORT)
+		if not report.is_empty() and _direct.sent_channel_instance_id(uuid) == silent.channel:
+			silent.token = report
+			silent.sent_at = now_us
 
 
 func _observe_direct_silence(now_us: int) -> void:
@@ -413,7 +482,7 @@ func _observe_direct_silence(now_us: int) -> void:
 			_direct_since.erase(uuid)
 			continue
 		_relay_peers[uuid] = true
-		_silent_channels[uuid] = channel
+		_silent_channels[uuid] = SilentRoute.new(channel)
 		_unavailable_since.erase(uuid)
 		_direct_since.erase(uuid)
 

@@ -8,6 +8,8 @@ const Adapter = preload("res://addons/fortress_rollback/transport/signalfish_ada
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
 const S = preload("res://addons/fortress_rollback/core/session_types.gd")
+const QualityKind = preload("res://addons/fortress_rollback/protocol/protocol_types.gd").Kind
+const QualityCodec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
 const Code = Types.Code
 const Options = Types.Options
 const Result = Types.Result
@@ -23,7 +25,10 @@ var _generation: String = ""
 var _revision: int = -1
 var _pending: Array[Peer.Packet] = []
 var _pending_bytes: int = 0
+var _probe_tail: int = 0
 var _incoming: PackedByteArray = PackedByteArray()
+var _incoming_reply: PackedByteArray = PackedByteArray()
+var _incoming_reply_channel: int = 0
 var _source: int = 0
 # Variant is the peer protocol's nullable next-round handshake token.
 var _token: Variant = null
@@ -40,6 +45,7 @@ var _sent: int = 0
 var _refused_destination: PackedByteArray = PackedByteArray()
 var _last_received_us: Dictionary = {}
 var _sent_channels: Dictionary = {}
+var _quality_replies: Dictionary = {}
 
 
 ## Exclusive PacketPeer consumer: never assign this mesh peer to MultiplayerAPI.
@@ -92,7 +98,7 @@ func _configure(mesh: Object, membership: Membership, adapter: Adapter, peer: Pe
 ## Atomic ownership: caller retains the entire drained batch until OK.
 ## TOO_LARGE means the batch cannot fit even when the queue is empty.
 func enqueue_batch(packets: Array[Peer.Packet]) -> int:
-	if _busy:
+	if _busy or _probe_tail > 0:
 		return Code.WRONG_STATE
 	var gate: int = _gate()
 	if gate != Code.OK:
@@ -124,6 +130,14 @@ func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 	return Code.OK
 
 
+## Append optional controls after ordinary output. Unsent probes expire at reclaim.
+func enqueue_probe_batch(packets: Array[Peer.Packet]) -> int:
+	var code: int = enqueue_batch(packets)
+	if code == Code.OK:
+		_probe_tail = packets.size()
+	return code
+
+
 ## SDK mesh.poll handles signaling; this pumps the actual MultiplayerPeer once.
 ## Work and socket backlog are independently bounded; refusal retains each FIFO head.
 func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Result:
@@ -131,6 +145,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 		return Types.Result.new(Code.INVALID_ARGUMENT)
 	_refused_destination.clear()
 	_sent_channels.clear()
+	_quality_replies.clear()
 	var gate: int = _gate()
 	if gate != Code.OK:
 		return Types.Result.new(gate)
@@ -149,6 +164,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 			if result.code != Code.OK:
 				break
 			var packet: Peer.Packet = _pending[0]
+			var probe: bool = _pending.size() == _probe_tail
 			var destination: int = packet.to.decode_u32(0)
 			var entry: Dictionary = _peer_entry(transport, destination)
 			var channel: Object = _gameplay_channel(entry)
@@ -157,9 +173,10 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 			result.code = _gate()
 			if result.code != Code.OK:
 				break
-			result.code = readiness
-			if result.code != Code.OK:
-				_refused_destination = _membership.identity(_membership.uuid_for_peer_id(destination))
+			if readiness != Code.OK:
+				if not probe:
+					result.code = readiness
+					_refused_destination = _membership.identity(_membership.uuid_for_peer_id(destination))
 				break
 			transport.call("set_target_peer", destination)
 			transport.call("set_transfer_mode", MultiplayerPeer.TRANSFER_MODE_UNRELIABLE)
@@ -169,13 +186,16 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 				break
 			var code: Error = transport.call("put_packet", packet.bytes.duplicate())
 			if code != OK:
-				_refused_destination = _membership.identity(_membership.uuid_for_peer_id(destination))
-				result.code = Code.BACKPRESSURE if code == ERR_BUSY else Code.SDK_FAILURE
-				if code != ERR_BUSY:
-					_failure = result.code
+				if not probe:
+					_refused_destination = _membership.identity(_membership.uuid_for_peer_id(destination))
+					result.code = Code.BACKPRESSURE if code == ERR_BUSY else Code.SDK_FAILURE
+					if code != ERR_BUSY:
+						_failure = result.code
 				break
 			_pending_bytes -= packet.bytes.size()
 			_pending.pop_front()
+			if probe:
+				_probe_tail -= 1
 			_sent_channels[_membership.uuid_for_peer_id(destination)] = channel_id
 			result.sent += 1
 	if receive_pressure and result.code == Code.OK:
@@ -232,6 +252,12 @@ func _receive(transport: Object, now_us: int, factory: Callable, result: Types.R
 				_rejected += 1
 				_incoming.clear()
 				continue
+			_incoming_reply = QualityCodec.quality_token(_incoming, QualityKind.QUALITY_REPLY) if _peer != null else PackedByteArray()
+			# Retain the channel that supplied these bytes across receive backpressure.
+			_incoming_reply_channel = channel_instance_id(uuid) if not _incoming_reply.is_empty() else 0
+			result.code = _gate()
+			if result.code != Code.OK:
+				return
 		if _peer != null and not _token_ready:
 			var candidate: Variant = factory.call(_membership.uuid_for_peer_id(_source)) if factory.is_valid() else null
 			result.code = _gate()
@@ -264,7 +290,12 @@ func _receive(transport: Object, now_us: int, factory: Callable, result: Types.R
 				_failure = Code.PEER_FAILURE
 				result.code = _failure
 			return
-		_last_received_us[_membership.uuid_for_peer_id(_source)] = now_us
+		var sender: String = _membership.uuid_for_peer_id(_source)
+		_last_received_us[sender] = now_us
+		if _incoming_reply_channel != 0:
+			if not _quality_replies.has(sender):
+				_quality_replies[sender] = []
+			_quality_replies[sender].append([_incoming_reply_channel, _incoming_reply])
 		_incoming.clear()
 		_token = null
 		_token_ready = false
@@ -333,7 +364,10 @@ func detach() -> void:
 	_receive_packet = Callable()
 	_pending.clear()
 	_pending_bytes = 0
+	_probe_tail = 0
 	_incoming.clear()
+	_incoming_reply.clear()
+	_incoming_reply_channel = 0
 	_token = null
 	_token_ready = false
 	_generation = ""
@@ -346,6 +380,7 @@ func detach() -> void:
 	_refused_destination.clear()
 	_last_received_us.clear()
 	_sent_channels.clear()
+	_quality_replies.clear()
 
 
 ## Return unsent packets to their owner, including after a transport lifetime ends.
@@ -354,11 +389,13 @@ func reclaim_pending() -> Array[Peer.Packet]:
 	var packets: Array[Peer.Packet] = []
 	if _busy or _membership == null:
 		return packets
-	for packet: Peer.Packet in _pending:
+	for index: int in _pending.size() - _probe_tail:
+		var packet: Peer.Packet = _pending[index]
 		var uuid: String = _membership.uuid_for_peer_id(packet.to.decode_u32(0))
 		packets.append(Peer.Packet.new(_membership.identity(uuid), packet.bytes.duplicate()))
 	_pending.clear()
 	_pending_bytes = 0
+	_probe_tail = 0
 	return packets
 
 
@@ -393,6 +430,11 @@ func packet_limit() -> int:
 
 func last_received_us(uuid: String) -> int:
 	return _last_received_us.get(uuid, -1)
+
+
+## Only replies accepted by the legacy peer during the last direct poll qualify.
+func accepted_quality_reply(uuid: String, channel: int, token: PackedByteArray) -> bool:
+	return [channel, token] in _quality_replies.get(uuid, [])
 
 
 func sent_channel_instance_id(uuid: String) -> int:

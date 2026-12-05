@@ -52,6 +52,8 @@
 
 ### Fixed
 
+- Fix GDScript WebRTC matches in the online example staying on relay after a brief browser pause. Links return to direct play when the original channel delivers a fresh round trip. [Fallback guide](docs/signalfish-fallback.md#routing-and-limits)
+
 - Refuse SignalFish relay setup when the server's MessagePack limit is too small for the configured packets. [Relay guide](docs/signalfish-relay.md)
 
 - Keep spectator playback running when identical queued history rows or end markers arrive again. [Spectator guide](docs/spectators.md)

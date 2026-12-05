@@ -12,6 +12,7 @@ from unittest.mock import patch
 import unittest
 
 from browser import webrtc_runner
+from browser.online_mesh_suspension import WIDE_MESH_SILENCE_US, _round_trip
 from online_example_probe import (StepTimings, browser_step_durations, expected_states, run_online, run_clean_install,
                                   validate_result as observe_result,
                                   validate_replay_download as observe_replay, validate_viewer, validate_diagnostic_playback, validate_diagnostic_viewer)
@@ -249,6 +250,19 @@ def corrupt_snapshot(changed, page_index, frame='3'):
 
 
 class OnlineExampleEvidenceTests(unittest.TestCase):
+    def test_suspension_round_trip_ages_have_independent_strict_limits(self):
+        limit = WIDE_MESH_SILENCE_US
+        remote = {('received', 5): [('report', b'token', 20, 5)], ('sent', 6): [('reply', b'token', 21, 6)]}
+        scenarios = ((limit - 1, limit - 1, 'received', True), (limit, 0, 'received', False),
+                     (0, limit, 'received', False), (limit - 1, None, 'dropped', True), (limit, None, 'dropped', False))
+        for reply_age, promotion_age, direction, accepted in scenarios:
+            with self.subTest(reply_age=reply_age, promotion_age=promotion_age, direction=direction):
+                sent_at = 100
+                replied_at = sent_at + reply_age
+                promoted_at = replied_at + promotion_age if promotion_age is not None else None
+                source = {('sent', 5): [('report', b'token', 3, sent_at)], (direction, 6): [('reply', b'token', 4, replied_at)]}
+                self.assertEqual(_round_trip(source, remote, 2, 5, promoted_at, reply_direction=direction), accepted)
+
     def test_diagnostic_playback_requires_all_captured_boundaries(self):
         trace = evidence()['rounds'][0]['diagnostics'][0]['report']['trace']
         report = {'code': 16, 'complete': True, 'failure': {},

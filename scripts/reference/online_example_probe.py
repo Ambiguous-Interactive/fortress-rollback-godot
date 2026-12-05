@@ -27,6 +27,9 @@ RELAY_WRONG_SESSION = 6
 INPUT_DELAY = 2
 MIXED_BROWSER_INPUT_BOUNDARY = 40
 WIDE_MIXED_ROLES = ('healthy', 'chromium', 'firefox')
+MESH_SUSPENSION_ROLES = ('suspended', 'suspended-silent')
+WIDE_MIXED_SUSPENSION_CASES = ((4, 'healthy'), *((4, role) for role in MESH_SUSPENSION_ROLES))
+WIDE_MIXED_CASES = (*((count, role) for count in (4, 8) for role in WIDE_MIXED_ROLES), *WIDE_MIXED_SUSPENSION_CASES[1:])
 
 
 class StepTimings:
@@ -1225,7 +1228,11 @@ def validate_wide_mesh(result, count, *, silent=False, role=None):
 
 
 def validate_online_mesh(result, count, *, silent=False, mixed_identity=None, role=None):
-    comparisons = validate_wide_mesh(result, count, silent=silent, role=role)
+    if role in MESH_SUSPENSION_ROLES:
+        from browser.online_mesh_suspension import validate_suspended_mesh
+        comparisons = validate_suspended_mesh(result, silent=role == 'suspended-silent')
+    else:
+        comparisons = validate_wide_mesh(result, count, silent=silent, role=role)
     if mixed_identity:
         identity = result.get('browser_identity')
         if not isinstance(identity, dict):
@@ -1365,7 +1372,11 @@ def run_mesh_room(browser, environment, output, version, timings, count, *, sile
     with timings.measure(f'browser_{label.removeprefix("online-").replace("mesh-", "mesh_", 1)}'):
         result = json.loads(run_browser(launch, environment, output / f'{stem}.log', rooms=1))
         comparisons = validate_online_mesh(result, count, silent=silent, mixed_identity=mixed_identity, role=role)
-        controls = verify_wide_mesh_controls(result, count, silent=silent, mixed_identity=mixed_identity, role=role)
+        if role in MESH_SUSPENSION_ROLES:
+            from browser.online_mesh_suspension import check_suspension_controls
+            controls = check_suspension_controls(result, silent=role == 'suspended-silent')
+        else:
+            controls = verify_wide_mesh_controls(result, count, silent=silent, mixed_identity=mixed_identity, role=role)
     return {'players': count, 'silent': silent, **({'role': role} if role else {}), 'canonical_comparisons': comparisons,
             'rejected_controls': controls, 'result': result, 'command': launch}
 
@@ -1608,7 +1619,7 @@ def run_online_promotion(browser, environment, output, version, timings):
 
 def run_online(root, version, engine, sdk, sources, environment, output, certificate, private_key, port, server, *,
                relay_reconnect=False, online_replans=False, wide_mesh=False, online_promotion=False, turn_mesh=False, replay_interruption=False,
-               mixed_identity=None, wide_mixed=False):
+               mixed_identity=None, wide_mixed_cases=()):
     project, export = root / version, root / ('export-' + version)
     export.mkdir()
     timings = StepTimings()
@@ -1685,10 +1696,10 @@ def run_online(root, version, engine, sdk, sources, environment, output, certifi
         if relay_reconnect:
             evidence = {'rooms': run_relay_reconnect(browser, environment, output, version, timings, no_sdk['engine_identity'])}
         elif mixed_identity:
-            cases = ((count, role) for count in (4, 8) for role in WIDE_MIXED_ROLES) if wide_mixed else ((2, None),)
+            cases = wide_mixed_cases or ((2, None),)
             rooms = [run_mesh_room(browser, environment, output, version, timings, count, mixed_identity=mixed_identity, role=role)
                      for count, role in cases]
-            if wide_mixed and len({room['result']['after'][0]['room_id'] for room in rooms}) != len(rooms):
+            if wide_mixed_cases and len({room['result']['after'][0]['room_id'] for room in rooms}) != len(rooms):
                 raise ValueError('wide mixed-browser cases did not use fresh rooms')
             evidence = {'rooms': rooms}
         elif wide_mesh:

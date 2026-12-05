@@ -1,3 +1,4 @@
+const { observeMeshSuspension } = require('./online_mesh_suspension.cjs');
 const { boundedRoom } = require('./webrtc_watchdog.cjs');
 
 function instrumentWideMesh(players, observeRepair, exactRepair) {
@@ -37,14 +38,21 @@ function instrumentWideMesh(players, observeRepair, exactRepair) {
         && packet[54] === 1 && packet[55] < players && packet[56] === players;
       if (channel === probe.silentChannel) {
         if (gameplay) probe.silentDrops++;
+        probe.observePacket?.(channel, packet, 'dropped');
         event.stopImmediatePropagation();
         return;
       }
+      probe.observePacket?.(channel, packet, 'received');
       if (!gameplay) return;
       const slot = packet[55];
       const wire = Array.from(packet, byte => byte.toString(16).padStart(2, '0')).join('');
       probe.direct[slot] = wire;
       probe.channels[slot] = channel;
+      if (probe.observeInput) {
+        const header = new DataView(packet.buffer);
+        const start = header.getInt32(44, true);
+        probe.observeInput(slot, wire, start, start + header.getUint16(52, true));
+      }
       if (slot === probe.holdSlot && (probe.original === undefined || probe.original === channel)) {
         const changed = packet.subarray(61 + 7 * players).indexOf(probe.holdValue);
         if (changed >= 0) {
@@ -60,6 +68,22 @@ function instrumentWideMesh(players, observeRepair, exactRepair) {
     });
     return channel;
   };
+  probe.sample = (evidence = probe.suspension?.after(), includeTrace = true) => ({
+    ...window.fortressOnline,
+    ...(evidence ?? { direct: probe.direct, relay: window.fortressRelayReconnect.bySender }),
+    direct_channels: window.fortressWideMesh.channelIds(),
+    direct_fence: window.fortressWideMesh.directFence,
+    repair_relay: window.fortressRelayReconnect.repairRelay,
+    repair_load: window.fortressWideMesh.repairLoad,
+    later_relay: window.fortressRelayReconnect.laterRelay,
+    original_closed: window.fortressWideMesh.original?.readyState === 'closed',
+    original_open: window.fortressWideMesh.original?.readyState === 'open',
+    silent_drops: window.fortressWideMesh.silentDrops,
+    suspension_sample: probe.suspension?.snapshot(includeTrace),
+    replacement: window.fortressWideMesh.channels[window.fortressWideMesh.targetSlot]?.readyState === 'open'
+      && window.fortressWideMesh.channels[window.fortressWideMesh.targetSlot] !== window.fortressWideMesh.original,
+    missing_frame: window.fortressWideMesh.missingFrame ?? -1,
+  });
   const Socket = window.WebSocket;
   window.WebSocket = new Proxy(Socket, {
     construct(target, args, type) {
@@ -82,26 +106,12 @@ function instrumentWideMesh(players, observeRepair, exactRepair) {
   };
 }
 
-async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCounts, silent, inputBoundary = 0, receiver = 0, exactRepair = false }) {
+async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCounts, silent, inputBoundary = 0, receiver = 0, exactRepair = false, suspensionRole, suspend }) {
   const all = action => Promise.all(pages.map(action));
   const verifyRepairCarrier = silent || pages.length === 2 || exactRepair;
   const donor = receiver === null ? null : 1 - receiver;
   const keys = receiver === 1 ? ['KeyW', 'KeyD', 'KeyA', 'KeyS'] : ['KeyD', 'KeyW', 'KeyA', 'KeyS'];
-  const observe = () => all(page => page.evaluate(() => ({
-    ...window.fortressOnline, direct: window.fortressWideMesh.direct,
-    relay: window.fortressRelayReconnect.bySender,
-    direct_channels: window.fortressWideMesh.channelIds(),
-    direct_fence: window.fortressWideMesh.directFence,
-    repair_relay: window.fortressRelayReconnect.repairRelay,
-    repair_load: window.fortressWideMesh.repairLoad,
-    later_relay: window.fortressRelayReconnect.laterRelay,
-    original_closed: window.fortressWideMesh.original?.readyState === 'closed',
-    original_open: window.fortressWideMesh.original?.readyState === 'open',
-    silent_drops: window.fortressWideMesh.silentDrops,
-    replacement: window.fortressWideMesh.channels[window.fortressWideMesh.targetSlot]?.readyState === 'open'
-      && window.fortressWideMesh.channels[window.fortressWideMesh.targetSlot] !== window.fortressWideMesh.original,
-    missing_frame: window.fortressWideMesh.missingFrame ?? -1,
-  })));
+  const observe = () => all(page => page.evaluate(() => window.fortressWideMesh.sample()));
   const start = index => ({ endpoint: socketEndpoint, name: 'Player ' + (index + 1), seats: pages.length });
   await command(pages[0], 'create', start(0));
   await wait(pages[0], () => window.fortressOnline.state === 'lobby' && window.fortressOnline.room);
@@ -124,6 +134,7 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
   if (receiver !== null) await wait(pages[receiver], donor => window.fortressWideMesh.missingFrame !== undefined
     && window.fortressOnline.confirmed < window.fortressWideMesh.missingFrame
     && window.fortressOnline.mesh_observation.predicted_inputs[donor] >= window.fortressWideMesh.missingFrame, 5000, slots[donor]);
+  if (suspensionRole) await all(page => wait(page, () => window.fortressOnline.confirmed >= 16));
   const before = await observe();
   const finish = async () => {
     await all(page => command(page, 'pause_lobby'));
@@ -136,6 +147,10 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
     const teardown = await all(page => page.evaluate(resourceCounts));
     return { passed: true, before, after, teardown };
   };
+  if (suspensionRole) {
+    const evidence = await observeMeshSuspension({ pages, before, wait, suspend, inputBoundary, silent: suspensionRole === 'suspended-silent' });
+    return { ...await finish(), ...evidence };
+  }
   if (receiver === null) {
     await all((page, index) => wait(page, expected => window.fortressOnline.confirmed >= expected, 30000,
       Math.max(inputBoundary + 1, before[index].confirmed + 12)));

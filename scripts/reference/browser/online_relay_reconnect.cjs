@@ -54,7 +54,11 @@ function instrumentRelayReconnect(decodeDelivery) {
         }
         const row = { carrier: hex(bytes), envelope: hex(envelope), from: delivery.from, epoch: delivery.epoch, seq: delivery.seq };
         if (end > gate.captureAfterFrame + 1) gate.captured ??= row;
-        gate.bySender[row.from] ??= row;
+        if (!gate.observeInput) gate.bySender[row.from] ??= row;
+        else if (event.isTrusted) {
+          gate.bySender[row.from] = row;
+          gate.observeInput(row, start, end);
+        }
         gate.deliveries++;
         if (!gate.hold) {
           gate.admittedThroughFrame = Math.max(gate.admittedThroughFrame, end - 1);

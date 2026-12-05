@@ -107,6 +107,14 @@ static func semantic_projection(message: Variant, limits: Variant) -> T.Result:
 	return result
 
 
+## Read a quality token from an already encoded or accepted legacy packet.
+static func quality_token(packet: PackedByteArray, kind: int) -> PackedByteArray:
+	var prefix: int = 2 if kind == T.Kind.QUALITY_REPORT else 0
+	if packet.size() != HEADER_BYTES + prefix + 16 or packet[6] != kind:
+		return PackedByteArray()
+	return packet.slice(HEADER_BYTES + prefix)
+
+
 static func _writer() -> StreamPeerBuffer:
 	var writer: StreamPeerBuffer = StreamPeerBuffer.new()
 	writer.big_endian = false

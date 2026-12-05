@@ -1,0 +1,165 @@
+function armMeshSuspension({ roster, affected, requiredRelay, silentSlot }) {
+  const probe = window.fortressWideMesh;
+  const relay = window.fortressRelayReconnect;
+  const originals = Object.fromEntries(roster.map(({ slot }) => [slot, probe.channels[slot]]));
+  if (Object.values(originals).some(channel => channel?.readyState !== 'open' || channel.ordered || channel.maxPacketLifeTime !== 1))
+    throw new Error('original unreliable channels must be open before suspension');
+  const open = () => Object.keys(originals).filter(slot => originals[slot].readyState === 'open').map(Number);
+  probe.silentChannel = originals[silentSlot];
+  probe.direct = {};
+  relay.bySender = {};
+  const peers = new Map(affected.map(peer => [originals[peer.slot], peer]));
+  const healthy = roster.filter(peer => !affected.some(link => link.slot === peer.slot));
+  const controls = Object.fromEntries(affected.map(({ slot }) => [slot, []]));
+  const transitions = Object.fromEntries(affected.map(({ slot }) => [slot, []]));
+  let predictionPeak = 0;
+  let serviceGapPeak = 0;
+  let publication = window.fortressOnline;
+  let order = 0;
+  const stamp = () => ({ order: ++order, at_us: Math.floor(performance.now() * 1000) });
+  let samples = [];
+  let fence = -1;
+  const relayInputs = new Map();
+  const directInputs = new Map();
+  const retain = (inventory, key, row, first, last) => {
+    const recent = inventory.get(key) ?? [];
+    if (recent.at(-1)?.row !== row) recent.push({ row, first, last });
+    if (recent.length > 16) recent.shift();
+    inventory.set(key, recent);
+  };
+  relay.observeInput = (row, start, end) => retain(relayInputs, row.from, row, start, end - 1);
+  probe.observeInput = (slot, wire, start, end) => retain(directInputs, String(slot), wire, start, end - 1);
+  const inputEvidence = (inventory, snapshotFrame) => {
+    const receipts = {};
+    const used = {};
+    for (const [key, recent] of inventory) {
+      const packet = recent.findLast(({ first, last }) => first < snapshotFrame && last > fence);
+      if (!packet) continue;
+      receipts[key] = packet.row;
+      used[key] = Math.min(snapshotFrame - 1, packet.last);
+    }
+    return { receipts, used };
+  };
+  const lastSnapshot = () => Math.max(-1, ...Object.keys(publication.snapshots).map(Number));
+  Object.defineProperty(window, 'fortressOnline', {
+    configurable: true,
+    get: () => publication,
+    set: value => {
+      if (value.state === 'playing') {
+        serviceGapPeak = Math.max(serviceGapPeak, value.host_now_us - publication.host_now_us);
+        predictionPeak = Math.max(predictionPeak, value.frame - value.confirmed);
+        for (const { slot, uuid } of affected) {
+          const active = value.mesh_observation.relay_peers.includes(uuid);
+          const events = transitions[slot];
+          if (active !== (events.at(-1)?.active ?? false)) {
+            if (events.length === 16) throw new Error('suspension route history exhausted');
+            events.push({ ...stamp(), active });
+          }
+        }
+      }
+      publication = value;
+      if (!samples || value.state !== 'playing' || value.confirmed <= (samples.at(-1)?.state.confirmed ?? -1)
+          || open().length !== roster.length || !requiredRelay.every(uuid => value.mesh_observation.relay_peers.includes(uuid))) return;
+      const snapshotFrame = lastSnapshot();
+      const direct = inputEvidence(directInputs, snapshotFrame);
+      const binary = inputEvidence(relayInputs, snapshotFrame);
+      const used = [...affected.map(({ uuid }) => binary.used[uuid.replaceAll('-', '')]), ...healthy.map(({ slot }) => direct.used[slot])];
+      if (used.includes(undefined)) return;
+      if (samples.length === 192) throw new Error('suspension confirmation history exhausted');
+      const state = probe.sample({ direct: direct.receipts, relay: binary.receipts }, false);
+      samples.push({ state, latestCommonInput: Math.min(...used) });
+    },
+  });
+  const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  probe.observePacket = (channel, packet, direction) => {
+    const peer = peers.get(channel);
+    if (!peer || packet[7] !== 0 || !((packet[6] === 5 && packet.length === 62) || (packet[6] === 6 && packet.length === 60))) return;
+    const rows = controls[peer.slot];
+    if (rows.length >= 192) throw new Error('suspension control packet inventory exhausted');
+    rows.push({ ...stamp(), direction, wire: hex(packet) });
+  };
+  for (const { slot } of affected) {
+    const channel = originals[slot];
+    const send = channel.send;
+    channel.send = function(data) {
+      send.call(this, data);
+      if (data instanceof ArrayBuffer) probe.observePacket(this, new Uint8Array(data), 'sent');
+      else if (ArrayBuffer.isView(data)) probe.observePacket(this, new Uint8Array(data.buffer, data.byteOffset, data.byteLength), 'sent');
+    };
+  }
+  probe.suspension = {
+    open,
+    snapshot: includeTrace => ({ prediction_peak: predictionPeak, service_gap_peak_us: serviceGapPeak, original_open_slots: open(),
+      ...(includeTrace ? { controls, transitions } : {}) }),
+    during: cut => {
+      const sample = samples?.find(row => row.state.confirmed >= cut + 6 && row.latestCommonInput > cut);
+      if (!sample) return null;
+      samples = null;
+      return JSON.stringify(sample.state);
+    },
+    after: () => {
+      const snapshotFrame = lastSnapshot();
+      return { direct: inputEvidence(directInputs, snapshotFrame).receipts, relay: inputEvidence(relayInputs, snapshotFrame).receipts };
+    },
+    markPromotion: () => {
+      fence = publication.confirmed;
+      relayInputs.clear();
+      directInputs.clear();
+      return fence;
+    },
+  };
+}
+
+async function observeMeshSuspension({ pages, before, wait, suspend, silent, inputBoundary }) {
+  const affected = index => index === 0 ? [1, 2, 3] : [0];
+  const relayByPage = index => silent && index < 2 ? [before[1 - index].uuid] : [];
+  const all = action => Promise.all(pages.map(action));
+  await all((page, index) => page.evaluate(armMeshSuspension, {
+    roster: before.filter((_, remote) => remote !== index).map(({ slot, uuid }) => ({ slot, uuid })),
+    affected: affected(index).map(remote => ({ slot: before[remote].slot, uuid: before[remote].uuid })),
+    requiredRelay: index === 0 ? relayByPage(index) : [before[0].uuid],
+    silentSlot: silent && index === 0 ? before[1].slot : -1,
+  }));
+  const suspension = await suspend('wide-mesh-star', 2100, [0]);
+  const initialFrontier = Math.max(...before.map(peer => peer.confirmed), suspension.peers[0].frame_before);
+  let during;
+  try {
+    during = await all(async page => {
+      const handle = await page.waitForFunction(cut => window.fortressWideMesh.suspension.during(cut), initialFrontier, { timeout: 4000 });
+      try { return JSON.parse(await handle.jsonValue()); } finally { await handle.dispose(); }
+    });
+  } catch (error) {
+    throw new Error('suspended mesh did not confirm original gameplay on open channels through relay', { cause: error });
+  }
+  const duringFrontier = Math.max(...during.map(peer => peer.confirmed));
+  let restored;
+  try {
+    restored = await all(async (page, index) => {
+      await wait(page, expected => {
+        const state = window.fortressOnline;
+        const active = state.mesh_observation.relay_peers;
+        return state.state === 'playing' && state.confirmed >= expected.frontier
+          && active.length === expected.relay.length && expected.relay.every(uuid => active.includes(uuid))
+          && window.fortressWideMesh.suspension.open().length === 3;
+      }, 6500, { frontier: duringFrontier + 1, relay: relayByPage(index) });
+      return page.evaluate(() => window.fortressWideMesh.suspension.markPromotion());
+    });
+  } catch (error) {
+    const relay = during.map(peer => ({ slot: peer.slot, confirmed: peer.confirmed, relay: peer.mesh_observation.relay_peers }));
+    throw new Error('suspended mesh did not restore the original direct routes after relay confirmation ' + JSON.stringify(relay), { cause: error });
+  }
+  await all((page, index) => wait(page, expected => {
+    const state = window.fortressOnline;
+    const active = state.mesh_observation.relay_peers;
+    const { direct, relay } = window.fortressWideMesh.suspension.after();
+    return state.state === 'playing' && state.confirmed >= expected.frontier && state.host_now_us >= expected.hostTime
+      && active.length === expected.relay.length && expected.relay.every(uuid => active.includes(uuid))
+      && expected.direct.every(slot => slot in direct)
+      && expected.relay.every(uuid => relay[uuid.replaceAll('-', '')]);
+  }, 3000, { frontier: Math.max(inputBoundary + 1, restored[index] + 12), relay: relayByPage(index),
+    hostTime: silent && index < 2 ? during[index].host_now_us + 1250000 : 0,
+    direct: before.filter((peer, remote) => remote !== index && !relayByPage(index).includes(peer.uuid)).map(peer => peer.slot) }));
+  return { during, restored, suspension };
+}
+
+module.exports = { observeMeshSuspension };
