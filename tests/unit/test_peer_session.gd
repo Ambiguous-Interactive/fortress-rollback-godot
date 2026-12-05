@@ -12,6 +12,7 @@ const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.
 const L = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
 const Game = preload("res://tests/oracle/p2p_game.gd")
 const Reference = preload("res://tests/oracle/reference_game.gd")
+const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 
 
 func cases() -> PackedStringArray:
@@ -31,7 +32,8 @@ func cases() -> PackedStringArray:
 			"packet_service",
 			"scheduled_inputs",
 			"delayed_peers",
-			"raised_frontier"
+			"raised_frontier",
+			"confirmed_input_lookup"
 		]
 	)
 
@@ -69,6 +71,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_delayed_peers(context)
 		"raised_frontier":
 			_raised_frontier(context)
+		"confirmed_input_lookup":
+			_confirmed_input_lookup(context)
 	context.finish()
 
 
@@ -485,6 +489,52 @@ func _long_runtime(context: RefCounted) -> void:
 	context.equal(observed > 1024, true, "crossed default transition capacity without freezing")
 	context.equal(mesh.games[0].game.bytes(), mesh.games[1].game.bytes(), "long-running canonical gameplay remains identical")
 	context.equal(mesh.peers[0].status().current_frame, 400, "long-running game completes every frame")
+
+
+# Value: protects=owned finalized rows; fails_when=repair or retention leaks rows; why_new=mesh checks state rather than lookup boundaries; seam=none
+func _confirmed_input_lookup(context: RefCounted) -> void:
+	var mesh: Dictionary = _build(context, 2)
+	var first: Peer = mesh.peers[0]
+	context.equal(first.confirmed_inputs(-1) == null, true, "null frame has no input row")
+	context.equal(first.confirmed_inputs(100) == null, true, "future frame has no input row")
+	mesh.now = 1
+	_tick(context, mesh)
+	context.equal(first.confirmed_inputs(0) == null, true, "prediction has no finalized input row")
+	_deliver(context, mesh, _drain(mesh))
+	_deliver(context, mesh, _drain(mesh))
+	var rows: Array[Types.FrameInputs] = []
+	for peer: Peer in mesh.peers:
+		context.equal(peer.status().confirmed_frame, 0, "actual input receipt advances confirmation")
+		context.equal(peer.confirmed_inputs(0) == null, true, "confirmed input row stays private during pending repair")
+		context.equal(peer.recover(mesh.now).code, Types.Code.OK, "repair without advancing")
+		context.equal(peer.statistics().rollback_count, 1, "recovery corrects the predicted input")
+		var row: Types.FrameInputs = peer.confirmed_inputs(0)
+		context.equal(row != null, true, "repaired confirmed boundary has a row")
+		if row == null:
+			return
+		rows.append(row)
+		context.equal(peer.confirmed_inputs(1) == null, true, "frame after the confirmed boundary has no row")
+	var copy: PackedByteArray = rows[0].read(0).bytes
+	copy.fill(255)
+	for frame: int in range(1, 132):
+		mesh.now = frame + 1
+		_tick(context, mesh)
+		_deliver(context, mesh, _drain(mesh))
+		_deliver(context, mesh, _drain(mesh))
+		for peer: Peer in mesh.peers:
+			peer.drain_transitions()
+			peer.drain_events()
+	for index: int in mesh.peers.size():
+		var peer: Peer = mesh.peers[index]
+		context.equal(peer.status().confirmed_frame, 131, "confirmation advances past the retained history window")
+		context.equal(peer.confirmed_inputs(0) == null, true, "evicted frame has no input row")
+		context.equal(peer.confirmed_inputs(131) != null, true, "latest confirmed input survives wrap")
+		context.equal(rows[index].player_count(), 2, "detached row retains both slots")
+		for slot: int in 2:
+			var input: Types.InputResult = rows[index].read(slot)
+			context.equal(input.code, Types.Code.OK, "detached slot remains readable")
+			context.equal(input.bytes, _sample(slot, 0), "detached row retains actual bytes in slot order")
+			context.equal(input.status, Queue.Status.CONFIRMED, "detached slot retains confirmed status")
 
 
 func _request_mismatch(context: RefCounted) -> void:
