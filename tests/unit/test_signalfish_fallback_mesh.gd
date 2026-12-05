@@ -16,7 +16,7 @@ const ROSTER: PackedStringArray = [M.U, M.V, M.W]
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["mixed_restore", "silent_link"])
+	return PackedStringArray(["mixed_restore", "silent_link", "resumed_open_link", "persistent_open_link"])
 
 
 func run_case(case_name: String, context: RefCounted) -> void:
@@ -27,7 +27,7 @@ func run_case(case_name: String, context: RefCounted) -> void:
 	context.finish()
 
 
-func _build(context: RefCounted, index: int, replay_frames: int = 0, client_override: Client = null, silence_us: int = 0) -> Dictionary:
+func _build(context: RefCounted, index: int, replay_frames: int = 0, client_override: Client = null, silence_us: int = 0, probe_open: bool = false) -> Dictionary:
 	var helper: RefCounted = M.new()
 	var membership: RefCounted = helper._membership(context, ROSTER[index], ROSTER)
 	var config: M.C = M.C.new()
@@ -43,7 +43,8 @@ func _build(context: RefCounted, index: int, replay_frames: int = 0, client_over
 	var handshake: M.H.Options = M.H.Options.new()
 	handshake.roundtrips = 1
 	var lifecycle: M.L.Options = M.L.Options.new()
-	lifecycle.enabled = false
+	lifecycle.enabled = probe_open
+	lifecycle.quality_report_interval_us = 11000
 	var peer: P = P.new()
 	context.equal(membership.configure_peer(peer, config, game, handshake, M.I.Options.new(), lifecycle), F.Code.OK, "configure real mesh peer")
 	var tokens: Array[PackedByteArray] = [helper._bytes(33, 16), helper._bytes(34, 16)]
@@ -74,8 +75,9 @@ func _build(context: RefCounted, index: int, replay_frames: int = 0, client_over
 	context.equal(direct.configure(mesh, membership, adapter, peer, direct_options), F.Code.OK, "configure direct")
 	var options: F.Options = F.Options.new()
 	options.fallback_after_us = 20
-	options.restore_after_us = 10
+	options.restore_after_us = 20000 if probe_open else 10
 	options.direct_silence_us = silence_us
+	options.probe_silent_channels = probe_open
 	var fallback: F = F.new()
 	context.equal(fallback.configure(direct, relay, membership, adapter, peer, options), F.Code.OK, "configure mixed coordinator")
 	return {
@@ -103,36 +105,49 @@ func _build(context: RefCounted, index: int, replay_frames: int = 0, client_over
 
 func _exercise(context: RefCounted, scenario: String) -> PackedByteArray:
 	var switch_paths: bool = scenario != "clean"
-	var silent: bool = scenario == "silent_link"
+	var probe_open: bool = scenario in ["resumed_open_link", "persistent_open_link"]
+	var silent: bool = scenario == "silent_link" or probe_open
+	var restores_direct: bool = scenario != "persistent_open_link"
+	var tick_us: int = 1000 if probe_open else 1
 	var fixtures: Array[Dictionary] = []
 	for index: int in 3:
-		fixtures.append(_build(context, index, 0, null, 16 if silent else 0))
+		fixtures.append(_build(context, index, 0, null, 16 * tick_us if silent else 0, probe_open))
 	var now: int = 0
 	for _round: int in 12:
 		_service(context, fixtures, now, scenario == "mixed_restore")
-		now += 1
+		now += tick_us
 	for fixture: Dictionary in fixtures:
 		context.equal(fixture.peer.network_status().state, "running", "actual mesh synchronized")
 	var prefixes: Array[PackedByteArray] = _prefixes(context)
 	var saw_mixed: bool = false
-	var saw_restored: bool = false
-	var sends_before_restore: int = 0
+	var direct_gameplay_before: Array[int] = [0, 0]
+	var resume_at: int = -1
 	for frame: int in 20:
 		if silent and frame == 3:
+			if probe_open:
+				fixtures[1].transport.silent[M.M.uuid_to_peer_id(M.U)] = true
 			fixtures[0].transport.silent[M.M.uuid_to_peer_id(M.V)] = true
 		elif switch_paths and frame == 3:
 			fixtures[0].transport.blocked[M.M.uuid_to_peer_id(M.V)] = true
 			fixtures[1].transport.blocked[M.M.uuid_to_peer_id(M.U)] = true
 		if frame == 10:
-			sends_before_restore = fixtures[0].transport.direct_sends.get(M.M.uuid_to_peer_id(M.V), 0)
+			resume_at = now
+			for index: int in 2:
+				var destination: int = M.M.uuid_to_peer_id(ROSTER[1 - index])
+				direct_gameplay_before[index] = fixtures[index].transport.gameplay_sends.get(destination, 0)
+				if probe_open:
+					fixtures[index].transport.refuse_next_quality_for = destination
 			if silent:
 				context.equal(fixtures[0].fallback.status().relay_peers, [M.V], "one-way silence shifts sender to relay")
 				context.equal(fixtures[1].fallback.status().relay_peers, [M.U], "one-way silence shifts receiver to relay")
 				context.equal(fixtures[0].transport.channel.get_ready_state(), WebRTCDataChannel.STATE_OPEN, "silent channel still open")
 				context.equal(fixtures[0].transport.silent_sends > 0, true, "silent channel accepted real input carriers")
-				fixtures[0].transport.silent.clear()
-				fixtures[0].transport.link_channels[M.M.uuid_to_peer_id(M.V)] = D.Channel.new()
-				fixtures[1].transport.link_channels[M.M.uuid_to_peer_id(M.U)] = D.Channel.new()
+				if restores_direct:
+					fixtures[0].transport.silent.clear()
+				fixtures[1].transport.silent.clear()
+				if not probe_open:
+					fixtures[0].transport.link_channels[M.M.uuid_to_peer_id(M.V)] = D.Channel.new()
+					fixtures[1].transport.link_channels[M.M.uuid_to_peer_id(M.U)] = D.Channel.new()
 			fixtures[0].transport.blocked.clear()
 			fixtures[1].transport.blocked.clear()
 		for index: int in 3:
@@ -158,16 +173,23 @@ func _exercise(context: RefCounted, scenario: String) -> PackedByteArray:
 			fixture.game.requests.clear()
 		for _round: int in 8:
 			_service(context, fixtures, now, scenario == "mixed_restore")
-			now += 1
+			now += tick_us
 		var routes: Array = fixtures[0].fallback.status().relay_peers
 		if frame >= 6 and frame < 10 and switch_paths:
 			saw_mixed = saw_mixed or (routes == [M.V] and fixtures[2].fallback.status().relay_peers.is_empty())
-		if frame >= 14 and routes.is_empty():
-			saw_restored = true
 	if switch_paths:
 		context.equal(saw_mixed, true, "failed link relays while third peer stays direct")
-		context.equal(saw_restored, true, "same session restores direct after relay drains")
-		context.equal(fixtures[0].transport.direct_sends.get(M.M.uuid_to_peer_id(M.V), 0) > sends_before_restore, true, "actual direct output resumes after channel recovery")
+		for index: int in 2:
+			var other: String = ROSTER[1 - index]
+			var transport: Transport = fixtures[index].transport
+			context.equal(fixtures[index].fallback.status().relay_peers, [] if restores_direct else [other], "direct promotion requires recovery on both directions")
+			var resumed_gameplay: bool = transport.gameplay_sends.get(M.M.uuid_to_peer_id(other), 0) > direct_gameplay_before[index]
+			context.equal(resumed_gameplay, restores_direct, "only recovered routes resume actual direct gameplay")
+			if probe_open:
+				context.equal(transport.refuse_next_quality_for, 0, "attempted a direct probe despite the first probe's refusal")
+		if not restores_direct:
+			context.equal(fixtures[0].direct.last_received_us(M.V) >= resume_at, true, "resumed direction accepts direct probes")
+			context.equal(fixtures[1].direct.last_received_us(M.U) < resume_at, true, "silent direction accepts no direct packets")
 		context.equal(fixtures[0].transport.relay_deliveries > 0, true, "relay packets reached actual endpoints")
 		context.equal(fixtures[0].transport.direct_deliveries > 0, true, "direct packets reached actual endpoints")
 	var canonical: PackedByteArray = prefixes[20]
@@ -266,6 +288,8 @@ class Transport:
 	var relay_deliveries: int = 0
 	var duplicates: int = 0
 	var direct_sends: Dictionary = {}
+	var gameplay_sends: Dictionary = {}
+	var refuse_next_quality_for: int = 0
 
 	func get_unique_id() -> int:
 		return M.M.uuid_to_peer_id(local)
@@ -275,6 +299,11 @@ class Transport:
 
 	func put_packet(bytes: PackedByteArray) -> Error:
 		direct_sends[target] = int(direct_sends.get(target, 0)) + 1
+		if target == refuse_next_quality_for and bytes.size() >= 7 and bytes[6] in [5, 6]:
+			refuse_next_quality_for = 0
+			return ERR_UNAVAILABLE
+		if bytes.size() >= 7 and bytes[6] == 3:
+			gameplay_sends[target] = int(gameplay_sends.get(target, 0)) + 1
 		if silent.has(target):
 			silent_sends += 1
 		else:

@@ -52,6 +52,11 @@ the protocol's routine packet interval with room for two silence windows
 and relay progress before disconnect. Pass the same options to
 `configure_replanning_with_options()` when following routing plans.
 
+Enable `options.probe_silent_channels` at both ends to recover a channel that
+stayed open through a pause. This requires a GDScript peer session with periodic
+quality reports. Allow time for a report and its reply within the receive
+silence window. The online GDScript example enables these probes.
+
 Use the [bounded caller loop](signalfish-relay.md#preserve-output-ownership-during-pressure)
 with `fallback.enqueue_batch()` and `fallback.poll()`. Keep the refused head
 and its suffix at the caller while polling the coordinator.
@@ -130,10 +135,19 @@ can remain in the relay FIFO. In-flight network packets may still overlap.
 Both timers accept zero through 60 seconds and remain valid near `INT64_MAX`.
 A backward clock is refused before servicing queues.
 
+After receive silence, an original channel needs a matching quality reply
+before it can carry gameplay again. The confirming report and reply must
+both pass through that channel. Ordinary reports continue over relay.
+Optional controls use the remaining direct send budget and expire if they
+cannot send. The channel must also pass the readiness grace and have a fresh
+proof when the destination's relay backlog drains. A one-way outage therefore
+keeps the affected pair on relay.
+
 | Option | Default | Bound |
 | --- | --- | --- |
 | `fallback_after_us` | 1,000,000 | 0–60,000,000 |
 | `restore_after_us` | 1,000,000 | 0–60,000,000 |
+| `probe_silent_channels` | `false` | Legacy peer sessions only |
 | `max_pending_packets` | 128 | 1–4096 |
 | `max_pending_bytes` | 1,048,576 | At least the accepted packet limit; at most 16 MiB |
 | `max_routes_per_poll` | 8 | 1–`max_pending_packets` |
@@ -238,6 +252,12 @@ channels. The other pairs carry fresh direct inputs throughout. Run this case
 with `--online-example` or `--online-wide-mesh` on both Godot pins.
 [Physical TURN loss](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/656)
 tracks the selected-route test in the playable match.
+
+The four-seat mixed-browser test pauses one Chromium page while the original
+channels stay open. It checks canonical gameplay on relay and again after
+direct traffic resumes. Its one-way control keeps the affected pair on relay.
+Run the three matched rooms with `--online-wide-mixed-browser` and
+`--wide-mixed-suspension-only` on both Godot pins.
 
 The `mixed`, `mixed-default`, `mixed-close` and `mixed-restore` rooms also export each endpoint's
 40-frame recording. Final receipt service uses recovery without submitting another

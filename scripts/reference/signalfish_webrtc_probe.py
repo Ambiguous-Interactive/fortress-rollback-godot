@@ -644,6 +644,7 @@ def run_probe(leases):
     parser.add_argument('--online-promotion', action='store_true', help='exercise a server-issued relay-to-mesh promotion in the shipped example')
     parser.add_argument('--online-mixed-browser', action='store_true', help='play a two-seat Chromium and Firefox match across channel replacement')
     parser.add_argument('--online-wide-mixed-browser', action='store_true', help='play four- and eight-seat mixed-browser recovery and healthy rooms')
+    parser.add_argument('--wide-mixed-suspension-only', action='store_true', help='select the four-seat healthy and open-channel suspension rooms')
     parser.add_argument('--online-wide-mesh', action='store_true', help='exercise four- and eight-seat mesh rooms in the shipped scene')
     parser.add_argument('--online-replay-interruption', action='store_true', help='verify pending replay capture after signaling loss')
     parser.add_argument('--online-turn-mesh', action='store_true', help='cut the selected UDP TURN route of a playable four-seat mesh')
@@ -656,6 +657,12 @@ def run_probe(leases):
     args = parser.parse_args()
     focused_online = (args.relay_reconnect, args.online_replans, args.online_wide_mesh, args.online_promotion, args.online_turn_mesh,
                       args.online_mixed_browser, args.online_wide_mixed_browser, args.online_replay_interruption)
+    if args.wide_mixed_suspension_only and not args.online_wide_mixed_browser:
+        parser.error('--wide-mixed-suspension-only requires --online-wide-mixed-browser')
+    wide_mixed_cases = ()
+    if args.online_wide_mixed_browser:
+        from online_example_probe import WIDE_MIXED_CASES, WIDE_MIXED_SUSPENSION_CASES
+        wide_mixed_cases = WIDE_MIXED_SUSPENSION_CASES if args.wide_mixed_suspension_only else WIDE_MIXED_CASES
     if sum(focused_online) > 1:
         parser.error('select one online witness')
     if any(focused_online):
@@ -821,6 +828,8 @@ def run_probe(leases):
                        online_replans_browser=ROOT / 'scripts/reference/browser/online_replans.cjs',
                        online_promotion_browser=ROOT / 'scripts/reference/browser/online_promotion.cjs',
                        online_wide_mesh_browser=ROOT / 'scripts/reference/browser/online_wide_mesh.cjs',
+                       online_mesh_suspension_browser=ROOT / 'scripts/reference/browser/online_mesh_suspension.cjs',
+                       online_mesh_suspension_validator=ROOT / 'scripts/reference/browser/online_mesh_suspension.py',
                        online_replay_interruption_browser=ROOT / 'scripts/reference/browser/online_replay_interruption.cjs',
                        online_replay_interruption_validator=ROOT / 'scripts/reference/browser/online_replay_interruption.py',
                        online_turn_browser=ROOT / 'scripts/reference/browser/online_turn_mesh.cjs',
@@ -847,9 +856,9 @@ def run_probe(leases):
         if args.online_mixed_browser:
             online_labels += ('online-mesh-2-mixed-browser', 'online-mesh-2-mixed-browser-events')
         if args.online_wide_mixed_browser:
-            from online_example_probe import WIDE_MIXED_ROLES, mesh_room_label
+            from online_example_probe import mesh_room_label
             online_labels += tuple(mesh_room_label(count, mixed=True, role=role) + suffix
-                                   for count in (4, 8) for role in WIDE_MIXED_ROLES for suffix in ('', '-events'))
+                                   for count, role in wide_mixed_cases for suffix in ('', '-events'))
         if args.online_wide_mesh:
             online_labels += tuple(f'online-mesh-{count}{suffix}' for count in (4, 8) for suffix in ('', '-events'))
         if args.online_wide_mesh or not any(focused_online):
@@ -994,7 +1003,7 @@ def run_probe(leases):
                                                                      wide_mesh=args.online_wide_mesh, online_promotion=args.online_promotion,
                                                                      turn_mesh=args.online_turn_mesh, replay_interruption=args.online_replay_interruption,
                                                                      mixed_identity=(pair, browser_versions) if mixed_online else None,
-                                                                     wide_mixed=args.online_wide_mixed_browser)
+                                                                     wide_mixed_cases=wide_mixed_cases)
                         except Exception as error:
                             # A rejected run names the step that failed and how long it took.
                             receipt.write_text(json.dumps({'passed': False, 'failure': str(error),
@@ -1287,7 +1296,13 @@ def run_probe(leases):
         report['limits'] = ('Alternating pinned Chromium and Firefox seats play fresh four- and eight-seat rooms with local STUN. '
                             'Independent rooms close one unreliable channel during prediction for each receiver browser. '
                             'The accepted private SignalFish carrier supplies the original correction while unaffected channels keep moving. '
-                            'Both endpoints resume direct play on replacement channels. Same-size healthy rooms retain all original channels.')
+                            'Both endpoints resume direct play on replacement channels. Same-size healthy rooms retain all original channels. '
+                            'Two four-seat rooms pause Chromium service with all original channels open. The affected links use relay '
+                            'until a fresh direct round trip, with a one-way silent link staying on relay in the control room.')
+        if args.wide_mixed_suspension_only:
+            report['limits'] = ('Alternating pinned Chromium and Firefox seats play a healthy four-seat room and two four-seat suspension rooms. '
+                                'Each suspension pauses Chromium with the original channels open. Affected links use relay until fresh direct round trips. '
+                                'The control room keeps one direction silent and that link stays on relay.')
     if args.online_replay_interruption:
         report['limits'] = ('Two shipped online Chromium rooms hold original direct inputs while Finish replay waits. '
                             'One delivers the held inputs. One cuts the recorder signaling socket and downloads the unchanged confirmed prefix.')

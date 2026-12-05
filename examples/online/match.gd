@@ -211,6 +211,7 @@ func _start_transport(client: Object, mesh: Object, sdk_config: Object, info: Ob
 		var fallback_options: Fallback.Options = Fallback.Options.new()
 		var wide_mesh: bool = _follow_replans and membership.roster().size() > 2
 		fallback_options.direct_silence_us = WIDE_MESH_SILENCE_US if wide_mesh else DIRECT_SILENCE_US
+		fallback_options.probe_silent_channels = true
 		var code: int = fallback.configure_replanning_with_options(direct, relay, membership, adapter, peer, mesh, options, fallback_options) if _follow_replans \
 			else fallback.configure(direct, relay, membership, adapter, peer, fallback_options)
 		if code != Fallback.Code.OK:
