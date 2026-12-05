@@ -185,7 +185,8 @@ Download the exact artifact ID with authenticated GitHub CLI and verify the
 GitHub ZIP digest before reading its members. This example uses **C** on
 Godot 4.3. For other stock rows set the artifact, checkout, receipt path and
 expected room list independently of the downloaded receipt. Set the exact
-engine string, pin and browser profile from the matrix.
+engine string, pin and browser profile from the matrix. Supply the expected
+version of each browser in the profile as a JSON object keyed by browser name.
 
 ```bash
 set -euo pipefail
@@ -195,6 +196,7 @@ checkout=${checkout:-fc9d3f9eaf5ae6996023bd74612ae871e591209d}
 pin=${pin:-4.3}
 engine=${engine:-4.3.stable.official.77dcf97d8}
 profile=${profile:-chromium}
+browser_versions=${browser_versions:-'{"chromium":"156.0.8078.4"}'}
 cells=${cells:-mesh:2 mesh:4 mesh:8 relay:2 relay:4 relay:8 mesh-startup:4 mesh-close:4 mesh-recovery:4 mesh-recovery-overlap:4}
 member=${member:-native-online/native-online.json}
 zip=".cache/native-browser-audit/$artifact.zip"
@@ -211,7 +213,8 @@ pins="$(git show "$checkout:docs/reference/pins.json" | sha256sum | cut -d ' ' -
 unzip -p "$zip" qualification.json | jq -e --arg addon "$addon" --arg pin "$pin" --arg source "$source" '
   .target == "web" and .version == $pin and .addon_sha256 == $addon and .fortress_revision == $source'
 unzip -p "$zip" "$member" | jq -e --arg addon "$addon" --arg engine "$engine" \
-  --arg profile "$profile" --arg cells "$cells" --arg source "$source" --arg pins "$pins" '
+  --arg profile "$profile" --argjson versions "$browser_versions" \
+  --arg cells "$cells" --arg source "$source" --arg pins "$pins" '
   ($profile | split("-")) as $browsers | ($cells | split(" ") | sort) as $expected |
   select(($expected | length) > 0 and ($expected | unique) == $expected and
          .passed == true and .inputs.addon == $addon and .engine == $engine and
@@ -227,7 +230,8 @@ unzip -p "$zip" "$member" | jq -e --arg addon "$addon" --arg engine "$engine" \
     ($room.browser_peers | type) == "array" and ($room.browser_peers | length) == $room.players and
     all($room.browser_peers | to_entries[];
         .key == .value.index and .value.name == $browsers[.key % ($browsers | length)] and
-        (.value.version | type) == "string" and (.value.version | test("\\S"))))) |
+        (.value.version | type) == "string" and (.value.version | test("\\S")) and
+        .value.version == $versions[.value.name]))) |
   {engine, browser_pair, passed, cells: (.results | length)}'
 ```
 
@@ -244,7 +248,8 @@ run the failed 4.3 relay attempt with its observed profile and checkout.
 
 ```sh
 if artifact=15338062370 checkout=dadb0b33b8a2c00e95569d4b94f3ce4a2aa45fb5 \
-  profile=chromium-firefox cells=relay:8 bash audit-native-browser.sh; then
+  profile=chromium-firefox browser_versions='{"chromium":"156.0.8078.4","firefox":"157.0"}' \
+  cells=relay:8 bash audit-native-browser.sh; then
   exit 1
 else
   test "$?" -eq 4
