@@ -608,8 +608,8 @@ func _command(value: Dictionary) -> void:
 			if lobby.relay_trace != null:
 				var observed: ObservedMatch = ObservedMatch.new()
 				lobby.game_match = observed
-				observed.physical_wire = JavaScriptBridge.get_interface("fortressPhysical")
-				if observed.physical_wire != null:
+				if JavaScriptBridge.eval("Boolean(window.fortressPhysical)"):
+					observed.physical_wire = JavaScriptBridge.get_interface("fortressPhysical")
 					var observed_relay: ObservedRelay = ObservedRelay.new()
 					observed_relay.physical_wire = observed.physical_wire
 					observed.relay = observed_relay
