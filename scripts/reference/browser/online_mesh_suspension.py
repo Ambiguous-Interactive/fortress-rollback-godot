@@ -6,6 +6,8 @@ import struct
 from online_example_probe import INPUT_DELAY, MIXED_BROWSER_INPUT_BOUNDARY, expected_states, relay_input_carrier, validate_held_input
 from wire import INPUT_HEADER
 
+WIDE_MESH_SILENCE_US = 1200000
+
 
 def require(condition, reason):
     if not condition:
@@ -29,18 +31,31 @@ def _quality_receipts(peer, donor, rows, outbound, inbound):
                 and raw[8:24].hex() == owner['session_id'] and raw[24:32] == hashlib.sha256(owner['uuid'].encode('ascii')).digest()[:8]
                 and raw[32:40] == identity and struct.unpack('<I', raw[40:44])[0] == len(raw) - 44,
                 'quality receipt does not name the original connection')
-        receipts.setdefault((direction, kind), []).append((row['wire'], raw[-16:], order))
+        receipts.setdefault((direction, kind), []).append((row['wire'], raw[-16:], order, row['at_us']))
     return receipts
 
 
-def _round_trip(source, remote, entry, exit_, reply_direction='received'):
-    received = {wire: order for wire, _, order in remote.get(('received', 5), ())}
-    replied = {wire: order for wire, _, order in remote.get(('sent', 6), ())}
-    reports = {token: (order, received[wire]) for wire, token, order in source.get(('sent', 5), ())
+def _round_trip(source, remote, entry, exit_, promotion_us, reply_direction='received'):
+    received = {wire: order for wire, _, order, _ in remote.get(('received', 5), ())}
+    replied = {wire: order for wire, _, order, _ in remote.get(('sent', 6), ())}
+    reports = {token: (order, received[wire], at_us) for wire, token, order, at_us in source.get(('sent', 5), ())
                if entry < order < exit_ and wire in received}
+    # DOM receipt and route publication share the source page clock.
     return any(entry < order < exit_ and token in reports and wire in replied
                and reports[token][0] < order and reports[token][1] < replied[wire]
-               for wire, token, order in source.get((reply_direction, 6), ()))
+               and 0 <= at_us - reports[token][2] < WIDE_MESH_SILENCE_US
+               and (promotion_us is None or 0 <= promotion_us - at_us < WIDE_MESH_SILENCE_US)
+               for wire, token, order, at_us in source.get((reply_direction, 6), ()))
+
+
+def _validate_clock(rows, events):
+    trace = sorted((*rows, *events), key=lambda row: row['order'])
+    previous_order, previous_us = 0, 0
+    for row in trace:
+        order, at_us = row['order'], row.get('at_us')
+        require(type(order) is int and previous_order < order and type(at_us) is int and previous_us <= at_us,
+                'physical quality receipts and route transitions lost their page clock order')
+        previous_order, previous_us = order, at_us
 
 
 def _relay_interval(events, muted, required):
@@ -51,7 +66,8 @@ def _relay_interval(events, muted, required):
             'suspended link did not stay on its expected route after first fallback')
     if not events:
         return None
-    return events[0]['order'], events[1]['order'] if len(events) == 2 else float('inf')
+    exit_ = events[1] if len(events) == 2 else None
+    return events[0]['order'], exit_['order'] if exit_ else float('inf'), exit_['at_us'] if exit_ else None
 
 
 def _validate_gap(evidence, before, during):
@@ -65,13 +81,13 @@ def _validate_gap(evidence, before, during):
             and resume['label'] == evidence['label'] and resume['state'] == 'playing'
             and resume['session_id'] == before[0]['session_id'] and resume['epoch_us'] == before[0]['epoch_us']
             and resume['host_after_us'] - resume['host_before_us'] == resume['gap_us']
-            and 1200000 < evidence['frozen_elapsed_us'] <= resume['gap_us'] < 4000000
+            and WIDE_MESH_SILENCE_US < evidence['frozen_elapsed_us'] <= resume['gap_us'] < 4000000
             and resume['host_before_us'] >= before[0]['host_now_us'] and resume['host_after_us'] <= during[0]['host_now_us']
             and resume['protocol_before_us'] + resume['epoch_us'] == resume['host_before_us']
             and resume['protocol_after_us'] + resume['epoch_us'] == resume['host_after_us']
             and before[0]['frame'] <= resume['frame_before'] <= resume['frame_after'] <= resume['frame_before'] + 1,
             'suspended Chromium did not preserve its session and advance the service clock inside the receive watch window')
-    require(all(not peer['resume'] and 0 <= peer['suspension_sample']['service_gap_peak_us'] < 1200000 for peer in during[1:]),
+    require(all(not peer['resume'] and 0 <= peer['suspension_sample']['service_gap_peak_us'] < WIDE_MESH_SILENCE_US for peer in during[1:]),
             'suspension did not leave the other browser seats servicing their room')
     return max(resume['frame_before'], *(peer['confirmed'] for peer in before))
 
@@ -169,10 +185,10 @@ def validate_suspended_mesh(result, *, silent):
             events = transitions[str(slot)]
             saw_relay = owners[slot]['uuid'] in end['mesh_observation']['relay_peers_seen']
             require(bool(events) == saw_relay, 'suspended link transition history differs from published relay routes')
+            rows = receipts[str(slot)]
+            _validate_clock(rows, events)
             relay_windows[end['slot'], slot] = _relay_interval(events, slot in muted, required=index != 0 or saw_relay)
-            order = {row['order'] for row in receipts[str(slot)]}
-            require(order.isdisjoint(event['order'] for event in events), 'physical quality receipts reused a route transition order')
-            control_links[end['slot'], slot] = _quality_receipts(end, owners[slot], receipts[str(slot)], outbound, inbound)
+            control_links[end['slot'], slot] = _quality_receipts(end, owners[slot], rows, outbound, inbound)
         require(closed['channels'] == closed['channels_closed'] == 9 and closed['connections'] >= 3
                 and closed['connections'] == closed['connections_closed'] == closed['ice_closed']
                 and closed['websockets'] == closed['websockets_closed'] == 1, 'suspended mesh retained or recreated physical resources')
@@ -193,17 +209,48 @@ def validate_suspended_mesh(result, *, silent):
 
 
 def check_suspension_controls(result, *, silent):
-    def early_promotion(sample):
+    def recovery_trace(sample):
         source, partner = sample['after'][0], sample['after'][2 if silent else 1]
-        transitions = partner['suspension_sample']['transitions'][str(source['slot'])]
-        for row in partner['suspension_sample']['controls'][str(source['slot'])]:
+        trace = partner['suspension_sample']
+        return trace['controls'][str(source['slot'])], trace['transitions'][str(source['slot'])]
+
+    def early_promotion(sample):
+        rows, transitions = recovery_trace(sample)
+        for row in rows:
             row['order'] += transitions[-1]['order']
+            row['at_us'] += transitions[-1]['at_us']
+
+    def delay_replies(rows, transitions, direction):
+        elapsed = 0
+        for row in sorted((*rows, *transitions), key=lambda row: row['order']):
+            if row.get('direction') == direction and bytes.fromhex(row['wire'])[6] == 6:
+                elapsed += WIDE_MESH_SILENCE_US
+            row['at_us'] += elapsed
+
+    def stale_reply(sample):
+        rows, transitions = recovery_trace(sample)
+        delay_replies(rows, transitions, 'received')
+
+    def stale_promotion(sample):
+        rows, transitions = recovery_trace(sample)
+        promotion = transitions[-1]
+        promotion['at_us'] += WIDE_MESH_SILENCE_US
+        for row in rows:
+            if row['order'] > promotion['order']:
+                row['at_us'] += WIDE_MESH_SILENCE_US
+
+    def stale_dropped_reply(sample):
+        muted, partner = sample['after'][:2]
+        trace = muted['suspension_sample']
+        delay_replies(trace['controls'][str(partner['slot'])], trace['transitions'][str(partner['slot'])], 'dropped')
 
     def silent_route_flicker(sample):
         muted, partner = sample['after'][:2]
-        events = muted['suspension_sample']['transitions'][str(partner['slot'])]
-        last = max(event['order'] for event in events)
-        events.extend([{'order': last + 1, 'active': False}, {'order': last + 2, 'active': True}])
+        trace = muted['suspension_sample']
+        events = trace['transitions'][str(partner['slot'])]
+        last = max((*events, *trace['controls'][str(partner['slot'])]), key=lambda row: row['order'])
+        events.extend([{'order': last['order'] + 1, 'at_us': last['at_us'], 'active': False},
+                       {'order': last['order'] + 2, 'at_us': last['at_us'], 'active': True}])
 
     def omit_route_history(sample):
         paused = sample['after'][0]
@@ -213,12 +260,15 @@ def check_suspension_controls(result, *, silent):
 
     controls = [
         ('early_promotion', 'fresh direct quality round trip', early_promotion),
+        ('stale_reply', 'fresh direct quality round trip', stale_reply),
+        ('stale_promotion', 'fresh direct quality round trip', stale_promotion),
         ('expired_pause', 'inside the receive watch window', lambda sample: sample['suspension']['peers'][0].update(gap_us=4000000)),
         ('replacement', 'replaced an original physical channel',
          lambda sample: sample['after'][0]['direct_channels'].update({str(sample['after'][1]['slot']): 1000})),
     ]
     if silent:
-        controls.append(('silent_route_flicker', 'expected route after first fallback', silent_route_flicker))
+        controls.extend((('silent_route_flicker', 'expected route after first fallback', silent_route_flicker),
+                         ('stale_dropped_reply', 'one-way silence was not observed', stale_dropped_reply)))
     if result['after'][0]['mesh_observation']['relay_peers_seen']:
         controls.append(('omit_route_history', 'transition history differs from published relay routes', omit_route_history))
     rejected = []

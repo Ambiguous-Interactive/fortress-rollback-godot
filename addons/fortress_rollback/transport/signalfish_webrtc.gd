@@ -8,8 +8,8 @@ const Adapter = preload("res://addons/fortress_rollback/transport/signalfish_ada
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
 const S = preload("res://addons/fortress_rollback/core/session_types.gd")
-const Protocol = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
-const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
+const QualityKind = preload("res://addons/fortress_rollback/protocol/protocol_types.gd").Kind
+const QualityCodec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
 const Code = Types.Code
 const Options = Types.Options
 const Result = Types.Result
@@ -252,7 +252,7 @@ func _receive(transport: Object, now_us: int, factory: Callable, result: Types.R
 				_rejected += 1
 				_incoming.clear()
 				continue
-			_incoming_reply = Codec.quality_token(_incoming, Protocol.Kind.QUALITY_REPLY) if _peer != null else PackedByteArray()
+			_incoming_reply = QualityCodec.quality_token(_incoming, QualityKind.QUALITY_REPLY) if _peer != null else PackedByteArray()
 			# Retain the channel that supplied these bytes across receive backpressure.
 			_incoming_reply_channel = channel_instance_id(uuid) if not _incoming_reply.is_empty() else 0
 			result.code = _gate()

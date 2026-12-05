@@ -16,6 +16,7 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot }) {
   let serviceGapPeak = 0;
   let publication = window.fortressOnline;
   let order = 0;
+  const stamp = () => ({ order: ++order, at_us: Math.floor(performance.now() * 1000) });
   let samples = [];
   let fence = -1;
   const relayInputs = new Map();
@@ -52,7 +53,7 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot }) {
           const events = transitions[slot];
           if (active !== (events.at(-1)?.active ?? false)) {
             if (events.length === 16) throw new Error('suspension route history exhausted');
-            events.push({ order: ++order, active });
+            events.push({ ...stamp(), active });
           }
         }
       }
@@ -75,7 +76,7 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot }) {
     if (!peer || packet[7] !== 0 || !((packet[6] === 5 && packet.length === 62) || (packet[6] === 6 && packet.length === 60))) return;
     const rows = controls[peer.slot];
     if (rows.length >= 192) throw new Error('suspension control packet inventory exhausted');
-    rows.push({ direction, order: ++order, wire: hex(packet) });
+    rows.push({ ...stamp(), direction, wire: hex(packet) });
   };
   for (const { slot } of affected) {
     const channel = originals[slot];

@@ -46,6 +46,22 @@ The first local Gate also exposed a shared test fixture caller whose
 startup tests used the original all-packet send count. Keeping that count
 and adding a gameplay count preserves the existing startup assertions.
 
+The first grouped qualification stopped before browser start on both
+Godot pins. Its import log reported
+`The member "Codec" already exists in parent class FortressSignalFishWebRTC`.
+The raw WebRTC witness subclasses the adapter in
+[`webrtc_drop_overlap.gd`](../../scripts/reference/browser/webrtc_drop_overlap.gd).
+The playable example uses a different export project. A quality-specific
+alias removed the collision and the raw `--label clean` command printed
+`4.3 clean passed` and `4.7.2 clean passed`. This import belongs in the local
+check when editing the base adapter's members.
+
+The receipt now records the browser's page-local clock for the report,
+reply and promotion publication. Exact-age controls reject stale replies
+and stale promotion evidence. The browser clock measures physical events
+and publication boundaries. The coordinator applies its own clock at
+protocol acceptance.
+
 ## Prune ledger
 
 Update the existing route-evidence entry in
