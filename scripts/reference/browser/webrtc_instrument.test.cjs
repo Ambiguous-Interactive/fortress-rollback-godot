@@ -12,6 +12,65 @@ const { instrumentWideMesh } = require('./online_wide_mesh.cjs');
 const { interruptIce } = require('./webrtc_ice.cjs');
 const { capturePhysicalFailure, createPhysicalReceipt, runPhysical } = require('./webrtc_physical.cjs');
 
+// Value: protects=one browser per engine and context-first cleanup; fails_when=a launch repeats or a context rejection strands a browser; seam=owned clients
+test('wide mixed room releases shared browsers after partial startup', async () => {
+  const pageFailure = new Error('Firefox page startup failed');
+  const closeFailure = new Error('Firefox context close failed');
+  const owned = [];
+  const closedContexts = [];
+  const closedBrowsers = [];
+  const serverClose = [];
+  const engines = ['chromium', 'firefox'];
+  const launched = [];
+  const playwright = Object.fromEntries(engines.map(engine => [engine, { async launch() {
+    launched.push(engine);
+    return {
+      version: () => engine,
+      async newContext() {
+        const index = owned.length;
+        owned.push(engine);
+        return {
+          async newPage() {
+            if (index === 5) throw pageFailure;
+            return { on() {}, async addInitScript() {}, async goto() {}, async waitForFunction() {}, async evaluate() {} };
+          },
+          async close() {
+            await Promise.resolve();
+            closedContexts.push(index);
+            if (index === 1) throw closeFailure;
+          },
+        };
+      },
+      async close() {
+        assert.equal(closedContexts.length, owned.length);
+        closedBrowsers.push(engine);
+      },
+    };
+  } }]));
+  const server = {
+    address: () => ({ port: 123 }),
+    close(done) {
+      serverClose.push(closedBrowsers.length);
+      done();
+    },
+  };
+  const mocks = { playwright, './online_host.cjs': { createHost: async () => ({ server }) },
+    './webrtc_display.cjs': { placeFirefox: async (_page, index) => ({ x: 80 * index }) } };
+  const client = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'online.cjs'), 'utf8') + '\nmodule.exports.main = main;', {
+    module: client, require: name => mocks[name] ?? require(name),
+    process: { argv: ['node', 'probe', '/export', 'ws://127.0.0.1:1/v3/ws', 'mixed-browser', '/events', '8', '40', 'healthy'],
+      env: { FORTRESS_PLAYWRIGHT_PACKAGE: 'playwright' } },
+    console: { error() {} },
+  });
+  await assert.rejects(client.exports.main(), error => error.errors?.includes(pageFailure) && error.errors.includes(closeFailure));
+  assert.deepEqual(owned, [...engines, ...engines, ...engines]);
+  assert.deepEqual(launched, engines);
+  assert.deepEqual(closedContexts, [0, 1, 2, 3, 4, 5]);
+  assert.deepEqual(closedBrowsers, engines);
+  assert.deepEqual(serverClose, [2]);
+});
+
 // Value: protects=exact relay carrier attribution; fails_when=identical inner wires alias distinct outer deliveries; seam=live page observer
 test('wide mesh attributes retransmissions to the exact carrier taken from the SDK', () => {
   const wire = 'ef';

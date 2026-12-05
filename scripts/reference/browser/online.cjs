@@ -399,7 +399,7 @@ async function main() {
   const errors = [];
   const logs = [];
   const { server, proxyPairs, proxy } = await createHost(root, endpoint, process.env.FORTRESS_TLS_CERT, process.env.FORTRESS_TLS_KEY);
-  const browsers = [], pages = [], sessions = [], rounds = [], mixedContexts = [], displays = [];
+  const browsers = [], pages = [], sessions = [], rounds = [], mixedContexts = [], displays = [], seatVersions = [];
   const failures=[];
   const descriptions=new Map();
   let nextCommand = 0;
@@ -440,22 +440,28 @@ async function main() {
       turnDirectory = fs.mkdtempSync(path.join(path.dirname(root), 'turn-mesh-'));
       turn = await startTurn(turnDirectory, diagnostic);
     }
-    const launch = () => chromium.launch({ headless: true, timeout: 30000, executablePath: process.env.FORTRESS_CHROMIUM_EXECUTABLE,
-      args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-background-timer-throttling'] });
-    // Wide witnesses isolate page state and sockets while sharing a browser process.
-    const wideBrowser = !mixedBrowser && (playerCount === 8 || wideMesh || turnMesh) ? await launch() : null;
-    if (wideBrowser) browsers.push(wideBrowser);
+    const launch = name => name === 'chromium' ? chromium.launch({
+      headless: true, timeout: 30000, executablePath: process.env.FORTRESS_CHROMIUM_EXECUTABLE,
+      args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-background-timer-throttling'],
+    }) : firefox.launch({
+      headless: false, timeout: 30000, executablePath: process.env.FORTRESS_FIREFOX_EXECUTABLE, firefoxUserPrefs: FIREFOX_PREFS,
+    });
+    // Each wide seat owns a context and socket while sharing its engine's process.
+    const shared = playerCount === 8 || wideMesh || turnMesh ? new Map() : null;
     for (let index = 0; index < playerCount; index++) {
       const name = mixedBrowser && index % 2 === 1 ? 'firefox' : 'chromium';
-      const browser = wideBrowser ?? await (name === 'chromium' ? launch() : firefox.launch({
-        headless: false, timeout: 30000, executablePath: process.env.FORTRESS_FIREFOX_EXECUTABLE, firefoxUserPrefs: FIREFOX_PREFS,
-      }));
-      if (!wideBrowser) browsers.push(browser);
+      let browser = shared?.get(name);
+      if (!browser) {
+        browser = await launch(name);
+        browsers.push(browser);
+        shared?.set(name, browser);
+      }
       const context = await browser.newContext({ ignoreHTTPSErrors: true });
       if (mixedBrowser) mixedContexts.push(context);
       const page = await context.newPage();
       if (mixedBrowser) {
         displays.push({ browser: name, display: name === 'firefox' ? await placeFirefox(page, index) : null });
+        seatVersions.push(browser.version());
       } else {
         const session = await context.newCDPSession(page);
         await session.send('Debugger.enable');
@@ -723,8 +729,8 @@ async function main() {
       result = await runWideMesh({ pages, socketEndpoint, command, wait, resourceCounts, silent: silentMesh, inputBoundary, receiver, exactRepair: wideMixed });
       if (mixedBrowser) {
         result.browser_identity = {
-          browsers: displays.slice(0, 2).map(({ browser: name }, index) => ({ name, version: browsers[index].version() })),
-          ...(wideMixed ? { seat_versions: browsers.map(browser => browser.version()) } : {}),
+          browsers: browsers.map(browser => ({ name: browser.browserType().name(), version: browser.version() })),
+          ...(wideMixed ? { seat_versions: seatVersions } : {}),
           browser: 'chromium/firefox', version: browsers[0].version(), firefox_preferences: FIREFOX_PREFS,
         };
         result.after.forEach((peer, index) => Object.assign(peer, displays[index]));
