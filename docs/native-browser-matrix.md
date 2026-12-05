@@ -97,6 +97,29 @@ pair used relay and the healthy links carried direct traffic. Each room
 replayed the original inputs and equal canonical state through 40 confirmed
 frames. All seats issued a successful Leave with zero close errors.
 
+### Four-seat direct-link replacement
+
+Both dispatches used checkout `83f70f474bf9997c4245a2d3e2a45e90cca538d3`,
+Firefox 157.0, Playwright 1.64.1, and stock SignalFish
+`fc75b0e0622a39d5b1536aae5729b969c18d53ce` on default timing. All four
+playable room steps concluded `success`.
+
+| Room | Godot | Web archive | Addon SHA-256 | Confirmed frames |
+| --- | --- | --- | --- | --- |
+| `mesh-recovery:4` | 4.3 | [15916268800](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47481383739/artifacts/15916268800) | `90eb6a2b688dfefd9d27a15b4ac72224770a13309e5e7f7b2a3e6363c4eb3a05` | 102 |
+| `mesh-recovery:4` | 4.7.2 | [15917065607](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47481383739/artifacts/15917065607) | `7ce0a44556aa8ca6cd3efd6e679af992f0dacf565403d55eb6d2b8a45972919e` | 95 |
+| `mesh-recovery-overlap:4` | 4.3 | [15917080426](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47481383767/artifacts/15917080426) | `2e077787f1f613b11fd6245692371f9279838df8f6bfa63bcae7719ba09e651a` | 239 |
+| `mesh-recovery-overlap:4` | 4.7.2 | [15917060575](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47481383767/artifacts/15917060575) | `c96cae368671b17aefd11ed3dc7e48e9232079b135b4176c6dfd3c58b8c6a517` | 246 |
+
+The four ZIP digests matched GitHub. The packaged Web module matched
+the staged and exported hashes in each receipt. During loss, each affected
+pair exchanged addressed relay inputs while the healthy links carried
+direct input. Each new channel carried direct inputs both ways.
+In both overlap rooms, seats 0 and 1 recovered on attempt 2 after the first
+Offer was dropped. Seats 2 and 3 recovered on attempt 1. The archive
+replay matched the original inputs and equal canonical state through
+restoration. All seats issued a successful Leave with zero close errors.
+
 ### Repeat the qualification
 
 Set `candidate_ref` to a remote branch or tag at the checkout to qualify.
@@ -104,7 +127,7 @@ Each dispatch covers both Godot pins. Choose the room shapes for the batch
 and check the recorded head SHA on each run before auditing its archives.
 
 ```bash
-for cell in mesh-startup:4 mesh-close:4; do
+for cell in mesh-recovery:4 mesh-recovery-overlap:4; do
   gh workflow run gdextension-experiment.yml --ref "$candidate_ref" \
     -f qualification=firefox -f cell="$cell" -f relay_trace=false \
     -f relay_receive=none -f release_controls=false
@@ -340,6 +363,26 @@ The room records one successful Leave per seat in
 step's conclusion too. Its live teardown waits for every page to go offline
 and every observed WebSocket and WebRTC channel to close.
 
+For `mesh-recovery:4`, require one replacement for seats 0 and 1. For
+`mesh-recovery-overlap:4`, require replacements for seats 0 and 1 and seats
+2 and 3. Read the expected pairs from the selected room shape before
+checking `recoveryEvidence.pairs`. In the overlap room's `afterClose`
+snapshot, both pairs must use relay before either Offer is released.
+Each recovering seat's addressed send and receive input counts must exceed
+its `recoveryEvidence.relayAtOffer` counts during loss. Confirm that healthy
+links stay direct.
+
+Match each pair's old channel to `direct` and its replacement to `restored`.
+Require closure of the old channel and connection, fresh reciprocal ICE
+credentials, and direct inputs in both directions on each new channel. The
+delivered Offer must name the new ICE credential. In the overlap room the
+first pair must recover after the dropped first Offer. Check the frozen
+roster across all stages. Replay at least 40 confirmed frames and through
+two frames beyond the latest simulation frame in `restored`.
+The checkout's `assertRecoveredRoom` verifies further
+direct progress through final history capture. Check the expected pair list
+before calling it because it uses the pairs supplied in the receipt.
+
 ```bash
 set -euo pipefail
 log="${cell/:/-}.log"
@@ -347,12 +390,34 @@ expected="$(unzip -p "$zip" native-online/native-online.json | jq -er --arg log 
 actual="$(unzip -p "$zip" "native-online/$log" | sha256sum | cut -d ' ' -f 1)"
 test "$expected" = "$actual"
 unzip -p "$zip" "native-online/$log" | node -e '
+  const assert = require("node:assert/strict");
   const { readFileSync } = require("node:fs");
   const { compareHistory } = require("./scripts/reference/browser/native_online.cjs");
-  const { peers, compared_frames } = JSON.parse(readFileSync(0, "utf8"));
+  const { assertRecoveredRoom } = require("./scripts/reference/browser/native_recovery.cjs");
+  const { direct, afterClose, restored, peers, recoveryEvidence, compared_frames, route, players } =
+    JSON.parse(readFileSync(0, "utf8"));
+  const cell = process.argv[1];
+  assert.equal(route + ":" + players, cell);
+  if (cell === "mesh-recovery:4" || cell === "mesh-recovery-overlap:4") {
+    const pairs = cell === "mesh-recovery:4" ? [[0, 1]] : [[0, 1], [2, 3]];
+    assert.deepEqual(recoveryEvidence.pairs.map(pair => pair.slots), pairs);
+    const targets = pairs.flatMap(([a, b]) => [b, a]);
+    assert.deepEqual(recoveryEvidence.targets, targets);
+    const old = recoveryEvidence.pairs.flatMap(pair => pair.old);
+    assert.ok(Array.isArray(afterClose) && afterClose.length === players, "room snapshot before Offer release");
+    for (const [seat, target] of targets.entries()) {
+      assert.deepEqual(afterClose[seat].relay_peers, [direct[target].uuid]);
+      assert.equal(afterClose[seat].wire.sctp.find(link => link.index === old[seat].index)?.closed, true, "original channel closed");
+    }
+    for (const { offerer } of recoveryEvidence.pairs) {
+      assert.equal(afterClose[offerer].wire.recovery.released, 0, "all pairs are on relay before Offer release");
+    }
+    assert.ok(Number.isInteger(compared_frames) && compared_frames >= Math.max(40, ...restored.map(peer => peer.frame + 2)));
+    assertRecoveredRoom(direct, restored, peers, recoveryEvidence);
+  }
   compareHistory(peers, compared_frames);
   console.log(`Replayed ${compared_frames} confirmed frames for ${peers.length} seats`);
-'
+' "$cell"
 ```
 
 ## Remaining acceptance
@@ -365,8 +430,9 @@ unzip -p "$zip" "native-online/$log" | node -e '
   missing four-seat replacement or overlap cell. The hosted close case
   checks actual link loss, relay continuation and terminal expiry. Replacement
   checks a new direct connection and overlap requires two replacements.
-  [#683](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/683)
-  tracks the four stock Firefox replacement and overlap rooms.
+  The [four Firefox rooms](#four-seat-direct-link-replacement) cover this
+  checkout. The Chromium/Firefox and other mixed profiles still have
+  historical replacement or overlap gaps.
 - [#38](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38)
   owns suspension, server restart and room-incarnation outcomes outside those
   four room modes. The
