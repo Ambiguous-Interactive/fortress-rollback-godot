@@ -34,3 +34,9 @@ also failed that validator and raised the observed relay receive peak to
 103, so the witness retains its original viewport. Treat these runs as
 capacity stress. The production protocol deadlines are the same on both
 paths.
+
+The original `--online-wide-mixed-browser` command under `taskset -c 0-3`
+passed all 12 shared-instance rooms on Godot 4.3 and 4.7.2. It made 8,158
+canonical comparisons and rejected all 208 negative controls. The cleanup
+test rejects on the original launch sequence and a control that stops
+closing contexts after the first rejection.
