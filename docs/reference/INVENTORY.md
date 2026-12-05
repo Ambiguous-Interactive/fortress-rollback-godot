@@ -550,8 +550,25 @@ maps the fixed-roster driver surface on both Godot pins.
 | `IncompatibleSession`, `WaitRecommendation`, `InputDelayRecommendation` | The native driver does not expose these Rust event variants. Mixed-backend refusal and application pacing have separate gates in the [launch contract](../native-launch-contract.md). |
 | `PeerDropped`, `JoinRequested`, `PeerJoined`, `ReplayDesync`, `SpectatorDivergence` | Coordinated drop, hot join, replay and spectator consumers remain outside fixed-roster native P2P coverage. |
 
-The scoped mapping leaves upstream event production, raw payload parity and
-confirmation publication in their owning session audits.
+The scoped mapping leaves upstream event production and raw payload parity
+in their owning session audits.
+
+### Confirmed frontier after a delay raise
+
+The pinned Rust [delay raise](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L13294-L13332)
+adds gap-fill inputs and stamps the local slot before sending them. A
+[confirmation read](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L11920)
+folds the updated slot. The GDScript peer refreshes its cached confirmation
+limit before returning from the raise.
+
+In [`raised_frontier`](../../tests/unit/test_peer_session.gd), two peers
+start with delays of two and zero. After actual input arrives from the
+delayed peer, the on-time peer advances to simulation frame one and reports
+confirmed frame zero. Raising its delay to one moves confirmation to
+frame one before another poll or advance. The [original differential](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/373)
+observed Rust at frame one and the stale Godot result at frame zero.
+The [peer session contract](../peer-session.md) documents the wider fold,
+including the separate relay-floor and reactivation obligations.
 
 ### Confirmed input lookup
 
