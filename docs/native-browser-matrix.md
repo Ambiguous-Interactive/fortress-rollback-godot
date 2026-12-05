@@ -1,11 +1,50 @@
 # Native browser release matrix
 
-This inventory records retained hosted results for [#670](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/670)
-from the [native qualification workflow](../.github/workflows/gdextension-experiment.yml).
-It covers six browser profiles on Godot 4.3 and 4.7.2. The
+This inventory records hosted results from the
+[native qualification workflow](../.github/workflows/gdextension-experiment.yml).
+The historical search for [#670](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/670)
+covers six browser profiles on Godot 4.3 and 4.7.2. The
 [release criteria](verification-policy.md#first-supported-native-release)
 require all applicable results on the same release candidate and its packages.
-Every cell still needs that candidate evidence.
+
+## Stock Firefox rooms on one checkout
+
+Both dispatches passed at `b169d0dafaa7cd8d44742696a589e374333e720a`
+with Firefox 157.0, Playwright 1.64.1 and the pinned stock SignalFish server
+`fc75b0e0622a39d5b1536aae5729b969c18d53ce`. The rooms used the default timing
+and the single-threaded Web templates pinned for each engine.
+
+| Room | Godot | Web archive | Addon SHA-256 | Confirmed frames |
+| --- | --- | --- | --- | --- |
+| `mesh:4` | 4.3 | [15904003582](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47453599248/artifacts/15904003582) | `7d9c892ec5d3ff363e8ca5d61ed80944a2286145070974b4f62d20485cfbff68` | 40 |
+| `mesh:4` | 4.7.2 | [15903748857](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47453599248/artifacts/15903748857) | `0fe46b83d5be73c899d742a98bd68a95e85f3616592d48bf9b103cb3f51ea792` | 40 |
+| `relay:2` | 4.3 | [15903108148](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47453603683/artifacts/15903108148) | `c6bb2e6832730c241ceb814148a8f727512cf024670e966dea20ad1fa186e9b6` | 40 |
+| `relay:2` | 4.7.2 | [15902948312](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47453603683/artifacts/15902948312) | `757ba9e3b410c590566ccb597963562d7ecaec9d8c1e11a0d151b67b343ea65c` | 40 |
+
+Each room passed the route, rollback and teardown assertions. The archive
+audit verified all four GitHub ZIP digests and replayed the confirmed input
+rows and canonical snapshots. The two addon archives per pin have 112
+identical member hashes and file attributes. ZIP timestamps differ between
+the builds, so each receipt still names its own addon digest.
+
+The [original Godot 4.7.2 relay attempt](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47451353634/artifacts/15901884221)
+failed in the lobby with `No interface 'fortressPhysical' registered.` Its
+receipt reports `passed: false` and zero completed results. The repaired
+bridge checks for the optional diagnostic observer before looking it up.
+
+### Repeat the qualification
+
+Set `candidate_ref` to a remote branch or tag at the checkout to qualify.
+Each dispatch covers both Godot pins. Check the recorded head SHA on both
+runs before auditing their archives.
+
+```bash
+for cell in mesh:4 relay:2; do
+  gh workflow run gdextension-experiment.yml --ref "$candidate_ref" \
+    -f qualification=firefox -f cell="$cell" -f relay_trace=false \
+    -f relay_receive=none -f release_controls=false
+done
+```
 
 ## Retained room coverage
 
@@ -197,14 +236,33 @@ and Fortress pins match. Candidate qualification also needs the reported log
 and export evidence bound to the candidate as specified in the
 [release checklist](verification-policy.md#release-checklist).
 
+For a single stock room on the current witness, verify the room log too.
+Use the checkout and ZIP from the archive audit and pass the selected room
+as `cell`. The receipt inventories the temporary export by file hash.
+The upload retains that inventory, the addon and the logs.
+
+```bash
+set -euo pipefail
+log="${cell/:/-}.log"
+expected="$(unzip -p "$zip" native-online/native-online.json | jq -er --arg log "$log" '.logs[$log]')"
+actual="$(unzip -p "$zip" "native-online/$log" | sha256sum | cut -d ' ' -f 1)"
+test "$expected" = "$actual"
+unzip -p "$zip" "native-online/$log" | node -e '
+  const { readFileSync } = require("node:fs");
+  const { compareHistory } = require("./scripts/reference/browser/native_online.cjs");
+  const { peers, compared_frames } = JSON.parse(readFileSync(0, "utf8"));
+  compareHistory(peers, compared_frames);
+  console.log(`Replayed ${compared_frames} confirmed frames for ${peers.length} seats`);
+'
+```
+
 ## Remaining acceptance
 
 - [#39](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/39)
-  owns the same-candidate direct and forced-relay matrix, including the Firefox
-  4.7.2 gaps. Run the existing hosted selector for Firefox `mesh:4` and
-  `relay:2` on one current checkout, both pins, with unmodified server and
-  default timing. Require four passing, package-bound receipts before expanding
-  those routes to the remaining scales and profiles.
+  owns the same-candidate direct and forced-relay matrix. The next stock
+  Firefox direct rooms are `mesh:2` and `mesh:8` on both pins. Forced relay
+  at four and eight seats and the other browser profiles still need candidate
+  evidence.
 - [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75)
   owns native path restoration and mixed-path recovery, including every
   missing four-seat replacement or overlap cell. The hosted close case
