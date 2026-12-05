@@ -2933,6 +2933,29 @@
       "rationale": "Scoped confirmed-frontier reconciliation resolved in #373: the reported frontier follows the pinned upstream's lazily folded connect statuses, a runtime raise stamps the local slot to its padded last_added frame, and the mesh confirmation limit re-derives after every fold-input mutation; docs/peer-session.md records the contract and names the out-of-scope relay-floor round and pending-reactivation qualifications. Whole-family semantic audit remains pending.",
       "review": null,
       "scopes": {
+        "confirmed-input-lookup": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_session.gd::confirmed_input_lookup"
+          ],
+          "rationale": "The fixed-roster byte peer returns owned actual inputs in player slot order after confirmation and repair. It refuses unavailable frames through a null result.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#confirmed-input-lookup",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            12493,
+            30906,
+            30920,
+            30949,
+            30974,
+            30988,
+            31021
+          ],
+          "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
+          "status": "covered"
+        },
         "connected-pacing-maximum": {
           "applicability": "supported",
           "port_test_ids": [

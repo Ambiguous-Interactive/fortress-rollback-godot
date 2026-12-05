@@ -553,6 +553,29 @@ maps the fixed-roster driver surface on both Godot pins.
 The scoped mapping leaves upstream event production, raw payload parity and
 confirmation publication in their owning session audits.
 
+### Confirmed input lookup
+
+The pinned [Rust lookup](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L12466-L12505)
+returns retained actual inputs in player handle order. A frame beyond
+confirmation produces a structured error. The sync layer rejects frames
+whose inputs are unavailable. The [Rust tests](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L30902-L31084)
+cover the frame sentinel and the confirmation boundary. The discard test
+allows either outcome if the row still happens to be retained.
+
+The GDScript byte peer returns an owned row with per-slot input statuses.
+It returns null for unavailable frames and withholds affected rows until
+the application finishes rollback repair. The
+[`confirmed_input_lookup` case](../../tests/unit/test_peer_session.gd)
+exchanges actual input packets between two peers. It observes confirmation
+before repair, recovers without a forward step, and reads original bytes
+in slot order. After the queue wraps, both peers still expose the latest
+confirmed frame and refuse the evicted frame. Previously returned rows
+stay readable and preserve their contents across wrap and caller writes.
+
+The ledger maps the fixed-roster GDScript lookup. Native driver publication,
+Rust error representation, and other confirmation consumers retain their
+separate gates.
+
 ## Scoped running liveness audit
 
 The [peer timing contract](../peer-lifecycle.md#timing-and-interruption) lists
