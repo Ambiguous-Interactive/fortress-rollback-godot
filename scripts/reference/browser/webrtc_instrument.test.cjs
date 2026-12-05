@@ -12,6 +12,98 @@ const { instrumentWideMesh } = require('./online_wide_mesh.cjs');
 const { interruptIce } = require('./webrtc_ice.cjs');
 const { capturePhysicalFailure, createPhysicalReceipt, runPhysical } = require('./webrtc_physical.cjs');
 
+// Value: protects=one browser per engine and context-first cleanup; fails_when=a launch repeats or a context rejection strands a browser; seam=owned clients
+test('wide mixed room releases shared browsers after partial startup', async t => {
+  for (const [phase, seatCount] of [['context', 1], ['page', 6]]) await t.test(phase, async () => {
+    const startupFailure = new Error('Firefox startup failed during ' + phase);
+    const closeFailure = new Error('Context close failed');
+    const owned = [];
+    const closedContexts = [];
+    const closedBrowsers = [];
+    const serverClose = [];
+    const engines = ['chromium', 'firefox'];
+    const launched = [];
+    const playwright = Object.fromEntries(engines.map(engine => [engine, { async launch() {
+      launched.push(engine);
+      return {
+        version: () => engine,
+        async newContext() {
+          const index = owned.length;
+          if (phase === 'context' && index === 1) throw startupFailure;
+          owned.push(engine);
+          return {
+            async newPage() {
+              if (index === 5) throw startupFailure;
+              return { on() {}, async addInitScript() {}, async goto() {}, async waitForFunction() {}, async evaluate() {} };
+            },
+            async close() {
+              await Promise.resolve();
+              closedContexts.push(index);
+              if (index === 0) throw closeFailure;
+            },
+          };
+        },
+        async close() {
+          assert.equal(closedContexts.filter(index => owned[index] === engine).length, owned.filter(name => name === engine).length);
+          closedBrowsers.push(engine);
+        },
+      };
+    } }]));
+    const server = {
+      address: () => ({ port: 123 }),
+      close(done) {
+        serverClose.push(closedBrowsers.length);
+        done();
+      },
+    };
+    const mocks = { playwright, './online_host.cjs': { createHost: async () => ({ server }) },
+      './webrtc_display.cjs': { placeFirefox: async (_page, index) => ({ x: 80 * index }) } };
+    const client = { exports: {} };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'online.cjs'), 'utf8') + '\nmodule.exports.main = main;', {
+      module: client, require: name => mocks[name] ?? require(name),
+      process: { argv: ['node', 'probe', '/export', 'ws://127.0.0.1:1/v3/ws', 'mixed-browser', '/events', '8', '40', 'healthy'],
+        env: { FORTRESS_PLAYWRIGHT_PACKAGE: 'playwright' } },
+      console: { error() {} },
+    });
+    await assert.rejects(client.exports.main(), error => error.errors?.includes(startupFailure) && error.errors.includes(closeFailure));
+    assert.deepEqual(owned, Array.from({ length: seatCount }, (_, index) => engines[index % engines.length]));
+    assert.deepEqual(launched, engines);
+    assert.deepEqual(closedContexts.toSorted((a, b) => a - b), Array.from({ length: seatCount }, (_, index) => index));
+    assert.deepEqual(closedBrowsers.toSorted(), engines);
+    assert.deepEqual(serverClose, [2]);
+  });
+});
+
+// Value: protects=TURN receipt uses the owned Chromium; fails_when=receipt references a removed browser; seam=runner publication
+test('TURN mesh publishes the launched Chromium version', async () => {
+  const page = { on() {}, async addInitScript() {}, async goto() {}, async waitForFunction() {}, async evaluate() {} };
+  const browser = {
+    version: () => '156.0.8078.4',
+    async newContext() {
+      return { newPage: async () => page, newCDPSession: async () => ({ async send() {} }) };
+    },
+    async close() {},
+  };
+  const server = { address: () => ({ port: 123 }), close: done => done() };
+  const output = [];
+  const mocks = {
+    playwright: { chromium: { launch: async () => browser } },
+    'node:fs': { mkdtempSync: () => '/turn', rmSync() {} },
+    './online_host.cjs': { createHost: async () => ({ server }) },
+    './webrtc_ice.cjs': { startTurn: async () => ({ stop: async () => 0 }) },
+    './online_turn_mesh.cjs': { instrumentTurnMesh: function instrumentTurnMesh() {}, runTurnMesh: async () => ({ passed: true }) },
+  };
+  const client = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'online.cjs'), 'utf8') + '\nmodule.exports.main = main;', {
+    module: client, require: name => mocks[name] ?? require(name),
+    process: { argv: ['node', 'probe', '/export', 'ws://127.0.0.1:1/v3/ws', 'turn-mesh-healthy', '/events', '4'],
+      env: { FORTRESS_PLAYWRIGHT_PACKAGE: 'playwright' } },
+    console: { log: value => output.push(JSON.parse(value)), error() {} },
+  });
+  await client.exports.main();
+  assert.deepEqual(output, [{ passed: true, listener_exit: 0, browser: browser.version(), timings: {}, errors: [] }]);
+});
+
 // Value: protects=exact relay carrier attribution; fails_when=identical inner wires alias distinct outer deliveries; seam=live page observer
 test('wide mesh attributes retransmissions to the exact carrier taken from the SDK', () => {
   const wire = 'ef';

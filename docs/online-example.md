@@ -590,6 +590,9 @@ The Chromium–Firefox mixed jobs also run this witness in Nightly Axes.
 Replace `--online-mixed-browser` with `--online-wide-mixed-browser` and
 use a new output directory to qualify four- and eight-seat mixed rooms.
 Each size runs three fresh matches with alternating Chromium and Firefox seats.
+The witness starts one browser instance per engine. Each seat has its own
+browser context, page and physical connections. Every Firefox seat has a
+visible window.
 One keeps every original channel. The other two cut the original unreliable
 channel while either Chromium or Firefox predicts the withheld input.
 
