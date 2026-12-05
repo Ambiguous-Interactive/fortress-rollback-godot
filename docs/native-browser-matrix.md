@@ -75,6 +75,28 @@ original inputs over private relay with every other seat. All rooms reported
 zero direct gameplay packets and zero close errors. The archive audit
 replayed the confirmed inputs and canonical snapshots for each room.
 
+### Four-seat startup and channel loss
+
+Both dispatches used `ce968519becfd870d785c6d54f19f67953514af0`, Firefox
+157.0, Playwright 1.64.1, and stock SignalFish
+`fc75b0e0622a39d5b1536aae5729b969c18d53ce` on default timing. All four
+playable room steps concluded `success`.
+
+| Room | Godot | Web archive | Addon SHA-256 | Confirmed frames |
+| --- | --- | --- | --- | --- |
+| `mesh-startup:4` | 4.3 | [15914612831](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47478274678/artifacts/15914612831) | `c8e787b42191276192de0966b1eb87c45d191fbc0d5c21ddd2bfa7530e8f012e` | 40 |
+| `mesh-startup:4` | 4.7.2 | [15914598028](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47478274678/artifacts/15914598028) | `e15d34c750a63c09d9d289072a188d3d3b4e3fcb918dd577c25c41dba8f36119` | 40 |
+| `mesh-close:4` | 4.3 | [15914902335](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47478274724/artifacts/15914902335) | `7da48900a5cacaa7ee7499da7b174ff4200ef4bc22123789fcc42ca6d7314f9d` | 40 |
+| `mesh-close:4` | 4.7.2 | [15914662683](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47478274724/artifacts/15914662683) | `c5ad627459eeac23c28cea4523a910049529132b5257c662ab86f29f8036fbd9` | 40 |
+
+The audit verified all four ZIP digests and matched each packaged Web module
+to its staged and exported hashes. The startup pair switched to relay
+after the 3000 ms grace period. The live channel closed at frames 28 and 26
+on Godot 4.3 and 4.7.2, respectively. In both room types, only the affected
+pair used relay and the healthy links carried direct traffic. Each room
+replayed the original inputs and equal canonical state through 40 confirmed
+frames. All seats issued a successful Leave with zero close errors.
+
 ### Repeat the qualification
 
 Set `candidate_ref` to a remote branch or tag at the checkout to qualify.
@@ -82,7 +104,7 @@ Each dispatch covers both Godot pins. Choose the room shapes for the batch
 and check the recorded head SHA on each run before auditing its archives.
 
 ```bash
-for cell in relay:4 relay:8; do
+for cell in mesh-startup:4 mesh-close:4; do
   gh workflow run gdextension-experiment.yml --ref "$candidate_ref" \
     -f qualification=firefox -f cell="$cell" -f relay_trace=false \
     -f relay_receive=none -f release_controls=false
@@ -288,7 +310,9 @@ For a single stock room on the current witness, verify the room log too.
 Use the checkout and ZIP from the archive audit and pass the selected room
 as `cell`. Replay with the comparator from that checkout. The receipt
 inventories the temporary export by file hash.
-The upload retains that inventory, the addon and the logs.
+The upload retains that inventory, the addon and the logs. Compare the
+native Web module in the addon against its hashes in both `staged` and
+`export` before crediting the room to that package.
 
 For a direct room, check each peer's open gameplay channels and traffic in
 the room log. For forced relay, require positive `wire.counts.relay`, zero
@@ -297,6 +321,19 @@ the room log. For forced relay, require positive `wire.counts.relay`, zero
 the other frozen seats' UUIDs without hyphens. Stock rooms also collect `wire.relay_trace`
 counters in the browser. For stock qualification, verify that the dispatch
 disabled tracing and the receipt has no `inputs.relay_trace_build` hash.
+
+For `mesh-startup:4`, verify that the two affected seats started on relay
+after crossing the 3000 ms grace period. For `mesh-close:4`, compare `direct`,
+`afterClose` and `peers`. Verify a full direct mesh before the loss, then the
+closed gameplay channel at both ends of the affected link. Require the
+confirmed history to extend past the close and the healthy channels to
+carry traffic after it. From `afterClose` to `peers`, require the affected
+pair's `wire.relayInputRecipients` and `wire.relayInputSenders` counts to
+increase for each other. In both rooms, verify that the relay input sender
+and recipient sets contain exactly the other seat for each affected seat
+and are empty for the unaffected seats. All four seats must keep their
+original slots. The later forced outage in `mesh-close:4` must report native
+expiry at all four seats.
 
 The room records one successful Leave per seat in
 `departureCommands` and reports `closeErrors: []`. Check the hosted room
@@ -321,14 +358,15 @@ unzip -p "$zip" "native-online/$log" | node -e '
 ## Remaining acceptance
 
 - [#39](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/39)
-  owns the same-candidate browser matrix. The stock Firefox startup and
-  channel-close rooms still need focused qualification on both Godot pins.
-  The release needs all configured profiles and room shapes on one candidate.
+  owns the same-candidate browser matrix. The release needs all configured
+  profiles and room shapes on one candidate.
 - [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75)
   owns native path restoration and mixed-path recovery, including every
   missing four-seat replacement or overlap cell. The hosted close case
   checks actual link loss, relay continuation and terminal expiry. Replacement
   checks a new direct connection and overlap requires two replacements.
+  [#683](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/683)
+  tracks the four stock Firefox replacement and overlap rooms.
 - [#38](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38)
   owns suspension, server restart and room-incarnation outcomes outside those
   four room modes. The
