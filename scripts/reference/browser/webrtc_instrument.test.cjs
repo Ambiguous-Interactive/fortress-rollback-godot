@@ -74,6 +74,36 @@ test('wide mixed room releases shared browsers after partial startup', async t =
   });
 });
 
+// Value: protects=TURN receipt uses the owned Chromium; fails_when=receipt references a removed browser; seam=runner publication
+test('TURN mesh publishes the launched Chromium version', async () => {
+  const page = { on() {}, async addInitScript() {}, async goto() {}, async waitForFunction() {}, async evaluate() {} };
+  const browser = {
+    version: () => '156.0.8078.4',
+    async newContext() {
+      return { newPage: async () => page, newCDPSession: async () => ({ async send() {} }) };
+    },
+    async close() {},
+  };
+  const server = { address: () => ({ port: 123 }), close: done => done() };
+  const output = [];
+  const mocks = {
+    playwright: { chromium: { launch: async () => browser } },
+    'node:fs': { mkdtempSync: () => '/turn', rmSync() {} },
+    './online_host.cjs': { createHost: async () => ({ server }) },
+    './webrtc_ice.cjs': { startTurn: async () => ({ stop: async () => 0 }) },
+    './online_turn_mesh.cjs': { instrumentTurnMesh: function instrumentTurnMesh() {}, runTurnMesh: async () => ({ passed: true }) },
+  };
+  const client = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'online.cjs'), 'utf8') + '\nmodule.exports.main = main;', {
+    module: client, require: name => mocks[name] ?? require(name),
+    process: { argv: ['node', 'probe', '/export', 'ws://127.0.0.1:1/v3/ws', 'turn-mesh-healthy', '/events', '4'],
+      env: { FORTRESS_PLAYWRIGHT_PACKAGE: 'playwright' } },
+    console: { log: value => output.push(JSON.parse(value)), error() {} },
+  });
+  await client.exports.main();
+  assert.deepEqual(output, [{ passed: true, listener_exit: 0, browser: browser.version(), timings: {}, errors: [] }]);
+});
+
 // Value: protects=exact relay carrier attribution; fails_when=identical inner wires alias distinct outer deliveries; seam=live page observer
 test('wide mesh attributes retransmissions to the exact carrier taken from the SDK', () => {
   const wire = 'ef';

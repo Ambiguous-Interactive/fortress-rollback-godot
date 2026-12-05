@@ -40,3 +40,11 @@ passed all 12 shared-instance rooms on Godot 4.3 and 4.7.2. It made 8,158
 canonical comparisons and rejected all 208 negative controls. The cleanup
 test rejects on the original launch sequence and a control that stops
 closing contexts after the first rejection.
+
+The first PR review found a surviving TURN receipt reference to the retired
+browser variable. The live Godot 4.3 healthy TURN room reproduced
+`ReferenceError: wideBrowser is not defined` when publishing its result.
+The receipt now reads the acquired Chromium instance. The publication
+control passes on main and fails on the first PR head. For shared launcher
+changes, trace each caller through receipt publication and teardown. The
+mixed-browser matrix exercises only one of those callers.

@@ -724,7 +724,7 @@ async function main() {
     } else if (turnMesh) {
       result = await runTurnMesh({ pages, socketEndpoint, command, wait, resourceCounts, mode: turnMesh, turn });
       result.listener_exit = await turn.stop();
-      result.browser = wideBrowser.version();
+      result.browser = browsers[0].version();
     } else if (wideMesh) {
       result = await runWideMesh({ pages, socketEndpoint, command, wait, resourceCounts, silent: silentMesh, inputBoundary, receiver, exactRepair: wideMixed });
       if (mixedBrowser) {
