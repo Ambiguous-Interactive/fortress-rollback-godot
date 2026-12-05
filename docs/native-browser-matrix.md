@@ -7,7 +7,9 @@ covers six browser profiles on Godot 4.3 and 4.7.2. The
 [release criteria](verification-policy.md#first-supported-native-release)
 require all applicable results on the same release candidate and its packages.
 
-## Stock Firefox rooms on one checkout
+## Stock Firefox rooms
+
+### Four-seat mesh and two-seat relay
 
 Both dispatches passed at `b169d0dafaa7cd8d44742696a589e374333e720a`
 with Firefox 157.0, Playwright 1.64.1 and the pinned stock SignalFish server
@@ -32,21 +34,42 @@ failed in the lobby with `No interface 'fortressPhysical' registered.` Its
 receipt reports `passed: false` and zero completed results. The repaired
 bridge checks for the optional diagnostic observer before looking it up.
 
+### Two- and eight-seat direct mesh
+
+Both dispatches used `410d1268d70adab03542274074c496f7ed536f1c`, Firefox
+157.0, Playwright 1.64.1 and stock SignalFish
+`fc75b0e0622a39d5b1536aae5729b969c18d53ce` with default timing. Each Web job
+and its playable room step concluded `success`.
+
+| Room | Godot | Web archive | Addon SHA-256 | Confirmed frames |
+| --- | --- | --- | --- | --- |
+| `mesh:2` | 4.3 | [15911948120](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47471581073/artifacts/15911948120) | `1195ea5dabff1d9b2b290bb62dce6e1b44ef6065291d8f01a43e8f2c379a9d79` | 40 |
+| `mesh:2` | 4.7.2 | [15911929606](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47471581073/artifacts/15911929606) | `89a80f29f4aca3a9cddf468e3d90826eacd85be00ca46499929ec99197fab267` | 40 |
+| `mesh:8` | 4.3 | [15912810082](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47471583465/artifacts/15912810082) | `8470117cb49e29f927338885aa3f0c95ed103dba7d49aa1457a11cec8a70f544` | 40 |
+| `mesh:8` | 4.7.2 | [15912800060](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47471583465/artifacts/15912800060) | `985b9db769e91f4b87fee98f7ff54a17fb943b99b3383b672d061f0572e53c6f` | 40 |
+
+The archive audit verified all four GitHub ZIP digests. The packaged native
+Web module hash matched the staged and exported module hashes in each
+receipt. Each seat used one or seven direct gameplay channels, according to
+room size, with zero relay gameplay packets. Replaying the logs verified
+the original input rows and canonical snapshots for all 40 frames per
+room. Each seat reported a successful Leave, with zero close errors.
+
 ### Repeat the qualification
 
 Set `candidate_ref` to a remote branch or tag at the checkout to qualify.
-Each dispatch covers both Godot pins. Check the recorded head SHA on both
-runs before auditing their archives.
+Each dispatch covers both Godot pins. Choose the room shapes for the batch
+and check the recorded head SHA on both runs before auditing their archives.
 
 ```bash
-for cell in mesh:4 relay:2; do
+for cell in mesh:2 mesh:8; do
   gh workflow run gdextension-experiment.yml --ref "$candidate_ref" \
     -f qualification=firefox -f cell="$cell" -f relay_trace=false \
     -f relay_receive=none -f release_controls=false
 done
 ```
 
-## Retained room coverage
+## Historical room coverage through run 46774423880
 
 The table gives completed room results from the stock SignalFish server and
 default room timing. A dash means no qualifying receipt was found in the
@@ -70,9 +93,9 @@ the evidence row below. Mixed profiles alternate browsers in seat order.
 | Firefox / WebKit | 4.3 | 2, 4, 8 **FW** | 2, 4, 8 **FW** | **FW** | **FW** | **FW** | — |
 | Firefox / WebKit | 4.7.2 | 2, 4, 8 **FW** | 2, 4, 8 **FW** | **FW** | **FW** | **FW** | — |
 
-The inventory has **102 of 120** historical stock cells. **20 of 120** have
-stock evidence at the current Fortress source pin, all from Chromium. The
-Firefox-containing traced receipts at the current pin are listed separately.
+The original search found **102 of 120** historical stock cells, including
+**20 of 120** at the current Fortress source pin. The focused Firefox runs
+above came after that search. The traced receipts are listed separately.
 
 ## Checkout, package and receipt
 
@@ -238,8 +261,15 @@ and export evidence bound to the candidate as specified in the
 
 For a single stock room on the current witness, verify the room log too.
 Use the checkout and ZIP from the archive audit and pass the selected room
-as `cell`. The receipt inventories the temporary export by file hash.
+as `cell`. Replay with the comparator from that checkout. The receipt
+inventories the temporary export by file hash.
 The upload retains that inventory, the addon and the logs.
+
+For a direct room, check each peer's open gameplay channels and traffic in
+the room log. The room records one successful Leave per seat in
+`departureCommands` and reports `closeErrors: []`. Check the hosted room
+step's conclusion too. Its live teardown waits for every page to go offline
+and every observed WebSocket and WebRTC channel to close.
 
 ```bash
 set -euo pipefail
@@ -259,10 +289,9 @@ unzip -p "$zip" "native-online/$log" | node -e '
 ## Remaining acceptance
 
 - [#39](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/39)
-  owns the same-candidate direct and forced-relay matrix. The next stock
-  Firefox direct rooms are `mesh:2` and `mesh:8` on both pins. Forced relay
-  at four and eight seats and the other browser profiles still need candidate
-  evidence.
+  owns the same-candidate direct and forced-relay matrix. Qualify stock
+  Firefox forced relay at four and eight seats next. The release still
+  needs all configured profiles and room shapes on one candidate.
 - [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75)
   owns native path restoration and mixed-path recovery, including every
   missing four-seat replacement or overlap cell. The hosted close case
