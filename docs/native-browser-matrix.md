@@ -55,14 +55,34 @@ room size, with zero relay gameplay packets. Replaying the logs verified
 the original input rows and canonical snapshots for all 40 frames per
 room. Each seat reported a successful Leave, with zero close errors.
 
+### Four- and eight-seat forced relay
+
+Both dispatches used `54dabb71e8875cdefc4ee66dc5acb1035115e35e`, Firefox
+157.0, Playwright 1.64.1, and the stock SignalFish server at
+`fc75b0e0622a39d5b1536aae5729b969c18d53ce`. They used default timing on the
+single-threaded Web exports. All four playable room steps concluded `success`.
+
+| Room | Godot | Web archive | Addon SHA-256 | Confirmed frames |
+| --- | --- | --- | --- | --- |
+| `relay:4` | 4.3 | [15913428634](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47475645986/artifacts/15913428634) | `993101be0d6506cdae79922fc707b856b27f8f13e99413549f19f00a0156f23c` | 40 |
+| `relay:4` | 4.7.2 | [15914237931](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47475645986/artifacts/15914237931) | `5e33a10437ef0f53353b7e3c6bb58fbcfdbc596546e7bb22c8da1712a1486e9c` | 40 |
+| `relay:8` | 4.3 | [15914058618](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47475648063/artifacts/15914058618) | `6aadb917fa03b09e97f462f7d3a97deb803a827b98d6e9e882c1478bed3f6d5e` | 40 |
+| `relay:8` | 4.7.2 | [15914357115](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/47475648063/artifacts/15914357115) | `7a6eaa35aad8aca1dd210a3aa8e8d292cc26b62c003a0b15b1b622a2e674783e` | 40 |
+
+All four GitHub ZIP digests matched. The native Web module in each addon
+matched the staged and exported module hashes. Each seat sent and received
+original inputs over private relay with every other seat. All rooms reported
+zero direct gameplay packets and zero close errors. The archive audit
+replayed the confirmed inputs and canonical snapshots for each room.
+
 ### Repeat the qualification
 
 Set `candidate_ref` to a remote branch or tag at the checkout to qualify.
 Each dispatch covers both Godot pins. Choose the room shapes for the batch
-and check the recorded head SHA on both runs before auditing their archives.
+and check the recorded head SHA on each run before auditing its archives.
 
 ```bash
-for cell in mesh:2 mesh:8; do
+for cell in relay:4 relay:8; do
   gh workflow run gdextension-experiment.yml --ref "$candidate_ref" \
     -f qualification=firefox -f cell="$cell" -f relay_trace=false \
     -f relay_receive=none -f release_controls=false
@@ -271,7 +291,14 @@ inventories the temporary export by file hash.
 The upload retains that inventory, the addon and the logs.
 
 For a direct room, check each peer's open gameplay channels and traffic in
-the room log. The room records one successful Leave per seat in
+the room log. For forced relay, require positive `wire.counts.relay`, zero
+`wire.counts.mesh`, and no open gameplay channel. The keys in each peer's
+`wire.relayInputRecipients` and `wire.relayInputSenders` must exactly match
+the other frozen seats' UUIDs without hyphens. Stock rooms also collect `wire.relay_trace`
+counters in the browser. For stock qualification, verify that the dispatch
+disabled tracing and the receipt has no `inputs.relay_trace_build` hash.
+
+The room records one successful Leave per seat in
 `departureCommands` and reports `closeErrors: []`. Check the hosted room
 step's conclusion too. Its live teardown waits for every page to go offline
 and every observed WebSocket and WebRTC channel to close.
@@ -294,9 +321,9 @@ unzip -p "$zip" "native-online/$log" | node -e '
 ## Remaining acceptance
 
 - [#39](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/39)
-  owns the same-candidate direct and forced-relay matrix. Qualify stock
-  Firefox forced relay at four and eight seats next. The release still
-  needs all configured profiles and room shapes on one candidate.
+  owns the same-candidate browser matrix. The stock Firefox startup and
+  channel-close rooms still need focused qualification on both Godot pins.
+  The release needs all configured profiles and room shapes on one candidate.
 - [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75)
   owns native path restoration and mixed-path recovery, including every
   missing four-seat replacement or overlap cell. The hosted close case
