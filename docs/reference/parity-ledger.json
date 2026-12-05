@@ -2927,12 +2927,28 @@
     },
     "fortress:src/sessions/p2p_session.rs": {
       "applicability": "unknown",
-      "port_test_ids": [
-        "res://tests/unit/test_peer_session.gd::raised_frontier"
-      ],
-      "rationale": "Scoped confirmed-frontier reconciliation resolved in #373: the reported frontier follows the pinned upstream's lazily folded connect statuses, a runtime raise stamps the local slot to its padded last_added frame, and the mesh confirmation limit re-derives after every fold-input mutation; docs/peer-session.md records the contract and names the out-of-scope relay-floor round and pending-reactivation qualifications. Whole-family semantic audit remains pending.",
+      "port_test_ids": [],
+      "rationale": "The fixed-roster cases below cover individual behaviors. Whole-family semantic audit remains pending.",
       "review": null,
       "scopes": {
+        "confirmed-frontier-after-delay-raise": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_session.gd::raised_frontier"
+          ],
+          "rationale": "After receiving the delayed peer's input, a local delay raise moves the reported confirmed frontier from frame zero to one without a poll or forward simulation.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#confirmed-frontier-after-a-delay-raise",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            11920,
+            13220
+          ],
+          "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
+          "status": "covered"
+        },
         "confirmed-input-lookup": {
           "applicability": "supported",
           "port_test_ids": [
