@@ -28,6 +28,7 @@ func cases() -> PackedStringArray:
 			"begin_preflight",
 			"long_runtime",
 			"request_mismatch",
+			"reply_mismatch",
 			"low_windows",
 			"packet_service",
 			"scheduled_inputs",
@@ -63,6 +64,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_long_runtime(context)
 		"request_mismatch":
 			_request_mismatch(context)
+		"reply_mismatch":
+			_reply_mismatch(context)
 		"low_windows":
 			_low_windows(context)
 		"packet_service":
@@ -709,6 +712,66 @@ func _request_mismatch_field(context: RefCounted, reason: Dictionary) -> void:
 	context.equal(stopped.code, Types.Code.TERMINATED, "failed handshake cannot advance game")
 	context.equal(stopped.reason, Types.Code.PROTOCOL_FAILED, "the stopped peer result keeps the exact cause")
 	context.equal(local.status().failure_frame, stopped.failure_frame, "the peer result and the session agree on the failing frame")
+
+
+# Value: protects=public reply admission and mismatch evidence; fails_when=echo check is reordered or event is lost; why_new=request case has no echo; seam=none
+func _reply_mismatch(context: RefCounted) -> void:
+	var remote_id: PackedByteArray = _id(1)
+	var echo: PackedByteArray = _id(10, 16)
+	var limits: T.Limits = T.Limits.new()
+	limits.input_width = 4
+	for compatible: bool in [false, true]:
+		var mesh: Dictionary = _build(context, 2, 0, false, 128, false)
+		var local: Peer = mesh.peers[0]
+		var remote: Peer = mesh.peers[1]
+		context.equal(local.begin(0, [echo]), I.Code.OK, "begin before receiving replies")
+		context.equal(remote.begin(0, [_id(12, 16)]), I.Code.OK, "begin remote before delivering the request")
+		context.equal(remote.drain_outbox().size(), 1, "drain the remote's initial request")
+		var requests: Array[Peer.Packet] = local.drain_outbox()
+		context.equal(requests.size(), 1, "local sends one request")
+		if requests.size() != 1:
+			return
+		context.equal(remote.receive(requests[0].bytes, _id(0), 1), I.Code.OK, "remote answers local request")
+		var replies: Array[Peer.Packet] = remote.drain_outbox()
+		context.equal(replies.size(), 1, "remote sends one reply")
+		if replies.size() != 1:
+			return
+		var decoded: T.Result = Codec.decode(replies[0].bytes, limits)
+		context.equal(decoded.code, T.Code.OK, "decode compatible reply")
+		if decoded.code != T.Code.OK:
+			return
+		var reply: T.Message = decoded.message
+		context.equal(reply.kind, T.Kind.SYNC_REPLY, "remote answered with a sync reply")
+		context.equal(reply.token, echo, "remote echoed the outstanding token")
+		reply.config.fps = 120
+		reply.config.queue_capacity = 256
+		reply.token = _id(11, 16)
+		var unknown: T.Result = Codec.encode(reply, limits)
+		context.equal(unknown.code, T.Code.OK, "encode incompatible reply with unmatched echo")
+		context.equal(local.receive(unknown.bytes, remote_id, 2), I.Code.OK, "ignore reply with unmatched echo")
+		context.equal(local.network_status().state, "synchronizing", "unmatched echo leaves synchronization pending")
+		context.equal(local.diagnostics().failure, {}, "unmatched echo records no failure")
+		context.equal(local.drain_events(), [], "unmatched echo publishes no event")
+
+		if compatible:
+			context.equal(local.receive(replies[0].bytes, remote_id, 3), I.Code.OK, "receive original compatible reply")
+			context.equal(local.network_status().state, "running", "compatible reply completes synchronization")
+			context.equal(local.drain_events(), [{"kind": "synchronized", "peer": remote_id}], "compatible reply publishes completion")
+		else:
+			reply.token = echo
+			var matched: T.Result = Codec.encode(reply, limits)
+			context.equal(matched.code, T.Code.OK, "encode incompatible reply with matching echo")
+			context.equal(local.receive(matched.bytes, remote_id, 3), I.Code.OK, "receive incompatible reply with matching echo")
+			context.equal(local.network_status().state, "terminated", "matched mismatch terminates gameplay")
+			context.equal(local.status().reason, Types.Code.PROTOCOL_FAILED, "matched mismatch reports protocol failure")
+			var reason: Dictionary = {"field": "fps", "ours": 60, "theirs": 120}
+			var failure: Dictionary = {"kind": "incompatible", "field": "fps", "peer_index": 0}
+			context.equal(local.diagnostics().failure, failure, "matched mismatch retains only sanitized diagnostics")
+			context.equal(local.drain_events(), [{"kind": "incompatible", "peer": remote_id, "reason": reason}], "matched mismatch publishes first reason")
+			context.equal(local.drain_events(), [], "public drain consumes incompatibility")
+			context.equal(local.receive(replies[0].bytes, remote_id, 4), I.Code.TERMINATED, "compatible reply cannot reopen terminal peer")
+			context.equal(local.drain_events(), [], "terminal peer emits no further event")
+			context.equal(local.diagnostics().failure, failure, "diagnostics survive drain and later delivery")
 
 
 func _low_windows(context: RefCounted) -> void:
