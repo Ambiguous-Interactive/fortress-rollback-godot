@@ -3030,6 +3030,24 @@
           "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
           "status": "covered"
         },
+        "raw-peer-incompatibility": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_session.gd::request_mismatch"
+          ],
+          "rationale": "A fixed-roster peer publishes the remote byte ID and the first mismatch with oriented values. The public drain consumes the event while the session remains terminal and retains sanitized diagnostics.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#raw-peer-incompatibility",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            12422,
+            16498
+          ],
+          "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
+          "status": "covered"
+        },
         "raw-peer-synchronization-events": {
           "applicability": "supported",
           "port_test_ids": [
