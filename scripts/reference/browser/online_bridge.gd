@@ -8,6 +8,7 @@ const Writer = preload("res://addons/fortress_rollback/core/snapshot_writer.gd")
 const Reader = preload("res://addons/fortress_rollback/core/snapshot_reader.gd")
 const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 const Lobby = preload("res://examples/online/lobby.gd")
+const Fallback = preload("res://addons/fortress_rollback/transport/signalfish_fallback.gd")
 const SocketTransport = preload("res://addons/fortress_rollback/transport/signalfish_websocket_transport.gd")
 const Session = preload("res://addons/fortress_rollback/core/session.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
@@ -196,6 +197,29 @@ class ObservedRelay:
 		return first <= frame and frame < first + payload.decode_u16(52)
 
 
+class ObservedFallback:
+	extends Fallback
+
+	func _activate_relay(uuid: String, trigger: String, readiness: int = -1) -> void:
+		var watch: Dictionary = _direct_since.get(uuid, {})
+		var observation: Dictionary = {
+			"local_slot": _membership.slot(_membership.local_uuid()),
+			"remote_slot": _membership.slot(uuid),
+			"trigger": trigger,
+			"transport_us": _last_now,
+			"revision": _revision,
+		}
+		if trigger == "receive_silence":
+			observation.merge({"direct_since_us": watch.since, "direct_channel_instance_id": watch.channel, "last_direct_us": _direct.last_received_us(uuid),
+				"last_relay_us": _relay.last_received_us(uuid), "silence_limit_us": _options.direct_silence_us})
+		elif trigger == "send_unavailable":
+			observation.merge({"unavailable_since_us": _unavailable_since[uuid], "fallback_after_us": _options.fallback_after_us, "readiness": readiness})
+		elif trigger == "plan_revision":
+			observation["next_revision"] = _adapter.status().lifetime_revision
+		super._activate_relay(uuid, trigger, readiness)
+		JavaScriptBridge.eval("window.fortressWideMesh.recordRelayActivation(" + JSON.stringify(observation) + ")")
+
+
 class ObservedLobby:
 	extends Lobby
 	var resume: Dictionary = {}
@@ -243,6 +267,8 @@ class ObservedLobby:
 				game_match.relay = relay
 				if not turn_mesh:
 					transport.connect("packet_received", relay.capture_carrier)
+			if bool(JavaScriptBridge.eval("Boolean(window.fortressWideMesh?.recordRelayActivation)")):
+				game_match.fallback = ObservedFallback.new()
 			if turn_mesh:
 				mesh.set("multiplayer_peer_factory", _turn_multiplayer.bind(client, mesh.get_script()))
 			if observe_wide_mesh:

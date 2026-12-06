@@ -1,13 +1,37 @@
 const { observeMeshSuspension } = require('./online_mesh_suspension.cjs');
 const { boundedRoom } = require('./webrtc_watchdog.cjs');
 
-function instrumentWideMesh(players, observeRepair, exactRepair) {
+function instrumentWideMesh(players, observeRepair, exactRepair, observeRoutes = false) {
   const probe = { direct: {}, channels: {}, holdSignals: false, heldSignals: [], silentDrops: 0 };
   window.fortressWideMesh = probe;
   const channelIds = new WeakMap();
   let channelCount = 0;
   probe.channelIds = () => Object.fromEntries(Object.entries(probe.channels).map(([slot, channel]) => [slot, channelIds.get(channel)]));
   probe.exactRepair = exactRepair;
+  if (observeRoutes) {
+    const firstActivations = new Map();
+    const firstAfterDirect = new Map();
+    let fault;
+    let order = 0;
+    const stamp = () => ({ page_us: Math.floor(performance.now() * 1000), order: ++order });
+    const channelState = channel => channel && { id: channelIds.get(channel), state: channel.readyState };
+    probe.recordRelayActivation = row => {
+      const slot = row.remote_slot;
+      if (!Number.isInteger(slot) || slot < 0 || slot >= players || slot === row.local_slot) return;
+      const channel = probe.channels[slot];
+      const first = !firstActivations.has(slot);
+      const afterDirect = channel && !firstAfterDirect.has(slot);
+      if (!first && !afterDirect) return;
+      const entry = { ...row, ...stamp(), last_gameplay_channel: channelState(channel) };
+      if (first) firstActivations.set(slot, entry);
+      if (afterDirect) firstAfterDirect.set(slot, entry);
+    };
+    probe.recordFault = (localSlot, remoteSlot, action) => {
+      fault ??= { local_slot: localSlot, remote_slot: remoteSlot, action, ...stamp(), channel: channelState(probe.original) };
+    };
+    probe.routeTrace = () => ({ time_origin_ms: performance.timeOrigin,
+      first_activations: [...firstActivations.values()], first_after_direct: [...firstAfterDirect.values()], fault });
+  }
   if (observeRepair) {
     probe.restores = 0;
     probe.repairOrder = 0;
@@ -83,6 +107,7 @@ function instrumentWideMesh(players, observeRepair, exactRepair) {
     replacement: window.fortressWideMesh.channels[window.fortressWideMesh.targetSlot]?.readyState === 'open'
       && window.fortressWideMesh.channels[window.fortressWideMesh.targetSlot] !== window.fortressWideMesh.original,
     missing_frame: window.fortressWideMesh.missingFrame ?? -1,
+    route_trace: probe.routeTrace?.(),
   });
   const Socket = window.WebSocket;
   window.WebSocket = new Proxy(Socket, {
@@ -186,6 +211,7 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
         order: ++probe.repairOrder, restores: probe.restores, original_channel: probe.original.readyState,
       });
     }
+    probe.recordFault?.(state.slot, donorSlot, silence ? 'silence' : 'close');
     if (silence) probe.silentChannel = probe.original;
     else probe.original.close();
     return { index: receiver, missing, predicted, wire: probe.missingWire, confirmed: state.confirmed, restores: probe.restores ?? state.restores };

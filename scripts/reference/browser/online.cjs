@@ -133,7 +133,7 @@ async function registerOnlineInit(page, options) {
     if (options.onlinePromotion) (${instrumentPromotion.toString()})();
     if (options.turnMesh) (${instrumentTurnMesh.toString()})(options.turnConfiguration, options.turnMesh, ${decodeRelayDelivery.toString()});
     const isReceiver = options.mixedBrowser && options.index === options.receiver;
-    if (options.wideMesh) (${instrumentWideMesh.toString()})(options.count, isReceiver, isReceiver && options.exactRepair);
+    if (options.wideMesh) (${instrumentWideMesh.toString()})(options.count, isReceiver, isReceiver && options.exactRepair, options.exactRepair && options.count === 8);
     window.fortressDisableRenderLoop = (options.relayReconnect || options.wideMesh) && options.count === 8;
     window.fortressReplayInterruption = options.replayInterruption;
     window.fortressOnlineCorrupt = options.onlineCorrupt;
@@ -761,7 +761,7 @@ async function main() {
         const probe = window.fortressWideMesh;
         if (!probe) return window.fortressOnline;
         const relay = window.fortressRelayReconnect;
-        return { ...window.fortressOnline, mesh_wire: {
+        return { ...window.fortressOnline, route_trace: probe.routeTrace?.(), mesh_wire: {
           silent_drops: probe.silentDrops, original_channel: probe.original?.readyState,
           direct_slots: Object.keys(probe.direct), relay_senders: Object.keys(relay.bySender),
           correction_carrier: relay.repairRelay, later_carrier: relay.laterRelay,
