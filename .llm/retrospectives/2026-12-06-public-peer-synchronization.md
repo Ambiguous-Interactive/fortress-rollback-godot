@@ -25,3 +25,10 @@ The reference test `test_selected_suite_declarations_match_inventory`
 flagged the new case in the Godot declaration. Adding the case to the
 existing ownership receipt inventory keeps the declaration and native/Web
 receipts in agreement. The testing skill already names that inventory.
+
+The first scoped coverage bundle rejected the dispatcher match-arm lines
+as source markers. `inventory.py --ledger` reproduced the rejection
+before starting any engine or model work. It verified 741 files and 401
+source families after the scope used the discovered dispatcher declaration.
+The harness note now records that preflight and keeps the exact match-arm
+links in the audit prose.
