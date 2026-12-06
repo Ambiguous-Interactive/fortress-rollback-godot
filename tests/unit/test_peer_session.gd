@@ -34,7 +34,8 @@ func cases() -> PackedStringArray:
 			"delayed_peers",
 			"raised_frontier",
 			"confirmed_input_lookup",
-			"synchronization_events"
+			"synchronization_events",
+			"synchronization_timeout"
 		]
 	)
 
@@ -76,6 +77,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_confirmed_input_lookup(context)
 		"synchronization_events":
 			_synchronization_events(context)
+		"synchronization_timeout":
+			_synchronization_timeout(context)
 	context.finish()
 
 
@@ -103,12 +106,15 @@ func _build(
 	replay_frames: int = 0,
 	expert: bool = false,
 	delays: Variant = null,
-	roundtrips: int = 1
+	handshake: H.Options = null
 ) -> Dictionary:
 	# Existing P3 fixtures isolate input/ACK traffic; lifecycle fixtures opt in.
 	if lifecycle_options == null:
 		lifecycle_options = L.Options.new()
 		lifecycle_options.enabled = false
+	if handshake == null:
+		handshake = H.Options.new()
+		handshake.roundtrips = 1
 	var peers: Array[Peer] = []
 	var games: Array[RefCounted] = []
 	var owners: PackedInt32Array = PackedInt32Array()
@@ -155,8 +161,6 @@ func _build(
 		local.config.roster.clear()
 		for owner: int in owners:
 			local.config.roster.append(_id(owner))
-		var handshake: H.Options = H.Options.new()
-		handshake.roundtrips = roundtrips
 		var input: I.Options = I.Options.new()
 		input.max_pending_frames = pending
 		var game: RefCounted = ReentryGame.new(count) if reentry else Game.new(count)
@@ -218,7 +222,9 @@ func _deliver(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary])
 
 # Value: protects=public handshake payload and order; fails_when=peer translation drops a progress field; why_new=endpoint tests precede attribution; seam=none
 func _synchronization_events(context: RefCounted) -> void:
-	var mesh: Dictionary = _build(context, 2, 0, false, 128, false, false, 8, null, 60, 0, null, 128, 0, false, null, 4)
+	var handshake: H.Options = H.Options.new()
+	handshake.roundtrips = 4
+	var mesh: Dictionary = _build(context, 2, 0, false, 128, false, false, 8, null, 60, 0, null, 128, 0, false, null, handshake)
 	for index: int in range(2):
 		var peer: Peer = mesh.peers[index]
 		context.equal(peer.begin(100000, [_id(index, 16)]), I.Code.OK, "start handshake at 100 ms")
@@ -256,6 +262,47 @@ func _synchronization_events(context: RefCounted) -> void:
 		]
 		context.equal(peer.drain_events(), expected, "public synchronization payload and order for peer %d" % index)
 		context.equal(peer.drain_events(), [], "synchronization drain consumes events")
+
+
+# Value: protects=public timeout payload and recovery; fails_when=deadline is inclusive or timeout stops synchronization; why_new=endpoint has no public peer ID; seam=none
+func _synchronization_timeout(context: RefCounted) -> void:
+	# The second deadline crosses a millisecond boundary on the first late poll.
+	_timeout_exchange(context, 37500, 37)
+	_timeout_exchange(context, 37999, 38)
+
+
+func _timeout_exchange(context: RefCounted, timeout_us: int, elapsed_ms: int) -> void:
+	const START_US: int = 100000
+	var handshake: H.Options = H.Options.new()
+	handshake.roundtrips = 1
+	handshake.timeout_us = timeout_us
+	var mesh: Dictionary = _build(context, 2, 0, false, 128, false, false, 8, null, 60, 0, null, 128, 0, false, null, handshake)
+	var local: Peer = mesh.peers[0]
+	var remote: Peer = mesh.peers[1]
+	context.equal(local.begin(START_US, [_id(0, 16)]), I.Code.OK, "start handshake at 100 ms")
+	context.equal(local.poll(START_US + timeout_us), I.Code.OK, "poll at the exact deadline")
+	context.equal(local.drain_events(), [], "exact deadline emits no timeout")
+	context.equal(local.poll(START_US + timeout_us + 1), I.Code.OK, "poll one microsecond past the deadline")
+	var timeout: Array[Dictionary] = [{"kind": "sync_timeout", "peer": _id(1), "elapsed_ms": elapsed_ms}]
+	context.equal(local.drain_events(), timeout, "public timeout includes remote ID and whole elapsed milliseconds")
+	context.equal(local.network_status().state, "synchronizing", "timeout leaves the peer synchronizing")
+	context.equal(local.poll(150000), I.Code.OK, "poll again while the remote is silent")
+	context.equal(local.drain_events(), [], "later poll emits no second timeout")
+
+	mesh.now = 160000
+	context.equal(remote.begin(mesh.now, [_id(1, 16)]), I.Code.OK, "start the silent remote")
+	var requests: Array[Dictionary] = _drain(mesh)
+	context.equal(requests.size(), 2, "both peers produced encoded requests")
+	_deliver(context, mesh, requests)
+	context.equal(local.network_status().state, "synchronizing", "receiving a request does not complete synchronization")
+	context.equal(local.drain_events(), [], "public completion waits for the reply")
+	var replies: Array[Dictionary] = _drain(mesh)
+	context.equal(replies.size(), 2, "both peers answered on the wire after timeout")
+	_deliver(context, mesh, replies)
+	context.equal(local.network_status().state, "running", "timed-out peer completes on the real reply")
+	context.equal(remote.network_status().state, "running", "remote completes the handshake")
+	var completion: Array[Dictionary] = [{"kind": "synchronized", "peer": _id(1)}]
+	context.equal(local.drain_events(), completion, "public completion follows the timeout")
 
 
 func _tick(context: RefCounted, mesh: Dictionary) -> void:
