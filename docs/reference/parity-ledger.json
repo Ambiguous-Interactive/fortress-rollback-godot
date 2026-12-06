@@ -3012,6 +3012,24 @@
           "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
           "status": "covered"
         },
+        "raw-link-interruption-and-resume": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_lifecycle.gd::interrupted_resume"
+          ],
+          "rationale": "The public peer event drain preserves the remote endpoint identity on interruption and resumption, preserves the configured warning margin in milliseconds, and consumes each event once.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#raw-link-interruption-and-resume",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            12422,
+            16498
+          ],
+          "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
+          "status": "covered"
+        },
         "sparse-checkpoint-policy": {
           "applicability": "excluded",
           "port_test_ids": [],

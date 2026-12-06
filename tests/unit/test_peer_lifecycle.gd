@@ -439,11 +439,18 @@ func _report_case(name: String, context: RefCounted) -> void:
 	options.max_checksum_frames = 2
 	if name == "event_capacity":
 		options.max_events = 2
+	elif name == "interrupted_resume":
+		options.disconnect_notify_us = 475000
 	var mesh: Dictionary = fixture._build(context, 2, 0, false, 128, true, false, 8, options, 1)
 	if name in ["interrupted_resume", "event_capacity"]:
 		context.equal(mesh.peers[0].poll(500001), I.Code.OK, "observe actual partition interruption")
+		var remote_id: PackedByteArray = fixture._id(1)
 		if name != "event_capacity":
-			mesh.peers[0].drain_events()
+			context.equal(
+				mesh.peers[0].drain_events(),
+				[{"kind": "network_interrupted", "peer": remote_id, "disconnect_timeout_ms": 1525}],
+				"public interruption keeps remote identity and warning margin"
+			)
 		context.equal(mesh.peers[1].poll(500001), I.Code.OK, "peer sends genuine keepalive and quality")
 		mesh.now = 500001
 		for packet: Dictionary in fixture._drain(mesh):
@@ -464,8 +471,8 @@ func _report_case(name: String, context: RefCounted) -> void:
 				_overflow_timeout(context, count)
 				_overflow_timeout(context, count, true)
 			return
-		var events: Array[Dictionary] = mesh.peers[0].drain_events()
-		context.equal(events.filter(func(event: Dictionary) -> bool: return event.kind == "network_resumed").size(), 1, "exactly one resume notification")
+		context.equal(mesh.peers[0].drain_events(), [{"kind": "network_resumed", "peer": remote_id}], "public resume identifies the remote exactly once")
+		context.equal(mesh.peers[0].drain_events(), [], "public drain consumes the resume notification")
 		context.equal(mesh.peers[0].status().lifecycle, Types.Lifecycle.RUNNING, "healthy contact remains live")
 		context.equal(mesh.peers[1].poll(2500000), I.Code.OK, "peer produces contact just before renewed timeout")
 		for packet: Dictionary in fixture._drain(mesh):

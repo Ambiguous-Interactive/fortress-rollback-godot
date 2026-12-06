@@ -553,6 +553,24 @@ maps the fixed-roster driver surface on both Godot pins.
 The scoped mapping leaves upstream event production and raw payload parity
 in their owning session audits.
 
+### Raw link interruption and resume
+
+The pinned [P2P event translation](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L16522-L16531)
+adds the remote address to both events and carries the warning margin into
+`NetworkInterrupted`. The [public Rust drain](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L12422)
+consumes queued events. The GDScript byte peer reports an owned byte ID in
+`peer` and the configured margin in `disconnect_timeout_ms`.
+
+The [`interrupted_resume` case](../../tests/unit/test_peer_lifecycle.gd)
+lets an established peer go silent past the warning boundary, then
+delivers genuine packets from that remote. The two drains each return one
+dictionary. The first names the remote and reports a 1,525 ms margin for
+the configured 475 ms warning threshold and 2,000 ms expiry threshold.
+The second names the same remote and reports resumption. The next drain
+is empty. Continued contact and renewed expiry still use the strict
+timeout boundary. The [running liveness audit](#scoped-running-liveness-audit)
+covers timer and admission rules separately.
+
 ### Confirmed frontier after a delay raise
 
 The pinned Rust [delay raise](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L13294-L13332)
