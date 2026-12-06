@@ -253,6 +253,7 @@ def project_timeout(actual, fixture, scheduler):
 
 
 VERDICT = re.compile(r'^PASS (\S+): (accepted|rejected as required) \(\d+ trace rows, [0-9.]+s\)$', re.MULTILINE)
+VERDICT_LINE = re.compile(r'^PASS .*$', re.MULTILINE)
 TRACE_INDEX = re.compile(r'^/\\ traceIndex = (\d+)$', re.MULTILINE)
 
 
@@ -262,16 +263,21 @@ def verdict_blocks(transcript):
     The pinned checker prints a case's TLC output above its own ``PASS`` line,
     so the text since the previous verdict line belongs to the case the next
     line names. Binding by name keeps a reordered or renamed case from lending
-    its counterexample to a neighbour.
+    its counterexample to a neighbour. Every ``PASS``-prefixed line must be a
+    complete verdict: a line this parser cannot read would otherwise hide a
+    case without leaving a trace.
     """
     blocks = {}
     start = 0
-    for match in VERDICT.finditer(transcript):
+    for line in VERDICT_LINE.finditer(transcript):
+        match = VERDICT.fullmatch(line.group())
+        if match is None:
+            raise ValueError(f'formal TLC unrecognized verdict line: {line.group()!r}')
         name, disposition = match.groups()
         if name in blocks:
             raise ValueError(f'formal TLC verdict for {name} appears twice')
-        blocks[name] = {'disposition': disposition, 'output': transcript[start:match.start()]}
-        start = match.end()
+        blocks[name] = {'disposition': disposition, 'output': transcript[start:line.start()]}
+        start = line.end()
     return blocks
 
 

@@ -379,6 +379,17 @@ class VerdictBindingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'appears twice'):
             bind_verdicts(transcript(order, prefixes) + transcript(order, prefixes), CASES)
 
+    def test_unrecognized_pass_line_is_not_silently_ignored(self):
+        # Value: protects=every case the checker reports reaches the binder;
+        # fails_when=an extra or malformed verdict hides between complete ones;
+        # why_new=review reproduced a `PASS unexpected: skipped` line passing the gate.
+        transcript_text = transcript(list(CASES), control_prefixes())
+        for extra in ('PASS godot-observed-unexpected: skipped (3 trace rows, 0.100s)',
+                      'PASS godot-observed-unexpected: accepted',
+                      'PASS godot-observed-mismatch: accepted (4 trace rows)'):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, 'unrecognized verdict line'):
+                bind_verdicts(transcript_text + extra + '\n', CASES)
+
 
 if __name__ == '__main__':
     unittest.main()
