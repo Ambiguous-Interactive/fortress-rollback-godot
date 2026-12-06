@@ -2476,6 +2476,24 @@
           "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
           "status": "covered"
         },
+        "reply-echo-before-agreement": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_session.gd::reply_mismatch"
+          ],
+          "rationale": "An unmatched reply leaves synchronization pending and publishes no event. A matched incompatible reply publishes the remote byte ID and first oriented reason once, retains sanitized diagnostics, and terminates. A matched compatible reply completes the one-roundtrip handshake.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#raw-sync-reply-incompatibility",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            2699,
+            4727
+          ],
+          "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
+          "status": "covered"
+        },
         "running-silence-thresholds": {
           "applicability": "supported",
           "port_test_ids": [

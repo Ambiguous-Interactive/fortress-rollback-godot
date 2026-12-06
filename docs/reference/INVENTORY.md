@@ -609,6 +609,24 @@ request as terminal without publishing another event. Its retained
 diagnostics expose the mismatch field and omit the raw values. This scope
 covers the raw GDScript session's event surface.
 
+### Raw sync reply incompatibility
+
+The pinned [reply handler](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2699)
+compares configuration after accepting the echoed token. Its
+[reply regression](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L4727)
+keeps synchronization pending after an unmatched echo and records an
+FPS mismatch when the reply echoes an outstanding token.
+
+The [`reply_mismatch` case](../../tests/unit/test_peer_session.gd) drives
+the encoded reply through the raw GDScript peer. An unmatched echo
+leaves synchronization pending without an event or a diagnostic failure.
+With the outstanding echo, a reply differing in FPS and queue capacity
+reports FPS first with the remote byte ID and the values 60 and 120.
+The public drain consumes the event once, and only the sanitized
+failure remains after a later compatible reply is refused. In a fresh
+fixture, a compatible reply with the outstanding echo completes
+synchronization after the same unmatched reply.
+
 ### Raw link interruption and resume
 
 The pinned [P2P event translation](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L16522-L16531)
