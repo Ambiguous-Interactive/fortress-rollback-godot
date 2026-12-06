@@ -300,7 +300,7 @@ CASES = {
 }
 
 
-def transcript(order, prefixes=None, dispositions=None, rows=None):
+def transcript(order, prefixes=None, dispositions=None):
     """Render the pinned checker's --verbose output for cases in the given order.
 
     A case's TLC output prints above its own ``PASS`` line, so the counterexample
@@ -308,14 +308,13 @@ def transcript(order, prefixes=None, dispositions=None, rows=None):
     """
     prefixes = prefixes or {}
     dispositions = dispositions or {}
-    rows = rows or {}
     lines = []
     for name in order:
-        lines.append('Error: The behavior up to this point is:')
-        lines.append('State 1: <Initial predicate>')
-        lines.extend(f'/\\ traceIndex = {index}' for index in prefixes.get(name, []))
+        if prefixes.get(name):
+            lines.append('Error: The behavior up to this point is:')
+            lines.extend(f'/\\ traceIndex = {index}' for index in prefixes[name])
         disposition = dispositions.get(name) or CASES.get(name, ('accepted', None))[0]
-        lines.append(f'PASS {name}: {disposition} ({rows.get(name, 4)} trace rows, 0.412s)')
+        lines.append(f'PASS {name}: {disposition} (4 trace rows, 0.412s)')
     return '\n'.join(lines) + '\n'
 
 
