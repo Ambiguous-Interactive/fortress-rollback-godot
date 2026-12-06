@@ -252,6 +252,26 @@ def project_timeout(actual, fixture, scheduler):
     return rows, {token: index + 1 for index, token in enumerate(tokens)}, timing
 
 
+def require_control_prefixes(log, controls):
+    """Bind each rejected control to the traceIndex rows printed above its own verdict.
+
+    The pinned checker prints a trace's counterexample immediately before that
+    trace's ``PASS`` line, so the block belonging to a control is the text between
+    the nearest preceding ``PASS`` line (any trace) and its own. Locating the
+    boundary from the log rather than from argument order keeps the association
+    correct even if the checker reorders the traces.
+    """
+    bounds = [match.start() for match in re.finditer(r'\nPASS ', log)]
+    for name, expected in controls:
+        position = log.find(f'\nPASS {name.stem}:')
+        if position < 0:
+            raise ValueError(f'TLC output is missing the {name.stem} verdict')
+        previous = max((bound for bound in bounds if bound < position), default=0)
+        strict_match(re.findall(r'^/\\ traceIndex = (\d+)$', log[previous:position], re.MULTILINE), expected,
+                     f'formal {name.stem} control consumed prefix')
+    return True
+
+
 def write_pair(output, rows, control, mutation):
     positive = output / (rows[0]['trace'] + '.ndjson')
     negative = output / (control + '.ndjson')
@@ -304,12 +324,11 @@ def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output
                 (timeout_positive, 'accepted'), (timeout_negative, 'rejected as required')]
     if result.returncode != 0 or any(f'PASS {path.stem}: {verdict} (' not in result.stdout for path, verdict in verdicts):
         raise ValueError('TLC observation/control failed; inspect godot-observed-tlc.log')
-    # The checker runs the accepted traces first, then the controls in order.
-    controls = result.stdout.partition(f'\nPASS {negative.stem}:')[2]
-    strict_match(re.findall(r'^/\\ traceIndex = (\d+)$', controls.partition(f'\nPASS {mismatch_negative.stem}:')[0],
-                            re.MULTILINE), ['1', '2', '3'], 'formal mismatch control consumed prefix')
-    strict_match(re.findall(r'^/\\ traceIndex = (\d+)$', controls.partition(f'\nPASS {mismatch_negative.stem}:')[2],
-                            re.MULTILINE), ['1', '2', '3', '4'], 'formal timeout control consumed prefix')
+    # Each trace's verbose counterexample prints above its own PASS line, so a
+    # control's consumed prefix is the text between the previous verdict and its own.
+    require_control_prefixes(result.stdout, [
+        (negative, [str(index) for index in range(1, 10)]), (mismatch_negative, ['1', '2', '3']),
+        (timeout_negative, ['1', '2', '3', '4'])])
     for line in result.stdout.splitlines():
         if line.startswith('PASS '):
             print(line, flush=True)

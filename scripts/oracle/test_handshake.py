@@ -4,7 +4,7 @@ import unittest
 from copy import deepcopy
 from handshake_contract import compare, packet, version, wide, project, raw_negative_controls, strict_match
 from handshake_launch import parse_godot, scenarios
-from handshake_formal import project_timeout, timeout_schedule, validate_begin
+from handshake_formal import project_timeout, require_control_prefixes, timeout_schedule, validate_begin
 from source_wire import RECOVERY_REVISION, REVIEWED_REVISION
 
 
@@ -209,6 +209,20 @@ class TimeoutProjectionTests(unittest.TestCase):
     drifts outside the pinned model's rows or reuses a request identity; why_new=#703 adds the
     first timeout trace to the formal gate; seam=none."""
 
+    def test_control_prefixes_bind_to_their_own_verdict(self):
+        # Value: protects=each rejected control's consumed prefix; fails_when=two controls share a
+        # slice or a verdict is missing; why_new=the previous slicing assumed a fixed verdict order;
+        # seam=none.
+        log = ('\nPASS a: accepted\n'
+               'x\n/\\ traceIndex = 1\ny\nPASS b: rejected as required\n'
+               'x\n/\\ traceIndex = 1\n/\\ traceIndex = 2\ny\nPASS c: rejected as required\n')
+        cases = [(Path('c.ndjson'), ['1', '2']), (Path('b.ndjson'), ['1'])]
+        self.assertTrue(require_control_prefixes(log, cases))
+        with self.assertRaisesRegex(ValueError, 'formal c control consumed prefix'):
+            require_control_prefixes(log, [(Path('c.ndjson'), ['1'])])
+        with self.assertRaisesRegex(ValueError, 'missing the d verdict'):
+            require_control_prefixes(log, [(Path('d.ndjson'), ['1'])])
+
     def test_projection_builds_the_pinned_six_row_shape(self):
         rows, bindings, timing = project_timeout(timeout_actual(), timeout_fixture(), pinned_timeout_scheduler())
         self.assertEqual(len(rows), 7)
@@ -222,36 +236,59 @@ class TimeoutProjectionTests(unittest.TestCase):
         self.assertEqual([message['token'] for message in rows[6]['updates']['network']], [1, 2, 3])
 
     def test_projection_rejects_the_failure_classes_it_advertises(self):
+        # Each case carries the diagnostic that proves it failed for the advertised reason.
         cases = {
-            'report without the event': lambda a, f: a['records'][-1].update(events=[]),
-            'event elapsed disagrees with the transition': lambda a, f: a['records'][-1]['events'][0].update(elapsed_ms=1201),
-            'retry reuses an earlier identity': lambda a, f: a['records'][-1]['transitions'][1].update(token='aa' * 16),
-            'timeout does not stick': lambda a, f: a['records'][-1]['transitions'][1].update(timeout_sent=False),
-            'event outside the reporting poll': lambda a, f: a['records'][-2].update(
-                events=[{'kind': 'sync_timeout', 'elapsed_ms': 1200}]),
-            'report before the deadline row': lambda a, f: a['records'][-1]['transitions'][0].update(action='send_request'),
-            'reporting poll at the deadline': lambda a, f: f['operations'][-1].update(now_us=1000000),
-            'elapsed disagrees with the observed times': lambda a, f: (
-                a['records'][-1]['transitions'][0].update(elapsed_ms=0), a['records'][-1]['events'][0].update(elapsed_ms=0)),
-            'retry packet config drifts': lambda a, f: a['records'][-1]['packets'][0].update(player_count=3),
-            'unsolicited extra packet': lambda a, f: a['records'][1]['packets'].append(timeout_packet('99' * 16)),
-            'pre-deadline packet config drifts': lambda a, f: a['records'][1]['packets'][0].update(input_width=8),
-            'earlier poll after the deadline': lambda a, f: f['operations'][1].update(now_us=1000001),
-            'begin not at the harness start': lambda a, f: f['operations'][0].update(now_us=1),
-            'remnant mismatch config': lambda a, f: a['records'][0]['packets'][0].update(player_count=3),
-            'submitted operations disagree': lambda a, f: f['operations'].pop(),
-            'advertised retry silently missing': lambda a, f: (
-                a['records'][1].update(transitions=[], packets=[]),
-                f['operations'][1].update(next_token='')),
-            'retry that the times do not require': lambda a, f: (
-                f['operations'][1].update(now_us=100000),
-                a['records'][1]['packets'][0].update()),
-            'report before the timeout crossing': lambda a, f: f['operations'][-1].update(now_us=900000),
+            'report without the event': ('three sends and one report event', lambda a, f: a['records'][-1].update(events=[])),
+            'event elapsed disagrees with the transition': (
+                'event.elapsed_ms', lambda a, f: a['records'][-1]['events'][0].update(elapsed_ms=1201)),
+            'retry reuses an earlier identity': (
+                'fresh request identities', lambda a, f: (
+                    a['records'][-1]['transitions'][1].update(token='aa' * 16),
+                    a['records'][-1]['packets'][0].update(token='aa' * 16))),
+            'timeout does not stick': (
+                'only the reporting poll retries', lambda a, f: a['records'][-1]['transitions'][1].update(timeout_sent=False)),
+            'event outside the reporting poll': (
+                'unexpected events at record', lambda a, f: a['records'][-2].update(
+                    events=[{'kind': 'sync_timeout', 'elapsed_ms': 1200}])),
+            'report before the deadline row': (
+                'transitions at record', lambda a, f: a['records'][-1]['transitions'][0].update(action='send_request')),
+            'reporting poll at the deadline': (
+                'final poll must report and retry', lambda a, f: f['operations'][-1].update(now_us=1000000)),
+            'elapsed disagrees with the observed times': (
+                'elapsed disagrees with the observed times', lambda a, f: (
+                    a['records'][-1]['transitions'][0].update(elapsed_ms=0),
+                    a['records'][-1]['events'][0].update(elapsed_ms=0))),
+            'retry packet config drifts': (
+                'send config.numPlayers', lambda a, f: a['records'][-1]['packets'][0].update(player_count=3)),
+            'unsolicited extra packet': (
+                'unmodeled packets at record', lambda a, f: a['records'][1]['packets'].append(timeout_packet('99' * 16))),
+            'send without its packet': (
+                'packet identity', lambda a, f: a['records'][1]['packets'].clear()),
+            'pre-deadline packet config drifts': (
+                'send config.inputWidth', lambda a, f: a['records'][1]['packets'][0].update(input_width=8)),
+            'earlier poll after the deadline': (
+                'final poll must report and retry', lambda a, f: f['operations'][1].update(now_us=1000001)),
+            'begin not at the harness start': (
+                'zero-time begin', lambda a, f: f['operations'][0].update(now_us=1)),
+            'remnant mismatch config': (
+                'config', lambda a, f: a['records'][0]['packets'][0].update(player_count=3)),
+            'submitted operations disagree': (
+                'do not match the submitted operations', lambda a, f: f['operations'].pop()),
+            'advertised retry silently missing': (
+                'transitions at record', lambda a, f: (
+                    a['records'][1].update(transitions=[], packets=[]),
+                    f['operations'][1].update(next_token=''))),
+            'retry that the times do not require': (
+                'transitions at record', lambda a, f: (
+                    f['operations'][1].update(now_us=100000),
+                    a['records'][1]['packets'][0].update())),
+            'report before the timeout crossing': (
+                'final poll must report and retry', lambda a, f: f['operations'][-1].update(now_us=900000)),
         }
-        for label, mutate in cases.items():
+        for label, (marker, mutate) in cases.items():
             actual, fixture = timeout_actual(), timeout_fixture()
             mutate(actual, fixture)
-            with self.subTest(label=label), self.assertRaisesRegex(ValueError, 'formal timeout|pinned timeout'):
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, marker):
                 project_timeout(actual, fixture, pinned_timeout_scheduler())
 
     def test_schedule_is_derived_from_the_observed_poll_times(self):
