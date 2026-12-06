@@ -102,10 +102,21 @@ HARNESS = Path(__file__).resolve().parents[2] / 'tests/oracle/handshake_trace.gd
 
 
 def require_harness_constants():
-    """Refuse to project when the harness clock no longer matches the pinned values here."""
-    source = HARNESS.read_text(encoding='utf-8')
+    """Parse the active clock assignments and require exactly the pinned values.
+
+    An exact whole-line match rejects a comment, a numeric prefix such as
+    ``10000000``, and a shadowing duplicate assignment of the same option.
+    """
+    assignments = {}
+    for number, line in enumerate(HARNESS.read_text(encoding='utf-8').splitlines(), start=1):
+        match = re.fullmatch(r'\s*options\.(retry_interval_us|timeout_us) = (\d+)\s*', line)
+        if match is not None:
+            name, value = match.groups()
+            if name in assignments:
+                raise ValueError(f'handshake harness assigns options.{name} twice (line {number})')
+            assignments[name] = int(value)
     for name, value in (('retry_interval_us', RETRY_INTERVAL_US), ('timeout_us', TIMEOUT_US)):
-        if f'options.{name} = {value}' not in source:
+        if assignments.get(name) != value:
             raise ValueError(f'handshake harness {name} differs from the pinned model clock')
 
 

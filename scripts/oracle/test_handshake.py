@@ -277,9 +277,14 @@ class TimeoutProjectionTests(unittest.TestCase):
         original = HARNESS.read_text(encoding='utf-8')
         self.addCleanup(HARNESS.write_text, original, 'utf-8')
         require_harness_constants()
-        for field in ('retry_interval_us', 'timeout_us'):
-            HARNESS.write_text(original.replace(f'options.{field} = ', f'options.{field} = 1'), encoding='utf-8')
-            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'pinned model clock'):
+        clock = 'options.timeout_us = 1000000'
+        for label, mutated in {
+                'prefix': 'options.timeout_us = 10000000',
+                'comment': '# ' + clock,
+                'duplicate': original.replace(clock, clock + '\n\t' + clock),
+                'drifted': 'options.timeout_us = 999999'}.items():
+            HARNESS.write_text(original.replace(clock, mutated, 1), encoding='utf-8')
+            with self.subTest(label), self.assertRaisesRegex(ValueError, 'pinned model clock|twice'):
                 require_harness_constants()
             HARNESS.write_text(original, encoding='utf-8')
 
