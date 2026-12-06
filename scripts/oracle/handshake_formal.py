@@ -96,6 +96,96 @@ def project_mismatch(initial, failure, message, rows):
     return rows, {request_token: request['updates']['network'][0]['token']}
 
 
+def project_timeout(actual, fixture, scheduler):
+    """Project the observed timeout notification and its retry.
+
+    Godot sends its first request inside ``begin`` and retries on its own
+    schedule, so the bounded trace needs sends the pinned timeout scenario does
+    not spell out. The model has no wall-clock: its ``TickTimeout`` action stands
+    for the deadline crossing the observed poll performed, so every observed send
+    before the reporting poll precedes it, and the send in that poll follows it.
+    The pinned trace supplies the TickTimeout and ReportSyncTimeout rows; each
+    send follows the model's SendSyncRequest rule with the observed request
+    identity. The elapsed value is recorded, not modeled.
+    """
+    operations, records = fixture['operations'], actual['records']
+    header, *pinned = scheduler
+    if [row.get('action') for row in pinned] != ['Init', 'TickTimeout', 'ReportSyncTimeout', 'SendSyncRequest']:
+        raise ValueError('pinned timeout schedule shape changed')
+    if len(records) != len(operations) or len(operations) < 2:
+        raise ValueError('formal timeout observations do not match the submitted operations')
+    if operations[0]['kind'] != 'begin' or operations[-1]['kind'] != 'poll':
+        raise ValueError('formal timeout requires a begin-prefixed final poll')
+    sends = []
+    for index, record in enumerate(records):
+        actions = [transition['action'] for transition in record['transitions']]
+        expected = ['begin_synchronization', 'send_request'] if index == 0 else \
+            ['report_timeout', 'send_request'] if index == len(records) - 1 else ['send_request']
+        if actions not in ([], expected):
+            raise ValueError(f'formal timeout unexpected transitions at record {index}')
+        if record['events'] and index != len(records) - 1:
+            raise ValueError(f'formal timeout unexpected events at record {index}')
+        for transition in record['transitions']:
+            if transition['action'] != 'send_request':
+                continue
+            packets = [packet for packet in record['packets'] if packet['token'] == transition['token']]
+            if len(packets) != 1:
+                raise ValueError(f'formal timeout send/{index} packet identity')
+            sends.append((transition, packets[0]))
+    # The bounded network holds at most three messages: begin, one retry, the report's retry.
+    if not 2 <= len(sends) <= 3:
+        raise ValueError('formal timeout requires two or three observed sends')
+    begin = records[0]['transitions'][0]
+    validate_begin(begin)
+    report, event = records[-1]['transitions'][0], records[-1]['events']
+    if len(event) != 1:
+        raise ValueError('formal timeout requires exactly one visible event')
+    timeout_event, = event
+    strict_match([report['action'], report['state'], report['remaining'], report['timeout_sent'], report['token']],
+                 ['report_timeout', 'synchronizing', begin['remaining'], True, ''], 'formal timeout report')
+    if report['elapsed_ms'] < 0:
+        raise ValueError('formal timeout report elapsed')
+    strict_match(timeout_event, {'kind': 'sync_timeout', 'elapsed_ms': report['elapsed_ms']}, 'formal timeout event')
+    for transition, packet in sends:
+        strict_match([packet['kind'], transition['disposition'], transition['state'], transition['remaining'],
+                      transition['token'], packet['token']],
+                     ['request', 'fresh', 'synchronizing', begin['remaining'], transition['token'], transition['token']],
+                     'formal timeout send')
+    tokens = [transition['token'] for transition, _ in sends]
+    if len(set(tokens)) != len(tokens):
+        raise ValueError('formal timeout sends must use fresh request identities')
+    if [transition['timeout_sent'] for transition, _ in sends] != [False] * (len(sends) - 1) + [True]:
+        raise ValueError('formal timeout only the reporting poll retries after the event')
+    rows = [deepcopy(header)]
+    rows[0].update(trace='godot-observed-timeout',
+                   description='Observed production Godot p1 timeout notification and retry; the pinned schedule supplies the modeled deadline crossing.')
+    state = pinned[0]['state']
+    first_packet = sends[0][1]
+    for peer in ('p1', 'p2'):
+        strict_match({'numPlayers': first_packet['player_count'], 'inputWidth': first_packet['input_width']},
+                     state['localConfig'][peer], f'formal timeout {peer} config')
+    steps = [pinned[0]]
+    network = []
+    for index in range(len(sends) - 1):
+        network = network + [{'kind': 'SyncRequest', 'from': 'p1', 'to': 'p2', 'token': index + 1,
+                              'config': state['localConfig']['p1']}]
+        steps.append({'action': 'SendSyncRequest', 'peer': 'p1',
+                      'updates': {'nextToken': {'p1': index + 2, 'p2': 1}, 'network': deepcopy(network)}})
+    steps.extend(deepcopy(pinned[1:3]))
+    report_step = len(steps) - 1
+    network = network + [{'kind': 'SyncRequest', 'from': 'p1', 'to': 'p2', 'token': len(sends),
+                          'config': state['localConfig']['p1']}]
+    steps.append({'action': 'SendSyncRequest', 'peer': 'p1',
+                  'updates': {'nextToken': {'p1': len(sends) + 1, 'p2': 1}, 'network': network}})
+    for step, row in enumerate(steps):
+        row = deepcopy(row)
+        row['step'] = step
+        rows.append(row)
+    timing = {'elapsed_ms': report['elapsed_ms'], 'retry_now_us': operations[-1]['now_us'],
+              'pre_deadline_sends': len(sends) - 1, 'report_step': report_step}
+    return rows, {token: index + 1 for index, token in enumerate(tokens)}, timing
+
+
 def write_pair(output, rows, control, mutation):
     positive = output / (rows[0]['trace'] + '.ndjson')
     negative = output / (control + '.ndjson')
@@ -106,15 +196,16 @@ def write_pair(output, rows, control, mutation):
     return positive, negative
 
 
-def check(matching, mismatch, mismatch_fixture, output, jar, *, upstream, jar_digest):
+def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output, jar, *, upstream, jar_digest):
     if digest(jar) != jar_digest:
         raise ValueError('TLC artifact hash mismatch')
     traces = upstream / 'specs/tla/traces/sync-handshake-v1'
     matching_source = traces / 'matching.ndjson'
     mismatch_source = traces / 'mismatch.ndjson'
+    timeout_source = traces / 'timeout.ndjson'
     checker = upstream / 'scripts/verification/verify-sync-handshake-traces.py'
     models = [upstream / name for name in ('specs/tla/SyncHandshakeV1.tla', 'specs/tla/SyncHandshakeV1Trace.tla')]
-    dependencies = [matching_source, mismatch_source, checker, *models]
+    dependencies = [matching_source, mismatch_source, timeout_source, checker, *models]
     before = {path: digest(path) for path in dependencies}
     matching_scheduler = [json.loads(line) for line in matching_source.read_text(encoding='utf-8').splitlines()]
     rows, bindings = project_matching(matching, matching_scheduler)
@@ -134,18 +225,25 @@ def check(matching, mismatch, mismatch_fixture, output, jar, *, upstream, jar_di
         *mismatch['records'][:2], mismatch_fixture['operations'][1]['message'], mismatch_scheduler)
     mismatch_positive, mismatch_negative = write_pair(output, mismatch_rows, 'godot-observed-missing-incompatibility',
         {'step': 3, 'variable': 'incompatibleEventCount', 'from': 1, 'to': 0})
+    timeout_scheduler = [json.loads(line) for line in timeout_source.read_text(encoding='utf-8').splitlines()]
+    timeout_rows, timeout_bindings, timeout_timing = project_timeout(timeout, timeout_fixture, timeout_scheduler)
+    timeout_positive, timeout_negative = write_pair(output, timeout_rows, 'godot-observed-missing-timeout-event',
+        {'step': timeout_timing['report_step'], 'variable': 'timeoutEventCount', 'from': 1, 'to': 0})
     command = ['python3', str(checker), '--jar', str(jar), '--verbose', str(positive), str(negative),
-               str(mismatch_positive), str(mismatch_negative)]
+               str(mismatch_positive), str(mismatch_negative), str(timeout_positive), str(timeout_negative)]
     result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', timeout=240)
     (output / 'godot-observed-tlc.log').write_text(result.stdout + result.stderr, encoding='utf-8')
     verdicts = [(positive, 'accepted'), (negative, 'rejected as required'),
-                (mismatch_positive, 'accepted'), (mismatch_negative, 'rejected as required')]
+                (mismatch_positive, 'accepted'), (mismatch_negative, 'rejected as required'),
+                (timeout_positive, 'accepted'), (timeout_negative, 'rejected as required')]
     if result.returncode != 0 or any(f'PASS {path.stem}: {verdict} (' not in result.stdout for path, verdict in verdicts):
         raise ValueError('TLC observation/control failed; inspect godot-observed-tlc.log')
-    # The checker runs the two accepted traces first, then the two controls.
-    _, _, mismatch_control = result.stdout.partition(f'\nPASS {negative.stem}:')
-    strict_match(re.findall(r'^/\\ traceIndex = (\d+)$', mismatch_control, re.MULTILINE),
-                 ['1', '2', '3'], 'formal mismatch control consumed prefix')
+    # The checker runs the accepted traces first, then the controls in order.
+    controls = result.stdout.partition(f'\nPASS {negative.stem}:')[2]
+    strict_match(re.findall(r'^/\\ traceIndex = (\d+)$', controls.partition(f'\nPASS {mismatch_negative.stem}:')[0],
+                            re.MULTILINE), ['1', '2', '3'], 'formal mismatch control consumed prefix')
+    strict_match(re.findall(r'^/\\ traceIndex = (\d+)$', controls.partition(f'\nPASS {mismatch_negative.stem}:')[2],
+                            re.MULTILINE), ['1', '2', '3', '4'], 'formal timeout control consumed prefix')
     for line in result.stdout.splitlines():
         if line.startswith('PASS '):
             print(line, flush=True)
@@ -159,7 +257,10 @@ def check(matching, mismatch, mismatch_fixture, output, jar, *, upstream, jar_di
             'raw_token_mapping': bindings, 'scheduler_sha256': before[matching_source],
             'checker_sha256': before[checker], 'invalid_begin_rejected': True,
             'mismatch': {'positive_sha256': digest(mismatch_positive), 'negative_sha256': digest(mismatch_negative),
-                         'scheduler_sha256': before[mismatch_source], 'raw_token_mapping': mismatch_bindings}}
+                         'scheduler_sha256': before[mismatch_source], 'raw_token_mapping': mismatch_bindings},
+            'timeout': {'positive_sha256': digest(timeout_positive), 'negative_sha256': digest(timeout_negative),
+                        'scheduler_sha256': before[timeout_source], 'raw_token_mapping': timeout_bindings,
+                        'reported_elapsed_ms': timeout_timing['elapsed_ms'], 'retry_now_us': timeout_timing['retry_now_us']}}
 
 
 def validate_begin(value):

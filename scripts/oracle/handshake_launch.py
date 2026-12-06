@@ -31,6 +31,7 @@ def scenarios(*, source_revision=REVIEWED_REVISION):
         'reordered': [op('poll', 200000), op('poll', 200001), op('reply', 200002, 1), op('reply', 200003, 0), op('reply', 200004, 2)],
         'timeout_retry': [op('poll', 200000), op('poll', 200001), op('poll', 1000000), op('poll', 1000001), op('poll', 1000002),
                           op('reply', 1000003, 0), op('reply', 1000004, 1)],
+        'timeout_report_retry': [op('poll', 200000), op('poll', 200001), op('poll', 1200001)],
         'request_then_reply': [op('request', 1, 0), op('reply', 2, 0), op('reply', 3, 2)],
         'unknown_echo': [op('reply', 1, 0, echo=42, changes={'fps': 61}), op('reply', 2, 0), op('reply', 3, 1)],
         'wrong_source': [op('reply', 1, 0, source='stranger'), op('reply', 2, 0), op('reply', 3, 1)],
@@ -184,7 +185,7 @@ def run(args):
         actual_path = args.output / f'{name}-actual.json'; actual_path.write_text(json.dumps(actuals[0], indent=2) + '\n')
         if name == 'model_matching':
             duplicate_control = duplicate_identity_control(actuals[0], expected, args.output)
-        if formal_on and name in ('model_matching', 'reply_num_players'):
+        if formal_on and name in ('model_matching', 'reply_num_players', 'timeout_report_retry'):
             formal_inputs[name] = (actuals[0], fixture)
         evidence.append({'name': name, 'operations': len(fixture['operations']), 'scenario_sha256': digest(submitted),
                         
@@ -196,8 +197,9 @@ def run(args):
     malformed = malformed_controls(fixture, engine, args.output)
     if formal_on:
         mismatch, mismatch_fixture = formal_inputs['reply_num_players']
-        formal = check_formal(formal_inputs['model_matching'][0], mismatch, mismatch_fixture, args.output,
-                              args.tlc_jar.resolve(), upstream=trees['fortress'], jar_digest=jar_digest)
+        timeout, timeout_fixture = formal_inputs['timeout_report_retry']
+        formal = check_formal(formal_inputs['model_matching'][0], mismatch, mismatch_fixture, timeout, timeout_fixture,
+                              args.output, args.tlc_jar.resolve(), upstream=trees['fortress'], jar_digest=jar_digest)
         ensure_jar(args.tlc_jar, jar_source, jar_digest)
     require_unchanged('local source inventory', source_hashes, {str(p.relative_to(ROOT)): digest(p) for p in sorted(files)})
     require_unchanged('upstream source inventory', upstream_hashes, upstream_inventory(trees['fortress']))
