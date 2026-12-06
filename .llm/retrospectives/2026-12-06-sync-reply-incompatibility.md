@@ -21,3 +21,11 @@ That control verifies that ignoring the unmatched echo preserves the
 outstanding roundtrip. The inventory preflight rejected branch lines
 that were absent from the discovered family. The scope uses the pinned
 handler and regression declarations.
+
+The first grouped Gate rejected the ownership probe's complete result.
+The archived Godot 4.7.2 receipt passed 19 peer-suite cases, while the
+exported Chromium verifier expected 18. Adding `reply_mismatch` to its
+required inventory accepted that receipt. Removing the case and adjusting
+the record count still failed with `missing/incomplete ownership result`.
+Fixture changes to this suite need the ownership inventory update as well
+as the parity scope.
