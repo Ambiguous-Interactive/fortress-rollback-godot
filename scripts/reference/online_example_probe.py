@@ -1109,17 +1109,31 @@ def validate_wide_mesh(result, count, *, silent=False, role=None):
         expected_relay = [target['uuid']] if target else []
         target_slots = {target['slot']} if target else set()
         previous = None
-        for stage in stages:
+        for phase, stage in zip(phases, stages, strict=True):
             is_fallback = stage is fallback
             if previous is not None and stage['confirmed'] <= previous['confirmed']:
                 raise ValueError('wide mesh did not extend the confirmed prefix through each route')
             relay_routes = stage['mesh_observation']
             active_relay = expected_relay if is_fallback else []
             allowed_carriers = [] if stage is start else expected_relay
-            if (relay_routes['relay_peers'] != active_relay
-                    or (stage is restored and relay_routes['relay_peers_seen'] != expected_relay)
-                    or ((stage is not start or role) and set(stage['relay']) != {uuid.replace('-', '') for uuid in allowed_carriers})):
-                raise ValueError('wide mesh fallback changed an unaffected route')
+            carrier_ids = {uuid.replace('-', '') for uuid in allowed_carriers}
+            checks = [('relay_peers', relay_routes['relay_peers'], active_relay)]
+            if stage is restored:
+                checks.append(('relay_peers_seen', relay_routes['relay_peers_seen'], expected_relay))
+            if stage is not start or role:
+                checks.append(('relay', set(stage['relay']), carrier_ids))
+            mismatches = [(name, actual, wanted) for name, actual, wanted in checks if actual != wanted]
+            if mismatches:
+                slot_by_uuid = {peer['uuid'].replace('-', ''): peer_slot for peer_slot, peer in slots.items()}
+
+                def peer_slots(identities):
+                    if not isinstance(identities, (list, set)):
+                        return identities
+                    values = [slot_by_uuid.get(uuid.replace('-', ''), uuid) if isinstance(uuid, str) else uuid for uuid in identities]
+                    return sorted(values, key=str) if isinstance(identities, set) else values
+
+                detail = '; '.join(f'{name}={peer_slots(actual)} expected={peer_slots(wanted)}' for name, actual, wanted in mismatches)
+                raise ValueError(f'wide mesh fallback changed an unaffected route: {phase} slot {slot}: {detail}')
 
             peers = mesh_slots - target_slots if is_fallback else mesh_slots
             direct_fence = stage.get('direct_fence') if role and is_fallback else None
