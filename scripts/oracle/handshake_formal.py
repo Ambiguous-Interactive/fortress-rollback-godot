@@ -252,6 +252,56 @@ def project_timeout(actual, fixture, scheduler):
     return rows, {token: index + 1 for index, token in enumerate(tokens)}, timing
 
 
+VERDICT = re.compile(r'^PASS (\S+): (accepted|rejected as required) \(\d+ trace rows, [0-9.]+s\)$', re.MULTILINE)
+TRACE_INDEX = re.compile(r'^/\\ traceIndex = (\d+)$', re.MULTILINE)
+
+
+def verdict_blocks(transcript):
+    """Split checker output into one TLC block per named verdict.
+
+    The pinned checker prints a case's TLC output above its own ``PASS`` line,
+    so the text since the previous verdict line belongs to the case the next
+    line names. Binding by name keeps a reordered or renamed case from lending
+    its counterexample to a neighbour.
+    """
+    blocks = {}
+    start = 0
+    for match in VERDICT.finditer(transcript):
+        name, disposition = match.groups()
+        if name in blocks:
+            raise ValueError(f'formal TLC verdict for {name} appears twice')
+        blocks[name] = {'disposition': disposition, 'output': transcript[start:match.start()]}
+        start = match.end()
+    return blocks
+
+
+def bind_verdicts(transcript, cases):
+    """Bind each submitted case to its own verdict and counterexample prefix.
+
+    ``cases`` maps a trace stem to ``(disposition, consumed_step)``, where
+    ``consumed_step`` is the 0-based row the mutation targets and ``None`` marks
+    an accepted trace. TLC enters the first row at ``traceIndex = 1``, so a
+    control that cannot leave row ``n`` prints exactly ``1..n``. Deriving that
+    prefix from the mutated row keeps a shorter observed schedule consistent
+    with its own trace instead of failing against a stale literal.
+    """
+    blocks = verdict_blocks(transcript)
+    strict_match(sorted(blocks), sorted(cases), 'formal TLC verdict names')
+    bound = {}
+    for name, (disposition, consumed_step) in cases.items():
+        block = blocks[name]
+        strict_match(block['disposition'], disposition, f'formal TLC {name} disposition')
+        observed = [int(value) for value in TRACE_INDEX.findall(block['output'])]
+        if consumed_step is None:
+            if observed:
+                raise ValueError(f'formal TLC accepted trace {name} printed a counterexample')
+            bound[name] = None
+            continue
+        strict_match(observed, list(range(1, consumed_step + 1)), f'formal TLC {name} consumed prefix')
+        bound[name] = observed
+    return bound
+
+
 def write_pair(output, rows, control, mutation):
     positive = output / (rows[0]['trace'] + '.ndjson')
     negative = output / (control + '.ndjson')
@@ -275,6 +325,8 @@ def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output
     before = {path: digest(path) for path in dependencies}
     matching_scheduler = [json.loads(line) for line in matching_source.read_text(encoding='utf-8').splitlines()]
     rows, bindings = project_matching(matching, matching_scheduler)
+    duplicate_mutation = {'step': 9, 'variable': 'syncRemaining', 'from': 1, 'to': 0}
+    mismatch_mutation = {'step': 3, 'variable': 'incompatibleEventCount', 'from': 1, 'to': 0}
     mutant = deepcopy(matching)
     mutant['records'][0]['transitions'][0].update(remaining=0, state='running')
     try:
@@ -284,32 +336,29 @@ def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output
             raise ValueError('formal initial control failed at unrelated boundary') from error
     else:
         raise ValueError('formal initial control survived')
-    positive, negative = write_pair(output, rows, 'godot-observed-duplicate-decrement',
-                                    {'step': 9, 'variable': 'syncRemaining', 'from': 1, 'to': 0})
+    positive, negative = write_pair(output, rows, 'godot-observed-duplicate-decrement', duplicate_mutation)
     mismatch_scheduler = [json.loads(line) for line in mismatch_source.read_text(encoding='utf-8').splitlines()]
     mismatch_rows, mismatch_bindings = project_mismatch(
         *mismatch['records'][:2], mismatch_fixture['operations'][1]['message'], mismatch_scheduler)
     mismatch_positive, mismatch_negative = write_pair(output, mismatch_rows, 'godot-observed-missing-incompatibility',
-        {'step': 3, 'variable': 'incompatibleEventCount', 'from': 1, 'to': 0})
+                                                      mismatch_mutation)
     timeout_scheduler = [json.loads(line) for line in timeout_source.read_text(encoding='utf-8').splitlines()]
     timeout_rows, timeout_bindings, timeout_timing = project_timeout(timeout, timeout_fixture, timeout_scheduler)
+    timeout_mutation = {'step': timeout_timing['report_step'], 'variable': 'timeoutEventCount', 'from': 1, 'to': 0}
     timeout_positive, timeout_negative = write_pair(output, timeout_rows, 'godot-observed-missing-timeout-event',
-        {'step': timeout_timing['report_step'], 'variable': 'timeoutEventCount', 'from': 1, 'to': 0})
+                                                    timeout_mutation)
     command = ['python3', str(checker), '--jar', str(jar), '--verbose', str(positive), str(negative),
                str(mismatch_positive), str(mismatch_negative), str(timeout_positive), str(timeout_negative)]
     result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', timeout=240)
     (output / 'godot-observed-tlc.log').write_text(result.stdout + result.stderr, encoding='utf-8')
-    verdicts = [(positive, 'accepted'), (negative, 'rejected as required'),
-                (mismatch_positive, 'accepted'), (mismatch_negative, 'rejected as required'),
-                (timeout_positive, 'accepted'), (timeout_negative, 'rejected as required')]
-    if result.returncode != 0 or any(f'PASS {path.stem}: {verdict} (' not in result.stdout for path, verdict in verdicts):
+    cases = {positive.stem: ('accepted', None), negative.stem: ('rejected as required', duplicate_mutation['step']),
+             mismatch_positive.stem: ('accepted', None),
+             mismatch_negative.stem: ('rejected as required', mismatch_mutation['step']),
+             timeout_positive.stem: ('accepted', None),
+             timeout_negative.stem: ('rejected as required', timeout_mutation['step'])}
+    if result.returncode != 0 or result.stderr.strip():
         raise ValueError('TLC observation/control failed; inspect godot-observed-tlc.log')
-    # The checker runs the accepted traces first, then the controls in order.
-    controls = result.stdout.partition(f'\nPASS {negative.stem}:')[2]
-    strict_match(re.findall(r'^/\\ traceIndex = (\d+)$', controls.partition(f'\nPASS {mismatch_negative.stem}:')[0],
-                            re.MULTILINE), ['1', '2', '3'], 'formal mismatch control consumed prefix')
-    strict_match(re.findall(r'^/\\ traceIndex = (\d+)$', controls.partition(f'\nPASS {mismatch_negative.stem}:')[2],
-                            re.MULTILINE), ['1', '2', '3', '4'], 'formal timeout control consumed prefix')
+    consumed = bind_verdicts(result.stdout, cases)
     for line in result.stdout.splitlines():
         if line.startswith('PASS '):
             print(line, flush=True)
@@ -322,11 +371,14 @@ def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output
             'positive_sha256': digest(positive), 'negative_sha256': digest(negative), 'TLC_sha256': jar_digest,
             'raw_token_mapping': bindings, 'scheduler_sha256': before[matching_source],
             'checker_sha256': before[checker], 'invalid_begin_rejected': True,
+            'control_prefixes': consumed,
             'mismatch': {'positive_sha256': digest(mismatch_positive), 'negative_sha256': digest(mismatch_negative),
-                         'scheduler_sha256': before[mismatch_source], 'raw_token_mapping': mismatch_bindings},
+                         'scheduler_sha256': before[mismatch_source], 'raw_token_mapping': mismatch_bindings,
+                         'consumed_prefix': consumed[mismatch_negative.stem]},
             'timeout': {'positive_sha256': digest(timeout_positive), 'negative_sha256': digest(timeout_negative),
                         'scheduler_sha256': before[timeout_source], 'raw_token_mapping': timeout_bindings,
-                        'reported_elapsed_ms': timeout_timing['elapsed_ms'], 'retry_now_us': timeout_timing['retry_now_us']}}
+                        'reported_elapsed_ms': timeout_timing['elapsed_ms'], 'retry_now_us': timeout_timing['retry_now_us'],
+                        'consumed_prefix': consumed[timeout_negative.stem]}}
 
 
 def validate_begin(value):

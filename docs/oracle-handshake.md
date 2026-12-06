@@ -129,7 +129,16 @@ The six-row trace must pass TLC. Changing only p1's timeout event count from one
 to zero at the report row must violate `EventuallyTraceConsumed`.
 
 The receipt records every scheduler digest, every trace pair, the reported
-elapsed value, and the pinned checker, model, and TLC digests.
+elapsed value, every control's consumed prefix, and the pinned checker, model,
+and TLC digests.
+
+Each verdict is bound to its case by name. The checker prints a case's TLC
+output above its own `PASS` line, so the binder takes the text since the
+previous verdict line as that case's counterexample. The expected prefix comes
+from the mutated row: a control that stops at row `n` prints `traceIndex = 1..n`.
+A reordered or renamed case, a duplicated verdict, an accepted trace that prints
+a counterexample, or a control that stops on a different row fails the gate
+instead of lending its block to a neighbour.
 
 These projections check single-endpoint paths against the bounded model.
 The second peer's scheduler and handler rows are modeled environment actions.
