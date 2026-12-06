@@ -188,6 +188,9 @@ def project_timeout(actual, fixture, scheduler):
             if len(packets) != 1:
                 raise ValueError(f'formal timeout send/{index} packet identity')
             sends.append((transition, packets[0]))
+        # Every emitted packet must belong to a send transition; an unsolicited request is not modeled.
+        if len(record['packets']) != sum(1 for action in actions if action == 'send_request'):
+            raise ValueError(f'formal timeout unmodeled packets at record {index}')
     if len(sends) != 3 or len(records[-1]['events']) != 1:
         raise ValueError('formal timeout requires three sends and one report event')
     begin = records[0]['transitions'][0]

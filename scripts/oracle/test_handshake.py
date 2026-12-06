@@ -234,6 +234,7 @@ class TimeoutProjectionTests(unittest.TestCase):
             'elapsed disagrees with the observed times': lambda a, f: (
                 a['records'][-1]['transitions'][0].update(elapsed_ms=0), a['records'][-1]['events'][0].update(elapsed_ms=0)),
             'retry packet config drifts': lambda a, f: a['records'][-1]['packets'][0].update(player_count=3),
+            'unsolicited extra packet': lambda a, f: a['records'][1]['packets'].append(timeout_packet('99' * 16)),
             'pre-deadline packet config drifts': lambda a, f: a['records'][1]['packets'][0].update(input_width=8),
             'earlier poll after the deadline': lambda a, f: f['operations'][1].update(now_us=1000001),
             'begin not at the harness start': lambda a, f: f['operations'][0].update(now_us=1),
