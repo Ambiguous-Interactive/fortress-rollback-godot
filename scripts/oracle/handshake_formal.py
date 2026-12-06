@@ -150,18 +150,24 @@ def project_timeout(actual, fixture, scheduler):
                  ['report_timeout', 'synchronizing', begin['remaining'], True, ''], 'formal timeout report')
     if report['elapsed_ms'] < 0:
         raise ValueError('formal timeout report elapsed')
-    # Upstream reports only when `now - start > timeout`; check the exact times, not the lossy millisecond projection.
+    # Godot's elapsed is integer milliseconds of `now - start`; bind it to the exact observed times.
     start, deadline = operations[0]['now_us'], operations[0]['now_us'] + TIMEOUT_US
     if operations[-1]['now_us'] <= deadline:
         raise ValueError('formal timeout report before the pinned deadline')
     if any(operation['kind'] == 'poll' and operation['now_us'] > deadline for operation in operations[1:-1]):
         raise ValueError('formal timeout earlier poll already crossed the deadline')
+    if report['elapsed_ms'] != (operations[-1]['now_us'] - start) // 1000:
+        raise ValueError('formal timeout report elapsed disagrees with the observed times')
     strict_match(timeout_event, {'kind': 'sync_timeout', 'elapsed_ms': report['elapsed_ms']}, 'formal timeout event')
+    first_config = {'numPlayers': sends[0][1]['player_count'], 'inputWidth': sends[0][1]['input_width']}
     for transition, packet in sends:
         strict_match([packet['kind'], transition['disposition'], transition['state'], transition['remaining'],
                       transition['token'], packet['token']],
                      ['request', 'fresh', 'synchronizing', begin['remaining'], transition['token'], transition['token']],
                      'formal timeout send')
+        # Every request advertises the same local config; a drifted retry must not project as pinned.
+        strict_match({'numPlayers': packet['player_count'], 'inputWidth': packet['input_width']},
+                     first_config, 'formal timeout send config')
     tokens = [transition['token'] for transition, _ in sends]
     if len(set(tokens)) != len(tokens):
         raise ValueError('formal timeout sends must use fresh request identities')
