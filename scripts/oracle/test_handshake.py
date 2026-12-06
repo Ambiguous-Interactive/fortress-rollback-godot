@@ -1,9 +1,10 @@
 """Independent handshake harness rejects corrupt, partial and ambiguous evidence."""
+from pathlib import Path
 import unittest
 from copy import deepcopy
 from handshake_contract import compare, packet, version, wide, project, raw_negative_controls, strict_match
 from handshake_launch import parse_godot, scenarios
-from handshake_formal import project_timeout, validate_begin
+from handshake_formal import project_timeout, timeout_schedule, validate_begin
 from source_wire import RECOVERY_REVISION, REVIEWED_REVISION
 
 
@@ -125,13 +126,25 @@ class HandshakeContractTests(unittest.TestCase):
                 validate_begin(dict(valid, **changes))
 
 
-def timeout_fixture(pre_deadline_retries=1):
-    """A begin plus a poll for each retry, then the reporting poll the launcher submits."""
-    operations = [{'kind': 'begin', 'now_us': 0, 'next_token': 'aa' * 16}]
-    operations.extend({'kind': 'poll', 'now_us': 200000 * (index + 1), 'next_token': bytes([0x10 + index]).hex() * 16}
-                      for index in range(pre_deadline_retries))
-    operations.append({'kind': 'poll', 'now_us': 1200001, 'next_token': 'cc' * 16})
-    return {'format': 1, 'local': {}, 'operations': operations}
+def timeout_actual():
+    """The three-send schedule the pinned case must observe: begin, 200ms retry, report+retry."""
+    begin = timeout_transition(remaining=2)
+    begin.update(action='begin_synchronization', disposition='', outstanding_request_count=0)
+    return {'format': 1, 'complete': True, 'records': [
+        {'code': 0, 'transitions': [begin, timeout_transition('aa' * 16)], 'events': [],
+         'packets': [timeout_packet('aa' * 16)]},
+        {'code': 0, 'transitions': [timeout_transition('11' * 16)], 'events': [], 'packets': [timeout_packet('11' * 16)]},
+        {'code': 0, 'transitions': [timeout_transition(action='report_timeout', timeout_sent=True, elapsed=1200),
+                                    timeout_transition('cc' * 16, timeout_sent=True)],
+         'events': [{'kind': 'sync_timeout', 'elapsed_ms': 1200}], 'packets': [timeout_packet('cc' * 16)]}]}
+
+
+def timeout_fixture():
+    """The begin, the 200ms poll that must retry, and the 1200ms reporting poll."""
+    return {'format': 1, 'local': {}, 'operations': [
+        {'kind': 'begin', 'now_us': 0, 'next_token': 'aa' * 16},
+        {'kind': 'poll', 'now_us': 200001, 'next_token': '11' * 16},
+        {'kind': 'poll', 'now_us': 1200001, 'next_token': 'cc' * 16}]}
 
 
 def timeout_transition(token='', timeout_sent=False, elapsed=-1, action='send_request', remaining=2):
@@ -140,28 +153,32 @@ def timeout_transition(token='', timeout_sent=False, elapsed=-1, action='send_re
             'timeout_sent': timeout_sent, 'mismatch': {}, 'elapsed_ms': elapsed}
 
 
-def timeout_packet(token):
+def timeout_packet(token, player_count=2, input_width=4):
     return {'kind': 'request', 'token': token, 'sender': '01' * 8, 'connection': '02' * 8, 'min_compat_version': 1,
-            'features': 0, 'config_digest': '03' * 8, 'player_count': 2, 'input_width': 4, 'fps': 60,
-            'max_prediction': 8, 'desync_interval': 60}
+            'features': 0, 'config_digest': '03' * 8, 'player_count': player_count, 'input_width': input_width,
+            'fps': 60, 'max_prediction': 8, 'desync_interval': 60}
 
 
-def timeout_actual(pre_deadline_retries=1):
-    """One begin send, optional pre-deadline retries, then the reporting poll's retry."""
+def timeout_actual():
+    """The three-send schedule the pinned case must observe: begin, 200ms retry, report+retry."""
     begin = timeout_transition(remaining=2)
     begin.update(action='begin_synchronization', disposition='', outstanding_request_count=0)
-    tokens = ['aa' * 16]
-    records = [{'code': 0, 'transitions': [begin, timeout_transition(tokens[0])], 'events': [],
-                'packets': [timeout_packet(tokens[0])]}]
-    for index in range(pre_deadline_retries):
-        tokens.append(bytes([0x10 + index]).hex() * 16)
-        records.append({'code': 0, 'transitions': [timeout_transition(tokens[-1])], 'events': [],
-                        'packets': [timeout_packet(tokens[-1])]})
-    retry = 'cc' * 16
-    records.append({'code': 0, 'transitions': [timeout_transition(action='report_timeout', timeout_sent=True, elapsed=1200),
-                                               timeout_transition(retry, timeout_sent=True)],
-                    'events': [{'kind': 'sync_timeout', 'elapsed_ms': 1200}], 'packets': [timeout_packet(retry)]})
-    return {'format': 1, 'complete': True, 'records': records}
+    return {'format': 1, 'complete': True, 'records': [
+        {'code': 0, 'transitions': [begin, timeout_transition('aa' * 16)], 'events': [],
+         'packets': [timeout_packet('aa' * 16)]},
+        {'code': 0, 'transitions': [timeout_transition('11' * 16)], 'events': [],
+         'packets': [timeout_packet('11' * 16)]},
+        {'code': 0, 'transitions': [timeout_transition(action='report_timeout', timeout_sent=True, elapsed=1200),
+                                    timeout_transition('cc' * 16, timeout_sent=True)],
+         'events': [{'kind': 'sync_timeout', 'elapsed_ms': 1200}], 'packets': [timeout_packet('cc' * 16)]}]}
+
+
+def timeout_fixture():
+    """The begin, the 200ms poll that must retry, and the 1200ms reporting poll."""
+    return {'format': 1, 'local': {}, 'operations': [
+        {'kind': 'begin', 'now_us': 0, 'next_token': 'aa' * 16},
+        {'kind': 'poll', 'now_us': 200001, 'next_token': '11' * 16},
+        {'kind': 'poll', 'now_us': 1200001, 'next_token': 'cc' * 16}]}
 
 
 def pinned_timeout_scheduler():
@@ -199,7 +216,7 @@ class TimeoutProjectionTests(unittest.TestCase):
         self.assertEqual([row.get('action') for row in rows[2:]], ['SendSyncRequest', 'SendSyncRequest',
                                                                    'TickTimeout', 'ReportSyncTimeout', 'SendSyncRequest'])
         self.assertEqual(rows[0]['trace'], 'godot-observed-timeout')
-        self.assertEqual(bindings, {'aa' * 16: 1, '1010' * 8: 2, 'cc' * 16: 3})
+        self.assertEqual(bindings, {'aa' * 16: 1, '11' * 16: 2, 'cc' * 16: 3})
         self.assertEqual((timing['report_step'], timing['pre_deadline_sends']), (4, 2))
         self.assertEqual(rows[5]['updates'], {'timeoutEventCount': {'p1': 1, 'p2': 0}})
         self.assertEqual([message['token'] for message in rows[6]['updates']['network']], [1, 2, 3])
@@ -222,6 +239,13 @@ class TimeoutProjectionTests(unittest.TestCase):
             'begin not at the harness start': lambda a, f: f['operations'][0].update(now_us=1),
             'remnant mismatch config': lambda a, f: a['records'][0]['packets'][0].update(player_count=3),
             'submitted operations disagree': lambda a, f: f['operations'].pop(),
+            'advertised retry silently missing': lambda a, f: (
+                a['records'][1].update(transitions=[], packets=[]),
+                f['operations'][1].update(next_token='')),
+            'retry that the times do not require': lambda a, f: (
+                f['operations'][1].update(now_us=100000),
+                a['records'][1]['packets'][0].update()),
+            'report before the timeout crossing': lambda a, f: f['operations'][-1].update(now_us=900000),
         }
         for label, mutate in cases.items():
             actual, fixture = timeout_actual(), timeout_fixture()
@@ -229,13 +253,35 @@ class TimeoutProjectionTests(unittest.TestCase):
             with self.subTest(label=label), self.assertRaisesRegex(ValueError, 'formal timeout|pinned timeout'):
                 project_timeout(actual, fixture, pinned_timeout_scheduler())
 
-    def test_projection_accepts_begin_only_or_one_pre_deadline_retry(self):
-        for retries in (0, 1):
-            rows, bindings, timing = project_timeout(timeout_actual(retries), timeout_fixture(retries),
-                                                     pinned_timeout_scheduler())
-            self.assertEqual(timing['pre_deadline_sends'], retries + 1)
-            self.assertEqual(len(rows), 6 + retries)
-            self.assertEqual(len(bindings), retries + 2)
+    def test_schedule_is_derived_from_the_observed_poll_times(self):
+        # Value: protects=the harness clock the model projection assumes; fails_when=the harness
+        # constants or the derived schedule drift; why_new=#703 projects wall-clock-dependent
+        # transitions into a clock-free model; seam=none.
+        self.assertEqual(timeout_schedule(timeout_fixture()['operations']),
+                         [['begin_synchronization', 'send_request'], ['send_request'],
+                          ['report_timeout', 'send_request']])
+        # At or below the 200ms interval Godot does not retry; at or below the deadline it does not report.
+        quiet = [{'kind': 'begin', 'now_us': 0}, {'kind': 'poll', 'now_us': 200000}, {'kind': 'poll', 'now_us': 400000}]
+        self.assertEqual(timeout_schedule(quiet), [['begin_synchronization', 'send_request'], [], ['send_request']])
+        deadline = [{'kind': 'begin', 'now_us': 0}, {'kind': 'poll', 'now_us': 1000000}]
+        self.assertEqual(timeout_schedule(deadline), [['begin_synchronization', 'send_request'], ['send_request']])
+        for operations, message in (
+                ([{'kind': 'poll', 'now_us': 0}], 'zero-time begin'),
+                ([{'kind': 'begin', 'now_us': 1}, {'kind': 'poll', 'now_us': 1200001}], 'zero-time begin'),
+                ([{'kind': 'begin', 'now_us': 0}, {'kind': 'receive', 'now_us': 1}], 'only permits polls')):
+            with self.assertRaisesRegex(ValueError, message):
+                timeout_schedule(operations)
+
+    def test_projection_refuses_a_drifted_harness_clock(self):
+        from handshake_formal import HARNESS, require_harness_constants
+        original = HARNESS.read_text(encoding='utf-8')
+        self.addCleanup(HARNESS.write_text, original, 'utf-8')
+        require_harness_constants()
+        for field in ('retry_interval_us', 'timeout_us'):
+            HARNESS.write_text(original.replace(f'options.{field} = ', f'options.{field} = 1'), encoding='utf-8')
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'pinned model clock'):
+                require_harness_constants()
+            HARNESS.write_text(original, encoding='utf-8')
 
 
 if __name__ == '__main__':

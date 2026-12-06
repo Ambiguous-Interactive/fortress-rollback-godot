@@ -99,35 +99,78 @@ def project_mismatch(initial, failure, message, rows):
 TIMEOUT_US = 1000000
 
 
+RETRY_INTERVAL_US = 200000
+TIMEOUT_US = 1000000
+HARNESS = Path(__file__).resolve().parents[2] / 'tests/oracle/handshake_trace.gd'
+
+
+def require_harness_constants():
+    """Refuse to project when the harness clock no longer matches the pinned values here."""
+    source = HARNESS.read_text(encoding='utf-8')
+    for name, value in (('retry_interval_us', RETRY_INTERVAL_US), ('timeout_us', TIMEOUT_US)):
+        if f'options.{name} = {value}' not in source:
+            raise ValueError(f'handshake harness {name} differs from the pinned model clock')
+
+
+def timeout_schedule(operations):
+    """The transitions Godot must produce for a reply-free synchronization.
+
+    ``handshake_trace.gd`` pins roundtrips to two, the retry interval to 200ms and
+    the timeout to one second, so the schedule is a pure function of the observed
+    operation times. A send happens in ``begin`` and in any poll more than the
+    retry interval after the previous send; the first poll more than the timeout
+    after the start also reports the timeout.
+    """
+    if not operations or operations[0]['kind'] != 'begin':
+        raise ValueError('formal timeout requires a zero-time begin')
+    start = operations[0]['now_us']
+    if start != 0:
+        raise ValueError('formal timeout requires a zero-time begin')
+    expected, last_send = [['begin_synchronization', 'send_request']], start
+    for operation in operations[1:]:
+        if operation['kind'] != 'poll':
+            raise ValueError('formal timeout only permits polls after begin')
+        actions = []
+        if operation['now_us'] - start > TIMEOUT_US:
+            actions.append('report_timeout')
+        if operation['now_us'] - last_send > RETRY_INTERVAL_US:
+            actions.append('send_request')
+            last_send = operation['now_us']
+        expected.append(actions)
+    return expected
+
+
 def project_timeout(actual, fixture, scheduler):
     """Project the observed timeout notification and its retry.
 
     Godot sends its first request inside ``begin`` and retries on its own
     schedule, so the bounded trace needs sends the pinned timeout scenario does
-    not spell out. The model has no wall-clock: its ``TickTimeout`` action stands
-    for the deadline crossing the observed poll performed. That crossing is
-    checked against the pinned deadline rather than assumed: the poll must be
-    after ``TIMEOUT_US``, its reported elapsed value must exceed it, and every
-    earlier poll must stay below it. The pinned trace supplies the TickTimeout
-    and ReportSyncTimeout rows; each send follows the model's SendSyncRequest
-    rule with the observed request identity. The elapsed value is recorded, not
-    modeled.
+    not spell out. Every record must match ``timeout_schedule`` exactly: that
+    rejects an early or duplicate report, a silently missing retry and an extra
+    send. The model has no wall-clock, so its ``TickTimeout`` action stands for
+    the deadline crossing the final poll performed; the poll and the reported
+    elapsed value are both checked against the pinned deadline. The pinned trace
+    supplies the TickTimeout and ReportSyncTimeout rows, and each observed send
+    becomes a SendSyncRequest row in the model's identity order. The elapsed
+    value is recorded, not modeled.
     """
     operations, records = fixture['operations'], actual['records']
     header, *pinned = scheduler
+    require_harness_constants()
     if [row.get('action') for row in pinned] != ['Init', 'TickTimeout', 'ReportSyncTimeout', 'SendSyncRequest']:
         raise ValueError('pinned timeout schedule shape changed')
     if len(records) != len(operations) or len(operations) < 2:
         raise ValueError('formal timeout observations do not match the submitted operations')
-    if operations[0]['kind'] != 'begin' or operations[0]['now_us'] != 0 or operations[-1]['kind'] != 'poll':
-        raise ValueError('formal timeout requires a zero-time begin and a final poll')
+    if operations[-1]['kind'] != 'poll':
+        raise ValueError('formal timeout requires a final poll')
+    expected = timeout_schedule(operations)
+    if expected[-1] != ['report_timeout', 'send_request']:
+        raise ValueError('formal timeout final poll must report and retry')
     sends = []
-    for index, record in enumerate(records):
-        actions = [transition['action'] for transition in record['transitions']]
-        expected = ['begin_synchronization', 'send_request'] if index == 0 else \
-            ['report_timeout', 'send_request'] if index == len(records) - 1 else ['send_request']
-        if actions not in ([], expected):
-            raise ValueError(f'formal timeout unexpected transitions at record {index}')
+    for index, (record, actions) in enumerate(zip(records, expected, strict=True)):
+        observed = [transition['action'] for transition in record['transitions']]
+        if observed != actions:
+            raise ValueError(f'formal timeout transitions at record {index} do not match the retry schedule')
         if record['events'] and index != len(records) - 1:
             raise ValueError(f'formal timeout unexpected events at record {index}')
         for transition in record['transitions']:
@@ -137,9 +180,8 @@ def project_timeout(actual, fixture, scheduler):
             if len(packets) != 1:
                 raise ValueError(f'formal timeout send/{index} packet identity')
             sends.append((transition, packets[0]))
-    # The bounded network holds at most three messages: begin, one retry, the report's retry.
-    if not 2 <= len(sends) <= 3:
-        raise ValueError('formal timeout requires two or three observed sends')
+    if len(sends) != 3 or len(records[-1]['events']) != 1:
+        raise ValueError('formal timeout requires three sends and one report event')
     begin = records[0]['transitions'][0]
     validate_begin(begin)
     report, event = records[-1]['transitions'][0], records[-1]['events']
@@ -152,10 +194,6 @@ def project_timeout(actual, fixture, scheduler):
         raise ValueError('formal timeout report elapsed')
     # Godot's elapsed is integer milliseconds of `now - start`; bind it to the exact observed times.
     start, deadline = operations[0]['now_us'], operations[0]['now_us'] + TIMEOUT_US
-    if operations[-1]['now_us'] <= deadline:
-        raise ValueError('formal timeout report before the pinned deadline')
-    if any(operation['kind'] == 'poll' and operation['now_us'] > deadline for operation in operations[1:-1]):
-        raise ValueError('formal timeout earlier poll already crossed the deadline')
     if report['elapsed_ms'] != (operations[-1]['now_us'] - start) // 1000:
         raise ValueError('formal timeout report elapsed disagrees with the observed times')
     strict_match(timeout_event, {'kind': 'sync_timeout', 'elapsed_ms': report['elapsed_ms']}, 'formal timeout event')

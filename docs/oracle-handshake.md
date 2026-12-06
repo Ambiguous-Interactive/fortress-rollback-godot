@@ -110,16 +110,23 @@ incompatibility event. The four-row trace must pass TLC. Changing only p1's
 event count from one to zero at step 3 must violate `EventuallyTraceConsumed`.
 
 The `godot-observed-timeout` trace uses `timeout_report_retry`, an ordinary poll
-sequence with no reply: a begin, one retry, then a poll after the one-second
-deadline. Godot reports the timeout and sends its retry inside that poll, so the
-trace starts with a `SendSyncRequest` prefix the pinned `timeout.ndjson` does not
-spell out, takes the pinned `TickTimeout` and `ReportSyncTimeout` rows, and ends
-with the observed retry. `TickTimeout` stands for the deadline crossing: it is
-the only modeled clock, and no send may appear between it and the report. Each
-`sent_request` token maps to a bounded request identity in order, and the elapsed
-milliseconds are recorded in the receipt rather than modeled. The six-row trace
-must pass TLC. Changing only p1's timeout event count from one to zero at the
-report row must violate `EventuallyTraceConsumed`.
+sequence with no reply: a begin, a poll just after the 200ms retry interval, then
+a poll after the one-second deadline. Godot reports the timeout and sends its
+retry inside that last poll, so the trace takes a `SendSyncRequest` prefix the
+pinned `timeout.ndjson` does not spell out, then the pinned `TickTimeout` and
+`ReportSyncTimeout` rows, then the observed retry. `TickTimeout` stands for the
+deadline crossing: it is the only modeled clock, and no send may appear between
+it and the report.
+
+The projection derives the whole transition schedule from the submitted poll
+times and the harness's pinned `retry_interval_us` and `timeout_us` values, and
+requires every observed record to match it. A missing retry, an extra send, an
+early report or a report whose elapsed value disagrees with the begin-to-poll
+time are all rejected before projection. Each send token maps to a bounded
+request identity in order, every request must advertise the first send's config,
+and the elapsed milliseconds are recorded in the receipt rather than modeled.
+The six-row trace must pass TLC. Changing only p1's timeout event count from one
+to zero at the report row must violate `EventuallyTraceConsumed`.
 
 The receipt records every scheduler digest, every trace pair, the reported
 elapsed value, and the pinned checker, model, and TLC digests.
