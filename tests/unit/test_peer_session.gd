@@ -631,8 +631,14 @@ func _confirmed_input_lookup(context: RefCounted) -> void:
 
 
 func _request_mismatch(context: RefCounted) -> void:
-	for field: String in ["fps", "queue_capacity", "roster", "neutral_input"]:
-		_request_mismatch_field(context, field)
+	var reasons: Array[Dictionary] = [
+		{"field": "fps", "ours": 60, "theirs": 61},
+		{"field": "queue_capacity", "ours": 128, "theirs": 256},
+		{"field": "roster", "ours": [_id(0).hex_encode(), _id(1).hex_encode()], "theirs": [_id(1).hex_encode(), _id(0).hex_encode()]},
+		{"field": "neutral_input", "ours": "00000000", "theirs": "01010101"},
+	]
+	for reason: Dictionary in reasons:
+		_request_mismatch_field(context, reason)
 	# Raises are bounded by queue capacity, so the advertised capacity must match the session's.
 	var setup: Dictionary = _build(context, 2, 0, false, 128, false)
 	var config: Config = setup.peers[0]._config.owned_copy()
@@ -644,10 +650,13 @@ func _request_mismatch(context: RefCounted) -> void:
 	)
 
 
-func _request_mismatch_field(context: RefCounted, field: String) -> void:
+func _request_mismatch_field(context: RefCounted, reason: Dictionary) -> void:
+	var field: String = reason.field
 	var mesh: Dictionary = _build(context, 2, 0, false, 128, false)
+	var local: Peer = mesh.peers[0]
+	var remote: Peer = mesh.peers[1]
 	var tokens: Array[PackedByteArray] = [_id(1, 16)]
-	context.equal(mesh.peers[0].begin(0, tokens), I.Code.OK, "begin before incompatible request")
+	context.equal(local.begin(0, tokens), I.Code.OK, "begin before incompatible request")
 	var message: T.Message = T.Message.new()
 	message.kind = T.Kind.SYNC_REQUEST
 	message.sender_id = _id(1)
@@ -660,6 +669,7 @@ func _request_mismatch_field(context: RefCounted, field: String) -> void:
 	match field:
 		"fps":
 			message.config.fps = 61
+			message.config.queue_capacity = 256
 		"queue_capacity":
 			message.config.queue_capacity = 256
 		"roster":
@@ -670,23 +680,35 @@ func _request_mismatch_field(context: RefCounted, field: String) -> void:
 	limits.input_width = 4
 	var packet: T.Result = Codec.encode(message, limits)
 	context.equal(packet.code, T.Code.OK, "encode semantically incompatible but valid request")
-	context.equal(mesh.peers[0].receive(packet.bytes, _id(1), 1), I.Code.OK, "endpoint records request mismatch")
-	context.equal(mesh.peers[0].network_status().state, "terminated", "request mismatch terminates gameplay facade")
-	var report: Dictionary = mesh.peers[0].diagnostics()
+	context.equal(local.receive(packet.bytes, _id(1), 1), I.Code.OK, "endpoint records request mismatch")
+	context.equal(local.network_status().state, "terminated", "request mismatch terminates gameplay facade")
+	var report: Dictionary = local.diagnostics()
 	context.equal(report.failure.get("kind"), "incompatible", "terminal cause captured before an event drain")
 	context.equal(report.failure.get("field"), field, "incompatible field without either negotiated value")
-	mesh.peers[0].drain_events()
-	report = mesh.peers[0].diagnostics()
-	context.equal(report.failure.has("reason"), false, "incompatible report excludes raw negotiation payload")
-	context.equal(report.failure.get("field"), field, "field survives normal event drains")
+	var events: Array[Dictionary] = local.drain_events()
+	context.equal(events.size(), 1, "one public event for %s mismatch" % field)
+	if events.size() == 1:
+		context.equal(events[0].get("kind"), "incompatible", "public incompatibility event for %s" % field)
+		context.equal(events[0].get("peer"), _id(1), "public incompatibility remote ID for %s" % field)
+		context.equal(events[0].get("reason"), reason, "public incompatibility first reason for %s" % field)
+	context.equal(local.drain_events().is_empty(), true, "public drain consumes the incompatibility event")
+	tokens[0] = _id(11, 16)
+	context.equal(remote.begin(2, tokens), I.Code.OK, "compatible remote starts a fresh request")
+	var later_requests: Array[Peer.Packet] = remote.drain_outbox()
+	context.equal(later_requests.size(), 1, "compatible remote sends one encoded request")
+	for request: Peer.Packet in later_requests:
+		context.equal(local.receive(request.bytes, _id(1), 2), I.Code.TERMINATED, "a compatible request cannot reopen the session")
+	context.equal(local.drain_events().is_empty(), true, "terminal peer does not publish another event")
+	report = local.diagnostics()
+	context.equal(report.failure, {"kind": "incompatible", "field": field, "peer_index": 0}, "retained mismatch contains only sanitized diagnostics")
 	report.failure["field"] = "changed"
-	context.equal(mesh.peers[0].diagnostics().failure.get("field"), field, "returned mismatch cannot change retained evidence")
-	context.equal(JSON.stringify(mesh.peers[0].diagnostics()).length() < 8192, true, "mismatch report stays bounded")
-	context.equal(mesh.peers[0].status().reason, Types.Code.PROTOCOL_FAILED, "mismatch reports protocol failure")
-	var stopped: Driver.StepResult = mesh.peers[0].step(1, _inputs(mesh, 0))
+	context.equal(local.diagnostics().failure.get("field"), field, "returned mismatch cannot change retained evidence")
+	context.equal(JSON.stringify(local.diagnostics()).length() < 8192, true, "mismatch report stays bounded")
+	context.equal(local.status().reason, Types.Code.PROTOCOL_FAILED, "mismatch reports protocol failure")
+	var stopped: Driver.StepResult = local.step(2, _inputs(mesh, 0))
 	context.equal(stopped.code, Types.Code.TERMINATED, "failed handshake cannot advance game")
 	context.equal(stopped.reason, Types.Code.PROTOCOL_FAILED, "the stopped peer result keeps the exact cause")
-	context.equal(mesh.peers[0].status().failure_frame, stopped.failure_frame, "the peer result and the session agree on the failing frame")
+	context.equal(local.status().failure_frame, stopped.failure_frame, "the peer result and the session agree on the failing frame")
 
 
 func _low_windows(context: RefCounted) -> void:

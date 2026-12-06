@@ -588,6 +588,27 @@ is silent yields no second event. Encoded requests leave synchronization
 in progress. The replies bring both peers to running and the local peer
 publishes `synchronized`. This scope covers the raw fixed-roster session.
 
+### Raw peer incompatibility
+
+The pinned [P2P dispatcher](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L16754-L16757)
+forwards `IncompatibleSession { addr, reason }`. The
+[Rust endpoint comparison](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L193-L243)
+returns the first mismatch as a typed variant with local and remote values.
+The fixed-roster GDScript peer publishes `incompatible` with a byte ID in
+`peer` and a dictionary containing `field`, `ours` and `theirs` in `reason`.
+Rust's `Fps` corresponds to `fps`. Queue capacity, neutral input and roster
+have GDScript field names and no dedicated Rust reason variants. Byte
+values in the reason are hex strings, including each roster ID.
+
+The [`request_mismatch` case](../../tests/unit/test_peer_session.gd)
+sends four valid encoded request configurations. The FPS case also
+differs in queue capacity and reports FPS first. The other cases report
+queue capacity, roster or neutral input with both values in their original
+orientation. A second drain is empty. The GDScript peer rejects a later
+request as terminal without publishing another event. Its retained
+diagnostics expose the mismatch field and omit the raw values. This scope
+covers the raw GDScript session's event surface.
+
 ### Raw link interruption and resume
 
 The pinned [P2P event translation](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L16522-L16531)
