@@ -63,7 +63,9 @@ Retry and timeout thresholds are tested at equality and **one microsecond after*
 Timeout is emitted once, followed by retry and eventual successful synchronization;
 it is a notification rather than a terminal disconnect. A request at 190ms
 refreshes the reply send timer, suppressing a retry at 201ms and 390ms, then
-allowing it at 390ms plus one microsecond.
+allowing it at 390ms plus one microsecond. `timeout_report_retry` isolates the
+reporting poll: one retry at 200ms, then a poll at 1200ms that reports the
+timeout and sends again in the same call.
 
 Each upstream and Godot process runs twice. Comparison includes every operation,
 ordered emitted handshake packet, application event (including progress counts,
@@ -106,8 +108,21 @@ The sticky mismatch projects to `Failed`, even though the internal phase
 still reads `synchronizing`. The reason values come from the drained
 incompatibility event. The four-row trace must pass TLC. Changing only p1's
 event count from one to zero at step 3 must violate `EventuallyTraceConsumed`.
-The receipt records both scheduler digests, both trace pairs, and the pinned
-checker, model, and TLC digests.
+
+The `godot-observed-timeout` trace uses `timeout_report_retry`, an ordinary poll
+sequence with no reply: a begin, one retry, then a poll after the one-second
+deadline. Godot reports the timeout and sends its retry inside that poll, so the
+trace starts with a `SendSyncRequest` prefix the pinned `timeout.ndjson` does not
+spell out, takes the pinned `TickTimeout` and `ReportSyncTimeout` rows, and ends
+with the observed retry. `TickTimeout` stands for the deadline crossing: it is
+the only modeled clock, and no send may appear between it and the report. Each
+`sent_request` token maps to a bounded request identity in order, and the elapsed
+milliseconds are recorded in the receipt rather than modeled. The six-row trace
+must pass TLC. Changing only p1's timeout event count from one to zero at the
+report row must violate `EventuallyTraceConsumed`.
+
+The receipt records every scheduler digest, every trace pair, the reported
+elapsed value, and the pinned checker, model, and TLC digests.
 
 These projections check single-endpoint paths against the bounded model.
 The second peer's scheduler and handler rows are modeled environment actions.
