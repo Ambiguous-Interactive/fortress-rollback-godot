@@ -1749,3 +1749,45 @@ test('a failed hold keeps completed samples and current proxy state', async () =
   receipt.samples[0].sockets[0].forwarding = 0;
   assert.equal(failure.samples[0].sockets[0].forwarding, 2);
 });
+
+// Value: an initial relay selection cannot hide the first fallback after direct gameplay.
+test('wide mesh keeps first activations and orders the fault even at equal clock readings', () => {
+  const channel = { id: 3, readyState: 'open', addEventListener(_name, deliver) { this.deliver = deliver; } };
+  class Connection {
+    createDataChannel() { return channel; }
+  }
+  const sandbox = vm.createContext({
+    window: { WebSocket: class {} }, RTCPeerConnection: Connection, ArrayBuffer,
+    performance: { now: () => 1, timeOrigin: 1000 },
+  });
+  vm.runInContext(`(${instrumentWideMesh.toString()})(8, false, false, true)`, sandbox);
+  const probe = sandbox.window.fortressWideMesh;
+  const record = (slot, trigger, transport_us) => probe.recordRelayActivation({ local_slot: 2, remote_slot: slot, trigger, transport_us });
+  new Connection().createDataChannel();
+  record(3, 'no_direct_route', 98);
+  const gameplay = new Uint8Array(58);
+  gameplay.set([3, 0], 6);
+  gameplay.set([1, 3, 8], 54);
+  channel.deliver({ data: gameplay.buffer, isTrusted: true });
+  probe.original = channel;
+  probe.recordFault(2, 3, 'close');
+  channel.readyState = 'closed';
+  record(3, 'send_unavailable', 100);
+  record(3, 'receive_silence', 101);
+  record(2, 'send_unavailable', 102);
+  record(8, 'send_unavailable', 102);
+  record(7, 'receive_silence', 103);
+  const trace = JSON.parse(JSON.stringify(probe.routeTrace()));
+  assert.deepEqual(trace, {
+    time_origin_ms: 1000,
+    first_activations: [
+      { local_slot: 2, remote_slot: 3, trigger: 'no_direct_route', transport_us: 98, page_us: 1000, order: 1 },
+      { local_slot: 2, remote_slot: 7, trigger: 'receive_silence', transport_us: 103, page_us: 1000, order: 4 },
+    ],
+    first_after_direct: [
+      { local_slot: 2, remote_slot: 3, trigger: 'send_unavailable', transport_us: 100, page_us: 1000, order: 3,
+        last_gameplay_channel: { id: 1, state: 'closed' } },
+    ],
+    fault: { local_slot: 2, remote_slot: 3, action: 'close', page_us: 1000, order: 2, channel: { id: 1, state: 'open' } },
+  });
+});

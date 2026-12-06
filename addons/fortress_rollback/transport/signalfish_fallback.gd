@@ -209,7 +209,8 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 		if readiness != Code.OK and not _unavailable_since.has(uuid):
 			_unavailable_since[uuid] = now_us
 		if not use_direct or (_unavailable_since.has(uuid) and now_us - int(_unavailable_since[uuid]) >= _options.fallback_after_us):
-			_relay_peers[uuid] = true
+			if not _relay_peers.has(uuid):
+				_activate_relay(uuid, "send_unavailable" if use_direct else "no_direct_route", readiness)
 			_direct_since.erase(uuid)
 		if _relay_peers.has(uuid) and direct_destinations.has(uuid):
 			# A direct head can still be refused and reclaimed before this relay tail.
@@ -337,8 +338,8 @@ func _sync_plan() -> void:
 		_silent_channels.clear()
 		if _revision >= 0:
 			for uuid: String in _membership.roster():
-				if uuid != _membership.local_uuid():
-					_relay_peers[uuid] = true
+				if uuid != _membership.local_uuid() and not _relay_peers.has(uuid):
+					_activate_relay(uuid, "plan_revision")
 		_revision = state.lifetime_revision
 	if not _direct_active and state.route == "mesh":
 		var mesh: Object = _replan_mesh.get_ref()
@@ -358,6 +359,10 @@ func _has_pending(uuid: String) -> bool:
 		if _membership.uuid_for_remote_identity(packet.to) == uuid:
 			return true
 	return false
+
+
+func _activate_relay(uuid: String, _trigger: String, _readiness: int = -1) -> void:
+	_relay_peers[uuid] = true
 
 
 ## Detach the coordinator before releasing its transport objects.
@@ -481,7 +486,7 @@ func _observe_direct_silence(now_us: int) -> void:
 			# The SDK installed a new channel during the receive window.
 			_direct_since.erase(uuid)
 			continue
-		_relay_peers[uuid] = true
+		_activate_relay(uuid, "receive_silence")
 		_silent_channels[uuid] = SilentRoute.new(channel)
 		_unavailable_since.erase(uuid)
 		_direct_since.erase(uuid)
