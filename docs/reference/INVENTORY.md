@@ -570,8 +570,23 @@ four encoded roundtrips. Each peer exposes the first progress event
 while still synchronizing. The final drain has the remaining two
 progress events followed by completion for the same remote. Together
 the progress events report counts 1–3, send counts 2–4, and elapsed
-times of 225, 250 and 275 ms. The next drain is empty. Timeout,
-incompatible settings and hot join have separate scope.
+times of 225, 250 and 275 ms. The next drain is empty.
+
+### Raw peer synchronization timeout
+
+The pinned [P2P dispatcher](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L16738-L16753)
+forwards `SyncTimeout { addr, elapsed_ms }`. The
+[Rust regression](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/sessions/p2p.rs#L82-L123)
+checks the exclusive deadline, one public event and continued synchronization.
+
+The [GDScript case](../../tests/unit/test_peer_session.gd) starts the local
+clock at 100,000 μs and tests timeouts of 37,500 and 37,999 μs. The exact
+deadline yields an empty drain. One microsecond later the public peer
+reports a single `sync_timeout` with the remote byte ID and elapsed
+milliseconds of 37 or 38, respectively. A later poll while the remote
+is silent yields no second event. Encoded requests leave synchronization
+in progress. The replies bring both peers to running and the local peer
+publishes `synchronized`. This scope covers the raw fixed-roster session.
 
 ### Raw link interruption and resume
 
