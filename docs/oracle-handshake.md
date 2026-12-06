@@ -96,9 +96,22 @@ the observed ignored duplicate into an additional decrement and must be rejected
 by TLC at that action. A parser crash or unrelated tool error cannot count as a
 successful negative control.
 
-This projection proves only that the observed single-endpoint path is admitted
-by the bounded model. The second peer's scheduler/handler rows are modeled
-environment actions; they are not a second Godot runtime. The model has two
+The separate `godot-observed-mismatch` trace uses the first two Godot records
+from `reply_num_players`. The emitted request carries two players and the
+scheduled reply carries three, both with four-byte input. The pinned scheduler
+models p2 handling the request and returning the same token with its own
+configuration. Godot's ordered begin, send, and reply records bind p1 to that
+schedule. The matching echo leaves two rounds remaining and accepts no token.
+The sticky mismatch projects to `Failed`, even though the internal phase
+still reads `synchronizing`. The reason values come from the drained
+incompatibility event. The four-row trace must pass TLC. Changing only p1's
+event count from one to zero at step 3 must violate `EventuallyTraceConsumed`.
+The receipt records both scheduler digests, both trace pairs, and the pinned
+checker, model, and TLC digests.
+
+These projections check single-endpoint paths against the bounded model.
+The second peer's scheduler and handler rows are modeled environment actions.
+The model has two
 configuration fields (player count and input width), two successful roundtrips,
 three request identities, and a three-message network. It omits byte layout,
 source/session fencing, most compatibility fields, finite buffer pressure,

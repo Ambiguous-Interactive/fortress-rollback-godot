@@ -109,7 +109,7 @@ def main():
     parser.add_argument('--tlc-jar', type=Path, default=CACHE / 'tla2tools.jar')
     parser.add_argument('--offline', action='store_true')
     parser.add_argument('--formal', choices=('on', 'off'), default='on',
-                        help='run the TLA+ model check on the model_matching scenario; off records'
+                        help='run the TLA+ model checks on matching and mismatching traces; off records'
                              ' formal_skipped for the tier that owns the model evidence elsewhere')
     parser.add_argument('--output', type=Path, default=CACHE / 'results/handshake-oracle')
     args = parser.parse_args()
@@ -160,6 +160,7 @@ def run(args):
     binary = CACHE / 'target/debug/handshake'
     binary_fingerprint = executable_fingerprint(binary)
     evidence = []; formal = None
+    formal_inputs = {}
     duplicate_control = None
     for name, scenario in scenarios(source_revision=source_revision).items():
         submitted = args.output / f'{name}-scenario.json'; submitted.write_text(json.dumps(scenario, indent=2) + '\n')
@@ -183,18 +184,8 @@ def run(args):
         actual_path = args.output / f'{name}-actual.json'; actual_path.write_text(json.dumps(actuals[0], indent=2) + '\n')
         if name == 'model_matching':
             duplicate_control = duplicate_identity_control(actuals[0], expected, args.output)
-        if name == 'model_matching' and formal_on:
-            formal = check_formal(actuals[0], args.output, args.tlc_jar.resolve(), upstream=trees['fortress'], jar_digest=jar_digest)
-            mutant = deepcopy(actuals[0])
-            mutant['records'][0]['transitions'][0].update(remaining=0, state='running')
-            try:
-                check_formal(mutant, args.output, args.tlc_jar.resolve(), upstream=trees['fortress'], jar_digest=jar_digest)
-            except ValueError as error:
-                if 'formal begin' not in str(error):
-                    raise ValueError('formal initial control failed at unrelated boundary') from error
-                formal['invalid_begin_rejected'] = True
-            else:
-                raise ValueError('formal initial control survived')
+        if formal_on and name in ('model_matching', 'reply_num_players'):
+            formal_inputs[name] = (actuals[0], fixture)
         evidence.append({'name': name, 'operations': len(fixture['operations']), 'scenario_sha256': digest(submitted),
                         
                          'upstream_sha256': digest(raw_path), 'Godot_fixture_sha256': digest(fixture_path), 'actual_sha256': digest(actual_path),
@@ -204,6 +195,9 @@ def run(args):
         print(f'{name}: actual upstream/Godot transitions, packets and events match twice', flush=True)
     malformed = malformed_controls(fixture, engine, args.output)
     if formal_on:
+        mismatch, mismatch_fixture = formal_inputs['reply_num_players']
+        formal = check_formal(formal_inputs['model_matching'][0], mismatch, mismatch_fixture, args.output,
+                              args.tlc_jar.resolve(), upstream=trees['fortress'], jar_digest=jar_digest)
         ensure_jar(args.tlc_jar, jar_source, jar_digest)
     require_unchanged('local source inventory', source_hashes, {str(p.relative_to(ROOT)): digest(p) for p in sorted(files)})
     require_unchanged('upstream source inventory', upstream_hashes, upstream_inventory(trees['fortress']))
