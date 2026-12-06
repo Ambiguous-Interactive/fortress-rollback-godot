@@ -96,9 +96,6 @@ def project_mismatch(initial, failure, message, rows):
     return rows, {request_token: request['updates']['network'][0]['token']}
 
 
-TIMEOUT_US = 1000000
-
-
 RETRY_INTERVAL_US = 200000
 TIMEOUT_US = 1000000
 HARNESS = Path(__file__).resolve().parents[2] / 'tests/oracle/handshake_trace.gd'
