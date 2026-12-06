@@ -3030,6 +3030,24 @@
           "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
           "status": "covered"
         },
+        "raw-peer-synchronization-events": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_session.gd::synchronization_events"
+          ],
+          "rationale": "Fixed-roster peers publish ordered handshake progress and completion with the remote identity. A retry distinguishes requests sent from accepted roundtrips, and an injected clock verifies elapsed milliseconds.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#raw-peer-synchronization-events",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            12422,
+            16498
+          ],
+          "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
+          "status": "covered"
+        },
         "sparse-checkpoint-policy": {
           "applicability": "excluded",
           "port_test_ids": [],

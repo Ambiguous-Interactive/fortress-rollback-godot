@@ -33,7 +33,8 @@ func cases() -> PackedStringArray:
 			"scheduled_inputs",
 			"delayed_peers",
 			"raised_frontier",
-			"confirmed_input_lookup"
+			"confirmed_input_lookup",
+			"synchronization_events"
 		]
 	)
 
@@ -73,6 +74,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_raised_frontier(context)
 		"confirmed_input_lookup":
 			_confirmed_input_lookup(context)
+		"synchronization_events":
+			_synchronization_events(context)
 	context.finish()
 
 
@@ -99,7 +102,8 @@ func _build(
 	queue_capacity: int = 128,
 	replay_frames: int = 0,
 	expert: bool = false,
-	delays: Variant = null
+	delays: Variant = null,
+	roundtrips: int = 1
 ) -> Dictionary:
 	# Existing P3 fixtures isolate input/ACK traffic; lifecycle fixtures opt in.
 	if lifecycle_options == null:
@@ -152,7 +156,7 @@ func _build(
 		for owner: int in owners:
 			local.config.roster.append(_id(owner))
 		var handshake: H.Options = H.Options.new()
-		handshake.roundtrips = 1
+		handshake.roundtrips = roundtrips
 		var input: I.Options = I.Options.new()
 		input.max_pending_frames = pending
 		var game: RefCounted = ReentryGame.new(count) if reentry else Game.new(count)
@@ -210,6 +214,48 @@ func _drain(mesh: Dictionary) -> Array[Dictionary]:
 func _deliver(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary]) -> void:
 	for packet: Dictionary in packets:
 		context.equal(mesh.peers[packet.to].receive(packet.bytes, _id(packet.from), mesh.now), I.Code.OK, "deliver encoded packet")
+
+
+# Value: protects=public handshake payload and order; fails_when=peer translation drops a progress field; why_new=endpoint tests precede attribution; seam=none
+func _synchronization_events(context: RefCounted) -> void:
+	var mesh: Dictionary = _build(context, 2, 0, false, 128, false, false, 8, null, 60, 0, null, 128, 0, false, null, 4)
+	for index: int in range(2):
+		var peer: Peer = mesh.peers[index]
+		context.equal(peer.begin(100000, [_id(index, 16)]), I.Code.OK, "start handshake at 100 ms")
+	# Drop the first request from each peer so sends and accepted replies differ.
+	context.equal(_drain(mesh).size(), 2, "one initial request from each peer")
+	for index: int in range(2):
+		var peer: Peer = mesh.peers[index]
+		context.equal(peer.poll(301000, [_id(index + 2, 16)]), I.Code.OK, "retry after 201 ms")
+		context.equal(peer.drain_events(), [], "sending a retry reports no completed roundtrip")
+	for roundtrip: int in range(4):
+		mesh.now = 310000 + 25000 * roundtrip
+		_deliver(context, mesh, _drain(mesh))
+		mesh.now += 15500
+		var replies: Array[Dictionary] = _drain(mesh)
+		context.equal(replies.size(), 2, "one encoded reply from each peer")
+		for packet: Dictionary in replies:
+			var peer: Peer = mesh.peers[packet.to]
+			var next_token: PackedByteArray = _id(4 + 2 * roundtrip + packet.to, 16)
+			context.equal(peer.receive(packet.bytes, _id(packet.from), mesh.now, next_token), I.Code.OK, "accept reply")
+		for index: int in range(2):
+			var peer: Peer = mesh.peers[index]
+			context.equal(peer.network_status().state, "running" if roundtrip == 3 else "synchronizing", "state after roundtrip %d" % (roundtrip + 1))
+			if roundtrip == 0:
+				var first_progress: Array[Dictionary] = [
+					{"kind": "synchronizing", "peer": _id(1 - index), "total": 4, "count": 1, "total_requests_sent": 2, "elapsed_ms": 225},
+				]
+				context.equal(peer.drain_events(), first_progress, "public progress before completion for peer %d" % index)
+	for index: int in range(2):
+		var peer: Peer = mesh.peers[index]
+		var remote: PackedByteArray = _id(1 - index)
+		var expected: Array[Dictionary] = [
+			{"kind": "synchronizing", "peer": remote, "total": 4, "count": 2, "total_requests_sent": 3, "elapsed_ms": 250},
+			{"kind": "synchronizing", "peer": remote, "total": 4, "count": 3, "total_requests_sent": 4, "elapsed_ms": 275},
+			{"kind": "synchronized", "peer": remote},
+		]
+		context.equal(peer.drain_events(), expected, "public synchronization payload and order for peer %d" % index)
+		context.equal(peer.drain_events(), [], "synchronization drain consumes events")
 
 
 func _tick(context: RefCounted, mesh: Dictionary) -> void:
