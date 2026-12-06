@@ -4,7 +4,7 @@ import unittest
 from copy import deepcopy
 from handshake_contract import compare, packet, version, wide, project, raw_negative_controls, strict_match
 from handshake_launch import parse_godot, scenarios
-from handshake_formal import project_timeout, timeout_schedule, validate_begin
+from handshake_formal import bind_verdicts, project_timeout, timeout_schedule, validate_begin
 from source_wire import RECOVERY_REVISION, REVIEWED_REVISION
 
 
@@ -288,6 +288,107 @@ class TimeoutProjectionTests(unittest.TestCase):
             with self.subTest(label), self.assertRaisesRegex(ValueError, 'pinned model clock|twice'):
                 require_harness_constants()
             HARNESS.write_text(original, encoding='utf-8')
+
+
+CASES = {
+    'godot-observed-matching': ('accepted', None),
+    'godot-observed-mismatch': ('accepted', None),
+    'godot-observed-timeout': ('accepted', None),
+    'godot-observed-duplicate-decrement': ('rejected as required', 9),
+    'godot-observed-missing-incompatibility': ('rejected as required', 3),
+    'godot-observed-missing-timeout-event': ('rejected as required', 4),
+}
+
+
+def transcript(order, prefixes=None, dispositions=None):
+    """Render the pinned checker's --verbose output for cases in the given order.
+
+    A case's TLC output prints above its own ``PASS`` line, so the counterexample
+    for ``name`` is exactly the text since the previous verdict line.
+    """
+    prefixes = prefixes or {}
+    dispositions = dispositions or {}
+    lines = []
+    for name in order:
+        if prefixes.get(name):
+            lines.append('Error: The behavior up to this point is:')
+            lines.extend(f'/\\ traceIndex = {index}' for index in prefixes[name])
+        disposition = dispositions.get(name) or CASES.get(name, ('accepted', None))[0]
+        lines.append(f'PASS {name}: {disposition} (4 trace rows, 0.412s)')
+    return '\n'.join(lines) + '\n'
+
+
+def control_prefixes():
+    """Every control's expected counterexample, keyed by verdict name."""
+    return {name: [str(index) for index in range(1, consumed + 1)]
+            for name, (_, consumed) in CASES.items() if consumed is not None}
+
+
+class VerdictBindingTests(unittest.TestCase):
+    """Value: protects=each TLC verdict binds to its own case and consumed prefix;
+    fails_when=a reordered checker or a changed row count lends one control's
+    counterexample to a neighbour; why_new=#706 records the positional slicing as
+    structurally fragile; seam=none."""
+
+    def test_verdicts_are_bound_by_name_not_argument_order(self):
+        order = list(CASES)
+        # Accepted traces run first in the real checker; rotating them behind
+        # the controls is a reorder the old slicing cannot survive.
+        for permutation in (order, list(reversed(order)), order[3:] + order[:3]):
+            with self.subTest(order=permutation):
+                bound = bind_verdicts(transcript(permutation, control_prefixes()), CASES)
+                self.assertEqual(bound['godot-observed-duplicate-decrement'], list(range(1, 10)))
+                self.assertEqual(bound['godot-observed-missing-incompatibility'], [1, 2, 3])
+                self.assertEqual(bound['godot-observed-missing-timeout-event'], [1, 2, 3, 4])
+                for name in ('godot-observed-matching', 'godot-observed-mismatch', 'godot-observed-timeout'):
+                    self.assertIsNone(bound[name])
+
+    def test_prefix_follows_the_mutated_row(self):
+        # An intermediate projection allowed two sends, so the same control then
+        # stopped one row earlier. A literal '1..4' misreports that as a defect.
+        cases = dict(CASES, **{'godot-observed-missing-timeout-event': ('rejected as required', 3)})
+        prefixes = control_prefixes()
+        prefixes['godot-observed-missing-timeout-event'] = ['1', '2', '3']
+        transcript_text = transcript(list(cases), prefixes)
+        self.assertEqual(bind_verdicts(transcript_text, cases)['godot-observed-missing-timeout-event'], [1, 2, 3])
+
+    def test_each_control_fails_closed_when_its_block_is_wrong(self):
+        order = list(CASES)
+        for name in (name for name, (_, step) in CASES.items() if step is not None):
+            prefixes = control_prefixes()
+            prefixes[name] = [str(i) for i in range(1, CASES[name][1])]
+            with self.subTest(truncated=name), self.assertRaisesRegex(ValueError, 'consumed prefix'):
+                bind_verdicts(transcript(order, prefixes), CASES)
+        with self.assertRaisesRegex(ValueError, 'accepted trace .* printed a counterexample'):
+            prefixes = control_prefixes()
+            prefixes['godot-observed-matching'] = ['1']
+            bind_verdicts(transcript(order, prefixes), CASES)
+        with self.assertRaisesRegex(ValueError, 'disposition'):
+            bind_verdicts(transcript(order, control_prefixes(),
+                                     {'godot-observed-missing-incompatibility': 'accepted'}), CASES)
+
+    def test_missing_duplicate_or_unknown_verdict_fails_closed(self):
+        order = list(CASES)
+        prefixes = control_prefixes()
+        for dropped in ('godot-observed-duplicate-decrement', 'godot-observed-missing-incompatibility'):
+            with self.subTest(dropped=dropped), self.assertRaisesRegex(ValueError, 'verdict names'):
+                bind_verdicts(transcript([name for name in order if name != dropped], prefixes), CASES)
+        with self.assertRaisesRegex(ValueError, 'verdict names'):
+            bind_verdicts(transcript(order + ['godot-observed-unsubmitted'], prefixes,
+                                     {'godot-observed-unsubmitted': 'accepted'}), CASES)
+        with self.assertRaisesRegex(ValueError, 'appears twice'):
+            bind_verdicts(transcript(order, prefixes) + transcript(order, prefixes), CASES)
+
+    def test_unrecognized_pass_line_is_not_silently_ignored(self):
+        # Value: protects=every case the checker reports reaches the binder;
+        # fails_when=an extra or malformed verdict hides between complete ones;
+        # why_new=review reproduced a `PASS unexpected: skipped` line passing the gate.
+        transcript_text = transcript(list(CASES), control_prefixes())
+        for extra in ('PASS godot-observed-unexpected: skipped (3 trace rows, 0.100s)',
+                      'PASS godot-observed-unexpected: accepted',
+                      'PASS godot-observed-mismatch: accepted (4 trace rows)'):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, 'unrecognized verdict line'):
+                bind_verdicts(transcript_text + extra + '\n', CASES)
 
 
 if __name__ == '__main__':
