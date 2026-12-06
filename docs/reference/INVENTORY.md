@@ -553,6 +553,26 @@ maps the fixed-roster driver surface on both Godot pins.
 The scoped mapping leaves upstream event production and raw payload parity
 in their owning session audits.
 
+### Raw peer synchronization events
+
+The pinned Rust [endpoint](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2774-L2808)
+reports accepted roundtrips in `count`, the configured roundtrip target
+in `total`, attempts sent so far in `total_requests_sent`, and elapsed
+whole milliseconds in `elapsed_ms`. The final accepted reply emits
+`Synchronized`. The [P2P dispatcher](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L16507-L16537)
+forwards the progress fields and attaches the remote address to both
+events. GDScript uses the same field names and publishes that identity as
+a byte ID in `peer`.
+
+The [`synchronization_events` case](../../tests/unit/test_peer_session.gd)
+drops the first request in each direction, takes one retry, and exchanges
+four encoded roundtrips. Each peer exposes the first progress event
+while still synchronizing. The final drain has the remaining two
+progress events followed by completion for the same remote. Together
+the progress events report counts 1–3, send counts 2–4, and elapsed
+times of 225, 250 and 275 ms. The next drain is empty. Timeout,
+incompatible settings and hot join have separate scope.
+
 ### Raw link interruption and resume
 
 The pinned [P2P event translation](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L16522-L16531)
