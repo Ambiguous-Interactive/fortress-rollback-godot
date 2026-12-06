@@ -213,6 +213,9 @@ class TimeoutProjectionTests(unittest.TestCase):
             'event outside the reporting poll': lambda a, f: a['records'][-2].update(
                 events=[{'kind': 'sync_timeout', 'elapsed_ms': 1200}]),
             'report before the deadline row': lambda a, f: a['records'][-1]['transitions'][0].update(action='send_request'),
+            'reporting poll at the deadline': lambda a, f: f['operations'][-1].update(now_us=1000000),
+            'earlier poll after the deadline': lambda a, f: f['operations'][1].update(now_us=1000001),
+            'begin not at the harness start': lambda a, f: f['operations'][0].update(now_us=1),
             'remnant mismatch config': lambda a, f: a['records'][0]['packets'][0].update(player_count=3),
             'submitted operations disagree': lambda a, f: f['operations'].pop(),
         }
