@@ -55,6 +55,8 @@ from pathlib import Path
 EXPORT_FLAGS = ('--export-release', '--export-debug', '--export-pack', '--export-patch')
 # The kernel releases the lock when its owner dies; this only bounds a wave.
 DEFAULT_TIMEOUT_SECONDS = 600.0
+# A creator's 0644 to 0666 window is microseconds; a stuck mode still fails.
+LOCK_OPEN_RETRY_SECONDS = 1.0
 # The name Godot gives the shared file, and so the stem its lock uses.
 TEMP_FILE = 'tmpproject.binary'
 LOCK_NAME = TEMP_FILE + '.lock'
@@ -96,13 +98,30 @@ def _open_lock(path: Path) -> int:
     file the caller may write. `O_NOFOLLOW` refuses that, and only a regular
     file is accepted. A fresh file is set to `0666` so every exporter on the
     host can open it; an existing file keeps the mode its owner chose.
+
+    The creating process owns the `0644` to `0666` window, so a second account
+    can find the file before it is writable. That open is retried for a moment
+    instead of failing: the owner finishes in microseconds, and a file that
+    stays unreadable still fails with the original error. Retrying is
+    thread-safe, while a process-wide `umask` change around the create would
+    race the exports this module serializes.
     """
-    try:
-        descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o666)
-    except FileExistsError:
-        descriptor = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
-    else:
-        os.fchmod(descriptor, 0o666)
+    options = os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC
+    deadline = time.monotonic() + LOCK_OPEN_RETRY_SECONDS
+    while True:
+        try:
+            descriptor = os.open(path, options | os.O_CREAT | os.O_EXCL, 0o666)
+        except FileExistsError:
+            try:
+                descriptor = os.open(path, options)
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
+                continue
+        else:
+            os.fchmod(descriptor, 0o666)
+        break
     if not stat.S_ISREG(os.fstat(descriptor).st_mode):
         os.close(descriptor)
         raise ValueError(f'the editor export lock is not a regular file: {path}')

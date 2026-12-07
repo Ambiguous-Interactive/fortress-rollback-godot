@@ -184,6 +184,33 @@ class EditorTempTest(unittest.TestCase):
                 pass
         self.assertEqual(target.read_text(), 'do not touch\n')
 
+    def test_a_creator_still_setting_the_mode_is_waited_for(self):
+        """A 0644 window from another account must not fail our export."""
+        path = Path(self.directory.name) / editor_temp.LOCK_NAME
+        path.write_text('{}\n')
+        path.chmod(0o644)
+        previous = editor_temp.LOCK_OPEN_RETRY_SECONDS
+        editor_temp.LOCK_OPEN_RETRY_SECONDS = 0.0
+        try:
+            real_open = os.open
+            calls = []
+
+            def racing_open(target, flags, *arguments, **keywords):
+                # Deny the first existing-file open, as an account whose lock
+                # file is still 0644 would, then let the retry through.
+                calls.append((target, flags))
+                if len(calls) == 2:
+                    raise PermissionError('a creator is still setting 0666')
+                return real_open(target, flags, *arguments, **keywords)
+
+            with mock.patch.object(editor_temp.os, 'open', side_effect=racing_open):
+                editor_temp.LOCK_OPEN_RETRY_SECONDS = 0.5
+                with editor_temp.exclusive(timeout=5.0):
+                    pass
+        finally:
+            editor_temp.LOCK_OPEN_RETRY_SECONDS = previous
+        self.assertGreaterEqual(len(calls), 3, 'the denied open was not retried')
+
     def test_the_lock_ends_with_its_owner(self):
         owner = self.hold_in_subprocess()
         owner.terminate()
