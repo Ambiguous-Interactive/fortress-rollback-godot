@@ -323,14 +323,70 @@ class EditorTempTest(unittest.TestCase):
 
         def capture(command, environment, log, timeout=180, *, cancel=None, pass_fds=()):
             seen['pass_fds'] = tuple(pass_fds)
+            seen['timeout'] = timeout
             return 0, ''
 
         with mock.patch.object(godot_smoke, 'capture', side_effect=capture):
             godot_smoke.run(EXPORT, {}, Path(self.directory.name) / 'export.log')
         self.assertEqual(len(seen['pass_fds']), 1, 'the export lock was not passed to the editor')
+        self.assertLessEqual(seen['timeout'], 180)
+        self.assertGreater(seen['timeout'], 179)
         with mock.patch.object(godot_smoke, 'capture', side_effect=capture):
             godot_smoke.run(['/editor', '--version'], {}, Path(self.directory.name) / 'version.log')
         self.assertEqual(seen['pass_fds'], (), 'a non-export command received a lock descriptor')
+        self.assertEqual(seen['timeout'], 180)
+
+    def test_the_lock_wait_spends_the_command_timeout(self):
+        """A queued export must not outlast the caller's deadline."""
+        seen = []
+        held = threading.Event()
+        released = threading.Event()
+
+        def holder():
+            with editor_temp.exclusive(command=EXPORT):
+                held.set()
+                released.wait(timeout=15)
+
+        def capture(command, environment, log, timeout=180, *, cancel=None, pass_fds=()):
+            seen.append(timeout)
+            return 0, ''
+
+        worker = threading.Thread(target=holder)
+        worker.start()
+        try:
+            self.assertTrue(held.wait(timeout=10))
+            threading.Timer(0.6, released.set).start()
+            with mock.patch.object(godot_smoke, 'capture', side_effect=capture):
+                godot_smoke.run(EXPORT, {}, Path(self.directory.name) / 'export.log', timeout=4.0)
+            self.assertEqual(len(seen), 1, 'the export never ran after the lock freed')
+            self.assertLess(seen[0], 4.0, 'the lock wait was not charged to the command')
+            self.assertGreater(seen[0], 2.0, 'the command lost more time than the lock wait took')
+        finally:
+            released.set()
+            worker.join(timeout=15)
+
+    def test_a_wait_past_the_whole_budget_fails_as_a_command_failure(self):
+        held = threading.Event()
+        released = threading.Event()
+
+        def holder():
+            with editor_temp.exclusive(command=EXPORT):
+                held.set()
+                released.wait(timeout=15)
+
+        def capture(*_arguments, **_keywords):
+            self.fail('the command ran after its budget was spent waiting')
+
+        worker = threading.Thread(target=holder)
+        worker.start()
+        try:
+            self.assertTrue(held.wait(timeout=10))
+            with mock.patch.object(godot_smoke, 'capture', side_effect=capture):
+                with self.assertRaises(editor_temp.ExportLockTimeout):
+                    godot_smoke.run(EXPORT, {}, Path(self.directory.name) / 'export.log', timeout=0.4)
+        finally:
+            released.set()
+            worker.join(timeout=15)
         """The lane's one editor entry point holds the lock for an export."""
         started = threading.Event()
         finished = threading.Event()

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import time
 import zipfile
 
 from fetch import CACHE, ROOT, digest, fetch, load_manifest, prepare_zip
@@ -20,14 +21,18 @@ def run(cmd, environment, log, timeout=180, *, cancel=None):
 
     The pinned editors publish their export configuration through one fixed
     temp file that every process on the machine shares, so two overlapping
-    exports corrupt or fail each other (#674). A wait that runs out raises
-    `editor_temp.ExportLockTimeout`, a `RuntimeError`, so callers that already
-    handle a failed command handle it too. Non-export commands are unaffected
-    and keep their usual parallelism.
+    exports corrupt or fail each other (#674). The lock wait and the command
+    share this one deadline: a queued export cannot outlast the caller's
+    timeout, and a run that spends its budget waiting fails as a command
+    failure. A wait that runs out raises `editor_temp.ExportLockTimeout`, a
+    `RuntimeError`, so callers that already handle a failed command handle it
+    too. Non-export commands are unaffected and keep their usual parallelism.
     """
-    with serialized(cmd, cancel=cancel) as lock:
+    started = time.monotonic()
+    with serialized(cmd, cancel=cancel, timeout=timeout) as lock:
+        remaining = timeout if lock is None else max(0.0, timeout - (time.monotonic() - started))
         descriptors = (lock,) if lock is not None else ()
-        returncode, output = capture(cmd, environment, log, timeout=timeout, cancel=cancel, pass_fds=descriptors)
+        returncode, output = capture(cmd, environment, log, timeout=remaining, cancel=cancel, pass_fds=descriptors)
     if returncode or 'SCRIPT ERROR:' in output or any(line.startswith('ERROR:') for line in output.splitlines()):
         raise RuntimeError(f'Godot/browser command failed: {cmd}; see {log}')
     return output
