@@ -109,6 +109,15 @@ class OutcomeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'expected one final TLC summary'):
             formal_controls.outcome(0, text, 'two-summaries', expected=None)
 
+    def test_the_receipt_reports_distinct_not_generated_states(self):
+        # The three summary fields have the same shape; the receipt must carry
+        # the distinct count, which is the state count the docs cite.
+        text = formal_controls.COMPLETE + '\n'
+        text += '1,234 states generated, 567 distinct states found, 0 states left on queue.\n'
+        parsed = formal_controls.summary(text, 'counts')
+        self.assertEqual(parsed, {'generated': 1234, 'distinct': 567, 'queued': 0})
+        self.assertEqual(formal_controls.outcome(0, text, 'counts', expected=None)['distinct_states'], 567)
+
     def test_a_tool_failure_never_counts_as_a_rejection(self):
         for text in ('Error: Parsing or semantic analysis failed.', 'TLC threw an unexpected exception'):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, 'analyse the pinned module'):
