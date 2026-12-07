@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / '.cache/reference'
 CACHE_CLAIM = 'ownership'
 HELPER_MODULES = ('fetch', 'ownership_schedule', 'web_templates', 'local_ownership', 'replay_download', 'receipt_arguments', 'godot_smoke',
-                  'run', 'owned_process', 'host_capacity', 'browser.webrtc_matrix', 'browser.webrtc_import', 'signalfish_probe', 'engine_path')
+                  'editor_temp', 'run', 'owned_process', 'host_capacity', 'browser.webrtc_matrix', 'browser.webrtc_import', 'signalfish_probe', 'engine_path')
 HELPER_PATHS = {name: 'scripts/reference/' + name.replace('.', '/') + '.py' for name in HELPER_MODULES}
 HELPER_PATHS['host_capacity'] = 'scripts/host_capacity.py'
 

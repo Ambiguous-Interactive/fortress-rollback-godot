@@ -52,6 +52,8 @@
 
 ### Fixed
 
+- Serialize pinned editor exports so two Web exports on one machine cannot share `/tmp/tmpproject.binary`, which could fail one export or copy the other project's settings into its package ([#674](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/674)). [Reference setup](docs/reference/README.md#setup-and-reproduction)
+
 - Fix GDScript WebRTC matches in the online example staying on relay after a brief browser pause. Links return to direct play when the original channel delivers a fresh round trip. [Fallback guide](docs/signalfish-fallback.md#routing-and-limits)
 
 - Refuse SignalFish relay setup when the server's MessagePack limit is too small for the configured packets. [Relay guide](docs/signalfish-relay.md)

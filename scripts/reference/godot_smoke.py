@@ -8,6 +8,7 @@ import shutil
 import zipfile
 
 from fetch import CACHE, ROOT, digest, fetch, load_manifest, prepare_zip
+from editor_temp import serialized
 from receipt_arguments import ReceiptParser
 from run import begin_results, capture
 
@@ -15,7 +16,15 @@ MARKER = 'FORTRESS_BASELINE_SMOKE_OK:78563412'
 
 
 def run(cmd, environment, log, timeout=180, *, cancel=None):
-    returncode, output = capture(cmd, environment, log, timeout=timeout, cancel=cancel)
+    """Run one pinned editor command, one export at a time per machine.
+
+    The pinned editors publish their export configuration through one fixed
+    temp file that is shared by every process on the host, so two exports that
+    overlap corrupt or fail each other (#674). Non-export commands are
+    unaffected and keep their usual parallelism.
+    """
+    with serialized(cmd, cancel=cancel):
+        returncode, output = capture(cmd, environment, log, timeout=timeout, cancel=cancel)
     if returncode or 'SCRIPT ERROR:' in output or any(line.startswith('ERROR:') for line in output.splitlines()):
         raise RuntimeError(f'Godot/browser command failed: {cmd}; see {log}')
     return output
