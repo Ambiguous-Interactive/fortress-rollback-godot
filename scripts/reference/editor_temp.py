@@ -174,13 +174,12 @@ def exclusive(*, command=None, cancel=None, timeout: float = DEFAULT_TIMEOUT_SEC
                 if error.errno not in (errno.EACCES, errno.EAGAIN):
                     raise
             if time.monotonic() >= deadline:
-                # Read the holder at the deadline: the first holder may have
-                # released and a different export may own the lock by now. A
-                # caller that cannot write the record cannot refresh it either,
-                # so it must not present a stale name as the current holder.
-                holder = _holder(path) if writable else 'another account holds it; its record is not writable here'
+                # The record is best-effort. Another account can hold the lock
+                # after refreshing the file read-only, and a read-only waiter
+                # cannot refresh it at all, so name it as the last record
+                # rather than claiming to know the current owner.
                 raise ExportLockTimeout(
-                    f'the editor export temp file stayed held: {holder}. '
+                    f'the editor export temp file stayed held. Last recorded holder: {_holder(path)}. '
                     'Another export runs on this machine; wait for it or stop it.'
                 )
             time.sleep(0.05)

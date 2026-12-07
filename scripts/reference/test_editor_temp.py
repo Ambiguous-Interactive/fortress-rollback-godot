@@ -18,6 +18,7 @@ export publishes, reads and removes `/tmp/tmpproject.binary`
 * a cancellation request stops a waiting export before it starts.
 """
 
+import contextlib
 import os
 from pathlib import Path
 import platform
@@ -187,7 +188,7 @@ class EditorTempTest(unittest.TestCase):
 
         def read_only(target, flags, *arguments, **keywords):
             # A foreign 0400 file: read/write fails the way another account sees it.
-            if target == str(path) and flags & os.O_RDWR == os.O_RDWR:
+            if os.fspath(target) == os.fspath(path) and flags & os.O_RDWR == os.O_RDWR:
                 raise PermissionError(13, 'Permission denied', str(path))
             return real_open(target, flags, *arguments, **keywords)
 
@@ -198,8 +199,8 @@ class EditorTempTest(unittest.TestCase):
         self.assertEqual(path.read_text(), '{"pid": 1, "command": "another account"}\n')
         path.chmod(0o600)
 
-    def test_a_read_only_holder_is_not_named_from_a_stale_record(self):
-        """A caller that cannot refresh the record must not trust it."""
+    def test_a_read_only_holder_is_reported_as_the_last_record(self):
+        """A waiter must not present a stale name as the current owner."""
         path = Path(self.directory.name) / editor_temp.LOCK_NAME
         path.write_text('{"pid": 1, "command": "an export that already finished"}\n')
         path.chmod(0o400)
@@ -208,8 +209,8 @@ class EditorTempTest(unittest.TestCase):
         released = threading.Event()
 
         def read_only(target, flags, *arguments, **keywords):
-            if target == str(path) and flags & os.O_RDWR == os.O_RDWR:
-                raise PermissionError(13, 'Permission denied', str(path))
+            if os.fspath(target) == os.fspath(path) and flags & os.O_RDWR == os.O_RDWR:
+                raise PermissionError(13, 'Permission denied', os.fspath(path))
             return real_open(target, flags, *arguments, **keywords)
 
         def holder():
@@ -227,9 +228,9 @@ class EditorTempTest(unittest.TestCase):
                     with editor_temp.exclusive(timeout=0.3):
                         pass
             message = str(raised.exception)
-            self.assertNotIn('an export that already finished', message,
-                             'a stale record was reported as the current holder')
-            self.assertIn('not writable here', message)
+            # The name is labelled as a record, never as the current owner.
+            self.assertIn('Last recorded holder: process 1 running "an export that already finished"', message)
+            self.assertIn('stayed held', message)
         finally:
             released.set()
             worker.join(timeout=15)
@@ -439,14 +440,40 @@ class EditorTempTest(unittest.TestCase):
 
         worker = threading.Thread(target=holder)
         worker.start()
+        log = Path(self.directory.name) / 'export.log'
         try:
             self.assertTrue(held.wait(timeout=10))
             with mock.patch.object(godot_smoke, 'capture', side_effect=capture):
                 with self.assertRaises(editor_temp.ExportLockTimeout):
-                    godot_smoke.run(EXPORT, {}, Path(self.directory.name) / 'export.log', timeout=0.4)
+                    godot_smoke.run(EXPORT, {}, log, timeout=0.4)
+            # A lock-wait failure leaves evidence in the export log.
+            self.assertIn('LOCK_TIMEOUT', log.read_text())
         finally:
             released.set()
             worker.join(timeout=15)
+
+    def test_an_exhausted_budget_after_the_lock_is_refused(self):
+        """A lock granted at the deadline must not launch the editor."""
+        log = Path(self.directory.name) / 'export.log'
+
+        def capture(*_arguments, **_keywords):
+            self.fail('the editor launched with no budget left')
+
+        real_serialized = editor_temp.serialized
+
+        @contextlib.contextmanager
+        def slow_lock(command, *, cancel=None, timeout=600.0):
+            # Burn the whole budget, then grant the lock.
+            time.sleep(0.3)
+            with real_serialized(command, cancel=cancel, timeout=1.0) as lock:
+                yield lock
+
+        with mock.patch.object(godot_smoke, 'serialized', side_effect=slow_lock), \
+                mock.patch.object(godot_smoke, 'capture', side_effect=capture):
+            with self.assertRaises(RuntimeError) as raised:
+                godot_smoke.run(EXPORT, {}, log, timeout=0.2)
+        self.assertIn('spent waiting for the export lock', str(raised.exception))
+        self.assertIn('LOCK_TIMEOUT', log.read_text())
         """The lane's one editor entry point holds the lock for an export."""
         started = threading.Event()
         finished = threading.Event()

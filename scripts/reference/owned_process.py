@@ -2386,7 +2386,7 @@ def run(command, environment, log, timeout, cwd=None, input_text=None, cancel=No
         owned[TOKEN_VARIABLE] = uuid.uuid4().hex
         try:
             completed = subprocess.run(command, cwd=cwd, env=owned, capture_output=True, text=True, timeout=timeout,
-                                       input=input_text)
+                                       input=input_text, pass_fds=tuple(pass_fds))
         except subprocess.TimeoutExpired as error:
             output = error.output if isinstance(error.output, str) else (error.output or b'').decode('utf-8', errors='replace')
             log.write_text(output + f'\nTIMEOUT: command exceeded {timeout} seconds\n')
@@ -2546,7 +2546,7 @@ def run_split(command, environment, log, timeout, cwd=None, input_text=None, can
         owned[TOKEN_VARIABLE] = uuid.uuid4().hex
         try:
             completed = subprocess.run(command, cwd=cwd, env=owned, capture_output=True, text=True, timeout=timeout,
-                                       input=input_text)
+                                       input=input_text, pass_fds=tuple(pass_fds))
         except subprocess.TimeoutExpired as error:
             output = error.output if isinstance(error.output, str) else (error.output or b'').decode('utf-8', errors='replace')
             log.write_text(output + f'\nTIMEOUT: command exceeded {timeout} seconds\n')
