@@ -83,11 +83,15 @@ class SelectTests(unittest.TestCase):
         gameplay = "addons/fortress_rollback/transport/signalfish_webrtc_connection.gd"
         affected = selection(suites, [gameplay], ROOT)
         hints = "scripts/oracle/fixtures/p2p-schedules.json.gz"
+        recorded = "scripts/oracle/fixtures/matching-actual.json"
         unknown = "scripts/oracle/fixtures/another-schedule.json.gz"
         for changes, expected in (
             ([hints], ("verified_independent_tooling", [])),
+            ([recorded], ("verified_independent_tooling", [])),
             ([gameplay, hints], (affected["reason"], affected["suites"])),
+            ([gameplay, recorded], (affected["reason"], affected["suites"])),
             ([hints, unknown], ("unknown_input", suites)),
+            ([recorded, unknown], ("unknown_input", suites)),
         ):
             with self.subTest(changes=changes):
                 receipt = selection(suites, changes, ROOT)
