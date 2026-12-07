@@ -91,6 +91,9 @@ class OutcomeTests(unittest.TestCase):
 
     def test_positive_companion_must_exhaust_the_graph(self):
         self.assertEqual(formal_controls.outcome(0, log(''), 'ok', expected=None)['returncode'], 0)
+        # The shared fixture is `1,000 states generated, 100 distinct states found`;
+        # the receipt must report 100, not 1,000.
+        self.assertEqual(formal_controls.outcome(0, log(''), 'ok', expected=None)['distinct_states'], 100)
         # The finding: `10 states left on queue` contains the substring `0 states
         # left on queue`, so the queued count must be parsed, not searched for.
         for log_text, code in ((log('', queue=7), 0),
