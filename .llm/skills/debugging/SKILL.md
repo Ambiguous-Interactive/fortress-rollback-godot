@@ -34,6 +34,40 @@ Never say "this should fix it" — verify and prove it.
 | Misprediction storm | Input delay misaccounted, prediction window overrun | Trace one input end-to-end with tick stamps |
 | Works in editor, fails exported | `@export` bypassing constructor, debug-only gates inside sim | Check `OS.is_debug_build()` usage in sim path |
 | Flaky (passes N-1 of N runs) | It is NOT flaky — it is a desync with unseeded entropy somewhere in the test harness | Seeded everything? See [testing](../testing/SKILL.md) |
+| Intermittent, ~1 ms window, real system | A shared OS resource (path, lock, port, temp file) two processes contend on | Read the engine/tool source for the path it picks; widen the window instead of rerunning |
+
+## Widening a Narrow Window
+
+An intermittent failure with a real-system cause is not proved by rerunning it
+and not disproved by one green run. Widen the exact window instead:
+
+1. Find the contended resource from the tool's own source, not from its
+   sandboxing knobs. `TMPDIR` and `XDG_*` are not guarantees; a hardcoded
+   `/tmp` is common.
+2. Confirm with syscalls which path the process actually touches
+   (`strace -f -e trace=openat,renameat,unlinkat`).
+3. Widen only that window with a preload shim that delays the two relevant
+   syscalls and nothing else, or with a test-only seam. Note the measured
+   natural window so the fix's blast radius is stated.
+4. Reproduce the failure on the unmodified path first; then run the same
+   control against the fix. Two arms, one variable.
+
+A same-tree comparison is the cheapest attribution test: when an identical
+tree passed in the preceding group, the failure is environmental and the diff
+is not the cause.
+
+## Mutation-Prove Every Guard
+
+A guard test that passes before and after removing its guard is theater. After
+writing any non-trivial check, delete the guard, rerun the suite, and require
+the named test to fail:
+
+- `KILLED` — the test is load-bearing.
+- `SURVIVED` — the test passes for a different reason; rebuild it.
+
+Two failure shapes to expect: a test that never reaches the seam it names (a
+pre-created fixture hides the creation path), and a test whose setup satisfies
+its own assertion (a holder thread that rewrites the record it then checks).
 
 ## The 3-Strike Rule
 
