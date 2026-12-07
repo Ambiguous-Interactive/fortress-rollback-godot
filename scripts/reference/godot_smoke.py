@@ -5,9 +5,11 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import time
 import zipfile
 
 from fetch import CACHE, ROOT, digest, fetch, load_manifest, prepare_zip
+from editor_temp import ExportLockTimeout, serialized
 from receipt_arguments import ReceiptParser
 from run import begin_results, capture
 
@@ -15,7 +17,32 @@ MARKER = 'FORTRESS_BASELINE_SMOKE_OK:78563412'
 
 
 def run(cmd, environment, log, timeout=180, *, cancel=None):
-    returncode, output = capture(cmd, environment, log, timeout=timeout, cancel=cancel)
+    """Run one pinned editor command, one export at a time.
+
+    The pinned editors publish their export configuration through one fixed
+    temp file that every process on the machine shares, so two overlapping
+    exports corrupt or fail each other (#674). The lock wait and the command
+    share this one deadline: a queued export cannot outlast the caller's
+    timeout, and a run that spends its budget waiting fails as a command
+    failure. A wait that runs out raises `editor_temp.ExportLockTimeout`, a
+    `RuntimeError`, so callers that already handle a failed command handle it
+    too. Non-export commands are unaffected and keep their usual parallelism.
+    """
+    started = time.monotonic()
+    try:
+        with serialized(cmd, cancel=cancel, timeout=timeout) as lock:
+            remaining = timeout if lock is None else max(0.0, timeout - (time.monotonic() - started))
+            if lock is not None and remaining <= 0:
+                log.write_text('COMMAND_STARTED: ' + repr(cmd) + '\n'
+                               f'LOCK_TIMEOUT: the export budget was spent waiting for the export lock\n')
+                raise RuntimeError(f'the export budget was spent waiting for the export lock: {cmd}; see {log}')
+            descriptors = (lock,) if lock is not None else ()
+            returncode, output = capture(cmd, environment, log, timeout=remaining, cancel=cancel, pass_fds=descriptors)
+    except ExportLockTimeout as failure:
+        # The lock wait leaves no command log of its own; record it beside the
+        # other export failures so a stuck lane still has evidence.
+        log.write_text('COMMAND_STARTED: ' + repr(cmd) + '\nLOCK_TIMEOUT: ' + str(failure) + '\n')
+        raise
     if returncode or 'SCRIPT ERROR:' in output or any(line.startswith('ERROR:') for line in output.splitlines()):
         raise RuntimeError(f'Godot/browser command failed: {cmd}; see {log}')
     return output

@@ -64,6 +64,18 @@ local run reports who holds the claim instead of overwriting the first run's
 work. Continuous integration never contends, because every job has its own
 checkout and cache directory.
 
+Pinned editor exports also contend on one path outside every checkout. Godot
+4.7.2 resolves its export configuration file from `OS::get_temp_path()`, which
+is the literal `/tmp` on Unix, so every export on the machine publishes, reads
+and removes `/tmp/tmpproject.binary`. Godot 4.3 uses the per-project
+`XDG_CACHE_HOME` cache directory for the same file. `godot_smoke.run` therefore
+holds an exclusive lock on `/tmp/tmpproject.binary.lock` for every editor
+export and leaves imports, headless runs and browser commands parallel. The
+lock name is derived from the contended file, so every process that shares the
+temp file also shares the lock. The cost is a few seconds of wall time when a
+lane starts two exports together, which is exactly the pair that used to
+corrupt each other ([#674](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/674)).
+
 The repeated-trace test compares real upstream traces internally; the outer
 runner additionally compares test outcome records. Outcome equality alone
 cannot establish byte/state/trace identity. The planted state-divergence test

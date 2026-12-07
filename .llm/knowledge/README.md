@@ -41,6 +41,8 @@ evidence. Facts without evidence do not get in (curation gate).
   copies, per-run build trees, citation semantics, container-layer caches
 - [transport-tooling.md](./transport-tooling.md) — browser SignalFish
   secure-context and development-hosting facts
+- [editor-tooling.md](./editor-tooling.md) — pinned editor export temp-file
+  sharing, per-pin resolution and export serialization
 - [gdscript-runtime.md](./gdscript-runtime.md) — how the GDScript runtime
   reports an aborted function and what the test host must do about it
 - [ci-hosted-runners.md](./ci-hosted-runners.md) — hosted-runner 504-outage
