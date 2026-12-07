@@ -247,17 +247,40 @@ class EditorTempTest(unittest.TestCase):
         self.assertEqual(target.read_text(), 'do not touch\n')
 
     def test_a_creator_that_dies_leaves_no_partial_lock(self):
-        """A crash before publishing must not leave a file other accounts cannot open."""
+        """Kill a creator at the publish boundary; the lock stays usable."""
         path = Path(self.directory.name) / editor_temp.LOCK_NAME
-        # Emulate the old create-then-chmod order being interrupted: a scratch
-        # file exists, but the published name did not appear.
-        staged = Path(self.directory.name) / (editor_temp.LOCK_NAME + '.abcd1234')
-        staged.write_text('')
-        staged.chmod(0o600)
-        with editor_temp.exclusive():
-            self.assertEqual(path.stat().st_mode & 0o777, 0o666)
-        # The stranded scratch file is not the lock and does not block anyone.
-        staged.unlink()
+        # The creator pauses after making its scratch file writable and before
+        # linking it into place, so the kill lands inside the real publish.
+        script = (
+            'import os, sys, time\n'
+            f'sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n'
+            'import editor_temp\n'
+            'real_link = os.link\n'
+            'def paused_link(source, target, *arguments, **keywords):\n'
+            '    print("ready", flush=True)\n'
+            '    time.sleep(30)\n'
+            'os.link = paused_link\n'
+            f'os.environ["FORTRESS_EDITOR_TEMP_DIR"] = {self.directory.name!r}\n'
+            'with editor_temp.exclusive():\n'
+            '    pass\n'
+        )
+        creator = subprocess.Popen([sys.executable, '-c', script], stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(creator.stdout.readline().strip(), 'ready')
+            creator.kill()
+            creator.wait(timeout=10)
+            # The published name never appeared, so no account inherits a
+            # half-made lock; the next export creates a complete one.
+            self.assertFalse(path.exists(), 'a killed creator published a partial lock')
+            with editor_temp.exclusive():
+                self.assertEqual(path.stat().st_mode & 0o777, 0o666)
+        finally:
+            creator.stdout.close()
+            if creator.poll() is None:
+                creator.kill()
+                creator.wait(timeout=10)
+            for scratch in Path(self.directory.name).glob(editor_temp.LOCK_NAME + '.*'):
+                scratch.unlink()
 
     def test_two_processes_never_hold_the_lock_at_once(self):
         """A real cross-process conflict, from an empty directory."""
