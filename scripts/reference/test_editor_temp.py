@@ -19,6 +19,7 @@ export publishes, reads and removes `/tmp/tmpproject.binary`
 
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -68,9 +69,21 @@ class EditorTempTest(unittest.TestCase):
         return process
 
     def test_export_flags_are_recognized(self):
-        for flag in ('--export-release', '--export-debug', '--export-pack'):
+        for flag in ('--export-release', '--export-debug', '--export-pack', '--export-patch'):
             with self.subTest(flag=flag):
                 self.assertTrue(editor_temp.exporting(['/editor', flag, 'Web', '/out']))
+
+    def test_every_pinned_export_flag_is_covered(self):
+        """The pinned editors' own help text names the flags the lock must cover."""
+        for version, expected in (('4.3', {'--export-release', '--export-debug', '--export-pack'}),
+                                  ('4.7.2', {'--export-release', '--export-debug', '--export-pack', '--export-patch'})):
+            editor = Path(__file__).resolve().parents[2] / '.cache/reference/editors' / version / f'Godot_v{version}-stable_linux.arm64'
+            if not editor.is_file():
+                self.skipTest(f'pinned {version} editor is not installed')
+            help_text = subprocess.run([str(editor), '--help'], capture_output=True, text=True, timeout=120).stdout
+            offered = set(re.findall(r'--export-[a-z]+', help_text))
+            self.assertEqual(offered, expected, version)
+            self.assertTrue(offered <= set(editor_temp.EXPORT_FLAGS), f'{version} offers an unlocked export flag')
 
     def test_non_export_commands_are_not_serialized(self):
         for command in (['/editor', '--headless', '--path', '/project'],

@@ -26,10 +26,11 @@ that owns it dies, so a crashed export never blocks the next one. Continuous
 integration runs one job per machine, so the lock is free there unless a lane
 runs several exports at once, which is exactly the collision this removes.
 
-The default lock directory carries the account id, like the host-capacity
-lease. Two accounts on one machine take different locks and can still collide
-on `/tmp/tmpproject.binary`; that case needs a shared directory through
-`FORTRESS_EDITOR_TEMP_DIR` with permissions every exporter can open.
+The lock directory defaults to a per-account path, like the host-capacity
+lease, so one account's exports cannot fail because another account owns a
+lock file it may not open. Two accounts that share `/tmp/tmpproject.binary`
+still need one directory: set `FORTRESS_EDITOR_TEMP_DIR` to an absolute path
+whose mode lets every exporter open it (for example a shared group directory).
 """
 
 from __future__ import annotations
@@ -44,7 +45,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 # Every pinned editor flag that writes the export configuration temp file.
-EXPORT_FLAGS = ('--export-release', '--export-debug', '--export-pack')
+# Godot 4.7.2 adds `--export-patch`, which saves through `save_pack` and so
+# exports the same `project.binary`; 4.3 has no patch export.
+EXPORT_FLAGS = ('--export-release', '--export-debug', '--export-pack', '--export-patch')
 # The kernel releases the lock when its owner dies; this only bounds a wave.
 DEFAULT_TIMEOUT_SECONDS = 600.0
 
