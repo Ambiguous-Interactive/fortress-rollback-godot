@@ -1,0 +1,131 @@
+"""Value: the four registered TLA+ controls stay bound to the inventory and fail closed.
+
+`docs/reference/INVENTORY.md` names each expected-failure configuration and the
+property it must break. The launcher reads that same table. These tests fail
+when the table drifts from the documented inventory, when a control stops
+naming its own counterexample, or when the verdict reader accepts the wrong
+kind of failure.
+"""
+import re
+from pathlib import Path
+import unittest
+
+import formal_controls
+
+ROOT = Path(__file__).resolve().parents[2]
+INVENTORY = ROOT / 'docs/reference/INVENTORY.md'
+REGISTERED = re.compile(r'^\| `([A-Za-z0-9_]+\.cfg)` \| `([A-Za-z0-9_]+)` fails', re.MULTILINE)
+
+
+def inventory_rows():
+    """The documented (config, property) pairs, in order."""
+    return REGISTERED.findall(INVENTORY.read_text(encoding='utf-8'))
+
+
+def documented_property(config):
+    """The property the inventory says this configuration must violate."""
+    return dict(inventory_rows())[config]
+
+
+def log(text, *, complete=True, queue=0):
+    body = text + '\n'
+    if complete:
+        body += formal_controls.COMPLETE + '\n'
+    body += f'1,000 states generated, 100 distinct states found, {queue} states left on queue.\n'
+    return body
+
+
+class RegistryTests(unittest.TestCase):
+    def test_every_documented_control_is_executed_with_its_documented_property(self):
+        rows = inventory_rows()
+        self.assertEqual(len(rows), 4, 'the inventory registers four controls')
+        documented = {config: property_name for config, property_name in rows}
+        executed = {entry['config']: entry['counterexample'] for entry in formal_controls.CONTROLS}
+        self.assertEqual(sorted(executed), sorted(documented), 'a registered control is not executed')
+        for config, property_name in documented.items():
+            self.assertIn(property_name, executed[config], f'{config} no longer requires its documented property')
+
+    def test_every_control_has_a_positive_companion_on_the_same_module(self):
+        for entry in formal_controls.CONTROLS:
+            with self.subTest(config=entry['config']):
+                self.assertNotEqual(entry['positive'], entry['config'])
+                self.assertTrue(entry['positive'].endswith('.cfg'))
+                self.assertTrue(entry['module'].endswith('.tla'))
+
+    def test_registry_covers_each_module_once(self):
+        # Two controls on one module would let a single positive companion cover
+        # both, hiding a neutralized configuration behind its sibling.
+        modules = [entry['module'] for entry in formal_controls.CONTROLS]
+        self.assertEqual(len(modules), len(set(modules)))
+        positives = [entry['positive'] for entry in formal_controls.CONTROLS]
+        self.assertEqual(len(positives), len(set(positives)))
+
+    def test_every_counterexample_names_its_own_violation(self):
+        for entry in formal_controls.CONTROLS:
+            with self.subTest(config=entry['config']):
+                match = re.fullmatch(r'Error: (?:Temporal property|Invariant) (\w+) (?:is|was) violated\.',
+                                     entry['counterexample'])
+                self.assertIsNotNone(match, 'the counterexample is not a violated property line')
+                # The documented inventory names the property itself; require that name to appear.
+                self.assertIn(match[1], documented_property(entry['config']))
+
+
+class OutcomeTests(unittest.TestCase):
+    def test_registered_counterexample_is_required_verbatim(self):
+        expected = formal_controls.CONTROLS[0]['counterexample']
+        self.assertEqual(formal_controls.outcome(13, log(expected), 'ok', expected=expected)['counterexample'], expected)
+        # A violation legitimately halts the search with states still queued.
+        self.assertEqual(formal_controls.outcome(13, log(expected, queue=4), 'ok', expected=expected)['returncode'], 13)
+        for log_text, code in ((log('Error: Temporal property SomethingElse was violated.'), 13),
+                                (log('Error: Parsing or semantic analysis failed.\n' + expected), 13),
+                                # A temporal-property violation must exit 13; exit 0 or 12 is a different verdict.
+                                (log(expected), 0),
+                                (log(expected), 12)):
+            with self.subTest(log=log_text.splitlines()[0], code=code), self.assertRaises(ValueError):
+                formal_controls.outcome(code, log_text, 'bad', expected=expected)
+
+    def test_a_control_that_stops_failing_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'did not report'):
+            formal_controls.outcome(0, log(''), 'fixed-upstream',
+                                    expected='Error: Invariant NoPermanentFalseNegative is violated.')
+
+    def test_positive_companion_must_exhaust_the_graph(self):
+        self.assertEqual(formal_controls.outcome(0, log(''), 'ok', expected=None)['returncode'], 0)
+        # The shared fixture is `1,000 states generated, 100 distinct states found`;
+        # the receipt must report 100, not 1,000.
+        self.assertEqual(formal_controls.outcome(0, log(''), 'ok', expected=None)['distinct_states'], 100)
+        # The finding: `10 states left on queue` contains the substring `0 states
+        # left on queue`, so the queued count must be parsed, not searched for.
+        for log_text, code in ((log('', queue=7), 0),
+                                (log('', queue=10), 0),
+                                (log('Error: Invariant X is violated.'), 12),
+                                (log('Error: Parsing or semantic analysis failed.\n'), 0)):
+            with self.subTest(log=log_text.splitlines()[0], code=code), self.assertRaises(ValueError):
+                formal_controls.outcome(code, log_text, 'bad', expected=None)
+
+    def test_a_repeated_summary_cannot_supply_a_zero(self):
+        # A progress line plus an early-stop summary is not a completed run even
+        # when one of them claims zero queued states.
+        text = formal_controls.COMPLETE + '\n'
+        text += '10 states generated, 4 distinct states found, 3 states left on queue.\n'
+        text += '20 states generated, 9 distinct states found, 0 states left on queue.\n'
+        with self.assertRaisesRegex(ValueError, 'expected one final TLC summary'):
+            formal_controls.outcome(0, text, 'two-summaries', expected=None)
+
+    def test_the_receipt_reports_distinct_not_generated_states(self):
+        # The three summary fields have the same shape; the receipt must carry
+        # the distinct count, which is the state count the docs cite.
+        text = formal_controls.COMPLETE + '\n'
+        text += '1,234 states generated, 567 distinct states found, 0 states left on queue.\n'
+        parsed = formal_controls.summary(text, 'counts')
+        self.assertEqual(parsed, {'generated': 1234, 'distinct': 567, 'queued': 0})
+        self.assertEqual(formal_controls.outcome(0, text, 'counts', expected=None)['distinct_states'], 567)
+
+    def test_a_tool_failure_never_counts_as_a_rejection(self):
+        for text in ('Error: Parsing or semantic analysis failed.', 'TLC threw an unexpected exception'):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, 'analyse the pinned module'):
+                formal_controls.outcome(12, log(text), 'tool', expected=formal_controls.CONTROLS[1]['counterexample'])
+
+
+if __name__ == '__main__':
+    unittest.main()

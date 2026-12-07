@@ -326,6 +326,39 @@ assumes the scripted release and one actual row per slot per turn after release.
 Network transport, indefinite loss and delay changes are outside this bound.
 The pinned TLC trace checks above retain their own configuration.
 
+## Registered upstream controls
+
+`docs/reference/INVENTORY.md#formal-and-allocation-applicability` registers four
+pinned expected-failure configurations. `formal_controls.py` runs each against
+its own module with the reviewed TLC jar and requires the named counterexample:
+
+```sh
+python3 scripts/oracle/formal_controls.py --offline
+```
+
+| Configuration | Required counterexample |
+| --- | --- |
+| `SyncHandshakeV1_HandlersDisabled.cfg` | `Temporal property EventuallyBothSynced was violated.` |
+| `ChecksumBasis_BasisBlind.cfg` | `Invariant NoPermanentFalseNegative is violated.` |
+| `CoordinatedPeerDrop_ImmediateMin.cfg` | `Invariant ConfirmedHistoryImmutable is violated.` |
+| `CoordinatedReadyDigest_ProvisionalCounts.cfg` | `Invariant LockedDigestAuthorized is violated.` |
+
+Each row also runs a passing companion configuration on the same module, because
+a violation legitimately stops the breadth-first search early: only the
+companion proves the jar reached a complete state graph instead of dying during
+analysis. The launcher requires the exact property line, its own TLC exit code
+(12 for an invariant, 13 for a temporal property), no parse or analysis failure,
+and the documented configuration bytes. A control that stops failing fails the
+gate rather than passing silently. The pinned `specs/tla` tree is copied to
+scratch first, so TLC's `_TTrace_` exploration artefacts never touch the
+verified upstream sources.
+
+The check runs in the Nightly model job on both pins, like the other pinned
+model checks. It is not part of `make test-oracle`: that tier is the fast,
+tool-free negative-control run and must not need Java or the verified upstream
+tree. `make formal-controls` runs it on demand, and
+`test_model_executables_stay_out_of_the_fast_tier` pins the split.
+
 ## Remaining requirements
 
 This launcher compares the two actual sync-test implementations. The separate

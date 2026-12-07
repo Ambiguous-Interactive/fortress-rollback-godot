@@ -1,4 +1,4 @@
-.PHONY: replay-probes p2p-probes drop-history-probes handshake-probes spectator-model queue-probes oracle-probes test-oracle
+.PHONY: replay-probes p2p-probes drop-history-probes handshake-probes spectator-model formal-controls queue-probes oracle-probes test-oracle
 .PHONY: hot-path-probes representation-probes lint-source hooks lint-llm test-llm
 .PHONY: test-reference reference-baseline llm-index llm-index-prune pre-commit
 .PHONY: godot-check test-godot test-focus test-changed gate prune prune-apply disk scratch
@@ -78,6 +78,10 @@ handshake-probes:
 ## Pinned upstream SpectatorSession model and its unsafe-mutant control
 spectator-model:
 	$(PY) scripts/oracle/spectator_launch.py --godot $(GODOT)
+
+## The four registered upstream TLA+ controls, each with its named counterexample
+formal-controls:
+	$(PY) scripts/oracle/formal_controls.py --offline
 
 ## Actual pinned upstream replay and production Godot playback
 replay-probes:
