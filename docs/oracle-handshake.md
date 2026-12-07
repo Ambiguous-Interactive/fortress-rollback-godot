@@ -139,9 +139,9 @@ from the mutated row, whichever projection produced that row: a control that
 stops at row `n` prints `traceIndex = 1..n`. A reordered or renamed case, a
 duplicated verdict, an accepted trace that prints a counterexample or claims a
 rejection, or a control that stops on a different row fails the gate instead of
-lending its block to a neighbour. Every line that starts with `PASS ` must be a
-complete verdict, so an extra or malformed line fails the gate instead of
-disappearing from the parsed set.
+lending its block to a neighbour. Every line that starts with `PASS` and a space
+must be a complete verdict, so an extra or malformed line fails the gate instead
+of disappearing from the parsed set.
 
 The prefix check proves the mutation stopped at its declared row; it does not
 read the TLC variable that the mutation changed. A model change that made

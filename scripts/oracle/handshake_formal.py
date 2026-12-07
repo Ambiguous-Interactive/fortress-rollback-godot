@@ -26,7 +26,7 @@ def project_matching(actual, scheduler):
         raise ValueError('model projection unexpected observation count')
     dispositions = ['fresh', 'fresh', 'accepted', 'fresh', 'duplicate', 'accepted', 'not_synchronizing']
     duplicate_step = None
-    for event, step, disposition in zip(observed, mapping, dispositions):
+    for event, step, disposition in zip(observed, mapping, dispositions, strict=True):
         row = rows[step + 1]
         if event['disposition'] != disposition or event['mismatch'] or event['timeout_sent']:
             raise ValueError('model projection unsupported runtime transition')

@@ -31,7 +31,7 @@ records the binding rule.
   complete verdict form made an unrecognized `PASS` line invisible; the review
   caught that an extra case could pass the gate. A prefix match plus a strict
   full-line parse fails closed on both ends.
-- **Derive every boundary, not just the one under discussion.** Only the timeout
+- **Derive every boundary, not just the one in hand.** Only the timeout
   step was derived in the merged change; the duplicate and mismatch steps stayed
   literals. A fresh-context reviewer caught the inconsistency, and the fix now
   takes each step from its own projection. The unit test asserts the duplicate
