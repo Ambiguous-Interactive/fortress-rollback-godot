@@ -1725,8 +1725,8 @@ time.sleep(60)
         real_start = owned_process._start
         started = {}
 
-        def racing_start(command, environment, cwd, input_text):
-            process, token_value = real_start(command, environment, cwd, input_text)
+        def racing_start(command, environment, cwd, input_text, pass_fds=()):
+            process, token_value = real_start(command, environment, cwd, input_text, pass_fds)
             started['process'] = process
             handle.cancel()
             return process, token_value

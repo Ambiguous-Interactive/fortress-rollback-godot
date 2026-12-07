@@ -20,6 +20,7 @@ export publishes, reads and removes `/tmp/tmpproject.binary`
 
 import os
 from pathlib import Path
+import platform
 import re
 import subprocess
 import sys
@@ -76,15 +77,19 @@ class EditorTempTest(unittest.TestCase):
 
     def test_every_pinned_export_flag_is_covered(self):
         """The pinned editors' own help text names the flags the lock must cover."""
+        arch = {'aarch64': 'arm64', 'arm64': 'arm64', 'x86_64': 'x86_64', 'amd64': 'x86_64'}.get(platform.machine().lower())
+        if arch is None:
+            self.skipTest(f'unsupported host architecture: {platform.machine()}')
         for version, expected in (('4.3', {'--export-release', '--export-debug', '--export-pack'}),
                                   ('4.7.2', {'--export-release', '--export-debug', '--export-pack', '--export-patch'})):
-            editor = Path(__file__).resolve().parents[2] / '.cache/reference/editors' / version / f'Godot_v{version}-stable_linux.arm64'
-            if not editor.is_file():
-                self.skipTest(f'pinned {version} editor is not installed')
-            help_text = subprocess.run([str(editor), '--help'], capture_output=True, text=True, timeout=120).stdout
-            offered = set(re.findall(r'--export-[a-z]+', help_text))
-            self.assertEqual(offered, expected, version)
-            self.assertTrue(offered <= set(editor_temp.EXPORT_FLAGS), f'{version} offers an unlocked export flag')
+            with self.subTest(version=version):
+                editor = Path(__file__).resolve().parents[2] / '.cache/reference/editors' / version / f'Godot_v{version}-stable_linux.{arch}'
+                if not editor.is_file():
+                    self.skipTest(f'pinned {version} editor is not installed')
+                help_text = subprocess.run([str(editor), '--help'], capture_output=True, text=True, timeout=120).stdout
+                offered = set(re.findall(r'--export-[a-z]+', help_text))
+                self.assertEqual(offered, expected, version)
+                self.assertTrue(offered <= set(editor_temp.EXPORT_FLAGS), f'{version} offers an unlocked export flag')
 
     def test_non_export_commands_are_not_serialized(self):
         for command in (['/editor', '--headless', '--path', '/project'],
@@ -248,13 +253,70 @@ class EditorTempTest(unittest.TestCase):
             with editor_temp.serialized(EXPORT, cancel=Cancelled()):
                 pass
 
-    def test_the_reference_runner_serializes_exports_and_not_other_runs(self):
+    def test_the_lock_outlives_a_harness_that_dies_with_its_children(self):
+        """The editor child keeps the lock, not only the Python parent.
+
+        A `flock` belongs to the open file description, so passing the
+        descriptor keeps the lock held while the editor still writes. Without
+        the pass-through, the harness dying would release the lock and let a
+        second export overlap a running one.
+        """
+        script = (
+            'import fcntl, os, subprocess, sys, time\n'
+            f'sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n'
+            'import editor_temp\n'
+            f'os.environ["FORTRESS_EDITOR_TEMP_DIR"] = {self.directory.name!r}\n'
+            'with editor_temp.exclusive(command=["--export-release"]) as lock:\n'
+            '    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"],\n'
+            '                             pass_fds=(lock,))\n'
+            '    print(child.pid, flush=True)\n'
+            '    time.sleep(20)\n'
+        )
+        parent = subprocess.Popen([sys.executable, '-c', script], stdout=subprocess.PIPE, text=True)
+        child_pid = None
+        try:
+            child_pid = int(parent.stdout.readline().strip())
+            parent.kill()
+            parent.wait(timeout=10)
+            # The surviving child still owns the lock's open file description.
+            with self.assertRaises(editor_temp.ExportLockTimeout):
+                with editor_temp.exclusive(timeout=0.5):
+                    pass
+        finally:
+            parent.stdout.close()
+            if parent.poll() is None:
+                parent.kill()
+                parent.wait(timeout=10)
+            if child_pid is not None:
+                subprocess.run(['kill', '-9', str(child_pid)], capture_output=True)
+            deadline = time.time() + 10
+            while time.time() < deadline:
+                try:
+                    with editor_temp.exclusive(timeout=0.2):
+                        break
+                except editor_temp.ExportLockTimeout:
+                    time.sleep(0.1)
+
+    def test_the_reference_runner_passes_the_lock_to_the_editor(self):
+        """The lane's runner must hand the held lock to the command it starts."""
+        seen = {}
+
+        def capture(command, environment, log, timeout=180, *, cancel=None, pass_fds=()):
+            seen['pass_fds'] = tuple(pass_fds)
+            return 0, ''
+
+        with mock.patch.object(godot_smoke, 'capture', side_effect=capture):
+            godot_smoke.run(EXPORT, {}, Path(self.directory.name) / 'export.log')
+        self.assertEqual(len(seen['pass_fds']), 1, 'the export lock was not passed to the editor')
+        with mock.patch.object(godot_smoke, 'capture', side_effect=capture):
+            godot_smoke.run(['/editor', '--version'], {}, Path(self.directory.name) / 'version.log')
+        self.assertEqual(seen['pass_fds'], (), 'a non-export command received a lock descriptor')
         """The lane's one editor entry point holds the lock for an export."""
         started = threading.Event()
         finished = threading.Event()
         order = []
 
-        def capture(command, environment, log, timeout=180, *, cancel=None):
+        def capture(command, environment, log, timeout=180, *, cancel=None, pass_fds=()):
             order.append(('enter', editor_temp.exporting(command), ' '.join(command)))
             if editor_temp.exporting(command):
                 started.set()

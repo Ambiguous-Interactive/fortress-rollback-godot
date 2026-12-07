@@ -2034,7 +2034,7 @@ def _drain_after_kill(process):
     return stdout + ''.join(data.decode('utf-8', errors='replace') for data in buffers.values())
 
 
-def _start(command, environment, cwd, input_text=False):
+def _start(command, environment, cwd, input_text=False, pass_fds=()):
     """Start one process in its own session carrying a unique ownership token.
 
     When the platform offers a writable unified cgroup hierarchy, the child
@@ -2043,13 +2043,17 @@ def _start(command, environment, cwd, input_text=False):
     kernel membership instead of the numeric group id. None (a cgroup v1
     host, a read-only or undelegated hierarchy) keeps the boundary-gated
     numeric scans, the documented fallback.
+
+    ``pass_fds`` keeps caller descriptors open in the child, so a lock the
+    child needs outlives this process: ``flock`` ownership belongs to the
+    open file description, which both processes then share.
     """
     owned = dict(environment or os.environ)
     token_value = uuid.uuid4().hex
     owned[TOKEN_VARIABLE] = token_value
     process = subprocess.Popen(command, cwd=cwd, env=owned, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                stdin=subprocess.PIPE if input_text else subprocess.DEVNULL,
-                               text=True, start_new_session=True)
+                               text=True, start_new_session=True, pass_fds=tuple(pass_fds))
     process.owned_cgroup = _claim_cgroup(process.pid, token_value)
     return process, token_value
 
@@ -2360,7 +2364,7 @@ def _abandon_started_run(cancel, process, token_value, log, registration, pinned
     process.poll()
 
 
-def run(command, environment, log, timeout, cwd=None, input_text=None, cancel=None):
+def run(command, environment, log, timeout, cwd=None, input_text=None, cancel=None, pass_fds=()):
     """Run one bounded command whose entire descendant tree stays owned.
 
     The launcher writes the started command, any terminated survivors and a
@@ -2390,7 +2394,7 @@ def run(command, environment, log, timeout, cwd=None, input_text=None, cancel=No
         return completed.returncode, completed.stdout + completed.stderr
     if cancel is not None:
         cancel.refuse_cancelled()
-    process, token_value = _start(command, environment, cwd, input_text is not None)
+    process, token_value = _start(command, environment, cwd, input_text is not None, pass_fds)
     # The run's own leader pin: opened before anything can reap the child or
     # fork inside its group, released only after the run's final sweep
     # (#404). The handle's registration pin is separate — cancel() and the
@@ -2525,7 +2529,7 @@ def _run_pinned(process, token_value, pinned, log, timeout, input_text, cancel):
             _append_log(log, cancel.settle_if_owned(registration))
 
 
-def run_split(command, environment, log, timeout, cwd=None, input_text=None, cancel=None):
+def run_split(command, environment, log, timeout, cwd=None, input_text=None, cancel=None, pass_fds=()):
     """Run one owned command and keep its streams separate for strict callers.
 
     Callers that parse stdout as data and refuse any stderr need the command's
@@ -2550,7 +2554,7 @@ def run_split(command, environment, log, timeout, cwd=None, input_text=None, can
         return completed.returncode, completed.stdout, completed.stderr
     if cancel is not None:
         cancel.refuse_cancelled()
-    process, token_value = _start(command, environment, cwd, input_text is not None)
+    process, token_value = _start(command, environment, cwd, input_text is not None, pass_fds)
     pinned = _pin_leader(process)  # Same run-owned pin the merged runner opens (#404).
     try:
         return _run_split_pinned(process, token_value, pinned, log, timeout, input_text, cancel)

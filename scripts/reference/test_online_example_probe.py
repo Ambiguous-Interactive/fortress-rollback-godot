@@ -571,7 +571,7 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
             executed, observed = run_clean_install(command, {}, Path('owned.log'))
             self.assertEqual(observed, report)
             self.assertEqual(executed, command + ['--quit-after', '60'])
-            capture.assert_called_once_with(executed, {}, Path('owned.log'), timeout=30, cancel=None)
+            capture.assert_called_once_with(executed, {}, Path('owned.log'), timeout=30, cancel=None, pass_fds=())
         for label, output, expected_error in [('early clean quit', '', ValueError),
                                               ('duplicate result', marker + '\n' + marker, ValueError),
                                               ('script failure', 'SCRIPT ERROR: ready failed\n' + marker, RuntimeError)]:

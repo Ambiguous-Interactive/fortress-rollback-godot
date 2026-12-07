@@ -135,6 +135,12 @@ def _publish_lock(path: Path, options: int) -> int:
 def exclusive(*, command=None, cancel=None, timeout: float = DEFAULT_TIMEOUT_SECONDS):
     """Hold the one editor-export temp file for the whole call.
 
+    Yields the lock descriptor. Passing it to the editor child keeps the lock
+    held until every process that can write the shared file exits, because a
+    `flock` belongs to the open file description both processes share. Without
+    that, a harness that dies would release the lock while its editor keeps
+    writing.
+
     Raises `ExportLockTimeout` when the wait budget runs out; that type is a
     `RuntimeError`, so a caller already handling a failed command handles it
     too.
@@ -144,7 +150,6 @@ def exclusive(*, command=None, cancel=None, timeout: float = DEFAULT_TIMEOUT_SEC
     path = directory / LOCK_NAME
     descriptor = _open_lock(path)
     handle = os.fdopen(descriptor, 'r+')
-    held_by: str | None = None
     deadline = time.monotonic() + max(0.0, timeout)
     try:
         while True:
@@ -156,30 +161,35 @@ def exclusive(*, command=None, cancel=None, timeout: float = DEFAULT_TIMEOUT_SEC
             except OSError as error:
                 if error.errno not in (errno.EACCES, errno.EAGAIN):
                     raise
-            held_by = held_by or _holder(path)
             if time.monotonic() >= deadline:
+                # Read the holder at the deadline: the first holder may have
+                # released and a different export may own the lock by now.
                 raise ExportLockTimeout(
-                    f'the editor export temp file stayed held: {held_by}. '
+                    f'the editor export temp file stayed held: {_holder(path)}. '
                     'Another export runs on this machine; wait for it or stop it.'
                 )
             time.sleep(0.05)
-        # Record after the lock is held and before yield, so a waiter that
-        # reads during the write never sees an empty file for long.
+        # Record after the lock is held and before the caller runs, so a waiter
+        # that reads during the write never sees an empty file for long.
         recorded = ' '.join(command) if command else ' '.join(sys.argv)
         handle.seek(0)
         handle.truncate()
         handle.write(json.dumps({'pid': os.getpid(), 'command': recorded}, sort_keys=True) + '\n')
         handle.flush()
-        yield
+        yield handle.fileno()
     finally:
         handle.close()
 
 
 @contextmanager
 def serialized(command, *, cancel=None, timeout: float = DEFAULT_TIMEOUT_SECONDS):
-    """Serialize only the commands that write the shared export temp file."""
+    """Serialize only the commands that write the shared export temp file.
+
+    Yields the held lock descriptor for an export and `None` otherwise, so the
+    caller can pass it to the child it starts.
+    """
     if not exporting(command):
-        yield
+        yield None
         return
-    with exclusive(command=command, cancel=cancel, timeout=timeout):
-        yield
+    with exclusive(command=command, cancel=cancel, timeout=timeout) as lock:
+        yield lock

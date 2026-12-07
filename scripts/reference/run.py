@@ -47,7 +47,7 @@ def captured_text(value):
 
 import owned_process
 
-def capture(cmd, environment, log, timeout, cwd=None, cancel=None):
+def capture(cmd, environment, log, timeout, cwd=None, cancel=None, pass_fds=()):
     """Run one bounded command whose whole descendant tree stays owned.
 
     owned_process.run keeps the started command, any terminated survivors and
@@ -55,10 +55,13 @@ def capture(cmd, environment, log, timeout, cwd=None, cancel=None):
     matches the previous subprocess.run shape, so every deadline caller behaves
     the same. A cancel handle stops the run from outside its call and raises
     owned_process.Cancelled once the tree is verified gone.
+
+    ``pass_fds`` keeps caller descriptors open in the child, so a lock the
+    child's own work depends on survives this process (#674).
     """
     log.write_text('COMMAND_STARTED: ' + repr(cmd) + '\n')
     try:
-        returncode, output = owned_process.run(cmd, environment, log, timeout, cwd, cancel=cancel)
+        returncode, output = owned_process.run(cmd, environment, log, timeout, cwd, cancel=cancel, pass_fds=pass_fds)
     except OSError as error:
         log.write_text(f'TOOL_FAILURE: {error}\n')
         raise

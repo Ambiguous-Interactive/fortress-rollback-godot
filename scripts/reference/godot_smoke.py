@@ -25,8 +25,9 @@ def run(cmd, environment, log, timeout=180, *, cancel=None):
     handle a failed command handle it too. Non-export commands are unaffected
     and keep their usual parallelism.
     """
-    with serialized(cmd, cancel=cancel):
-        returncode, output = capture(cmd, environment, log, timeout=timeout, cancel=cancel)
+    with serialized(cmd, cancel=cancel) as lock:
+        descriptors = (lock,) if lock is not None else ()
+        returncode, output = capture(cmd, environment, log, timeout=timeout, cancel=cancel, pass_fds=descriptors)
     if returncode or 'SCRIPT ERROR:' in output or any(line.startswith('ERROR:') for line in output.splitlines()):
         raise RuntimeError(f'Godot/browser command failed: {cmd}; see {log}')
     return output
