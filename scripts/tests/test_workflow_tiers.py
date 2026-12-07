@@ -455,7 +455,12 @@ xvfb-run() {
         # both pins; the inventory registers them, so a removal is a lost gate.
         models = '\n'.join(job_blocks(text)['models'])
         self.assertIn('scripts/oracle/formal_controls.py', models)
-        self.assertIn('nightly-formal-controls-${{ matrix.version }}', models)        # Nightly runs the formal model check (default on); the flag that skips it
+        self.assertIn('nightly-formal-controls-${{ matrix.version }}', models)
+        # The results directory uploads with `if: always()`; a failed run must not
+        # publish a receipt left by an earlier one, and a launcher that loses the
+        # output lock cannot invalidate it itself.
+        step = models.split('      - name: Reproduce the four registered upstream TLA+ controls', 1)[1].split('      - name: ', 1)[0]
+        self.assertLess(step.index('rm -f'), step.index('scripts/oracle/formal_controls.py'))        # Nightly runs the formal model check (default on); the flag that skips it
         # must never appear in the nightly invocation.
         self.assertNotIn('--formal off', text)
         for name, block in job_blocks(text).items():
