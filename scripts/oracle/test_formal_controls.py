@@ -67,6 +67,24 @@ class RegistryTests(unittest.TestCase):
         positives = [entry['positive'] for entry in formal_controls.CONTROLS]
         self.assertEqual(len(positives), len(set(positives)))
 
+    def test_the_completion_line_is_matched_not_quoted(self):
+        # Finding: substring membership read a counterexample dump that quotes the
+        # sentence as a verified run (false negative), and a quoted copy in a
+        # negative log as a contradiction (false positive). Match the whole line.
+        expected = formal_controls.CONTROLS[0]['counterexample']
+        quoted = '  trace_value = "Model checking completed. No error has been found."'
+        # A legitimate negative log whose dump merely quotes the sentence.
+        self.assertEqual(formal_controls.outcome(13, log(expected + '\n' + quoted, queue=7),
+                                                 'quoted', expected=expected)['returncode'], 13)
+        # A companion whose dump quotes it has still not verified.
+        with self.assertRaisesRegex(ValueError, 'positive companion did not verify'):
+            formal_controls.outcome(0, log(quoted), 'quoted-companion', expected=None)
+
+    def test_a_negative_log_cannot_also_verify(self):
+        expected = formal_controls.CONTROLS[0]['counterexample']
+        with self.assertRaisesRegex(ValueError, 'reported a counterexample and a clean completion'):
+            formal_controls.outcome(13, log(expected, complete=True, queue=7), 'contradiction', expected=expected)
+
     def test_a_contradictory_violation_category_is_rejected(self):
         # The registered control is a temporal property. A transcript that names
         # the same property as an *invariant* must not satisfy it, even though a

@@ -43,6 +43,10 @@ CONTROLS = (
 )
 
 COMPLETE = 'Model checking completed. No error has been found.'
+# TLC prints the completion line at column zero. Matching the whole line keeps a
+# counterexample dump that merely quotes the sentence from reading as a verified
+# run, and keeps such a dump from rejecting a legitimate negative log.
+COMPLETION = re.compile(r'^Model checking completed\. No error has been found\.$', re.MULTILINE)
 SUMMARY = re.compile(r'^([0-9][0-9,]*) states generated, ([0-9][0-9,]*) distinct states found, ([0-9][0-9,]*) states left on queue\.$',
                      re.MULTILINE)
 VIOLATION = re.compile(r'^(Error: (?:Temporal property|Invariant) \w+ (?:is|was) violated\.)$', re.MULTILINE)
@@ -81,14 +85,14 @@ def outcome(returncode, log, label, *, expected):
         raise ValueError(f'{label}: TLC failed to analyse the pinned module')
     violations = VIOLATION.findall(log)
     if expected is None:
-        if returncode != 0 or COMPLETE not in log:
+        if returncode != 0 or not COMPLETION.search(log):
             raise ValueError(f'{label}: positive companion did not verify')
         if violations:
             raise ValueError(f'{label}: positive companion reported a violation: {violations}')
         if summary(log, label)['queued'] != 0:
             raise ValueError(f'{label}: positive companion did not exhaust the state graph')
     else:
-        if COMPLETE in log:
+        if COMPLETION.search(log):
             raise ValueError(f'{label}: reported a counterexample and a clean completion')
         # Compare the whole violation line, not only the property name: the
         # category (invariant versus temporal property) and `is` versus `was`
