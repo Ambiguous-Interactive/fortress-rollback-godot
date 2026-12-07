@@ -80,6 +80,25 @@ def _holder(path: Path) -> str:
     return f"process {record.get('pid', 'unknown')} running \"{record.get('command', 'unknown command')}\""
 
 
+def _claim_lock_file(path: Path) -> None:
+    """Create the lock file readable and writable by every exporter.
+
+    The usual umask makes a new file `0644`, which is unwritable for another
+    account that shares `FORTRESS_EDITOR_TEMP_DIR`. A fresh file is opened
+    exclusively and then set to `0666`, so every configured exporter can open
+    it. An existing file's mode is left alone: its owner already chose those
+    permissions, and a silent chmod would surprise a shared installation.
+    """
+    try:
+        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o666)
+    except FileExistsError:
+        return
+    try:
+        os.fchmod(descriptor, 0o666)
+    finally:
+        os.close(descriptor)
+
+
 @contextmanager
 def exclusive(*, command=None, cancel=None, timeout: float = DEFAULT_TIMEOUT_SECONDS):
     """Hold the one editor-export temp file for the whole call.
@@ -91,6 +110,7 @@ def exclusive(*, command=None, cancel=None, timeout: float = DEFAULT_TIMEOUT_SEC
     directory = _lock_directory()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / 'export.lock'
+    _claim_lock_file(path)
     handle = path.open('a+')
     held_by: str | None = None
     deadline = time.monotonic() + max(0.0, timeout)

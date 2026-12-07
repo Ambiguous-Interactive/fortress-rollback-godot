@@ -14,6 +14,7 @@ export publishes, reads and removes `/tmp/tmpproject.binary`
 * a wait that runs out is a command failure, not a setup error;
 * the default directory is scoped to one account, and a shared directory needs
   an absolute path;
+* a fresh shared lock file is writable by every exporter, not `0644`;
 * a cancellation request stops a waiting export before it starts.
 """
 
@@ -154,6 +155,20 @@ class EditorTempTest(unittest.TestCase):
                 os.environ['FORTRESS_EDITOR_TEMP_DIR'] = value
                 with self.assertRaises(ValueError):
                     editor_temp._lock_directory()
+
+    def test_a_fresh_shared_lock_file_is_writable_by_every_exporter(self):
+        """Another account must be able to open the file, not fail on 0644."""
+        with editor_temp.exclusive():
+            path = Path(self.directory.name) / 'export.lock'
+            mode = path.stat().st_mode & 0o777
+            self.assertEqual(mode & 0o222, 0o222, f'lock file is {oct(mode)}')
+
+    def test_an_existing_lock_file_keeps_its_mode(self):
+        path = Path(self.directory.name) / 'export.lock'
+        path.write_text('{}\n')
+        path.chmod(0o600)
+        with editor_temp.exclusive():
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_the_lock_ends_with_its_owner(self):
         owner = self.hold_in_subprocess()
