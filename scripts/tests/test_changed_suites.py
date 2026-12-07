@@ -7,7 +7,7 @@ from unittest import mock
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from changed_suites import ROOT, changed_files, from_base, previous_class_names, select, selection  # noqa: E402
+from changed_suites import ROOT, changed_files, from_base, independent_tool, previous_class_names, select, selection  # noqa: E402
 
 from git_test_environment import fixture_environment  # noqa: E402
 from run_godot_tests import discover  # noqa: E402
@@ -83,15 +83,34 @@ class SelectTests(unittest.TestCase):
         gameplay = "addons/fortress_rollback/transport/signalfish_webrtc_connection.gd"
         affected = selection(suites, [gameplay], ROOT)
         hints = "scripts/oracle/fixtures/p2p-schedules.json.gz"
+        recorded = "scripts/oracle/fixtures/matching-actual.json"
         unknown = "scripts/oracle/fixtures/another-schedule.json.gz"
         for changes, expected in (
             ([hints], ("verified_independent_tooling", [])),
+            ([recorded], ("verified_independent_tooling", [])),
             ([gameplay, hints], (affected["reason"], affected["suites"])),
+            ([gameplay, recorded], (affected["reason"], affected["suites"])),
             ([hints, unknown], ("unknown_input", suites)),
+            ([recorded, unknown], ("unknown_input", suites)),
         ):
             with self.subTest(changes=changes):
                 receipt = selection(suites, changes, ROOT)
                 self.assertEqual((receipt["reason"], receipt["suites"]), expected, receipt.get("path"))
+
+    # Value: protects=every oracle fixture's consumer runs somewhere in the gate;
+    # fails_when=an allowlisted fixture skips unit selection but no controls job runs;
+    # why_new=review flagged that a fixture edit selected no suite; seam=workflow
+    def test_allowlisted_fixtures_are_covered_by_the_oracle_controls(self):
+        from pathlib import Path
+        gate = (Path(__file__).resolve().parents[2] / '.github/workflows/gate.yml').read_text(encoding='utf-8')
+        self.assertIn('family: [reference, oracle]', gate)
+        self.assertIn('make test-${{ matrix.family }}', gate)
+        self.assertIn('scripts=true', gate)
+        for fixture in ('scripts/oracle/fixtures/matching-actual.json', 'scripts/oracle/fixtures/p2p-schedules.json.gz'):
+            with self.subTest(fixture=fixture):
+                self.assertTrue(independent_tool(fixture))
+                receipt = selection(discover("unit", ROOT), [fixture], ROOT)
+                self.assertEqual(receipt["reason"], "verified_independent_tooling", receipt)
 
     # Value: protects=Markdown data consumers; fails_when=changes are skipped or run all; why_new=no file-lifecycle cases for docs; seam=none
     def test_document_selection_keeps_consumers_on_add_delete_and_rename(self):

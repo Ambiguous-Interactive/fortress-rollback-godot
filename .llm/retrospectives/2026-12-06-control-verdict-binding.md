@@ -31,14 +31,25 @@ records the binding rule.
   complete verdict form made an unrecognized `PASS` line invisible; the review
   caught that an extra case could pass the gate. A prefix match plus a strict
   full-line parse fails closed on both ends.
-- **A check that skips a case is not a check.** The duplicate control was in the
-  receipt but out of the assertion, so a surviving mutant was invisible. Enumerate
-  the submitted set and require a verdict for each member.
-- **Derive an expected prefix from the mutation.** A literal encodes one
-  schedule; the mutated row is the schedule's own statement.
-- **Close the follow-up race.** The 703 session merged with an unmerged local
-  improvement. Opening #706 at that point kept the work traceable instead of
-  losing it, and this session consumed that issue.
+- **Derive every boundary, not just the one in hand.** Only the timeout
+  step was derived in the merged change; the duplicate and mismatch steps stayed
+  literals. A fresh-context reviewer caught the inconsistency, and the fix now
+  takes each step from its own projection. The unit test asserts the duplicate
+  step tracks the projection instead of a constant.
+- **A checked outcome needs a test for both polarity directions.** The suite
+  flipped a control to `accepted` but never flipped a declared-accepted trace to
+  `rejected`, so deleting half the disposition check survived. Add the inversion
+  case whenever a check has two directions.
+- **Bind the bytes a value came from.** The receipt carried derived prefixes but
+  not the transcript digest they were parsed from, so they could not be
+  re-audited. Digest the transcript like every other formal artifact.
+- **Advisory means verify, not accept.** Two review claims did not reproduce: the
+  set-only and last-index-only prefix mutants were already killed, and the real
+  transcript has no indented `traceIndex` line. A claimed surviving mutant must
+  be re-run before it becomes work.
+- **The adversarial review can arrive after the merge.** This one returned
+  shortly after the squash landed. Treat late findings as a follow-up PR against
+  `main` rather than reopening the merged slice.
 
 Remaining wide-room investigation: [#685](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/685),
 still waiting on a scheduled Nightly whose eight-seat healthy room completes.
