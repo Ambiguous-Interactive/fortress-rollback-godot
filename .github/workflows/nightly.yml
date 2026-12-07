@@ -371,7 +371,13 @@ jobs:
         # Each registered expected-failure configuration must print its own
         # named counterexample, with a positive companion proving the module
         # still exhausts its state graph on this runner.
+        #
+        # The results directory is uploaded with `if: always()`, so a failed step
+        # must not publish a `receipt.json` left by an earlier run. A launcher
+        # that loses the output lock cannot invalidate it itself; remove it here
+        # first, so the upload carries either a real receipt or none.
         run: |
+          rm -f ".cache/reference/results/nightly-formal-controls-${{ matrix.version }}/receipt.json"
           python3 scripts/oracle/formal_controls.py --offline \
             --output ".cache/reference/results/nightly-formal-controls-${{ matrix.version }}"
       - name: Verify the pinned handshake formal model

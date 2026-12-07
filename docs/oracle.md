@@ -346,15 +346,21 @@ python3 scripts/oracle/formal_controls.py --offline
 Each row also runs a passing companion configuration on the same module, because
 a violation legitimately stops the breadth-first search early: only the
 companion proves the jar reached a complete state graph instead of dying during
-analysis. The launcher requires the registered property to be the run's only
-violation line, at column zero, with its own TLC exit code (12 for an invariant,
-13 for a temporal property), and no parse, analysis or clean-completion line.
-A requirement that merely has to appear somewhere would let a second, unrelated
-failure — or the expected text quoted inside another case's counterexample dump —
-satisfy it. Every registered module and configuration must also match the
-reviewed digest in `docs/reference/parity-ledger.json#inventory.files`; a
-neutralized `FIX_MODE` that still fails its property would otherwise pass. A
-control that stops failing fails the gate rather than passing silently. The
+analysis. A companion that reaches no states at all (an unsatisfiable `Init`
+prints a normal clean completion over zero states) is rejected as vacuous rather
+than counted as exhausted. The launcher requires the registered property to be
+the run's only violation line, at column zero, with its own TLC exit code (12 for
+an invariant, 13 for a temporal property), and no parse, analysis or
+clean-completion line. A requirement that merely has to appear somewhere would
+let a second, unrelated failure — or the expected text quoted inside another
+case's counterexample dump — satisfy it. Every registered module and
+configuration must also match the reviewed digest in
+`docs/reference/parity-ledger.json#inventory.files`; a neutralized `FIX_MODE`
+that still fails its property would otherwise pass. That binding catches an
+accidental or lone edit, not a change that rewrites the ledger in the same
+commit: the ledger is a reviewed, tracked file like any other, so co-editing it
+is a diff a reviewer sees, not a gate. A control that stops failing fails the
+gate rather than passing silently. The
 pinned `specs/tla` tree is copied to scratch first, so TLC's `_TTrace_`
 exploration artefacts never touch the verified upstream sources.
 

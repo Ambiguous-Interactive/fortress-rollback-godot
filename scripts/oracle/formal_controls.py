@@ -47,7 +47,7 @@ COMPLETE = 'Model checking completed. No error has been found.'
 # counterexample dump that merely quotes the sentence from reading as a verified
 # run, and keeps such a dump from rejecting a legitimate negative log.
 COMPLETION = re.compile(r'^Model checking completed\. No error has been found\.$', re.MULTILINE)
-SUMMARY = re.compile(r'^([0-9][0-9,]*) states generated, ([0-9][0-9,]*) distinct states found, ([0-9][0-9,]*) states left on queue\.$',
+SUMMARY = re.compile(r'^([0-9][0-9,]*) states generated, ([0-9][0-9,]*) distinct states found, ([0-9][0-9,]*) states left on queue\.\s*$',
                      re.MULTILINE)
 VIOLATION = re.compile(r'^(Error: (?:Temporal property|Invariant) \w+ (?:is|was) violated\.)$', re.MULTILINE)
 
@@ -89,8 +89,14 @@ def outcome(returncode, log, label, *, expected):
             raise ValueError(f'{label}: positive companion did not verify')
         if violations:
             raise ValueError(f'{label}: positive companion reported a violation: {violations}')
-        if summary(log, label)['queued'] != 0:
+        counts = summary(log, label)
+        if counts['queued'] != 0:
             raise ValueError(f'{label}: positive companion did not exhaust the state graph')
+        # An unsatisfiable `Init` produces a clean run over zero states, which TLC
+        # reports as `0 states generated ... 0 states left on queue`. That is a
+        # vacuous companion, not evidence that the model is exercisable.
+        if counts['distinct'] == 0:
+            raise ValueError(f'{label}: positive companion explored no states')
     else:
         if COMPLETION.search(log):
             raise ValueError(f'{label}: reported a counterexample and a clean completion')
@@ -108,10 +114,16 @@ def outcome(returncode, log, label, *, expected):
 
 
 def run_tlc(jar, directory, spec, config):
-    """Run TLC once, returning its transcript; the caller records the digest."""
+    """Run TLC once, returning its transcript; the caller records the digest.
+
+    Each run gets its own metadir. The companion and the control share a module
+    and neither run's state directory is cleaned, so a shared metadir would let
+    the control's independence from the companion rest on TLC's internal
+    directory naming rather than on this launcher.
+    """
     command = ['java', '-XX:+UseParallelGC', '-jar', str(jar.resolve()), '-config', str(config.resolve()),
                '-workers', 'auto', '-deadlock', '-lncheck', 'final',
-               '-metadir', str((directory / 'states').resolve()), str(spec.resolve())]
+               '-metadir', str((directory / (config.stem + '-states')).resolve()), str(spec.resolve())]
     with (directory / 'tlc.log').open('wb') as stream:
         stream.write(f'COMMAND_STARTED: {command!r}\n'.encode('utf-8'))
         stream.flush()

@@ -85,6 +85,45 @@ class RegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'reported a counterexample and a clean completion'):
             formal_controls.outcome(13, log(expected, complete=True, queue=7), 'contradiction', expected=expected)
 
+    def test_a_vacuous_companion_is_rejected(self):
+        # F1: an unsatisfiable `Init` produces TLC's normal clean completion over
+        # zero states (`0 states generated ... 0 states left on queue`), which the
+        # queued check alone accepted as "exhausted".
+        vacuous = (formal_controls.COMPLETE + '\n'
+                   'Finished computing initial states: 0 distinct states generated at 2026-12-07 05:05:55.\n'
+                   '0 states generated, 0 distinct states found, 0 states left on queue.\n')
+        with self.assertRaisesRegex(ValueError, 'explored no states'):
+            formal_controls.outcome(0, vacuous, 'vacuous', expected=None)
+
+    def test_a_trailing_space_summary_is_accepted(self):
+        # F6: the pinned jar prints no trailing space today, but a point release
+        # that adds one must not fail an otherwise clean run for no semantics.
+        text = formal_controls.COMPLETE + '\n'
+        text += '1,000 states generated, 100 distinct states found, 0 states left on queue. \n'
+        self.assertEqual(formal_controls.outcome(0, text, 'spacing', expected=None)['distinct_states'], 100)
+
+    def test_each_run_gets_its_own_metadir(self):
+        # F5: sharing one metadir between a companion and its control made the
+        # "negative result is not the companion's artefact" claim rely on TLC's
+        # internal directory naming. Assert the recorded command lines, which is
+        # what the run actually did, not the source spelling.
+        from unittest.mock import patch
+        commands = []
+
+        def record(command, *_args, **_kwargs):
+            commands.append(command)
+            raise RuntimeError('stop before TLC starts')
+
+        with tempfile.TemporaryDirectory() as output, patch.object(formal_controls.subprocess, 'run', record):
+            for config in ('SyncHandshakeV1Fair.cfg', 'SyncHandshakeV1_HandlersDisabled.cfg'):
+                with self.assertRaisesRegex(RuntimeError, 'stop before TLC'):
+                    formal_controls.run_tlc(Path('/jar'), Path(output), Path('/module.tla'), Path('/') / config)
+        metadirs = [command[command.index('-metadir') + 1] for command in commands]
+        self.assertEqual(len(metadirs), 2)
+        self.assertNotEqual(metadirs[0], metadirs[1])
+        for name in metadirs:
+            self.assertTrue(name.endswith('-states'), name)
+
     def test_a_contradictory_violation_category_is_rejected(self):
         # The registered control is a temporal property. A transcript that names
         # the same property as an *invariant* must not satisfy it, even though a
