@@ -43,7 +43,23 @@ CONTROLS = (
 )
 
 COMPLETE = 'Model checking completed. No error has been found.'
-STATES_QUEUED = ' states left on queue'
+SUMMARY = re.compile(r'^([0-9][0-9,]*) states generated, ([0-9][0-9,]*) distinct states found, ([0-9][0-9,]*) states left on queue\.$',
+                     re.MULTILINE)
+
+
+def summary(log, label):
+    """The single final TLC summary line, parsed rather than substring-matched.
+
+    A substring test for `0 states left on queue` also matches `10 states left
+    on queue`, so the queued count is read as an integer and must be exactly
+    zero. TLC prints the same shape in progress lines, so a completed run has
+    exactly one summary and an early stop cannot supply it.
+    """
+    rows = SUMMARY.findall(log)
+    if len(rows) != 1:
+        raise ValueError(f'{label}: expected one final TLC summary, found {len(rows)}')
+    generated, distinct, queued = (int(value.replace(',', '')) for value in rows[0])
+    return {'generated': generated, 'distinct': distinct, 'queued': queued}
 
 
 def outcome(returncode, log, label, *, expected):
@@ -53,16 +69,16 @@ def outcome(returncode, log, label, *, expected):
     violation; TLC exits 0 only when the whole state graph is clean. An
     expected counterexample must appear verbatim with its own exit code, and
     the log must not contain a parse or analysis failure. A positive companion
-    must have verified to the complete graph (`0 states left on queue`); a
-    violation legitimately stops the breadth-first search early, so only the
-    companion proves the model was exercisable.
+    must have verified and left exactly zero states queued: a violation
+    legitimately stops the breadth-first search early, so only the companion
+    proves the model was exercisable.
     """
     if 'Parsing or semantic analysis failed' in log or 'TLC threw' in log:
         raise ValueError(f'{label}: TLC failed to analyse the pinned module')
     if expected is None:
         if returncode != 0 or COMPLETE not in log:
             raise ValueError(f'{label}: positive companion did not verify')
-        if f'0{STATES_QUEUED}' not in log.rsplit(COMPLETE, 1)[1]:
+        if summary(log, label)['queued'] != 0:
             raise ValueError(f'{label}: positive companion did not exhaust the state graph')
     else:
         if expected not in log:
@@ -70,12 +86,7 @@ def outcome(returncode, log, label, *, expected):
         kind = 'Temporal property' if expected.startswith('Error: Temporal property') else 'Invariant'
         if returncode != (13 if kind == 'Temporal property' else 12):
             raise ValueError(f'{label}: reported {kind} violation with an unexpected exit code')
-    states = next((int(match[1].replace(',', '')) for line in log.splitlines()
-                   if (match := re.match(r'^([0-9][0-9,]*)\b.*distinct states found.* states left on queue', line))),
-                  None)
-    if states is None:
-        raise ValueError(f'{label}: TLC did not report state counts')
-    return {'returncode': returncode, 'distinct_states': states,
+    return {'returncode': returncode, 'distinct_states': summary(log, label)['distinct'],
             'counterexample': expected, 'log_sha256': None}
 
 

@@ -91,11 +91,23 @@ class OutcomeTests(unittest.TestCase):
 
     def test_positive_companion_must_exhaust_the_graph(self):
         self.assertEqual(formal_controls.outcome(0, log(''), 'ok', expected=None)['returncode'], 0)
+        # The finding: `10 states left on queue` contains the substring `0 states
+        # left on queue`, so the queued count must be parsed, not searched for.
         for log_text, code in ((log('', queue=7), 0),
+                                (log('', queue=10), 0),
                                 (log('Error: Invariant X is violated.'), 12),
                                 (log('Error: Parsing or semantic analysis failed.\n'), 0)):
-            with self.subTest(log=log_text.splitlines()[0]), self.assertRaises(ValueError):
+            with self.subTest(log=log_text.splitlines()[0], code=code), self.assertRaises(ValueError):
                 formal_controls.outcome(code, log_text, 'bad', expected=None)
+
+    def test_a_repeated_summary_cannot_supply_a_zero(self):
+        # A progress line plus an early-stop summary is not a completed run even
+        # when one of them claims zero queued states.
+        text = formal_controls.COMPLETE + '\n'
+        text += '10 states generated, 4 distinct states found, 3 states left on queue.\n'
+        text += '20 states generated, 9 distinct states found, 0 states left on queue.\n'
+        with self.assertRaisesRegex(ValueError, 'expected one final TLC summary'):
+            formal_controls.outcome(0, text, 'two-summaries', expected=None)
 
     def test_a_tool_failure_never_counts_as_a_rejection(self):
         for text in ('Error: Parsing or semantic analysis failed.', 'TLC threw an unexpected exception'):
