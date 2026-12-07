@@ -1,4 +1,5 @@
 """Independent handshake harness rejects corrupt, partial and ambiguous evidence."""
+import json
 from pathlib import Path
 import unittest
 from copy import deepcopy
@@ -366,6 +367,31 @@ class VerdictBindingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'disposition'):
             bind_verdicts(transcript(order, control_prefixes(),
                                      {'godot-observed-missing-incompatibility': 'accepted'}), CASES)
+        # An accepted trace reported as rejected must fail too: the gate's primary
+        # claim is that the positive traces passed TLC.
+        for name in ('godot-observed-matching', 'godot-observed-mismatch', 'godot-observed-timeout'):
+            with self.subTest(inverted=name), self.assertRaisesRegex(ValueError, 'disposition'):
+                bind_verdicts(transcript(order, control_prefixes(), {name: 'rejected as required'}), CASES)
+
+    def test_control_steps_come_from_the_projection_not_a_literal(self):
+        # Value: protects=the mutation row tracks the projected trace;
+        # fails_when=a projection change leaves a stale literal behind;
+        # why_new=review showed only the timeout step was derived.
+        import handshake_formal as formal
+        pinned = (Path(__file__).resolve().parents[2] / '.cache/reference'
+                  / 'fortress-rollback-25e8020d1a5fd40c4f16b37f97b5ec5329a8566d'
+                  / 'specs/tla/traces/sync-handshake-v1/matching.ndjson')
+        if not pinned.is_file():
+            self.skipTest('pinned reference tree is not present in this checkout')
+        scheduler = [json.loads(line) for line in pinned.read_text(encoding='utf-8').splitlines()]
+        actual = json.loads((Path(__file__).resolve().parent / 'fixtures' / 'matching-actual.json').read_text(encoding='utf-8'))
+        rows, _, timing = formal.project_matching(actual, scheduler)
+        self.assertEqual(timing['duplicate_step'], 9)
+        # project_matching binds scheduler step N to rows[N + 1] (rows[0] is the
+        # trace header), and the checker's mutation step uses the same numbering.
+        mutated = rows[timing['duplicate_step'] + 1]
+        self.assertEqual(mutated['action'], 'HandleSyncReply')
+        self.assertEqual(mutated['updates']['syncRemaining'], {'p1': 1, 'p2': 2})
 
     def test_missing_duplicate_or_unknown_verdict_fails_closed(self):
         order = list(CASES)

@@ -1,0 +1,201 @@
+{
+  "complete": true,
+  "format": 1,
+  "records": [
+    {
+      "code": 0,
+      "events": [],
+      "packets": [
+        {
+          "config_digest": "599ec0db686c7df0",
+          "connection": "b0dec9eb00000000",
+          "desync_interval": 60,
+          "features": 0,
+          "fps": 60,
+          "input_width": 4,
+          "kind": "request",
+          "max_prediction": 8,
+          "min_compat_version": 1,
+          "player_count": 2,
+          "sender": "0100000000000000",
+          "token": "ed73f8fe000000000000000000000000"
+        }
+      ],
+      "transitions": [
+        {
+          "action": "begin_synchronization",
+          "disposition": "",
+          "elapsed_ms": -1,
+          "mismatch": {},
+          "outstanding_request_count": 0,
+          "remaining": 2,
+          "remote_connection": "",
+          "state": "synchronizing",
+          "timeout_sent": false,
+          "token": ""
+        },
+        {
+          "action": "send_request",
+          "disposition": "fresh",
+          "elapsed_ms": -1,
+          "mismatch": {},
+          "outstanding_request_count": 1,
+          "remaining": 2,
+          "remote_connection": "",
+          "state": "synchronizing",
+          "timeout_sent": false,
+          "token": "ed73f8fe000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "code": 0,
+      "events": [],
+      "packets": [
+        {
+          "config_digest": "599ec0db686c7df0",
+          "connection": "b0dec9eb00000000",
+          "desync_interval": 60,
+          "features": 0,
+          "fps": 60,
+          "input_width": 4,
+          "kind": "request",
+          "max_prediction": 8,
+          "min_compat_version": 1,
+          "player_count": 2,
+          "sender": "0100000000000000",
+          "token": "57c9c22d000000000000000000000000"
+        }
+      ],
+      "transitions": [
+        {
+          "action": "send_request",
+          "disposition": "fresh",
+          "elapsed_ms": -1,
+          "mismatch": {},
+          "outstanding_request_count": 2,
+          "remaining": 2,
+          "remote_connection": "",
+          "state": "synchronizing",
+          "timeout_sent": false,
+          "token": "57c9c22d000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "code": 0,
+      "events": [
+        {
+          "count": 1,
+          "elapsed_ms": 200,
+          "kind": "synchronizing",
+          "total": 2,
+          "total_requests_sent": 2
+        }
+      ],
+      "packets": [
+        {
+          "config_digest": "599ec0db686c7df0",
+          "connection": "b0dec9eb00000000",
+          "desync_interval": 60,
+          "features": 0,
+          "fps": 60,
+          "input_width": 4,
+          "kind": "request",
+          "max_prediction": 8,
+          "min_compat_version": 1,
+          "player_count": 2,
+          "sender": "0100000000000000",
+          "token": "00b05cf9000000000000000000000000"
+        }
+      ],
+      "transitions": [
+        {
+          "action": "handle_reply",
+          "disposition": "accepted",
+          "elapsed_ms": -1,
+          "mismatch": {},
+          "outstanding_request_count": 1,
+          "remaining": 1,
+          "remote_connection": "4d00000000000000",
+          "state": "synchronizing",
+          "timeout_sent": false,
+          "token": "ed73f8fe000000000000000000000000"
+        },
+        {
+          "action": "send_request",
+          "disposition": "fresh",
+          "elapsed_ms": -1,
+          "mismatch": {},
+          "outstanding_request_count": 2,
+          "remaining": 1,
+          "remote_connection": "4d00000000000000",
+          "state": "synchronizing",
+          "timeout_sent": false,
+          "token": "00b05cf9000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "code": 0,
+      "events": [],
+      "packets": [],
+      "transitions": [
+        {
+          "action": "handle_reply",
+          "disposition": "duplicate",
+          "elapsed_ms": -1,
+          "mismatch": {},
+          "outstanding_request_count": 2,
+          "remaining": 1,
+          "remote_connection": "4d00000000000000",
+          "state": "synchronizing",
+          "timeout_sent": false,
+          "token": "ed73f8fe000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "code": 0,
+      "events": [
+        {
+          "kind": "synchronized"
+        }
+      ],
+      "packets": [],
+      "transitions": [
+        {
+          "action": "handle_reply",
+          "disposition": "accepted",
+          "elapsed_ms": -1,
+          "mismatch": {},
+          "outstanding_request_count": 1,
+          "remaining": 0,
+          "remote_connection": "4d00000000000000",
+          "state": "running",
+          "timeout_sent": false,
+          "token": "00b05cf9000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "code": 0,
+      "events": [],
+      "packets": [],
+      "transitions": [
+        {
+          "action": "handle_reply",
+          "disposition": "not_synchronizing",
+          "elapsed_ms": -1,
+          "mismatch": {},
+          "outstanding_request_count": 1,
+          "remaining": 0,
+          "remote_connection": "4d00000000000000",
+          "state": "running",
+          "timeout_sent": false,
+          "token": "57c9c22d000000000000000000000000"
+        }
+      ]
+    }
+  ]
+}

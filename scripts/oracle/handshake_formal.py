@@ -25,10 +25,13 @@ def project_matching(actual, scheduler):
     if len(observed) != len(mapping):
         raise ValueError('model projection unexpected observation count')
     dispositions = ['fresh', 'fresh', 'accepted', 'fresh', 'duplicate', 'accepted', 'not_synchronizing']
+    duplicate_step = None
     for event, step, disposition in zip(observed, mapping, dispositions):
         row = rows[step + 1]
         if event['disposition'] != disposition or event['mismatch'] or event['timeout_sent']:
             raise ValueError('model projection unsupported runtime transition')
+        if disposition == 'duplicate':
+            duplicate_step = step
         expected_action = 'send_request' if row['action'] == 'SendSyncRequest' else 'handle_reply'
         if event['action'] != expected_action:
             raise ValueError('model projection scheduler/action disagreement')
@@ -54,7 +57,9 @@ def project_matching(actual, scheduler):
             row['updates']['syncRemaining']['p1'] = remaining
             row['updates']['phase']['p1'] = {'synchronizing': 'Syncing', 'running': 'Synced'}[event['state']]
             row['updates']['acceptedTokens']['p1'] = sorted(accepted)
-    return rows, bindings
+    if duplicate_step is None:
+        raise ValueError('model projection requires an observed duplicate reply')
+    return rows, bindings, {'duplicate_step': duplicate_step}
 
 
 def project_mismatch(initial, failure, message, rows):
@@ -330,9 +335,10 @@ def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output
     dependencies = [matching_source, mismatch_source, timeout_source, checker, *models]
     before = {path: digest(path) for path in dependencies}
     matching_scheduler = [json.loads(line) for line in matching_source.read_text(encoding='utf-8').splitlines()]
-    rows, bindings = project_matching(matching, matching_scheduler)
-    duplicate_mutation = {'step': 9, 'variable': 'syncRemaining', 'from': 1, 'to': 0}
-    mismatch_mutation = {'step': 3, 'variable': 'incompatibleEventCount', 'from': 1, 'to': 0}
+    rows, bindings, matching_timing = project_matching(matching, matching_scheduler)
+    # The duplicate row is the one `project_matching` classified as a duplicate
+    # reply, so a changed schedule moves the mutation with the observed trace.
+    duplicate_mutation = {'step': matching_timing['duplicate_step'], 'variable': 'syncRemaining', 'from': 1, 'to': 0}
     mutant = deepcopy(matching)
     mutant['records'][0]['transitions'][0].update(remaining=0, state='running')
     try:
@@ -346,6 +352,10 @@ def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output
     mismatch_scheduler = [json.loads(line) for line in mismatch_source.read_text(encoding='utf-8').splitlines()]
     mismatch_rows, mismatch_bindings = project_mismatch(
         *mismatch['records'][:2], mismatch_fixture['operations'][1]['message'], mismatch_scheduler)
+    # The mismatch is declared at the reply row; take its own step value so the
+    # mutation follows a changed schedule.
+    mismatch_step = next(row['step'] for row in mismatch_rows if row.get('action') == 'HandleSyncReply')
+    mismatch_mutation = {'step': mismatch_step, 'variable': 'incompatibleEventCount', 'from': 1, 'to': 0}
     mismatch_positive, mismatch_negative = write_pair(output, mismatch_rows, 'godot-observed-missing-incompatibility',
                                                       mismatch_mutation)
     timeout_scheduler = [json.loads(line) for line in timeout_source.read_text(encoding='utf-8').splitlines()]
@@ -356,7 +366,8 @@ def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output
     command = ['python3', str(checker), '--jar', str(jar), '--verbose', str(positive), str(negative),
                str(mismatch_positive), str(mismatch_negative), str(timeout_positive), str(timeout_negative)]
     result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', timeout=240)
-    (output / 'godot-observed-tlc.log').write_text(result.stdout + result.stderr, encoding='utf-8')
+    transcript = output / 'godot-observed-tlc.log'
+    transcript.write_text(result.stdout + result.stderr, encoding='utf-8')
     cases = {positive.stem: ('accepted', None), negative.stem: ('rejected as required', duplicate_mutation['step']),
              mismatch_positive.stem: ('accepted', None),
              mismatch_negative.stem: ('rejected as required', mismatch_mutation['step']),
@@ -377,7 +388,7 @@ def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output
             'positive_sha256': digest(positive), 'negative_sha256': digest(negative), 'TLC_sha256': jar_digest,
             'raw_token_mapping': bindings, 'scheduler_sha256': before[matching_source],
             'checker_sha256': before[checker], 'invalid_begin_rejected': True,
-            'control_prefixes': consumed,
+            'transcript_sha256': digest(transcript), 'control_prefixes': consumed,
             'mismatch': {'positive_sha256': digest(mismatch_positive), 'negative_sha256': digest(mismatch_negative),
                          'scheduler_sha256': before[mismatch_source], 'raw_token_mapping': mismatch_bindings,
                          'consumed_prefix': consumed[mismatch_negative.stem]},
