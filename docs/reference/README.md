@@ -66,13 +66,15 @@ checkout and cache directory.
 
 Pinned editor exports also contend on one path outside every checkout. Godot
 4.7.2 resolves its export configuration file from `OS::get_temp_path()`, which
-is the literal `/tmp` on Unix, so two exports on one machine publish, read and
-remove `/tmp/tmpproject.binary`. Godot 4.3 uses the per-project
+is the literal `/tmp` on Unix, so two exports under one account publish, read
+and remove `/tmp/tmpproject.binary`. Godot 4.3 uses the per-project
 `XDG_CACHE_HOME` cache directory for the same file. `godot_smoke.run` therefore
-holds one host-wide lock for every editor export and leaves imports, headless
-runs and browser commands parallel. The cost is a few seconds of wall time when
-a lane starts two exports together, which is exactly the pair that used to
-corrupt each other ([#674](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/674)).
+holds one exclusive lock per account for every editor export and leaves
+imports, headless runs and browser commands parallel. Two accounts on one
+machine need a shared `FORTRESS_EDITOR_TEMP_DIR` with permissions every
+exporter can open. The cost is a few seconds of wall time when a lane starts
+two exports together, which is exactly the pair that used to corrupt each
+other ([#674](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/674)).
 
 The repeated-trace test compares real upstream traces internally; the outer
 runner additionally compares test outcome records. Outcome equality alone

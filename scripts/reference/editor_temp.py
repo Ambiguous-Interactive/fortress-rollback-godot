@@ -9,22 +9,27 @@ Godot 4.7.2 resolves the export configuration file from
 the literal `/tmp` on every Unix host (`drivers/unix/os_unix.cpp`), so it
 ignores `TMPDIR` and every `XDG_*` variable.
 
-Two editor exports on one machine therefore publish the same
-`/tmp/tmpproject.binary`: each renames its own temporary file onto that path,
-reads it back and removes it. The window is about a millisecond. When two
-exports overlap, the second export removes a file the first already removed
+Two editor exports therefore publish the same `/tmp/tmpproject.binary`: each
+renames its own temporary file onto that path, reads it back and removes it.
+The window is about a millisecond. When two exports overlap, the second export
+removes a file the first already removed
 (`ERROR: Cannot remove non-existent file or directory: '/tmp/tmpproject.binary'`)
 or reads the other project's settings into its own package (issue #674).
 
 Godot 4.3 is unaffected in this harness because it resolves the same file from
 `EditorPaths::get_cache_dir()`, and every reference export gives its project
-its own `XDG_CACHE_HOME`. The lock still covers 4.3: one host-wide export at a
-time is correct for both pins, and the cost is a few seconds of wall time.
+its own `XDG_CACHE_HOME`. The lock still covers 4.3: one export at a time is
+correct for both pins, and the cost is a few seconds of wall time.
 
 The lock ends with its owner: the kernel releases a held lock when the process
 that owns it dies, so a crashed export never blocks the next one. Continuous
 integration runs one job per machine, so the lock is free there unless a lane
 runs several exports at once, which is exactly the collision this removes.
+
+The default lock directory carries the account id, like the host-capacity
+lease. Two accounts on one machine take different locks and can still collide
+on `/tmp/tmpproject.binary`; that case needs a shared directory through
+`FORTRESS_EDITOR_TEMP_DIR` with permissions every exporter can open.
 """
 
 from __future__ import annotations
@@ -42,6 +47,10 @@ from pathlib import Path
 EXPORT_FLAGS = ('--export-release', '--export-debug', '--export-pack')
 # The kernel releases the lock when its owner dies; this only bounds a wave.
 DEFAULT_TIMEOUT_SECONDS = 600.0
+
+
+class ExportLockTimeout(RuntimeError):
+    """Another export held the shared temp file for the whole wait budget."""
 
 
 def _lock_directory() -> Path:
@@ -69,12 +78,18 @@ def _holder(path: Path) -> str:
 
 
 @contextmanager
-def exclusive(*, cancel=None, timeout: float = DEFAULT_TIMEOUT_SECONDS):
-    """Hold the host's one editor-export temp file for the whole call."""
+def exclusive(*, command=None, cancel=None, timeout: float = DEFAULT_TIMEOUT_SECONDS):
+    """Hold the one editor-export temp file for the whole call.
+
+    Raises `ExportLockTimeout` when the wait budget runs out; that type is a
+    `RuntimeError`, so a caller already handling a failed command handles it
+    too.
+    """
     directory = _lock_directory()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / 'export.lock'
     handle = path.open('a+')
+    held_by: str | None = None
     deadline = time.monotonic() + max(0.0, timeout)
     try:
         while True:
@@ -86,15 +101,19 @@ def exclusive(*, cancel=None, timeout: float = DEFAULT_TIMEOUT_SECONDS):
             except OSError as error:
                 if error.errno not in (errno.EACCES, errno.EAGAIN):
                     raise
+            held_by = held_by or _holder(path)
             if time.monotonic() >= deadline:
-                raise ValueError(
-                    f'the editor export temp file stayed held: {_holder(path)}. '
+                raise ExportLockTimeout(
+                    f'the editor export temp file stayed held: {held_by}. '
                     'Another export runs on this machine; wait for it or stop it.'
                 )
             time.sleep(0.05)
+        # Record after the lock is held and before yield, so a waiter that
+        # reads during the write never sees an empty file for long.
+        recorded = ' '.join(command) if command else ' '.join(sys.argv)
         handle.seek(0)
         handle.truncate()
-        handle.write(json.dumps({'pid': os.getpid(), 'command': ' '.join(sys.argv)}, sort_keys=True) + '\n')
+        handle.write(json.dumps({'pid': os.getpid(), 'command': recorded}, sort_keys=True) + '\n')
         handle.flush()
         yield
     finally:
@@ -107,5 +126,5 @@ def serialized(command, *, cancel=None, timeout: float = DEFAULT_TIMEOUT_SECONDS
     if not exporting(command):
         yield
         return
-    with exclusive(cancel=cancel, timeout=timeout):
+    with exclusive(command=command, cancel=cancel, timeout=timeout):
         yield

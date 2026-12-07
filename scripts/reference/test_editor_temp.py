@@ -2,15 +2,18 @@
 
 Godot 4.7.2 resolves the export configuration file from
 `OS::get_temp_path()`, which is the literal `/tmp` on Unix, so every editor
-export on one machine writes, reads and removes `/tmp/tmpproject.binary`
+export publishes, reads and removes `/tmp/tmpproject.binary`
 (`editor/export/editor_export_platform.cpp`, `editor/file_system/editor_paths.cpp`,
 `drivers/unix/os_unix.cpp`). Two overlapping exports corrupt or fail each other
-(#674). These tests pin the host-wide ownership that removes that window:
+(#674). These tests pin the exclusive ownership that removes that window:
 
 * an export command holds the export lock for its whole run;
-* a second export waits instead of entering, and says who holds it;
+* a second export waits instead of entering, and names the export it waits for;
 * a non-export editor command is not serialized;
 * the lock ends with its owner, so a crashed export never blocks the next one;
+* a wait that runs out is a command failure, not a setup error;
+* the default directory is scoped to one account, and a shared directory needs
+  an absolute path;
 * a cancellation request stops a waiting export before it starts.
 """
 
@@ -82,7 +85,7 @@ class EditorTempTest(unittest.TestCase):
             holder = Path(self.directory.name) / 'export.lock'
             self.assertTrue(holder.exists())
             # Another process cannot take the lock while this one holds it.
-            with self.assertRaises(ValueError):
+            with self.assertRaises(editor_temp.ExportLockTimeout):
                 with editor_temp.exclusive(timeout=0.0):
                     seen.append('entered')
         self.assertEqual(seen, [])
@@ -94,12 +97,12 @@ class EditorTempTest(unittest.TestCase):
                 pass
         self.assertLess(time.time() - started, 5)
 
-    def test_a_second_export_waits_and_reports_the_holder(self):
+    def test_a_second_export_waits_and_names_the_one_it_waits_for(self):
         held = threading.Event()
         released = threading.Event()
 
         def first():
-            with editor_temp.exclusive():
+            with editor_temp.exclusive(command=EXPORT):
                 held.set()
                 released.wait(timeout=10)
 
@@ -107,13 +110,37 @@ class EditorTempTest(unittest.TestCase):
         worker.start()
         try:
             self.assertTrue(held.wait(timeout=10))
-            with self.assertRaises(ValueError) as raised:
+            with self.assertRaises(editor_temp.ExportLockTimeout) as raised:
                 with editor_temp.exclusive(timeout=0.3):
                     pass
-            self.assertIn('stayed held', str(raised.exception))
+            message = str(raised.exception)
+            self.assertIn('stayed held', message)
+            # The record names the waiting export, not this test process.
+            self.assertIn('--export-release', message)
+            self.assertIn(f'process {os.getpid()}', message)
         finally:
             released.set()
             worker.join(timeout=10)
+
+    def test_a_lock_wait_timeout_is_a_command_failure(self):
+        """A queued export must reach callers that handle RuntimeError."""
+        self.assertTrue(issubclass(editor_temp.ExportLockTimeout, RuntimeError))
+
+    def test_the_default_directory_is_scoped_to_one_account(self):
+        previous = os.environ.pop('FORTRESS_EDITOR_TEMP_DIR', None)
+        try:
+            directory = editor_temp._lock_directory()
+        finally:
+            if previous is not None:
+                os.environ['FORTRESS_EDITOR_TEMP_DIR'] = previous
+        self.assertEqual(directory, Path('/tmp') / f'fortress-rollback-editor-temp-{os.getuid()}')
+
+    def test_a_shared_directory_must_be_absolute(self):
+        for value in ('', '   ', 'relative/locks'):
+            with self.subTest(value=value):
+                os.environ['FORTRESS_EDITOR_TEMP_DIR'] = value
+                with self.assertRaises(ValueError):
+                    editor_temp._lock_directory()
 
     def test_the_lock_ends_with_its_owner(self):
         owner = self.hold_in_subprocess()
@@ -140,11 +167,11 @@ class EditorTempTest(unittest.TestCase):
         order = []
 
         def capture(command, environment, log, timeout=180, *, cancel=None):
-            order.append(('enter', editor_temp.exporting(command)))
+            order.append(('enter', editor_temp.exporting(command), ' '.join(command)))
             if editor_temp.exporting(command):
                 started.set()
                 finished.wait(timeout=10)
-            order.append(('exit', editor_temp.exporting(command)))
+            order.append(('exit', editor_temp.exporting(command), ' '.join(command)))
             return 0, ''
 
         def first_export():
@@ -156,16 +183,20 @@ class EditorTempTest(unittest.TestCase):
             worker.start()
             try:
                 self.assertTrue(started.wait(timeout=10))
-                with self.assertRaises(ValueError):
+                with self.assertRaises(editor_temp.ExportLockTimeout) as raised:
                     with editor_temp.exclusive(timeout=0.2):
                         pass
+                # The refused waiter names the Godot export it waited on, not
+                # the Python harness process.
+                self.assertIn('--export-release', str(raised.exception))
                 # A non-export command never waits for the export lock.
                 godot_smoke.run(['/editor', '--version'], {}, Path(self.directory.name) / 'version.log')
             finally:
                 finished.set()
                 if worker is not None:
                     worker.join(timeout=10)
-        self.assertEqual(order, [('enter', True), ('enter', False), ('exit', False), ('exit', True)])
+        self.assertEqual([(kind, wired) for kind, wired, _ in order],
+                         [('enter', True), ('enter', False), ('exit', False), ('exit', True)])
 
 
 if __name__ == '__main__':
