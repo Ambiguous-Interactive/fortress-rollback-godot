@@ -237,21 +237,26 @@ class EditorTempTest(unittest.TestCase):
         self.assertIn('not a regular file', str(raised.exception))
         self.assertLess(time.monotonic() - started, 5, 'the FIFO blocked the open')
 
-    def test_a_stale_scratch_file_is_swept_and_a_live_one_is_kept(self):
-        """A killed creator's scratch file must not accumulate in the shared dir."""
+    def test_a_paused_creator_is_never_swept(self):
+        """An old scratch file belongs to a creator that may still be paused."""
         path = Path(self.directory.name) / editor_temp.LOCK_NAME
-        stale = Path(self.directory.name) / (editor_temp.LOCK_NAME + '.stale01')
-        live = Path(self.directory.name) / (editor_temp.LOCK_NAME + '.live0001')
-        for scratch in (stale, live):
-            scratch.write_text('')
-            scratch.chmod(0o600)
-        old = time.time() - editor_temp.STALE_SCRATCH_SECONDS - 60
-        os.utime(stale, (old, old))
+        paused = Path(self.directory.name) / (editor_temp.LOCK_NAME + '.paused01')
+        paused.write_text('')
+        paused.chmod(0o600)
+        old = time.time() - 7200
+        os.utime(paused, (old, old))
         path.unlink(missing_ok=True)
         with editor_temp.exclusive():
             pass
-        self.assertFalse(stale.exists(), 'an old scratch file was left behind')
-        self.assertTrue(live.exists(), 'a recent scratch file was swept while another creator may own it')
+        self.assertTrue(paused.exists(), 'a paused creator lost its staged file')
+
+    def test_each_publish_removes_its_own_scratch_file(self):
+        path = Path(self.directory.name) / editor_temp.LOCK_NAME
+        path.unlink(missing_ok=True)
+        with editor_temp.exclusive():
+            pass
+        leftovers = [p for p in Path(self.directory.name).iterdir() if p.name.startswith(editor_temp.LOCK_NAME + '.')]
+        self.assertEqual(leftovers, [], f'scratch files were left behind: {leftovers}')
 
     def test_a_missing_shared_directory_is_created(self):
         """A nested override directory must be created, not crash mkstemp."""

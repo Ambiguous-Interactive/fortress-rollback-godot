@@ -56,8 +56,6 @@ from pathlib import Path
 EXPORT_FLAGS = ('--export-release', '--export-debug', '--export-pack', '--export-patch')
 # The kernel releases the lock when its owner dies; this only bounds a wave.
 DEFAULT_TIMEOUT_SECONDS = 600.0
-# A killed creator leaves its scratch file; sweep only ones this old.
-STALE_SCRATCH_SECONDS = 3600.0
 # The name Godot gives the shared file, and so the stem its lock uses.
 TEMP_FILE = 'tmpproject.binary'
 LOCK_NAME = TEMP_FILE + '.lock'
@@ -133,8 +131,9 @@ def _publish_lock(path: Path, options: int) -> int:
     """Create the lock file at `0666` and link it into place in one step.
 
     A creator killed between the scratch `mkstemp` and its unlink leaves that
-    scratch file behind. It is inert (not the lock name) but untidy, so the
-    next publish sweeps stale siblings older than `STALE_SCRATCH_SECONDS`.
+    scratch file behind. It is inert: nothing opens it, and age-based sweeping
+    cannot distinguish it from a creator that is merely paused, so the only
+    safe reuse is that each publish removes its own scratch file.
     """
     descriptor, staged = tempfile.mkstemp(prefix=path.name + '.', dir=path.parent)
     try:
@@ -147,20 +146,7 @@ def _publish_lock(path: Path, options: int) -> int:
     finally:
         os.unlink(staged)
         os.close(descriptor)
-    _sweep_scratch(path)
     return os.open(path, options)
-
-
-def _sweep_scratch(path: Path) -> None:
-    """Remove scratch files a killed creator left; never touch a live one."""
-    cutoff = time.time() - STALE_SCRATCH_SECONDS
-    for candidate in path.parent.glob(path.name + '.*'):
-        try:
-            if candidate.is_file() and candidate.stat().st_mtime < cutoff:
-                candidate.unlink()
-        except OSError:
-            # Another creator may already have swept it, or it is not ours.
-            continue
 
 
 @contextmanager
