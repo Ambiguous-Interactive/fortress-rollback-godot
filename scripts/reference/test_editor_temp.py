@@ -178,6 +178,26 @@ class EditorTempTest(unittest.TestCase):
         with editor_temp.exclusive():
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
+    def test_a_foreign_read_only_lock_still_excludes(self):
+        """A lock file this module did not make may be writable by its owner only."""
+        path = Path(self.directory.name) / editor_temp.LOCK_NAME
+        path.write_text('{"pid": 1, "command": "another account"}\n')
+        path.chmod(0o400)
+        real_open = os.open
+
+        def read_only(target, flags, *arguments, **keywords):
+            # A foreign 0400 file: read/write fails the way another account sees it.
+            if target == str(path) and flags & os.O_RDWR == os.O_RDWR:
+                raise PermissionError(13, 'Permission denied', str(path))
+            return real_open(target, flags, *arguments, **keywords)
+
+        with mock.patch.object(editor_temp.os, 'open', side_effect=read_only):
+            with editor_temp.exclusive(timeout=2.0):
+                pass
+        # The read-only foreign file is left exactly as its owner wrote it.
+        self.assertEqual(path.read_text(), '{"pid": 1, "command": "another account"}\n')
+        path.chmod(0o600)
+
     def test_a_planted_symlink_is_refused(self):
         """A predictable name in a shared directory must not follow a link."""
         target = Path(self.directory.name) / 'victim.txt'

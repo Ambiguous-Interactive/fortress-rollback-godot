@@ -90,7 +90,7 @@ def _holder(path: Path) -> str:
     return f"process {record.get('pid', 'unknown')} running \"{record.get('command', 'unknown command')}\""
 
 
-def _open_lock(path: Path) -> int:
+def _open_lock(path: Path) -> tuple[int, bool]:
     """Open the shared lock file without following a planted symlink.
 
     A predictable name in a shared directory can be replaced by a symlink to a
@@ -103,20 +103,32 @@ def _open_lock(path: Path) -> int:
     it into place means no account can ever see the half-made file, and a
     creator that dies leaves at most an unreferenced scratch file. An existing
     lock file keeps the mode its owner chose.
+
+    A lock file this module did not create may be readable but not writable to
+    the caller. `flock` works on a read-only descriptor, so such a file still
+    excludes correctly; only the holder record is skipped, because writing it
+    needs write access.
     """
-    options = os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC
+    options = os.O_NOFOLLOW | os.O_CLOEXEC
+    writable = True
     try:
-        descriptor = os.open(path, options)
+        descriptor = os.open(path, options | os.O_RDWR)
     except FileNotFoundError:
-        descriptor = _publish_lock(path, options)
+        descriptor = _publish_lock(path, options | os.O_RDWR)
+    except PermissionError:
+        descriptor = os.open(path, options | os.O_RDONLY)
+        writable = False
     if not stat.S_ISREG(os.fstat(descriptor).st_mode):
         os.close(descriptor)
         raise ValueError(f'the editor export lock is not a regular file: {path}')
-    return descriptor
+    return descriptor, writable
 
 
 def _publish_lock(path: Path, options: int) -> int:
-    """Create the lock file at `0666` and link it into place in one step."""
+    """Create the lock file at `0666` and link it into place in one step.
+    
+    Returns the descriptor opened with the caller's options.
+    """
     descriptor, staged = tempfile.mkstemp(prefix=path.name + '.', dir=path.parent)
     try:
         os.fchmod(descriptor, 0o666)
@@ -148,8 +160,8 @@ def exclusive(*, command=None, cancel=None, timeout: float = DEFAULT_TIMEOUT_SEC
     directory = _lock_directory()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / LOCK_NAME
-    descriptor = _open_lock(path)
-    handle = os.fdopen(descriptor, 'r+')
+    descriptor, writable = _open_lock(path)
+    handle = os.fdopen(descriptor, 'r+' if writable else 'r')
     deadline = time.monotonic() + max(0.0, timeout)
     try:
         while True:
@@ -170,12 +182,14 @@ def exclusive(*, command=None, cancel=None, timeout: float = DEFAULT_TIMEOUT_SEC
                 )
             time.sleep(0.05)
         # Record after the lock is held and before the caller runs, so a waiter
-        # that reads during the write never sees an empty file for long.
-        recorded = ' '.join(command) if command else ' '.join(sys.argv)
-        handle.seek(0)
-        handle.truncate()
-        handle.write(json.dumps({'pid': os.getpid(), 'command': recorded}, sort_keys=True) + '\n')
-        handle.flush()
+        # that reads during the write never sees an empty file for long. A
+        # read-only file still excludes; only this diagnostic is skipped.
+        if writable:
+            recorded = ' '.join(command) if command else ' '.join(sys.argv)
+            handle.seek(0)
+            handle.truncate()
+            handle.write(json.dumps({'pid': os.getpid(), 'command': recorded}, sort_keys=True) + '\n')
+            handle.flush()
         yield handle.fileno()
     finally:
         handle.close()
