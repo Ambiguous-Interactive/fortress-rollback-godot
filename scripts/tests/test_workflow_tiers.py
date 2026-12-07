@@ -455,8 +455,7 @@ xvfb-run() {
         # both pins; the inventory registers them, so a removal is a lost gate.
         models = '\n'.join(job_blocks(text)['models'])
         self.assertIn('scripts/oracle/formal_controls.py', models)
-        self.assertIn('nightly-formal-controls-${{ matrix.version }}', models)
-        # Nightly runs the formal model check (default on); the flag that skips it
+        self.assertIn('nightly-formal-controls-${{ matrix.version }}', models)        # Nightly runs the formal model check (default on); the flag that skips it
         # must never appear in the nightly invocation.
         self.assertNotIn('--formal off', text)
         for name, block in job_blocks(text).items():
@@ -653,6 +652,28 @@ xvfb-run() {
         parallel = read(PARALLEL)
         self.assertIn('--skip-formal', parallel)
         self.assertIn("'--formal', 'off'", parallel)
+
+    def test_model_executables_stay_out_of_the_fast_tier(self):
+        # `test-oracle` is the fast, tool-free negative-control tier: pure Python
+        # over recorded fixtures. TLC and the pinned upstream trees belong to the
+        # Nightly model job (and the probe targets a developer runs on demand),
+        # which is why `formal-controls` is a probe target and not a prerequisite
+        # of `test-oracle`. Moving a model check onto the fast path would need
+        # Java and the verified source tree in the Gate environment.
+        makefile = read(ROOT / 'Makefile')
+        self.assertIn('formal-controls:', makefile)
+        oracle_tier = makefile.split('\ntest-oracle:', 1)[1].split('\n\n', 1)[0]
+        self.assertIn('parallel_unittests.py --start-dir scripts/oracle', oracle_tier)
+        for model in ('formal_controls.py', 'spectator_launch.py', 'handshake_launch.py', 'queue_formal.py',
+                      'rollback_formal.py', 'pacing_formal.py'):
+            with self.subTest(model=model):
+                self.assertNotIn(model, oracle_tier, f'{model} needs Java and the pinned tree; it belongs to Nightly')
+        gate = read(GATE)
+        self.assertNotIn('openjdk', gate)
+        self.assertNotIn('tla2tools', gate)
+        for model in ('formal_controls.py', 'spectator_launch.py'):
+            with self.subTest(model=model):
+                self.assertIn(model, read(NIGHTLY))
 
     def test_parallel_launcher_forwards_the_formal_skip_only_to_handshake(self):
         import importlib.util

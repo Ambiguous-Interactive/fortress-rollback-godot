@@ -353,6 +353,12 @@ gate rather than passing silently. The pinned `specs/tla` tree is copied to
 scratch first, so TLC's `_TTrace_` exploration artefacts never touch the
 verified upstream sources.
 
+The check runs in the Nightly model job on both pins, like the other pinned
+model checks. It is not part of `make test-oracle`: that tier is the fast,
+tool-free negative-control run and must not need Java or the verified upstream
+tree. `make formal-controls` runs it on demand, and
+`test_model_executables_stay_out_of_the_fast_tier` pins the split.
+
 ## Remaining requirements
 
 This launcher compares the two actual sync-test implementations. The separate
