@@ -745,8 +745,10 @@ trace checks and specific expected counterexamples. [Verification manifest](http
 | Allocator integration contract | The warmed Rust suite checks both allocation operations and bytes with sensitivity controls. It distinguishes 2/4-player inline cases from the 16-player input spill and caps network send/receive and spectator paths independently. Godot must demonstrate its own bounded steady memory and costs in the applicable configurations. [Rust checks](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/allocation_contract.rs#L615-L867), [R3](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/24). |
 
 Four registered TLA+ controls are preserved with their named expected
-outcomes. Successful control execution requires the property counterexample
-specific to the row.
+outcomes. `scripts/oracle/formal_controls.py` executes every row and requires
+that exact counterexample, with a positive companion on the same module
+proving the state graph is still exhaustible. A control that stops failing is a
+gate error, not a pass. [Controls gate](../oracle.md#registered-upstream-controls).
 
 | Archived configuration | Expected counterexample |
 | --- | --- |

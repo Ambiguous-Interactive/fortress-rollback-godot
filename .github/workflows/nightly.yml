@@ -367,6 +367,13 @@ jobs:
           version="${{ matrix.version }}"
           editor=".cache/reference/editors/$version/Godot_v${version}-stable_linux.x86_64"
           python3 scripts/oracle/spectator_launch.py --godot "$editor" --output ".cache/reference/results/nightly-spectator-model-$version"
+      - name: Reproduce the four registered upstream TLA+ controls
+        # Each registered expected-failure configuration must print its own
+        # named counterexample, with a positive companion proving the module
+        # still exhausts its state graph on this runner.
+        run: |
+          python3 scripts/oracle/formal_controls.py --offline \
+            --output ".cache/reference/results/nightly-formal-controls-${{ matrix.version }}"
       - name: Verify the pinned handshake formal model
         # Default --formal on: the differential trace reruns here with the TLA+
         # model check and its mutant control, which the qualify oracle legs skip.

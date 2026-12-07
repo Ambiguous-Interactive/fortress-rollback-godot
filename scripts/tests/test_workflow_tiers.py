@@ -451,6 +451,11 @@ xvfb-run() {
         self.assertIn('--browser-pair "$BROWSER_PAIR"', transport)
         self.assertIn('spectator_launch.py', text)
         self.assertIn('handshake_launch.py', text)
+        # The four registered upstream TLA+ controls execute in the model job on
+        # both pins; the inventory registers them, so a removal is a lost gate.
+        models = '\n'.join(job_blocks(text)['models'])
+        self.assertIn('scripts/oracle/formal_controls.py', models)
+        self.assertIn('nightly-formal-controls-${{ matrix.version }}', models)
         # Nightly runs the formal model check (default on); the flag that skips it
         # must never appear in the nightly invocation.
         self.assertNotIn('--formal off', text)
