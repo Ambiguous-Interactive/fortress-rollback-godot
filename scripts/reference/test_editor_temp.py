@@ -199,6 +199,38 @@ class EditorTempTest(unittest.TestCase):
         self.assertEqual(path.read_text(), '{"pid": 1, "command": "another account"}\n')
         path.chmod(0o600)
 
+    def test_a_read_only_lock_excludes_across_processes(self):
+        """A `0400` lock file must still exclude in a real process experiment.
+
+        `flock` honours an exclusive lock on a descriptor opened `O_RDONLY`;
+        the access mode only forbids writing the file's contents.
+        """
+        path = Path(self.directory.name) / editor_temp.LOCK_NAME
+        path.write_text('{}\n')
+        path.chmod(0o400)
+        holder = subprocess.Popen([sys.executable, '-c', (
+            'import fcntl, os, sys, time\n'
+            f'fd = os.open({str(path)!r}, os.O_RDONLY)\n'
+            'fcntl.flock(fd, fcntl.LOCK_EX)\n'
+            'print("held", flush=True)\n'
+            'time.sleep(20)\n')], stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), 'held')
+            probe = subprocess.run([sys.executable, '-c', (
+                'import fcntl, os, sys\n'
+                f'fd = os.open({str(path)!r}, os.O_RDONLY)\n'
+                'try:\n'
+                '    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\n'
+                '    print("acquired")\n'
+                'except OSError as error:\n'
+                '    print("blocked", error.errno)\n')], capture_output=True, text=True, timeout=30)
+            self.assertEqual(probe.stdout.strip(), 'blocked 11', 'a read-only lock did not exclude')
+        finally:
+            holder.kill()
+            holder.wait(timeout=10)
+            holder.stdout.close()
+            path.chmod(0o600)
+
     def test_a_read_only_holder_is_reported_as_the_last_record(self):
         """A waiter must not present a stale name as the current owner."""
         path = Path(self.directory.name) / editor_temp.LOCK_NAME
