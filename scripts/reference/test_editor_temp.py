@@ -19,6 +19,7 @@ export publishes, reads and removes `/tmp/tmpproject.binary`
 """
 
 import contextlib
+import fcntl
 import os
 from pathlib import Path
 import platform
@@ -198,6 +199,66 @@ class EditorTempTest(unittest.TestCase):
         # The read-only foreign file is left exactly as its owner wrote it.
         self.assertEqual(path.read_text(), '{"pid": 1, "command": "another account"}\n')
         path.chmod(0o600)
+
+    def test_a_removal_during_acquisition_is_retried(self):
+        """A path removed between our open and our lock must not be entered.
+
+        Without the inode recheck, the acquisition locks an inode nobody else
+        will ever open, so the next export creates a fresh file at that path
+        and runs beside this one.
+        """
+        os.environ['FORTRESS_EDITOR_TEMP_DIR'] = self.directory.name
+        path = Path(self.directory.name) / editor_temp.LOCK_NAME
+        real_flock = fcntl.flock
+        calls = []
+
+        def racing_flock(descriptor, operation):
+            calls.append(operation)
+            if len(calls) == 1:
+                # The removal lands inside the acquisition window.
+                path.unlink(missing_ok=True)
+            return real_flock(descriptor, operation)
+
+        with mock.patch.object(editor_temp.fcntl, 'flock', side_effect=racing_flock):
+            with editor_temp.exclusive(command=EXPORT, timeout=5.0):
+                held = os.stat(path).st_ino
+                self.assertEqual(held, os.fstat(os.open(path, os.O_RDONLY)).st_ino)
+        self.assertGreaterEqual(len(calls), 2, 'the shifted inode was not re-checked')
+
+    def test_a_fifo_at_the_lock_name_cannot_block_creation(self):
+        """A hostile FIFO must fail fast, not hang before any budget exists."""
+        path = Path(self.directory.name) / editor_temp.LOCK_NAME
+        os.mkfifo(path)
+        path.chmod(0o400)  # forces the read-only fallback the hang needed
+        started = time.monotonic()
+        with self.assertRaises(ValueError) as raised:
+            with editor_temp.exclusive(timeout=5.0):
+                self.fail('a FIFO was accepted as the export lock')
+        self.assertIn('not a regular file', str(raised.exception))
+        self.assertLess(time.monotonic() - started, 5, 'the FIFO blocked the open')
+
+    def test_a_stale_scratch_file_is_swept_and_a_live_one_is_kept(self):
+        """A killed creator's scratch file must not accumulate in the shared dir."""
+        path = Path(self.directory.name) / editor_temp.LOCK_NAME
+        stale = Path(self.directory.name) / (editor_temp.LOCK_NAME + '.stale01')
+        live = Path(self.directory.name) / (editor_temp.LOCK_NAME + '.live0001')
+        for scratch in (stale, live):
+            scratch.write_text('')
+            scratch.chmod(0o600)
+        old = time.time() - editor_temp.STALE_SCRATCH_SECONDS - 60
+        os.utime(stale, (old, old))
+        path.unlink(missing_ok=True)
+        with editor_temp.exclusive():
+            pass
+        self.assertFalse(stale.exists(), 'an old scratch file was left behind')
+        self.assertTrue(live.exists(), 'a recent scratch file was swept while another creator may own it')
+
+    def test_a_missing_shared_directory_is_created(self):
+        """A nested override directory must be created, not crash mkstemp."""
+        target = Path(self.directory.name) / 'one' / 'two'
+        os.environ['FORTRESS_EDITOR_TEMP_DIR'] = str(target)
+        with editor_temp.exclusive():
+            self.assertTrue((target / editor_temp.LOCK_NAME).is_file())
 
     def test_a_read_only_lock_excludes_across_processes(self):
         """A `0400` lock file must still exclude in a real process experiment.

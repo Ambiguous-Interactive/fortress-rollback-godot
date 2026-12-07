@@ -56,6 +56,8 @@ from pathlib import Path
 EXPORT_FLAGS = ('--export-release', '--export-debug', '--export-pack', '--export-patch')
 # The kernel releases the lock when its owner dies; this only bounds a wave.
 DEFAULT_TIMEOUT_SECONDS = 600.0
+# A killed creator leaves its scratch file; sweep only ones this old.
+STALE_SCRATCH_SECONDS = 3600.0
 # The name Godot gives the shared file, and so the stem its lock uses.
 TEMP_FILE = 'tmpproject.binary'
 LOCK_NAME = TEMP_FILE + '.lock'
@@ -116,7 +118,10 @@ def _open_lock(path: Path) -> tuple[int, bool]:
     except FileNotFoundError:
         descriptor = _publish_lock(path, options | os.O_RDWR)
     except PermissionError:
-        descriptor = os.open(path, options | os.O_RDONLY)
+        # `O_NONBLOCK` matters: a FIFO planted at this name would otherwise
+        # block this open forever, before any wait budget exists. The
+        # regular-file check below refuses it immediately.
+        descriptor = os.open(path, options | os.O_RDONLY | os.O_NONBLOCK)
         writable = False
     if not stat.S_ISREG(os.fstat(descriptor).st_mode):
         os.close(descriptor)
@@ -126,8 +131,10 @@ def _open_lock(path: Path) -> tuple[int, bool]:
 
 def _publish_lock(path: Path, options: int) -> int:
     """Create the lock file at `0666` and link it into place in one step.
-    
-    Returns the descriptor opened with the caller's options.
+
+    A creator killed between the scratch `mkstemp` and its unlink leaves that
+    scratch file behind. It is inert (not the lock name) but untidy, so the
+    next publish sweeps stale siblings older than `STALE_SCRATCH_SECONDS`.
     """
     descriptor, staged = tempfile.mkstemp(prefix=path.name + '.', dir=path.parent)
     try:
@@ -140,7 +147,20 @@ def _publish_lock(path: Path, options: int) -> int:
     finally:
         os.unlink(staged)
         os.close(descriptor)
+    _sweep_scratch(path)
     return os.open(path, options)
+
+
+def _sweep_scratch(path: Path) -> None:
+    """Remove scratch files a killed creator left; never touch a live one."""
+    cutoff = time.time() - STALE_SCRATCH_SECONDS
+    for candidate in path.parent.glob(path.name + '.*'):
+        try:
+            if candidate.is_file() and candidate.stat().st_mtime < cutoff:
+                candidate.unlink()
+        except OSError:
+            # Another creator may already have swept it, or it is not ours.
+            continue
 
 
 @contextmanager
@@ -169,10 +189,22 @@ def exclusive(*, command=None, cancel=None, timeout: float = DEFAULT_TIMEOUT_SEC
                 cancel.refuse_cancelled()
             try:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
             except OSError as error:
                 if error.errno not in (errno.EACCES, errno.EAGAIN):
                     raise
+            else:
+                # Another actor can remove the path between our open and our
+                # lock, leaving us holding an inode nobody else will open. A
+                # `tmp` cleaner or an `rm` is enough. Re-check through the path
+                # and only enter when it names this very file.
+                try:
+                    if os.stat(path).st_ino == os.fstat(handle.fileno()).st_ino:
+                        break
+                except FileNotFoundError:
+                    pass
+                handle.close()
+                descriptor, writable = _open_lock(path)
+                handle = os.fdopen(descriptor, 'r+' if writable else 'r')
             if time.monotonic() >= deadline:
                 # The record is best-effort. Another account can hold the lock
                 # after refreshing the file read-only, and a read-only waiter
