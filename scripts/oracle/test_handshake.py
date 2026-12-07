@@ -395,11 +395,14 @@ class VerdictBindingTests(unittest.TestCase):
 
     def test_control_plan_uses_the_supplied_steps(self):
         # Value: protects=control mutations and expected prefixes follow the projected steps;
-        # fails_when=check keeps a literal after the projection moves;
-        # why_new=review showed the pinned-trace test only proves the projection;
-        # seam=control_plan arguments.
+        # fails_when=check substitutes a literal for a projected row;
+        # why_new=review showed a scalar-argument plan still let `check` pass constants;
+        # seam=control_plan takes the projection results themselves.
         from handshake_formal import control_plan, bind_verdicts
-        plan = control_plan(duplicate_step=5, mismatch_step=2, timeout_step=7)
+        duplicate = {'duplicate_step': 5}
+        mismatch_rows = [{'step': 0, 'action': 'Init'}, {'step': 2, 'action': 'HandleSyncReply'}]
+        timeout = {'report_step': 7}
+        plan = control_plan(duplicate, mismatch_rows, timeout)
         self.assertEqual({name: mutation['step'] for name, mutation in plan.items()},
                          {'godot-observed-duplicate-decrement': 5,
                           'godot-observed-missing-incompatibility': 2,
@@ -408,11 +411,29 @@ class VerdictBindingTests(unittest.TestCase):
                  ('godot-observed-matching', 'godot-observed-mismatch', 'godot-observed-timeout')}
         cases.update({name: ('rejected as required', mutation['step']) for name, mutation in plan.items()})
         prefixes = {name: [str(i) for i in range(1, step + 1)] for name, (_, step) in cases.items() if step}
-        transcript_text = transcript(list(cases), prefixes)
-        bound = bind_verdicts(transcript_text, cases)
+        bound = bind_verdicts(transcript(list(cases), prefixes), cases)
         self.assertEqual(bound['godot-observed-duplicate-decrement'], [1, 2, 3, 4, 5])
         self.assertEqual(bound['godot-observed-missing-incompatibility'], [1, 2])
         self.assertEqual(bound['godot-observed-missing-timeout-event'], [1, 2, 3, 4, 5, 6, 7])
+
+    def test_check_has_no_step_literals(self):
+        # Value: protects=`check` feeds control_plan the real projections;
+        # fails_when=a future edit reintroduces a hard-coded step in check;
+        # why_new=review asked for the construction boundary to be provable;
+        # seam=source inspection of the one call site.
+        import inspect
+        import handshake_formal as formal
+        source = inspect.getsource(formal.check)
+        self.assertIn('control_plan(matching_timing, mismatch_rows, timeout_timing)', source)
+        self.assertNotRegex(source, r"'step':\s*\d")
+        for variable in ('duplicate_mutation', 'mismatch_mutation', 'timeout_mutation'):
+            with self.subTest(variable=variable):
+                self.assertIn(f"{variable} = plan['", source)
+        # `control_plan` itself must read the projections, not accept a number.
+        plan_source = inspect.getsource(formal.control_plan)
+        self.assertIn("matching_timing['duplicate_step']", plan_source)
+        self.assertIn("timeout_timing['report_step']", plan_source)
+        self.assertIn("row['step']", plan_source)
 
     def test_missing_duplicate_or_unknown_verdict_fails_closed(self):
         order = list(CASES)

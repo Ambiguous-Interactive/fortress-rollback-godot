@@ -323,16 +323,19 @@ def write_pair(output, rows, control, mutation):
     return positive, negative
 
 
-def control_plan(duplicate_step, mismatch_step, timeout_step):
-    """The three rejected controls, each bound to the row its projection named.
+def control_plan(matching_timing, mismatch_rows, timeout_timing):
+    """The three rejected controls, each bound to the row its own projection named.
 
-    Taking the steps as arguments keeps `check` from substituting a literal for a
-    row the observed trace reported.
+    The steps come from the projection results rather than from scalar arguments,
+    so `check` cannot substitute a constant for a row the observed trace
+    reported: there is no step value for it to pass in.
     """
     return {
-        'godot-observed-duplicate-decrement': {'step': duplicate_step, 'variable': 'syncRemaining', 'from': 1, 'to': 0},
-        'godot-observed-missing-incompatibility': {'step': mismatch_step, 'variable': 'incompatibleEventCount', 'from': 1, 'to': 0},
-        'godot-observed-missing-timeout-event': {'step': timeout_step, 'variable': 'timeoutEventCount', 'from': 1, 'to': 0},
+        'godot-observed-duplicate-decrement': {'step': matching_timing['duplicate_step'], 'variable': 'syncRemaining', 'from': 1, 'to': 0},
+        'godot-observed-missing-incompatibility': {
+            'step': next(row['step'] for row in mismatch_rows if row.get('action') == 'HandleSyncReply'),
+            'variable': 'incompatibleEventCount', 'from': 1, 'to': 0},
+        'godot-observed-missing-timeout-event': {'step': timeout_timing['report_step'], 'variable': 'timeoutEventCount', 'from': 1, 'to': 0},
     }
 
 
@@ -361,10 +364,9 @@ def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output
     mismatch_scheduler = [json.loads(line) for line in mismatch_source.read_text(encoding='utf-8').splitlines()]
     mismatch_rows, mismatch_bindings = project_mismatch(
         *mismatch['records'][:2], mismatch_fixture['operations'][1]['message'], mismatch_scheduler)
-    mismatch_step = next(row['step'] for row in mismatch_rows if row.get('action') == 'HandleSyncReply')
     timeout_scheduler = [json.loads(line) for line in timeout_source.read_text(encoding='utf-8').splitlines()]
     timeout_rows, timeout_bindings, timeout_timing = project_timeout(timeout, timeout_fixture, timeout_scheduler)
-    plan = control_plan(matching_timing['duplicate_step'], mismatch_step, timeout_timing['report_step'])
+    plan = control_plan(matching_timing, mismatch_rows, timeout_timing)
     duplicate_mutation = plan['godot-observed-duplicate-decrement']
     mismatch_mutation = plan['godot-observed-missing-incompatibility']
     timeout_mutation = plan['godot-observed-missing-timeout-event']
