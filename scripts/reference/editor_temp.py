@@ -45,6 +45,7 @@ import json
 import os
 import stat
 import sys
+import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -55,8 +56,6 @@ from pathlib import Path
 EXPORT_FLAGS = ('--export-release', '--export-debug', '--export-pack', '--export-patch')
 # The kernel releases the lock when its owner dies; this only bounds a wave.
 DEFAULT_TIMEOUT_SECONDS = 600.0
-# A creator's 0644 to 0666 window is microseconds; a stuck mode still fails.
-LOCK_OPEN_RETRY_SECONDS = 1.0
 # The name Godot gives the shared file, and so the stem its lock uses.
 TEMP_FILE = 'tmpproject.binary'
 LOCK_NAME = TEMP_FILE + '.lock'
@@ -96,36 +95,40 @@ def _open_lock(path: Path) -> int:
 
     A predictable name in a shared directory can be replaced by a symlink to a
     file the caller may write. `O_NOFOLLOW` refuses that, and only a regular
-    file is accepted. A fresh file is set to `0666` so every exporter on the
-    host can open it; an existing file keeps the mode its owner chose.
+    file is accepted.
 
-    The creating process owns the `0644` to `0666` window, so a second account
-    can find the file before it is writable. That open is retried for a moment
-    instead of failing: the owner finishes in microseconds, and a file that
-    stays unreadable still fails with the original error. Retrying is
-    thread-safe, while a process-wide `umask` change around the create would
-    race the exports this module serializes.
+    A new lock file is published atomically at mode `0666`: the usual `022`
+    umask would otherwise leave `0644`, and a second account could neither
+    open it nor wait for it. Preparing the file beside the target and linking
+    it into place means no account can ever see the half-made file, and a
+    creator that dies leaves at most an unreferenced scratch file. An existing
+    lock file keeps the mode its owner chose.
     """
     options = os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC
-    deadline = time.monotonic() + LOCK_OPEN_RETRY_SECONDS
-    while True:
-        try:
-            descriptor = os.open(path, options | os.O_CREAT | os.O_EXCL, 0o666)
-        except FileExistsError:
-            try:
-                descriptor = os.open(path, options)
-            except PermissionError:
-                if time.monotonic() >= deadline:
-                    raise
-                time.sleep(0.01)
-                continue
-        else:
-            os.fchmod(descriptor, 0o666)
-        break
+    try:
+        descriptor = os.open(path, options)
+    except FileNotFoundError:
+        descriptor = _publish_lock(path, options)
     if not stat.S_ISREG(os.fstat(descriptor).st_mode):
         os.close(descriptor)
         raise ValueError(f'the editor export lock is not a regular file: {path}')
     return descriptor
+
+
+def _publish_lock(path: Path, options: int) -> int:
+    """Create the lock file at `0666` and link it into place in one step."""
+    descriptor, staged = tempfile.mkstemp(prefix=path.name + '.', dir=path.parent)
+    try:
+        os.fchmod(descriptor, 0o666)
+        try:
+            os.link(staged, path)
+        except FileExistsError:
+            # Another account published first; its file is already complete.
+            pass
+    finally:
+        os.unlink(staged)
+        os.close(descriptor)
+    return os.open(path, options)
 
 
 @contextmanager

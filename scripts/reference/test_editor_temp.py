@@ -13,8 +13,8 @@ export publishes, reads and removes `/tmp/tmpproject.binary`
 * the lock sits beside the contended file, so every sharing process uses it;
 * the lock ends with its owner, so a crashed export never blocks the next one;
 * a wait that runs out is a command failure, not a setup error;
-* a fresh lock file is writable by every exporter, keeps an existing mode and
-  refuses a planted symlink;
+* a fresh lock file is published complete at `0666`, keeps an existing mode,
+  survives a creator that dies and refuses a planted symlink;
 * a cancellation request stops a waiting export before it starts.
 """
 
@@ -184,32 +184,51 @@ class EditorTempTest(unittest.TestCase):
                 pass
         self.assertEqual(target.read_text(), 'do not touch\n')
 
-    def test_a_creator_still_setting_the_mode_is_waited_for(self):
-        """A 0644 window from another account must not fail our export."""
+    def test_a_creator_that_dies_leaves_no_partial_lock(self):
+        """A crash before publishing must not leave a file other accounts cannot open."""
         path = Path(self.directory.name) / editor_temp.LOCK_NAME
-        path.write_text('{}\n')
-        path.chmod(0o644)
-        previous = editor_temp.LOCK_OPEN_RETRY_SECONDS
-        editor_temp.LOCK_OPEN_RETRY_SECONDS = 0.0
-        try:
-            real_open = os.open
-            calls = []
+        # Emulate the old create-then-chmod order being interrupted: a scratch
+        # file exists, but the published name did not appear.
+        staged = Path(self.directory.name) / (editor_temp.LOCK_NAME + '.abcd1234')
+        staged.write_text('')
+        staged.chmod(0o600)
+        with editor_temp.exclusive():
+            self.assertEqual(path.stat().st_mode & 0o777, 0o666)
+        # The stranded scratch file is not the lock and does not block anyone.
+        staged.unlink()
 
-            def racing_open(target, flags, *arguments, **keywords):
-                # Deny the first existing-file open, as an account whose lock
-                # file is still 0644 would, then let the retry through.
-                calls.append((target, flags))
-                if len(calls) == 2:
-                    raise PermissionError('a creator is still setting 0666')
-                return real_open(target, flags, *arguments, **keywords)
-
-            with mock.patch.object(editor_temp.os, 'open', side_effect=racing_open):
-                editor_temp.LOCK_OPEN_RETRY_SECONDS = 0.5
-                with editor_temp.exclusive(timeout=5.0):
-                    pass
-        finally:
-            editor_temp.LOCK_OPEN_RETRY_SECONDS = previous
-        self.assertGreaterEqual(len(calls), 3, 'the denied open was not retried')
+    def test_two_processes_never_hold_the_lock_at_once(self):
+        """A real cross-process conflict, from an empty directory."""
+        trace = Path(self.directory.name) / 'trace.log'
+        script = (
+            'import os, sys, time, pathlib\n'
+            f'sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n'
+            'import editor_temp\n'
+            f'os.environ["FORTRESS_EDITOR_TEMP_DIR"] = {self.directory.name!r}\n'
+            'label = sys.argv[1]\n'
+            'with editor_temp.exclusive(command=["--export-release", label]):\n'
+            f'    path = pathlib.Path({str(trace)!r})\n'
+            '    with path.open("a") as stream:\n'
+            '        stream.write(f"enter {label} {time.monotonic()}\\n")\n'
+            '    time.sleep(0.4)\n'
+            '    with path.open("a") as stream:\n'
+            '        stream.write(f"exit {label} {time.monotonic()}\\n")\n'
+        )
+        workers = [subprocess.Popen([sys.executable, '-c', script, f'w{index}']) for index in range(3)]
+        for worker in workers:
+            self.assertEqual(worker.wait(timeout=30), 0)
+        events = [line.split() for line in trace.read_text().splitlines()]
+        path = Path(self.directory.name) / editor_temp.LOCK_NAME
+        self.assertTrue(path.exists())
+        self.assertEqual([kind for kind, _, _ in events].count('enter'), 3)
+        active = 0
+        for kind, _, _ in events:
+            if kind == 'enter':
+                active += 1
+                self.assertEqual(active, 1, f'two exports overlapped: {events}')
+            else:
+                active -= 1
+                self.assertEqual(active, 0, f'an exit did not follow its enter: {events}')
 
     def test_the_lock_ends_with_its_owner(self):
         owner = self.hold_in_subprocess()
