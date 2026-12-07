@@ -16,14 +16,14 @@ MARKER = 'FORTRESS_BASELINE_SMOKE_OK:78563412'
 
 
 def run(cmd, environment, log, timeout=180, *, cancel=None):
-    """Run one pinned editor command, one export at a time per account.
+    """Run one pinned editor command, one export at a time.
 
     The pinned editors publish their export configuration through one fixed
-    temp file that is shared by every process under one account, so two
-    overlapping exports corrupt or fail each other (#674). A wait that runs
-    out raises `editor_temp.ExportLockTimeout`, a `RuntimeError`, so callers
-    that already handle a failed command handle it too. Non-export commands
-    are unaffected and keep their usual parallelism.
+    temp file that every process on the machine shares, so two overlapping
+    exports corrupt or fail each other (#674). A wait that runs out raises
+    `editor_temp.ExportLockTimeout`, a `RuntimeError`, so callers that already
+    handle a failed command handle it too. Non-export commands are unaffected
+    and keep their usual parallelism.
     """
     with serialized(cmd, cancel=cancel):
         returncode, output = capture(cmd, environment, log, timeout=timeout, cancel=cancel)

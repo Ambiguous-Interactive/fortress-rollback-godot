@@ -10,11 +10,11 @@ export publishes, reads and removes `/tmp/tmpproject.binary`
 * an export command holds the export lock for its whole run;
 * a second export waits instead of entering, and names the export it waits for;
 * a non-export editor command is not serialized;
+* the lock sits beside the contended file, so every sharing process uses it;
 * the lock ends with its owner, so a crashed export never blocks the next one;
 * a wait that runs out is a command failure, not a setup error;
-* the default directory is scoped to one account, and a shared directory needs
-  an absolute path;
-* a fresh shared lock file is writable by every exporter, not `0644`;
+* a fresh lock file is writable by every exporter, keeps an existing mode and
+  refuses a planted symlink;
 * a cancellation request stops a waiting export before it starts.
 """
 
@@ -96,7 +96,7 @@ class EditorTempTest(unittest.TestCase):
     def test_an_export_holds_the_lock_for_its_whole_run(self):
         seen = []
         with editor_temp.serialized(EXPORT):
-            holder = Path(self.directory.name) / 'export.lock'
+            holder = Path(self.directory.name) / editor_temp.LOCK_NAME
             self.assertTrue(holder.exists())
             # Another process cannot take the lock while this one holds it.
             with self.assertRaises(editor_temp.ExportLockTimeout):
@@ -140,14 +140,17 @@ class EditorTempTest(unittest.TestCase):
         """A queued export must reach callers that handle RuntimeError."""
         self.assertTrue(issubclass(editor_temp.ExportLockTimeout, RuntimeError))
 
-    def test_the_default_directory_is_scoped_to_one_account(self):
+    def test_the_default_lock_sits_beside_the_contended_file(self):
+        """Every process that shares the temp file must also share one lock."""
         previous = os.environ.pop('FORTRESS_EDITOR_TEMP_DIR', None)
         try:
             directory = editor_temp._lock_directory()
         finally:
             if previous is not None:
                 os.environ['FORTRESS_EDITOR_TEMP_DIR'] = previous
-        self.assertEqual(directory, Path('/tmp') / f'fortress-rollback-editor-temp-{os.getuid()}')
+        # The editors resolve OS::get_temp_path(), the literal /tmp.
+        self.assertEqual(directory, Path('/tmp'))
+        self.assertEqual(editor_temp.LOCK_NAME, editor_temp.TEMP_FILE + '.lock')
 
     def test_a_shared_directory_must_be_absolute(self):
         for value in ('', '   ', 'relative/locks'):
@@ -159,16 +162,27 @@ class EditorTempTest(unittest.TestCase):
     def test_a_fresh_shared_lock_file_is_writable_by_every_exporter(self):
         """Another account must be able to open the file, not fail on 0644."""
         with editor_temp.exclusive():
-            path = Path(self.directory.name) / 'export.lock'
+            path = Path(self.directory.name) / editor_temp.LOCK_NAME
             mode = path.stat().st_mode & 0o777
             self.assertEqual(mode & 0o222, 0o222, f'lock file is {oct(mode)}')
 
     def test_an_existing_lock_file_keeps_its_mode(self):
-        path = Path(self.directory.name) / 'export.lock'
+        path = Path(self.directory.name) / editor_temp.LOCK_NAME
         path.write_text('{}\n')
         path.chmod(0o600)
         with editor_temp.exclusive():
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_a_planted_symlink_is_refused(self):
+        """A predictable name in a shared directory must not follow a link."""
+        target = Path(self.directory.name) / 'victim.txt'
+        target.write_text('do not touch\n')
+        link = Path(self.directory.name) / editor_temp.LOCK_NAME
+        link.symlink_to(target)
+        with self.assertRaises(OSError):
+            with editor_temp.exclusive():
+                pass
+        self.assertEqual(target.read_text(), 'do not touch\n')
 
     def test_the_lock_ends_with_its_owner(self):
         owner = self.hold_in_subprocess()

@@ -26,11 +26,15 @@ that owns it dies, so a crashed export never blocks the next one. Continuous
 integration runs one job per machine, so the lock is free there unless a lane
 runs several exports at once, which is exactly the collision this removes.
 
-The lock directory defaults to a per-account path, like the host-capacity
-lease, so one account's exports cannot fail because another account owns a
-lock file it may not open. Two accounts that share `/tmp/tmpproject.binary`
-still need one directory: set `FORTRESS_EDITOR_TEMP_DIR` to an absolute path
-whose mode lets every exporter open it (for example a shared group directory).
+The lock file sits beside the contended file, in the same directory the editor
+writes the configuration through, so every process that shares
+`tmpproject.binary` also shares one lock name. Deriving the path from the
+account id would instead give two accounts two locks over one file. The lock
+file opens no-follow and is set to `0666` on creation, because the usual `022`
+umask leaves `0644` and a second account could not open it. `sticky /tmp`
+keeps other accounts from removing or renaming that file; it does not block
+the open and lock this needs. `FORTRESS_EDITOR_TEMP_DIR` overrides the
+directory for a host whose editors use a different temp path.
 """
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ import errno
 import fcntl
 import json
 import os
+import stat
 import sys
 import time
 from contextlib import contextmanager
@@ -50,6 +55,9 @@ from pathlib import Path
 EXPORT_FLAGS = ('--export-release', '--export-debug', '--export-pack', '--export-patch')
 # The kernel releases the lock when its owner dies; this only bounds a wave.
 DEFAULT_TIMEOUT_SECONDS = 600.0
+# The name Godot gives the shared file, and so the stem its lock uses.
+TEMP_FILE = 'tmpproject.binary'
+LOCK_NAME = TEMP_FILE + '.lock'
 
 
 class ExportLockTimeout(RuntimeError):
@@ -59,7 +67,8 @@ class ExportLockTimeout(RuntimeError):
 def _lock_directory() -> Path:
     configured = os.environ.get('FORTRESS_EDITOR_TEMP_DIR')
     if configured is None:
-        return Path('/tmp') / f'fortress-rollback-editor-temp-{os.getuid()}'
+        # The editors resolve this from OS::get_temp_path(), the literal /tmp.
+        return Path('/tmp')
     if not configured.strip() or not Path(configured).is_absolute():
         raise ValueError('FORTRESS_EDITOR_TEMP_DIR must be a nonempty absolute directory')
     return Path(configured).resolve()
@@ -80,23 +89,24 @@ def _holder(path: Path) -> str:
     return f"process {record.get('pid', 'unknown')} running \"{record.get('command', 'unknown command')}\""
 
 
-def _claim_lock_file(path: Path) -> None:
-    """Create the lock file readable and writable by every exporter.
+def _open_lock(path: Path) -> int:
+    """Open the shared lock file without following a planted symlink.
 
-    The usual umask makes a new file `0644`, which is unwritable for another
-    account that shares `FORTRESS_EDITOR_TEMP_DIR`. A fresh file is opened
-    exclusively and then set to `0666`, so every configured exporter can open
-    it. An existing file's mode is left alone: its owner already chose those
-    permissions, and a silent chmod would surprise a shared installation.
+    A predictable name in a shared directory can be replaced by a symlink to a
+    file the caller may write. `O_NOFOLLOW` refuses that, and only a regular
+    file is accepted. A fresh file is set to `0666` so every exporter on the
+    host can open it; an existing file keeps the mode its owner chose.
     """
     try:
-        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o666)
+        descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o666)
     except FileExistsError:
-        return
-    try:
+        descriptor = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+    else:
         os.fchmod(descriptor, 0o666)
-    finally:
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
         os.close(descriptor)
+        raise ValueError(f'the editor export lock is not a regular file: {path}')
+    return descriptor
 
 
 @contextmanager
@@ -109,9 +119,9 @@ def exclusive(*, command=None, cancel=None, timeout: float = DEFAULT_TIMEOUT_SEC
     """
     directory = _lock_directory()
     directory.mkdir(parents=True, exist_ok=True)
-    path = directory / 'export.lock'
-    _claim_lock_file(path)
-    handle = path.open('a+')
+    path = directory / LOCK_NAME
+    descriptor = _open_lock(path)
+    handle = os.fdopen(descriptor, 'r+')
     held_by: str | None = None
     deadline = time.monotonic() + max(0.0, timeout)
     try:
