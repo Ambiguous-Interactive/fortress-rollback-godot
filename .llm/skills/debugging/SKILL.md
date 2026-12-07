@@ -44,17 +44,29 @@ and not disproved by one green run. Widen the exact window instead:
 1. Find the contended resource from the tool's own source, not from its
    sandboxing knobs. `TMPDIR` and `XDG_*` are not guarantees; a hardcoded
    `/tmp` is common.
-2. Confirm with syscalls which path the process actually touches
-   (`strace -f -e trace=openat,renameat,unlinkat`).
+2. Confirm with syscalls which path the process actually touches. Trace the
+   file operations broadly (`strace -f -e trace=file`) so the `*at` and plain
+   variants are both visible; a filter naming only `openat`/`renameat`/
+   `unlinkat` silently misses a tool built against the plain calls.
 3. Widen only that window with a preload shim that delays the two relevant
    syscalls and nothing else, or with a test-only seam. Note the measured
    natural window so the fix's blast radius is stated.
 4. Reproduce the failure on the unmodified path first; then run the same
    control against the fix. Two arms, one variable.
 
-A same-tree comparison is the cheapest attribution test: when an identical
-tree passed in the preceding group, the failure is environmental and the diff
-is not the cause.
+A same-tree comparison is evidence about the environment, not proof. When an
+identical tree passed in the preceding group, an environmental cause becomes
+the leading hypothesis and the diff is less likely — but a race **introduced
+by the diff** can also pass once and fail once on the same tree. So:
+
+- treat it as attribution, never as a dismissal of the diff;
+- find the contended resource before deciding;
+- if the diff created or widened the window, the diff is the cause and the
+  schedule, not the environment, is what changed.
+
+Here an identical tree failing and passing was the first clue, not the verdict:
+the diff added work that started a second export beside the first, which is
+exactly a race the diff introduced.
 
 ## Mutation-Prove Every Guard
 
