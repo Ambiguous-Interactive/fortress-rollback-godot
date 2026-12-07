@@ -43,8 +43,13 @@ CONTROLS = (
 )
 
 COMPLETE = 'Model checking completed. No error has been found.'
+# TLC prints the completion line at column zero. Matching the whole line keeps a
+# counterexample dump that merely quotes the sentence from reading as a verified
+# run, and keeps such a dump from rejecting a legitimate negative log.
+COMPLETION = re.compile(r'^Model checking completed\. No error has been found\.$', re.MULTILINE)
 SUMMARY = re.compile(r'^([0-9][0-9,]*) states generated, ([0-9][0-9,]*) distinct states found, ([0-9][0-9,]*) states left on queue\.$',
                      re.MULTILINE)
+VIOLATION = re.compile(r'^(Error: (?:Temporal property|Invariant) \w+ (?:is|was) violated\.)$', re.MULTILINE)
 
 
 def summary(log, label):
@@ -67,22 +72,34 @@ def outcome(returncode, log, label, *, expected):
 
     `returncode` 12 is an invariant violation and 13 a temporal-property
     violation; TLC exits 0 only when the whole state graph is clean. An
-    expected counterexample must appear verbatim with its own exit code, and
-    the log must not contain a parse or analysis failure. A positive companion
+    expected counterexample must be the run's *only* violation, printed at the
+    start of its own line, with the matching exit code; the log must not
+    contain a parse or analysis failure. Requiring exactly one violation keeps a
+    second, unrelated failure (or the expected text quoted inside another case's
+    counterexample dump) from satisfying the expectation. A positive companion
     must have verified and left exactly zero states queued: a violation
     legitimately stops the breadth-first search early, so only the companion
     proves the model was exercisable.
     """
     if 'Parsing or semantic analysis failed' in log or 'TLC threw' in log:
         raise ValueError(f'{label}: TLC failed to analyse the pinned module')
+    violations = VIOLATION.findall(log)
     if expected is None:
-        if returncode != 0 or COMPLETE not in log:
+        if returncode != 0 or not COMPLETION.search(log):
             raise ValueError(f'{label}: positive companion did not verify')
+        if violations:
+            raise ValueError(f'{label}: positive companion reported a violation: {violations}')
         if summary(log, label)['queued'] != 0:
             raise ValueError(f'{label}: positive companion did not exhaust the state graph')
     else:
-        if expected not in log:
-            raise ValueError(f'{label}: did not report {expected!r}')
+        if COMPLETION.search(log):
+            raise ValueError(f'{label}: reported a counterexample and a clean completion')
+        # Compare the whole violation line, not only the property name: the
+        # category (invariant versus temporal property) and `is` versus `was`
+        # are part of the contract, so a contradictory shape must not satisfy a
+        # registered expectation that differs from it.
+        if violations != [expected]:
+            raise ValueError(f'{label}: expected exactly one violation {expected!r}, found {violations}')
         kind = 'Temporal property' if expected.startswith('Error: Temporal property') else 'Invariant'
         if returncode != (13 if kind == 'Temporal property' else 12):
             raise ValueError(f'{label}: reported {kind} violation with an unexpected exit code')
@@ -109,6 +126,27 @@ def run_tlc(jar, directory, spec, config):
     return result.returncode, (directory / 'tlc.log').read_text(encoding='utf-8')
 
 
+LEDGER = ROOT / 'docs/reference/parity-ledger.json'
+
+
+def reviewed_digests(names):
+    """The reviewed digest for each named pinned file, from the parity ledger.
+
+    `docs/reference/parity-ledger.json#inventory.files` records the digest of the
+    exact upstream bytes a review approved. Comparing the files this gate runs
+    against it is what makes "the documented configuration bytes" true: a
+    mutated `FIX_MODE` that still fails its property would otherwise pass.
+    Unknown names and unreadable entries fail closed.
+    """
+    inventory = json.loads(LEDGER.read_text(encoding='utf-8'))['inventory']['files']
+    if not isinstance(inventory, dict) or not inventory:
+        raise ValueError('parity ledger has no reviewed file digests')
+    missing = sorted(name for name in names if inventory.get(f'specs/tla/{name}') is None)
+    if missing:
+        raise ValueError('parity ledger has no reviewed digest for: ' + ', '.join(missing))
+    return {name: inventory[f'specs/tla/{name}'] for name in names}
+
+
 def check(output, jar, manifest, *, offline):
     """Run every registered control and its non-vacuity companion.
 
@@ -117,7 +155,14 @@ def check(output, jar, manifest, *, offline):
     upstream tree stays byte-identical.
     """
     tree = sources(manifest, offline=offline)['fortress'] / 'specs/tla'
+    names = {control[key] for control in CONTROLS for key in ('module', 'config', 'positive')}
+    reviewed = reviewed_digests(names)
+    # Track the whole pinned tree, not only the registered names: a TLC artefact
+    # written next to any other module must fail the run too.
     before = {path: digest(path) for path in sorted(tree.glob('*.tla')) + sorted(tree.glob('*.cfg'))}
+    for name in names:
+        if before[tree / name] != reviewed[name]:
+            raise ValueError(f'registered specs/tla/{name} differs from the reviewed parity-ledger bytes')
     models = output / 'models'
     models.mkdir(parents=True, exist_ok=True)
     for path in before:

@@ -346,12 +346,17 @@ python3 scripts/oracle/formal_controls.py --offline
 Each row also runs a passing companion configuration on the same module, because
 a violation legitimately stops the breadth-first search early: only the
 companion proves the jar reached a complete state graph instead of dying during
-analysis. The launcher requires the exact property line, its own TLC exit code
-(12 for an invariant, 13 for a temporal property), no parse or analysis failure,
-and the documented configuration bytes. A control that stops failing fails the
-gate rather than passing silently. The pinned `specs/tla` tree is copied to
-scratch first, so TLC's `_TTrace_` exploration artefacts never touch the
-verified upstream sources.
+analysis. The launcher requires the registered property to be the run's only
+violation line, at column zero, with its own TLC exit code (12 for an invariant,
+13 for a temporal property), and no parse, analysis or clean-completion line.
+A requirement that merely has to appear somewhere would let a second, unrelated
+failure — or the expected text quoted inside another case's counterexample dump —
+satisfy it. Every registered module and configuration must also match the
+reviewed digest in `docs/reference/parity-ledger.json#inventory.files`; a
+neutralized `FIX_MODE` that still fails its property would otherwise pass. A
+control that stops failing fails the gate rather than passing silently. The
+pinned `specs/tla` tree is copied to scratch first, so TLC's `_TTrace_`
+exploration artefacts never touch the verified upstream sources.
 
 The check runs in the Nightly model job on both pins, like the other pinned
 model checks. It is not part of `make test-oracle`: that tier is the fast,
