@@ -300,39 +300,41 @@ class EditorTempTest(unittest.TestCase):
     def test_a_read_only_holder_is_reported_as_the_last_record(self):
         """A waiter must not present a stale name as the current owner."""
         path = Path(self.directory.name) / editor_temp.LOCK_NAME
-        path.write_text('{"pid": 1, "command": "an export that already finished"}\n')
+        record = '{"pid": 1, "command": "an export that already finished"}'
+        path.write_text(record + '\n')
         path.chmod(0o400)
         real_open = os.open
-        held = threading.Event()
-        released = threading.Event()
 
         def read_only(target, flags, *arguments, **keywords):
             if os.fspath(target) == os.fspath(path) and flags & os.O_RDWR == os.O_RDWR:
                 raise PermissionError(13, 'Permission denied', os.fspath(path))
             return real_open(target, flags, *arguments, **keywords)
 
-        def holder():
-            # This thread holds the same descriptor the test will read-only open.
-            with editor_temp.exclusive():
-                held.set()
-                released.wait(timeout=15)
-
-        worker = threading.Thread(target=holder)
-        worker.start()
+        # The holder is a separate process that opens the file read-only, so it
+        # cannot rewrite the record whatever the test runs as.
+        holder = subprocess.Popen([sys.executable, '-c', (
+            'import fcntl, os, sys, time\n'
+            f'fd = os.open({str(path)!r}, os.O_RDONLY)\n'
+            'fcntl.flock(fd, fcntl.LOCK_EX)\n'
+            'print("held", flush=True)\n'
+            'time.sleep(20)\n')], stdout=subprocess.PIPE, text=True)
         try:
-            self.assertTrue(held.wait(timeout=10))
+            self.assertEqual(holder.stdout.readline().strip(), 'held')
             with mock.patch.object(editor_temp.os, 'open', side_effect=read_only):
                 with self.assertRaises(editor_temp.ExportLockTimeout) as raised:
                     with editor_temp.exclusive(timeout=0.3):
                         pass
             message = str(raised.exception)
-            # The name is labelled as a record, never as the current owner.
+            # The name is labelled as a record, never as the current owner, and
+            # the read-only holder left the fixture bytes untouched.
             self.assertIn('Last recorded holder: process 1 running "an export that already finished"', message)
             self.assertIn('stayed held', message)
+            self.assertEqual(path.read_text(), record + '\n')
         finally:
-            released.set()
-            worker.join(timeout=15)
-        path.chmod(0o600)
+            holder.kill()
+            holder.wait(timeout=10)
+            holder.stdout.close()
+            path.chmod(0o600)
 
     def test_a_planted_symlink_is_refused(self):
         """A predictable name in a shared directory must not follow a link."""
