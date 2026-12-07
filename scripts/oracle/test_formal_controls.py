@@ -67,14 +67,30 @@ class RegistryTests(unittest.TestCase):
         positives = [entry['positive'] for entry in formal_controls.CONTROLS]
         self.assertEqual(len(positives), len(set(positives)))
 
-    def test_every_counterexample_names_its_own_violation(self):
+    def test_a_contradictory_violation_category_is_rejected(self):
+        # The registered control is a temporal property. A transcript that names
+        # the same property as an *invariant* must not satisfy it, even though a
+        # name-only comparison would match.
+        expected = formal_controls.CONTROLS[0]['counterexample']
+        self.assertTrue(expected.startswith('Error: Temporal property'))
+        for label, text in (
+            ('same name, invariant category', 'Error: Invariant EventuallyBothSynced is violated.'),
+            ('same name and category, `is` instead of `was`', 'Error: Temporal property EventuallyBothSynced is violated.'),
+        ):
+            with self.subTest(finding=label), self.assertRaises(ValueError):
+                formal_controls.outcome(13, log(text, queue=7), 'category', expected=expected)
+
+    def test_every_registered_counterexample_is_a_printable_violation_line(self):
+        # The reader matches whole lines, so a registration that is not exactly
+        # what TLC prints would make its control unreachable. The documented
+        # inventory must also name the same property.
         for entry in formal_controls.CONTROLS:
             with self.subTest(config=entry['config']):
-                match = re.fullmatch(r'Error: (?:Temporal property|Invariant) (\w+) (?:is|was) violated\.',
-                                     entry['counterexample'])
-                self.assertIsNotNone(match, 'the counterexample is not a violated property line')
-                # The documented inventory names the property itself; require that name to appear.
-                self.assertIn(match[1], documented_property(entry['config']))
+                self.assertIsNotNone(formal_controls.VIOLATION.fullmatch(entry['counterexample']))
+                self.assertEqual(formal_controls.VIOLATION.findall(entry['counterexample']), [entry['counterexample']])
+                name = re.fullmatch(r'Error: (?:Temporal property|Invariant) (\w+) (?:is|was) violated\.',
+                                    entry['counterexample'])[1]
+                self.assertIn(name, documented_property(entry['config']))
 
 
 class OutcomeTests(unittest.TestCase):

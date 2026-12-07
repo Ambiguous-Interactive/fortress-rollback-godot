@@ -45,7 +45,7 @@ CONTROLS = (
 COMPLETE = 'Model checking completed. No error has been found.'
 SUMMARY = re.compile(r'^([0-9][0-9,]*) states generated, ([0-9][0-9,]*) distinct states found, ([0-9][0-9,]*) states left on queue\.$',
                      re.MULTILINE)
-VIOLATION = re.compile(r'^Error: (?:Temporal property|Invariant) (\w+) (?:is|was) violated\.$', re.MULTILINE)
+VIOLATION = re.compile(r'^(Error: (?:Temporal property|Invariant) \w+ (?:is|was) violated\.)$', re.MULTILINE)
 
 
 def summary(log, label):
@@ -90,11 +90,12 @@ def outcome(returncode, log, label, *, expected):
     else:
         if COMPLETE in log:
             raise ValueError(f'{label}: reported a counterexample and a clean completion')
-        name = VIOLATION.fullmatch(expected)
-        if name is None:
-            raise ValueError(f'{label}: registered counterexample is not a violation line: {expected!r}')
-        if violations != [name[1]]:
-            raise ValueError(f'{label}: expected exactly one violation ({name[1]}), found {violations}')
+        # Compare the whole violation line, not only the property name: the
+        # category (invariant versus temporal property) and `is` versus `was`
+        # are part of the contract, so a contradictory shape must not satisfy a
+        # registered expectation that differs from it.
+        if violations != [expected]:
+            raise ValueError(f'{label}: expected exactly one violation {expected!r}, found {violations}')
         kind = 'Temporal property' if expected.startswith('Error: Temporal property') else 'Invariant'
         if returncode != (13 if kind == 'Temporal property' else 12):
             raise ValueError(f'{label}: reported {kind} violation with an unexpected exit code')
