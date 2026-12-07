@@ -393,6 +393,27 @@ class VerdictBindingTests(unittest.TestCase):
         self.assertEqual(mutated['action'], 'HandleSyncReply')
         self.assertEqual(mutated['updates']['syncRemaining'], {'p1': 1, 'p2': 2})
 
+    def test_control_plan_uses_the_supplied_steps(self):
+        # Value: protects=control mutations and expected prefixes follow the projected steps;
+        # fails_when=check keeps a literal after the projection moves;
+        # why_new=review showed the pinned-trace test only proves the projection;
+        # seam=control_plan arguments.
+        from handshake_formal import control_plan, bind_verdicts
+        plan = control_plan(duplicate_step=5, mismatch_step=2, timeout_step=7)
+        self.assertEqual({name: mutation['step'] for name, mutation in plan.items()},
+                         {'godot-observed-duplicate-decrement': 5,
+                          'godot-observed-missing-incompatibility': 2,
+                          'godot-observed-missing-timeout-event': 7})
+        cases = {positive: ('accepted', None) for positive in
+                 ('godot-observed-matching', 'godot-observed-mismatch', 'godot-observed-timeout')}
+        cases.update({name: ('rejected as required', mutation['step']) for name, mutation in plan.items()})
+        prefixes = {name: [str(i) for i in range(1, step + 1)] for name, (_, step) in cases.items() if step}
+        transcript_text = transcript(list(cases), prefixes)
+        bound = bind_verdicts(transcript_text, cases)
+        self.assertEqual(bound['godot-observed-duplicate-decrement'], [1, 2, 3, 4, 5])
+        self.assertEqual(bound['godot-observed-missing-incompatibility'], [1, 2])
+        self.assertEqual(bound['godot-observed-missing-timeout-event'], [1, 2, 3, 4, 5, 6, 7])
+
     def test_missing_duplicate_or_unknown_verdict_fails_closed(self):
         order = list(CASES)
         prefixes = control_prefixes()

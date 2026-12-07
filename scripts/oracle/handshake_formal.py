@@ -323,6 +323,19 @@ def write_pair(output, rows, control, mutation):
     return positive, negative
 
 
+def control_plan(duplicate_step, mismatch_step, timeout_step):
+    """The three rejected controls, each bound to the row its projection named.
+
+    Taking the steps as arguments keeps `check` from substituting a literal for a
+    row the observed trace reported.
+    """
+    return {
+        'godot-observed-duplicate-decrement': {'step': duplicate_step, 'variable': 'syncRemaining', 'from': 1, 'to': 0},
+        'godot-observed-missing-incompatibility': {'step': mismatch_step, 'variable': 'incompatibleEventCount', 'from': 1, 'to': 0},
+        'godot-observed-missing-timeout-event': {'step': timeout_step, 'variable': 'timeoutEventCount', 'from': 1, 'to': 0},
+    }
+
+
 def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output, jar, *, upstream, jar_digest):
     if digest(jar) != jar_digest:
         raise ValueError('TLC artifact hash mismatch')
@@ -336,9 +349,6 @@ def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output
     before = {path: digest(path) for path in dependencies}
     matching_scheduler = [json.loads(line) for line in matching_source.read_text(encoding='utf-8').splitlines()]
     rows, bindings, matching_timing = project_matching(matching, matching_scheduler)
-    # The duplicate row is the one `project_matching` classified as a duplicate
-    # reply, so a changed schedule moves the mutation with the observed trace.
-    duplicate_mutation = {'step': matching_timing['duplicate_step'], 'variable': 'syncRemaining', 'from': 1, 'to': 0}
     mutant = deepcopy(matching)
     mutant['records'][0]['transitions'][0].update(remaining=0, state='running')
     try:
@@ -348,19 +358,19 @@ def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output
             raise ValueError('formal initial control failed at unrelated boundary') from error
     else:
         raise ValueError('formal initial control survived')
-    positive, negative = write_pair(output, rows, 'godot-observed-duplicate-decrement', duplicate_mutation)
     mismatch_scheduler = [json.loads(line) for line in mismatch_source.read_text(encoding='utf-8').splitlines()]
     mismatch_rows, mismatch_bindings = project_mismatch(
         *mismatch['records'][:2], mismatch_fixture['operations'][1]['message'], mismatch_scheduler)
-    # The mismatch is declared at the reply row; take its own step value so the
-    # mutation follows a changed schedule.
     mismatch_step = next(row['step'] for row in mismatch_rows if row.get('action') == 'HandleSyncReply')
-    mismatch_mutation = {'step': mismatch_step, 'variable': 'incompatibleEventCount', 'from': 1, 'to': 0}
-    mismatch_positive, mismatch_negative = write_pair(output, mismatch_rows, 'godot-observed-missing-incompatibility',
-                                                      mismatch_mutation)
     timeout_scheduler = [json.loads(line) for line in timeout_source.read_text(encoding='utf-8').splitlines()]
     timeout_rows, timeout_bindings, timeout_timing = project_timeout(timeout, timeout_fixture, timeout_scheduler)
-    timeout_mutation = {'step': timeout_timing['report_step'], 'variable': 'timeoutEventCount', 'from': 1, 'to': 0}
+    plan = control_plan(matching_timing['duplicate_step'], mismatch_step, timeout_timing['report_step'])
+    duplicate_mutation = plan['godot-observed-duplicate-decrement']
+    mismatch_mutation = plan['godot-observed-missing-incompatibility']
+    timeout_mutation = plan['godot-observed-missing-timeout-event']
+    positive, negative = write_pair(output, rows, 'godot-observed-duplicate-decrement', duplicate_mutation)
+    mismatch_positive, mismatch_negative = write_pair(output, mismatch_rows, 'godot-observed-missing-incompatibility',
+                                                      mismatch_mutation)
     timeout_positive, timeout_negative = write_pair(output, timeout_rows, 'godot-observed-missing-timeout-event',
                                                     timeout_mutation)
     command = ['python3', str(checker), '--jar', str(jar), '--verbose', str(positive), str(negative),
