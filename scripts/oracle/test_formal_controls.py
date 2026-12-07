@@ -130,22 +130,25 @@ class OutcomeTests(unittest.TestCase):
     def test_a_mutated_registered_file_is_rejected(self):
         # The binding must be load-bearing: with one registered config replaced by
         # different bytes that keep the same property, `check` must refuse before
-        # it runs TLC. This exercises the guard, not the ledger's shape.
+        # it runs TLC. This exercises the guard, not the ledger's shape, and uses
+        # a synthetic tree so it needs neither the machine-local cache nor a
+        # TLC jar (which the tool-free `test-oracle` tier does not have).
         from unittest.mock import patch
-        from fetch import digest, load_manifest
-        repo = Path(formal_controls.__file__).resolve().parents[2]
-        tree = repo / '.cache/reference/fortress-rollback-25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/specs/tla'
+        from fetch import digest
         names = {entry[key] for entry in formal_controls.CONTROLS
                  for key in ('module', 'config', 'positive')}
         target = 'SyncHandshakeV1_HandlersDisabled.cfg'
-        real = {name: digest(tree / name) for name in names}
-        manifest = load_manifest()
-        with patch.object(formal_controls, 'reviewed_digests',
-                          return_value={name: (real[name] if name != target else '0' * 64) for name in names}), \
-                patch.object(formal_controls, 'sources', return_value={'fortress': tree.parents[1]}):
-            with tempfile.TemporaryDirectory() as output:
+        with tempfile.TemporaryDirectory() as tree, tempfile.TemporaryDirectory() as output:
+            pinned = Path(tree) / 'specs/tla'
+            pinned.mkdir(parents=True)
+            for name in names:
+                (pinned / name).write_text(f'\\* synthetic {name}\n')
+            real = {name: digest(pinned / name) for name in names}
+            stale = {name: (real[name] if name != target else '0' * 64) for name in names}
+            with patch.object(formal_controls, 'reviewed_digests', return_value=stale), \
+                    patch.object(formal_controls, 'sources', return_value={'fortress': Path(tree)}):
                 with self.assertRaisesRegex(ValueError, 'differs from the reviewed parity-ledger bytes'):
-                    formal_controls.check(Path(output), Path('/nonexistent.jar'), manifest, offline=True)
+                    formal_controls.check(Path(output), Path('/nonexistent.jar'), {'offline': True}, offline=True)
 
     def test_the_parity_ledger_binding_fails_closed(self):
         # An unknown registered name or a ledger without digests is a gate error,
