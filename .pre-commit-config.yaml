@@ -13,7 +13,7 @@ repos:
 
       - id: gdscript-format
         name: GDScript formatting and lint (pinned gdscript-formatter)
-        entry: python3 scripts/gdscript_format.py check
+        entry: python3 scripts/gdscript_format.py check --if-cached
         language: system
         files: '\.gd$'
 

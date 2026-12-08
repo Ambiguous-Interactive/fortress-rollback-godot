@@ -129,8 +129,10 @@ make lint-gd    # fail on unformatted files or lint findings
 ```
 
 Both targets cover every tracked GDScript file; `FILES="a.gd b.gd"` limits them.
-The git hook checks staged GDScript, and the Gate runs `make lint-gd` and
-`make compile-gd`, which compiles every script under both pinned engines.
+The git hook checks staged GDScript without using the network: it skips the
+formatter's checks until the devcontainer setup or `make lint-gd` downloads the
+pinned build. The Gate runs `make lint-gd` and `make compile-gd`, which compiles
+every script under both pinned engines.
 Format-on-save runs the same pinned build with the same settings. The
 `private-access` rule is off: session helpers read their host's state through
 the host argument.

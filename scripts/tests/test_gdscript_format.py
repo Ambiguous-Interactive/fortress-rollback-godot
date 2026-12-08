@@ -88,17 +88,24 @@ class GDScriptFormatTest(unittest.TestCase):
         git(self.root, "add", ".editorconfig")
         self.assertEqual(gdscript_format.selected(self.root, staged=True), ["-v.gd", "a.gd", "link.gd", "nested/b.gd", "new.gd"])
 
-    def run_main(self, *arguments: str, **fake_environment: str) -> tuple[int, list[list[str]], str]:
+    def run_main(self, *arguments: str, downloaded: bool = True, **fake_environment: str) -> tuple[int, list[list[str]], str]:
         fake = self.root / "fake-formatter"
         fake.write_text(FAKE, encoding="utf-8")
         fake.chmod(0o755)
         log = self.root / "fake.log"
         log.write_text("", encoding="utf-8")
         stderr = io.StringIO()
-        with mock.patch.object(gdscript_format, "binary", return_value=fake) as binary, mock.patch.object(gdscript_format, "ROOT", self.root), \
+
+        def build(offline: bool = False) -> Path:
+            # reference.fetch raises FileNotFoundError on an offline cache miss.
+            if offline and not downloaded:
+                raise FileNotFoundError("offline cache miss")
+            return fake
+        with mock.patch.object(gdscript_format, "binary", side_effect=build) as binary, mock.patch.object(gdscript_format, "ROOT", self.root), \
                 mock.patch.dict(os.environ, {"FAKE_LOG": str(log), **fake_environment}), contextlib.redirect_stderr(stderr):
             status = gdscript_format.main(list(arguments))
         self.fetched = binary.called
+        self.offline = [call.kwargs.get("offline", False) for call in binary.call_args_list]
         return status, [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()], stderr.getvalue()
 
     # Value: protects=check exit status and formatter arguments; fails_when=findings or stale exclusions pass, or rules leak; why_new=new tool; seam=fake formatter
@@ -151,6 +158,28 @@ class GDScriptFormatTest(unittest.TestCase):
         status, _, stderr = self.run_main("check", "--staged")
         self.assertEqual(status, 1)
         self.assertIn("a.gd:2: `await (`", stderr)
+
+    # Value: protects=a commit never needs the network; fails_when=the hook fetches, skips the `await (` scan, or the hooks drop the
+    # flag; why_new=an uncached formatter stalled offline commits; seam=fake formatter
+    def test_if_cached_skips_only_the_formatter_when_it_was_never_downloaded(self):
+        self.write("a.gd", "extends Node2D\n")
+        git(self.root, "add", "a.gd")
+        status, calls, stderr = self.run_main("check", "--staged", "--if-cached", downloaded=False)
+        self.assertEqual((status, calls, self.offline), (0, [], [True]))
+        self.assertIn("the pinned formatter is not downloaded", stderr)
+        self.assertEqual(self.run_main("check", "--if-cached", downloaded=False)[:2], (0, []))
+        status, calls, _ = self.run_main("check", "--staged", "--if-cached")
+        self.assertEqual((status, calls[0], self.offline), (0, ["--check", "--", "a.gd"], [True]))
+        self.run_main("check", "--staged")
+        self.assertEqual(self.offline, [False])
+        self.write("a.gd", "func f() -> void:\n\tawait (g())\n")
+        git(self.root, "add", "a.gd")
+        status, _, stderr = self.run_main("check", "--staged", "--if-cached", downloaded=False)
+        self.assertEqual(status, 1)
+        self.assertIn("a.gd:2: `await (`", stderr)
+        root = SCRIPTS.parent
+        self.assertIn("gdscript_format.py check --staged --if-cached\n", (root / ".githooks/pre-commit").read_text(encoding="utf-8"))
+        self.assertIn("entry: python3 scripts/gdscript_format.py check --if-cached\n", (root / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
 
     # Value: protects=format checks structure and settles; fails_when=--verify-structure is dropped or one pass is trusted; why_new=31 files need two passes; seam=fake formatter
     def test_format_verifies_structure_and_repeats_until_check_passes(self):

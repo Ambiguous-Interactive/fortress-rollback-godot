@@ -37,14 +37,17 @@ def artifact_name(system: str | None = None, machine: str | None = None) -> str:
     return f"gdscript-formatter-{VERSION}-{TARGETS[machine]}.zip"
 
 
-def binary() -> Path:
-    """Fetch, verify and extract the pinned build once; later calls reuse the verified copy."""
+def binary(offline: bool = False) -> Path:
+    """Fetch, verify and extract the pinned build once; later calls reuse the verified copy.
+
+    With offline set, a build that was never downloaded raises FileNotFoundError instead of being fetched.
+    """
     from reference.fetch import CACHE, fetch, load_manifest, prepare_zip
 
     name = artifact_name()
     directory = CACHE / "tools" / f"gdscript-formatter-{VERSION}"
     member = name.removesuffix(".zip")
-    prepare_zip(fetch(load_manifest()["artifacts"][name], name, False), directory, executable_members=(member,))
+    prepare_zip(fetch(load_manifest()["artifacts"][name], name, offline), directory, executable_members=(member,))
     path = directory / member
     path.chmod(0o755)
     return path
@@ -95,15 +98,18 @@ def awaited_groups(text: str) -> list[int]:
     return [text.count("\n", 0, match.start()) + 1 for match in AWAITED_GROUP.finditer(text) if match.group().startswith("await")]
 
 
-def failed_checks(tool: Path, files: list[str], cwd: Path) -> int:
-    failed = sum(1 for command in check_commands(tool, files) if subprocess.run(command, cwd=cwd, check=False).returncode)
+def failed_checks(tool: Path | None, files: list[str], cwd: Path) -> int:
+    """Run the formatter's checks when a build is available, and always the `await (` scan, which needs none."""
+    failed = sum(1 for command in check_commands(tool, files) if subprocess.run(command, cwd=cwd, check=False).returncode) if tool else 0
+    if failed:
+        print("gdscript: run `make format-gd` for formatting; fix lint findings or add `# gdlint-ignore <rule>` to the line", file=sys.stderr)
     grouped = [f"{name}:{line}" for name in files for line in awaited_groups((cwd / name).read_text(encoding="utf-8"))]
     for place in grouped:
         print(f"gdscript: {place}: `await (` awaits the whole group; assign the awaited value to a local first", file=sys.stderr)
     return failed + (1 if grouped else 0)
 
 
-def failed_staged_checks(tool: Path, root: Path, files: list[str]) -> int:
+def failed_staged_checks(tool: Path | None, root: Path, files: list[str]) -> int:
     """Check the staged content, not the working tree, by writing the index's copies to a snapshot."""
     with tempfile.TemporaryDirectory(prefix="gdscript-staged-") as snapshot:
         names = [*files, *git_paths(root, "ls-files", "-z", "--cached", pathspec=".editorconfig")]
@@ -142,6 +148,8 @@ def main(argv: list[str] | None = None) -> int:
     check = commands.add_parser("check", help="fail if a file needs formatting or has lint findings")
     check.add_argument("files", nargs="*", help="limit to these files; default: every tracked or new GDScript file")
     check.add_argument("--staged", action="store_true", help="check the staged content of staged files")
+    check.add_argument("--if-cached", action="store_true",
+                       help="when the pinned build was never downloaded, skip its checks with a warning instead of fetching it")
     commands.add_parser("install", help="link the pinned build into a directory").add_argument("--link", type=Path, required=True)
     arguments = parser.parse_args(argv)
     staged = getattr(arguments, "staged", False)
@@ -160,13 +168,20 @@ def main(argv: list[str] | None = None) -> int:
     # A commit without GDScript never needs the formatter, so it never fetches it.
     if not files and not whole_tree:
         return 0
-    tool = binary()
+    if getattr(arguments, "if_cached", False):
+        try:
+            tool = binary(offline=True)
+        except FileNotFoundError:
+            # A commit must not need the network; `make lint-gd` fetches the build, and the Gate always runs it.
+            print("gdscript: the pinned formatter is not downloaded, so formatting and lint were not checked; "
+                  "`make lint-gd` downloads it", file=sys.stderr)
+            tool = None
+    else:
+        tool = binary()
     if arguments.command == "format":
         return format_until_stable(tool, files, ROOT) if files else 0
     failed = (failed_staged_checks(tool, ROOT, files) if staged else failed_checks(tool, files, ROOT)) if files else 0
-    if failed:
-        print("gdscript: run `make format-gd` for formatting; fix lint findings or add `# gdlint-ignore <rule>` to the line", file=sys.stderr)
-    stale = stale_exclusions(tool, ROOT) if whole_tree else []
+    stale = stale_exclusions(tool, ROOT) if whole_tree and tool else []
     for name in stale:
         print(f"gdscript: remove {name} from EXCLUDED; it was excluded because {EXCLUDED[name]}", file=sys.stderr)
     return 1 if failed or stale else 0
