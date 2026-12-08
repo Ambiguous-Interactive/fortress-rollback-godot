@@ -2,8 +2,10 @@
 """Compile every GDScript file under each pinned Godot editor.
 
 The formatter's --verify-structure check accepts some rewrites that Godot rejects, and the unit suites load only some
-scripts. This check loads every script in a disposable copy of the project, and each reference probe in a project
-staged the way the probes stage their own.
+scripts. This check loads every script in a disposable copy of the project. It also loads every reference probe script
+in one project shaped like the probes' own, with the scripts at its root beside the pinned SignalFish SDK. That project
+holds all of them at once, so it shows that each script compiles, not that each probe stages every file it uses; each
+probe's own run checks that.
 """
 
 import argparse
@@ -21,9 +23,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # The current pin imports each project first; its class cache serves both engines.
 ENGINES = ("4.7.2", "4.3")
-# The reference probes run in projects of their own. Each copies its scripts to the project root beside the pinned
-# SignalFish SDK, so these scripts compile only in such a project. PROBE_ALIASES lists scripts a probe stages under
-# another name.
+# The reference probes run in projects of their own, with their scripts at the project root beside the pinned SignalFish
+# SDK. These scripts compile only in such a project.
 PROBE_DIRECTORY = "scripts/reference"
 PROBE_SCRIPTS = (
     "scripts/reference/browser/webrtc_drop.gd",
@@ -47,17 +48,35 @@ PROBE_SCRIPTS = (
     "scripts/reference/spectator_browser_scene.gd",
     "scripts/reference/spectator_browser_viewer.gd",
 )
-# signalfish_webrtc_probe.py stages these two under the names its clock test preloads.
+# signalfish_webrtc_probe.py stages these two under the names its clock test preloads. Probes rename other scripts too,
+# such as probe.gd, but no script preloads those names.
 PROBE_ALIASES = {"host.gd": "scripts/reference/signalfish_webrtc_probe.gd", "clock_fixture.gd": "tests/unit/test_input_endpoint.gd"}
-EXTENSION = "needs the experimental GDExtension build"
-# Each known failure must keep failing on a dependency. A syntax error stops Godot before it resolves dependencies,
-# so a known failure that reports none has a syntax error of its own.
-KNOWN_FAILURES = {"experiments/gdextension/bench.gd": EXTENSION, "experiments/gdextension/project/driver.gd": EXTENSION}
-# These must fail on their own syntax.
-UNPARSEABLE = {"tests/runner-controls/parse_error.gd": "the runner's parse-error fixture must stay unparseable"}
-SKIPPED = {"4.3": {"scripts/reference/browser/webrtc_physical.gd": "Godot 4.3 crashes when the main project loads it"}}
-DEPENDENCY = re.compile(r'Preload file ".*" does not exist|Could not (?:preload|resolve) (?:resource )?script|'
-                        r"Could not resolve super class path|not declared in the current scope")
+# Reference scripts that run in the main project, or in a probe project that also stages the examples. They compile in
+# the main project, and must fail in the SDK-only probe project, or leave this list.
+MAIN_PROJECT_PROBES = (
+    "scripts/reference/browser/native_online_bridge.gd",
+    "scripts/reference/browser/online_bridge.gd",
+    "scripts/reference/browser/online_install_check.gd",
+    "scripts/reference/browser/replay_download.gd",
+    "scripts/reference/diagnostic_json_probe.gd",
+    "scripts/reference/replay_navigation_probe.gd",
+)
+NO_TYPE = "Parse Error: Cannot infer the type of \"{}\" variable because the value doesn't have a set type."
+NO_SESSION = 'Parse Error: Identifier "FortressNativeSession" not declared in the current scope.'
+# Scripts that never compile in the main project, each with the exact errors it reports on both pins, so that any new
+# error in one of them fails the check.
+KNOWN_FAILURES = {
+    "experiments/gdextension/bench.gd": ("needs the experimental GDExtension build",
+                                          {NO_SESSION, NO_TYPE.format("native"), NO_TYPE.format("ok")}),
+    "experiments/gdextension/project/driver.gd": ("needs the experimental GDExtension build and its project",
+                                                  {'Parse Error: Preload file "res://reference_game.gd" does not exist.', NO_SESSION,
+                                                   NO_TYPE.format("game"), NO_TYPE.format("session"), NO_TYPE.format("status")}),
+    "tests/runner-controls/parse_error.gd": ("is the runner's parse-error fixture", {"Parse Error: Expected parameter name."}),
+}
+# Godot 4.3 crashes when it loads this script: every time in the main project and most times in the probe project. Both
+# sweeps skip it on 4.3, and the check fails once three loads of it alone in the main project all finish.
+SKIPPED = {"4.3": {"scripts/reference/browser/webrtc_physical.gd": "Godot 4.3 crashes when it loads it"}}
+SKIP_ATTEMPTS = 3
 ERROR = re.compile(r"SCRIPT ERROR: ([^\n]*)\n\s*at: GDScript::reload \(res://([^:\n]+):\d+\)")
 LOADER = """extends SceneTree
 
@@ -67,6 +86,7 @@ func _init() -> void:
 \tfor path: String in FileAccess.get_file_as_string(OS.get_environment("COMPILE_LIST")).split("\\n", false):
 \t\tif skipped.has(path):
 \t\t\tcontinue
+\t\tprint("COMPILE-LOADING " + path)
 \t\tvar script: Resource = ResourceLoader.load("res://" + path, "", ResourceLoader.CACHE_MODE_IGNORE)
 \t\tif script == null or not (script is GDScript) or (script as GDScript).reload() != OK:
 \t\t\tfailed.append(path)
@@ -155,8 +175,10 @@ def sweep(editor: Path, root: Path, files: list[str], skipped: list[str]) -> tup
     done = re.search(r"^COMPILE-DONE (\d+)$", output, re.MULTILINE)
     failed = set(re.findall(r"^COMPILE-FAILED (\S+)$", output, re.MULTILINE))
     if not done or int(done[1]) != len(failed):
+        loading = re.findall(r"^COMPILE-LOADING (\S+)$", output, re.MULTILINE)
         tail = "\n".join(output.strip().splitlines()[-20:])
-        raise RuntimeError(f"{editor.name} stopped before loading every script (exit {result.returncode}):\n{tail}")
+        raise RuntimeError(f"{editor.name} stopped in {root.name} while loading {loading[-1] if loading else 'nothing yet'} "
+                           f"(exit {result.returncode}):\n{tail}")
     errors = collections.defaultdict(list)
     for match in ERROR.finditer(output):
         errors[match[2]].append(match[1])
@@ -168,27 +190,52 @@ def first_errors(errors: dict[str, list[str]], name: str) -> str:
 
 
 def problems(failed: set[str], errors: dict[str, list[str]], files: list[str], version: str) -> list[str]:
-    """Differences between the main project's failures and the lists above."""
+    """Differences between the main project's failures and KNOWN_FAILURES."""
     found = []
-    for name in sorted(failed - KNOWN_FAILURES.keys() - UNPARSEABLE.keys()):
+    for name in sorted(failed - KNOWN_FAILURES.keys()):
         found.append(f"{name} no longer compiles: {first_errors(errors, name)}")
     for name in sorted(KNOWN_FAILURES.keys() & set(files)):
+        reason, expected = KNOWN_FAILURES[name]
+        actual = set(errors.get(name, []))
         if name not in failed:
             found.append(f"{name} now compiles; remove it from KNOWN_FAILURES")
-        elif not any(DEPENDENCY.search(error) for error in errors.get(name, [])):
-            found.append(f"{name} fails without a dependency error, so its own syntax is broken: {first_errors(errors, name)}")
-    for name in sorted(UNPARSEABLE.keys() & set(files)):
-        if name not in failed:
-            found.append(f"{name} now compiles, but {UNPARSEABLE[name]}")
+        elif actual != expected:
+            found.append(f"{name} should fail only because it {reason}; new errors: {sorted(actual - expected)}; "
+                         f"errors no longer reported: {sorted(expected - actual)}")
     return [f"Godot {version}: {problem}" for problem in found]
 
 
 def probe_problems(failed: set[str], errors: dict[str, list[str]], staged: dict[str, str], version: str) -> list[str]:
-    return [f"Godot {version}: {staged[name]} does not compile in a probe project: {first_errors(errors, name)}" for name in sorted(failed)]
+    """Probe-project failures, apart from the main-project scripts that are expected to fail there."""
+    found = [f"{staged[name]} does not compile in a probe project: {first_errors(errors, name)}"
+             for name in sorted(failed) if staged[name] not in MAIN_PROJECT_PROBES]
+    loaded = {source for name, source in staged.items() if name not in failed}
+    found += [f"{name} compiles in a probe project; remove it from MAIN_PROJECT_PROBES" for name in sorted(loaded & set(MAIN_PROJECT_PROBES))]
+    return [f"Godot {version}: {problem}" for problem in found]
+
+
+def probe_skips(staged: dict[str, str], version: str) -> list[str]:
+    """The staged names of the scripts SKIPPED lists for this version."""
+    return sorted(name for name, source in staged.items() if source in SKIPPED.get(version, {}))
+
+
+def skip_problems(editor: Path, project: Path, version: str) -> list[str]:
+    """Skipped scripts that no longer crash the engine when loaded alone, so they belong in the sweep again."""
+    found = []
+    for name in sorted(SKIPPED.get(version, {})):
+        for _ in range(SKIP_ATTEMPTS):
+            try:
+                failed, errors = sweep(editor, project, [name], [])
+            except RuntimeError:
+                break
+        else:
+            outcome = f"fails: {first_errors(errors, name)}" if name in failed else "compiles"
+            found.append(f"Godot {version}: {name} loaded {SKIP_ATTEMPTS} times without a crash and {outcome}; remove it from SKIPPED")
+    return found
 
 
 def stale_entries(files: list[str]) -> list[str]:
-    listed = {*KNOWN_FAILURES, *UNPARSEABLE, *PROBE_SCRIPTS, *PROBE_ALIASES.values()}
+    listed = {*KNOWN_FAILURES, *PROBE_SCRIPTS, *PROBE_ALIASES.values(), *MAIN_PROJECT_PROBES}
     listed.update(name for skipped in SKIPPED.values() for name in skipped)
     return [f"{name} is not in the project; remove it from this script's lists" for name in sorted(listed - set(files))]
 
@@ -211,13 +258,14 @@ def main(argv: list[str] | None = None) -> int:
                 # The import builds the class cache that lets scripts use each other's class_name.
                 subprocess.run([str(editors[versions[0]]), "--headless", "--path", str(project), "--import"],
                                capture_output=True, timeout=900, check=False)
-            probes = sorted(Path(name).name for name in PROBE_SCRIPTS)
             for version in versions:
                 skipped = sorted(SKIPPED.get(version, {}))
                 failed, errors = sweep(editors[version], main_project, main_files, skipped)
                 version_problems = problems(failed, errors, main_files, version)
-                probe_failed, probe_errors = sweep(editors[version], probe_project, probes, [])
-                version_problems += probe_problems(probe_failed, probe_errors, staged, version)
+                probes = {name: source for name, source in staged.items() if name not in probe_skips(staged, version)}
+                probe_failed, probe_errors = sweep(editors[version], probe_project, sorted(probes), [])
+                version_problems += probe_problems(probe_failed, probe_errors, probes, version)
+                version_problems += skip_problems(editors[version], main_project, version)
                 found += version_problems
                 print(f"Godot {version}: loaded {len(main_files) - len(skipped)} scripts in the project and {len(probes)} in a probe "
                       f"project; {len(failed) + len(probe_failed)} failed; {len(version_problems)} unexpected", flush=True)

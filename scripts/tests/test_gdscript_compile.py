@@ -17,18 +17,20 @@ import gdscript_compile  # noqa: E402
 from git_test_environment import fixture_environment  # noqa: E402
 
 # A stand-in editor. It logs each path it loads, prints Godot's error format for the paths FAKE_ERRORS names,
-# and stops before its summary when FAKE_CRASH names a path it reaches.
+# and stops before its summary when FAKE_CRASH names a path it reaches, from that path's FAKE_CRASH_FROM-th load on.
 FAKE = """#!/usr/bin/env python3
 import json, os, sys
 errors = json.loads(os.environ.get("FAKE_ERRORS", "{}"))
 skipped = os.environ["COMPILE_SKIP"].split(",")
 failed = []
+earlier = open(os.environ["FAKE_LOG"], encoding="utf-8").read().split()
 with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as log:
     for path in open(os.environ["COMPILE_LIST"], encoding="utf-8").read().split("\\n"):
         if path in skipped:
             continue
+        print("COMPILE-LOADING " + path)
         log.write(path + "\\n")
-        if path == os.environ.get("FAKE_CRASH"):
+        if path == os.environ.get("FAKE_CRASH") and earlier.count(path) >= int(os.environ.get("FAKE_CRASH_FROM", "0")):
             print("handle_crash: Program crashed with signal 11", file=sys.stderr)
             sys.exit(134)
         for message in errors.get(path, []):
@@ -39,14 +41,16 @@ for path in failed:
     print("COMPILE-FAILED " + path)
 print(f"COMPILE-DONE {len(failed)}")
 """
-DEPENDENCY = 'Parse Error: Identifier "FortressBench" not declared in the current scope.'
 SYNTAX = 'Parse Error: Expected ":" after "if" condition.'
 KNOWN = "experiments/gdextension/bench.gd"
-FIXTURE = next(iter(gdscript_compile.UNPARSEABLE))
+FIXTURE = "tests/runner-controls/parse_error.gd"
+PHYSICAL = "scripts/reference/browser/webrtc_physical.gd"
+BRIDGE = "scripts/reference/browser/online_bridge.gd"
 
 
 def expected_failures() -> dict[str, list[str]]:
-    return {**{name: [DEPENDENCY] for name in gdscript_compile.KNOWN_FAILURES}, FIXTURE: ["Parse Error: Expected parameter name."]}
+    """Each known failure's own errors, reported twice as Godot does."""
+    return {name: sorted(expected) * 2 for name, (_, expected) in gdscript_compile.KNOWN_FAILURES.items()}
 
 
 class GDScriptCompileTest(unittest.TestCase):
@@ -54,52 +58,81 @@ class GDScriptCompileTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        self.files = sorted({*gdscript_compile.KNOWN_FAILURES, *gdscript_compile.UNPARSEABLE, *gdscript_compile.SKIPPED["4.3"],
-                             "addons/core.gd", "tests/unit/test_core.gd"})
+        self.files = sorted({*gdscript_compile.KNOWN_FAILURES, *gdscript_compile.SKIPPED["4.3"], "addons/core.gd", "tests/unit/test_core.gd"})
+        self.fake = self.root / "fake-godot"
+        self.fake.write_text(FAKE, encoding="utf-8")
+        self.fake.chmod(0o755)
+        self.log = self.root / "loaded.log"
+
+    def fake_environment(self, errors: dict[str, list[str]], crash: str = "", crash_from: int = 0):
+        self.log.write_text("", encoding="utf-8")
+        return mock.patch.dict(os.environ, {"FAKE_ERRORS": json.dumps(errors), "FAKE_LOG": str(self.log), "FAKE_CRASH": crash,
+                                            "FAKE_CRASH_FROM": str(crash_from)})
 
     def sweep(self, errors: dict[str, list[str]], skipped=(), crash: str = "", files=None) -> tuple[set[str], dict, list[str]]:
-        fake = self.root / "fake-godot"
-        fake.write_text(FAKE, encoding="utf-8")
-        fake.chmod(0o755)
-        log = self.root / "loaded.log"
-        log.write_text("", encoding="utf-8")
-        with mock.patch.dict(os.environ, {"FAKE_ERRORS": json.dumps(errors), "FAKE_LOG": str(log), "FAKE_CRASH": crash}):
-            failed, found = gdscript_compile.sweep(fake, self.root, self.files if files is None else files, list(skipped))
-        return failed, found, log.read_text(encoding="utf-8").split()
+        with self.fake_environment(errors, crash):
+            failed, found = gdscript_compile.sweep(self.fake, self.root, self.files if files is None else files, list(skipped))
+        return failed, found, self.log.read_text(encoding="utf-8").split()
 
-    # Value: protects=the verdict on every script; fails_when=a new failure, a hidden syntax error or a stale entry passes;
-    # why_new=the formatter broke eight scripts; seam=fake editor
+    # Value: protects=the verdict on every script; fails_when=a new failure, an extra or missing error in a known failure, or a
+    # stale entry passes; why_new=the formatter broke eight scripts; seam=fake editor
     def test_unexpected_failures_and_stale_entries_fail(self):
         failed, errors, loaded = self.sweep(expected_failures())
         self.assertEqual(gdscript_compile.problems(failed, errors, self.files, "4.7.2"), [])
         self.assertEqual(loaded, self.files)
+        bench = expected_failures()[KNOWN]
         cases = (
             ("new failure", {"addons/core.gd": [SYNTAX]}, "addons/core.gd no longer compiles: " + SYNTAX),
-            ("known failure with broken syntax", {KNOWN: [SYNTAX]}, f"{KNOWN} fails without a dependency error"),
+            ("known failure with a new error", {KNOWN: [*bench, SYNTAX]},
+             f"{KNOWN} should fail only because it needs the experimental GDExtension build; new errors: [{SYNTAX!r}]; "
+             "errors no longer reported: []"),
+            ("known failure with a different error", {FIXTURE: [SYNTAX]},
+             f"{FIXTURE} should fail only because it is the runner's parse-error fixture; new errors: [{SYNTAX!r}]; "
+             "errors no longer reported: ['Parse Error: Expected parameter name.']"),
             ("known failure now compiles", {KNOWN: None}, f"{KNOWN} now compiles; remove it from KNOWN_FAILURES"),
-            ("fixture now parses", {FIXTURE: None}, f"{FIXTURE} now compiles, but"),
+            ("fixture now parses", {FIXTURE: None}, f"{FIXTURE} now compiles; remove it from KNOWN_FAILURES"),
         )
         for label, change, message in cases:
             with self.subTest(label):
                 errors_in = {name: value for name, value in {**expected_failures(), **change}.items() if value is not None}
                 failed, errors, _ = self.sweep(errors_in)
-                found = gdscript_compile.problems(failed, errors, self.files, "4.7.2")
-                self.assertEqual(len(found), 1, found)
-                self.assertIn(message, found[0])
-                self.assertTrue(found[0].startswith("Godot 4.7.2: "))
-        failed, errors, _ = self.sweep({"host.gd": [SYNTAX]}, files=["clock_fixture.gd", "host.gd"])
-        self.assertEqual(gdscript_compile.probe_problems(failed, errors, gdscript_compile.PROBE_ALIASES, "4.3"),
-                         [f"Godot 4.3: scripts/reference/signalfish_webrtc_probe.gd does not compile in a probe project: {SYNTAX}"])
+                self.assertEqual(gdscript_compile.problems(failed, errors, self.files, "4.7.2"), ["Godot 4.7.2: " + message])
 
-    # Value: protects=a crash or a skip cannot pass as clean; fails_when=a partial run counts or a skip loads;
-    # why_new=Godot 4.3 crashes on one probe; seam=fake editor
+    # Value: protects=every staged probe script's verdict; fails_when=a probe failure passes, a main-project script's expected
+    # failure is reported, or one that starts to compile stays listed; why_new=some staged scripts were never compiled;
+    # seam=fake editor
+    def test_probe_failures_are_reported_apart_from_main_project_scripts(self):
+        staged = {**gdscript_compile.PROBE_ALIASES, "online_bridge.gd": BRIDGE}
+        failed, errors, _ = self.sweep({"host.gd": [SYNTAX], "online_bridge.gd": [SYNTAX]}, files=sorted(staged))
+        self.assertEqual(gdscript_compile.probe_problems(failed, errors, staged, "4.3"),
+                         [f"Godot 4.3: scripts/reference/signalfish_webrtc_probe.gd does not compile in a probe project: {SYNTAX}"])
+        failed, errors, _ = self.sweep({}, files=sorted(staged))
+        self.assertEqual(gdscript_compile.probe_problems(failed, errors, staged, "4.3"),
+                         [f"Godot 4.3: {BRIDGE} compiles in a probe project; remove it from MAIN_PROJECT_PROBES"])
+
+    # Value: protects=a crash or a skip cannot pass as clean, and a skip lasts only while the crash does; fails_when=a partial
+    # run counts, a skip loads, or a skip outlives its crash; why_new=Godot 4.3 crashes on one probe; seam=fake editor
     def test_skips_are_not_loaded_and_a_crash_fails(self):
         skipped = sorted(gdscript_compile.SKIPPED["4.3"])
         failed, errors, loaded = self.sweep(expected_failures(), skipped=skipped)
         self.assertFalse(set(skipped) & set(loaded))
         self.assertEqual(gdscript_compile.problems(failed, errors, self.files, "4.3"), [])
-        with self.assertRaisesRegex(RuntimeError, "(?s)stopped before loading every script.*signal 11"):
+        with self.assertRaisesRegex(RuntimeError, f"(?s)stopped in {self.root.name} while loading tests/unit/test_core.gd .*signal 11"):
             self.sweep(expected_failures(), crash="tests/unit/test_core.gd")
+        layout = gdscript_compile.probe_layout(gdscript_compile.gdscript_files(SCRIPTS.parent))
+        self.assertEqual(gdscript_compile.probe_skips(layout, "4.3"), ["webrtc_physical.gd"])
+        self.assertEqual(gdscript_compile.probe_skips(layout, "4.7.2"), [])
+        attempts = gdscript_compile.SKIP_ATTEMPTS
+        for label, crash, crash_from, expected in (
+            ("crashes every time", PHYSICAL, 0, []),
+            ("crashes on the last attempt", PHYSICAL, attempts - 1, []),
+            ("never crashes", "", 0, [f"Godot 4.3: {PHYSICAL} loaded {attempts} times without a crash and compiles; remove it from SKIPPED"]),
+        ):
+            with self.subTest(label), self.fake_environment({}, crash, crash_from):
+                self.assertEqual(gdscript_compile.skip_problems(self.fake, self.root, "4.3"), expected)
+                self.assertEqual(self.log.read_text(encoding="utf-8").split(), [PHYSICAL] * (crash_from + 1 if crash else attempts))
+        with self.fake_environment({}):
+            self.assertEqual(gdscript_compile.skip_problems(self.fake, self.root, "4.7.2"), [])
 
     # Value: protects=every probe compiles under the name its project preloads; fails_when=two scripts share a staged name or an
     # alias, a list entry outlives its file, or the SDK root is not checked; why_new=a probe hid a broken await; seam=fake SDK
