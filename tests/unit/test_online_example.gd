@@ -238,9 +238,8 @@ func _staged_input(context: RefCounted) -> void:
 			lobby._last_now = last_now
 			lobby.client = sdk_client
 			lobby.mesh = sdk_mesh
-			context.equal(
-				target.peer._core.submit_local_input(target.local_slot, frame, PackedByteArray([Simulation.RIGHT])).code, Types.Code.OK, "expert retains next original input"
-			)
+			var submitted_code: int = target.peer._core.submit_local_input(target.local_slot, frame, PackedByteArray([Simulation.RIGHT])).code
+			context.equal(submitted_code, Types.Code.OK, "expert retains next original input")
 			var before: Array = [target._last_now, target._tokens, target._held, target.stalls, target.game.canonical_bytes()]
 			var service: RefCounted = target if facade == "match" else lobby
 			service.tick(last_now + 100000, Simulation.LEFT)
@@ -286,9 +285,8 @@ func _staged_input_terminal(context: RefCounted) -> void:
 						fixture.driver._service(round_index)
 					_deliver(fixtures)
 				var target: Match = fixtures[0].driver
-				context.equal(
-					target.peer._core.submit_local_input(target.local_slot, 0, PackedByteArray([Simulation.RIGHT])).code, Types.Code.OK, "retain original before terminal preflight"
-				)
+				var submitted_code: int = target.peer._core.submit_local_input(target.local_slot, 0, PackedByteArray([Simulation.RIGHT])).code
+				context.equal(submitted_code, Types.Code.OK, "retain original before terminal preflight")
 				match ending:
 					"terminated":
 						target.peer._core.terminate()

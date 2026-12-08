@@ -204,9 +204,9 @@ func _malformed(context: RefCounted) -> void:
 
 
 func _callbacks(context: RefCounted) -> void:
-	for mode: String in [
-		"load_trailing", "load_underflow", "load_failed", "save_overflow", "save_failed", "save_empty_checksum", "save_wide_checksum", "advance_failed", "healthy"
-	]:
+	var modes: Array[String] = ["load_trailing", "load_underflow", "load_failed", "save_overflow", "save_failed", "save_empty_checksum"]
+	modes.append_array(["save_wide_checksum", "advance_failed", "healthy"])
+	for mode: String in modes:
 		var game: HostileCallback = HostileCallback.new()
 		game.mode = mode
 		var player: Player = Player.new()

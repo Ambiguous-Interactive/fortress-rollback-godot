@@ -126,8 +126,8 @@ func _owned_controls(context: RefCounted) -> void:
 				context.equal(core.complete_request(request.batch_id, request.request_id, result.ok, result.checksum).code, Types.Code.OK, "expert can complete unchanged SAVE")
 				request = opened.batch.next_request()
 				context.equal(request.kind, Types.Kind.ADVANCE, "original ADVANCE remains available")
-				context.equal(core.complete_request(request.batch_id, request.request_id, game.games[active].simulate_frame(request.frame, request.inputs)).code,
-					Types.Code.OK, "expert completes unchanged game work")
+				var completed_code: int = core.complete_request(request.batch_id, request.request_id, game.games[active].simulate_frame(request.frame, request.inputs)).code
+				context.equal(completed_code, Types.Code.OK, "expert completes unchanged game work")
 				context.equal(opened.batch.next_request() == null, true, "expert releases operation")
 			scene.call("_update_label")
 			context.equal(scene._actions.reset.disabled, false, "reset is available again after ownership releases")

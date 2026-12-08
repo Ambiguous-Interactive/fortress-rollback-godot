@@ -33,7 +33,8 @@ func _last_survivor(context: RefCounted, missing_slot: bool) -> void:
 			var advanced: bool = false
 			for slot: int in owners.size():
 				if owners[slot] == 1 and not advanced:
-					context.equal(mesh.peers[0]._core.receive_input(slot, 6, _sample(slot, 6)).code, Types.Code.OK, "one target slot accepts an extra actual row through the core API")
+					var received_code: int = mesh.peers[0]._core.receive_input(slot, 6, _sample(slot, 6)).code
+					context.equal(received_code, Types.Code.OK, "one target slot accepts an extra actual row through the core API")
 					advanced = true
 			_detect(context, mesh, [0], 600000, true, [], [], true)
 			for slot: int in owners.size():

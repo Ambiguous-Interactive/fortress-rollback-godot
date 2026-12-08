@@ -178,11 +178,8 @@ func _recovery(context: RefCounted) -> void:
 		for frame: int in range(3):
 			mesh.now += 1000
 			for index: int in range(2):
-				context.equal(
-					Parity.new()._manual(mesh.peers[index], mesh.games[index], mesh.now, fixture._inputs(mesh, index), true).code,
-					Types.Code.OK,
-					"manual peers predict changing remote history"
-				)
+				var manual_code: int = Parity.new()._manual(mesh.peers[index], mesh.games[index], mesh.now, fixture._inputs(mesh, index), true).code
+				context.equal(manual_code, Types.Code.OK, "manual peers predict changing remote history")
 		fixture._deliver(context, mesh, fixture._drain(mesh))
 		fixture._deliver(context, mesh, fixture._drain(mesh))
 		var peer: Peer = mesh.peers[0]

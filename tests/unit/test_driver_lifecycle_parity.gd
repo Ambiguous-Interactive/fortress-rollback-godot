@@ -62,9 +62,8 @@ func _run(context: RefCounted, omit_resume: bool = false, stale_sample: bool = f
 			driven_samples[0].bytes = parity._sample(index, 7)
 			expert_samples[0].bytes = parity._sample(index, 7)
 		context.equal(driven.peers[index].step(9, driven_samples).code, Types.Code.PREDICTION_STALL, "outage retains input at prediction bound")
-		context.equal(
-			parity._manual(expert.peers[index], expert.games[index], 9, expert_samples, true).code, Types.Code.PREDICTION_STALL, "manual outage reaches same prediction bound"
-		)
+		var manual_code: int = parity._manual(expert.peers[index], expert.games[index], 9, expert_samples, true).code
+		context.equal(manual_code, Types.Code.PREDICTION_STALL, "manual outage reaches same prediction bound")
 		context.equal(driven.peers[index].scheduled_local_input(index).bytes, driven_samples[0].bytes, "stalled submitted sample stays owned")
 	context.equal(fixture._drain(driven), fixture._drain(expert), "discard original stalled publication equally")
 	# Fresh publication retries carry every original input, so no discarded packet is injected locally.
@@ -101,9 +100,8 @@ func _run(context: RefCounted, omit_resume: bool = false, stale_sample: bool = f
 	_phase(context, driven, expert, "corrected", [])
 	for index: int in 2:
 		context.equal(driven.peers[index].step(500002, empty).code, Types.Code.OK, "resumed callback consumes retained input without resampling")
-		context.equal(
-			parity._manual(expert.peers[index], expert.games[index], 500002, empty, true).code, Types.Code.OK, "resumed manual consumer advances the same retained sample"
-		)
+		var resumed_code: int = parity._manual(expert.peers[index], expert.games[index], 500002, empty, true).code
+		context.equal(resumed_code, Types.Code.OK, "resumed manual consumer advances the same retained sample")
 	_collect(context, fixture, driven, expert, pending)
 	fixture._deliver(context, driven, pending)
 	fixture._deliver(context, expert, pending)

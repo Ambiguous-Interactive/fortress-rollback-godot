@@ -66,9 +66,8 @@ func _rows(context: RefCounted) -> void:
 		context.equal(session.receive_host_frame(12, Fixture.new()._row(12), PackedByteArray([1])).code, Code.INVALID_CONFIGURATION, "partial statuses cannot imply defaults")
 		context.equal(session.host_frontier(), 11, "invalid status is atomic")
 		context.equal(session.receive_host_frame(12, Fixture.new()._row(12)).code, Code.OK, "byte-only call defaults to confirmed")
-		context.equal(
-			session.receive_host_frame(12, Fixture.new()._row(12), PackedByteArray([1, 3])).code, Code.INPUT_ALREADY_SUBMITTED, "same bytes with conflicting status are refused"
-		)
+		var conflict_code: int = session.receive_host_frame(12, Fixture.new()._row(12), PackedByteArray([1, 3])).code
+		context.equal(conflict_code, Code.INPUT_ALREADY_SUBMITTED, "same bytes with conflicting status are refused")
 		context.equal(driver.step(12, _empty()).code, Code.OK, "default row still playable")
 		context.equal(session.confirmed_inputs(12).read(1).status, Queue.Status.CONFIRMED, "old API keeps confirmed default")
 		context.equal(session.confirmed_inputs(0), null, "wrapped status tags cannot decorate stale input")
