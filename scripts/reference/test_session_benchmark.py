@@ -2,9 +2,10 @@
 
 from copy import deepcopy
 from pathlib import Path
+import re
 import unittest
 
-from session_benchmark import NATIVE, ROOT, SAMPLES, validate_measurement, workload_contract
+from session_benchmark import NATIVE, ROOT, SAMPLES, source_dictionary, validate_measurement, workload_contract
 
 
 def projected_checksum(players, width, window, workload):
@@ -89,10 +90,20 @@ class SessionBenchmarkControls(unittest.TestCase):
             with self.subTest(profile=profile, players=players, workload=workload):
                 self.assertEqual(projected_checksum(players, width, window, workload), checksum)
 
+    # Value: protects=the native checksum tables stay readable; fails_when=a formatter layout hides a table; why_new=the formatter joins short tables; seam=none
+    def test_dictionaries_read_in_either_layout(self):
+        wrapped = b'const TABLE: Dictionary = {\n\t"a": [1, 2],\n\t"b": { 2: 3 },\n}\n'
+        joined = b'const TABLE: Dictionary = { "a": [1, 2], "b": { 2: 3 } }\n'
+        for contents in (wrapped, joined):
+            with self.subTest(contents=contents):
+                self.assertEqual(source_dictionary(contents, 'TABLE'), {'a': [1, 2], 'b': {2: 3}})
+        with self.assertRaisesRegex(ValueError, 'expected a literal native TABLE dictionary'):
+            source_dictionary(b'const TABLE: Dictionary = Other.TABLE\n', 'TABLE')
+
     # Value: protects=matrix includes the minimum prediction window; fails_when=producer drops a required profile; why_new=checksums describe only declared profiles; seam=none
     def test_producer_cannot_omit_required_profile(self):
         source = (ROOT / NATIVE).read_bytes()
-        shortened = source.replace(b'\t"confirmed": [4, 64, 0],\n', b'')
+        shortened = re.sub(rb'"confirmed": \[4, 64, 0\],\s*', b'', source, count=1)
         self.assertNotEqual(source, shortened)
         with self.assertRaisesRegex(ValueError, 'session workload profiles differ from the required matrix'):
             workload_contract(shortened)
