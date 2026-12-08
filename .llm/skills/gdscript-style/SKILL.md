@@ -145,6 +145,11 @@ conditional expression, formats into code Godot cannot parse, and
 first, and run `make compile-gd` and `make test-godot` after a large rewrite;
 see [gdscript-formatter](../../knowledge/gdscript-formatter.md).
 
+Do not combine `await` with `and`/`or` in one expression. When such a line is
+too long, the formatter writes `await (f() or g())`, which awaits the whole
+condition. Store the awaited value in a typed local, then test the local;
+`make lint-gd` rejects `await (`.
+
 Suppress a finding with `# gdlint-ignore <rule>` at the end of its line, or
 `# gdlint-ignore-next-line <rule>` above it; separate rules with commas. Give
 the reason in a comment nearby unless the line shows it, as an enum or type

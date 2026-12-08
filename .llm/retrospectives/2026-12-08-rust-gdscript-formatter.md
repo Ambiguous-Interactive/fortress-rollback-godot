@@ -28,6 +28,8 @@
 | 7 | `git checkout -q -- .` during an experiment discarded uncommitted `FORMAT_PASSES` edits, which were redone. | none: common practice | `format_until_stable` in `scripts/gdscript_format.py`, from #716. |
 | 8 | `post-create.sh --help` ran the whole setup, because the script takes no arguments. | fact | Stopped the run; every step is idempotent and no tracked file changed. |
 | 9 | A review bot said pruning would leave the editor's formatter link dangling. Pruning never removes `.cache/reference/tools`, so the finding was declined with evidence. | none | `PRUNABLE_REFERENCE = ('results',)`; the planner with every age threshold at zero planned 2,747 deletions, none there. |
+| 10 | The reformat also moved an `or` inside an `await` in `spectator_browser_host.gd`. Neither the structure check nor the compile check saw it: the formatter's parser misreads `await` the same way on both sides, and the script was on the known-failure list, which accepted any dependency error. A review bot found it after the PR opened. | fact | Godot rejected the reformatted line in a probe-style project. gdtoolkit parse trees and a precedence check of the 87 added parenthesis pairs found no other change. |
+| 11 | A known-failure list hides a script's own errors. Staging the layout a probe really runs in turned 20 of 22 listed scripts into ones the check compiles. | technique | `make compile-gd` compiles all 20 on both pins; with the broken line restored, it fails. |
 
 ## Actions Taken
 
@@ -39,6 +41,7 @@
 | 4 | Made the benchmark reader accept both layouts, with a test that fails against the old regex. | `scripts/reference/session_benchmark.py`, `test_session_benchmark.py` | `python3 -m unittest test_session_benchmark` before and after the mutation. |
 | 5 | Recorded that `post-create.sh` reads no arguments. | `../knowledge/devcontainer-tooling.md` | Script header and argument search. |
 | 6 | Added `make compile-gd` to the Gate: it compiles every script under both pins and holds each known failure to a dependency error. | `scripts/gdscript_compile.py`, `.github/workflows/gate.yml` | Restored broken files fail it; `test_gdscript_compile.py` fails for each mutated verdict. |
+| 7 | Put the awaited value in a local, made `make lint-gd` reject `await (`, and compiled the probe scripts in a staged probe project inside a disposable copy that keeps Godot out of the working tree. Recorded the `await` precedence fact and the parse-tree audit. | `scripts/reference/spectator_browser_host.gd`, `scripts/gdscript_format.py`, `scripts/gdscript_compile.py`, `../knowledge/gdscript-formatter.md`, `../skills/gdscript-style/SKILL.md` | Each guard's test fails when the guard is removed; the restored line fails `make compile-gd`. |
 
 ## Prune Ledger
 
@@ -61,8 +64,9 @@
 
 - State: `findings-acted`
 - Follow-ups, each awaiting a decision:
-  - upstream reports to GDQuest (lambda breakage, multi-pass settling,
-    joins past the width) and to the Godot Format extension (`argsLinter`);
+  - upstream reports to GDQuest (lambda breakage, `await` precedence,
+    multi-pass settling, joins past the width) and to the Godot Format
+    extension (`argsLinter`);
   - `.git-blame-ignore-revs` with the reformat's squash commit;
   - committing the 24 `.gd.uid` files that every local Godot import
     regenerates.
