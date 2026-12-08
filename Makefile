@@ -142,6 +142,6 @@ pre-commit: lint-source lint-gd lint-llm test-llm
 ## Gate workflow runs the same selection in CI.
 gate: pre-commit test-changed
 
-## Validate the Godot project headless (parse scripts, import assets)
+## Import the Godot project headless; it does not compile scripts, so a syntax error passes
 godot-check:
 	godot --headless --path . --import

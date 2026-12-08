@@ -138,6 +138,13 @@ The formatter can join a wrapped call into a line over 180 columns, and a hand
 re-wrap does not survive the next format. Store part of the expression in a
 typed local instead.
 
+An inline lambda inside an `if` condition joined with `and`/`or`, or inside a
+conditional expression, formats into code Godot cannot parse, and
+`--verify-structure` does not catch it. Name the lambda in a `Callable` local
+first. After a large rewrite, run `make test-godot`, and compile every script
+under both engine pins against the unchanged tree; see
+[gdscript-formatter](../../knowledge/gdscript-formatter.md).
+
 Suppress a finding with `# gdlint-ignore <rule>` at the end of its line, or
 `# gdlint-ignore-next-line <rule>` above it; separate rules with commas. Keep
 the reason in a comment nearby. gdtoolkit's `# gdlint: disable=` has no effect.
