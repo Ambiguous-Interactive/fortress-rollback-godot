@@ -1,0 +1,7 @@
+# Commits that git blame skips. GitHub's blame view reads this file; for local blame, run
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Format all GDScript and check it in the Gate (#717). Most of its diff is the one-time reformat. Lines it added stay
+# blamed on it; lines its few hand edits changed are blamed on their earlier commits, so run blame without this file
+# to see those edits.
+b1acb640bcf2c366ba7a41c1dc7eabae719d02b8
