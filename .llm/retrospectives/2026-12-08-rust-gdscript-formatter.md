@@ -69,7 +69,7 @@
 - Declined: upstream reports to GDQuest and the Godot Format extension.
   The user chose not to file outside this organization; the facts stay in
   `../knowledge/gdscript-formatter.md`.
-- Follow-ups, approved for a later PR in this repository:
-  - `.git-blame-ignore-revs` with the reformat's squash commit;
-  - committing the 24 `.gd.uid` files that every local Godot import
-    regenerates.
+- Follow-ups, done after #717 merged:
+  - `.git-blame-ignore-revs` lists its squash commit, `b1acb640`;
+  - the 24 `.gd.uid` files that every local Godot import regenerated are
+    tracked. A fresh import of a project copy now creates no file.
