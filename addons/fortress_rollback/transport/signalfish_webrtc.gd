@@ -455,7 +455,7 @@ func last_received_us(uuid: String) -> int:
 	return _last_received_us.get(uuid, -1)
 
 
-## True while a received packet waits for a retryable endpoint retry.
+## True while a received packet is retained as the head of the receive path.
 ## The socket is not read at all in this state, so no peer's silence is observable.
 func receive_blocked() -> bool:
 	return not _incoming.is_empty()

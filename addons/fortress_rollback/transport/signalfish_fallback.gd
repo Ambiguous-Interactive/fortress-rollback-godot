@@ -310,7 +310,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 						or not _pending.is_empty()
 				else Code.OK
 			)
-			_observe_direct_silence(now_us, direct_blocked or direct_result.code == Code.BACKPRESSURE)
+			_observe_direct_silence(now_us, direct_blocked or _direct.receive_blocked())
 	for uuid: String in _unavailable_since.keys():
 		if not _relay_peers.has(uuid) and not _has_pending(uuid):
 			_unavailable_since.erase(uuid)
