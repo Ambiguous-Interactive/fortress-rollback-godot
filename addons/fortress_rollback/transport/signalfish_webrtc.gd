@@ -455,6 +455,12 @@ func last_received_us(uuid: String) -> int:
 	return _last_received_us.get(uuid, -1)
 
 
+## True while a received packet waits for a retryable endpoint retry.
+## The socket is not read at all in this state, so no peer's silence is observable.
+func receive_blocked() -> bool:
+	return not _incoming.is_empty()
+
+
 ## Only replies accepted by the legacy peer during the last direct poll qualify.
 func accepted_quality_reply(uuid: String, channel: int, token: PackedByteArray) -> bool:
 	return [channel, token] in _quality_replies.get(uuid, [])
