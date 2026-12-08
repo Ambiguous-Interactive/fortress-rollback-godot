@@ -134,6 +134,24 @@ class GDScriptFormatTest(unittest.TestCase):
         status, calls, _ = self.run_main("check", "--staged")
         self.assertEqual((status, calls[0]), (0, ["--check", "--", "a.gd"]))
 
+    # Value: protects=no condition is awaited whole; fails_when=`await (` passes in the tree or the index, or strings and comments
+    # trip it; why_new=the formatter wrapped an `or` inside an await; seam=fake formatter
+    def test_check_rejects_an_awaited_group(self):
+        self.write("a.gd", 'func f() -> void:\n\tif not await (\n\t\tg()\n\t\tor h()\n\t):\n\t\treturn\n')
+        status, _, stderr = self.run_main("check")
+        self.assertEqual(status, 1)
+        self.assertIn("a.gd:2: `await (` awaits the whole group", stderr)
+        self.write("a.gd", 'func f() -> void:\n\tvar done: bool = await g()  # await (x)\n\tprint("await (x)", """\nawait (\n""")\n')
+        self.assertEqual(self.run_main("check")[0], 0)
+        git(self.root, "add", "a.gd")
+        self.write("a.gd", "func f() -> void:\n\tawait (g())\n")
+        self.assertEqual(self.run_main("check", "--staged")[0], 0)
+        git(self.root, "add", "a.gd")
+        self.write("a.gd", "extends Node\n")
+        status, _, stderr = self.run_main("check", "--staged")
+        self.assertEqual(status, 1)
+        self.assertIn("a.gd:2: `await (`", stderr)
+
     # Value: protects=format checks structure and settles; fails_when=--verify-structure is dropped or one pass is trusted; why_new=31 files need two passes; seam=fake formatter
     def test_format_verifies_structure_and_repeats_until_check_passes(self):
         status, calls, _ = self.run_main("format")

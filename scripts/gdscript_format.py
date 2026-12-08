@@ -9,6 +9,7 @@ import argparse
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,9 @@ TARGETS = {"aarch64": "linux-aarch64", "x86_64": "linux-x86_64"}
 DISABLED_RULES = ("private-access",)
 # One pass can leave continuation lines that the next pass reindents; two passes settle today's tree.
 FORMAT_PASSES = 3
+# The formatter wraps a long `await f() or g()` as `await (f() or g())`: its parser binds `await` more loosely than Godot
+# does, so the parentheses make Godot await the whole condition. An awaited value never needs parentheses of its own.
+AWAITED_GROUP = re.compile(r'''#[^\n]*|[&^r]?(?:"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|\bawait\s*\(''')
 EXCLUDED = {
     "tests/runner-controls/parse_error.gd": "the runner's parse-error fixture must stay unparseable",
     "scripts/reference/signalfish_spectator_live.gd": "--verify-structure rejects the formatter's output for this file",
@@ -86,8 +90,17 @@ def check_commands(tool: Path, files: list[str]) -> list[list[str]]:
     return [[str(tool), "--check", "--", *files], [str(tool), "lint", "--disable", ",".join(DISABLED_RULES), "--", *files]]
 
 
+def awaited_groups(text: str) -> list[int]:
+    """Lines where `await` takes a parenthesized group, outside strings and comments."""
+    return [text.count("\n", 0, match.start()) + 1 for match in AWAITED_GROUP.finditer(text) if match.group().startswith("await")]
+
+
 def failed_checks(tool: Path, files: list[str], cwd: Path) -> int:
-    return sum(1 for command in check_commands(tool, files) if subprocess.run(command, cwd=cwd, check=False).returncode)
+    failed = sum(1 for command in check_commands(tool, files) if subprocess.run(command, cwd=cwd, check=False).returncode)
+    grouped = [f"{name}:{line}" for name in files for line in awaited_groups((cwd / name).read_text(encoding="utf-8"))]
+    for place in grouped:
+        print(f"gdscript: {place}: `await (` awaits the whole group; assign the awaited value to a local first", file=sys.stderr)
+    return failed + (1 if grouped else 0)
 
 
 def failed_staged_checks(tool: Path, root: Path, files: list[str]) -> int:
