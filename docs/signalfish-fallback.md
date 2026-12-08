@@ -18,11 +18,12 @@ Once a link has delivered direct packets, newer accepted relay traffic reduces
 the wait for reciprocal fallback to half a silence window. A due input retry
 waits while the coordinator checks for newly arrived direct traffic.
 The watch only counts observable silence. When the direct endpoint retains an
-inbound packet for a retryable refusal, the adapter stops reading the socket,
-so that interval and the poll that clears it prove nothing about the peers: the
-watch restarts instead of selecting relay. Otherwise one stalled local endpoint
-would move every watched link to relay at once, even though the direct routes
-are delivering.
+inbound packet at the head of its receive path, the adapter stops reading the
+socket, so that interval and the poll that clears it prove nothing about the
+peers: the watch restarts instead of selecting relay. Ordinary send pressure on
+one link never suppresses another link's fallback. Otherwise one stalled local
+endpoint would move every watched link to relay at once, even though the direct
+routes are delivering.
 
 ## Setup and service
 

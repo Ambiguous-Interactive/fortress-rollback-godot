@@ -57,10 +57,12 @@ func _silence_watch(context: RefCounted, blocked: bool) -> void:
 		accepted[0] = true
 		context.equal(fallback.poll(30).code, F.Code.OK, "endpoint recovery accepts the retained packet")
 		context.equal(fallback.status().relay_peers, [], "the delivered packet never authorized relay")
-		fallback.poll(45)
-		context.equal(fallback.status().relay_peers, [], "the watch restarted when the retained packet cleared")
-		fallback.poll(51)
-		context.equal(fallback.status().relay_peers, [M.V], "unobserved time cannot hide a later real silence")
+		# The accepted packet refreshes this sender's receipt clock, so only the exact window
+		# boundary can prove the watch restarted. The recovery-gap suite owns the multi-peer case.
+		fallback.poll(49)
+		context.equal(fallback.status().relay_peers, [], "one microsecond below the restarted window stays direct")
+		fallback.poll(50)
+		context.equal(fallback.status().relay_peers, [M.V], "the restarted watch selects relay at its exact deadline")
 	else:
 		# Control: nothing is delivered at all, so the link is observably silent.
 		for now: int in [10, 19]:
