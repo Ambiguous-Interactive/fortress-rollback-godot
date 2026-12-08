@@ -13,7 +13,7 @@ SOURCE_SUFFIXES = {
     '.godot', '.tscn', '.tres', '.html', '.css', '.scss', '.sql', '.xml', '.svg',
     '.c', '.h', '.cpp', '.hpp', '.cs', '.rs',
 }
-SOURCE_NAMES = {'Dockerfile', 'Makefile', '.editorconfig', '.gitattributes', 'gdformatrc', 'gdlintrc'}
+SOURCE_NAMES = {'Dockerfile', 'Makefile', '.editorconfig', '.gitattributes'}
 # Generated upstream excerpts and dependency receipts preserve verbatim provenance,
 # including indivisible strings. They are data artifacts, not authored source.
 DATA_ARTIFACTS = {'docs/reference/parity-ledger.json', '.devcontainer/devcontainer-lock.json'}

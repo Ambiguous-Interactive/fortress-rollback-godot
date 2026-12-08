@@ -65,6 +65,7 @@ ALLOWED_DOMAINS=(
     "archive.ubuntu.com"
     "security.ubuntu.com"
     "objects.githubusercontent.com"
+    "release-assets.githubusercontent.com"
     "raw.githubusercontent.com"
     "codeload.github.com"
     "marketplace.visualstudio.com"

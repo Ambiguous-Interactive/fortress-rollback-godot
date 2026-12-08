@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Post-create setup: git hooks, GDScript tooling, and environment verification.
+# Post-create setup: git hooks, the GDScript formatter, and environment verification.
 # Runs once per container build/rebuild. Every step is idempotent.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(dirname "$SCRIPT_DIR")"
-GDTOOLKIT_VERSION="${GDTOOLKIT_VERSION:-4.5.0}"
 
 # The devcontainer CLI buffers lifecycle-script output, so a hung step's log can
 # surface only its already-printed lines when the job is cancelled. Every step
@@ -27,10 +26,10 @@ sudo "$SCRIPT_DIR/npm-global-perms.sh"
 step "installing git hooks"
 make -C "$ROOT" hooks
 
-step "installing gdtoolkit ${GDTOOLKIT_VERSION} (gdformat + gdlint)"
-uv tool install --force "gdtoolkit==${GDTOOLKIT_VERSION}"
+step "linking the pinned gdscript-formatter into ~/.local/bin"
+python3 "$ROOT/scripts/gdscript_format.py" install --link "$HOME/.local/bin"
 
-# uv tool shims land in ~/.local/bin; make sure interactive shells see them.
+# The formatter link lives in ~/.local/bin; make sure interactive shells see it.
 if ! grep -qs '\.local/bin' "$HOME/.bashrc"; then
     printf '\nexport PATH="$HOME/.local/bin:$PATH"\n' >>"$HOME/.bashrc"
 fi
