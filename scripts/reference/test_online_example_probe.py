@@ -15,7 +15,9 @@ from browser import webrtc_runner
 from browser.online_mesh_suspension import WIDE_MESH_SILENCE_US, _round_trip
 from online_example_probe import (StepTimings, browser_step_durations, expected_states, run_online, run_clean_install,
                                   validate_result as observe_result,
-                                  validate_replay_download as observe_replay, validate_viewer, validate_diagnostic_playback, validate_diagnostic_viewer)
+                                  validate_replay_download as observe_replay, validate_viewer, validate_diagnostic_playback, validate_diagnostic_viewer,
+                                  validate_wide_mesh)
+from wide_mesh_fixture import receipt
 from online_diagnostics import game_checksum, validate_trace_history
 from test_online_diagnostics import diagnostic_download, trace_evidence
 from online_install import ROOT, create_project, install_sdk, server_config
@@ -942,6 +944,20 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
             changed['rounds'][4]['stale_sent'][0] = raw.hex()
             with self.subTest(position=position), self.assertRaisesRegex(ValueError, 'delayed'):
                 validate_result(changed)
+
+    # Value: protects=the wide room baseline sample; fails_when=a link reached relay before it and restored before the sample; seam=shipped receipt verifier
+    def test_a_room_must_never_reach_relay_before_its_baseline_sample(self):
+        # The clean healthy room passes.
+        validate_wide_mesh(receipt(), 4, role='healthy')
+        for remotes in ((0,), (1, 2, 3)):
+            with self.subTest(remotes=remotes):
+                try:
+                    validate_wide_mesh(receipt(warmup_relay=remotes), 4, role='healthy')
+                except ValueError as error:
+                    self.assertIn('relay_peers_seen=', str(error))
+                    self.assertIn('expected=[]', str(error))
+                else:
+                    self.fail('a healthy room accepted a warmup relay transition')
 
 
 class OnlineProbeStepTimingTests(unittest.TestCase):

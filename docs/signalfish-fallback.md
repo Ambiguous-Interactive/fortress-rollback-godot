@@ -25,6 +25,12 @@ one link never suppresses another link's fallback. Otherwise one stalled local
 endpoint would move every watched link to relay at once, even though the direct
 routes are delivering.
 
+For acceptance evidence, the shipped wide-mesh verifier reads two route lists.
+`relay_peers` is the peers on relay at that instant; `relay_peers_seen` is every
+peer that reached relay up to that sample. The baseline sample is compared
+against the cumulative list, so a room whose link fell back during warmup and
+restored itself before the sample cannot be reported as fault-free.
+
 ## Setup and service
 
 Configure direct and relay adapters with the same membership, plan adapter and
