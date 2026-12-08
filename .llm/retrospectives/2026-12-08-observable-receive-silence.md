@@ -26,6 +26,8 @@
 | 5 | Writing the red case first paid off twice: the first red run localized the mechanism, and mutation runs afterwards proved each guard load-bearing (`within_poll_block` alone fails when the in-poll flag is dropped; all four fail without both guards). | technique (reinforce) | Mutation table in the PR comment; unmutated tree green on both pins. |
 | 6 | A single-peer variant left uncommitted was not load-bearing, so committing it would have added a test with no distinct failure. | technique | Dropping the in-poll guard failed only `within_poll_block`; the single-peer `recovery_gap` case stayed green. |
 | 7 | `gh run view --json jobs` for a run with a `Qualification matrix` reusable workflow lists jobs as `Qualification matrix / …`; the CONTROLS/MATRIX verdict lives in the `Qualification summary` job log, not the job conclusion. | fact | `gh run view 48157319248 --job 147805313614 --log` printed `CONTROLS: success` and `MATRIX: success`. |
+| 8 | A passing mutation table does not prove a guard is narrow enough. The merged restart keyed off the direct adapter's aggregate `BACKPRESSURE` code, which also reports ordinary send refusals; one congested peer's channel then restarted every watch on every poll and starved a genuinely silent peer past its deadline. All five committed cases were green because none combined an unrelated send refusal with a silent peer. | technique | Adversarial review of `a395e3c6`; fixed in `0bb0343c` (PR #721). Before: `send_refusal_keeps_silence` left the silent peer out of `relay_peers` through 3,900 µs of a 20 µs window; after: selects at 20. |
+| 9 | "What does this signal also mean?" belongs in the review of any reused enum code. `BACKPRESSURE` legitimately covers send refusal, receive refusal and coordinator queue pressure, so a guard written against it silently widened from "the socket was not read" to "some send was busy." | rule | Same review; the fix reads the adapter's retained-head predicate instead of the result code. |
 
 ## Actions Taken
 
@@ -42,6 +44,9 @@
 - Fixed at source: the fallback guide's silence paragraph now states the
   observability rule once, instead of leaving it implicit in code comments.
 - Retired: the uncommitted single-peer test variant (no distinct failure).
+- Fixed at source after review: the restart guard now reads the adapter's
+  retained-head predicate, never an aggregate result code, and the knowledge
+  entry records that rule so the next fix does not re-widen it.
 - Considered, kept: the 2026-12-04 knowledge entry "budget direct silence and
   peer expiry together". This work narrows it rather than contradicting it: the
   budget still applies, but only to time the adapter actually observed.
@@ -53,6 +58,8 @@
 
 - State: `findings-acted`
 - The production fix is merged and locally synchronized (`HEAD == origin/main`).
+- Three PRs landed: #719 (the fix), #720 (this retrospective), #721 (the
+  blocker found by adversarial review).
 - Remaining: #685 stays open for the hosted x64 re-qualification. If the next
   Nightly still fails the healthy arm, the next hypothesis is the direct
   adapter's per-poll receive budget (8 packets with seven peers per poll).
