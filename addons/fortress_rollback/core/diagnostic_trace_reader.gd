@@ -1,8 +1,6 @@
 class_name FortressDiagnosticTraceReader
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 
 ## Validates and copies a contiguous, restorable canonical window. Empty means invalid.
 ## Caller supplies the game's limits; declarations in a captured file cannot raise them.

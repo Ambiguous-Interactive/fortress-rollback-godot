@@ -100,7 +100,6 @@ func _project_message(message: T.Message) -> Dictionary:
 	}
 
 
-# gdlint: disable=max-returns
 func _valid_fixture(value: Variant) -> bool:
 	if not value is Dictionary or not _keys(value, ["format", "local", "operations"]) or not _integer(value.format, 1, 1):
 		return false

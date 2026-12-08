@@ -1,12 +1,11 @@
 extends RefCounted
 
 # Value: protects=configured MessagePack payload fits server admission; fails_when=setup ignores the advertised cap or counts carrier bytes; seam=public relay setup
-# gdlint: disable=constant-name
 
 const F = preload("res://tests/unit/test_signalfish_relay.gd")
-const Relay = F.Relay
-const Envelope = F.Envelope
-const Peer = F.Peer
+const Relay = F.Relay # gdlint-ignore constant-name
+const Envelope = F.Envelope # gdlint-ignore constant-name
+const Peer = F.Peer # gdlint-ignore constant-name
 const U: String = F.U
 const V: String = F.V
 const W: String = F.W

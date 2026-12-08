@@ -1,6 +1,5 @@
 extends RefCounted
 
-# gdlint: disable=constant-name,max-returns
 const Relay = preload("res://addons/fortress_rollback/transport/signalfish_relay.gd")
 const Fallback = preload("res://addons/fortress_rollback/transport/signalfish_fallback.gd")
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")

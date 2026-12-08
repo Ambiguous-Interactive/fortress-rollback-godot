@@ -1,8 +1,6 @@
 class_name FortressOfflineSimulation
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Writer = preload("res://addons/fortress_rollback/core/snapshot_writer.gd")

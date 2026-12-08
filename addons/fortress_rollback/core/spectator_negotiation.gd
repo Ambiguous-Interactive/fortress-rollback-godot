@@ -1,8 +1,6 @@
 class_name FortressSpectatorNegotiation
 extends RefCounted
 
-# gdlint: disable=constant-name,max-returns
-
 enum AgreementState {
 	PENDING,
 	AGREED,
@@ -10,7 +8,7 @@ enum AgreementState {
 }
 
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
-const Code = Types.Code
+const Code = Types.Code # gdlint-ignore constant-name
 
 ## Startup exchange kinds. ROW, END and keepalive keep their version 2 values.
 const OFFER: int = 4

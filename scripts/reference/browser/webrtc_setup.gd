@@ -1,6 +1,5 @@
 extends RefCounted
 
-# gdlint: disable=max-returns
 const SDK = preload("res://addons/signal_fish/signal_fish_client.gd")
 const SDKConfig = preload("res://addons/signal_fish/signal_fish_config.gd")
 const Multiplayer = preload("res://addons/fortress_rollback/transport/signalfish_webrtc_multiplayer_peer.gd")

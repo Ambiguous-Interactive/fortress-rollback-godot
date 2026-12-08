@@ -1,18 +1,17 @@
 class_name FortressSignalFishWebRTC
 extends RefCounted
 
-# gdlint: disable=constant-name,max-returns
 const Types = preload("res://addons/fortress_rollback/transport/signalfish_webrtc_types.gd")
 const Membership = preload("res://addons/fortress_rollback/transport/signalfish_membership.gd")
 const Adapter = preload("res://addons/fortress_rollback/transport/signalfish_adapter.gd")
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
 const S = preload("res://addons/fortress_rollback/core/session_types.gd")
-const QualityKind = preload("res://addons/fortress_rollback/protocol/protocol_types.gd").Kind
+const QualityKind = preload("res://addons/fortress_rollback/protocol/protocol_types.gd").Kind # gdlint-ignore constant-name
 const QualityCodec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
-const Code = Types.Code
-const Options = Types.Options
-const Result = Types.Result
+const Code = Types.Code # gdlint-ignore constant-name
+const Options = Types.Options # gdlint-ignore constant-name
+const Result = Types.Result # gdlint-ignore constant-name
 
 var _mesh: WeakRef = null
 var _transport: WeakRef = null

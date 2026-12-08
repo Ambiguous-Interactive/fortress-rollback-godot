@@ -1,7 +1,5 @@
 extends SceneTree
 
-# gdlint: disable=max-returns
-
 const ReferenceGame = preload("res://tests/oracle/reference_game.gd")
 const TraceSchema = preload("res://tests/oracle/trace_schema.gd")
 const PREFIX: String = "FORTRESS_ORACLE_GAME_RESULT "

@@ -1,7 +1,6 @@
 class_name FortressSignalFishFallback
 extends RefCounted
 
-# gdlint: disable=constant-name,max-returns
 const Direct = preload("res://addons/fortress_rollback/transport/signalfish_webrtc.gd")
 const Relay = preload("res://addons/fortress_rollback/transport/signalfish_relay.gd")
 const Membership = preload("res://addons/fortress_rollback/transport/signalfish_membership.gd")
@@ -9,8 +8,8 @@ const Adapter = preload("res://addons/fortress_rollback/transport/signalfish_ada
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
 const Protocol = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
-const Code = Relay.Code
-const Result = Relay.Result
+const Code = Relay.Code # gdlint-ignore constant-name
+const Result = Relay.Result # gdlint-ignore constant-name
 
 
 class Options:

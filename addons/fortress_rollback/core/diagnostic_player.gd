@@ -1,8 +1,6 @@
 class_name FortressDiagnosticPlayer
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 ## Offline canonical-window reproduction through the existing driver game callbacks.
 ## No network, input sampling, command execution, or writes to the captured artifact.
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")

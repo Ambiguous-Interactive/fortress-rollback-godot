@@ -1,12 +1,11 @@
 class_name FortressSignalFishSpectatorRelay
 extends RefCounted
 
-# gdlint: disable=constant-name,max-returns
 const Stream = preload("res://addons/fortress_rollback/core/spectator_stream.gd")
 const Membership = preload("res://addons/fortress_rollback/transport/signalfish_membership.gd")
 const Types = preload("res://addons/fortress_rollback/transport/signalfish_relay_types.gd")
 const SessionTypes = preload("res://addons/fortress_rollback/core/session_types.gd")
-const Code = Types.Code
+const Code = Types.Code # gdlint-ignore constant-name
 # Public SignalFishClient.SessionState.SPECTATING on the reviewed and qualified SDKs.
 const SPECTATING: int = 6
 const CONNECTED: int = 2

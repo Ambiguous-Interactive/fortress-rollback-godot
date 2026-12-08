@@ -1,7 +1,6 @@
 extends SceneTree
 
 # Stop at the first missed precondition so an idle or incomplete workload has no timing result.
-# gdlint: disable=max-returns
 const Config = preload("res://addons/fortress_rollback/core/config.gd")
 const Session = preload("res://addons/fortress_rollback/core/session.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")

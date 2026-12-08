@@ -1,6 +1,5 @@
 extends "res://addons/fortress_rollback/transport/signalfish_webrtc.gd"
 
-# gdlint: disable=constant-name,max-returns
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 const Drop = preload("res://addons/fortress_rollback/core/peer_drop_barrier.gd")
 const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")

@@ -1,7 +1,6 @@
 class_name FortressSignalFishMembership
 extends RefCounted
 
-# gdlint: disable=max-returns
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
 const Config = preload("res://addons/fortress_rollback/core/config.gd")

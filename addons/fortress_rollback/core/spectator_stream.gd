@@ -1,13 +1,12 @@
 class_name FortressSpectatorStream
 extends RefCounted
 
-# gdlint: disable=constant-name,max-returns
 const Spectator = preload("res://addons/fortress_rollback/core/spectator_session.gd")
 const Config = preload("res://addons/fortress_rollback/core/config.gd")
 const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Negotiation = preload("res://addons/fortress_rollback/core/spectator_negotiation.gd")
-const Code = Types.Code
+const Code = Types.Code # gdlint-ignore constant-name
 const VERSION: int = 3
 const HEADER_BYTES: int = 80
 const DIGEST_BYTES: int = 16

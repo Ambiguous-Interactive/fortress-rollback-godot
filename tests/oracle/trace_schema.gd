@@ -1,6 +1,5 @@
 extends RefCounted
 
-# gdlint: disable=max-returns
 # Variant is intentional at each untrusted JSON boundary. Godot 4.3 has no
 # typed dictionaries and parses JSON integers as floating-point values.
 const Game = preload("res://tests/oracle/reference_game.gd")

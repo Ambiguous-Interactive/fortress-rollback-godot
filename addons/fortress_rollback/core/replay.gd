@@ -1,8 +1,6 @@
 class_name FortressReplay
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 ## Confirmed inputs for frames 0..frame_count() - 1, with optional 16-byte state checksums.
 ## Frame F's checksum covers the state before input F; optional v6 terminal evidence covers boundary frame_count().
 ## Sessions record; FortressReplayPlayer plays back.

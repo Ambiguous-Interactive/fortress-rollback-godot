@@ -1,7 +1,5 @@
 extends Node
 
-# gdlint: disable=constant-name,max-returns
-
 # Value: protects=real browser direct WebRTC gameplay; fails_when=server lifecycle or binary delivery diverges; why_new=injected witnesses omit sockets; seam=SDK public API
 
 const SDK = preload("res://addons/signal_fish/signal_fish_client.gd")

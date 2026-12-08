@@ -1,6 +1,5 @@
 extends RefCounted
 
-# gdlint: disable=max-returns
 const Direct = preload("res://addons/fortress_rollback/transport/signalfish_webrtc.gd")
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")

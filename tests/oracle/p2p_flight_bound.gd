@@ -1,7 +1,5 @@
 extends "res://tests/oracle/p2p_trace.gd"
 
-# gdlint: disable=max-returns
-
 const WIDTH: int = 64
 const SLOTS: int = 3
 const ROWS: int = 4

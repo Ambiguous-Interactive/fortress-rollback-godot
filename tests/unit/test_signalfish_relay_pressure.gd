@@ -1,7 +1,6 @@
 extends RefCounted
 
 # Value: protects=receive retry ownership; fails_when=temporary ACK pressure drops inputs; seam=real peer endpoint publication capacity
-# gdlint: disable=constant-name
 const F = preload("res://tests/unit/test_signalfish_relay.gd")
 const M = preload("res://tests/unit/test_signalfish_membership.gd")
 const C = preload("res://addons/fortress_rollback/core/config.gd")

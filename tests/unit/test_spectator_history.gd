@@ -9,7 +9,7 @@ const Publisher = preload("res://addons/fortress_rollback/core/spectator_publish
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
-const Code = Types.Code
+const Code = Types.Code # gdlint-ignore constant-name
 const FRAMES: int = 24
 
 

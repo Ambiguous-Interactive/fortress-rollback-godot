@@ -585,7 +585,7 @@ func _receive_prepare(host: Variant, index: int, key: String, barrier: Barrier, 
 
 
 ## A survivor reported its window, its certificate or its need for the value.
-func _receive_report(host: Variant, index: int, key: String, barrier: Barrier, event: Dictionary) -> void:
+func _receive_report(host: Variant, index: int, _key: String, barrier: Barrier, event: Dictionary) -> void:
 	if barrier == null:
 		return
 	if int(event.get("operation", -1)) != barrier.operation:
@@ -682,7 +682,7 @@ func _receive_report(host: Variant, index: int, key: String, barrier: Barrier, e
 
 
 ## The frozen value arrived in a bounded chunk.
-func _receive_backfill(host: Variant, key: String, barrier: Barrier, event: Dictionary) -> void:
+func _receive_backfill(host: Variant, _key: String, barrier: Barrier, event: Dictionary) -> void:
 	if barrier == null or barrier.certified:
 		# A certified survivor keeps the value it certified.
 		return
@@ -710,7 +710,7 @@ func _receive_backfill(host: Variant, key: String, barrier: Barrier, event: Dict
 
 
 ## The commit is irreversible, but only after this survivor certified the value.
-func _receive_commit(host: Variant, index: int, key: String, barrier: Barrier, event: Dictionary) -> void:
+func _receive_commit(host: Variant, index: int, _key: String, barrier: Barrier, event: Dictionary) -> void:
 	if barrier == null:
 		return
 	if int(event.get("operation", -1)) != barrier.operation:
@@ -740,7 +740,7 @@ func _receive_commit(host: Variant, index: int, key: String, barrier: Barrier, e
 
 
 ## Another survivor closed the operation without committing.
-func _receive_abort(host: Variant, index: int, key: String, barrier: Barrier, event: Dictionary) -> void:
+func _receive_abort(host: Variant, index: int, _key: String, barrier: Barrier, event: Dictionary) -> void:
 	if barrier == null:
 		return
 	if int(event.get("operation", -1)) != barrier.operation:
@@ -776,7 +776,7 @@ func _receive_abort(host: Variant, index: int, key: String, barrier: Barrier, ev
 
 ## True when every live participant of the broken operation acknowledged the
 ## shared participant-loss abort.
-func _abort_acknowledged(host: Variant, barrier: Barrier) -> bool:
+func _abort_acknowledged(_host: Variant, barrier: Barrier) -> bool:
 	for identity: String in barrier.participants:
 		if is_gone(identity):
 			continue

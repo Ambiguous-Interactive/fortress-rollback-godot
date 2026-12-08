@@ -3,7 +3,6 @@ extends RefCounted
 
 signal mesh_departed
 
-# gdlint: disable=max-returns
 const Membership = preload("res://addons/fortress_rollback/transport/signalfish_membership.gd")
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")

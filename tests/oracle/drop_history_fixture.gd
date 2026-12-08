@@ -31,12 +31,12 @@ var _warmup_frames: int = 0
 
 const Base = preload("res://tests/unit/test_peer_drop_backfill.gd")
 
-const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
+const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd") # gdlint-ignore duplicated-load
 
 
 class ObservedGame:
 	extends Base.WideGame
-	const InputQueue = preload("res://addons/fortress_rollback/core/input_queue.gd")
+	const InputQueue = preload("res://addons/fortress_rollback/core/input_queue.gd") # gdlint-ignore duplicated-load
 	var applied: Dictionary = { }
 
 

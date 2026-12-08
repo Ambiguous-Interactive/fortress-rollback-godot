@@ -1,8 +1,6 @@
 class_name FortressIntegrationGame
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 ## Smallest complete rollback game: two players move left/right and fire shots.
 ## Firing depends on input, so a mispredicted remote input can create a shot
 ## that rollback later removes. See effects.gd for how presentation handles it.

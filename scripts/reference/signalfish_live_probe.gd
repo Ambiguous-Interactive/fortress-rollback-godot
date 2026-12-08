@@ -1,7 +1,5 @@
 extends SceneTree
 
-# gdlint: disable=constant-name,max-returns
-
 # Value: protects=real native relay gameplay; fails_when=server lifecycle or binary delivery diverges; why_new=injected witnesses omit sockets; seam=SDK public API
 
 const SDK = preload("res://addons/signal_fish/signal_fish_client.gd")
@@ -20,7 +18,7 @@ const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.
 const L = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
 const S = preload("res://addons/fortress_rollback/core/session_types.gd")
 const RelayProbe = preload("res://signalfish_probe_relay.gd")
-const Game = RelayProbe.Game
+const Game = RelayProbe.Game # gdlint-ignore constant-name
 const FAILURE_SIGNALS: PackedStringArray = [
 	"protocol_error",
 	"server_error",

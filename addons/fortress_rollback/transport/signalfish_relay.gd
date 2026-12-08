@@ -1,7 +1,6 @@
 class_name FortressSignalFishRelay
 extends RefCounted
 
-# gdlint: disable=constant-name,max-returns
 const Types = preload("res://addons/fortress_rollback/transport/signalfish_relay_types.gd")
 const Envelope = preload("res://addons/fortress_rollback/transport/signalfish_relay_envelope.gd")
 const Membership = preload("res://addons/fortress_rollback/transport/signalfish_membership.gd")
@@ -9,9 +8,9 @@ const Adapter = preload("res://addons/fortress_rollback/transport/signalfish_ada
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
 const S = preload("res://addons/fortress_rollback/core/session_types.gd")
-const Code = Types.Code
-const Options = Types.Options
-const Result = Types.Result
+const Code = Types.Code # gdlint-ignore constant-name
+const Options = Types.Options # gdlint-ignore constant-name
+const Result = Types.Result # gdlint-ignore constant-name
 const ADDRESSED_BINARY_GAME_DATA_CAPABILITY: String = "addressed_binary_game_data"
 const ADDRESSED_WIRE_OVERHEAD: int = 17
 const NEGOTIATED_WIRE_OVERHEAD: int = 1

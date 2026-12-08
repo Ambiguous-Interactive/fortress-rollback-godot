@@ -1,6 +1,5 @@
 extends RefCounted
 
-# gdlint: disable=max-returns
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 const S = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Relay = preload("res://addons/fortress_rollback/transport/signalfish_relay.gd")

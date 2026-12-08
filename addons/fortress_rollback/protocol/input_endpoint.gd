@@ -1,8 +1,6 @@
 class_name FortressInputEndpoint
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 const L = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
 const Lifecycle = preload("res://addons/fortress_rollback/protocol/endpoint_lifecycle.gd")
 

@@ -1,7 +1,5 @@
 extends SceneTree
 
-# gdlint: disable=max-returns
-
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
 const Config = preload("res://addons/fortress_rollback/core/config.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")

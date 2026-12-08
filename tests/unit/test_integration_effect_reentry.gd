@@ -1,7 +1,5 @@
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 # Value: protects=confirmed effect callbacks preserve their active match; fails_when=effect hooks reenter service or replace owners;
 # why_new=driver guards end before effects run; seam=application Effects.play override
 const Demo = preload("res://examples/integration/demo.gd")

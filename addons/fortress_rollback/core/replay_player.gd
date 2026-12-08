@@ -1,8 +1,6 @@
 class_name FortressReplayPlayer
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 ## Plays a FortressReplay through game callbacks or ordered expert requests, without rollback or input.
 ## Start from the same initial game state the recording session started from.
 

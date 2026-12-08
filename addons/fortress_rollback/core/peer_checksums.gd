@@ -1,7 +1,6 @@
 class_name FortressPeerChecksums
 extends RefCounted
 
-# gdlint: disable=max-returns
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const FRAME_MAX: int = 2147483647
 var interval: int = 60

@@ -8,6 +8,7 @@ const Session = preload("res://addons/fortress_rollback/core/session.gd")
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
+const PEER_SCENE: String = "res://examples/peer/peer.tscn"
 
 
 class ObservedGame:
@@ -41,7 +42,7 @@ func run_case(name: String, context: RefCounted) -> void:
 		"reset":
 			_reset(context)
 		"scene":
-			var scene: PackedScene = load("res://examples/peer/peer.tscn")
+			var scene: PackedScene = load(PEER_SCENE)
 			var node: Node = scene.instantiate()
 			context.equal(node is Node2D, true, "playable scene loads without oracle dependencies")
 			node.call("_ready")
@@ -214,7 +215,7 @@ func _reference(count: int) -> Array[PackedByteArray]:
 # Value: protects=peer scene delay prompts and keys after termination; fails_when=historical sessions advertise live actions;
 # why_new=match tests do not inspect scene text or handlers; seam=actual scene and peer lifetime
 func _scene_delay_actions(context: RefCounted) -> void:
-	var scene: PackedScene = load("res://examples/peer/peer.tscn")
+	var scene: PackedScene = load(PEER_SCENE)
 	var node: Node = scene.instantiate()
 	node.call("_ready")
 	var game: Match = node._match

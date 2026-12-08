@@ -1,7 +1,5 @@
 extends SceneTree
 
-# gdlint: disable=max-returns
-
 # Value: protects=actual SDK integration; fails_when=SDK public state or signal contract drifts; why_new=core suites run without SDK; seam=SDK public transport injection
 const SDK = preload("res://addons/signal_fish/signal_fish_client.gd")
 const SDKConfig = preload("res://addons/signal_fish/signal_fish_config.gd")

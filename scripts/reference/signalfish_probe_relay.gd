@@ -1,7 +1,5 @@
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 # Actual SDK wire injection verifies relay framing, bounded retries and confirmed gameplay bytes.
 const SDK = preload("res://addons/signal_fish/signal_fish_client.gd")
 const SDKConfig = preload("res://addons/signal_fish/signal_fish_config.gd")

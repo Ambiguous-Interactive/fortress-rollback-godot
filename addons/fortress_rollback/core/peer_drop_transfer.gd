@@ -20,7 +20,7 @@ static func budget(host: Variant, slots: int) -> int:
 
 
 ## Select one survivor retaining the entire missing interval for every target.
-static func select(owner: RefCounted, host: Variant, barrier: RefCounted, cut: int) -> int:
+static func select(_owner: RefCounted, host: Variant, barrier: RefCounted, cut: int) -> int:
 	var first: int = _missing(barrier.receipts, barrier.slots, barrier.lower, cut)
 	var chunk_bytes: int = barrier.chunk_budget
 	for identity: String in barrier.answers:

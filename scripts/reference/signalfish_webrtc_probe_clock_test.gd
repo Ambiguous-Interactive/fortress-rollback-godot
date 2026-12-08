@@ -1,7 +1,5 @@
 extends SceneTree
 
-# gdlint: disable=max-returns
-
 # Value: protects=live transport retry deadlines; fails_when=render turns replace elapsed time; why_new=CI slow polling; seam=probe clock ticks
 const Fixture = preload("res://clock_fixture.gd")
 const H = preload("res://addons/fortress_rollback/protocol/handshake_types.gd")

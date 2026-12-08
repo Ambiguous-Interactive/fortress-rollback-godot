@@ -1,11 +1,9 @@
 class_name FortressSignalFishWebRTCTypes
 extends RefCounted
 
-# gdlint: disable=constant-name
-
 const RelayTypes = preload("res://addons/fortress_rollback/transport/signalfish_relay_types.gd")
-const Code = RelayTypes.Code
-const Result = RelayTypes.Result
+const Code = RelayTypes.Code # gdlint-ignore constant-name
+const Result = RelayTypes.Result # gdlint-ignore constant-name
 
 
 class Options:

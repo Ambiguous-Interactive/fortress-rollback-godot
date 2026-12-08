@@ -1,12 +1,11 @@
 class_name FortressSpectatorPublisher
 extends RefCounted
 
-# gdlint: disable=constant-name,max-returns
 const Session = preload("res://addons/fortress_rollback/core/session.gd")
 const Stream = preload("res://addons/fortress_rollback/core/spectator_stream.gd")
 const Negotiation = preload("res://addons/fortress_rollback/core/spectator_negotiation.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
-const Code = Types.Code
+const Code = Types.Code # gdlint-ignore constant-name
 
 ## One host's bounded confirmed-row cursor. Acknowledgement means transport acceptance, not delivery.
 ## The caller authenticates recipients, retries delivery and stops the host before finish_host().

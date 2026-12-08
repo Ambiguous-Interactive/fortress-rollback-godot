@@ -1,8 +1,6 @@
 class_name FortressConfig
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Replay = preload("res://addons/fortress_rollback/core/replay.gd")
 const MAX_WINDOW: int = 128

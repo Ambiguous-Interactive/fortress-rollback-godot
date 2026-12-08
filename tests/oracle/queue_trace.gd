@@ -1,7 +1,5 @@
 extends SceneTree
 
-# gdlint: disable=max-returns
-
 const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 const REVISION: String = "d124c89080004d96971a629bb0427056ee1805e3"
 const RECOVERY_REVISION: String = "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"

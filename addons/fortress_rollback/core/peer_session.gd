@@ -4,7 +4,6 @@ extends RefCounted
 ## Final step or recovery outcome after game callbacks and peer controls. Mutating reentry remains BUSY.
 signal step_completed(code: int, frame_before: int, frame_after: int)
 
-# gdlint: disable=max-returns
 const Config = preload("res://addons/fortress_rollback/core/config.gd")
 const Session = preload("res://addons/fortress_rollback/core/session.gd")
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")

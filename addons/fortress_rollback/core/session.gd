@@ -1,16 +1,15 @@
 class_name FortressSession
 extends RefCounted
 
-# gdlint: disable=constant-name,max-returns
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Config = preload("res://addons/fortress_rollback/core/config.gd")
 const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 const History = preload("res://addons/fortress_rollback/core/snapshot_history.gd")
 const Trace = preload("res://addons/fortress_rollback/core/diagnostic_trace.gd")
 const Replay = preload("res://addons/fortress_rollback/core/replay.gd")
-const Code = Types.Code
-const Kind = Types.Kind
-const Lifecycle = Types.Lifecycle
+const Code = Types.Code # gdlint-ignore constant-name
+const Kind = Types.Kind # gdlint-ignore constant-name
+const Lifecycle = Types.Lifecycle # gdlint-ignore constant-name
 
 var _config: Config
 var _queues: Array[Queue] = []

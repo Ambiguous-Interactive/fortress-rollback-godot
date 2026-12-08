@@ -4,7 +4,6 @@ extends RefCounted
 ## Completed step or recovery, after ordered callbacks and event collection. Reentrant driver calls remain BUSY.
 signal step_completed(code: int, frame_before: int, frame_after: int)
 
-# gdlint: disable=max-returns
 const Session = preload("res://addons/fortress_rollback/core/session.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Writer = preload("res://addons/fortress_rollback/core/snapshot_writer.gd")

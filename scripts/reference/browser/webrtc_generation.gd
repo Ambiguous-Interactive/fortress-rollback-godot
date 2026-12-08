@@ -1,6 +1,5 @@
 extends RefCounted
 
-# gdlint: disable=max-returns
 const SDK = preload("res://addons/signal_fish/signal_fish_client.gd")
 const Setup = preload("res://webrtc_setup.gd")
 const SDKMesh = preload("res://addons/signal_fish/webrtc/sf_webrtc_mesh.gd")

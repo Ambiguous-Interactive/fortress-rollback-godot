@@ -1,8 +1,6 @@
 class_name FortressSpectatorSession
 extends "res://addons/fortress_rollback/core/session.gd"
 
-# gdlint: disable=max-returns
-
 ## Single trusted host's confirmed input stream, played by the shared expert/driver engine.
 ## The caller authenticates host/session identity before delivering atomic rows. No network protocol is implied.
 ## Start from the host's initial game state; admission at a later frame requires separate state transfer.

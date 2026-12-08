@@ -1,8 +1,6 @@
 class_name FortressInputQueue
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 ## Bounded raw queue matching the pinned Rust queue's ordinary input path.
 ## Samples are sequential; duplicate idempotence belongs to the session boundary.
 ## Discard moves the logical tail; confirmed_input can read old tags until overwritten.

@@ -3,9 +3,7 @@ extends RefCounted
 
 const Status = preload("res://addons/fortress_rollback/core/snapshot_status.gd")
 # Shared enum alias keeps error codes identical across history and views.
-# gdlint: disable=constant-name
-const Code = Status.Code
-# gdlint: enable=constant-name
+const Code = Status.Code # gdlint-ignore constant-name
 
 
 class ReadResult:

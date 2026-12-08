@@ -5,9 +5,7 @@ const Status = preload("res://addons/fortress_rollback/core/snapshot_status.gd")
 const Writer = preload("res://addons/fortress_rollback/core/snapshot_writer.gd")
 const Reader = preload("res://addons/fortress_rollback/core/snapshot_reader.gd")
 # Shared enum alias keeps error codes identical across history and views.
-# gdlint: disable=constant-name
-const Code = Status.Code
-# gdlint: enable=constant-name
+const Code = Status.Code # gdlint-ignore constant-name
 const FRAME_MAX: int = 2147483647
 const MAX_SLOTS: int = 65536
 const MAX_BYTES: int = 16777216
