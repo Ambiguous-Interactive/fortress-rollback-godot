@@ -3,8 +3,9 @@ extends RefCounted
 # Value: protects=plain-language terminal causes in every example label; fails_when=raw numeric codes reach users;
 # why_new=example scenes showed bare "code %d" for terminal reasons; seam=none
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
+# RefusingPeer loads these types again; its base class already uses the name Endpoint.
 const Endpoint = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd") # gdlint-ignore duplicated-load
-const RelayTypes = preload("res://addons/fortress_rollback/transport/signalfish_relay_types.gd") # gdlint-ignore duplicated-load
+const RelayTypes = preload("res://addons/fortress_rollback/transport/signalfish_relay_types.gd")
 const Viewer = preload("res://examples/online/replay_viewer.gd")
 const PeerScene = preload("res://examples/peer/peer.gd")
 const OnlineMatch = preload("res://examples/online/match.gd")
@@ -13,20 +14,18 @@ const OnlineMatch = preload("res://examples/online/match.gd")
 ## A transport that refuses queued batches and refuses polls, so the online
 ## example's real service path renders its stop lines.
 class RefusingFallback extends OnlineMatch.Fallback:
-	const _Relay = preload("res://addons/fortress_rollback/transport/signalfish_relay_types.gd") # gdlint-ignore constant-name,duplicated-load
-
-
 	func enqueue_batch(_packets) -> int:
-		return _Relay.Code.WRONG_STATE
+		return RelayTypes.Code.WRONG_STATE
 
 
-	func poll(_now_us: int, _next_token_factory: Callable = Callable()) -> _Relay.Result:
-		return _Relay.Result.new(_Relay.Code.SDK_FAILURE)
+	func poll(_now_us: int, _next_token_factory: Callable = Callable()) -> RelayTypes.Result:
+		return RelayTypes.Result.new(RelayTypes.Code.SDK_FAILURE)
 
 
 ## A protocol endpoint that refuses polls, so the online example's real poll
 ## path renders its stop line.
 class RefusingPeer extends OnlineMatch.Peer:
+	# peer_session.gd, the base class, has an Endpoint constant for input_endpoint.gd, which shadows the outer one here.
 	const _Endpoint = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd") # gdlint-ignore constant-name,duplicated-load
 
 

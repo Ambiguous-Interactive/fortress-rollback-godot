@@ -31,24 +31,23 @@ var _warmup_frames: int = 0
 
 const Base = preload("res://tests/unit/test_peer_drop_backfill.gd")
 
-const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd") # gdlint-ignore duplicated-load
+const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 
 
 class ObservedGame:
 	extends Base.WideGame
-	const InputQueue = preload("res://addons/fortress_rollback/core/input_queue.gd") # gdlint-ignore duplicated-load
 	var applied: Dictionary = { }
 
 
 	static func status_name(status: int) -> String:
 		match status:
-			InputQueue.Status.NONE:
+			Queue.Status.NONE:
 				return "none"
-			InputQueue.Status.CONFIRMED:
+			Queue.Status.CONFIRMED:
 				return "confirmed"
-			InputQueue.Status.PREDICTED:
+			Queue.Status.PREDICTED:
 				return "predicted"
-			InputQueue.Status.DISCONNECTED:
+			Queue.Status.DISCONNECTED:
 				return "disconnected"
 		return "unknown:" + str(status)
 
