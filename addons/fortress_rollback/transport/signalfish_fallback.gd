@@ -513,6 +513,12 @@ func _observe_probes(now_us: int, probes: Array[Peer.Packet], sent: int) -> void
 func _observe_direct_silence(now_us: int) -> void:
 	if not _direct_active or _direct_since.is_empty():
 		return
+	if _direct.receive_blocked():
+		# A retained inbound packet means the local endpoint, not the peer, caused the gap:
+		# the socket cannot be read, so no peer's silence is observable in this interval.
+		for uuid: String in _direct_since.keys():
+			_direct_since[uuid]["since"] = now_us
+		return
 	for uuid: String in _direct_since.keys():
 		var watch: Dictionary = _direct_since[uuid]
 		if not _silence_due(uuid, watch.since, now_us):
