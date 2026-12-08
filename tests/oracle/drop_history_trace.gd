@@ -49,7 +49,6 @@ func _initialize() -> void:
 		commit_loss,
 		ack_loss,
 		inventory_loss,
-		\
 		prepare_loss,
 		unrouted_prepare,
 		251 if wrapped else 0,
