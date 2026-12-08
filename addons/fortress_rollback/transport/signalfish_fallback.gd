@@ -221,6 +221,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 	var direct_batch: Array[Peer.Packet] = []
 	var probes: Array[Peer.Packet] = []
 	var direct_destinations: Dictionary = { }
+	var direct_blocked: bool = _direct_active and _direct.receive_blocked()
 	var work: int = 0
 	for packet: Peer.Packet in _fair_pending():
 		var uuid: String = _membership.uuid_for_remote_identity(packet.to)
@@ -309,7 +310,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 						or not _pending.is_empty()
 				else Code.OK
 			)
-			_observe_direct_silence(now_us)
+			_observe_direct_silence(now_us, direct_blocked or direct_result.code == Code.BACKPRESSURE)
 	for uuid: String in _unavailable_since.keys():
 		if not _relay_peers.has(uuid) and not _has_pending(uuid):
 			_unavailable_since.erase(uuid)
@@ -510,12 +511,13 @@ func _observe_probes(now_us: int, probes: Array[Peer.Packet], sent: int) -> void
 			silent.sent_at = now_us
 
 
-func _observe_direct_silence(now_us: int) -> void:
+func _observe_direct_silence(now_us: int, unobserved: bool = false) -> void:
 	if not _direct_active or _direct_since.is_empty():
 		return
-	if _direct.receive_blocked():
-		# A retained inbound packet means the local endpoint, not the peer, caused the gap:
-		# the socket cannot be read, so no peer's silence is observable in this interval.
+	# An unobserved interval proves nothing about any peer: a retained inbound packet stopped
+	# the adapter reading the socket, and the poll that clears it is just as blind. Restart
+	# every watch instead of counting that time as silence.
+	if unobserved:
 		for uuid: String in _direct_since.keys():
 			_direct_since[uuid]["since"] = now_us
 		return
