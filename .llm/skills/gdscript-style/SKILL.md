@@ -146,8 +146,10 @@ under both engine pins against the unchanged tree; see
 [gdscript-formatter](../../knowledge/gdscript-formatter.md).
 
 Suppress a finding with `# gdlint-ignore <rule>` at the end of its line, or
-`# gdlint-ignore-next-line <rule>` above it; separate rules with commas. Keep
-the reason in a comment nearby. gdtoolkit's `# gdlint: disable=` has no effect.
+`# gdlint-ignore-next-line <rule>` above it; separate rules with commas. Give
+the reason in a comment nearby unless the line shows it, as an enum or type
+alias such as `const Code = Types.Code` does. gdtoolkit's `# gdlint: disable=`
+has no effect.
 
 Related: [determinism](../determinism/SKILL.md),
 [rollback-fundamentals](../rollback-fundamentals/SKILL.md).

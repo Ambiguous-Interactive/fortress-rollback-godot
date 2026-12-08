@@ -1,6 +1,5 @@
 extends SceneTree
 
-# Stop at the first missed precondition so an idle or incomplete workload has no timing result.
 const Config = preload("res://addons/fortress_rollback/core/config.gd")
 const Session = preload("res://addons/fortress_rollback/core/session.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
@@ -27,6 +26,7 @@ func _initialize() -> void:
 	quit(0)
 
 
+# Each measurement stops at its first missed precondition, so an idle or incomplete workload has no timing result.
 func _measure_capture() -> bool:
 	var config: Config = Config.new()
 	config.max_prediction_frames = 0

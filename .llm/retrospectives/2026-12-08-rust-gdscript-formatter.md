@@ -19,13 +19,13 @@
 
 | # | Finding | Type | Evidence (file:line / command / measurement) |
 | --- | --- | --- | --- |
-| 1 | `--verify-structure` was treated as proof that a reformat is safe. It accepted eight rewrites Godot cannot parse. Every check run before committing read GDScript from Python, and none compiled it. Only the full `make test-godot`, run after four more commits were stacked on the reformat, found the breakage, and the branch was rebuilt. | technique | 74 suite errors traced to `diagnostic_trace_reader.gd:53` and `test_signalfish_relay.gd:914`; commit "Name eight inline lambdas the formatter would turn into invalid GDScript". |
+| 1 | `--verify-structure` was treated as proof that a reformat is safe. It accepted eight rewrites Godot cannot parse. Every check run before committing read GDScript from Python, and none compiled it. Only the full `make test-godot`, run after four more commits were stacked on the reformat, found the breakage, and the branch was rebuilt. | technique | 74 suite errors traced to `diagnostic_trace_reader.gd:53` and `test_signalfish_relay.gd:914`; the `Callable` locals such as `later_state` in `diagnostic_trace_reader.gd`. |
 | 2 | `make godot-check` was described as parsing scripts. It does not: it exits 0 with a deliberate syntax error, and it passed the broken tree. | fact | Planted `func broken(:`; `make godot-check` exit 0, no `Parse Error`. |
 | 3 | Godot reports only the first syntax error in a file. A compile sweep alone needed a second round for `webrtc_asymmetric.gd`, while a source search for the pattern found every site at once. | fact | Sweep one named line 33; lines 53 and 87 surfaced after it was fixed. |
 | 4 | The anchor sweep matched Python literals against GDScript text, so a regex reader slipped: `session_benchmark.source_dictionary` required a dictionary layout the formatter changes. | technique | `test_session_benchmark.py`, all six controls failing with `expected a literal native SESSION_PROFILES dictionary`. |
 | 5 | Lint findings go to stdout. A script that read only stderr added none of the 31 ignores, and the rerun caught it at once. | fact | `constant-name ignores added: 0` and then `31 in 18 files`. |
 | 6 | Mutation-checking each new guard paid off: the excluded-file staleness check, the no-fetch early return, the dictionary reader and the reader-site comparison each failed when broken. One sanity test was itself wrong (offsets from the comment-stripped text) and was rebuilt before being trusted. | technique (reinforce) | `detects mutated argument: False` from the faulty test, then `True` for three mutations once fixed. |
-| 7 | `git checkout -q -- .` during an experiment discarded uncommitted `FORMAT_PASSES` edits, which were redone. | none: common practice | Commit "Repeat formatting until the check accepts every file". |
+| 7 | `git checkout -q -- .` during an experiment discarded uncommitted `FORMAT_PASSES` edits, which were redone. | none: common practice | `format_until_stable` in `scripts/gdscript_format.py`, from #716. |
 | 8 | `post-create.sh --help` ran the whole setup, because the script takes no arguments. | fact | Stopped the run; every step is idempotent and no tracked file changed. |
 | 9 | A review bot said pruning would leave the editor's formatter link dangling. Pruning never removes `.cache/reference/tools`, so the finding was declined with evidence. | none | `PRUNABLE_REFERENCE = ('results',)`; the planner with every age threshold at zero planned 2,747 deletions, none there. |
 
@@ -49,9 +49,9 @@
 - Considered, kept: `../research/agent-instruction-files-2026.md` still
   names gdtoolkit as the reason Python is the companion runtime. It is a
   dated research note, and the stdlib-only conclusion still holds.
-- Budget: knowledge now has ten topic files, the consolidation threshold;
-  the next retrospective should consider merging `editor-tooling.md` and
-  this note.
+- Budget: knowledge now has nine topic files, one short of the ~10
+  consolidation budget; the next retrospective should consider merging
+  `editor-tooling.md` and this note.
 - Verify-on-touch: re-ran the exclusion probes (exit 1 and 2), the lint
   stdout probe, both inline-ignore forms, the extension `linterArgs` search
   and the prune planner.
