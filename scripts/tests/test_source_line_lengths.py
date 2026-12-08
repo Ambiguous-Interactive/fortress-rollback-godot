@@ -22,9 +22,8 @@ class SourceLineLengthsTest(unittest.TestCase):
         self.assertEqual(settings.get('editor.rulers'), [180])
         self.assertEqual(settings.get('godotFormatter.maxLineLength'), 180)
         self.assertEqual(settings.get('godotFormatter.linterMaxLineLength'), 180)
-        for name, line in (('.editorconfig', 'max_line_length = 180'), ('gdformatrc', 'line_length: 180'), ('gdlintrc', 'max-line-length: 180')):
-            with self.subTest(config=name):
-                self.assertIn(line, (root / name).read_text(encoding='utf-8').splitlines())
+        # gdscript-formatter and its linter take the width from .editorconfig, like the editor does.
+        self.assertIn('max_line_length = 180', (root / '.editorconfig').read_text(encoding='utf-8').splitlines())
 
     # Value: protects=180-column gate; fails_when=boundary or source scope drifts; why_new=no source-width gate exists; seam=none
     def test_source_boundary_and_data_exclusion(self):
