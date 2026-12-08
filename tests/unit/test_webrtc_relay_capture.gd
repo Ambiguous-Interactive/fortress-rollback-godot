@@ -10,8 +10,10 @@ const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 const Envelope = preload("res://addons/fortress_rollback/transport/signalfish_relay_envelope.gd")
 const M = preload("res://tests/unit/test_signalfish_membership.gd")
 
+
 func cases() -> PackedStringArray:
 	return PackedStringArray(["later_traffic", "boundaries", "capture_cap", "invalid", "failed_recording_poll"])
+
 
 func run_case(name: String, context: RefCounted) -> void:
 	var helper: RefCounted = Fixture.new()
@@ -82,6 +84,7 @@ func run_case(name: String, context: RefCounted) -> void:
 	host.free()
 	context.finish()
 
+
 func _failed_recording_poll(context: RefCounted, helper: RefCounted, fixture: Dictionary) -> void:
 	var mixed: Mixed = Mixed.new()
 	mixed.relay = fixture.relay
@@ -97,6 +100,7 @@ func _failed_recording_poll(context: RefCounted, helper: RefCounted, fixture: Di
 	context.equal(mixed.pressure_retries, 0, "a stale send count does not record a retry")
 	context.equal(mixed.refused_head, head, "a failed poll preserves the retained head")
 	host.free()
+
 
 func _payload(context: RefCounted, fixture: Dictionary, kind: int, frame: int, epoch: int = 0, frames: int = 1) -> PackedByteArray:
 	var message: T.Message = T.Message.new()
@@ -117,9 +121,11 @@ func _payload(context: RefCounted, fixture: Dictionary, kind: int, frame: int, e
 	context.equal(encoded.code, T.Code.OK, "regression traffic uses valid actual protocol encoding")
 	return encoded.bytes
 
+
 func _emit(fixture: Dictionary, bytes: PackedByteArray) -> void:
 	var session: PackedByteArray = fixture.membership.handshake_message().session_id
 	fixture.client.game_data_binary_received.emit(M.V, 1, Envelope.encode(session, M.V, M.U, bytes))
+
 
 class Host:
 	extends Node
@@ -127,6 +133,7 @@ class Host:
 	var memberships: Array = []
 	var player_count: int = 2
 	var errors: Array[String] = []
+
 
 class PressureHost:
 	extends Node

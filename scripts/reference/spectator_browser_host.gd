@@ -13,8 +13,8 @@ const KEEPALIVE_FENCE: String = "spectator keepalive batch end %d"
 # Refuse the first packet for each lane. Both retries use the real socket.
 class RefusingHost:
 	extends SDK
-	var refused: Dictionary = {}
-	var retried: Dictionary = {}
+	var refused: Dictionary = { }
+	var retried: Dictionary = { }
 	var hold_tail: bool = false
 	var status_control_key: PackedByteArray
 	var held_tail: PackedByteArray
@@ -23,6 +23,7 @@ class RefusingHost:
 	var probe_row: PackedByteArray
 	var probe_offers: bool = false
 	var offer_sends: Array[String] = []
+
 
 	func send_game_data_binary(bytes: PackedByteArray) -> Error:
 		if probe_offers and bytes.size() == Stream.NEGOTIATION_BYTES and bytes[5] == Stream.OFFER:
@@ -68,11 +69,14 @@ class RefusingHost:
 			retried[lane] = bytes.duplicate()
 		return code
 
+
 	func _show_held_tail() -> void:
 		JavaScriptBridge.eval("window.fortressHeldTailRow=" + JSON.stringify(held_tail.hex_encode()))
 
+
 	func send_witness_packet(packet: PackedByteArray) -> Error:
 		return super.send_game_data_binary(packet)
+
 
 	func verified_retries() -> bool:
 		return refused.size() == 2 and refused == retried and refused.spectator.decode_u32(60) == 0
@@ -95,7 +99,12 @@ func _run() -> void:
 	host_client.probe_offers = runtime.browser_fault == "lifecycle" or not String(runtime.get("stale_row", "")).is_empty()
 	if not await _connect_seat(host_client):
 		return
-	if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressRoomStart === true"), "seated room startup", BROWSER_WATCHDOG_US - _now()):
+	if not await _wait(
+		func() -> bool:
+			return JavaScriptBridge.eval("window.fortressRoomStart === true"),
+		"seated room startup",
+		BROWSER_WATCHDOG_US - _now(),
+	):
 		return
 	if not await _join():
 		return
@@ -103,7 +112,7 @@ func _run() -> void:
 	JavaScriptBridge.eval("window.fortressHostedRoom=" + JSON.stringify(client.get_room_code()))
 	if not await _attach():
 		return
-	var response: Dictionary = await _http("/room", {"code": client.get_room_code(), "game": GAME_NAME})
+	var response: Dictionary = await _http("/room", { "code": client.get_room_code(), "game": GAME_NAME })
 	if response.status != 200:
 		_fail("browser room provisioning")
 		return
@@ -116,7 +125,11 @@ func _run() -> void:
 	if client.set_ready() != OK:
 		_fail("browser host readiness")
 		return
-	if not await _wait(func() -> bool: return lobby_ready, "all seats ready"):
+	if not await _wait(
+		func() -> bool:
+			return lobby_ready,
+		"all seats ready",
+	):
 		return
 	if client.start_game() != OK:
 		_fail("browser start game")
@@ -145,7 +158,11 @@ func _run() -> void:
 				return
 		if viewer_departure and frame == DEPARTURE_FRAME:
 			JavaScriptBridge.eval("window.fortressHostAwaitingViewerDeparture=true")
-			if not await _wait(func() -> bool: return viewer_left_frame >= 0, "viewer socket departure"):
+			if not await _wait(
+				func() -> bool:
+					return viewer_left_frame >= 0,
+				"viewer socket departure",
+			):
 				return
 			if publication.poll(_now()).code != Transport.Code.WRONG_STATE:
 				_fail("departed viewer publication still active")
@@ -157,11 +174,19 @@ func _run() -> void:
 		_allow_remote(maxi(0, game.frame - REMOTE_LAG))
 		await get_tree().process_frame
 	_allow_remote(boundary)
-	if not await _wait(func() -> bool: return _recover() and peer.status().confirmed_frame == boundary - 1, "host final confirmation"):
+	if not await _wait(
+		func() -> bool:
+			return _recover() and peer.status().confirmed_frame == boundary - 1,
+		"host final confirmation",
+	):
 		return
 	if (
 		not _verify_history(boundary)
-		or not await _wait(func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressRemoteConfirmed === true"), "remote history confirmation")
+		or not await _wait(
+			func() -> bool:
+				return _service() and JavaScriptBridge.eval("window.fortressRemoteConfirmed === true"),
+			"remote history confirmation",
+		)
 	):
 		return
 	var receipt: Dictionary = _receipt(boundary)
@@ -182,10 +207,14 @@ func _run() -> void:
 		if not await _exercise_tail(receipt):
 			return
 	elif status_control:
-		if not await _wait(
-			func() -> bool: return JavaScriptBridge.eval("window.fortressDropStatusRejected===true") or (viewer_left_frame < 0 and not _publish()),
-			"viewer status control rejection"
-		) or not errors.is_empty():
+		if not await (
+			_wait(
+				func() -> bool:
+					return JavaScriptBridge.eval("window.fortressDropStatusRejected===true") or (viewer_left_frame < 0 and not _publish()),
+				"viewer status control rejection",
+			)
+			or not errors.is_empty()
+		):
 			return
 	elif late_signal.is_empty():
 		response = await _until("/done", not host_departure and not viewer_departure)
@@ -199,10 +228,15 @@ func _run() -> void:
 	if late_signal == "spectator_disconnected":
 		receipt["late_viewer_disconnection"] = late_viewer_disconnection
 		receipt["late_viewer_departure_frame"] = viewer_left_frame
-	if (
-		not host_departure
-		and not await _wait(func() -> bool: return not client.get_spectators().any(func(info: RefCounted) -> bool: return info.id == viewer_uuid), "viewer socket teardown")
-	):
+	if (not host_departure
+		and not await _wait(
+			func() -> bool:
+				return not client.get_spectators().any(
+					func(info: RefCounted) -> bool:
+						return info.id == viewer_uuid,
+				),
+			"viewer socket teardown",
+		)):
 		return
 	if not errors.is_empty() or (not host_departure and client.get_players().size() != player_count) or not host_client.verified_retries():
 		_fail("browser final host audit")
@@ -237,7 +271,7 @@ func _provision() -> bool:
 		"width": 1,
 		"neutral": "00",
 		"seed": "1701",
-		"rules": "live-spectator-v1"
+		"rules": "live-spectator-v1",
 	}
 	match runtime.browser_fault:
 		"initial-state":
@@ -259,11 +293,9 @@ func _provision() -> bool:
 		_fail("browser publication configuration")
 		return false
 	response = await _until("/take", true, "packet")
-	if (
-		response.status == 200
-		and response.body.has("packet")
-		and (publication.receive_accept(response.body.viewer, String(response.body.packet).hex_decode()).code == Transport.Code.OK)
-	):
+	if (response.status == 200 and response.body.has("packet") and (publication.receive_accept(response.body.viewer, String(response.body.packet).hex_decode()).code == Transport
+			.Code
+			.OK)):
 		startup_accept = response.body.packet
 		return true
 	_fail("browser authenticated ACCEPT")
@@ -288,11 +320,16 @@ func _reject_retired_row(packet: PackedByteArray) -> bool:
 	if host_client.send_witness_packet(packet) != OK:
 		_fail("browser new host stale wire send")
 		return false
-	return await _wait(func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressStaleRowRejected===true"), "new viewer stale wire rejection")
+	return await _wait(
+		func() -> bool:
+			return _service() and JavaScriptBridge.eval("window.fortressStaleRowRejected===true"),
+		"new viewer stale wire rejection",
+	)
 
 
 func _exercise_tail(receipt: Dictionary) -> bool:
-	var ready: Callable = func() -> bool: return _service() and _publish() and JavaScriptBridge.eval("window.fortressReleaseTailRow===true")
+	var ready: Callable = func() -> bool:
+		return _service() and _publish() and JavaScriptBridge.eval("window.fortressReleaseTailRow===true")
 	if not await _wait(ready, "lost tail late-carrier release"):
 		return false
 	if host_client.held_tail.is_empty() or host_client.send_witness_packet(host_client.held_tail) != OK:
@@ -303,22 +340,35 @@ func _exercise_tail(receipt: Dictionary) -> bool:
 	receipt["keepalive_sends"] = keepalive_sends
 	receipt["tail_sha256"] = Game.sha256(host_client.held_tail).hex_encode()
 	receipt["tail_frame"] = host_client.held_tail.decode_u32(60)
-	return await _wait(func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressGapViewerAudited===true"), "late carrier viewer audit")
+	return await _wait(
+		func() -> bool:
+			return _service() and JavaScriptBridge.eval("window.fortressGapViewerAudited===true"),
+		"late carrier viewer audit",
+	)
 
 
 func _exercise_keepalives() -> bool:
 	for frame: int in 2:
 		if not await _wait(
-			func() -> bool: return _recover() and peer.status().confirmed_frame >= frame and JavaScriptBridge.eval("window.fortressSendKeepaliveFrame") == frame,
-			"viewer hold before confirmed row"
+			func() -> bool:
+				return _recover() and peer.status().confirmed_frame >= frame and JavaScriptBridge.eval("window.fortressSendKeepaliveFrame") == frame,
+			"viewer hold before confirmed row",
 		):
 			return false
 		host_client.probe_frame = frame
-		if not await _wait(func() -> bool: return _publish() and publication.status().next_frame == frame + 1, "keepalive probe row publication"):
+		if not await _wait(
+			func() -> bool:
+				return _publish() and publication.status().next_frame == frame + 1,
+			"keepalive probe row publication",
+		):
 			return false
 		if not _send_keepalives(host_client.probe_row, 1 if frame == 0 else KEEPALIVE_BURST):
 			return false
-	if not await _wait(func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressSendKeepaliveFrame") == 2, "viewer keepalive probe drained"):
+	if not await _wait(
+		func() -> bool:
+			return _service() and JavaScriptBridge.eval("window.fortressSendKeepaliveFrame") == 2,
+		"viewer keepalive probe drained",
+	):
 		return false
 	host_client.probe_frame = -2
 	return true
@@ -349,7 +399,7 @@ func _send_keepalives(row: PackedByteArray, count: int) -> bool:
 	if host_client.send_witness_packet(fence) != OK:
 		_fail("browser keepalive probe fence send")
 		return false
-	keepalive_sends.append({"confirmed_frame": peer.status().confirmed_frame, "carriers": sends, "fence": fence.hex_encode()})
+	keepalive_sends.append({ "confirmed_frame": peer.status().confirmed_frame, "carriers": sends, "fence": fence.hex_encode() })
 	return true
 
 
@@ -399,11 +449,19 @@ func _depart(receipt: Dictionary) -> bool:
 
 func _hold_for_replacement() -> bool:
 	var confirmed: int = DEPARTURE_FRAME - REMOTE_LAG - 1
-	if not await _wait(func() -> bool: return _recover() and peer.status().confirmed_frame == confirmed, "seated confirmation before replacement"):
+	if not await _wait(
+		func() -> bool:
+			return _recover() and peer.status().confirmed_frame == confirmed,
+		"seated confirmation before replacement",
+	):
 		return false
 	var canonical: PackedByteArray = game.canonical_bytes()
 	JavaScriptBridge.eval("window.fortressHostReplacementReady=true")
-	if not await _wait(func() -> bool: return _service() and JavaScriptBridge.eval("typeof window.fortressSendReplacementRow === 'string'"), "replacement viewer SDK join"):
+	if not await _wait(
+		func() -> bool:
+			return _service() and JavaScriptBridge.eval("typeof window.fortressSendReplacementRow === 'string'"),
+		"replacement viewer SDK join",
+	):
 		return false
 	var bytes: PackedByteArray = String(JavaScriptBridge.eval("window.fortressSendReplacementRow")).hex_decode()
 	if client.send_game_data_binary(bytes) != OK:
@@ -415,7 +473,11 @@ func _hold_for_replacement() -> bool:
 		_fail("replacement viewer changed the original seated history")
 		return false
 	JavaScriptBridge.eval("window.fortressSeatedReplacementConfirmed=%d;window.fortressReplacementAudited=true" % confirmed)
-	return await _wait(func() -> bool: return _service() and JavaScriptBridge.eval("window.fortressReplacementComplete === true"), "replacement viewer completed")
+	return await _wait(
+		func() -> bool:
+			return _service() and JavaScriptBridge.eval("window.fortressReplacementComplete === true"),
+		"replacement viewer completed",
+	)
 
 
 func _live_replacement_viewer() -> bool:
@@ -455,17 +517,20 @@ func _until(path: String, publish: bool = false, required_field: String = "") ->
 			break
 		await get_tree().create_timer(0.04).timeout
 	_fail("browser host provisioning %s (last status %d)" % [path, last_status])
-	return {"status": 0}
+	return { "status": 0 }
 
 
-func _http(path: String, body: Dictionary = {}) -> Dictionary:
+func _http(path: String, body: Dictionary = { }) -> Dictionary:
 	var response: Array[Dictionary] = []
-	var complete: JavaScriptObject = JavaScriptBridge.create_callback(func(arguments: Array) -> void: response.append(JSON.parse_string(arguments[0])))
+	var complete: JavaScriptObject = JavaScriptBridge.create_callback(
+		func(arguments: Array) -> void:
+			response.append(JSON.parse_string(arguments[0])),
+	)
 	var window: JavaScriptObject = JavaScriptBridge.get_interface("window")
 	window.fortressSpectatorRequest(path, "" if body.is_empty() else JSON.stringify(body), complete)
 	while response.is_empty() and not completed:
 		await get_tree().process_frame
-	return {"status": 0} if completed else response[0]
+	return { "status": 0 } if completed else response[0]
 
 
 func _error(reason: String) -> void:

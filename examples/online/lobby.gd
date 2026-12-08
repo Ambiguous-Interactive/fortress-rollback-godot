@@ -128,8 +128,11 @@ func _connect_room(endpoint: String, player_name: String, room: String, now_us: 
 		_config.set("supported_topologies", PackedStringArray(["relay"]))
 	if "requested_capabilities" in _config:
 		var capabilities: PackedStringArray = _config.get("requested_capabilities")
-		if (route == "relay" or backend_choice == "legacy") and client.has_method("has_addressed_binary_game_data") \
-			and client.has_method("send_game_data_binary_to") and not capabilities.has(Match.Relay.ADDRESSED_BINARY_GAME_DATA_CAPABILITY):
+		if (
+			(route == "relay" or backend_choice == "legacy") and client.has_method("has_addressed_binary_game_data") \
+					and client.has_method("send_game_data_binary_to")
+			and not capabilities.has(Match.Relay.ADDRESSED_BINARY_GAME_DATA_CAPABILITY)
+		):
 			capabilities.append(Match.Relay.ADDRESSED_BINARY_GAME_DATA_CAPABILITY)
 		if backend_choice == "legacy" and route == "mesh" and client.has_method("promote_to_mesh") and not capabilities.has(ROOM_OPERATION_IDS_CAPABILITY):
 			capabilities.append(ROOM_OPERATION_IDS_CAPABILITY)
@@ -472,7 +475,7 @@ func _on_mesh_departure_signal(player: String, generation: String, payload: Vari
 	if not payload is Dictionary or payload.size() != 1 or not payload.get(MESH_DEPARTURE_SIGNAL) is String:
 		return
 	if generation.is_empty() or generation != _mesh_departure_generation() or player == game_match.membership.local_uuid() \
-		or game_match.membership.slot(player) < 0:
+			or game_match.membership.slot(player) < 0:
 		return
 	match payload[MESH_DEPARTURE_SIGNAL]:
 		"prepare":
@@ -496,7 +499,7 @@ func _on_mesh_departure_signal(player: String, generation: String, payload: Vari
 func _send_departure_signal(player: String, kind: String) -> void:
 	# An SDK refusal leaves that peer unacknowledged until the explicit Leave deadline.
 	_sending_departure_signal = true
-	client.call("send_signal", player, _departure_generation, {MESH_DEPARTURE_SIGNAL: kind})
+	client.call("send_signal", player, _departure_generation, { MESH_DEPARTURE_SIGNAL: kind })
 	_sending_departure_signal = false
 
 
@@ -552,9 +555,7 @@ func _connect_callbacks() -> void:
 	client.connect("lobby_state_changed", _callbacks.on_lobby)
 	client.connect("protocol_error", _callbacks.on_protocol_error)
 	client.connect("server_error", _callbacks.on_server_error)
-	for signal_name: String in [
-		"connection_failed", "authentication_error", "room_join_failed", "reconnection_failed", "disconnected", "going_away", "room_left", "reconnected"
-	]:
+	for signal_name: String in ["connection_failed", "authentication_error", "room_join_failed", "reconnection_failed", "disconnected", "going_away", "room_left", "reconnected"]:
 		client.connect(signal_name, _callbacks.on_failure)
 
 

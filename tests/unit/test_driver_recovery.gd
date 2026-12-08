@@ -18,6 +18,7 @@ class ReentrantGame:
 	var session_ref: WeakRef
 	var codes: PackedInt32Array = PackedInt32Array()
 
+
 	func _reenter() -> void:
 		if owner_ref != null:
 			codes.append(owner_ref.get_ref().recover(3).code)
@@ -30,12 +31,11 @@ class HistoryGame:
 	var callback_rows: Array[RefCounted] = []
 	var callback_replay_frames: PackedInt64Array = PackedInt64Array()
 
+
 	func _reenter() -> void:
 		if owner_ref != null:
 			callback_rows.append(owner_ref.get_ref().confirmed_inputs(0))
 			callback_replay_frames.append(owner_ref.get_ref().replay().frame_count())
-
-
 
 
 func _key() -> PackedByteArray:
@@ -49,6 +49,7 @@ func _key() -> PackedByteArray:
 func _digest(config: Variant = null) -> PackedByteArray:
 	var agreed: Variant = config if config != null else SpectatorFixture.new()._config()
 	return Stream.configuration_digest(agreed, "seed-1", "rules-1")
+
 
 func cases() -> PackedStringArray:
 	return PackedStringArray(["final_history", "staged_sample", "failures", "guards", "expert_parity", "matching_tail", "boundary_checksum", "client_history"])

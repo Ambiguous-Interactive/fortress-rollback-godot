@@ -58,8 +58,11 @@ func _exchange(context: RefCounted, fixture: RefCounted, driven: Dictionary, exp
 				limits.input_width = 4
 				var decoded: Protocol.Result = Codec.decode(packet.bytes, limits)
 				context.equal(decoded.code, Protocol.Code.OK, "certificate control decodes actual traffic")
-				if decoded.code == Protocol.Code.OK and decoded.message.kind == Protocol.Kind.DROP_BARRIER \
-					and decoded.message.phase == Drop.Phase.REPORT and decoded.message.stage == Drop.Stage.READY:
+				if (
+					decoded.code == Protocol.Code.OK and decoded.message.kind == Protocol.Kind.DROP_BARRIER \
+							and decoded.message.phase == Drop.Phase.REPORT
+					and decoded.message.stage == Drop.Stage.READY
+				):
 					held.append(packet)
 					continue
 			for mesh: Dictionary in [driven, expert]:
@@ -106,7 +109,10 @@ func _run(context: RefCounted, predicted: bool, skip_load: bool = false, certifi
 		var mesh: Dictionary = driven if mesh_index == 0 else expert
 		var transcript: Array = notices[mesh_index]
 		for index: int in range(2):
-			mesh.peers[index].step_completed.connect(func(code: int, before: int, after: int) -> void: transcript.append([index, code, before, after]))
+			mesh.peers[index].step_completed.connect(
+				func(code: int, before: int, after: int) -> void:
+					transcript.append([index, code, before, after]),
+			)
 	for frame: int in range(6):
 		driven.now += ROUND_US
 		expert.now = driven.now
@@ -238,7 +244,11 @@ func _validate_agreement(context: RefCounted, fixture: RefCounted, parity: RefCo
 				context.equal(barrier.role, Drop.Role.PROPOSER, "survivor zero collects the all-survivor certificate")
 				context.equal(barrier.certificates.keys(), [fixture._id(1).hex_encode()], "proposer retains every remote survivor certificate")
 				for identity: String in barrier.certificates:
-					context.equal(barrier.certificates[identity], {"cut": 5, "digest": digest, "witnessed": true}, "the survivor certificate binds the agreed cut and original value")
+					context.equal(
+						barrier.certificates[identity],
+						{ "cut": 5, "digest": digest, "witnessed": true },
+						"the survivor certificate binds the agreed cut and original value",
+					)
 			else:
 				context.equal(barrier.role, Drop.Role.FOLLOWER, "survivor one certifies the coordinator value")
 				context.equal(barrier.certified, true, "follower certified the agreed value")
@@ -251,7 +261,7 @@ func _validate_history(context: RefCounted, parity: RefCounted, driven: Dictiona
 		var row: Array[Dictionary] = []
 		for player: int in range(3):
 			var frozen: bool = player == 2 and frame > 5
-			row.append({"player": player, "bytes": parity._sample(player, 5 if frozen else frame).hex_encode(), "status": "disconnected" if frozen else "confirmed"})
+			row.append({ "player": player, "bytes": parity._sample(player, 5 if frozen else frame).hex_encode(), "status": "disconnected" if frozen else "confirmed" })
 		context.equal(original.advance(row), "", "independent agreed frozen-input history")
 		prefixes.append(original.bytes())
 	for index: int in range(2):
@@ -268,7 +278,7 @@ func _validate_history(context: RefCounted, parity: RefCounted, driven: Dictiona
 				var frozen: bool = player == 2 and frame > 5
 				context.bytes_equal(row.read(player).bytes, parity._sample(player, 5 if frozen else frame), frame, "recorded original or frozen sample")
 				context.equal(row.read(player).status, Queue.Status.DISCONNECTED if frozen else Queue.Status.CONFIRMED, "recorded finalized drop status")
-		var latest: Dictionary = {}
+		var latest: Dictionary = { }
 		for request: Dictionary in driven.games[index].requests:
 			if request.kind == "advance":
 				latest[request.frame + 1] = request.state_bytes.hex_decode()

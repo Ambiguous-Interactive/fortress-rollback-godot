@@ -20,6 +20,7 @@ class ReentryGame:
 	var expired_views: Array[bool] = []
 	var corrupt_terminal_result: bool = false
 
+
 	func _probe(kind: String, view: RefCounted) -> void:
 		var owner: RefCounted = player.get_ref()
 		if terminate_in == kind:
@@ -31,6 +32,7 @@ class ReentryGame:
 		observed.append(owner.step())
 		observed.append(owner.validate_current_frame())
 
+
 	func save_state(frame: int, writer: Writer) -> Driver.SaveResult:
 		var saved: Driver.SaveResult = super.save_state(frame, writer)
 		_probe("save", writer)
@@ -38,10 +40,12 @@ class ReentryGame:
 			saved.checksum.resize(15)
 		return saved
 
+
 	func load_state(frame: int, reader: Reader) -> bool:
 		var loaded: bool = super.load_state(frame, reader)
 		_probe("load", reader)
 		return false if corrupt_terminal_result and terminate_in == "load" else loaded
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		_probe("advance", inputs)
@@ -105,7 +109,9 @@ func _canonical_parity(context: RefCounted) -> void:
 						context.equal(game.simulate_frame(frame, request.inputs), true, "expert simulates")
 					context.equal(expert.call("complete_request", request.batch_id, request.request_id, true, checksum).code, Types.Code.OK, "ordered acknowledgement")
 				context.equal(
-					kinds, [Types.Kind.SAVE, Types.Kind.ADVANCE] if limit > 0 and not replay.checksum(frame).is_empty() else [Types.Kind.ADVANCE], "same sparse validation policy"
+					kinds,
+					[Types.Kind.SAVE, Types.Kind.ADVANCE] if limit > 0 and not replay.checksum(frame).is_empty() else [Types.Kind.ADVANCE],
+					"same sparse validation policy",
 				)
 				context.equal(callback.step(), Types.Code.OK, "callback follows identical path")
 				context.bytes_equal(game.canonical_bytes(), control.canonical_bytes(), frame + 1, "expert and callback canonical boundary")

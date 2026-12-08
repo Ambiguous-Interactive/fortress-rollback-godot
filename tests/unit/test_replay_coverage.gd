@@ -73,7 +73,7 @@ func _counting(context: RefCounted) -> void:
 		context.equal(
 			player.configure(replay, Simulation.new(), Simulation.SNAPSHOT_BYTES if validates else 0, 3 if validates else 0, 4 if validates else 0),
 			Types.Code.OK,
-			"configure bounded checksum validation or input-only playback"
+			"configure bounded checksum validation or input-only playback",
 		)
 		for frame: int in 12:
 			context.equal(player.step(), Types.Code.OK, "play each recorded frame")

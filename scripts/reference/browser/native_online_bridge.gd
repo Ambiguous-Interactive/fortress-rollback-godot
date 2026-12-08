@@ -20,8 +20,8 @@ const RECOVERY_HISTORY_LIMIT: int = 512
 class ObservedGame:
 	extends Simulation
 
-	var rows: Dictionary = {}
-	var snapshots: Dictionary = {}
+	var rows: Dictionary = { }
+	var snapshots: Dictionary = { }
 	var saves: int = 0
 	var restores: int = 0
 	var advances: int = 0
@@ -30,13 +30,16 @@ class ObservedGame:
 	var history_limit: int
 	var physical_wire: JavaScriptObject
 
+
 	func _init(players: int, limit: int) -> void:
 		super(players, Driver.Native.INPUT_BYTES)
 		history_limit = limit
 
+
 	func save_state(saved_frame: int, writer: Writer) -> Driver.SaveResult:
 		saves += 1
 		return super.save_state(saved_frame, writer)
+
 
 	func load_state(saved_frame: int, reader: Reader) -> bool:
 		restores += 1
@@ -44,6 +47,7 @@ class ObservedGame:
 		if physical_wire != null:
 			physical_wire.load(saved_frame, loaded)
 		return loaded
+
 
 	func simulate_frame(input_frame: int, inputs: Types.FrameInputs) -> bool:
 		var positions_x: PackedInt32Array = x.duplicate()
@@ -79,6 +83,7 @@ class ObservedRelay:
 
 	var physical_wire: JavaScriptObject
 
+
 	func enqueue_batch(packets: Array[Match.Peer.Packet]) -> int:
 		var code: int = super.enqueue_batch(packets)
 		if packets.size() != 1:
@@ -89,6 +94,7 @@ class ObservedRelay:
 		physical_wire.enqueue(code, packet.to.hex_encode(), packet.bytes.hex_encode(), envelope, _pending.size(), _pending_bytes)
 		return code
 
+
 	func poll(now_us: int, next_token_factory: Callable = Callable()) -> Match.RelayTypes.Result:
 		var before_packets: int = _pending.size()
 		var before_bytes: int = _pending_bytes
@@ -97,9 +103,9 @@ class ObservedRelay:
 		var transport: Object = client.get("transport") if client != null else null
 		var buffered: int = transport.call("get_buffered_amount") if transport != null else -1
 		var result: Match.RelayTypes.Result = super.poll(now_us, next_token_factory)
-		physical_wire.poll(result.code, result.peer_code, result.sent, buffered, before_packets, before_bytes, before_head,
-			_pending.size(), _pending_bytes, _head())
+		physical_wire.poll(result.code, result.peer_code, result.sent, buffered, before_packets, before_bytes, before_head, _pending.size(), _pending_bytes, _head())
 		return result
+
 
 	func _head() -> String:
 		return "" if _pending.is_empty() else _pending[0].envelope.hex_encode()
@@ -115,7 +121,8 @@ class ObservedMatch:
 	var warmup_recipient: PackedByteArray
 	var warmup_input_sender: String
 	var warmup_ack_sender: String
-	var last_native_acceptances: Dictionary = {}
+	var last_native_acceptances: Dictionary = { }
+
 
 	func observe_sdk(sender: String, encoding: int, bytes: PackedByteArray) -> void:
 		if warmup_wire == null or encoding != 1:
@@ -129,6 +136,7 @@ class ObservedMatch:
 		if envelope.code == RelayEnvelope.R.Code.OK and envelope.sender == sender and envelope.session == warmup_session:
 			_record("sdk", sender, envelope.payload, -1)
 
+
 	func _service_native(now_us: int) -> bool:
 		if physical_wire == null:
 			return super._service_native(now_us)
@@ -136,10 +144,12 @@ class ObservedMatch:
 		physical_wire.caller("after", _pending.size(), _pending[0].bytes.hex_encode() if not _pending.is_empty() else "")
 		return healthy
 
+
 	func _publish_pending(relay_only: bool, failure_prefix: String) -> bool:
 		if physical_wire != null:
 			physical_wire.caller("publish", _pending.size(), _pending[0].bytes.hex_encode() if not _pending.is_empty() else "")
 		return super._publish_pending(relay_only, failure_prefix)
+
 
 	func _receive_native(sender: String, bytes: PackedByteArray) -> int:
 		var code: int = super._receive_native(sender, bytes)
@@ -153,6 +163,7 @@ class ObservedMatch:
 			}
 		_record("native", sender, bytes, code)
 		return code
+
 
 	func _record(stage: String, sender: String, bytes: PackedByteArray, code: int) -> void:
 		if warmup_wire == null:
@@ -176,17 +187,24 @@ class ObservedMultiplayer:
 	var _remote_uuids: Dictionary
 	var _target_peer: int = 0
 
+
 	func _init(wire: JavaScriptObject, remote_uuids: Dictionary) -> void:
 		_wire = wire
 		_remote_uuids = remote_uuids
 
+
 	@warning_ignore("native_method_override")
-	func set_target_peer(peer_id: int) -> void:
+	func set_target_peer(
+		peer_id: int
+	) -> void:
 		super.set_target_peer(peer_id)
 		_target_peer = peer_id
 
+
 	@warning_ignore("native_method_override")
-	func put_packet(bytes: PackedByteArray) -> Error:
+	func put_packet(
+		bytes: PackedByteArray
+	) -> Error:
 		var boundary: int = 0
 		if _wire.meshSendTracing():
 			var player: String = _remote_uuids.get(_target_peer, "")
@@ -196,8 +214,11 @@ class ObservedMultiplayer:
 			_wire.endMeshSend(boundary, code)
 		return code
 
+
 	@warning_ignore("native_method_override")
-	func remove_peer(peer_id: int) -> void:
+	func remove_peer(
+		peer_id: int
+	) -> void:
 		var player: String = _remote_uuids.get(peer_id, "")
 		if not player.is_empty():
 			_wire.recordMeshDeparture("mesh_remove_peer", player, has_peer(peer_id))
@@ -217,7 +238,7 @@ class ObservedLobby:
 	var failure_tick_callbacks: PackedInt32Array = []
 	var wait_for_full_mesh: bool = false
 	var observe_recovery: bool = false
-	var plan: Dictionary = {}
+	var plan: Dictionary = { }
 	var plan_events: int = 0
 	var started_on_full_mesh: bool = false
 	var play_tick_gap_peak_us: int = 0
@@ -225,12 +246,12 @@ class ObservedLobby:
 	var relay_receive_peak: int = 0
 	var relay_send_peak: int = 0
 	var relay_batch_peak: int = 0
-	var relay_overflow: Dictionary = {}
+	var relay_overflow: Dictionary = { }
 	var warmup_wire: JavaScriptObject
 	var relay_trace: JavaScriptObject
 	var trace_expiry_clock: bool = false
 	var close_wire: JavaScriptObject
-	var _close_remote_uuids: Dictionary = {}
+	var _close_remote_uuids: Dictionary = { }
 	var _engine_mesh_open: bool = false
 	var leave_unacknowledged: Variant
 	var _last_play_tick_us: int = -1
@@ -240,6 +261,7 @@ class ObservedLobby:
 	var _is_sampling_native_expiry: bool = false
 	var _sdk_before_poll: int = -1
 	var _sdk_poll_budget: int = -1
+
 
 	func _connect_callbacks() -> void:
 		if observe_recovery:
@@ -251,10 +273,12 @@ class ObservedLobby:
 			mesh.set("multiplayer_peer_factory", _observed_multiplayer)
 		super._connect_callbacks()
 
+
 	func disconnect_room() -> void:
 		if state == "leaving":
 			leave_unacknowledged = _leave_pending.duplicate()
 		super.disconnect_room()
+
 
 	func bind_close_roster(roster: PackedStringArray, owner: String) -> void:
 		_close_remote_uuids.clear()
@@ -269,14 +293,18 @@ class ObservedLobby:
 				return
 			_close_remote_uuids[peer_id] = player
 
+
 	func _observed_multiplayer() -> WebRTCMultiplayerPeer:
 		return ObservedMultiplayer.new(close_wire, _close_remote_uuids)
+
 
 	func _record_mesh_departure(player: String) -> void:
 		close_wire.recordMeshDeparture("sdk_player_left", player)
 
+
 	func _record_departure(player: String) -> void:
 		relay_trace.recordDeparture("sdk_departure", player)
+
 
 	func _fail(reason: String) -> void:
 		if state == "playing" and relay_trace != null and game_match.driver.native_terminal_detail() == "disconnected":
@@ -298,9 +326,11 @@ class ObservedLobby:
 				relay_trace.recordDeparture("native_expiry", endpoint, JSON.stringify(evidence), _is_sampling_native_expiry)
 		super._fail(reason)
 
+
 	func _record_plan(value: RefCounted) -> void:
 		plan = value.call("to_dict")
 		plan_events += 1
+
 
 	func _maybe_start_transport(route: String, now_us: int, revision: int) -> void:
 		if transport_wait_started < 0:
@@ -323,10 +353,12 @@ class ObservedLobby:
 				if mesh_open and _engine_mesh_open:
 					open_mesh_wait_ticks += 1
 
+
 	func _mesh_can_start(revision: int, allow_missing_links: bool) -> bool:
 		var ready: bool = super._mesh_can_start(revision, allow_missing_links)
 		_engine_mesh_open = _engine_sees_full_mesh()
 		return ready
+
 
 	func _engine_sees_full_mesh() -> bool:
 		if not is_instance_valid(mesh):
@@ -343,6 +375,7 @@ class ObservedLobby:
 			if peer_uuid.is_empty() or peer_uuid == owner or not peers[peer_id].get("connected", false):
 				return false
 		return true
+
 
 	func tick(now_us: int, buttons: int) -> void:
 		turns += 1
@@ -376,9 +409,9 @@ class ObservedLobby:
 			var status: Types.Status = game_match.status()
 			var elapsed_us: int = Time.get_ticks_usec() - now_us
 			var native_frontier: String = _sample_native_frontier(now_us, status)
-			warmup_wire.recordWarmupTick(_sdk_before_poll, remaining, _sdk_poll_budget, elapsed_us,
-				state, status.current_frame, status.confirmed_frame, native_frontier)
+			warmup_wire.recordWarmupTick(_sdk_before_poll, remaining, _sdk_poll_budget, elapsed_us, state, status.current_frame, status.confirmed_frame, native_frontier)
 			_next_warmup_tick_us = now_us + 250000
+
 
 	func _sample_native_frontier(now_us: int, status: Types.Status) -> String:
 		if state != "playing" or status.current_frame - status.confirmed_frame < 2 or now_us < _next_native_frontier_us:
@@ -391,11 +424,13 @@ class ObservedLobby:
 		var slots: Array = native.call(&"confirmation_diagnostics")
 		return JSON.stringify(slots) if not slots.is_empty() else ""
 
+
 	func _sdk_packets() -> int:
 		# The pinned SDK transport owns the socket adapter and exposes no receive queue getter.
 		var transport: RefCounted = client.get("transport")
 		var socket: RefCounted = transport.get("_peer")
 		return int(socket.call("get_available_packet_count")) if socket != null else -1
+
 
 	func _poll_client() -> int:
 		if state != "playing":
@@ -414,15 +449,17 @@ class ObservedLobby:
 		relay_receive_peak = maxi(relay_receive_peak, status.received_packets)
 		var overflow: Dictionary = status.receive_overflow
 		if not overflow.is_empty() and relay_overflow.is_empty():
-			overflow.merge({
-				"sdk_before": _sdk_before_poll,
-				"sdk_after": _sdk_packets(),
-				"sdk_budget": _sdk_poll_budget,
-				"batch_admitted": admitted,
-				"service_started_us": _last_now,
-				"poll_started_us": started_us,
-				"poll_finished_us": Time.get_ticks_usec(),
-			})
+			overflow.merge(
+				{
+					"sdk_before": _sdk_before_poll,
+					"sdk_after": _sdk_packets(),
+					"sdk_budget": _sdk_poll_budget,
+					"batch_admitted": admitted,
+					"service_started_us": _last_now,
+					"poll_started_us": started_us,
+					"poll_finished_us": Time.get_ticks_usec(),
+				}
+			)
 			relay_overflow = overflow
 		return _sdk_poll_budget
 
@@ -513,8 +550,7 @@ func _process(_delta: float) -> void:
 	}
 	if game != null:
 		(
-			result
-			. merge(
+			result.merge(
 				{
 					"game_frame": game.frame,
 					"saves": game.saves,
@@ -531,8 +567,9 @@ func _process(_delta: float) -> void:
 			(
 				"const { state, leave_unacknowledged: unacknowledged } = window.fortressNative; "
 				+ "console.debug('fortress native departure ' + JSON.stringify({id: %d, stage: 'published', code: %d, state, unacknowledged, page_ms: performance.now()}))"
-			) % [departure_id, departure_code],
-			false
+			)
+			% [departure_id, departure_code],
+			false,
 		)
 		departure_id = 0
 	if game != null:
@@ -547,8 +584,11 @@ func _read_browser_command() -> void:
 	if not value is Dictionary:
 		return
 	var raw_id: Variant = value.get("id")
-	if not (raw_id is int or raw_id is float) or not is_finite(float(raw_id)) or raw_id != floorf(float(raw_id)) \
-		or raw_id <= command_id or raw_id > MAX_COMMAND_ID:
+	if (
+		not (raw_id is int or raw_id is float) or not is_finite(float(raw_id)) or raw_id != floorf(float(raw_id)) \
+				or raw_id <= command_id
+		or raw_id > MAX_COMMAND_ID
+	):
 		return
 	command_id = int(raw_id)
 	if value.get("kind") == "leave":
@@ -564,22 +604,20 @@ func _capture_history(game: ObservedGame) -> void:
 	var frames: int = JavaScriptBridge.eval("window.fortressNativeCapture?.frames || 0")
 	if frames < 1 or frames > game.history_limit:
 		return
-	var rows: Dictionary = {}
-	var snapshots: Dictionary = {}
+	var rows: Dictionary = { }
+	var snapshots: Dictionary = { }
 	for input_frame: int in frames:
 		var row_key: String = str(input_frame)
 		var snapshot_key: String = str(input_frame + 1)
 		rows[row_key] = game.rows.get(row_key)
 		snapshots[snapshot_key] = game.snapshots.get(snapshot_key)
-	var receipt: Dictionary = {"frames": frames, "rows": rows, "snapshots": snapshots}
+	var receipt: Dictionary = { "frames": frames, "rows": rows, "snapshots": snapshots }
 	JavaScriptBridge.eval(
 		(
-			"const {id} = window.fortressNativeCapture; window.fortressNativeCapture = null; const history = "
-			+ JSON.stringify(receipt)
-			+ "; window.fortressNativePostRelease?.mark('history_published', history.frames); "
-			+ "console.debug('fortress native history ' + JSON.stringify({id, ...history}))"
+			"const {id} = window.fortressNativeCapture; window.fortressNativeCapture = null; const history = " + JSON.stringify(receipt)
+			+ "; window.fortressNativePostRelease?.mark('history_published', history.frames); " + "console.debug('fortress native history ' + JSON.stringify({id, ...history}))"
 		),
-		false
+		false,
 	)
 
 
@@ -667,7 +705,7 @@ func _sdk_roster() -> PackedStringArray:
 
 
 func _sdk_epochs() -> Dictionary:
-	var epochs: Dictionary = {}
+	var epochs: Dictionary = { }
 	if lobby.observe_recovery:
 		for player: String in _sdk_roster():
 			epochs[player] = lobby.client.call("_get_player_epoch", player)

@@ -6,10 +6,10 @@ const ReferenceGame = preload("res://tests/oracle/reference_game.gd")
 const TraceSchema = preload("res://tests/oracle/trace_schema.gd")
 const PREFIX: String = "FORTRESS_ORACLE_GAME_RESULT "
 
-var _snapshots: Dictionary = {}
+var _snapshots: Dictionary = { }
 var _records: Array[Dictionary] = []
 var _requests: int = 0
-var _counts: Dictionary = {"save": 0, "load": 0, "advance": 0}
+var _counts: Dictionary = { "save": 0, "load": 0, "advance": 0 }
 
 
 func _initialize() -> void:
@@ -52,7 +52,7 @@ func _operation(game: RefCounted, operation: Dictionary, index: int) -> String:
 		_requests += 1
 	if operation.get("frame_after") != game.frame:
 		return "frame_after mismatch"
-	_records.append({"index": index, "kind": operation["kind"], "passed": true, "frame": game.frame})
+	_records.append({ "index": index, "kind": operation["kind"], "passed": true, "frame": game.frame })
 	return ""
 
 

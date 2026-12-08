@@ -5,14 +5,27 @@ const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 const L = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
 
+
 static func initial(options: L.Options) -> Dictionary:
 	var local: Array[int] = []
 	local.resize(options.time_sync_window)
 	local.fill(0)
-	return {"last_recv_us": -1, "last_send_us": -1, "last_quality_us": -1, "clock_origin_us": -1,
-		"interrupted": false, "round_trip_time_ms": 0, "local_frame_advantage": 0, "remote_frame_advantage": 0,
-		"average_frame_advantage": 0, "local_advantages": local, "remote_advantages": local.duplicate(),
-		"local_advantage_sum": 0, "remote_advantage_sum": 0}
+	return {
+		"last_recv_us": -1,
+		"last_send_us": -1,
+		"last_quality_us": -1,
+		"clock_origin_us": -1,
+		"interrupted": false,
+		"round_trip_time_ms": 0,
+		"local_frame_advantage": 0,
+		"remote_frame_advantage": 0,
+		"average_frame_advantage": 0,
+		"local_advantages": local,
+		"remote_advantages": local.duplicate(),
+		"local_advantage_sum": 0,
+		"remote_advantage_sum": 0,
+	}
+
 
 static func start(state: Dictionary, now_us: int) -> void:
 	if state.clock_origin_us == -1:
@@ -21,11 +34,13 @@ static func start(state: Dictionary, now_us: int) -> void:
 		state.last_send_us = now_us
 		state.last_quality_us = now_us
 
+
 static func token(millis: int) -> PackedByteArray:
 	var result: PackedByteArray = PackedByteArray()
 	result.resize(16)
 	result.encode_s64(0, millis)
 	return result
+
 
 static func poll(plan: Dictionary, options: L.Options, packet: Callable, encode: Callable, can_send_control: bool = true) -> int:
 	var state: Dictionary = plan.state
@@ -46,17 +61,19 @@ static func poll(plan: Dictionary, options: L.Options, packet: Callable, encode:
 	var elapsed: int = state.now_us - state.last_recv_us
 	if elapsed > options.disconnect_notify_us and not state.interrupted:
 		state.interrupted = true
-		plan.events.append({"kind": "network_interrupted", "disconnect_timeout_ms": (options.disconnect_timeout_us - options.disconnect_notify_us) / 1000})
+		plan.events.append({ "kind": "network_interrupted", "disconnect_timeout_ms": (options.disconnect_timeout_us - options.disconnect_notify_us) / 1000 })
 	if elapsed > options.disconnect_timeout_us:
 		state.terminated = true
-		plan.events.append({"kind": "disconnected", "reason": "timeout"})
+		plan.events.append({ "kind": "disconnected", "reason": "timeout" })
 	return I.Code.OK
+
 
 static func received(plan: Dictionary) -> void:
 	plan.state.last_recv_us = plan.state.now_us
 	if plan.state.interrupted:
 		plan.state.interrupted = false
-		plan.events.append({"kind": "network_resumed"})
+		plan.events.append({ "kind": "network_resumed" })
+
 
 static func receive_control(plan: Dictionary, message: T.Message, packet: Callable, encode: Callable) -> int:
 	received(plan)
@@ -78,36 +95,39 @@ static func receive_control(plan: Dictionary, message: T.Message, packet: Callab
 				pong = millis + 1
 			plan.state.round_trip_time_ms = maxi(0, millis - pong)
 		T.Kind.CHECKSUM_REPORT:
-			plan.events.append({"kind": "checksum_received", "frame": message.frame, "checksum": message.checksum.duplicate()})
+			plan.events.append({ "kind": "checksum_received", "frame": message.frame, "checksum": message.checksum.duplicate() })
 		T.Kind.GOODBYE:
 			plan.state.terminated = true
-			plan.events.append({"kind": "disconnected", "reason": message.reason})
+			plan.events.append({ "kind": "disconnected", "reason": message.reason })
 		T.Kind.DROP_BARRIER:
-			plan.events.append({
-				"kind": "drop_barrier",
-				"phase": message.phase,
-				"stage": message.stage,
-				"reason": message.reason,
-				"operation": message.operation,
-				"coordinator": message.coordinator,
-				"coordinator_generation": message.coordinator_generation,
-				"target_set_digest": message.target_set_digest,
-				"participants_digest": message.participants_digest,
-				"cut": message.cut,
-				"bound": message.bound,
-				"available_through": message.available_through,
-				"cut_digest": message.cut_digest,
-				"chunk_index": message.chunk_index,
-				"chunk_count": message.chunk_count,
-				"witnessed": message.witnessed,
-				"slots": message.data.duplicate(),
-				"bytes": message.bytes.duplicate(),
-			})
+			plan.events.append(
+				{
+					"kind": "drop_barrier",
+					"phase": message.phase,
+					"stage": message.stage,
+					"reason": message.reason,
+					"operation": message.operation,
+					"coordinator": message.coordinator,
+					"coordinator_generation": message.coordinator_generation,
+					"target_set_digest": message.target_set_digest,
+					"participants_digest": message.participants_digest,
+					"cut": message.cut,
+					"bound": message.bound,
+					"available_through": message.available_through,
+					"cut_digest": message.cut_digest,
+					"chunk_index": message.chunk_index,
+					"chunk_count": message.chunk_count,
+					"witnessed": message.witnessed,
+					"slots": message.data.duplicate(),
+					"bytes": message.bytes.duplicate(),
+				}
+			)
 		T.Kind.KEEP_ALIVE:
 			pass
 		_:
 			return I.Code.UNSUPPORTED_KIND
 	return I.Code.OK
+
 
 static func sample(state: Dictionary, frame: int, options: L.Options) -> void:
 	var index: int = frame % options.time_sync_window

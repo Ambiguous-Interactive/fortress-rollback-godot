@@ -68,7 +68,7 @@ func _delay_policy(context: RefCounted) -> void:
 	driver.step_completed.connect(
 		func(_code: int, _before: int, _after: int) -> void:
 			var target: RefCounted = owner.get_ref()
-			handler_codes.append(target.set_input_delay(0, 2).code)
+			handler_codes.append(target.set_input_delay(0, 2).code),
 	)
 	context.equal(driver.step(0, Fixture.new()._samples(0)).code, Types.Code.OK, "delayed driver step")
 	context.equal(handler_codes, PackedInt32Array([Types.Code.BUSY]), "completion handler cannot change scheduling")

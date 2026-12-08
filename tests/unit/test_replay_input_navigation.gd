@@ -19,7 +19,7 @@ func cases() -> PackedStringArray:
 			"input_change_controls",
 			"checksum_navigation",
 			"checksum_navigation_integrity",
-			"checksum_navigation_controls"
+			"checksum_navigation_controls",
 		]
 	)
 
@@ -233,7 +233,7 @@ func _checksum_navigation_integrity(context: RefCounted) -> void:
 			viewer.call("seek_recorded_checksum", true)
 			while viewer.is_seeking():
 				viewer.tick()
-		var expected: int = {"input": 120, "checksum": 450, "terminal": 900}[fault]
+		var expected: int = { "input": 120, "checksum": 450, "terminal": 900 }[fault]
 		context.equal(viewer.current_frame(), expected, "checksum navigation stops at the owning corrupt boundary")
 		context.equal(viewer.has_failure(), true, "navigation cannot skip input or state evidence")
 		context.equal(viewer.call("recorded_checksum_target", false), -1, "failure hides checksum destinations")

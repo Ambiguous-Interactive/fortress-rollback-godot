@@ -40,9 +40,13 @@ class Game:
 	extends RefCounted
 	var frame: int = 0
 	var values: PackedInt64Array = PackedInt64Array()
-	var history: Dictionary = {}
+	var history: Dictionary = { }
+
+
 	func _init(count: int) -> void:
 		values.resize(count)
+
+
 	func bytes() -> PackedByteArray:
 		var result: PackedByteArray = PackedByteArray()
 		result.resize(4 + 4 * values.size())
@@ -50,12 +54,16 @@ class Game:
 		for slot: int in values.size():
 			result.encode_u32(4 + slot * 4, values[slot])
 		return result
+
+
 	func save_state(_frame: int, writer: RefCounted) -> Driver.SaveResult:
 		var state: PackedByteArray = bytes()
 		var hash: HashingContext = HashingContext.new()
 		hash.start(HashingContext.HASH_SHA256)
 		hash.update(state)
 		return Driver.SaveResult.new(writer.write_bytes(state) == 0, hash.finish().slice(0, 16))
+
+
 	func load_state(_frame: int, reader: RefCounted) -> bool:
 		var result: RefCounted = reader.read_bytes(bytes().size())
 		if result.code != 0 or not reader.is_complete():
@@ -64,6 +72,8 @@ class Game:
 		for slot: int in values.size():
 			values[slot] = result.bytes.decode_u32(4 + slot * 4)
 		return true
+
+
 	func simulate_frame(_frame: int, inputs: RefCounted) -> bool:
 		for slot: int in values.size():
 			var input: RefCounted = inputs.read(slot)
@@ -83,11 +93,17 @@ class Wire:
 	var refuse_once: bool = false
 	var delay_close: bool = false
 	var attempts: Array[PackedByteArray] = []
+
+
 	func connect_to_url(_url: String) -> Error:
 		opened.emit()
 		return OK
+
+
 	func send_text(_text: String) -> Error:
 		return OK
+
+
 	func send_binary(bytes: PackedByteArray) -> Error:
 		attempts.append(bytes.duplicate())
 		if refuse_once:
@@ -95,27 +111,35 @@ class Wire:
 			return ERR_BUSY
 		sent.append(bytes.duplicate())
 		return OK
+
+
 	func get_buffered_amount() -> int:
 		return buffered
+
+
 	func get_ready_state() -> int:
 		return WebSocketPeer.STATE_OPEN
+
+
 	func close(code: int = 1000, reason: String = "") -> void:
 		if not delay_close:
 			closed.emit(code, reason)
+
+
 	func event(kind: String, data: Dictionary) -> void:
-		packet_received.emit(JSON.stringify({"type": kind, "data": data}).to_utf8_buffer(), true)
+		packet_received.emit(JSON.stringify({ "type": kind, "data": data }).to_utf8_buffer(), true)
 
 
 func check() -> bool:
 	for count: int in [2, 4, 8]:
 		var before: int = comparisons
 		var ok: bool = _setup(count) and _play(count)
-		records.append({"players": count, "canonical_comparisons": comparisons - before, "frames_submitted": 40})
+		records.append({ "players": count, "canonical_comparisons": comparisons - before, "frames_submitted": 40 })
 		_cleanup()
 		if not ok:
 			printerr("relay SDK witness failed at %d players" % count)
 			return false
-	print("FORTRESS_SIGNALFISH_RELAY_RESULT ", JSON.stringify({"records": records, "broadcast_deliveries": broadcasts}))
+	print("FORTRESS_SIGNALFISH_RELAY_RESULT ", JSON.stringify({ "records": records, "broadcast_deliveries": broadcasts }))
 	return comparisons == 14 * 38 and broadcasts > 0
 
 
@@ -127,14 +151,17 @@ func _setup(count: int) -> bool:
 		uuids.append("00000000-0000-0000-0000-%012x" % (slot + 1))
 	var roster: Array[Dictionary] = []
 	for uuid: String in uuids:
-		roster.append({"id": uuid, "name": "relay", "is_authority": false, "is_ready": true, "epoch": 7})
+		roster.append({ "id": uuid, "name": "relay", "is_authority": false, "is_ready": true, "epoch": 7 })
 	for slot: int in count:
 		var client: SDK = SDK.new()
 		var wire: Wire = Wire.new()
 		client.transport = wire
 		clients.append(client)
 		wires.append(wire)
-		client.protocol_info.connect(func(info: RefCounted) -> void: infos.append(info))
+		client.protocol_info.connect(
+			func(info: RefCounted) -> void:
+				infos.append(info),
+		)
 		var mode: SDKConfig = SDKConfig.new()
 		mode.app_id = "fortress-relay-probe"
 		mode.endpoint_url = "ws://localhost:1"
@@ -144,10 +171,24 @@ func _setup(count: int) -> bool:
 		modes.append(mode)
 		if client.configure(mode) != OK or client.connect_to_server() != OK:
 			return false
-		wire.event("Authenticated", {"app_name": "relay", "rate_limits": {"per_minute": 1, "per_hour": 1, "per_day": 1}})
-		wire.event("ProtocolInfo", {"protocol_version": 3, "game_data_formats": ["message_pack"], "max_outbound_message_size": 131072})
-		wire.event("RoomJoined", {"room_id": uuids[0], "room_code": "RELAY", "player_id": uuids[slot], "game_name": "relay", "max_players": count,
-			"supports_authority": false, "current_players": roster, "is_authority": false, "lobby_state": "finalized", "ready_players": [], "relay_type": "WebSocket"})
+		wire.event("Authenticated", { "app_name": "relay", "rate_limits": { "per_minute": 1, "per_hour": 1, "per_day": 1 } })
+		wire.event("ProtocolInfo", { "protocol_version": 3, "game_data_formats": ["message_pack"], "max_outbound_message_size": 131072 })
+		wire.event(
+			"RoomJoined",
+			{
+				"room_id": uuids[0],
+				"room_code": "RELAY",
+				"player_id": uuids[slot],
+				"game_name": "relay",
+				"max_players": count,
+				"supports_authority": false,
+				"current_players": roster,
+				"is_authority": false,
+				"lobby_state": "finalized",
+				"ready_players": [],
+				"relay_type": "WebSocket",
+			},
+		)
 		var membership: Membership = Membership.new()
 		var profile: T.Config = T.Config.new()
 		profile.player_count = count
@@ -161,7 +202,7 @@ func _setup(count: int) -> bool:
 		adapters.append(adapter)
 		if adapter.attach(client, mesh, membership) != OK:
 			return false
-		wire.event("SessionPlan", {"generation": uuids[0], "topology": "relay", "transport": "relay", "fallback": "relay", "peers": []})
+		wire.event("SessionPlan", { "generation": uuids[0], "topology": "relay", "transport": "relay", "fallback": "relay", "peers": [] })
 		var config: Config = Config.new()
 		config.player_count = count
 		config.sync_test = false
@@ -233,8 +274,9 @@ func _service(now: int) -> bool:
 			return false
 		for bytes: PackedByteArray in wires[sender].sent:
 			wires[sender].seq += 1
-			var encoded: Dictionary = Msgpack.encode({"from_player": uuids[sender].replace("-", "").hex_decode(), "encoding": "message_pack", "payload": bytes,
-				"seq": wires[sender].seq, "epoch": 7})
+			var encoded: Dictionary = Msgpack.encode(
+				{ "from_player": uuids[sender].replace("-", "").hex_decode(), "encoding": "message_pack", "payload": bytes, "seq": wires[sender].seq, "epoch": 7 }
+			)
 			for recipient: int in clients.size():
 				if recipient != sender:
 					wires[recipient].packet_received.emit(encoded.bytes, false)

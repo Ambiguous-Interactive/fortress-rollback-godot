@@ -17,11 +17,14 @@ class TypedViews:
 	extends RefCounted
 	var game: RefCounted = Fixture.Game.new()
 
+
 	func save_state(frame: int, writer: Writer) -> Driver.SaveResult:
 		return game.save_state(frame, writer)
 
+
 	func load_state(frame: int, reader: Reader) -> bool:
 		return game.load_state(frame, reader)
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		return game.simulate_frame(frame, inputs)
@@ -33,8 +36,10 @@ class SwappedSaveView:
 	func save_state(_frame: int, _writer: Reader) -> Driver.SaveResult:
 		return Driver.SaveResult.new(false)
 
+
 	func load_state(_frame: int, _reader: Reader) -> bool:
 		return false
+
 
 	func simulate_frame(_frame: int, _inputs: Types.FrameInputs) -> bool:
 		return false
@@ -46,8 +51,10 @@ class SwappedLoadView:
 	func save_state(_frame: int, _writer: Writer) -> Driver.SaveResult:
 		return Driver.SaveResult.new(false)
 
+
 	func load_state(_frame: int, _reader: Writer) -> bool:
 		return false
+
 
 	func simulate_frame(_frame: int, _inputs: Types.FrameInputs) -> bool:
 		return false
@@ -59,8 +66,10 @@ class SwappedInputView:
 	func save_state(_frame: int, _writer: Writer) -> Driver.SaveResult:
 		return Driver.SaveResult.new(false)
 
+
 	func load_state(_frame: int, _reader: Reader) -> bool:
 		return false
+
 
 	func simulate_frame(_frame: int, _inputs: Writer) -> bool:
 		return false

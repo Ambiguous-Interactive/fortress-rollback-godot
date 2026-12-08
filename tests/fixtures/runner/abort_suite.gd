@@ -1,5 +1,6 @@
 extends RefCounted
 
+
 # A suite for the runner's abort report. The case never fails on its own: the
 # abort is reported by the observer, which stands in for the engine's script
 # error. Its resource path is the suite name the report carries.

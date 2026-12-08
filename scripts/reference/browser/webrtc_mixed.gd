@@ -29,27 +29,29 @@ var overlap_packets: int = 0
 var overlap: Peer.Packet
 var duplicated: bool = false
 var physical_closed: bool = false
-var restoration_room: Dictionary = {}
+var restoration_room: Dictionary = { }
 var send_budget: int = 0
 var receive_budget: int = 0
 var route_budget: int = 0
 var uuid: String = ""
 var overlap_recipient: String = ""
-var relay_payloads: Dictionary = {}
+var relay_payloads: Dictionary = { }
 var pressure_refusals: int = 0
 var pressure_post_wrap_refusals: int = 0
 var pressure_retries: int = 0
 var refused_head: PackedByteArray = PackedByteArray()
-var refused_input: Dictionary = {}
+var refused_input: Dictionary = { }
 var retried_inputs: Array[Dictionary] = []
-var received_inputs: Dictionary = {}
-var recording_tail: Dictionary = {}
-var final_input: Dictionary = {}
+var received_inputs: Dictionary = { }
+var recording_tail: Dictionary = { }
+var final_input: Dictionary = { }
+
 
 func configure(host: Node, mode: Object) -> bool:
 	uuid = host.memberships[0].local_uuid()
 	relay_only = physical.relay_only
-	if physical.enabled: relay = Physical.ObservedRelay.new()
+	if physical.enabled:
+		relay = Physical.ObservedRelay.new()
 	check_residual_pressure = JavaScriptBridge.eval("typeof window.fortressResidualDirectPressure === 'function'")
 	var options: Relay.Options = Relay.Options.new()
 	options.max_packet_bytes = 1024
@@ -72,7 +74,8 @@ func configure(host: Node, mode: Object) -> bool:
 	if not physical.enabled:
 		controls.fallback_after_us = 50000
 		controls.restore_after_us = 50000
-	if JavaScriptBridge.eval("window.fortressDisableFallback || false"): controls.fallback_after_us = 60000000
+	if JavaScriptBridge.eval("window.fortressDisableFallback || false"):
+		controls.fallback_after_us = 60000000
 	route_budget = controls.max_routes_per_poll
 	if fallback.configure(host.transports[0], relay, host.memberships[0], host.adapters[0], host.peers[0], controls) != 0:
 		host.errors.append("mixed_fallback_configure")
@@ -82,37 +85,43 @@ func configure(host: Node, mode: Object) -> bool:
 	_observe_relay(host, host.recording_pressure)
 	return true
 
+
 func _observe_relay(host: Node, capture_recording: bool = false) -> void:
-	host.clients[0].game_data_binary_received.connect(func(sender: String, encoding: int, bytes: PackedByteArray) -> void:
-		var decoded: RefCounted = Relay.Envelope.decode(bytes, 1024)
-		if encoding == 1 and decoded.code == 0 and decoded.sender == sender and decoded.recipient == uuid \
-			and decoded.session == host.memberships[0].handshake_message().session_id:
-			accepted_binary += 1
-			var limits: T.Limits = T.Limits.new()
-			limits.player_count = host.player_count
-			var input: T.Result = Codec.decode(decoded.payload, limits)
-			if input.code != T.Code.OK: return
-			if capture_recording and _post_wrap_input(input.message):
-				var envelope: String = bytes.hex_encode()
-				if host.asymmetric.is_phase_input(input.message.start_frame + input.message.frame_count):
-					JavaScriptBridge.eval("window.fortressRecordingAdmit(" + JSON.stringify(envelope) + ")")
-				if received_inputs.size() >= 512 and not received_inputs.has(envelope):
-					host.errors.append("recording_pressure_receipt_overflow")
+	host.clients[0].game_data_binary_received.connect(
+		func(sender: String, encoding: int, bytes: PackedByteArray) -> void:
+			var decoded: RefCounted = Relay.Envelope.decode(bytes, 1024)
+			if encoding == 1 and decoded.code == 0 and decoded.sender == sender and decoded.recipient == uuid \
+					and decoded.session == host.memberships[0].handshake_message().session_id:
+				accepted_binary += 1
+				var limits: T.Limits = T.Limits.new()
+				limits.player_count = host.player_count
+				var input: T.Result = Codec.decode(decoded.payload, limits)
+				if input.code != T.Code.OK:
+					return
+				if capture_recording and _post_wrap_input(input.message):
+					var envelope: String = bytes.hex_encode()
+					if host.asymmetric.is_phase_input(input.message.start_frame + input.message.frame_count):
+						JavaScriptBridge.eval("window.fortressRecordingAdmit(" + JSON.stringify(envelope) + ")")
+					if received_inputs.size() >= 512 and not received_inputs.has(envelope):
+						host.errors.append("recording_pressure_receipt_overflow")
+					else:
+						received_inputs[envelope] = true
+					if final_input.is_empty() and input.message.start_frame + input.message.frame_count == host.frame_count:
+						final_input = { "envelope": envelope, "frame": host.peers[0].status().current_frame, "turn": host.pressure_service_turn, "stage": host.stage }
+				if not _early_input(input.message):
+					return
+				var payload: String = decoded.payload.hex_encode()
+				if relay_payloads.size() >= 128 and not relay_payloads.has(payload):
+					host.errors.append("mixed_capture_overflow")
 				else:
-					received_inputs[envelope] = true
-				if final_input.is_empty() and input.message.start_frame + input.message.frame_count == host.frame_count:
-					final_input = {"envelope": envelope, "frame": host.peers[0].status().current_frame,
-						"turn": host.pressure_service_turn, "stage": host.stage}
-			if not _early_input(input.message): return
-			var payload: String = decoded.payload.hex_encode()
-			if relay_payloads.size() >= 128 and not relay_payloads.has(payload):
-				host.errors.append("mixed_capture_overflow")
-			else:
-				relay_payloads[payload] = true)
+					relay_payloads[payload] = true,
+	)
+
 
 func _early_input(message: T.Message) -> bool:
 	return message.kind == T.Kind.INPUT and message.start_frame >= 0 \
-		and message.start_frame + message.frame_count <= 3
+			and message.start_frame + message.frame_count <= 3
+
 
 func _post_wrap_input(message: T.Message) -> bool:
 	return message.kind == T.Kind.INPUT and message.start_frame > 128
@@ -125,8 +134,7 @@ func recording_tail_barrier(host: Node) -> bool:
 	if frame != host.frame_count or endpoints.size() != 1 or endpoints[0].last_received_frame != frame - 2 or not final_input.is_empty():
 		host.errors.append("recording_tail_early_delivery")
 		return false
-	recording_tail = {"frame": frame, "received_frame": endpoints[0].last_received_frame,
-		"turn": host.pressure_service_turn, "loads": host.games[0].loads}
+	recording_tail = { "frame": frame, "received_frame": endpoints[0].last_received_frame, "turn": host.pressure_service_turn, "loads": host.games[0].loads }
 	JavaScriptBridge.eval("document.body.dataset.fortressRecordingTail = '%d'" % frame)
 	if await host._wait_cleanup("window.fortressRecordingTailReleased || false"):
 		return true
@@ -137,8 +145,16 @@ func recording_tail_barrier(host: Node) -> bool:
 func recording_tail_result(host: Node) -> Dictionary:
 	var peer: Peer = host.peers[0]
 	var endpoints: Array = peer.network_status().peers.values()
-	return {"held": recording_tail, "receipt": final_input, "after": {"frame": peer.status().current_frame,
-		"confirmed_frame": peer.status().confirmed_frame, "received_frame": endpoints[0].last_received_frame, "loads": host.games[0].loads}}
+	return {
+		"held": recording_tail,
+		"receipt": final_input,
+		"after": {
+			"frame": peer.status().current_frame,
+			"confirmed_frame": peer.status().confirmed_frame,
+			"received_frame": endpoints[0].last_received_frame,
+			"loads": host.games[0].loads,
+		},
+	}
 
 
 func has_pending() -> bool:
@@ -153,10 +169,11 @@ func idle() -> bool:
 func routes() -> Array:
 	return [] if relay_only else fallback.status().relay_peers
 
+
 func service(host: Node) -> bool:
 	_record_bounds()
 	if not physical_closed and host.local_index == 0 and host.peers[0].status().current_frame == 5 \
-		and JavaScriptBridge.eval("window.fortressPhysicalClose || false"):
+			and JavaScriptBridge.eval("window.fortressPhysicalClose || false"):
 		if overlap == null or overlap_recipient.is_empty():
 			host.errors.append("physical_close_missing_destination")
 			return false
@@ -168,11 +185,13 @@ func service(host: Node) -> bool:
 		var entry: Dictionary = transport.call("get_peer", destination)
 		entry.channels[2].close()
 		physical_closed = true
-	if pending.is_empty(): pending = host.peers[0].drain_outbox()
+	if pending.is_empty():
+		pending = host.peers[0].drain_outbox()
 	var offered: Array[Peer.Packet] = pending
 	if caller_batch_limit > 0 and pending.size() > caller_batch_limit:
 		offered = pending.slice(0, caller_batch_limit)
-	if physical.active: physical.before_enqueue(self, offered, host.local_index)
+	if physical.active:
+		physical.before_enqueue(self, offered, host.local_index)
 	var enqueue_code: int = -1
 	if not pending.is_empty():
 		enqueue_code = relay.enqueue_batch(offered) if relay_only else fallback.enqueue_batch(offered)
@@ -200,7 +219,8 @@ func service(host: Node) -> bool:
 	if host.recording_pressure and retried_inputs.size() < 2 and refused_input.is_empty() and host.peers[0].status().current_frame > 129:
 		blocked_reads = int(JavaScriptBridge.eval("window.fortressRtc.relayPostWrapBlockedReads"))
 	var result: Relay.Result = relay.poll(host.transport_us, host._next_token) if relay_only else fallback.poll(host.transport_us, host._next_token)
-	if physical.active: physical.poll_observed(host, result, enqueue_code)
+	if physical.active:
+		physical.poll_observed(host, result, enqueue_code)
 	if result.code not in [Relay.Code.OK, Relay.Code.BACKPRESSURE]:
 		host.errors.append("mixed_poll_%d_peer_%d" % [result.code, result.peer_code])
 		return false
@@ -211,23 +231,27 @@ func service(host: Node) -> bool:
 			if not refused_input.is_empty():
 				refused_input["retry_turn"] = host.pressure_service_turn
 				retried_inputs.append(refused_input)
-				refused_input = {}
+				refused_input = { }
 				JavaScriptBridge.eval("window.fortressRecordingRefusedHead = ''")
 		if result.code == Relay.Code.BACKPRESSURE and not relay._pending.is_empty():
 			pressure_refusals += 1
-			if host.peers[0].status().current_frame > 128: pressure_post_wrap_refusals += 1
+			if host.peers[0].status().current_frame > 128:
+				pressure_post_wrap_refusals += 1
 			refused_head = relay._pending[0].envelope.duplicate()
 			if blocked_reads >= 0:
 				var current_reads: int = int(JavaScriptBridge.eval("window.fortressRtc.relayPostWrapBlockedReads"))
-				if current_reads == blocked_reads + 1: _capture_refused_input(host, current_reads)
+				if current_reads == blocked_reads + 1:
+					_capture_refused_input(host, current_reads)
 	host.sent_packets += result.sent
 	host.received_packets += result.received
 	var relayed: Array = routes()
 	_record_bounds()
-	if not relayed.is_empty(): switched = true
+	if not relayed.is_empty():
+		switched = true
 	if check_residual_pressure and not _steady_under_direct_pressure(host, relayed):
 		return false
-	if switched and relayed.is_empty(): restored = true
+	if switched and relayed.is_empty():
+		restored = true
 	var core: RefCounted = host.peers[0].status()
 	if core.confirmed_frame < previous_confirmed or core.current_frame < previous_frame:
 		host.errors.append("mixed_history_reset")
@@ -235,6 +259,7 @@ func service(host: Node) -> bool:
 	previous_confirmed = core.confirmed_frame
 	previous_frame = core.current_frame
 	return true
+
 
 func _steady_under_direct_pressure(host: Node, relayed: Array) -> bool:
 	if not JavaScriptBridge.eval("window.fortressResidualDirectPressure()"):
@@ -257,19 +282,29 @@ func _steady_under_direct_pressure(host: Node, relayed: Array) -> bool:
 	pressured_peer_used_relay = relayed.has(pressured_peer)
 	return true
 
+
 func _capture_refused_input(host: Node, blocked_read: int) -> void:
 	var envelope: RefCounted = Relay.Envelope.decode(refused_head, 1024)
-	if envelope.code != Relay.Code.OK: return
+	if envelope.code != Relay.Code.OK:
+		return
 	var limits: T.Limits = T.Limits.new()
 	limits.player_count = host.player_count
 	var packet: T.Result = Codec.decode(envelope.payload, limits)
-	if packet.code != T.Code.OK or not _post_wrap_input(packet.message): return
+	if packet.code != T.Code.OK or not _post_wrap_input(packet.message):
+		return
 	for earlier: Dictionary in retried_inputs:
-		if earlier.start_frame == packet.message.start_frame: return
+		if earlier.start_frame == packet.message.start_frame:
+			return
 	var hex: String = refused_head.hex_encode()
-	if not JavaScriptBridge.eval("window.fortressArmRecordingHead(" + JSON.stringify(hex) + ")"): return
-	refused_input = {"envelope": hex, "start_frame": packet.message.start_frame, "frame": host.peers[0].status().current_frame,
-		"refused_turn": host.pressure_service_turn, "blocked_read": blocked_read}
+	if not JavaScriptBridge.eval("window.fortressArmRecordingHead(" + JSON.stringify(hex) + ")"):
+		return
+	refused_input = {
+		"envelope": hex,
+		"start_frame": packet.message.start_frame,
+		"frame": host.peers[0].status().current_frame,
+		"refused_turn": host.pressure_service_turn,
+		"blocked_read": blocked_read,
+	}
 
 
 func _record_bounds() -> void:
@@ -283,21 +318,28 @@ func _record_bounds() -> void:
 	maximum_relay_pending = maxi(maximum_relay_pending, state.relay.pending_packets)
 	maximum_relay_received = maxi(maximum_relay_received, state.relay.received_packets)
 
+
 func _capture_overlap(host: Node) -> void:
 	var limits: T.Limits = T.Limits.new()
 	limits.player_count = host.player_count
 	for packet: Peer.Packet in pending:
 		var decoded: T.Result = Codec.decode(packet.bytes, limits)
-		if decoded.code != T.Code.OK or not _early_input(decoded.message): continue
+		if decoded.code != T.Code.OK or not _early_input(decoded.message):
+			continue
 		overlap = Peer.Packet.new(packet.to.duplicate(), packet.bytes.duplicate())
 		for member: String in host.memberships[0].roster():
-			if host.memberships[0].identity(member) == packet.to: overlap_recipient = member
+			if host.memberships[0].identity(member) == packet.to:
+				overlap_recipient = member
 		return
+
 
 func wait_for_restoration(host: Node) -> bool:
 	# Keep servicing the real mesh without burning the final gameplay frames on relay.
-	var ok: bool = await host._wait(func() -> bool:
-		return not switched or restored, true)
+	var ok: bool = await host._wait(
+		func() -> bool:
+			return not switched or restored,
+		true,
+	)
 	if not ok:
 		host.errors.append("mixed_pair_restoration")
 		return false
@@ -313,22 +355,41 @@ func check_restoration_identity(host: Node) -> bool:
 
 func _room_identity(host: Node) -> Dictionary:
 	var state: Dictionary = host.adapters[0].status()
-	return {"generation": state.generation, "revision": state.lifetime_revision, "offerers": state.offerers,
+	return {
+		"generation": state.generation,
+		"revision": state.lifetime_revision,
+		"offerers": state.offerers,
 		"session": host.memberships[0].handshake_message().session_id.hex_encode(),
-		"roster": Array(host.memberships[0].roster()), "room_id": host.clients[0].get_room_id()}
+		"roster": Array(host.memberships[0].roster()),
+		"room_id": host.clients[0].get_room_id(),
+	}
 
 
 func report(host: Node = null) -> Dictionary:
-	var value: Dictionary = {"switched": switched, "restored": restored, "relay_peers": routes().size(),
+	var value: Dictionary = {
+		"switched": switched,
+		"restored": restored,
+		"relay_peers": routes().size(),
 		"pressured_peer": pressured_peer if pressured_peer_used_relay else "",
-		"maximum_pending": maximum_pending, "maximum_relay_pending": maximum_relay_pending,
-		"maximum_relay_received": maximum_relay_received, "accepted_binary": accepted_binary, "overlap_packets": overlap_packets,
-		"caller_pending": pending.size(), "route_budget": route_budget, "send_budget": send_budget, "receive_budget": receive_budget,
-		"uuid": uuid, "relay_payloads": relay_payloads.keys(),
-		"pressure_refusals": pressure_refusals, "pressure_post_wrap_refusals": pressure_post_wrap_refusals,
-		"pressure_retries": pressure_retries, "refused_head_bytes": refused_head.size(),
-		"retried_inputs": retried_inputs, "received_inputs": received_inputs.keys(),
-		"overlap": {} if overlap == null else {"recipient": overlap_recipient, "payload": overlap.bytes.hex_encode()}}
+		"maximum_pending": maximum_pending,
+		"maximum_relay_pending": maximum_relay_pending,
+		"maximum_relay_received": maximum_relay_received,
+		"accepted_binary": accepted_binary,
+		"overlap_packets": overlap_packets,
+		"caller_pending": pending.size(),
+		"route_budget": route_budget,
+		"send_budget": send_budget,
+		"receive_budget": receive_budget,
+		"uuid": uuid,
+		"relay_payloads": relay_payloads.keys(),
+		"pressure_refusals": pressure_refusals,
+		"pressure_post_wrap_refusals": pressure_post_wrap_refusals,
+		"pressure_retries": pressure_retries,
+		"refused_head_bytes": refused_head.size(),
+		"retried_inputs": retried_inputs,
+		"received_inputs": received_inputs.keys(),
+		"overlap": { } if overlap == null else { "recipient": overlap_recipient, "payload": overlap.bytes.hex_encode() },
+	}
 	if not restoration_room.is_empty():
 		value["restoration_room"] = restoration_room
 		value["restored_room"] = _room_identity(host)

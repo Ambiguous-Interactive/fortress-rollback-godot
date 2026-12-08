@@ -132,6 +132,7 @@ class TokenFactory:
 	var calls: int = 0
 	var token: PackedByteArray = PackedByteArray()
 
+
 	func next(_sender: String) -> PackedByteArray:
 		calls += 1
 		token = PackedByteArray()
@@ -187,8 +188,10 @@ class InvalidTokenFactory:
 	var size: int
 	var on_call: Callable = Callable()
 
+
 	func _init(value: int) -> void:
 		size = value
+
 
 	# Variant deliberately exercises malformed public callback returns.
 	func next(_uuid: String) -> Variant:

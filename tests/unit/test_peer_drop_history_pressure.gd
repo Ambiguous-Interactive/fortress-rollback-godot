@@ -2,7 +2,7 @@ extends "res://tests/unit/test_peer_drop_capacity.gd"
 
 # Value: protects=history plan retries preserve each survivor's acceptance; fails_when=one pressured link floods healthy links;
 # why_new=generic PREPARE retry controls do not exercise donor plans; seam=none
-var _held_inventories: Dictionary = {}
+var _held_inventories: Dictionary = { }
 var _split_delivery: bool = false
 
 
@@ -57,10 +57,8 @@ func run_case(name: String, context: RefCounted) -> void:
 		for packet: Peer.Packet in sustained:
 			var decoded: T.Result = Codec.decode(packet.bytes, _limits(4))
 			if (
-				decoded.code == T.Code.OK
-				and decoded.message.kind == T.Kind.DROP_BARRIER
-				and decoded.message.stage == Drop.Stage.HISTORY
-				and decoded.message.phase == Drop.Phase.BACKFILL
+				decoded.code == T.Code.OK and decoded.message.kind == T.Kind.DROP_BARRIER
+				and decoded.message.stage == Drop.Stage.HISTORY and decoded.message.phase == Drop.Phase.BACKFILL
 			):
 				chunks.append(packet.to[0] - 1)
 		if staggered:
@@ -71,10 +69,8 @@ func run_case(name: String, context: RefCounted) -> void:
 	for packet: Peer.Packet in mesh.peers[0].drain_outbox():
 		var decoded: T.Result = Codec.decode(packet.bytes, _limits(4))
 		if (
-			decoded.code == T.Code.OK
-			and decoded.message.kind == T.Kind.DROP_BARRIER
-			and decoded.message.stage == Drop.Stage.HISTORY
-			and decoded.message.phase == Drop.Phase.BACKFILL
+			decoded.code == T.Code.OK and decoded.message.kind == T.Kind.DROP_BARRIER
+			and decoded.message.stage == Drop.Stage.HISTORY and decoded.message.phase == Drop.Phase.BACKFILL
 		):
 			chunks.append(packet.to[0] - 1)
 	chunks.sort()
@@ -117,10 +113,8 @@ func _plans(context: RefCounted, packets: Array[Peer.Packet]) -> PackedInt32Arra
 		var decoded: T.Result = Codec.decode(packet.bytes, _limits(4))
 		context.equal(decoded.code, T.Code.OK, "published history pressure packets retain valid framing")
 		if (
-			decoded.code == T.Code.OK
-			and decoded.message.kind == T.Kind.DROP_BARRIER
-			and decoded.message.stage == Drop.Stage.HISTORY
-			and decoded.message.phase == Drop.Phase.PREPARE
+			decoded.code == T.Code.OK and decoded.message.kind == T.Kind.DROP_BARRIER
+			and decoded.message.stage == Drop.Stage.HISTORY and decoded.message.phase == Drop.Phase.PREPARE
 		):
 			plans.append(packet.to[0] - 1)
 	return plans

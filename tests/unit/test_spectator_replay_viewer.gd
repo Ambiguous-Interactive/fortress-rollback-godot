@@ -45,7 +45,7 @@ func _recording(context: RefCounted, count: int = 42) -> Dictionary:
 	checksum.start(HashingContext.HASH_MD5)
 	checksum.update(reference.canonical_bytes())
 	context.bytes_equal(recording.checksum(count), checksum.finish(), count, "export captures the exact independent final state checksum")
-	return {"bytes": bytes, "canonical": reference.canonical_bytes(), "frame": demo.game.frame}
+	return { "bytes": bytes, "canonical": reference.canonical_bytes(), "frame": demo.game.frame }
 
 
 func _round_trip(context: RefCounted) -> void:

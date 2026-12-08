@@ -156,7 +156,7 @@ func _run(context: RefCounted, delay: int) -> void:
 		var row: Array[Dictionary] = []
 		for player: int in range(3):
 			var bytes: PackedByteArray = PackedByteArray([0, 0, 0, 0]) if frame < delay else _sample(player, frame - delay)
-			row.append({"player": player, "bytes": bytes.hex_encode(), "status": "confirmed"})
+			row.append({ "player": player, "bytes": bytes.hex_encode(), "status": "confirmed" })
 		context.equal(original.advance(row), "", "independent original-input simulation")
 	context.bytes_equal(driven_game.game.bytes(), original.bytes(), 32, "corrected game equals uninterrupted original history")
 
@@ -236,12 +236,12 @@ func _independent_delays(context: RefCounted, omit_bridge: bool = false) -> void
 			if omit_bridge and player == 2 and frame == 4:
 				sample_frame = 4
 			var bytes: PackedByteArray = _sample(player, sample_frame)
-			row.append({"player": player, "bytes": bytes.hex_encode(), "status": "confirmed"})
+			row.append({ "player": player, "bytes": bytes.hex_encode(), "status": "confirmed" })
 			if not omit_bridge:
 				context.bytes_equal(driven.replay().inputs(frame).read(player).bytes, bytes, frame, "independent per-slot recorded row")
 		context.equal(original.advance(row), "", "independent per-slot original history")
 		canonical.append(original.bytes())
-	var latest: Dictionary = {}
+	var latest: Dictionary = { }
 	for request: Dictionary in driven_game.requests:
 		var boundary: int = request.frame + (1 if request.kind == "advance" else 0)
 		latest[boundary] = request.state_bytes.hex_decode()

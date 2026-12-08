@@ -26,14 +26,14 @@ func run_case(name: String, context: RefCounted) -> void:
 
 func _converts_round_trip(context: RefCounted) -> void:
 	var rows: Array[Dictionary] = [
-		{"label": "zero round trip", "rtt": 0, "fps": 60, "frames": 0},
-		{"label": "negative round trip", "rtt": -5, "fps": 60, "frames": 0},
-		{"label": "zero fps", "rtt": 100, "fps": 0, "frames": 0},
-		{"label": "exactly one frame", "rtt": 33, "fps": 60, "frames": 1},
-		{"label": "rounds up past one frame", "rtt": 34, "fps": 60, "frames": 2},
-		{"label": "200 ms at 60 fps", "rtt": 200, "fps": 60, "frames": 6},
-		{"label": "100 ms at 120 fps", "rtt": 100, "fps": 120, "frames": 6},
-		{"label": "largest round trip and fps stay positive", "rtt": 9223372036854775807, "fps": 4294967295, "frames": (Advisor.MAX_ROUND_TRIP_MS * 4294967295 + 1999) / 2000},
+		{ "label": "zero round trip", "rtt": 0, "fps": 60, "frames": 0 },
+		{ "label": "negative round trip", "rtt": -5, "fps": 60, "frames": 0 },
+		{ "label": "zero fps", "rtt": 100, "fps": 0, "frames": 0 },
+		{ "label": "exactly one frame", "rtt": 33, "fps": 60, "frames": 1 },
+		{ "label": "rounds up past one frame", "rtt": 34, "fps": 60, "frames": 2 },
+		{ "label": "200 ms at 60 fps", "rtt": 200, "fps": 60, "frames": 6 },
+		{ "label": "100 ms at 120 fps", "rtt": 100, "fps": 120, "frames": 6 },
+		{ "label": "largest round trip and fps stay positive", "rtt": 9223372036854775807, "fps": 4294967295, "frames": (Advisor.MAX_ROUND_TRIP_MS * 4294967295 + 1999) / 2000 },
 	]
 	for row: Dictionary in rows:
 		context.equal(Advisor.one_way_frames(row.rtt, row.fps), row.frames, row.label)
@@ -43,27 +43,27 @@ func _converts_round_trip(context: RefCounted) -> void:
 ## the game applied before it. "expect" lists [observation index, suggested delay] pairs.
 func _suggests_from_scripted_round_trip(context: RefCounted) -> void:
 	var rows: Array[Dictionary] = [
-		{"label": "no measurement", "rtt": [[0, 200]], "expect": []},
-		{"label": "latency the delay already covers", "rtt": [[66, 200]], "expect": []},
-		{"label": "steady latency suggests once", "rtt": [[200, 200]], "expect": [[SUSTAIN - 1, 6]]},
-		{"label": "spike shorter than the sustain window", "rtt": [[400, SUSTAIN - 1], [50, 200]], "expect": []},
-		{"label": "dip restarts the sustain window", "rtt": [[200, SUSTAIN - 1], [0, 1], [200, SUSTAIN]], "expect": [[2 * SUSTAIN - 1, 6]]},
-		{"label": "fluctuating latency suggests the window minimum", "rtt": [[400, 20], [200, 1], [400, SUSTAIN]], "expect": [[SUSTAIN - 1, 6]]},
-		{"label": "worse latency raises the suggestion", "rtt": [[200, SUSTAIN], [400, SUSTAIN]], "expect": [[SUSTAIN - 1, 6], [2 * SUSTAIN - 1, 12]]},
-		{"label": "better latency after a suggestion", "rtt": [[400, SUSTAIN], [200, 200]], "expect": [[SUSTAIN - 1, 12]]},
-		{"label": "applied suggestion raises the floor", "rtt": [[200, SUSTAIN], [234, SUSTAIN]], "delays": {SUSTAIN: 6}, "expect": [[SUSTAIN - 1, 6], [2 * SUSTAIN - 1, 8]]},
-		{"label": "manual raise above the suggestion", "rtt": [[300, 3 * SUSTAIN]], "delays": {10: 12}, "expect": []},
-		{"label": "clamps to the limit", "rtt": [[10000, 3 * SUSTAIN]], "expect": [[SUSTAIN - 1, 63]]},
-		{"label": "nothing at the limit", "rtt": [[10000, 200]], "current": 63, "expect": []},
-		{"label": "small limit", "rtt": [[400, 200]], "limit": 4, "expect": [[SUSTAIN - 1, 4]]},
-		{"label": "largest round trip", "rtt": [[9223372036854775807, 200]], "expect": [[SUSTAIN - 1, 63]]},
-		{"label": "several local players", "rtt": [[400, 200]], "locals": 2, "expect": []},
-		{"label": "no local sample yet", "rtt": [[400, 200]], "locals": 0, "expect": []},
+		{ "label": "no measurement", "rtt": [[0, 200]], "expect": [] },
+		{ "label": "latency the delay already covers", "rtt": [[66, 200]], "expect": [] },
+		{ "label": "steady latency suggests once", "rtt": [[200, 200]], "expect": [[SUSTAIN - 1, 6]] },
+		{ "label": "spike shorter than the sustain window", "rtt": [[400, SUSTAIN - 1], [50, 200]], "expect": [] },
+		{ "label": "dip restarts the sustain window", "rtt": [[200, SUSTAIN - 1], [0, 1], [200, SUSTAIN]], "expect": [[2 * SUSTAIN - 1, 6]] },
+		{ "label": "fluctuating latency suggests the window minimum", "rtt": [[400, 20], [200, 1], [400, SUSTAIN]], "expect": [[SUSTAIN - 1, 6]] },
+		{ "label": "worse latency raises the suggestion", "rtt": [[200, SUSTAIN], [400, SUSTAIN]], "expect": [[SUSTAIN - 1, 6], [2 * SUSTAIN - 1, 12]] },
+		{ "label": "better latency after a suggestion", "rtt": [[400, SUSTAIN], [200, 200]], "expect": [[SUSTAIN - 1, 12]] },
+		{ "label": "applied suggestion raises the floor", "rtt": [[200, SUSTAIN], [234, SUSTAIN]], "delays": { SUSTAIN: 6 }, "expect": [[SUSTAIN - 1, 6], [2 * SUSTAIN - 1, 8]] },
+		{ "label": "manual raise above the suggestion", "rtt": [[300, 3 * SUSTAIN]], "delays": { 10: 12 }, "expect": [] },
+		{ "label": "clamps to the limit", "rtt": [[10000, 3 * SUSTAIN]], "expect": [[SUSTAIN - 1, 63]] },
+		{ "label": "nothing at the limit", "rtt": [[10000, 200]], "current": 63, "expect": [] },
+		{ "label": "small limit", "rtt": [[400, 200]], "limit": 4, "expect": [[SUSTAIN - 1, 4]] },
+		{ "label": "largest round trip", "rtt": [[9223372036854775807, 200]], "expect": [[SUSTAIN - 1, 63]] },
+		{ "label": "several local players", "rtt": [[400, 200]], "locals": 2, "expect": [] },
+		{ "label": "no local sample yet", "rtt": [[400, 200]], "locals": 0, "expect": [] },
 	]
 	for row: Dictionary in rows:
 		var advisor: Advisor = Advisor.new()
 		var delay: int = row.get("current", 2)
-		var delays: Dictionary = row.get("delays", {})
+		var delays: Dictionary = row.get("delays", { })
 		var observed: Array = []
 		var index: int = 0
 		for run: Array in row.rtt:
@@ -79,10 +79,7 @@ func _suggests_from_scripted_round_trip(context: RefCounted) -> void:
 ## Two peer sessions over the example's lossy, reordering link. Each peer applies every suggestion it receives.
 func _peers_apply_suggestions(context: RefCounted) -> void:
 	var largest: int = PeerMatch.Peer.max_input_delay(Config.new())
-	var rows: Array[Dictionary] = [
-		{"label": "low latency", "latency": 0, "suggests": false},
-		{"label": "high latency", "latency": 12, "suggests": true},
-	]
+	var rows: Array[Dictionary] = [{ "label": "low latency", "latency": 0, "suggests": false }, { "label": "high latency", "latency": 12, "suggests": true }]
 	for row: Dictionary in rows:
 		var label: String = row.label
 		var peers: PeerMatch = PeerMatch.new()

@@ -193,14 +193,8 @@ func receive_packet(packet: PackedByteArray, now_us: int) -> int:
 		return state if state != Code.OK else Code.NOT_SYNCHRONIZED
 	var expected_size: int = HEADER_BYTES + (_config.player_count * (_config.input_width + 1) if kind == ROW else 0)
 	if (
-		packet.size() != expected_size
-		or packet.slice(0, 4) != "FRGS".to_ascii_buffer()
-		or kind not in [ROW, END, KEEPALIVE]
-		or not _kind_agreed(kind)
-		or packet[6] != _config.player_count
-		or packet[7] != 0
-		or packet.decode_u32(8) != _config.input_width
-		or packet.slice(44, 60) != _digest
+		packet.size() != expected_size or packet.slice(0, 4) != "FRGS".to_ascii_buffer() or kind not in [ROW, END, KEEPALIVE] or not _kind_agreed(kind)
+		or packet[6] != _config.player_count or packet[7] != 0 or packet.decode_u32(8) != _config.input_width or packet.slice(44, 60) != _digest
 	):
 		return Code.PROTOCOL_FAILED
 	if not tag_matches(packet, _key):
@@ -325,7 +319,7 @@ func host_status() -> Dictionary:
 		"timeout_remaining_us": maxi(0, _timeout_us - (_last_time - _last_received)) if owns_viewer and not _is_finished else -1,
 		"end_frame": _end_frame if owns_viewer else -1,
 		"missing_frame": frontier + 1 if owns_viewer and maxi(_highest_frame, _end_frame - 1) > frontier else -1,
-		"input_closed": owns_viewer and _is_finished
+		"input_closed": owns_viewer and _is_finished,
 	}
 
 

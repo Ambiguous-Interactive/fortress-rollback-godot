@@ -35,6 +35,7 @@ class ProgressGame:
 	var session_ref: WeakRef
 	var observations: Array[PackedInt32Array] = []
 
+
 	func save_state(saved_frame: int, writer: Game.Writer) -> Driver.SaveResult:
 		var session: Session = session_ref.get_ref()
 		var progress: Types.RecordingStatus = session.recording_status()
@@ -44,8 +45,18 @@ class ProgressGame:
 
 func cases() -> PackedStringArray:
 	return PackedStringArray(
-		["records_corrected_match", "records_metadata", "detects_changed_rules", "golden", "rejects_malformed_files",
-			"bounds_recording", "lockstep_confirmation_limit", "refuses_foreign_recording", "protects_input_rows", "status_integrity"]
+		[
+			"records_corrected_match",
+			"records_metadata",
+			"detects_changed_rules",
+			"golden",
+			"rejects_malformed_files",
+			"bounds_recording",
+			"lockstep_confirmation_limit",
+			"refuses_foreign_recording",
+			"protects_input_rows",
+			"status_integrity",
+		]
 	)
 
 
@@ -164,12 +175,12 @@ func _reference(frames: int, delay: int) -> Array[PackedByteArray]:
 
 func _records_corrected_match(context: RefCounted) -> void:
 	var rows: Array[Dictionary] = [
-		{"label": "on time", "lag": 0, "burst": 1},
-		{"label": "late corrections", "lag": 3, "burst": 1},
-		{"label": "bursts and stalls", "lag": 3, "burst": 6},
-		{"label": "beyond the prediction window", "lag": 12, "burst": 1},
-		{"label": "local input delay", "lag": 3, "burst": 2, "delay": 2},
-		{"label": "sync-test", "sync_test": true},
+		{ "label": "on time", "lag": 0, "burst": 1 },
+		{ "label": "late corrections", "lag": 3, "burst": 1 },
+		{ "label": "bursts and stalls", "lag": 3, "burst": 6 },
+		{ "label": "beyond the prediction window", "lag": 12, "burst": 1 },
+		{ "label": "local input delay", "lag": 3, "burst": 2, "delay": 2 },
+		{ "label": "sync-test", "sync_test": true },
 	]
 	for row: Dictionary in rows:
 		var label: String = row.label
@@ -203,12 +214,12 @@ func _records_corrected_match(context: RefCounted) -> void:
 
 
 func _detects_changed_rules(context: RefCounted) -> void:
-	var replay: Replay = _match(context, {"lag": 3, "burst": 1}, FRAMES * 2).replay()
+	var replay: Replay = _match(context, { "lag": 3, "burst": 1 }, FRAMES * 2).replay()
 	# Validation stops at the first saved checksum after the divergence; frame 41's state differs.
 	var rows: Array[Dictionary] = [
-		{"label": "validated", "game": ChangedRules.new(), "bytes": Game.SNAPSHOT_BYTES, "code": Types.Code.DESYNC, "frame": 41},
-		{"label": "inputs only", "game": ChangedRules.new(), "bytes": 0, "code": Types.Code.FRAME_EXHAUSTED, "frame": -1},
-		{"label": "callback failure", "game": FailingGame.new(), "bytes": Game.SNAPSHOT_BYTES, "code": Types.Code.CALLBACK_FAILED, "frame": 5},
+		{ "label": "validated", "game": ChangedRules.new(), "bytes": Game.SNAPSHOT_BYTES, "code": Types.Code.DESYNC, "frame": 41 },
+		{ "label": "inputs only", "game": ChangedRules.new(), "bytes": 0, "code": Types.Code.FRAME_EXHAUSTED, "frame": -1 },
+		{ "label": "callback failure", "game": FailingGame.new(), "bytes": Game.SNAPSHOT_BYTES, "code": Types.Code.CALLBACK_FAILED, "frame": 5 },
 	]
 	for row: Dictionary in rows:
 		var player: Player = Player.new()
@@ -225,7 +236,7 @@ func _detects_changed_rules(context: RefCounted) -> void:
 
 
 func _records_metadata(context: RefCounted) -> void:
-	var session: Session = _match(context, {"lag": 2, "burst": 1, "delay": 2}, 6)
+	var session: Session = _match(context, { "lag": 2, "burst": 1, "delay": 2 }, 6)
 	var replay: Replay = _decode(session.replay().to_bytes())
 	var info: Dictionary = Engine.get_version_info()
 	context.equal(replay.engine_version(), "%d.%d.%d.%s %s" % [info.major, info.minor, info.patch, info.status, info.hash], "records the engine build")
@@ -283,32 +294,32 @@ func _rejects_malformed_files(context: RefCounted) -> void:
 	var frame2_row: int = frame1_flag + 1 + Replay.DIGEST_BYTES
 	# Each row patches one field: [offset, encoder width, value].
 	var rows: Array[Dictionary] = [
-		{"label": "magic", "patch": [0, 1, 0x58], "code": MALFORMED},
-		{"label": "v1", "patch": [4, 2, 1], "code": UNSUPPORTED},
-		{"label": "version 0", "patch": [4, 2, 0], "code": UNSUPPORTED},
-		{"label": "released v2", "patch": [4, 2, 2], "code": UNSUPPORTED},
-		{"label": "released v3", "patch": [4, 2, 3], "code": UNSUPPORTED},
-		{"label": "future version", "patch": [4, 2, 7], "code": UNSUPPORTED},
-		{"label": "largest version", "patch": [4, 2, 0xffff], "code": UNSUPPORTED},
-		{"label": "one player", "patch": [6, 1, 1], "code": MALFORMED},
-		{"label": "nine players", "patch": [6, 1, 9], "code": MALFORMED},
-		{"label": "zero width", "patch": [7, 4, 0], "code": MALFORMED},
-		{"label": "width bomb", "patch": [7, 4, 0xffffffff], "code": MALFORMED},
-		{"label": "extra frame", "patch": [11, 4, 5], "code": MALFORMED},
-		{"label": "frame-count bomb", "patch": [11, 4, Replay.MAX_FRAMES], "code": MALFORMED},
-		{"label": "skipped beyond frames", "patch": [15, 4, 5], "code": MALFORMED},
-		{"label": "skipped count disagrees with flags", "patch": [15, 4, 0], "code": MALFORMED},
-		{"label": "prediction window", "patch": [21, 1, 129], "code": MALFORMED},
-		{"label": "sync-test flag", "patch": [22, 1, 2], "code": MALFORMED},
-		{"label": "text length", "patch": [engine_text, 1, Replay.MAX_TEXT_BYTES + 1], "code": MALFORMED},
-		{"label": "text past the end", "patch": [engine_text, 1, Replay.MAX_TEXT_BYTES], "code": MALFORMED},
-		{"label": "control character", "patch": [engine_text + 1, 1, 0x0a], "code": MALFORMED},
-		{"label": "delete character", "patch": [engine_text + 1, 1, 0x7f], "code": MALFORMED},
-		{"label": "non-ASCII text", "patch": [engine_text + 1, 1, 0xc3], "code": MALFORMED},
-		{"label": "unknown frame flag", "patch": [body + 4, 1, 4], "code": MALFORMED},
-		{"label": "checksum and skipped together", "patch": [body + 4, 1, 3], "code": MALFORMED},
-		{"label": "skipped frame with real input", "patch": [frame1_flag, 1, 2], "code": MALFORMED},
-		{"label": "non-neutral skipped row", "patch": [frame2_row, 1, 1], "code": MALFORMED},
+		{ "label": "magic", "patch": [0, 1, 0x58], "code": MALFORMED },
+		{ "label": "v1", "patch": [4, 2, 1], "code": UNSUPPORTED },
+		{ "label": "version 0", "patch": [4, 2, 0], "code": UNSUPPORTED },
+		{ "label": "released v2", "patch": [4, 2, 2], "code": UNSUPPORTED },
+		{ "label": "released v3", "patch": [4, 2, 3], "code": UNSUPPORTED },
+		{ "label": "future version", "patch": [4, 2, 7], "code": UNSUPPORTED },
+		{ "label": "largest version", "patch": [4, 2, 0xffff], "code": UNSUPPORTED },
+		{ "label": "one player", "patch": [6, 1, 1], "code": MALFORMED },
+		{ "label": "nine players", "patch": [6, 1, 9], "code": MALFORMED },
+		{ "label": "zero width", "patch": [7, 4, 0], "code": MALFORMED },
+		{ "label": "width bomb", "patch": [7, 4, 0xffffffff], "code": MALFORMED },
+		{ "label": "extra frame", "patch": [11, 4, 5], "code": MALFORMED },
+		{ "label": "frame-count bomb", "patch": [11, 4, Replay.MAX_FRAMES], "code": MALFORMED },
+		{ "label": "skipped beyond frames", "patch": [15, 4, 5], "code": MALFORMED },
+		{ "label": "skipped count disagrees with flags", "patch": [15, 4, 0], "code": MALFORMED },
+		{ "label": "prediction window", "patch": [21, 1, 129], "code": MALFORMED },
+		{ "label": "sync-test flag", "patch": [22, 1, 2], "code": MALFORMED },
+		{ "label": "text length", "patch": [engine_text, 1, Replay.MAX_TEXT_BYTES + 1], "code": MALFORMED },
+		{ "label": "text past the end", "patch": [engine_text, 1, Replay.MAX_TEXT_BYTES], "code": MALFORMED },
+		{ "label": "control character", "patch": [engine_text + 1, 1, 0x0a], "code": MALFORMED },
+		{ "label": "delete character", "patch": [engine_text + 1, 1, 0x7f], "code": MALFORMED },
+		{ "label": "non-ASCII text", "patch": [engine_text + 1, 1, 0xc3], "code": MALFORMED },
+		{ "label": "unknown frame flag", "patch": [body + 4, 1, 4], "code": MALFORMED },
+		{ "label": "checksum and skipped together", "patch": [body + 4, 1, 3], "code": MALFORMED },
+		{ "label": "skipped frame with real input", "patch": [frame1_flag, 1, 2], "code": MALFORMED },
+		{ "label": "non-neutral skipped row", "patch": [frame2_row, 1, 1], "code": MALFORMED },
 	]
 	for row: Dictionary in rows:
 		var bytes: PackedByteArray = golden.duplicate()
@@ -332,7 +343,7 @@ func _rejects_malformed_files(context: RefCounted) -> void:
 ## Every frame carries the digest of its own input row, so a corrupted row is refused at the
 ## frame that owns it - including a row in front of a frame that carries no state checksum.
 func _protects_input_rows(context: RefCounted) -> void:
-	var replay: Replay = _match(context, {"lag": 3, "burst": 1}, FRAMES * 2).replay()
+	var replay: Replay = _match(context, { "lag": 3, "burst": 1 }, FRAMES * 2).replay()
 	var frames: int = replay.frame_count()
 	var bytes: PackedByteArray = replay.to_bytes()
 	var last: int = frames - 1
@@ -393,7 +404,7 @@ func _protects_input_rows(context: RefCounted) -> void:
 
 func _bounds_recording(context: RefCounted) -> void:
 	_recording_progress(context)
-	var session: Session = _match(context, {"lag": 3, "burst": 6}, 10)
+	var session: Session = _match(context, { "lag": 3, "burst": 6 }, 10)
 	var replay: Replay = session.replay()
 	context.equal(replay.frame_count(), 10, "keeps only the first configured frames")
 	replay._append(PackedByteArray([0, 0]), PackedByteArray(), false)
@@ -477,7 +488,7 @@ static func _foreign_config(field: String) -> Config:
 # input, seed or version is played; why_new=other cases decode a recording without a running configuration; seam=none
 func _refuses_foreign_recording(context: RefCounted) -> void:
 	var config: Config = _config(false, 12)
-	var session: Session = _match(context, {"lag": 2, "burst": 1}, 12)
+	var session: Session = _match(context, { "lag": 2, "burst": 1 }, 12)
 	var recording: Replay = session.replay()
 	context.equal(recording.matches_config(config), true, "a recording matches its own configuration")
 	context.equal(recording.matches_config(null), false, "no configuration matches nothing")
@@ -532,7 +543,11 @@ func _recording_progress(context: RefCounted) -> void:
 	var driver: Driver = Driver.new(session, game)
 	context.equal(driver.step(0, [Driver.LocalInput.new(0, 0, PackedByteArray([Game.RIGHT]))]).code, Types.Code.OK, "play predicted first input")
 	var status: RefCounted = session.call("recording_status")
-	context.equal([status.capacity_frames, status.finalized_frames, status.pending_frames, status.omitted_frames], [3, 0, 1, 0], "prediction remains pending inside the recording cap")
+	context.equal(
+		[status.capacity_frames, status.finalized_frames, status.pending_frames, status.omitted_frames],
+		[3, 0, 1, 0],
+		"prediction remains pending inside the recording cap",
+	)
 	context.equal(session.receive_input(1, 0, PackedByteArray([Game.LEFT])).code, Types.Code.OK, "actual correction arrives")
 	status = session.call("recording_status")
 	context.equal(status.finalized_frames, 0, "receipts cannot publish an unrepaired prefix")
@@ -543,8 +558,9 @@ func _recording_progress(context: RefCounted) -> void:
 		var before: int = session._exposed_confirmed_high_water
 		status = driver.call("recording_status")
 		context.equal(
-			[status.finalized_frames, status.pending_frames, status.omitted_frames], [mini(frame, 3), 0, maxi(0, frame - 3)],
-			"progress follows the finalized cap and later omitted gameplay"
+			[status.finalized_frames, status.pending_frames, status.omitted_frames],
+			[mini(frame, 3), 0, maxi(0, frame - 3)],
+			"progress follows the finalized cap and later omitted gameplay",
 		)
 		context.equal(session._exposed_confirmed_high_water, before, "progress observation cannot expose confirmed history")
 		status.capacity_frames = 999
@@ -558,5 +574,9 @@ func _recording_progress(context: RefCounted) -> void:
 	var disabled: Session = Session.new()
 	context.equal(disabled.configure(_config(true, 0)), Types.Code.OK, "configure recording disabled")
 	empty = disabled.call("recording_status")
-	context.equal([empty.capacity_frames, empty.finalized_frames, empty.pending_frames, empty.omitted_frames], [0, 0, 0, 0], "disabled recording has no capacity or omitted history")
+	context.equal(
+		[empty.capacity_frames, empty.finalized_frames, empty.pending_frames, empty.omitted_frames],
+		[0, 0, 0, 0],
+		"disabled recording has no capacity or omitted history",
+	)
 	context.state(5, session.replay().to_bytes())

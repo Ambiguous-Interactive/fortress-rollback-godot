@@ -162,10 +162,7 @@ func _controls(context: RefCounted) -> void:
 	for buttons: int in range(16):
 		var game: Simulation = Simulation.new()
 		var driver: Driver = Driver.new(_session(0), game)
-		var inputs: Array[Driver.LocalInput] = [
-			Driver.LocalInput.new(0, 0, PackedByteArray([buttons])),
-			Driver.LocalInput.new(1, 0, PackedByteArray([0])),
-		]
+		var inputs: Array[Driver.LocalInput] = [Driver.LocalInput.new(0, 0, PackedByteArray([buttons])), Driver.LocalInput.new(1, 0, PackedByteArray([0]))]
 		context.equal(driver.step(0, inputs).code, Types.Code.OK, "button combination accepted")
 		var horizontal: int = int(bool(buttons & 2)) - int(bool(buttons & 1))
 		var vertical: int = int(bool(buttons & 8)) - int(bool(buttons & 4))
@@ -176,10 +173,7 @@ func _controls(context: RefCounted) -> void:
 	bounded.x = PackedInt32Array([20, 460])
 	bounded.y = PackedInt32Array([20, 280])
 	var driver: Driver = Driver.new(_session(0), bounded)
-	var samples: Array[Driver.LocalInput] = [
-		Driver.LocalInput.new(0, 0, PackedByteArray([5])),
-		Driver.LocalInput.new(1, 0, PackedByteArray([10])),
-	]
+	var samples: Array[Driver.LocalInput] = [Driver.LocalInput.new(0, 0, PackedByteArray([5])), Driver.LocalInput.new(1, 0, PackedByteArray([10]))]
 	context.equal(driver.step(0, samples).code, Types.Code.OK, "boundary controls accepted")
 	context.equal(bounded.x, PackedInt32Array([20, 460]), "horizontal arena clamps")
 	context.equal(bounded.y, PackedInt32Array([20, 280]), "vertical arena clamps")

@@ -31,18 +31,24 @@ var errors: Array[String] = []
 class Game:
 	extends RefCounted
 	var ticks: int = 0
+
+
 	func save_state(_frame: int, writer: RefCounted) -> Driver.SaveResult:
 		writer.write_bytes(PackedByteArray([ticks]))
 		var checksum: PackedByteArray = PackedByteArray()
 		checksum.resize(16)
 		checksum.encode_s64(0, ticks)
 		return Driver.SaveResult.new(true, checksum)
+
+
 	func load_state(_frame: int, reader: RefCounted) -> bool:
 		var restored: RefCounted = reader.read_bytes(1)
 		if restored.code != 0 or not reader.is_complete():
 			return false
 		ticks = restored.bytes[0]
 		return true
+
+
 	func simulate_frame(_frame: int, inputs: RefCounted) -> bool:
 		for slot: int in 2:
 			if inputs.read(slot).bytes.size() != 1:
@@ -54,28 +60,46 @@ class Game:
 class Wire:
 	extends SDKTransport
 	var sent: Array[PackedByteArray] = []
+
+
 	func connect_to_url(_url: String) -> Error:
 		opened.emit()
 		return OK
+
+
 	func send_text(_text: String) -> Error:
 		return OK
+
+
 	func send_binary(bytes: PackedByteArray) -> Error:
 		sent.append(bytes.duplicate())
 		return OK
+
+
 	func get_ready_state() -> int:
 		return WebSocketPeer.STATE_OPEN
+
+
 	func close(code: int = 1000, reason: String = "") -> void:
 		closed.emit(code, reason)
+
+
 	func server_event(kind: String, data: Dictionary) -> void:
-		packet_received.emit(JSON.stringify({"type": kind, "data": data}).to_utf8_buffer(), true)
+		packet_received.emit(JSON.stringify({ "type": kind, "data": data }).to_utf8_buffer(), true)
 
 
 func _initialize() -> void:
 	var client: SDK = SDK.new()
 	var wire: Wire = Wire.new()
 	client.transport = wire
-	client.protocol_error.connect(func(problem: String) -> void: errors.append(problem))
-	client.session_plan.connect(func(plan: RefCounted) -> void: plans.append(plan))
+	client.protocol_error.connect(
+		func(problem: String) -> void:
+			errors.append(problem),
+	)
+	client.session_plan.connect(
+		func(plan: RefCounted) -> void:
+			plans.append(plan),
+	)
 	client.game_data_binary_received.connect(_on_binary)
 	var options: SDKConfig = SDKConfig.new()
 	options.app_id = "fortress-sdk-probe"
@@ -86,16 +110,27 @@ func _initialize() -> void:
 	if client.configure(options) != OK or client.connect_to_server() != OK:
 		_fail(client, "SDK setup")
 		return
-	wire.server_event("Authenticated", {"app_name": "probe", "rate_limits": {"per_minute": 1, "per_hour": 1, "per_day": 1}})
-	wire.server_event("ProtocolInfo", {"protocol_version": 3, "game_data_formats": ["message_pack"]})
+	wire.server_event("Authenticated", { "app_name": "probe", "rate_limits": { "per_minute": 1, "per_hour": 1, "per_day": 1 } })
+	wire.server_event("ProtocolInfo", { "protocol_version": 3, "game_data_formats": ["message_pack"] })
 	var players: Array[Dictionary] = []
 	for uuid: String in UUIDS:
-		players.append({"id": uuid, "name": "probe", "is_authority": false, "is_ready": true, "epoch": 7})
-	wire.server_event("RoomJoined", {
-		"room_id": ROOM, "room_code": "PROBE", "player_id": UUIDS[0], "game_name": "probe", "max_players": 2,
-		"supports_authority": false, "current_players": players, "is_authority": false,
-		"lobby_state": "finalized", "ready_players": [UUIDS[0], UUIDS[1]], "relay_type": "WebSocket"
-	})
+		players.append({ "id": uuid, "name": "probe", "is_authority": false, "is_ready": true, "epoch": 7 })
+	wire.server_event(
+		"RoomJoined",
+		{
+			"room_id": ROOM,
+			"room_code": "PROBE",
+			"player_id": UUIDS[0],
+			"game_name": "probe",
+			"max_players": 2,
+			"supports_authority": false,
+			"current_players": players,
+			"is_authority": false,
+			"lobby_state": "finalized",
+			"ready_players": [UUIDS[0], UUIDS[1]],
+			"relay_type": "WebSocket",
+		},
+	)
 	if not errors.is_empty() or client.get_player_id() != UUIDS[0] or client.get_room_id() != ROOM or client.get_players().size() != 2:
 		_fail(client, "SDK room decode %s" % errors)
 		return
@@ -120,10 +155,17 @@ func _initialize() -> void:
 		mesh.free()
 		_fail(client, "adapter actual SDK attachment")
 		return
-	wire.server_event("SessionPlan", {
-		"generation": GENERATION, "topology": "host", "transport": "direct", "fallback": "relay",
-		"peers": [{"player_id": UUIDS[1], "player_name": "probe", "is_authority": false, "initiate": false}], "ice_servers": []
-	})
+	wire.server_event(
+		"SessionPlan",
+		{
+			"generation": GENERATION,
+			"topology": "host",
+			"transport": "direct",
+			"fallback": "relay",
+			"peers": [{ "player_id": UUIDS[1], "player_name": "probe", "is_authority": false, "initiate": false }],
+			"ice_servers": [],
+		},
+	)
 	if plans.size() != 1 or plans[0].generation != GENERATION or plans[0].peers[0].initiate or adapter.status().route != "relay_required":
 		adapter.detach()
 		mesh.free()
@@ -143,7 +185,7 @@ func _initialize() -> void:
 	var uuid_bytes: PackedByteArray = PackedByteArray()
 	uuid_bytes.resize(16)
 	uuid_bytes[15] = 2
-	var encoded: Dictionary = Msgpack.encode({"from_player": uuid_bytes, "encoding": "message_pack", "payload": bytes, "seq": 1, "epoch": 7})
+	var encoded: Dictionary = Msgpack.encode({ "from_player": uuid_bytes, "encoding": "message_pack", "payload": bytes, "seq": 1, "epoch": 7 })
 	if not encoded.ok:
 		_fail(client, "wire fixture encode")
 		return
@@ -162,7 +204,7 @@ func _initialize() -> void:
 		mesh.free()
 		_fail(client, "SDK lifecycle attachment")
 		return
-	wire.server_event("SessionPlan", {"generation": GENERATION, "topology": "relay", "transport": "relay", "fallback": "relay", "peers": []})
+	wire.server_event("SessionPlan", { "generation": GENERATION, "topology": "relay", "transport": "relay", "fallback": "relay", "peers": [] })
 	if adapter.status().route != "relay":
 		adapter.detach()
 		mesh.free()
@@ -235,7 +277,7 @@ func _deliver(client: SDK, wire: Wire, peers: Array[Peer], memberships: Array[Me
 			var uuid_bytes: PackedByteArray = PackedByteArray()
 			uuid_bytes.resize(16)
 			uuid_bytes[15] = slot + 1
-			var encoded: Dictionary = Msgpack.encode({"from_player": uuid_bytes, "encoding": "message_pack", "payload": wire.sent[0], "seq": 1, "epoch": 7})
+			var encoded: Dictionary = Msgpack.encode({ "from_player": uuid_bytes, "encoding": "message_pack", "payload": wire.sent[0], "seq": 1, "epoch": 7 })
 			received.clear()
 			wire.packet_received.emit(encoded.bytes, false)
 			if received.size() != 1 or received[0].bytes != packet.bytes:
@@ -248,7 +290,7 @@ func _deliver(client: SDK, wire: Wire, peers: Array[Peer], memberships: Array[Me
 
 
 func _on_binary(sender: String, encoding: int, bytes: PackedByteArray) -> void:
-	received.append({"sender": sender, "encoding": encoding, "bytes": bytes.duplicate()})
+	received.append({ "sender": sender, "encoding": encoding, "bytes": bytes.duplicate() })
 
 
 func _fail(client: SDK, problem: String) -> void:

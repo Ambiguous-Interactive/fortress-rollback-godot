@@ -24,6 +24,7 @@ class DynamicGame:
 	var callbacks: int = 0
 	var retained_view: RefCounted
 
+
 	func _result(kind: int, valid_result: Variant) -> Variant:
 		callbacks += 1
 		if kind != fail_kind:
@@ -32,13 +33,16 @@ class DynamicGame:
 			terminate_session.terminate()
 		return bad_result
 
+
 	func save_state(frame: int, writer: RefCounted) -> Variant:
 		retained_view = writer
 		return _result(Types.Kind.SAVE, game.save_state(frame, writer))
 
+
 	func load_state(frame: int, reader: RefCounted) -> Variant:
 		retained_view = reader
 		return _result(Types.Kind.LOAD, game.load_state(frame, reader))
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> Variant:
 		retained_view = inputs
@@ -73,7 +77,7 @@ func run_case(name: String, context: RefCounted) -> void:
 func _local(context: RefCounted, malformed: bool, terminating: bool) -> void:
 	var fixture: RefCounted = Fixture.new()
 	# Null, coercible scalars and unrelated objects must all fail the same way.
-	var invalid: Array = [null, 0, 1, true, false, "yes", [], {}, RefCounted.new()] if malformed else [null]
+	var invalid: Array = [null, 0, 1, true, false, "yes", [], { }, RefCounted.new()] if malformed else [null]
 	for kind: int in [Types.Kind.SAVE, Types.Kind.LOAD, Types.Kind.ADVANCE]:
 		for bad: Variant in invalid:
 			if bad is bool and kind != Types.Kind.SAVE:
@@ -94,7 +98,7 @@ func _local(context: RefCounted, malformed: bool, terminating: bool) -> void:
 			driver.step_completed.connect(
 				func(code: int, _before: int, _after: int) -> void:
 					notices.append(code)
-					recursive.append(owner.get_ref().recover(frame))
+					recursive.append(owner.get_ref().recover(frame)),
 			)
 			var count_before: int = game.callbacks
 			var result: Driver.StepResult = driver.step(frame, fixture._samples(frame))
@@ -150,7 +154,10 @@ func _peer_callback_failure(context: RefCounted, kind: int) -> void:
 	game.fail_kind = kind
 	game.bad_result = 1
 	var notices: Array[int] = []
-	mesh.peers[0].step_completed.connect(func(code: int, _before: int, _after: int) -> void: notices.append(code))
+	mesh.peers[0].step_completed.connect(
+		func(code: int, _before: int, _after: int) -> void:
+			notices.append(code),
+	)
 	var before: int = mesh.peers[0].status().current_frame
 	var result: Driver.StepResult = mesh.peers[0].recover(2) if kind == Types.Kind.LOAD else mesh.peers[0].step(2, fixture._inputs(mesh, 0))
 	context.equal(result.code, Types.Code.CALLBACK_FAILED, "peer reports malformed callback")
@@ -195,7 +202,10 @@ func _expert_failure_parity(context: RefCounted, ignore_failure: bool = false) -
 		for game: DynamicGame in games:
 			game.game.fail_kind = kind
 		var notices: Array[PackedInt64Array] = []
-		driver.step_completed.connect(func(code: int, before: int, after: int) -> void: notices.append(PackedInt64Array([code, before, after])))
+		driver.step_completed.connect(
+			func(code: int, before: int, after: int) -> void:
+				notices.append(PackedInt64Array([code, before, after])),
+		)
 		var expected: int = _expert_dispatch(manual, games[0], frame, fixture._samples(frame), ignore_failure)
 		var result: Driver.StepResult = driver.step(frame, fixture._samples(frame))
 		context.equal(result.code, expected, "driver and expert preserve failed callback outcome")

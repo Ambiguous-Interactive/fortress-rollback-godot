@@ -13,6 +13,7 @@ class MembershipGame:
 	var owner: WeakRef
 	var observed: PackedInt32Array = PackedInt32Array()
 
+
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		observed = owner.get_ref().local_players()
 		return super.simulate_frame(frame, inputs)
@@ -23,6 +24,7 @@ class NeutralGame:
 	var owner: WeakRef
 	var observed: Array[PackedByteArray] = []
 	var replacement_codes: PackedInt32Array = PackedInt32Array()
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		var driver: Driver = owner.get_ref()
@@ -84,7 +86,9 @@ func _validation(context: RefCounted) -> void:
 		var driver: RefCounted = Driver.new(session, Fixture.Game.new())
 		context.equal(driver.step_local(0, _bytes(0)).code, Types.Code.OK, "accepted clock control")
 		context.equal(
-			driver.step_local(100, invalid).code in [Types.Code.INVALID_CONFIGURATION, Types.Code.INPUT_WIDTH, Types.Code.MISSING_LOCAL_INPUT], true, "bad byte rows rejected"
+			driver.step_local(100, invalid).code in [Types.Code.INVALID_CONFIGURATION, Types.Code.INPUT_WIDTH, Types.Code.MISSING_LOCAL_INPUT],
+			true,
+			"bad byte rows rejected",
 		)
 		context.equal(session.scheduled_local_input(0).code, Types.Code.MISSING_LOCAL_INPUT, "rejection stages no valid prefix")
 		context.equal(driver.step_local(0, _bytes(1)).code, Types.Code.OK, "corrected retry preserves accepted clock")
@@ -130,7 +134,7 @@ func _reentry(context: RefCounted) -> void:
 	driver.step_completed.connect(
 		func(_code: int, _before: int, _after: int) -> void:
 			attempts.append(owner.get_ref().step_local(100, _bytes(1)).code)
-			attempts.append(other.get_ref().step_local(100, _bytes(1)).code)
+			attempts.append(other.get_ref().step_local(100, _bytes(1)).code),
 	)
 	context.equal(driver.step_local(0, _bytes(0)).code, Types.Code.OK, "outer byte-only call completes")
 	context.equal(attempts, PackedInt32Array([Types.Code.BUSY, Types.Code.BUSY]), "shared completion ownership prevents buffer mutation")

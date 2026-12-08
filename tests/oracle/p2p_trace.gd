@@ -18,7 +18,7 @@ var games: Array[RefCounted] = []
 var packets: Array[Dictionary] = []
 var raw_packets: Array[PackedByteArray] = []
 var records: Array[Dictionary] = []
-var scenario_settings: Dictionary = {}
+var scenario_settings: Dictionary = { }
 var observed_events: Array[Dictionary] = []
 var limits: T.Limits
 # Runtime input delays per player; a step's own input flight is scheduled at its
@@ -59,7 +59,7 @@ func _initialize() -> void:
 	for index: int in range(scenario.operations.size()):
 		if not _operation(scenario.operations[index], index):
 			return
-	print("FORTRESS_P2P_RESULT " + JSON.stringify({"format": 1, "complete": true, "upstream_revision": REVISION, "scenario": scenario, "records": records, "packets": packets}))
+	print("FORTRESS_P2P_RESULT " + JSON.stringify({ "format": 1, "complete": true, "upstream_revision": REVISION, "scenario": scenario, "records": records, "packets": packets }))
 	quit(0)
 
 
@@ -105,7 +105,7 @@ func _start(scenario: Dictionary, packet_bound: int = 65536) -> bool:
 		local.config.neutral_input = config.neutral_input.duplicate()
 		# Layouts without lifecycle settings use the upstream default of 60 frames.
 		# Solo scenarios without those settings keep checksum comparison disabled.
-		local.config.desync_interval = scenario.get("lifecycle", {}).get("checksum_interval", 60 if scenario.has("layout") else 0)
+		local.config.desync_interval = scenario.get("lifecycle", { }).get("checksum_interval", 60 if scenario.has("layout") else 0)
 		config.checksums_enabled = local.config.desync_interval > 0
 		local.config.roster.clear()
 		for slot: int in range(scenario.players):
@@ -114,7 +114,7 @@ func _start(scenario: Dictionary, packet_bound: int = 65536) -> bool:
 		options.roundtrips = 1
 		options.max_packet_bytes = packet_bound
 		var game: RefCounted = Game.new(scenario.players, width)
-		if scenario.get("lifecycle", {}).get("divergent_peer", -1) == machine:
+		if scenario.get("lifecycle", { }).get("divergent_peer", -1) == machine:
 			game.game.accumulators[0] = 1
 		var peer: RefCounted = Peer.new()
 		if peer.configure(config, local, game, options, I.Options.new(), Lifecycle.options(scenario)) != I.Code.OK:
@@ -122,7 +122,7 @@ func _start(scenario: Dictionary, packet_bound: int = 65536) -> bool:
 			return false
 		peers.append(peer)
 		games.append(game)
-		staged.append({})
+		staged.append({ })
 		var tokens: Array[PackedByteArray] = []
 		for remote: PackedByteArray in peer.peer_ids():
 			tokens.append(_token(machine, remote.decode_u64(0)))
@@ -242,7 +242,7 @@ func _operation(op: Dictionary, index: int) -> bool:
 			"events": observed_events.duplicate(true),
 			"extension_events": extensions,
 			"outgoing": outgoing,
-			"state": game.game.bytes().hex_encode()
+			"state": game.game.bytes().hex_encode(),
 		}
 	)
 	if scenario_settings.has("lifecycle"):
@@ -288,8 +288,7 @@ func _publish(peer: RefCounted, player: int, scheduled: int) -> Variant:
 	var flights: Array[Dictionary] = []
 	for item: Dictionary in observed:
 		var semantic: Dictionary = item.semantic
-		if semantic.kind == "checksum_report" or (semantic.kind == "input"
-				and int(semantic.start_frame) + semantic.frames.size() - 1 == scheduled):
+		if semantic.kind == "checksum_report" or (semantic.kind == "input" and int(semantic.start_frame) + semantic.frames.size() - 1 == scheduled):
 			flights.append(item)
 		else:
 			controls.append(item)
@@ -308,9 +307,9 @@ func _decode_outgoing(packet: RefCounted, player: int) -> Dictionary:
 	var result: T.Result = Codec.decode(packet.bytes, limits)
 	if result.code != T.Code.OK:
 		_fail("outgoing codec")
-		return {}
+		return { }
 	var message: T.Message = result.message
-	var semantic: Dictionary = {"kind": "input_ack", "ack_frame": message.ack_frame}
+	var semantic: Dictionary = { "kind": "input_ack", "ack_frame": message.ack_frame }
 	if message.kind == T.Kind.INPUT:
 		# One flight row carries one scenario-width input per slot the sender owns locally.
 		var row: int = scenario_settings.get("input_width", 4) * message.players.size()
@@ -319,9 +318,14 @@ func _decode_outgoing(packet: RefCounted, player: int) -> Dictionary:
 			frames.append(message.data.slice(frame * row, (frame + 1) * row).hex_encode())
 		var statuses: Array[Dictionary] = []
 		for status: T.Status in message.statuses:
-			statuses.append({"disconnected": status.disconnected, "epoch": status.epoch, "last_frame": status.last_frame})
+			statuses.append({ "disconnected": status.disconnected, "epoch": status.epoch, "last_frame": status.last_frame })
 		semantic = {
-			"kind": "input", "ack_frame": message.ack_frame, "start_frame": message.start_frame, "players": Array(message.players), "frames": frames, "statuses": statuses
+			"kind": "input",
+			"ack_frame": message.ack_frame,
+			"start_frame": message.start_frame,
+			"players": Array(message.players),
+			"frames": frames,
+			"statuses": statuses,
 		}
 	elif message.kind != T.Kind.INPUT_ACK:
 		semantic = Lifecycle.semantic(message)
@@ -331,15 +335,15 @@ func _decode_outgoing(packet: RefCounted, player: int) -> Dictionary:
 		# scenarios keep refusing every control packet.
 		if semantic.is_empty() or not (scenario_settings.has("lifecycle") or scenario_settings.has("layout")):
 			_fail("unsupported outgoing kind")
-			return {}
-	return {"packet": packet, "semantic": semantic}
+			return { }
+	return { "packet": packet, "semantic": semantic }
 
 
 func _register(item: Dictionary, outgoing: Array[int]) -> void:
 	var packet: RefCounted = item.packet
 	var id: int = packets.size()
 	outgoing.append(id)
-	packets.append({"id": id, "from": item.sender, "to": item.destination, "semantic": item.semantic})
+	packets.append({ "id": id, "from": item.sender, "to": item.destination, "semantic": item.semantic })
 	if limits.input_width == 64:
 		packets[-1].wire_bytes = packet.bytes.size()
 	raw_packets.append(packet.bytes.duplicate())
@@ -433,12 +437,17 @@ func _valid(value: Variant) -> bool:
 	if not _fields(value, required):
 		return false
 	for field: String in ["format", "players", "input_delay", "max_prediction"]:
-		var bounds: Array = {"format": [1, 1], "players": [2, 8], "input_delay": [0, 2], "max_prediction": [0, Config.MAX_WINDOW]}[field]
+		var bounds: Array = { "format": [1, 1], "players": [2, 8], "input_delay": [0, 2], "max_prediction": [0, Config.MAX_WINDOW] }[field]
 		if not _integer(value[field], bounds[0], bounds[1]):
 			return false
 	var low_window: bool = int(value.max_prediction) < 2
-	if low_window and (value.has("layout") or value.has("delays") or value.has("lifecycle") or int(value.input_delay) == 1
-			or (int(value.players) > 2 and (int(value.max_prediction) != 1 or int(value.input_delay) != 2))):
+	if (
+		low_window
+		and (
+			value.has("layout") or value.has("delays") or value.has("lifecycle") or int(value.input_delay) == 1
+			or (int(value.players) > 2 and (int(value.max_prediction) != 1 or int(value.input_delay) != 2))
+		)
+	):
 		return false
 	# Explicit non-default input width: only the compared representative set is accepted.
 	var width: int = 4
@@ -497,13 +506,16 @@ func _valid(value: Variant) -> bool:
 	# deliberate #379 raise mirrors the Python and Rust validators exactly.
 	if not value.operations is Array or value.operations.is_empty() or value.operations.size() > 20000:
 		return false
-	var stepped: Dictionary = {}
+	var stepped: Dictionary = { }
 	var addressed: int = -1
 	for op: Variant in value.operations:
 		if not op is Dictionary or not op.get("kind") is String or op.kind not in ["step", "poll", "deliver", "delay"]:
 			return false
 		var names: Array = {
-			"step": ["kind", "peer", "now_us", "bytes"], "poll": ["kind", "peer", "now_us"], "deliver": ["kind", "packet", "now_us"], "delay": ["kind", "peer", "delay"]
+			"step": ["kind", "peer", "now_us", "bytes"],
+			"poll": ["kind", "peer", "now_us"],
+			"deliver": ["kind", "packet", "now_us"],
+			"delay": ["kind", "peer", "delay"],
 		}[op.kind]
 		if not _fields(op, names):
 			return false
@@ -544,7 +556,7 @@ func _monotonic_time(operations: Array) -> bool:
 
 
 func _canonical(source: Dictionary) -> Dictionary:
-	var result: Dictionary = {}
+	var result: Dictionary = { }
 	for field: String in ["format", "players", "input_delay", "max_prediction"]:
 		result[field] = int(source[field])
 	if source.has("queue_capacity"):
@@ -564,9 +576,9 @@ func _canonical(source: Dictionary) -> Dictionary:
 	var operations: Array[Dictionary] = []
 	for op: Dictionary in source.operations:
 		if op.kind == "delay":
-			operations.append({"kind": op.kind, "peer": int(op.peer), "delay": int(op.delay)})
+			operations.append({ "kind": op.kind, "peer": int(op.peer), "delay": int(op.delay) })
 			continue
-		var converted: Dictionary = {"kind": op.kind, "now_us": int(op.now_us)}
+		var converted: Dictionary = { "kind": op.kind, "now_us": int(op.now_us) }
 		if op.kind == "deliver":
 			converted.packet = int(op.packet)
 		else:
@@ -575,7 +587,7 @@ func _canonical(source: Dictionary) -> Dictionary:
 				converted.bytes = op.bytes
 		operations.append(converted)
 	if source.has("lifecycle"):
-		result.lifecycle = {}
+		result.lifecycle = { }
 		for key: String in source.lifecycle:
 			result.lifecycle[key] = int(source.lifecycle[key])
 	result.operations = operations

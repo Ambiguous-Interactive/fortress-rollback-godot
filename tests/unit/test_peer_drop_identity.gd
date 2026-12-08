@@ -24,10 +24,10 @@ func _wrong_fields(mesh: Dictionary) -> Array[Dictionary]:
 	var identity: Dictionary = _identity_fields(mesh)
 	var result: Array[Dictionary] = []
 	for field: String in ["coordinator", "coordinator_generation", "target_set_digest", "operation"]:
-		result.append({field: int(identity[field]) + 1})
+		result.append({ field: int(identity[field]) + 1 })
 	var targets: PackedByteArray = identity.data.duplicate()
 	targets[1] += 1
-	result.append({"data": targets})
+	result.append({ "data": targets })
 	return result
 
 
@@ -40,7 +40,7 @@ func _report_identity(context: RefCounted) -> void:
 			# Obtain the local operation before any report can finish the agreement.
 			_detect(context, mesh, [0, 1], 402000, false)
 			var fields: Dictionary = _wrong_fields(mesh)[variant]
-			_detect(context, mesh, [0, 1], 60000, true, [{"phase": 2, "stage": stage, "fields": fields, "replace": true}])
+			_detect(context, mesh, [0, 1], 60000, true, [{ "phase": 2, "stage": stage, "fields": fields, "replace": true }])
 			context.equal(mesh.cuts.is_empty(), true, "a report from another identity cannot complete stage %d variant %d" % [stage, variant])
 			_detect(context, mesh, [0, 1], 120000)
 			context.equal(mesh.cuts.size(), 2, "valid retries finish the same operation")
@@ -61,7 +61,7 @@ func _abort_identity(context: RefCounted) -> void:
 		var mesh: Dictionary = _build(context, L.Disconnect.CONTINUE)
 		_play(context, mesh, 6, true)
 		_leave(context, mesh, 2)
-		_detect(context, mesh, [0, 1], 550000, true, [], [{"to": 1, "from": 0, "fields": _invalid_abort.bind(mesh, variant)}])
+		_detect(context, mesh, [0, 1], 550000, true, [], [{ "to": 1, "from": 0, "fields": _invalid_abort.bind(mesh, variant) }])
 		context.equal(mesh.unconfirmed, 0, "a foreign abort cannot cancel the operation variant %d" % variant)
 		context.equal(mesh.cuts.size(), 2, "the real operation completes")
 		context.equal(mesh.cuts.get(0, -1), mesh.cuts.get(1, -2), "foreign abort preserves one cut")
@@ -77,7 +77,7 @@ func _future_prepare(context: RefCounted) -> void:
 	var mesh: Dictionary = _build(context, L.Disconnect.CONTINUE)
 	_play(context, mesh, 6, true)
 	_leave(context, mesh, 2)
-	_detect(context, mesh, [0, 1], 600000, true, [], [{"to": 1, "from": 0, "fields": _future_prepare_fields.bind(mesh)}])
+	_detect(context, mesh, [0, 1], 600000, true, [], [{ "to": 1, "from": 0, "fields": _future_prepare_fields.bind(mesh) }])
 	context.equal(mesh.unconfirmed, 0, "an invented future operation cannot replace the derived operation")
 	context.equal(mesh.cuts.size(), 2, "the actual operation still commits")
 
@@ -98,7 +98,7 @@ func _backfill_identity(context: RefCounted) -> void:
 		_play(context, mesh, 6, true)
 		_leave(context, mesh, 2)
 		var sender: int = 1 if variant == 5 else 0
-		_detect(context, mesh, [0, 1, 3], 600000, true, [], [{"to": 3, "from": sender, "fields": _invalid_backfill.bind(mesh, variant)}], true)
+		_detect(context, mesh, [0, 1, 3], 600000, true, [], [{ "to": 3, "from": sender, "fields": _invalid_backfill.bind(mesh, variant) }], true)
 		context.equal(mesh.unconfirmed, 0, "a foreign backfill cannot replace the frozen value variant %d" % variant)
 		context.equal(mesh.cuts.size(), 3, "all survivors finish the valid operation")
 		for survivor: int in [0, 1, 3]:

@@ -18,13 +18,16 @@ class StatusGame:
 	var owner: WeakRef
 	var exported_during_repair: Array[int] = []
 
+
 	func _observe_export() -> void:
 		if owner != null:
 			exported_during_repair.append(owner.get_ref().replay().frame_count())
 
+
 	func load_state(saved_frame: int, reader: Reader) -> bool:
 		_observe_export()
 		return super.load_state(saved_frame, reader)
+
 
 	func simulate_frame(input_frame: int, inputs: Types.FrameInputs) -> bool:
 		_observe_export()

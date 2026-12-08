@@ -7,9 +7,18 @@ const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 const SnapshotStatus = preload("res://addons/fortress_rollback/core/snapshot_status.gd")
 const ACTION_KEYS: Dictionary = {
-	"loss": KEY_L, "latency": KEY_T, "reorder": KEY_O, "block": KEY_SPACE,
-	"desync": KEY_X, "delay_first": KEY_1, "delay_second": KEY_2, "reset": KEY_R, "pause": KEY_P, "step": KEY_N,
-	"suggest_first": KEY_F, "suggest_second": KEY_G
+	"loss": KEY_L,
+	"latency": KEY_T,
+	"reorder": KEY_O,
+	"block": KEY_SPACE,
+	"desync": KEY_X,
+	"delay_first": KEY_1,
+	"delay_second": KEY_2,
+	"reset": KEY_R,
+	"pause": KEY_P,
+	"step": KEY_N,
+	"suggest_first": KEY_F,
+	"suggest_second": KEY_G,
 }
 
 
@@ -54,9 +63,23 @@ func _key(scene: Node, action: String) -> void:
 
 
 func _state(game: Match) -> Array:
-	return [game.sessions[0], game.sessions[1], game.now_us, game.queued_packets(), game.sent, game.delivered, game.dropped,
-		game.drop_every, game.latency_ticks, game.reorder, game.is_partitioned, game.games[0].is_divergent,
-		game.sessions[0].input_delay(0), game.sessions[1].input_delay(1), game._held.duplicate()]
+	return [
+		game.sessions[0],
+		game.sessions[1],
+		game.now_us,
+		game.queued_packets(),
+		game.sent,
+		game.delivered,
+		game.dropped,
+		game.drop_every,
+		game.latency_ticks,
+		game.reorder,
+		game.is_partitioned,
+		game.games[0].is_divergent,
+		game.sessions[0].input_delay(0),
+		game.sessions[1].input_delay(1),
+		game._held.duplicate(),
+	]
 
 
 func _pointer_controls(context: RefCounted) -> void:
@@ -109,9 +132,12 @@ func _owned_controls(context: RefCounted) -> void:
 			var samples: Array[Driver.LocalInput] = [Driver.LocalInput.new(active, frame, PackedByteArray([2 if active == 0 else 8]))]
 			var observations: Array[int] = []
 			if phase == "notification":
-				game.sessions[active].step_completed.connect(func(_code: int, _before: int, _after: int) -> void:
-					observations.append(1)
-					_reject_actions(scene, context), CONNECT_ONE_SHOT)
+				game.sessions[active].step_completed.connect(
+					func(_code: int, _before: int, _after: int) -> void:
+						observations.append(1)
+						_reject_actions(scene, context),
+					CONNECT_ONE_SHOT,
+				)
 				context.equal(game.sessions[active].step(game.now_us, samples).code, Types.Code.OK, "outer driver completes after rejected scene controls")
 				context.equal(observations, [1], "actual shared completion guard exercised")
 			else:
@@ -245,8 +271,11 @@ func _focus_pause(context: RefCounted) -> void:
 	context.equal(scene._is_paused, false, "explicit resume restores packet service")
 	context.equal(game.now_us, before[2] + Match.TICK_US, "resume services one ordinary tick")
 	var scene_ref: WeakRef = weakref(scene)
-	game.sessions[0].step_completed.connect(func(_code: int, _before: int, _after: int) -> void:
-		scene_ref.get_ref().notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT), CONNECT_ONE_SHOT)
+	game.sessions[0].step_completed.connect(
+		func(_code: int, _before: int, _after: int) -> void:
+			scene_ref.get_ref().notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT),
+		CONNECT_ONE_SHOT,
+	)
 	scene._physics_process(0.0)
 	context.equal(game.failure, Match.I.Code.OK, "focus loss during completion preserves accepted composed work")
 	before = _state(game)

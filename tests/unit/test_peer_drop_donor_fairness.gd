@@ -2,7 +2,7 @@ extends "res://tests/unit/test_peer_drop_capacity.gd"
 
 # Value: protects=healthy survivors receive retained history under multi-link pressure; fails_when=first refused links exhaust every donor turn;
 # why_new=prior donor pressure cases have fewer destinations than the per-poll work budget; seam=none
-var _inventories: Dictionary = {}
+var _inventories: Dictionary = { }
 var _hold_inventories: bool = false
 var _omit_last: bool = false
 
@@ -50,7 +50,7 @@ func run_case(name: String, context: RefCounted) -> void:
 		if decoded.code == T.Code.OK and decoded.message.kind == T.Kind.DROP_BARRIER and decoded.message.stage == Drop.Stage.HISTORY:
 			plans += 1
 	context.equal(plans, 6, "all survivors accept the initial retained-history plan")
-	var destinations: Dictionary = {}
+	var destinations: Dictionary = { }
 	for turn: int in range(6):
 		if name == "healthy_donor_destination":
 			for index: int in range(4):
@@ -105,10 +105,13 @@ func _deliver(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary],
 		var decoded: T.Result = Codec.decode(packet.bytes, _limits(mesh.count))
 		if decoded.code == T.Code.OK:
 			if _omit_last and packet.from == 7 and packet.to == 5 and decoded.message.kind == T.Kind.INPUT \
-				and decoded.message.start_frame + decoded.message.frame_count - 1 > 7:
+					and decoded.message.start_frame + decoded.message.frame_count - 1 > 7:
 				continue
-			if _hold_inventories and packet.to == 0 and decoded.message.kind == T.Kind.DROP_BARRIER \
-				and decoded.message.phase == Drop.Phase.REPORT and decoded.message.stage == Drop.Stage.INVENTORY:
+			if (
+				_hold_inventories and packet.to == 0 and decoded.message.kind == T.Kind.DROP_BARRIER \
+						and decoded.message.phase == Drop.Phase.REPORT
+				and decoded.message.stage == Drop.Stage.INVENTORY
+			):
 				_inventories[packet.from] = packet.duplicate(true)
 				continue
 		accepted.append(packet)

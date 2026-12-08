@@ -17,8 +17,9 @@ class ReentrantGame:
 	var boundary: int = -1
 	var operation: String = ""
 	var attempts: int = 0
-	var observed: Dictionary = {}
-	var fixture: Dictionary = {}
+	var observed: Dictionary = { }
+	var fixture: Dictionary = { }
+
 
 	func attempt(kind: int) -> void:
 		if boundary != kind:
@@ -50,13 +51,16 @@ class ReentrantGame:
 			"result": result,
 		}
 
+
 	func save_state(frame: int, writer: RefCounted) -> Driver.SaveResult:
 		attempt(Types.Kind.SAVE)
 		return super.save_state(frame, writer)
 
+
 	func load_state(frame: int, reader: RefCounted) -> bool:
 		attempt(Types.Kind.LOAD)
 		return super.load_state(frame, reader)
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		attempt(Types.Kind.ADVANCE)
@@ -79,6 +83,7 @@ class SetupClient:
 	var observed_calls: int = 0
 	var nested: int = -1
 
+
 	func attempt(stage: String) -> void:
 		if stage != boundary:
 			return
@@ -93,9 +98,11 @@ class SetupClient:
 		else:
 			nested = target.freeze(self, null, PackedStringArray(), PackedByteArray())
 
+
 	func get_room_id() -> String:
 		attempt("room")
 		return Fixture.ROOM
+
 
 	func get_player_id() -> String:
 		attempt("player")
@@ -108,6 +115,7 @@ class SetupAdapter:
 	var cancel: bool
 	var armed: bool = false
 	var nested: int = -1
+
 
 	func status() -> Dictionary:
 		if armed:
@@ -125,6 +133,7 @@ class SetupDirect:
 	var callback: Callable
 	var owned_before_callback: bool = false
 
+
 	func configure(mesh: Object, membership: Membership, adapter: Adapter, peer: Peer, options: Options = null) -> int:
 		var code: int = super.configure(mesh, membership, adapter, peer, options)
 		if code == Code.OK and callback.is_valid():
@@ -137,6 +146,7 @@ class SetupRelay:
 	extends Match.Relay
 	var callback: Callable
 	var owned_before_callback: bool = false
+
 
 	func configure(client: Object, sdk_config: Object, protocol_info: Object, membership: Membership, adapter: Adapter, peer: Peer, options: Options = null) -> int:
 		var code: int = super.configure(client, sdk_config, protocol_info, membership, adapter, peer, options)
@@ -151,6 +161,7 @@ class SetupFallback:
 	var callback: Callable
 	var owned_before_callback: bool = false
 
+
 	func configure(direct: Direct, relay: Relay, membership: Membership, adapter: Adapter, peer: Peer, options: Options = null) -> int:
 		var code: int = super.configure(direct, relay, membership, adapter, peer, options)
 		if code == Code.OK and callback.is_valid():
@@ -163,6 +174,7 @@ class ReentrantCoordinator:
 	extends Fixture.IdleCoordinator
 	var actor: ReentrantGame
 
+
 	func poll(now_us: int, factory: Callable = Callable()) -> Result:
 		actor.attempt(Types.Kind.SAVE)
 		return super.poll(now_us, factory)
@@ -174,6 +186,7 @@ class ReentrantClient:
 	var operation: String
 	var accepted: int = -1
 	var armed: bool = true
+
 
 	func poll() -> void:
 		super.poll()
@@ -215,7 +228,7 @@ func run_case(name: String, context: RefCounted) -> void:
 		var target: Match = fixtures[0].driver
 		var game: ReentrantGame = ReentrantGame.new()
 		game.owner = weakref(target)
-		game.fixture = {"client": fixtures[0].client, "mesh": fixtures[0].mesh, "config": fixtures[0].config, "info": fixtures[0].info}
+		game.fixture = { "client": fixtures[0].client, "mesh": fixtures[0].mesh, "config": fixtures[0].config, "info": fixtures[0].info }
 		game.operation = operation
 		target.game = game
 		target.record_replay = true
@@ -243,7 +256,7 @@ func run_case(name: String, context: RefCounted) -> void:
 				func(_code: int, _before: int, _after: int) -> void:
 					game.boundary = Types.Kind.SAVE
 					game.attempt(Types.Kind.SAVE),
-				CONNECT_ONE_SHOT
+				CONNECT_ONE_SHOT,
 			)
 			target.tick(now, Simulation.RIGHT)
 		else:
@@ -348,10 +361,12 @@ func _transport_setup_controls(context: RefCounted) -> void:
 		adapter.cancel = cancel
 		target.adapter = adapter
 		context.equal(
-			target.freeze(client, mesh, PackedStringArray([Fixture.U, Fixture.V]), PackedByteArray([1, 2, 3, 4, 5, 6, 7, 8])), OK, "transport test freezes ordinary setup"
+			target.freeze(client, mesh, PackedStringArray([Fixture.U, Fixture.V]), PackedByteArray([1, 2, 3, 4, 5, 6, 7, 8])),
+			OK,
+			"transport test freezes ordinary setup",
 		)
 		var plan: Fixture.MembershipFixture.Plan = Fixture.MembershipFixture.Plan.new()
-		plan.data.peers = [{"player_id": Fixture.V, "initiate": true}]
+		plan.data.peers = [{ "player_id": Fixture.V, "initiate": true }]
 		client.session_plan.emit(plan)
 		var config: Fixture.RelayFixture.SDKConfig = Fixture.RelayFixture.SDKConfig.new()
 		config.max_buffered_bytes = 4096
@@ -404,7 +419,7 @@ func _transport_configure_controls(context: RefCounted) -> void:
 		mesh.transport = transport
 		context.equal(target.freeze(client, mesh, PackedStringArray([Fixture.U, Fixture.V]), PackedByteArray([1, 2, 3, 4, 5, 6, 7, 8])), OK, "configure callback fixture freezes")
 		var plan: Fixture.MembershipFixture.Plan = Fixture.MembershipFixture.Plan.new()
-		plan.data.peers = [{"player_id": Fixture.V, "initiate": true}]
+		plan.data.peers = [{ "player_id": Fixture.V, "initiate": true }]
 		client.session_plan.emit(plan)
 		var config: Fixture.RelayFixture.SDKConfig = Fixture.RelayFixture.SDKConfig.new()
 		config.max_buffered_bytes = 4096

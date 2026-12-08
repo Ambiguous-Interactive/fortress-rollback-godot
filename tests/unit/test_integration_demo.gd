@@ -12,10 +12,12 @@ class StopReplayGame:
 	var on_save: Callable
 	var on_advance: Callable
 
+
 	func save_state(saved_frame: int, writer: Game.Writer) -> Game.Driver.SaveResult:
 		if on_save.is_valid():
 			on_save.call()
 		return super.save_state(saved_frame, writer)
+
 
 	func simulate_frame(input_frame: int, inputs: Types.FrameInputs) -> bool:
 		if on_advance.is_valid():
@@ -494,7 +496,10 @@ func _stalled_inspection(context: RefCounted, scene: Node2D) -> void:
 			stalled_steps += 1
 			context.equal(scene._demo.loop.game.frame, frame, "stalled step does not invent a forward frame")
 		context.bytes_equal(
-			scene._demo.loop.game.canonical_bytes(), reference.loop.game.canonical_bytes(), reference.loop.game.frame, "stalled inspection matches ordinary canonical history"
+			scene._demo.loop.game.canonical_bytes(),
+			reference.loop.game.canonical_bytes(),
+			reference.loop.game.frame,
+			"stalled inspection matches ordinary canonical history",
 		)
 		context.equal(scene._demo.effects.recent_ids, reference.effects.recent_ids, "stalled inspection preserves confirmed effects")
 		scene._physics_process(1.0 / 60.0)
@@ -553,7 +558,8 @@ func _inspection_lifetimes(context: RefCounted, scene: Node2D) -> void:
 	context.equal(scene._code, Types.Code.DESYNC, "paused physics observes the first terminal cause")
 	context.equal(
 		scene._label.text.contains("STOPPED: %s (code %d, failure frame %d)" % [Types.reason_text(Types.Code.DESYNC), Types.Code.DESYNC, frame]),
-		true, "externally stopped match identifies its exact cause"
+		true,
+		"externally stopped match identifies its exact cause",
 	)
 	context.equal(scene._label.text.contains("state checksum mismatch"), true, "stopped match names its cause in plain language")
 	context.equal(scene._label.text.contains("PAUSED"), false, "terminated match does not claim resumable pause")

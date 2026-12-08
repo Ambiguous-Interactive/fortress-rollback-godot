@@ -14,6 +14,7 @@ class Game:
 	var pending: int = 0
 	var total: int = 0
 
+
 	func bytes() -> PackedByteArray:
 		var state: PackedByteArray = PackedByteArray()
 		state.resize(16)
@@ -23,6 +24,7 @@ class Game:
 		state.encode_u32(12, total)
 		return state
 
+
 	func restore(state: PackedByteArray, omit_rng: bool = false, omit_pending: bool = false) -> void:
 		frame = state.decode_u32(0)
 		if not omit_rng:
@@ -30,6 +32,7 @@ class Game:
 		if not omit_pending:
 			pending = state.decode_u32(8)
 		total = state.decode_u32(12)
+
 
 	func simulate(values: PackedByteArray) -> void:
 		rng = (rng * 1664525 + 1013904223) & 4294967295
@@ -288,7 +291,7 @@ func _consume(
 	omit_rng: bool = false,
 	omit_pending: bool = false,
 	expected: Array[PackedByteArray] = [],
-	confirmed: int = -1
+	confirmed: int = -1,
 ) -> void:
 	context.equal(batch != null, true, "available batch")
 	if batch == null:

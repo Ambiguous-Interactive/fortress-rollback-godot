@@ -103,12 +103,20 @@ class Client:
 	var room: String = LOCAL
 	var connected_state: bool = true
 	var authenticated_state: bool = true
+
+
 	func get_player_id() -> String:
 		return player
+
+
 	func get_room_id() -> String:
 		return room
+
+
 	func is_connected_to_server() -> bool:
 		return connected_state
+
+
 	func is_authenticated() -> bool:
 		return authenticated_state
 
@@ -117,14 +125,20 @@ class MeshStub:
 	extends Node
 	var client: Client = null
 	var opened: PackedStringArray = PackedStringArray()
+
+
 	func attach(value: Client) -> Error:
 		client = value
 		client.new_peer.connect(_open)
 		return OK
+
+
 	func detach() -> void:
 		if client != null and client.new_peer.is_connected(_open):
 			client.new_peer.disconnect(_open)
 		client = null
+
+
 	func _open(uuid: String, _initiate: bool) -> void:
 		if client != null:
 			opened.append(uuid)
@@ -132,6 +146,8 @@ class MeshStub:
 
 class Plan:
 	extends RefCounted
-	var data: Dictionary = {"generation": LOCAL, "topology": "mesh", "transport": "webrtc", "fallback": "relay", "peers": [{"player_id": REMOTE, "initiate": false}]}
+	var data: Dictionary = { "generation": LOCAL, "topology": "mesh", "transport": "webrtc", "fallback": "relay", "peers": [{ "player_id": REMOTE, "initiate": false }] }
+
+
 	func to_dict() -> Dictionary:
 		return data.duplicate(true)

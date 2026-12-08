@@ -10,11 +10,12 @@ const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd
 
 class Sink:
 	extends RefCounted
-	var frames: Dictionary = {}
+	var frames: Dictionary = { }
 	var fail_frame: int = -1
 	var calls: int = 0
 	var endpoint: E = null
 	var reentry: Array[int] = []
+
 
 	func accept(frame: int, data: PackedByteArray) -> int:
 		calls += 1
@@ -33,23 +34,47 @@ class Sink:
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["loss_ack", "input_gap_regressions", "delayed_start", "reference_skip", "retry", "validation",
-		"retention", "capacity", "ownership", "status_nudge", "status_nudge_transitions"])
+	return PackedStringArray(
+		[
+			"loss_ack",
+			"input_gap_regressions",
+			"delayed_start",
+			"reference_skip",
+			"retry",
+			"validation",
+			"retention",
+			"capacity",
+			"ownership",
+			"status_nudge",
+			"status_nudge_transitions",
+		]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
 	match name:
-		"loss_ack": _loss_ack(context)
-		"input_gap_regressions": _input_gap_regressions(context)
-		"delayed_start": _delayed_start(context)
-		"reference_skip": _reference_skip(context)
-		"retry": _retry(context)
-		"validation": _validation(context)
-		"retention": _retention(context)
-		"capacity": _capacity(context)
-		"ownership": _ownership(context)
-		"status_nudge": _status_nudge(context)
-		"status_nudge_transitions": _status_nudge_transitions(context)
+		"loss_ack":
+			_loss_ack(context)
+		"input_gap_regressions":
+			_input_gap_regressions(context)
+		"delayed_start":
+			_delayed_start(context)
+		"reference_skip":
+			_reference_skip(context)
+		"retry":
+			_retry(context)
+		"validation":
+			_validation(context)
+		"retention":
+			_retention(context)
+		"capacity":
+			_capacity(context)
+		"ownership":
+			_ownership(context)
+		"status_nudge":
+			_status_nudge(context)
+		"status_nudge_transitions":
+			_status_nudge_transitions(context)
 	context.finish()
 
 
@@ -84,8 +109,15 @@ func _statuses(count: int = 2, last_frame: int = -1) -> Array[T.Status]:
 	return result
 
 
-func _ready(sink: Sink, options: I.Options = null, roster: Array[PackedByteArray] = [], delay: int = 0,
-		max_packet: int = 65536, remote_packet: int = 65536, remote_delay: int = -1) -> E:
+func _ready(
+	sink: Sink,
+	options: I.Options = null,
+	roster: Array[PackedByteArray] = [],
+	delay: int = 0,
+	max_packet: int = 65536,
+	remote_packet: int = 65536,
+	remote_delay: int = -1,
+) -> E:
 	var endpoint: E = E.new()
 	var handshake_options: H.Options = H.Options.new()
 	handshake_options.roundtrips = 1
@@ -152,11 +184,11 @@ func _loss_ack(context: RefCounted) -> void:
 	context.equal(endpoint.receive(_ack_packet(0), _id(2), 7), I.Code.OK, "stale ACK")
 	context.equal(endpoint.status().last_acked_frame, 1, "stale ACK cannot rewind")
 	context.equal(endpoint.receive(_encode(_input(1, PackedByteArray([8]))), _id(2), 8), I.Code.OK, "initial gap ignored")
-	context.equal(sink.frames, {}, "gap never reaches sink")
+	context.equal(sink.frames, { }, "gap never reaches sink")
 	context.equal(_decoded(endpoint.drain_outbox()[0]).ack_frame, -1, "gap reACKs contiguous floor")
 	var bytes: PackedByteArray = _encode(_input(0, PackedByteArray([7, 8]), 2))
 	context.equal(endpoint.receive(bytes, _id(2), 9), I.Code.OK, "complete missing prefix")
-	context.equal(sink.frames, {0: PackedByteArray([7]), 1: PackedByteArray([8])}, "retain each frame before ack")
+	context.equal(sink.frames, { 0: PackedByteArray([7]), 1: PackedByteArray([8]) }, "retain each frame before ack")
 	context.equal(endpoint.status().pending_frames, 0, "valid piggyback inclusive ACK")
 	context.equal(_decoded(endpoint.drain_outbox()[0]).ack_frame, 1, "advertise retained prefix")
 	context.equal(endpoint.receive(bytes, _id(2), 10), I.Code.OK, "lost ACK repaired by duplicate")
@@ -194,7 +226,7 @@ func _input_gap_regressions(context: RefCounted) -> void:
 	context.equal(retained.received.get(16), PackedByteArray([16]), "the endpoint owns the exact next frame")
 	context.equal(retained.received.has(17), false, "accepting the next frame does not stage the rejected jump")
 	context.equal(retained.last_received_frame, 16, "only the next frame advances the frontier")
-	context.equal(endpoint.drain_events(), [{"kind": "inputs_received", "start_frame": 16, "frame_count": 1}], "one contiguous input event")
+	context.equal(endpoint.drain_events(), [{ "kind": "inputs_received", "start_frame": 16, "frame_count": 1 }], "one contiguous input event")
 	context.equal(_decoded(endpoint.drain_outbox()[0]).ack_frame, 16, "cumulative ACK includes the retained next frame")
 	context.state(16, JSON.stringify(endpoint.status()).to_utf8_buffer())
 
@@ -205,7 +237,7 @@ func _delayed_start(context: RefCounted) -> void:
 	var sink: Sink = Sink.new()
 	var endpoint: E = _ready(sink, null, [], 0, 65536, 65536, 2)
 	context.equal(endpoint.receive(_encode(_input(2, PackedByteArray([9]))), _id(2), 2), I.Code.OK, "peer's declared delay starts its stream")
-	context.equal(sink.frames, {2: PackedByteArray([9])}, "late-start row retained")
+	context.equal(sink.frames, { 2: PackedByteArray([9]) }, "late-start row retained")
 	context.equal(_decoded(endpoint.drain_outbox()[0]).ack_frame, 2, "cumulative ACK covers the delayed start")
 	context.equal(endpoint.receive(_encode(_input(1, PackedByteArray([8]))), _id(2), 3), I.Code.OK, "a row below the bound start stays stale")
 	context.equal(sink.frames.size(), 1, "no row below the declared start")
@@ -224,15 +256,15 @@ func _reference_skip(context: RefCounted) -> void:
 	endpoint.submit(0, PackedByteArray([3]), _statuses(), 2)
 	context.equal(_decoded(endpoint.drain_outbox()[0]).ack_frame, -1, "pending row awaits acknowledgement")
 	context.equal(endpoint.receive(_encode(_input(1, PackedByteArray([9]))), _id(2), 3), I.Code.OK, "declared delay starts the stream")
-	context.equal(sink.frames, {1: PackedByteArray([9])}, "first flight stages its row")
+	context.equal(sink.frames, { 1: PackedByteArray([9]) }, "first flight stages its row")
 	context.equal(_decoded(endpoint.drain_outbox()[0]).ack_frame, 1, "ack covers the staged row")
 	context.equal(endpoint.receive(_encode(_input(1, PackedByteArray([9, 10]), 0)), _id(2), 4), I.Code.OK, "flight against a missing reference accepted")
-	context.equal(sink.frames, {1: PackedByteArray([9])}, "frame 2 never stages past its missing reference")
+	context.equal(sink.frames, { 1: PackedByteArray([9]) }, "frame 2 never stages past its missing reference")
 	context.equal(_decoded(endpoint.drain_outbox()[0]).ack_frame, 1, "reference skip reACKs the high-water")
 	context.equal(endpoint.status().pending_frames, 0, "piggyback ACK consumed without staging")
 	context.equal(endpoint.status().last_received_frame, 1, "high-water unchanged")
 	context.equal(endpoint.receive(_encode(_input(2, PackedByteArray([10]))), _id(2), 5), I.Code.OK, "flight against the held reference decodes")
-	context.equal(sink.frames, {1: PackedByteArray([9]), 2: PackedByteArray([10])}, "row past a held reference stages")
+	context.equal(sink.frames, { 1: PackedByteArray([9]), 2: PackedByteArray([10]) }, "row past a held reference stages")
 	context.equal(_decoded(endpoint.drain_outbox()[0]).ack_frame, 2, "ack covers the newly staged row")
 	context.state(0, JSON.stringify(endpoint.status()).to_utf8_buffer())
 
@@ -311,7 +343,7 @@ func _retention(context: RefCounted) -> void:
 	context.equal(endpoint.status().last_received_frame, 0, "only accepted prefix retained")
 	context.equal(endpoint.status().last_acked_frame, -1, "piggyback ACK never consumes on sink refusal")
 	context.equal(endpoint.drain_outbox().size(), 0, "never ACK unretained frame")
-	context.equal(endpoint.drain_events()[0], {"kind": "input_failed", "frame": 1}, "failure has frame")
+	context.equal(endpoint.drain_events()[0], { "kind": "input_failed", "frame": 1 }, "failure has frame")
 	context.equal(sink.reentry, [9, 9, 9, 9, 9, 0, 9, 9, 9, 9, 9, 0], "all mutation reentry guarded through callback")
 	context.equal(endpoint.poll(4), I.Code.TERMINATED, "terminal cannot retry")
 	context.equal(endpoint.submit(1, PackedByteArray([3]), _statuses(), 4), I.Code.TERMINATED, "terminal cannot submit")
@@ -338,7 +370,7 @@ func _capacity(context: RefCounted) -> void:
 	context.equal(endpoint.submit(1, PackedByteArray([4]), _statuses(), 3), I.Code.BACKPRESSURE, "publication capacity")
 	context.equal(endpoint.status(), before, "failed submit never retains partial frame")
 	context.equal(endpoint.receive(_encode(_input(0, PackedByteArray([7]), 0)), _id(2), 3), I.Code.BACKPRESSURE, "ACK publication reserved before sink")
-	context.equal(sink.frames, {}, "capacity prevents irreversible sink")
+	context.equal(sink.frames, { }, "capacity prevents irreversible sink")
 	context.equal(endpoint.status(), before, "capacity preserves piggyback ACK")
 	endpoint.drain_outbox()
 	context.equal(endpoint.submit(1, PackedByteArray([4]), _statuses(), 3), I.Code.OK, "drain recovers")
@@ -416,7 +448,7 @@ func _ownership(context: RefCounted) -> void:
 	context.equal(endpoint.status().peer_statuses[0].last_frame, -1, "outgoing statuses never fabricate peer observations")
 	var remote: T.Message = _input(0, PackedByteArray([7, 8, 9, 10]), -1, PackedByteArray([1, 3]), 4)
 	context.equal(endpoint.receive(_encode(remote, 4), _id(2), 3), I.Code.OK, "multi-remote batch retained")
-	context.equal(sink.frames, {0: PackedByteArray([7, 8]), 1: PackedByteArray([9, 10])}, "remote packed slot bytes")
+	context.equal(sink.frames, { 0: PackedByteArray([7, 8]), 1: PackedByteArray([9, 10]) }, "remote packed slot bytes")
 	var status: Dictionary = endpoint.status()
 	status.pending[0].fill(99)
 	status.received[1].fill(99)
@@ -533,8 +565,11 @@ func _status_nudge_transitions(context: RefCounted) -> void:
 	if packets.size() == 1:
 		context.equal(_decoded(packets[0]).data, PackedByteArray([7]), "original acknowledged bytes survive collision")
 		context.equal(_decoded(packets[0]).statuses[1].last_frame, 0, "carrier publishes current gossip")
-	context.equal(endpoint.drain_transitions(), [{"action": "status_nudge", "disposition": "sent", "last_received_frame": -1,
-		"last_acked_frame": 0, "pending_frames": 0}], "one complete nudge transition")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "status_nudge", "disposition": "sent", "last_received_frame": -1, "last_acked_frame": 0, "pending_frames": 0 }],
+		"one complete nudge transition",
+	)
 	context.equal(endpoint.status().last_input_progress_us, 200010, "idle retry clock still advances")
 	context.equal(endpoint.status().last_nudge_us, 200010, "nudge clock commits")
 	context.equal(endpoint.status().last_input_send_us, 9, "nudge preserves ordinary input send clock")
@@ -556,8 +591,11 @@ func _status_nudge_transitions(context: RefCounted) -> void:
 	context.equal(endpoint.drain_transitions().size(), 1, "repeated nudge remains one transition")
 	context.equal(endpoint.poll(600012, null, statuses), I.Code.OK, "ordinary idle retry remains available")
 	context.equal(endpoint.drain_outbox().size(), 0, "disabled nudge sends no input")
-	context.equal(endpoint.drain_transitions(), [{"action": "retry", "disposition": "empty", "last_received_frame": -1,
-		"last_acked_frame": 0, "pending_frames": 0}], "ordinary idle retry observation is unchanged")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "retry", "disposition": "empty", "last_received_frame": -1, "last_acked_frame": 0, "pending_frames": 0 }],
+		"ordinary idle retry observation is unchanged",
+	)
 	context.equal(endpoint.submit(1, PackedByteArray([8]), statuses, 600013), I.Code.OK, "pending traffic replaces nudge")
 	endpoint.drain_outbox()
 	endpoint.drain_transitions()
@@ -566,6 +604,9 @@ func _status_nudge_transitions(context: RefCounted) -> void:
 	context.equal(packets.size(), 1, "ordinary pending retry publishes one packet")
 	if packets.size() == 1:
 		context.equal(_decoded(packets[0]).start_frame, 1, "pending retry uses unacknowledged input")
-	context.equal(endpoint.drain_transitions(), [{"action": "retry", "disposition": "sent", "last_received_frame": -1,
-		"last_acked_frame": 0, "pending_frames": 1}], "ordinary pending retry observation is unchanged")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "retry", "disposition": "sent", "last_received_frame": -1, "last_acked_frame": 0, "pending_frames": 1 }],
+		"ordinary pending retry observation is unchanged",
+	)
 	context.state(0, JSON.stringify(endpoint.status()).to_utf8_buffer())

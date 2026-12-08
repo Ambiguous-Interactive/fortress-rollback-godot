@@ -45,7 +45,7 @@ func _initialize() -> void:
 		if not ok or frame != step + 1:
 			quit(1)
 			return
-	print("BENCH ", JSON.stringify({"state": state.hex_encode(), "trace": trace, "ticks": ticks, "copies": copies}))
+	print("BENCH ", JSON.stringify({ "state": state.hex_encode(), "trace": trace, "ticks": ticks, "copies": copies }))
 	quit()
 
 

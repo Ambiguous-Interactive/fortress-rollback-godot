@@ -20,6 +20,7 @@ class CaptureGame:
 	var observations: PackedInt32Array = PackedInt32Array()
 	var writer_view: RefCounted
 
+
 	func save_state(frame: int, writer: RefCounted) -> Driver.SaveResult:
 		writer_view = writer
 		var saved: Driver.SaveResult = super.save_state(frame, writer)
@@ -77,7 +78,10 @@ func _capture_final(context: RefCounted) -> void:
 		var before: Dictionary = peer.network_status()
 		mesh.games[index].requests.clear()
 		var notices: Array[int] = []
-		peer.step_completed.connect(func(code: int, _before: int, _after: int) -> void: notices.append(code))
+		peer.step_completed.connect(
+			func(code: int, _before: int, _after: int) -> void:
+				notices.append(code),
+		)
 		var captured: Driver.StepResult = peer.call("capture_replay_boundary")
 		context.equal(captured.code, Types.Code.OK, "capture encoded peer's finalized boundary")
 		context.equal(captured.frame_before, 3, "capture begins at final frame")
@@ -118,7 +122,7 @@ func _capture_guards(context: RefCounted) -> void:
 	other.step_completed.connect(
 		func(_code: int, _before: int, _after: int) -> void:
 			guarded.append(peer_ref.get_ref().capture_replay_boundary().code)
-			guarded.append(peer_ref.get_ref()._core.begin_capture_replay_boundary().code)
+			guarded.append(peer_ref.get_ref()._core.begin_capture_replay_boundary().code),
 	)
 	context.equal(other.capture_replay_boundary().code, Types.Code.OK, "separate driver owns its completion notification")
 	context.equal(guarded, PackedInt32Array([Types.Code.BUSY, Types.Code.BUSY]), "peer capture cannot clear another facade's notification guard")
@@ -148,7 +152,7 @@ func _capture_callbacks(context: RefCounted) -> void:
 		peer.step_completed.connect(
 			func(_code: int, _before: int, _after: int) -> void:
 				notices.append(peer_ref.get_ref().capture_replay_boundary().code)
-				notices.append(peer_ref.get_ref()._core.begin_capture_replay_boundary().code)
+				notices.append(peer_ref.get_ref()._core.begin_capture_replay_boundary().code),
 		)
 		var captured: Driver.StepResult = peer.capture_replay_boundary()
 		context.equal(game.writer_view.status(), SnapshotStatus.Code.EXPIRED_VIEW, "capture writer expires after every callback outcome")
@@ -156,7 +160,9 @@ func _capture_callbacks(context: RefCounted) -> void:
 		if action == "guard":
 			context.equal(captured.code, Types.Code.OK, "empty finalized prefix can capture")
 			context.equal(
-				game.observations, PackedInt32Array([Types.Code.BUSY, Types.Code.BUSY, I.Code.BUSY, I.Code.BUSY, Types.Code.BUSY]), "callbacks cannot mutate capture owner"
+				game.observations,
+				PackedInt32Array([Types.Code.BUSY, Types.Code.BUSY, I.Code.BUSY, I.Code.BUSY, Types.Code.BUSY]),
+				"callbacks cannot mutate capture owner",
 			)
 			context.equal(peer.replay().checksum(0), game.game.checksum().hex_decode(), "empty capture binds initial state")
 			context.equal(peer.close(1), I.Code.OK, "close works after capture guards release")

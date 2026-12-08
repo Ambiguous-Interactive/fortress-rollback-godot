@@ -17,7 +17,7 @@ static func decode(trace: Dictionary, players: int, width: int, snapshot_bytes: 
 		return rows
 	var previous: int = -1
 	var payload: int = 0
-	for item: Variant in source:  # Captured JSON is untrusted until each field is checked.
+	for item: Variant in source: # Captured JSON is untrusted until each field is checked.
 		if not item is Dictionary or not integer(item.get("frame"), 0, 2147483647) or not item.get("state_available") is bool:
 			return []
 		var frame: int = int(item.frame)
@@ -47,12 +47,13 @@ static func decode(trace: Dictionary, players: int, width: int, snapshot_bytes: 
 			statuses.append(int(input.status))
 		var state: PackedByteArray = item.state.hex_decode()
 		var checksum: PackedByteArray = item.checksum.hex_decode()
-		rows.append({"frame": frame, "state": state, "state_available": item.state_available, "checksum": checksum, "inputs": decoded, "statuses": statuses})
+		rows.append({ "frame": frame, "state": state, "state_available": item.state_available, "checksum": checksum, "inputs": decoded, "statuses": statuses })
 		previous = frame
 	if not rows[0].state_available:
 		return []
 	# One restored boundary alone cannot establish a reproduced transition.
-	var later_state: Callable = func(row: Dictionary) -> bool: return row.frame > rows[0].frame and row.state_available
+	var later_state: Callable = func(row: Dictionary) -> bool:
+		return row.frame > rows[0].frame and row.state_available
 	if rows.size() < 2 or not rows.any(later_state):
 		return []
 	return rows

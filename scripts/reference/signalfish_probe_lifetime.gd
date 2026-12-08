@@ -17,32 +17,43 @@ func check() -> bool:
 			return false
 		var packet: Peer.Packet = fixture.peers[1].drain_outbox()[0]
 		var framed: PackedByteArray = Envelope.encode(fixture.session, fixture.uuids[1], fixture.uuids[0], packet.bytes)
-		var wire: Dictionary = Msgpack.encode({"from_player": fixture.uuids[1].replace("-", "").hex_decode(), "encoding": "message_pack",
-			"payload": framed, "seq": 1, "epoch": 7})
+		var wire: Dictionary = Msgpack.encode(
+			{ "from_player": fixture.uuids[1].replace("-", "").hex_decode(), "encoding": "message_pack", "payload": framed, "seq": 1, "epoch": 7 }
+		)
 		fixture.wires[0].packet_received.emit(wire.bytes, false)
 		var ok: bool = fixture.relays[0].status().received_packets == 1
 		match kind:
 			"authentication":
-				fixture.wires[0].event("AuthenticationError", {"error": "room authentication failed", "error_code": "UNAUTHORIZED"})
+				fixture.wires[0].event("AuthenticationError", { "error": "room authentication failed", "error_code": "UNAUTHORIZED" })
 				ok = ok and not fixture.clients[0].is_authenticated() and fixture.clients[0].get_room_id().is_empty()
 			"connection":
 				fixture.wires[0].failed.emit("connection lost")
 				ok = ok and not fixture.clients[0].is_connected_to_server()
 			"reconnection":
-				fixture.wires[0].event("ReconnectionFailed", {"reason": "expired", "error_code": "RECONNECTION_EXPIRED"})
+				fixture.wires[0].event("ReconnectionFailed", { "reason": "expired", "error_code": "RECONNECTION_EXPIRED" })
 				ok = ok and not fixture.clients[0].is_connected_to_server()
 			"remote_reconnection":
-				fixture.wires[0].event("PlayerReconnected", {"player_id": fixture.uuids[1], "epoch": 8})
+				fixture.wires[0].event("PlayerReconnected", { "player_id": fixture.uuids[1], "epoch": 8 })
 			"spectator":
-				fixture.wires[0].event("SpectatorJoined", {"room_id": fixture.uuids[1], "room_code": "VIEW", "spectator_id": fixture.uuids[0],
-					"game_name": "relay", "current_players": [], "current_spectators": [], "lobby_state": "finalized"})
+				fixture.wires[0].event(
+					"SpectatorJoined",
+					{
+						"room_id": fixture.uuids[1],
+						"room_code": "VIEW",
+						"spectator_id": fixture.uuids[0],
+						"game_name": "relay",
+						"current_players": [],
+						"current_spectators": [],
+						"lobby_state": "finalized",
+					},
+				)
 				ok = ok and fixture.clients[0].get_room_id() == fixture.uuids[1]
 			"close":
 				fixture.wires[0].delay_close = true
 				fixture.clients[0].close()
 				ok = ok and not fixture.clients[0].is_connected_to_server()
 			"operation":
-				fixture.wires[0].event("RoomJoinFailed", {"reason": "invalid room", "error_code": "INVALID_ROOM_CODE"})
+				fixture.wires[0].event("RoomJoinFailed", { "reason": "invalid room", "error_code": "INVALID_ROOM_CODE" })
 		var result: Relay.Result = fixture.relays[0].poll(0)
 		if kind == "operation":
 			ok = ok and fixture.adapters[0].status().route == "relay" and result.code == Relay.Code.OK and result.received == 1 and result.peer_code == 0

@@ -118,8 +118,7 @@ func _freeze_room(client: Object, mesh: Object, roster: PackedStringArray, incar
 	return code
 
 
-func _freeze(client: Object, mesh: Object, roster: PackedStringArray, incarnation: PackedByteArray, revision: int, native_name: String,
-		follow_replans: bool) -> Error:
+func _freeze(client: Object, mesh: Object, roster: PackedStringArray, incarnation: PackedByteArray, revision: int, native_name: String, follow_replans: bool) -> Error:
 	if game.x.size() != roster.size():
 		return ERR_INVALID_DATA
 	var room: String = client.call("get_room_id")
@@ -213,7 +212,7 @@ func _start_transport(client: Object, mesh: Object, sdk_config: Object, info: Ob
 		fallback_options.direct_silence_us = WIDE_MESH_SILENCE_US if wide_mesh else DIRECT_SILENCE_US
 		fallback_options.probe_silent_channels = true
 		var code: int = fallback.configure_replanning_with_options(direct, relay, membership, adapter, peer, mesh, options, fallback_options) if _follow_replans \
-			else fallback.configure(direct, relay, membership, adapter, peer, fallback_options)
+				else fallback.configure(direct, relay, membership, adapter, peer, fallback_options)
 		if code != Fallback.Code.OK:
 			return ERR_UNAVAILABLE
 	if revision != _revision:
@@ -467,7 +466,9 @@ func _finish_replay_boundary(now_us: int) -> void:
 		has_recorded_replay = has_recorded_replay or replay_captured or (peer.replay() != null and peer.replay().frame_count() > 0)
 	if peer.status().lifecycle == Types.Lifecycle.TERMINATED:
 		failure = "Final replay state could not be captured: %s (code %d). Download the available replay before leaving." % [
-			Types.reason_text(peer.status().reason), peer.status().reason]
+			Types.reason_text(peer.status().reason),
+			peer.status().reason,
+		]
 	if failure.is_empty():
 		_service(now_us)
 

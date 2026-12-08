@@ -36,7 +36,7 @@ func _initialize() -> void:
 	checks += 1
 	if dropped.game.frame != 1 or dropped.requests.size() != 1 or dropped.requests[0].inputs[1].status != "disconnected":
 		failures.append("disconnected callback evidence missing")
-	print("FORTRESS_P2P_GAME_CONTROL " + JSON.stringify({"complete": true, "passed": failures.is_empty(), "checks": checks, "failures": failures}))
+	print("FORTRESS_P2P_GAME_CONTROL " + JSON.stringify({ "complete": true, "passed": failures.is_empty(), "checks": checks, "failures": failures }))
 	quit(0 if failures.is_empty() else 1)
 
 

@@ -6,7 +6,7 @@ const MAX_FRAME: int = 2147483647
 
 
 static func capture(core: RefCounted, slots: PackedInt32Array) -> Dictionary:
-	var receipts: Dictionary = {}
+	var receipts: Dictionary = { }
 	for slot: int in slots:
 		var retained: PackedInt64Array = core.retained_input_range(slot)
 		receipts[slot] = Vector2i(-1, -1) if retained.is_empty() else Vector2i(retained[0], retained[1])
@@ -29,16 +29,16 @@ static func encode(receipts: Dictionary, slots: PackedInt32Array) -> PackedByteA
 
 static func decode(bytes: PackedByteArray, slots: PackedInt32Array, capacity: int) -> Dictionary:
 	if bytes.size() != 2 + slots.size() * 9 or bytes[0] != VERSION or bytes[1] != slots.size():
-		return {}
-	var receipts: Dictionary = {}
+		return { }
+	var receipts: Dictionary = { }
 	for index: int in slots.size():
 		var offset: int = 2 + index * 9
 		if bytes[offset] != slots[index]:
-			return {}
+			return { }
 		var first: int = bytes.decode_s32(offset + 1)
 		var through: int = bytes.decode_s32(offset + 5)
 		if not (first == -1 and through == -1) and (first < 0 or through < first or through > MAX_FRAME or through - first > capacity):
-			return {}
+			return { }
 		receipts[slots[index]] = Vector2i(first, through)
 	return receipts
 

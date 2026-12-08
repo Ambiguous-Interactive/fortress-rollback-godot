@@ -18,6 +18,7 @@ class InvalidSaveGame:
 	func save_state(_frame: int, _writer: RefCounted) -> Variant:
 		return true
 
+
 	func simulate_frame(_frame: int, _inputs: Types.FrameInputs) -> bool:
 		return true
 
@@ -40,7 +41,7 @@ func cases() -> PackedStringArray:
 			"paused_validation",
 			"frame_submit",
 			"repeat_playback",
-			"repeat_selection"
+			"repeat_selection",
 		]
 	)
 
@@ -110,7 +111,7 @@ func _input_inspection(context: RefCounted) -> void:
 			"Up+Down",
 			"Left+Up+Down",
 			"Right+Up+Down",
-			"Left+Right+Up+Down"
+			"Left+Right+Up+Down",
 		]
 	)
 	for buttons: int in 16:
@@ -1095,7 +1096,12 @@ func _repeat_final_boundary(context: RefCounted, node: Node2D) -> void:
 					var reference: Simulation = Simulation.new()
 					for frame: int in node.viewer.current_frame():
 						reference.simulate_frame(frame, source.inputs(frame))
-					context.bytes_equal(node.viewer.game.canonical_bytes(), reference.canonical_bytes(), node.viewer.current_frame(), "resumed lap preserves original canonical history")
+					context.bytes_equal(
+						node.viewer.game.canonical_bytes(),
+						reference.canonical_bytes(),
+						node.viewer.current_frame(),
+						"resumed lap preserves original canonical history",
+					)
 					context.equal(node.viewer.has_failure(), false, "healthy repeat preserves validation")
 	node.viewer.open_bytes(source.to_bytes())
 	node.viewer.set_repeat_playback(true)

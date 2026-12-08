@@ -8,7 +8,7 @@ var _match: Match = Match.new()
 var _label: Label
 var _delay_result: String = ""
 var _controls: VBoxContainer
-var _actions: Dictionary = {}
+var _actions: Dictionary = { }
 var _is_paused: bool = false
 
 
@@ -24,7 +24,7 @@ func _ready() -> void:
 	for row: PackedStringArray in [
 		PackedStringArray(["loss", "latency", "reorder", "block", "desync"]),
 		PackedStringArray(["delay_first", "delay_second", "pause", "step", "reset"]),
-		PackedStringArray(["suggest_first", "suggest_second"])
+		PackedStringArray(["suggest_first", "suggest_second"]),
 	]:
 		var container: HBoxContainer = HBoxContainer.new()
 		container.add_theme_constant_override("separation", 8)
@@ -81,8 +81,16 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		_apply_action("delay_first" if number_key == KEY_1 else "delay_second")
 	else:
 		var actions: Dictionary = {
-			KEY_R: "reset", KEY_L: "loss", KEY_T: "latency", KEY_O: "reorder", KEY_SPACE: "block",
-			KEY_X: "desync", KEY_P: "pause", KEY_N: "step", KEY_F: "suggest_first", KEY_G: "suggest_second"
+			KEY_R: "reset",
+			KEY_L: "loss",
+			KEY_T: "latency",
+			KEY_O: "reorder",
+			KEY_SPACE: "block",
+			KEY_X: "desync",
+			KEY_P: "pause",
+			KEY_N: "step",
+			KEY_F: "suggest_first",
+			KEY_G: "suggest_second",
 		}
 		if actions.has(event.keycode):
 			_apply_action(actions[event.keycode])
@@ -158,8 +166,10 @@ func _can_change_delay() -> bool:
 
 
 func _buttons(left: Key, right: Key, up: Key, down: Key) -> int:
-	return (int(Input.is_physical_key_pressed(left)) * Simulation.LEFT + int(Input.is_physical_key_pressed(right)) * Simulation.RIGHT
-		+ int(Input.is_physical_key_pressed(up)) * Simulation.UP + int(Input.is_physical_key_pressed(down)) * Simulation.DOWN)
+	return (
+		int(Input.is_physical_key_pressed(left)) * Simulation.LEFT + int(Input.is_physical_key_pressed(right)) * Simulation.RIGHT
+		+ int(Input.is_physical_key_pressed(up)) * Simulation.UP + int(Input.is_physical_key_pressed(down)) * Simulation.DOWN
+	)
 
 
 func _update_label() -> void:
@@ -189,13 +199,22 @@ func _update_label() -> void:
 			button.disabled = not _can_change_delay()
 		else:
 			button.disabled = not _can_configure_faults() or (action == "step" and not _is_paused)
-	_label.text = ("Two peer sessions | actual encoded bytes in this process | failure: %s\n"
-		+ "WASD: player 1 | Arrows: player 2 | R: reset | Space: block packets | X: wrong game rules\n"
-		+ "L: loss (%s) | T: latency (%d ticks) | O: reorder (%s) | blocked: %s%s%s\n"
-		+ "Sent %d | Dropped %d | Delivered %d | Queued %d / 256") % [
-		_endpoint_failure_text(_match.failure), str(_match.drop_every > 0), _match.latency_ticks, str(_match.reorder), str(_match.is_partitioned),
-		" | 1/2: raise peer input delay" if _can_change_delay() else "", _delay_result,
-		_match.sent, _match.dropped, _match.delivered, _match.queued_packets()]
+	_label.text = (
+		"Two peer sessions | actual encoded bytes in this process | failure: %s\n" + "WASD: player 1 | Arrows: player 2 | R: reset | Space: block packets | X: wrong game rules\n"
+		+ "L: loss (%s) | T: latency (%d ticks) | O: reorder (%s) | blocked: %s%s%s\n" + "Sent %d | Dropped %d | Delivered %d | Queued %d / 256"
+	) % [
+		_endpoint_failure_text(_match.failure),
+		str(_match.drop_every > 0),
+		_match.latency_ticks,
+		str(_match.reorder),
+		str(_match.is_partitioned),
+		" | 1/2: raise peer input delay" if _can_change_delay() else "",
+		_delay_result,
+		_match.sent,
+		_match.dropped,
+		_match.delivered,
+		_match.queued_packets(),
+	]
 	_label.text += "\nP: pause/resume | N: service one tick | " + ("PAUSED" if _is_paused else "RUNNING")
 	if _match._has_operation_guard():
 		_label.text += " | WAITING FOR ACTIVE WORK"
@@ -204,11 +223,23 @@ func _update_label() -> void:
 		var network: Dictionary = session.network_status()
 		var peer: Dictionary = network.peers.values()[0]
 		_label.text += "\nPeer %d: %s | frame %d | confirmed %d | delay %d | ACK %d | pending %d | restores %d | stalls %d" % [
-			player + 1, network.state, session.status().current_frame, session.status().confirmed_frame, session.input_delay(player),
-			peer.last_acked_frame, peer.pending_frames, _match.games[player].restores, _match.stalls[player]]
+			player + 1,
+			network.state,
+			session.status().current_frame,
+			session.status().confirmed_frame,
+			session.input_delay(player),
+			peer.last_acked_frame,
+			peer.pending_frames,
+			_match.games[player].restores,
+			_match.stalls[player],
+		]
 		_label.text += "\n  RTT %d ms | ahead %d | interrupted %s | event %s | terminal reason: %s" % [
-			peer.get("round_trip_time_ms", 0), network.get("frames_ahead", 0), str(peer.get("interrupted", false)),
-			_match.latest_events[player].get("kind", "none"), Peer.Types.reason_text(session.status().reason)]
+			peer.get("round_trip_time_ms", 0),
+			network.get("frames_ahead", 0),
+			str(peer.get("interrupted", false)),
+			_match.latest_events[player].get("kind", "none"),
+			Peer.Types.reason_text(session.status().reason),
+		]
 		var event: Dictionary = _match.latest_events[player]
 		if event.get("kind", "") == "desync_detected":
 			_label.text += " | mismatch frame %d" % event.frame

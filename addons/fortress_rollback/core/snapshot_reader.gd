@@ -13,6 +13,7 @@ class ReadResult:
 	var code: int
 	var bytes: PackedByteArray
 
+
 	func _init(result_code: int) -> void:
 		code = result_code
 		bytes = PackedByteArray()

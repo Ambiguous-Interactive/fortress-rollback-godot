@@ -14,11 +14,14 @@ class Game:
 	var state: int = 0
 	var canonical: Array[int] = []
 
+
 	func save_state(_frame: int, _writer: RefCounted) -> Driver.SaveResult:
 		return Driver.SaveResult.new(false)
 
+
 	func load_state(_frame: int, _reader: RefCounted) -> bool:
 		return false
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		var row: Array[int] = [frame]
@@ -149,7 +152,7 @@ func _initialize() -> void:
 							quit(2)
 							return
 						observations.append(_observe(viewer))
-					cycles.append({"before": before, "steps": advice, "after": _policy(viewer)})
+					cycles.append({ "before": before, "steps": advice, "after": _policy(viewer) })
 				service_observations.append(_policy(viewer))
 				if driver.step(frame, empty).code != Types.Code.PREDICTION_STALL:
 					quit(2)
@@ -163,7 +166,7 @@ func _initialize() -> void:
 				"observations": observations,
 				"transcript": game.transcript,
 				"service_observations": service_observations,
-				"cycles": cycles
+				"cycles": cycles,
 			}
 		)
 		if delayed:
@@ -199,13 +202,13 @@ func _observe(viewer: Spectator) -> Dictionary:
 		"inputs": buffer,
 		"backlog": backlog,
 		"advice": viewer.recommended_steps(),
-		"catchup": available > viewer.playback_policy()[1]
+		"catchup": available > viewer.playback_policy()[1],
 	}
 
 
 func _policy(viewer: Spectator) -> Dictionary:
 	var observed: Dictionary = _observe(viewer)
-	return {"current": observed.current, "backlog": observed.backlog, "advice": observed.advice, "catchup": observed.catchup}
+	return { "current": observed.current, "backlog": observed.backlog, "advice": observed.advice, "catchup": observed.catchup }
 
 
 # Value: protects=confirmed callbacks and state across host expiry; fails_when=early or extra advance; why_new=source playback keeps the host live; seam=none

@@ -12,8 +12,8 @@ const Drop = preload("res://spectator_drop_witness.gd")
 const Game = preload("res://spectator_live_game.gd")
 var player_count: int = 2
 var departing_slot: int = -1
-var verified_wire_rows: Dictionary = {}
-var changed_status_rows: Dictionary = {}
+var verified_wire_rows: Dictionary = { }
+var changed_status_rows: Dictionary = { }
 var first_status_mismatch: int = -1
 var first_state_mismatch: int = -1
 var status_control: bool = false
@@ -49,7 +49,7 @@ var paused_rows: int = 0
 var departure_started: bool = false
 var socket_departed: bool = false
 var selected_host_departed: bool = false
-var retained_rows: Dictionary = {}
+var retained_rows: Dictionary = { }
 var replay_row: PackedByteArray
 var lifecycle_foreign: Dictionary
 var lifecycle_late: Dictionary
@@ -86,13 +86,23 @@ func _run() -> void:
 	config.game_data_format = "message_pack"
 	config.decode_msgpack_payloads = false
 	config.auto_poll = false
-	client.protocol_info.connect(func(info: RefCounted) -> void: protocol = info)
-	client.spectator_joined.connect(func(info: RefCounted) -> void: viewer_uuid = info.spectator_id)
-	client.player_left.connect(func(id: String) -> void:
-		if departure_started and id == admission.host:
-			selected_host_departed = true
+	client.protocol_info.connect(
+		func(info: RefCounted) -> void:
+			protocol = info,
 	)
-	client.disconnected.connect(func(_code: int, _reason: String) -> void: socket_departed = true)
+	client.spectator_joined.connect(
+		func(info: RefCounted) -> void:
+			viewer_uuid = info.spectator_id,
+	)
+	client.player_left.connect(
+		func(id: String) -> void:
+			if departure_started and id == admission.host:
+				selected_host_departed = true,
+	)
+	client.disconnected.connect(
+		func(_code: int, _reason: String) -> void:
+			socket_departed = true,
+	)
 	client.game_data_binary_received.connect(_observe_binary)
 	for name: String in [
 		"protocol_error",
@@ -106,28 +116,43 @@ func _run() -> void:
 		"reconnection_failed",
 		"reconnected",
 		"room_left",
-		"room_join_failed"
+		"room_join_failed",
 	]:
-		client.connect(name, func(_a: Variant = null, _b: Variant = null, _c: Variant = null, _d: Variant = null) -> void: _error(name))
+		client.connect(
+			name,
+			func(_a: Variant = null, _b: Variant = null, _c: Variant = null, _d: Variant = null) -> void:
+				_error(name),
+		)
 	if client.configure(config) != OK or client.connect_to_server(runtime.endpoint) != OK:
 		_fail("browser SDK configuration")
 		return
-	if not await _wait(func() -> bool: return protocol != null and client.is_authenticated()):
+	if not await _wait(
+		func() -> bool:
+			return protocol != null and client.is_authenticated(),
+	):
 		return
 	print("FORTRESS_SPECTATOR_STAGE authenticated")
 	if runtime.get("wait_for_room_start", false):
 		JavaScriptBridge.eval("window.fortressStartupAuthenticated=true")
-		if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressRoomStart === true"), BROWSER_WATCHDOG_US - _now(), "browser room startup handoff"):
+		if not await _wait(
+			func() -> bool:
+				return JavaScriptBridge.eval("window.fortressRoomStart === true"),
+			BROWSER_WATCHDOG_US - _now(),
+			"browser room startup handoff",
+		):
 			return
 	var response: Dictionary = await _until("/room")
 	if response.status != 200:
 		return
 	print("FORTRESS_SPECTATOR_STAGE room_offered")
 	client.join_as_spectator(response.body.game, response.body.code, "exported-viewer")
-	if not await _wait(func() -> bool: return not viewer_uuid.is_empty()):
+	if not await _wait(
+		func() -> bool:
+			return not viewer_uuid.is_empty(),
+	):
 		return
 	print("FORTRESS_SPECTATOR_STAGE joined")
-	response = await _http("/viewer", {"viewer": viewer_uuid})
+	response = await _http("/viewer", { "viewer": viewer_uuid })
 	if response.status != 200:
 		_fail("browser viewer registration")
 		return
@@ -163,18 +188,9 @@ func _run() -> void:
 	other_players.sort()
 	departing_slot = other_players.find(departing_uuid)
 	if (
-		admission.viewer != viewer_uuid
-		or admission.digest != digest.hex_encode()
-		or admission.players != player_count
-		or admission.width != 1
-		or admission.neutral != "00"
-		or admission.seed != "1701"
-		or admission.rules != "live-spectator-v1"
-		or client.get_player_id() != ""
-		or other_players.size() != player_count
-		or (player_count == Drop.PLAYERS and departing_slot < 0)
-		or not other_players.has(admission.host)
-		or (not matching_room and not matching_state)
+		admission.viewer != viewer_uuid or admission.digest != digest.hex_encode() or admission.players != player_count or admission.width != 1 or admission.neutral != "00"
+		or admission.seed != "1701" or admission.rules != "live-spectator-v1" or client.get_player_id() != "" or other_players.size() != player_count
+		or (player_count == Drop.PLAYERS and departing_slot < 0) or not other_players.has(admission.host) or (not matching_room and not matching_state)
 	):
 		_fail("browser admission metadata binding")
 		return
@@ -210,13 +226,16 @@ func _run() -> void:
 	while not stream.playback_session().is_complete() and errors.is_empty():
 		var polled: RefCounted = relay.poll(_now(), _accept)
 		if polled.code not in [T.Code.OK, T.Code.BACKPRESSURE]:
-			_fail("browser relay poll", {
-				"relay_code": polled.code,
-				"peer_code": polled.peer_code,
-				"host_frontier": stream.playback_session().host_frontier(),
-				"host_status": stream.host_status(),
-				"last_receive_code": relay.status().last_receive_code
-			})
+			_fail(
+				"browser relay poll",
+				{
+					"relay_code": polled.code,
+					"peer_code": polled.peer_code,
+					"host_frontier": stream.playback_session().host_frontier(),
+					"host_status": stream.host_status(),
+					"last_receive_code": relay.status().last_receive_code,
+				},
+			)
 			return
 		if not accept_delivered:
 			await get_tree().process_frame
@@ -274,8 +293,7 @@ func _run() -> void:
 		var receipt: Dictionary = _history_receipt()
 		if (
 			stream.playback_session().is_complete() and errors.is_empty() and compared == 48 and verified_wire_rows.size() == Drop.OPENING_ROWS
-			and changed_status_rows.size() == 48 - Drop.OPENING_ROWS and first_status_mismatch == Drop.OPENING_ROWS
-			and first_state_mismatch == Drop.OPENING_ROWS + 1
+			and changed_status_rows.size() == 48 - Drop.OPENING_ROWS and first_status_mismatch == Drop.OPENING_ROWS and first_state_mismatch == Drop.OPENING_ROWS + 1
 		):
 			_fail("coordinated drop status mismatch", receipt)
 		else:
@@ -285,11 +303,8 @@ func _run() -> void:
 	var host_drain_rejected: bool = false
 	if not late_signal.is_empty():
 		if (
-			not stream.playback_session().is_complete()
-			or not _final_history_verified()
-			or not errors.is_empty()
-			or relay.status().code != T.Code.OK
-			or client.get_connection_state() != Relay.CONNECTED
+			not stream.playback_session().is_complete() or not _final_history_verified() or not errors.is_empty()
+			or relay.status().code != T.Code.OK or client.get_connection_state() != Relay.CONNECTED
 		):
 			_fail("browser late SDK precondition")
 			return
@@ -300,7 +315,10 @@ func _run() -> void:
 				client.spectator_left.emit(client.get_room_id(), client.get_room_code(), 0, [])
 			"spectator_disconnected":
 				JavaScriptBridge.eval("window.fortressSpectatorDrainReady=true")
-				if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressHostDrainRejected===true")):
+				if not await _wait(
+					func() -> bool:
+						return JavaScriptBridge.eval("window.fortressHostDrainRejected===true"),
+				):
 					return
 				host_drain_rejected = true
 	for _drain: int in 3:
@@ -317,7 +335,7 @@ func _run() -> void:
 		receipt["selected_viewer"] = viewer_uuid
 		_fail("browser final audit", receipt)
 		return
-	response = await _http("/done", {"complete": true})
+	response = await _http("/done", { "complete": true })
 	if response.status != 200 or not errors.is_empty() or relay.status().code != T.Code.OK:
 		_fail("browser completion acknowledgment")
 		return
@@ -355,7 +373,7 @@ func _history_receipt() -> Dictionary:
 		"wire_status_mismatches": changed_status_rows.size(),
 		"first_status_mismatch": first_status_mismatch,
 		"first_state_mismatch": first_state_mismatch,
-		"canonical": game.canonical_bytes().hex_encode()
+		"canonical": game.canonical_bytes().hex_encode(),
 	}
 
 
@@ -382,8 +400,7 @@ func _observe_drop_row(sender: String, encoding: int, bytes: PackedByteArray) ->
 	var digest: PackedByteArray = String(admission.digest).hex_decode()
 	if (
 		not Stream.header_matches(bytes, Stream.ROW, identity, digest, player_count, 1)
-		or bytes[4] != stream.agreement_version()
-		or not Stream.tag_matches(bytes, String(admission.key).hex_decode())
+		or bytes[4] != stream.agreement_version() or not Stream.tag_matches(bytes, String(admission.key).hex_decode())
 	):
 		return
 	var frame: int = bytes.decode_u32(60)
@@ -439,9 +456,11 @@ func _observe_lifecycle_row(sender: String, encoding: int, bytes: PackedByteArra
 
 func _wire_receipt(sender: String, packet: PackedByteArray, status: Dictionary) -> Dictionary:
 	return {
-		"sender": sender, "sha256": Game.sha256(packet).hex_encode(),
-		"receive_code": status.last_receive_code, "queued": status.received_packets,
-		"liveness_us": status.host.liveness_time_us
+		"sender": sender,
+		"sha256": Game.sha256(packet).hex_encode(),
+		"receive_code": status.last_receive_code,
+		"queued": status.received_packets,
+		"liveness_us": status.host.liveness_time_us,
 	}
 
 
@@ -449,7 +468,12 @@ func _verify_startup_offers(count: int) -> bool:
 	var baseline: Dictionary = relay.status()
 	client.game_data_binary_received.connect(_observe_startup_offer)
 	JavaScriptBridge.eval("window.fortressOfferHold=%d" % count)
-	if not await _wait(func() -> bool: return startup_offers.size() == count, 6000000, "browser startup offer hold"):
+	if not await _wait(
+		func() -> bool:
+			return startup_offers.size() == count,
+		6000000,
+		"browser startup offer hold",
+	):
 		return false
 	var held: Dictionary = _queue_receipt()
 	held["carriers"] = startup_offers.duplicate()
@@ -460,8 +484,12 @@ func _verify_startup_offers(count: int) -> bool:
 	var now: int = _now()
 	var result: RefCounted = relay.poll(now, release)
 	startup_probe = {
-		"held": held, "baseline_liveness_us": baseline.host.liveness_time_us, "release_us": now,
-		"release": _offer_release(result), "after": _queue_receipt(), "accepts": accepts,
+		"held": held,
+		"baseline_liveness_us": baseline.host.liveness_time_us,
+		"release_us": now,
+		"release": _offer_release(result),
+		"after": _queue_receipt(),
+		"accepts": accepts,
 	}
 	if held.queued != 1 or held.queued_bytes != Stream.NEGOTIATION_BYTES or result.received != 1 or accepts.size() != 1:
 		_fail("browser startup offer retained FIFO", startup_probe)
@@ -485,7 +513,12 @@ func _verify_startup_offers(count: int) -> bool:
 			_fail("browser startup hold ended before the offer retry interval", startup_probe)
 			return false
 		JavaScriptBridge.eval("window.fortressFirstAcceptDropped=true")
-		if not await _wait(func() -> bool: return startup_offers.size() == count + 1, 6000000, "browser startup retry after lost ACCEPT"):
+		if not await _wait(
+			func() -> bool:
+				return startup_offers.size() == count + 1,
+			6000000,
+			"browser startup retry after lost ACCEPT",
+		):
 			return false
 		startup_probe["retry_held"] = _queue_receipt()
 		startup_probe["retry_carrier"] = startup_offers[count]
@@ -507,7 +540,7 @@ func _observe_startup_offer(sender: String, encoding: int, bytes: PackedByteArra
 
 
 func _offer_release(result: RefCounted) -> Dictionary:
-	return {"code": result.code, "peer_code": result.peer_code, "received": result.received, "pending": relay.status().accept_pending}
+	return { "code": result.code, "peer_code": result.peer_code, "received": result.received, "pending": relay.status().accept_pending }
 
 
 func _observe_keepalive_carrier(sender: String, encoding: int, bytes: PackedByteArray) -> void:
@@ -517,10 +550,7 @@ func _observe_keepalive_carrier(sender: String, encoding: int, bytes: PackedByte
 		if not keepalive_fence.is_empty():
 			_error("duplicate keepalive probe fence")
 			return
-		keepalive_fence = {
-			"sender": sender, "wire": bytes.hex_encode(), "receive_code": relay.status().last_receive_code,
-			"carriers_before_fence": keepalive_carriers.size(),
-		}
+		keepalive_fence = { "sender": sender, "wire": bytes.hex_encode(), "receive_code": relay.status().last_receive_code, "carriers_before_fence": keepalive_carriers.size() }
 	elif bytes.size() >= Stream.HEADER_BYTES and bytes.slice(0, 4) == "FRGS".to_ascii_buffer() and bytes[5] in [Stream.ROW, Stream.KEEPALIVE, Stream.OFFER]:
 		if not keepalive_fence.is_empty() or keepalive_carriers.size() >= KEEPALIVE_BURST + 2:
 			_error("unexpected extra keepalive probe carrier")
@@ -566,15 +596,19 @@ func _verify_keepalives() -> bool:
 			return false
 		_begin_keepalive_hold(frame)
 		JavaScriptBridge.eval("window.fortressHoldKeepaliveFrame=%d" % frame)
-		if not await _wait(func() -> bool: return not keepalive_fence.is_empty(), 6000000, "browser keepalive probe ingress fence"):
+		if not await _wait(
+			func() -> bool:
+				return not keepalive_fence.is_empty(),
+			6000000,
+			"browser keepalive probe ingress fence",
+		):
 			return false
 		expected_keepalive_fence.clear()
 		var held: Dictionary = _keepalive_queue_receipt()
 		var now: int = _now()
 		var released: RefCounted = relay.poll(now, _accept)
 		(
-			held
-			. merge(
+			held.merge(
 				{
 					"liveness_before_us": baseline.host.liveness_time_us,
 					"release_us": now,
@@ -605,12 +639,12 @@ func _record_keepalive_playback(state: PackedByteArray) -> bool:
 func _confirmed_playback(state: PackedByteArray) -> Dictionary:
 	var row: S.FrameInputs = stream.playback_session().confirmed_inputs(game.frame - 1)
 	if row == null:
-		return {}
+		return { }
 	var samples: Array[Dictionary] = []
 	for player: int in player_count:
 		var sample: S.InputResult = row.read(player)
-		samples.append({"code": sample.code, "bytes": sample.bytes.hex_encode(), "status": sample.status})
-	return {"samples": samples, "frame": game.frame, "state": state.hex_encode()}
+		samples.append({ "code": sample.code, "bytes": sample.bytes.hex_encode(), "status": sample.status })
+	return { "samples": samples, "frame": game.frame, "state": state.hex_encode() }
 
 
 func _verify_lost_tail() -> void:
@@ -622,59 +656,79 @@ func _verify_lost_tail() -> void:
 	var empty: Array[Driver.LocalInput] = []
 	var stalled: RefCounted = driver.step(_now(), empty)
 	if (
-		gap.missing_frame != GAP_FRAME or gap.input_closed or playback.pending_frames != 5
-		or stalled.code != S.Code.PREDICTION_STALL or game.frame != frame or game.canonical_bytes() != before
-		or before != _expected(frame) or compared != frame or game.simulation_calls != simulations
+		gap.missing_frame != GAP_FRAME or gap.input_closed or playback.pending_frames != 5 or stalled.code != S.Code.PREDICTION_STALL or game.frame != frame
+		or game.canonical_bytes() != before or before != _expected(frame) or compared != frame or game.simulation_calls != simulations
 	):
 		_fail("browser lost tail crossed its canonical gap")
 		return
 	JavaScriptBridge.eval("window.fortressGapWaiting=true")
-	if not await _wait(func() -> bool: return not lifecycle_foreign.is_empty()):
+	if not await _wait(
+		func() -> bool:
+			return not lifecycle_foreign.is_empty(),
+	):
 		return
 	var deadline: int = gap.liveness_time_us + HOST_TIMEOUT_US
 	var before_expiry: RefCounted = relay.poll(deadline - 1)
 	var at_boundary: Dictionary = stream.host_status()
 	if (
-		lifecycle_foreign.receive_code != T.Code.WRONG_SOURCE or lifecycle_foreign.queued != 0
-		or lifecycle_foreign.liveness_us != gap.liveness_time_us or at_boundary.liveness_time_us != gap.liveness_time_us
-		or before_expiry.code != T.Code.OK or before_expiry.received != 0 or at_boundary.timeout_remaining_us != 1
+		lifecycle_foreign.receive_code != T.Code.WRONG_SOURCE or lifecycle_foreign.queued != 0 or lifecycle_foreign.liveness_us != gap.liveness_time_us
+		or at_boundary.liveness_time_us != gap.liveness_time_us or before_expiry.code != T.Code.OK or before_expiry.received != 0 or at_boundary.timeout_remaining_us != 1
 	):
 		_fail("browser foreign tail refreshed host liveness")
 		return
 	_begin_keepalive_hold(GAP_FRAME)
 	JavaScriptBridge.eval("window.fortressForeignRejected=true")
-	if not await _wait(func() -> bool: return not keepalive_fence.is_empty()):
+	if not await _wait(
+		func() -> bool:
+			return not keepalive_fence.is_empty(),
+	):
 		return
 	expected_keepalive_fence.clear()
 	var expiry_queue: Dictionary = _keepalive_queue_receipt()
 	var expiry_accepts: Array[String] = []
-	var expired: RefCounted = relay.poll(deadline, func(packet: PackedByteArray) -> Error:
-		expiry_accepts.append(packet.hex_encode())
-		return OK
+	var expired: RefCounted = relay.poll(
+		deadline,
+		func(packet: PackedByteArray) -> Error:
+			expiry_accepts.append(packet.hex_encode())
+			return OK,
 	)
 	var queued_after_expiry: int = relay._received.size()
 	var bytes_after_expiry: int = relay._received_bytes
 	var stopped: RefCounted = driver.step(deadline, empty)
 	if (
-		lifecycle_late.receive_code != T.Code.OK or lifecycle_late.queued != 1
-		or lifecycle_late.liveness_us != gap.liveness_time_us or expired.code != T.Code.PEER_FAILURE
-		or expired.peer_code != S.Code.PROTOCOL_FAILED or expired.received != 0
-		or not _playback_is_stopped(stopped, frame, before, simulations) or stream.playback_session().is_complete()
-		or stream.host_status().missing_frame != GAP_FRAME
+		lifecycle_late.receive_code != T.Code.OK or lifecycle_late.queued != 1 or lifecycle_late.liveness_us != gap.liveness_time_us
+		or expired.code != T.Code.PEER_FAILURE or expired.peer_code != S.Code.PROTOCOL_FAILED or expired.received != 0
+		or not _playback_is_stopped(stopped, frame, before, simulations) or stream.playback_session().is_complete() or stream.host_status().missing_frame != GAP_FRAME
 	):
 		_fail("browser late row crossed host expiry")
 		return
 	var receipt: Dictionary = _history_receipt()
-	receipt.merge({
-		"passed": true, "tail_gap": gap, "tail_pending": playback.pending_frames, "simulations": simulations,
-		"stalled": stalled.code, "state": before.hex_encode(), "before_timeout_us": at_boundary.timeout_remaining_us,
-		"deadline_us": deadline, "expiry_code": expired.code, "expiry_peer_code": expired.peer_code, "accepted_at_expiry": expired.received,
-		"foreign": lifecycle_foreign, "late": lifecycle_late, "selected_host": admission.host,
-		"keepalive_probes": keepalive_probes, "expiry_queue": expiry_queue,
-		"startup_probe": startup_probe, "expiry_accepts": expiry_accepts,
-		"queued_after_expiry": queued_after_expiry, "bytes_after_expiry": bytes_after_expiry,
-		"room": admission.room, "viewer": viewer_uuid,
-	})
+	receipt.merge(
+		{
+			"passed": true,
+			"tail_gap": gap,
+			"tail_pending": playback.pending_frames,
+			"simulations": simulations,
+			"stalled": stalled.code,
+			"state": before.hex_encode(),
+			"before_timeout_us": at_boundary.timeout_remaining_us,
+			"deadline_us": deadline,
+			"expiry_code": expired.code,
+			"expiry_peer_code": expired.peer_code,
+			"accepted_at_expiry": expired.received,
+			"foreign": lifecycle_foreign,
+			"late": lifecycle_late,
+			"selected_host": admission.host,
+			"keepalive_probes": keepalive_probes,
+			"expiry_queue": expiry_queue,
+			"startup_probe": startup_probe,
+			"expiry_accepts": expiry_accepts,
+			"queued_after_expiry": queued_after_expiry,
+			"bytes_after_expiry": bytes_after_expiry,
+			"room": admission.room,
+			"viewer": viewer_uuid,
+		}
+	)
 	completed = true
 	JavaScriptBridge.eval("window.fortressSpectatorResult=" + JSON.stringify(receipt))
 	_cleanup()
@@ -690,7 +744,7 @@ func _accept(packet: PackedByteArray) -> Error:
 
 
 func _post_accept(packet: PackedByteArray) -> void:
-	var response: Dictionary = await _http("/accept", {"viewer": viewer_uuid, "room": admission.room, "identity": admission.identity, "packet": packet.hex_encode()})
+	var response: Dictionary = await _http("/accept", { "viewer": viewer_uuid, "room": admission.room, "identity": admission.identity, "packet": packet.hex_encode() })
 	accept_delivered = response.status == 200
 	if accept_delivered:
 		JavaScriptBridge.eval("window.fortressSpectatorAcceptAcknowledged=true")
@@ -708,13 +762,14 @@ func _until(path: String) -> Dictionary:
 			break
 		await get_tree().create_timer(0.1).timeout
 	_fail("browser provisioning deadline " + path)
-	return {"status": 0}
+	return { "status": 0 }
 
 
-func _http(path: String, body: Dictionary = {}) -> Dictionary:
+func _http(path: String, body: Dictionary = { }) -> Dictionary:
 	var response: Array[Dictionary] = []
-	var complete: JavaScriptObject = JavaScriptBridge.create_callback(func(arguments: Array) -> void:
-		response.append(JSON.parse_string(arguments[0]))
+	var complete: JavaScriptObject = JavaScriptBridge.create_callback(
+		func(arguments: Array) -> void:
+			response.append(JSON.parse_string(arguments[0])),
 	)
 	var window: JavaScriptObject = JavaScriptBridge.get_interface("window")
 	window.fortressSpectatorRequest(path, "" if body.is_empty() else JSON.stringify(body), complete)
@@ -741,18 +796,21 @@ func _now() -> int:
 	return Time.get_ticks_usec() - started
 
 
-func _fail(reason: String, receipt: Dictionary = {}) -> void:
+func _fail(reason: String, receipt: Dictionary = { }) -> void:
 	if completed:
 		return
 	completed = true
-	print("FORTRESS_SPECTATOR_FAILURE ", JSON.stringify({"reason": reason, "errors": errors}))
+	print("FORTRESS_SPECTATOR_FAILURE ", JSON.stringify({ "reason": reason, "errors": errors }))
 	var observed: Dictionary = {
-		"compared": compared, "frame": 0 if game == null else game.frame, "simulations": 0 if game == null else game.simulation_calls,
-		"accept_pending": accept_pending, "accept_delivered": accept_delivered
+		"compared": compared,
+		"frame": 0 if game == null else game.frame,
+		"simulations": 0 if game == null else game.simulation_calls,
+		"accept_pending": accept_pending,
+		"accept_delivered": accept_delivered,
 	}
 	JavaScriptBridge.eval("window.fortressSpectatorState=" + JSON.stringify(observed))
 	var result: Dictionary = receipt.duplicate()
-	result.merge({"passed": false, "reason": reason, "errors": errors}, true)
+	result.merge({ "passed": false, "reason": reason, "errors": errors }, true)
 	JavaScriptBridge.eval("window.fortressSpectatorResult=" + JSON.stringify(result))
 	_cleanup()
 
@@ -784,13 +842,16 @@ func _depart_buffered_viewer() -> void:
 		return
 	var lost_host: bool = runtime.get("browser_fault") == "host-departure"
 	if lost_host:
-		var paused: Dictionary = await _http("/paused", {"frame": frame, "buffered_rows": paused_rows})
+		var paused: Dictionary = await _http("/paused", { "frame": frame, "buffered_rows": paused_rows })
 		if paused.status != 200:
 			_fail("browser host-departure pause acknowledgment")
 			return
 	else:
 		JavaScriptBridge.eval("window.fortressSpectatorDepartureReady=true")
-	if not await _wait(func() -> bool: return selected_host_departed if lost_host else socket_departed):
+	if not await _wait(
+		func() -> bool:
+			return selected_host_departed if lost_host else socket_departed,
+	):
 		return
 	var empty: Array[Driver.LocalInput] = []
 	var stopped: RefCounted = driver.step(_now(), empty)
@@ -804,7 +865,7 @@ func _depart_buffered_viewer() -> void:
 	if polled.code != T.Code.WRONG_STATE or not _playback_is_stopped(stopped, frame, before, simulations):
 		_fail("browser socket departure allowed buffered playback")
 		return
-	var response: Dictionary = await _http("/done", {"complete": true})
+	var response: Dictionary = await _http("/done", { "complete": true })
 	if response.status != 200 or not errors.is_empty():
 		_fail("browser departure acknowledgment")
 		return
@@ -816,28 +877,38 @@ func _depart_buffered_viewer() -> void:
 			_fail("replacement changed the original terminal playback")
 			return
 		JavaScriptBridge.eval("window.fortressReplacementAudited=true")
-		if not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressReplacementComplete === true")):
+		if not await _wait(
+			func() -> bool:
+				return JavaScriptBridge.eval("window.fortressReplacementComplete === true"),
+		):
 			return
 	completed = true
-	JavaScriptBridge.eval("window.fortressSpectatorResult=" + JSON.stringify({
-		"passed": true, "departure": "host" if lost_host else "viewer", "socket_departed": socket_departed,
-		"selected_host_departed": selected_host_departed, "viewer_binary_receives": receives,
-		"frame": frame, "compared": compared, "buffered_rows": paused_rows,
-		"simulations_before": simulations, "simulations_after": game.simulation_calls,
-		"playback_stopped": stopped.code == S.Code.TERMINATED, "viewer_seated": false
-	}))
+	JavaScriptBridge.eval(
+		"window.fortressSpectatorResult="
+		+ JSON.stringify(
+			{
+				"passed": true,
+				"departure": "host" if lost_host else "viewer",
+				"socket_departed": socket_departed,
+				"selected_host_departed": selected_host_departed,
+				"viewer_binary_receives": receives,
+				"frame": frame,
+				"compared": compared,
+				"buffered_rows": paused_rows,
+				"simulations_before": simulations,
+				"simulations_after": game.simulation_calls,
+				"playback_stopped": stopped.code == S.Code.TERMINATED,
+				"viewer_seated": false,
+			}
+		)
+	)
 	_cleanup()
 
 
 func _playback_is_stopped(stopped: RefCounted, frame: int, canonical: PackedByteArray, simulations: int) -> bool:
 	return (
-		stopped.code == S.Code.TERMINATED
-		and stream.playback_session().status().reason == S.Code.PROTOCOL_FAILED
-		and game.frame == frame
-		and game.canonical_bytes() == canonical
-		and game.simulation_calls == simulations
-		and relay.status().received_packets == 0
-		and errors.is_empty()
+		stopped.code == S.Code.TERMINATED and stream.playback_session().status().reason == S.Code.PROTOCOL_FAILED and game.frame == frame
+		and game.canonical_bytes() == canonical and game.simulation_calls == simulations and relay.status().received_packets == 0 and errors.is_empty()
 	)
 
 
@@ -847,6 +918,10 @@ func _hold_for_replacement(frame: int) -> bool:
 		_fail("replacement lacks observed buffered bytes")
 		return false
 	JavaScriptBridge.eval(
-		"window.fortressReplacementState=" + JSON.stringify({"room": admission.room, "host": admission.host, "viewer": viewer_uuid, "row": replay_row.hex_encode(), "frame": frame})
+		"window.fortressReplacementState="
+		+ JSON.stringify({ "room": admission.room, "host": admission.host, "viewer": viewer_uuid, "row": replay_row.hex_encode(), "frame": frame })
 	)
-	return await _wait(func() -> bool: return JavaScriptBridge.eval("typeof window.fortressReplacementAudit === 'string'"))
+	return await _wait(
+		func() -> bool:
+			return JavaScriptBridge.eval("typeof window.fortressReplacementAudit === 'string'"),
+	)

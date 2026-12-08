@@ -24,6 +24,7 @@ class ReentrantGame:
 	var terminate_first: bool = false
 	var scene_ref: WeakRef
 
+
 	func _attempt(kind: int) -> void:
 		if kind != boundary:
 			return
@@ -70,13 +71,16 @@ class ReentrantGame:
 			"cancel":
 				owner.cancel_seek()
 
+
 	func save_state(frame: int, writer: RefCounted) -> Driver.SaveResult:
 		_attempt(Types.Kind.SAVE)
 		return original.save_state(frame, writer)
 
+
 	func load_state(frame: int, reader: RefCounted) -> bool:
 		_attempt(Types.Kind.LOAD)
 		return original.load_state(frame, reader)
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		_attempt(Types.Kind.ADVANCE)
@@ -176,7 +180,20 @@ func _replacement(context: RefCounted) -> void:
 func _callback_controls(context: RefCounted) -> void:
 	for kind: int in [Types.Kind.SAVE, Types.Kind.LOAD, Types.Kind.ADVANCE]:
 		for operation: String in [
-			"open", "restart", "seek", "speed", "play", "step", "back", "tick", "cancel", "validate", "repeat", "change_player", "repeat_range", "clear_repeat_range"
+			"open",
+			"restart",
+			"seek",
+			"speed",
+			"play",
+			"step",
+			"back",
+			"tick",
+			"cancel",
+			"validate",
+			"repeat",
+			"change_player",
+			"repeat_range",
+			"clear_repeat_range",
 		]:
 			var viewer: Viewer = Viewer.new()
 			var recording: Replay = Fixture.recording(8)
@@ -214,7 +231,20 @@ func _callback_controls(context: RefCounted) -> void:
 
 	for cancelled: bool in [false, true]:
 		for operation: String in [
-			"open", "restart", "seek", "speed", "play", "step", "back", "tick", "cancel", "validate", "repeat", "change_player", "repeat_range", "clear_repeat_range"
+			"open",
+			"restart",
+			"seek",
+			"speed",
+			"play",
+			"step",
+			"back",
+			"tick",
+			"cancel",
+			"validate",
+			"repeat",
+			"change_player",
+			"repeat_range",
+			"clear_repeat_range",
 		]:
 			var viewer: Viewer = Viewer.new()
 			var recording: Replay = Fixture.recording(3)
@@ -282,7 +312,20 @@ func _expert_controls(context: RefCounted) -> void:
 func _callback_termination(context: RefCounted) -> void:
 	for kind: int in [Types.Kind.SAVE, Types.Kind.LOAD, Types.Kind.ADVANCE]:
 		for operation: String in [
-			"open", "restart", "seek", "speed", "play", "step", "back", "tick", "cancel", "validate", "repeat", "change_player", "repeat_range", "clear_repeat_range"
+			"open",
+			"restart",
+			"seek",
+			"speed",
+			"play",
+			"step",
+			"back",
+			"tick",
+			"cancel",
+			"validate",
+			"repeat",
+			"change_player",
+			"repeat_range",
+			"clear_repeat_range",
 		]:
 			var viewer: Viewer = Viewer.new()
 			var recording: Replay = Fixture.recording(8)
@@ -355,7 +398,9 @@ func _scene_exit(context: RefCounted) -> void:
 			node._exit_tree()
 		node.free()
 		context.equal(
-			viewer.message, message if mode == "failed" else "Playback stopped. Restart to watch again.", "scene exit names cancellation and preserves existing failure text"
+			viewer.message,
+			message if mode == "failed" else "Playback stopped. Restart to watch again.",
+			"scene exit names cancellation and preserves existing failure text",
 		)
 		context.equal(viewer.is_playing, false, "scene exit stops playback cadence")
 		context.equal(viewer.is_seeking(), false, "scene exit abandons navigation")

@@ -26,7 +26,7 @@ func run_case(name: String, context: RefCounted) -> void:
 			context.equal(
 				failure.label,
 				"independent canonical continuation after resumed retained input" if stale else "independently expected lifecycle phase: resumed",
-				"shared error fails the independent contract"
+				"shared error fails the independent contract",
 			)
 			if stale:
 				context.equal(failure.frame, 9, "stale retained sample diverges exactly after its application")
@@ -47,7 +47,10 @@ func _run(context: RefCounted, omit_resume: bool = false, stale_sample: bool = f
 		var notices: Array[PackedInt64Array] = []
 		mesh.notices = notices
 		for index: int in 2:
-			mesh.peers[index].step_completed.connect(func(code: int, before: int, after: int) -> void: notices.append(PackedInt64Array([index, code, before, after])))
+			mesh.peers[index].step_completed.connect(
+				func(code: int, before: int, after: int) -> void:
+					notices.append(PackedInt64Array([index, code, before, after])),
+			)
 	for frame: int in 8:
 		for index: int in 2:
 			var left: Driver.StepResult = driven.peers[index].step(frame + 1, parity._inputs(driven, index))
@@ -139,7 +142,7 @@ func _run(context: RefCounted, omit_resume: bool = false, stale_sample: bool = f
 		PackedInt64Array([Types.Code.OK, 8, 8]),
 		PackedInt64Array([Types.Code.OK, 8, 9]),
 		PackedInt64Array([Types.Code.OK, 9, 9]),
-		PackedInt64Array([Types.Code.TERMINATED, 9, 9])
+		PackedInt64Array([Types.Code.TERMINATED, 9, 9]),
 	]:
 		for index: int in 2:
 			expected_notices.append(PackedInt64Array([index, operation[0], operation[1], operation[2]]))
@@ -164,8 +167,14 @@ func _phase(context: RefCounted, driven: Dictionary, expert: Dictionary, phase: 
 		var left: Array[Dictionary] = driven.peers[index].drain_events()
 		var right: Array[Dictionary] = expert.peers[index].drain_events()
 		if omit_resume:
-			left = left.filter(func(event: Dictionary) -> bool: return event.kind != "network_resumed")
-			right = right.filter(func(event: Dictionary) -> bool: return event.kind != "network_resumed")
+			left = left.filter(
+				func(event: Dictionary) -> bool:
+					return event.kind != "network_resumed",
+			)
+			right = right.filter(
+				func(event: Dictionary) -> bool:
+					return event.kind != "network_resumed",
+			)
 		context.equal(left, right, "same complete peer events: " + phase)
 		var lifecycle: Array[String] = []
 		for event: Dictionary in left:
@@ -177,7 +186,10 @@ func _phase(context: RefCounted, driven: Dictionary, expert: Dictionary, phase: 
 		context.equal(driven.peers[index].network_status(), expert.peers[index].network_status(), "same protocol observation: " + phase)
 		context.equal(driven.games[index].requests, expert.games[index].requests, "same ordered callbacks and input statuses: " + phase)
 		context.bytes_equal(
-			driven.games[index].game.bytes(), expert.games[index].game.bytes(), driven.peers[index].status().current_frame, "same displayed canonical state: " + phase
+			driven.games[index].game.bytes(),
+			expert.games[index].game.bytes(),
+			driven.peers[index].status().current_frame,
+			"same displayed canonical state: " + phase,
 		)
 
 
@@ -188,6 +200,6 @@ func _original(frames: int) -> PackedByteArray:
 		for player: int in 2:
 			var bytes: PackedByteArray = PackedByteArray([0, 0, 0, 0])
 			bytes.encode_u32(0, (frame * 7 + player * 11 + 3) % 97)
-			row.append({"player": player, "bytes": bytes.hex_encode(), "status": "confirmed"})
+			row.append({ "player": player, "bytes": bytes.hex_encode(), "status": "confirmed" })
 		game.advance(row)
 	return game.bytes()

@@ -20,6 +20,7 @@ class ExportingGame:
 	var can_export: bool = true
 	var exported: PackedByteArray = PackedByteArray([1])
 
+
 	func _attempt(kind: int) -> void:
 		if boundary != kind:
 			return
@@ -28,13 +29,16 @@ class ExportingGame:
 		can_export = owner.can_export_prefix()
 		exported = owner.prefix_bytes()
 
+
 	func save_state(frame: int, writer: RefCounted) -> Driver.SaveResult:
 		_attempt(Types.Kind.SAVE)
 		return original.save_state(frame, writer)
 
+
 	func load_state(frame: int, reader: RefCounted) -> bool:
 		_attempt(Types.Kind.LOAD)
 		return original.load_state(frame, reader)
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		_attempt(Types.Kind.ADVANCE)

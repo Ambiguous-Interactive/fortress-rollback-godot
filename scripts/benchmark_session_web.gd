@@ -19,7 +19,7 @@ func _initialize() -> void:
 
 func _run(web: bool) -> Dictionary:
 	var reports: Array[Dictionary] = []
-	var report: Dictionary = {"reports": reports, "frames": FRAMES, "samples": SAMPLES, "warmups": 1, "profiles": SESSION_PROFILES}
+	var report: Dictionary = { "reports": reports, "frames": FRAMES, "samples": SAMPLES, "warmups": 1, "profiles": SESSION_PROFILES }
 	if web:
 		report["initial_wasm_capacity_bytes"] = _wasm_capacity()
 	for profile: String in SESSION_PROFILES:
@@ -45,10 +45,7 @@ func _measure(players: int, workload: String, expected: int, web: bool) -> Dicti
 		var checksum: int = run.get("checksum", -1)
 		if not _failure.is_empty() or checksum != expected:
 			return {
-				"failure": "%s/%d run %d: %s" % [
-					workload, players, repetition,
-					_failure if not _failure.is_empty() else "checksum differs from the published baseline",
-				],
+				"failure": "%s/%d run %d: %s" % [workload, players, repetition, _failure if not _failure.is_empty() else "checksum differs from the published baseline"],
 				"observed_checksum": str(checksum),
 				"expected_checksum": str(expected),
 			}

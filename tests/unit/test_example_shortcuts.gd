@@ -41,7 +41,7 @@ func _state(node: Node, example: String) -> Array:
 		game.is_partitioned,
 		game.games[0].is_divergent,
 		game.sessions[0].input_delay(0),
-		game.sessions[1].input_delay(1)
+		game.sessions[1].input_delay(1),
 	]
 
 
@@ -80,7 +80,7 @@ func _ordinary(node: Node, example: String, context: RefCounted) -> void:
 	context.equal(
 		node._demo.lag_ticks if example == "integration" else int(node._match.is_partitioned),
 		12 if example == "integration" else 1,
-		example + " ordinary gameplay fault control remains available"
+		example + " ordinary gameplay fault control remains available",
 	)
 
 

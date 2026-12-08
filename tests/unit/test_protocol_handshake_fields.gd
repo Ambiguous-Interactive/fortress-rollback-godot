@@ -11,9 +11,12 @@ func cases() -> PackedStringArray:
 
 func run_case(name: String, context: RefCounted) -> void:
 	match name:
-		"compatibility": _compatibility(context)
-		"geometry": _geometry(context)
-		"bounds": _bounds(context)
+		"compatibility":
+			_compatibility(context)
+		"geometry":
+			_geometry(context)
+		"bounds":
+			_bounds(context)
 	context.finish()
 
 

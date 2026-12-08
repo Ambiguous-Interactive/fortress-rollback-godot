@@ -9,9 +9,12 @@ func _initialize() -> void:
 	if "--legacy-addon" in OS.get_cmdline_user_args():
 		var game: Scenarios.CheckedGame = Scenarios.CheckedGame.new(2, Driver.Native.INPUT_BYTES)
 		var driver: Driver = Driver.new()
-		if driver.configure_native(PackedInt32Array([0, 1]), game, game.snapshot_bytes()) != Types.Code.OK \
-				or driver.configure_native_sync_test(2, game, game.snapshot_bytes()) != Types.Code.UNSUPPORTED \
-				or driver.local_players() != PackedInt32Array([0]) or not driver.uses_native_backend():
+		if (
+			driver.configure_native(PackedInt32Array([0, 1]), game, game.snapshot_bytes()) != Types.Code.OK \
+					or driver.configure_native_sync_test(2, game, game.snapshot_bytes()) != Types.Code.UNSUPPORTED \
+					or driver.local_players() != PackedInt32Array([0])
+			or not driver.uses_native_backend()
+		):
 			printerr("Legacy addon lost its attached peer driver")
 			quit(1)
 			return

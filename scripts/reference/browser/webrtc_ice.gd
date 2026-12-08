@@ -11,16 +11,20 @@ const FRAME: int = 7
 var mode: String = ""
 var _held: Array[Peer.Packet] = []
 var _held_bytes: int = 0
-var _first_refusal: Dictionary = {}
+var _first_refusal: Dictionary = { }
 var _pending_enqueue_refusal: Array[Dictionary] = []
 var _enqueue_observations: int = 0
 var _enqueue_observed_bytes: int = 0
-var _peak_queue: Dictionary = {"pending_packets": 0, "pending_bytes": 0, "received_packets": 0, "received_bytes": 0}
+var _peak_queue: Dictionary = { "pending_packets": 0, "pending_bytes": 0, "received_packets": 0, "received_bytes": 0 }
 
 
 func predict(host: Node) -> bool:
 	var peer: Peer = host.peers[0]
-	if not await host._wait(func() -> bool: return peer.status().confirmed_frame == FRAME - 1, true):
+	if not await host._wait(
+		func() -> bool:
+			return peer.status().confirmed_frame == FRAME - 1,
+		true,
+	):
 		return false
 	var recovered: Driver.StepResult = peer.recover(host.transport_us)
 	if recovered.code != S.Code.OK or host.games[0].bytes() != host._expected(FRAME, 2):
@@ -30,13 +34,25 @@ func predict(host: Node) -> bool:
 		host.errors.append("ice_prediction_missing")
 		return false
 	_publish("IcePredicted", _state(host))
-	if not await host._wait_passive(func() -> bool: return JavaScriptBridge.eval("window.fortressIceDeliver === true"), 1000000):
+	if not await host._wait_passive(
+		func() -> bool:
+			return JavaScriptBridge.eval("window.fortressIceDeliver === true"),
+		1000000,
+	):
 		host.errors.append("ice_prediction_delivery_deadline")
 		return false
-	if not await host._wait(func() -> bool: return peer.status().pending_rollback_frame == FRAME, true):
+	if not await host._wait(
+		func() -> bool:
+			return peer.status().pending_rollback_frame == FRAME,
+		true,
+	):
 		return false
 	_publish("IcePending", _state(host))
-	if not await host._wait_passive(func() -> bool: return JavaScriptBridge.eval("window.fortressIceContinue === true"), 1000000):
+	if not await host._wait_passive(
+		func() -> bool:
+			return JavaScriptBridge.eval("window.fortressIceContinue === true"),
+		1000000,
+	):
 		host.errors.append("ice_action_deadline")
 		return false
 	return true
@@ -47,7 +63,7 @@ func observe_outage(host: Node) -> bool:
 	var direct: Direct = host.transports[0]
 	var options: Direct.Options = host._direct_options()
 	var before: Array[String] = canonical_history(host, FRAME)
-	var terminal: Dictionary = {}
+	var terminal: Dictionary = { }
 	var started_us: int = host._ticks_usec()
 	while host._ticks_usec() - started_us < 20000000:
 		host.clients[0].poll()
@@ -65,7 +81,7 @@ func observe_outage(host: Node) -> bool:
 			var events: Array[Dictionary] = peer.drain_events()
 			for event: Dictionary in events:
 				if event.kind == "disconnected" and event.reason == "timeout":
-					terminal["cause"] = {"kind": event.kind, "reason": event.reason}
+					terminal["cause"] = { "kind": event.kind, "reason": event.reason }
 					break
 			if not terminal.has("cause"):
 				host.errors.append("ice_terminal_without_expiry")
@@ -85,8 +101,17 @@ func observe_outage(host: Node) -> bool:
 	if retained != _pending_enqueue_refusal:
 		host.errors.append("ice_retained_batch_changed")
 		return false
-	host.records.append({"before": before, "terminal": terminal, "first_refusal": _first_refusal, "retained": retained,
-		"retained_bytes": _held_bytes, "queue_peaks": _peak_queue, "enqueue_observations": _enqueue_observations})
+	host.records.append(
+		{
+			"before": before,
+			"terminal": terminal,
+			"first_refusal": _first_refusal,
+			"retained": retained,
+			"retained_bytes": _held_bytes,
+			"queue_peaks": _peak_queue,
+			"enqueue_observations": _enqueue_observations,
+		}
+	)
 	_publish("IceTerminal", terminal)
 	return true
 
@@ -139,14 +164,17 @@ func _sample_queue(direct: Direct, options: Direct.Options) -> bool:
 	var queue: Dictionary = direct.status()
 	for key: String in _peak_queue:
 		_peak_queue[key] = maxi(_peak_queue[key], queue[key])
-	return queue.pending_packets <= options.max_pending_packets and queue.pending_bytes <= options.max_pending_bytes \
-		and queue.received_packets <= 1 and queue.received_bytes <= options.max_packet_bytes
+	return (
+		queue.pending_packets <= options.max_pending_packets and queue.pending_bytes <= options.max_pending_bytes \
+				and queue.received_packets <= 1
+		and queue.received_bytes <= options.max_packet_bytes
+	)
 
 
 func _observe_enqueue(host: Node, options: Direct.Options, code: int, packets: Array[Dictionary]) -> bool:
 	if _enqueue_observations >= options.max_pending_packets or _enqueue_observed_bytes + _held_bytes > options.max_pending_bytes:
 		return false
-	_publish("IceEnqueue%d" % _enqueue_observations, {"code": code, "packets": packets, "transport_us": host.transport_us})
+	_publish("IceEnqueue%d" % _enqueue_observations, { "code": code, "packets": packets, "transport_us": host.transport_us })
 	_enqueue_observations += 1
 	_enqueue_observed_bytes += _held_bytes
 	return true
@@ -155,7 +183,7 @@ func _observe_enqueue(host: Node, options: Direct.Options, code: int, packets: A
 func _packets(batch: Array[Peer.Packet]) -> Array[Dictionary]:
 	var packets: Array[Dictionary] = []
 	for packet: Peer.Packet in batch:
-		packets.append({"to": packet.to.hex_encode(), "bytes": packet.bytes.hex_encode()})
+		packets.append({ "to": packet.to.hex_encode(), "bytes": packet.bytes.hex_encode() })
 	return packets
 
 
@@ -169,14 +197,20 @@ func canonical_history(host: Node, last_boundary: int) -> Array[String]:
 
 func _state(host: Node) -> Dictionary:
 	var status: S.Status = host.peers[0].status()
-	return {"uuid": host.local_uuid, "current": status.current_frame, "confirmed": status.confirmed_frame,
-		"pending": status.pending_rollback_frame, "prefix": canonical_history(host, FRAME), "state": host.games[0].bytes().hex_encode()}
+	return {
+		"uuid": host.local_uuid,
+		"current": status.current_frame,
+		"confirmed": status.confirmed_frame,
+		"pending": status.pending_rollback_frame,
+		"prefix": canonical_history(host, FRAME),
+		"state": host.games[0].bytes().hex_encode(),
+	}
 
 
 func _snapshot(host: Node, code: int) -> Dictionary:
 	var status: S.Status = host.peers[0].status()
 	var result: Dictionary = _state(host)
-	result.merge({"code": code, "reason": status.reason, "transport_us": host.transport_us})
+	result.merge({ "code": code, "reason": status.reason, "transport_us": host.transport_us })
 	return result
 
 

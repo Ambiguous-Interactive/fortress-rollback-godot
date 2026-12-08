@@ -13,6 +13,7 @@ class CallbackEffects:
 	extends Demo.DemoEffects
 	var callback: Callable
 
+
 	func play(id: int) -> void:
 		if callback.is_valid():
 			var action: Callable = callback
@@ -118,7 +119,7 @@ func _snapshot(demo: Demo) -> Array:
 		demo.loop.session._time,
 		demo.loop.session.received_frames(),
 		demo.loop.game.canonical_bytes(),
-		demo.effects.total_count
+		demo.effects.total_count,
 	]
 
 

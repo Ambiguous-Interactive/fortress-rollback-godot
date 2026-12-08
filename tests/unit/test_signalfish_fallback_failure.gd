@@ -8,8 +8,19 @@ const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["send_failure", "receive_failure", "latched_failure", "busy_control", "failed_configuration", "healthy_configuration",
-		"opaque_overlap", "opaque_lifetime", "reciprocal_silence"])
+	return PackedStringArray(
+		[
+			"send_failure",
+			"receive_failure",
+			"latched_failure",
+			"busy_control",
+			"failed_configuration",
+			"healthy_configuration",
+			"opaque_overlap",
+			"opaque_lifetime",
+			"reciprocal_silence",
+		]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -35,7 +46,7 @@ func run_case(name: String, context: RefCounted) -> void:
 	var queued: Array[U.P.Packet] = [U.new().packet(fixture, 11)]
 	context.equal((fixture.fallback as F).enqueue_batch(queued), F.Code.OK, "coordinator owns original output")
 	if name == "receive_failure":
-		transport.incoming.append({"source": M.M.uuid_to_peer_id(M.V), "channel": 0, "mode": 0, "bytes": PackedByteArray([1])})
+		transport.incoming.append({ "source": M.M.uuid_to_peer_id(M.V), "channel": 0, "mode": 0, "bytes": PackedByteArray([1]) })
 		transport.read_error = ERR_CONNECTION_ERROR
 	elif name == "busy_control":
 		transport.send_error = ERR_BUSY
@@ -103,30 +114,42 @@ func _opaque(context: RefCounted, stop_on: String) -> void:
 	fixture.fallback.detach()
 	fixture.direct.detach()
 	fixture.relay.detach()
-	context.equal(fixture.direct.configure_packet_receiver(fixture.mesh, fixture.membership, fixture.adapter, Callable()),
-		F.Code.INVALID_ARGUMENT, "packet receiver is required")
-	context.equal(fixture.direct.configure_packet_receiver(fixture.mesh, fixture.membership, fixture.adapter, receive),
-		F.Code.OK, "direct accepts an opaque receiver")
+	context.equal(fixture.direct.configure_packet_receiver(fixture.mesh, fixture.membership, fixture.adapter, Callable()), F.Code.INVALID_ARGUMENT, "packet receiver is required")
+	context.equal(fixture.direct.configure_packet_receiver(fixture.mesh, fixture.membership, fixture.adapter, receive), F.Code.OK, "direct accepts an opaque receiver")
 	var options: U.Relay.Options = U.Relay.Options.new()
 	options.max_packet_bytes = 512
-	context.equal(fixture.relay.configure_packet_receiver(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, receive, options),
-		F.Code.OK, "relay accepts an opaque receiver")
-	var other: Callable = func(_sender: String, _bytes: PackedByteArray) -> int: return I.Code.OK
-	context.equal(fixture.fallback.configure_packet_receiver(fixture.direct, fixture.relay, fixture.membership, fixture.adapter, other),
-		F.Code.WRONG_STATE, "composition requires the same opaque receiver")
-	context.equal(fixture.fallback.configure_packet_receiver(fixture.direct, fixture.relay, fixture.membership, fixture.adapter, receive),
-		F.Code.OK, "compose two routes to the same opaque receiver")
+	context.equal(
+		fixture.relay.configure_packet_receiver(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, receive, options),
+		F.Code.OK,
+		"relay accepts an opaque receiver",
+	)
+	var other: Callable = func(_sender: String, _bytes: PackedByteArray) -> int:
+		return I.Code.OK
+	context.equal(
+		fixture.fallback.configure_packet_receiver(fixture.direct, fixture.relay, fixture.membership, fixture.adapter, other),
+		F.Code.WRONG_STATE,
+		"composition requires the same opaque receiver",
+	)
+	context.equal(
+		fixture.fallback.configure_packet_receiver(fixture.direct, fixture.relay, fixture.membership, fixture.adapter, receive),
+		F.Code.OK,
+		"compose two routes to the same opaque receiver",
+	)
 	var direct: PackedByteArray = PackedByteArray([41, 42])
 	var relay: PackedByteArray = PackedByteArray([51, 52])
 	var session: PackedByteArray = fixture.membership.handshake_message().session_id
-	fixture.mesh.transport.incoming.append({"source": 0, "channel": 0, "mode": 0, "bytes": direct})
+	fixture.mesh.transport.incoming.append({ "source": 0, "channel": 0, "mode": 0, "bytes": direct })
 	if stop_on != "relay":
-		fixture.mesh.transport.incoming.append({"source": M.M.uuid_to_peer_id(M.V), "channel": 0, "mode": 0, "bytes": direct})
+		fixture.mesh.transport.incoming.append({ "source": M.M.uuid_to_peer_id(M.V), "channel": 0, "mode": 0, "bytes": direct })
 	fixture.client.game_data_binary_received.emit(M.V, 1, U.E.encode(session, M.U, M.U, relay))
 	fixture.client.game_data_binary_received.emit(M.V, 1, U.E.encode(session, M.V, M.U, relay))
 	if stop_on == "relay":
 		fixture.client.game_data_binary_received.emit(M.V, 1, U.E.encode(session, M.V, M.U, PackedByteArray([53])))
-	var result: F.Result = fixture.fallback.poll(0, func(_uuid: String) -> Variant: return 42)
+	var result: F.Result = fixture.fallback.poll(
+		0,
+		func(_uuid: String) -> Variant:
+			return 42,
+	)
 	if not stop_on.is_empty():
 		context.equal(result.code, F.Code.WRONG_STATE, "room change inside callback fences both routes")
 		context.equal(result.received, 0, "room change precedes receive completion")
@@ -157,15 +180,21 @@ func _reciprocal_silence(context: RefCounted, mode: String) -> void:
 	context.equal(fixture.direct.configure_packet_receiver(fixture.mesh, fixture.membership, fixture.adapter, receive), F.Code.OK, "bind opaque direct")
 	var relay_options: U.Relay.Options = U.Relay.Options.new()
 	relay_options.max_packet_bytes = 512
-	context.equal(fixture.relay.configure_packet_receiver(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, receive,
-		relay_options), F.Code.OK, "bind opaque relay")
+	context.equal(
+		fixture.relay.configure_packet_receiver(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, receive, relay_options),
+		F.Code.OK,
+		"bind opaque relay",
+	)
 	var options: F.Options = F.Options.new()
 	options.direct_silence_us = 21 if mode == "odd_window" else 20
 	var fallback: F = fixture.fallback
-	context.equal(fallback.configure_packet_receiver(fixture.direct, fixture.relay, fixture.membership, fixture.adapter, receive, options),
-		F.Code.OK, "opt in to direct receive watch")
+	context.equal(
+		fallback.configure_packet_receiver(fixture.direct, fixture.relay, fixture.membership, fixture.adapter, receive, options),
+		F.Code.OK,
+		"opt in to direct receive watch",
+	)
 	var source: int = M.M.uuid_to_peer_id(M.V)
-	var direct: Dictionary = {"source": source, "channel": 0, "mode": 0, "bytes": PackedByteArray([1])}
+	var direct: Dictionary = { "source": source, "channel": 0, "mode": 0, "bytes": PackedByteArray([1]) }
 	if mode != "startup_relay":
 		fixture.mesh.transport.incoming.append(direct)
 	fallback.enqueue_batch([U.new().packet(fixture, 10)])
@@ -210,8 +239,10 @@ class FailedTransport:
 	var send_error: Error = OK
 	var read_error: Error = OK
 
+
 	func put_packet(bytes: PackedByteArray) -> Error:
 		return send_error if send_error != OK else super.put_packet(bytes)
+
 
 	func get_packet_error() -> int:
 		return read_error

@@ -5,7 +5,6 @@ const FRAMES: int = 4000
 const REPEATS: int = 7
 
 
-
 # Control reproduces the pre-optimization production append, with the same surrounding queue.
 class Before:
 	extends "res://addons/fortress_rollback/core/input_queue.gd"
@@ -62,10 +61,21 @@ func _initialize() -> void:
 			var cold_after: int = after_times[0]
 			before_times.sort()
 			after_times.sort()
-			reports.append({"players": players, "width": width, "frames": FRAMES, "checksum": expected,
-				"before_us": before_times, "after_us": after_times, "cold_before_us": cold_before, "cold_after_us": cold_after})
-	print(JSON.stringify({"engine": Engine.get_version_info().string, "reports": reports}))
+			reports.append(
+				{
+					"players": players,
+					"width": width,
+					"frames": FRAMES,
+					"checksum": expected,
+					"before_us": before_times,
+					"after_us": after_times,
+					"cold_before_us": cold_before,
+					"cold_after_us": cold_after,
+				}
+			)
+	print(JSON.stringify({ "engine": Engine.get_version_info().string, "reports": reports }))
 	quit()
+
 
 func workload(implementation: GDScript, players: int, width: int) -> Dictionary:
 	var queues: Array[RefCounted] = []
@@ -76,7 +86,7 @@ func workload(implementation: GDScript, players: int, width: int) -> Dictionary:
 		var queue: RefCounted = implementation.new()
 		if queue.configure(64, bytes) != 0:
 			push_error("queue configuration failed")
-			return {}
+			return { }
 		queues.append(queue)
 	var checksum: int = 0
 	var start: int = Time.get_ticks_usec()
@@ -86,7 +96,7 @@ func workload(implementation: GDScript, players: int, width: int) -> Dictionary:
 			var queue: RefCounted = queues[player]
 			if queue.add_input_with_reclaim_floor(frame, bytes, maxi(0, frame - 64)).code != 0:
 				push_error("queue append failed")
-				return {}
+				return { }
 			var result: RefCounted = queue.input(frame)
 			checksum += result.bytes[0] + result.bytes[width - 1] + result.status + result.frame
-	return {"usec": Time.get_ticks_usec() - start, "checksum": checksum}
+	return { "usec": Time.get_ticks_usec() - start, "checksum": checksum }

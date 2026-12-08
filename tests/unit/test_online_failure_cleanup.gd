@@ -24,6 +24,8 @@ class Client:
 	var departing_player: String = ""
 	var queued_plan: RefCounted
 	var plan_attempts: int = 0
+
+
 	func poll() -> void:
 		polls += 1
 		var signals: Array[Array] = control_inbox.duplicate()
@@ -41,17 +43,27 @@ class Client:
 			session_plan.emit(plan)
 		if fail_poll:
 			protocol_error.emit("queued peer departure")
+
+
 	func get_room_code() -> String:
 		return "ROOM01"
+
+
 	func get_players() -> Array:
 		return []
+
+
 	func send_signal(player: String, generation: String, payload: Variant) -> Error:
 		control_outbox.append([player, generation, payload])
 		return OK
+
+
 	func close(_code: int, reason: String) -> Error:
 		closes += 1
 		close_reasons.append(reason)
 		return OK
+
+
 	func send_game_data_binary(_bytes: PackedByteArray) -> Error:
 		if not fail_send:
 			return super.send_game_data_binary(_bytes)
@@ -65,8 +77,12 @@ class Client:
 class BrowserMesh:
 	extends Fixture.DirectFixture.FakeMesh
 	var detach_calls: Array[bool] = []
+
+
 	func poll() -> void:
 		pass
+
+
 	func detach() -> void:
 		detach_calls.append(attached)
 		super.detach()
@@ -87,7 +103,7 @@ func _build(context: RefCounted, start_game: bool = true, local: String = Fixtur
 	var game: Fixture.Match = lobby.game_match
 	context.equal(game.freeze(client, mesh, PackedStringArray([remote, local]), PackedByteArray([1, 2, 3, 4, 5, 6, 7, 8])), OK, "real frozen room")
 	var plan: Fixture.MembershipFixture.Plan = Fixture.MembershipFixture.Plan.new()
-	plan.data.peers = [{"player_id": remote, "initiate": true}]
+	plan.data.peers = [{ "player_id": remote, "initiate": true }]
 	client.session_plan.emit(plan)
 	var config: Fixture.RelayFixture.SDKConfig = Fixture.RelayFixture.SDKConfig.new()
 	config.max_buffered_bytes = 4096
@@ -100,7 +116,7 @@ func _build(context: RefCounted, start_game: bool = true, local: String = Fixtur
 	lobby.state = "playing"
 	lobby.has_readied = true
 	client.protocol_error.connect(lobby._on_protocol_error)
-	return {"lobby": lobby, "driver": game, "client": client, "mesh": mesh, "transport": transport, "config": config, "info": info}
+	return { "lobby": lobby, "driver": game, "client": client, "mesh": mesh, "transport": transport, "config": config, "info": info }
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -178,8 +194,9 @@ func _mesh_departure(context: RefCounted, initial_state: String) -> void:
 	game.adapter.retain_mesh_on_player_departure = true
 	game.adapter.mesh_departed.connect(lobby._on_mesh_departure)
 	var outcomes: Array[Array] = []
-	client.player_left.connect(func(_player: String) -> void:
-		outcomes.append([lobby.state, game.has_started, game.adapter.status().route])
+	client.player_left.connect(
+		func(_player: String) -> void:
+			outcomes.append([lobby.state, game.has_started, game.adapter.status().route]),
 	)
 	var detach_calls: Array[bool] = mesh.detach_calls
 	var close_reasons: Array[String] = client.close_reasons
@@ -192,7 +209,10 @@ func _mesh_departure(context: RefCounted, initial_state: String) -> void:
 	context.equal(detach_calls.is_empty(), true, "departure keeps survivor mesh attached")
 	context.equal(client.closes, 0, "departure does not cascade into a new socket close")
 	var mesh_events: Array[Object] = []
-	client.session_plan.connect(func(plan: Object) -> void: mesh_events.append(plan))
+	client.session_plan.connect(
+		func(plan: Object) -> void:
+			mesh_events.append(plan),
+	)
 	client.queued_plan = Fixture.MembershipFixture.Plan.new()
 	lobby.tick(1, 0)
 	context.equal(client.polls, 2, "failed native mesh services the signaling socket")
@@ -255,8 +275,8 @@ func _explicit_mesh_leave(context: RefCounted, unavailable: bool) -> void:
 	context.equal(prepare[0], Fixture.V, "prepare uses the remote UUID")
 	node.call("_leave")
 	context.equal(controls.size(), 1, "duplicate Leave neither closes nor resends")
-	leaving_client.control_inbox.append([Fixture.V, "stale", {"fortress_mesh_departure_v1": "quiesced"}])
-	leaving_client.control_inbox.append([Fixture.ROOM, prepare[1], {"fortress_mesh_departure_v1": "quiesced"}])
+	leaving_client.control_inbox.append([Fixture.V, "stale", { "fortress_mesh_departure_v1": "quiesced" }])
+	leaving_client.control_inbox.append([Fixture.ROOM, prepare[1], { "fortress_mesh_departure_v1": "quiesced" }])
 	leaving_client.fail_poll = unavailable
 	leaver.tick(deadline - 1, 0)
 	context.equal(close_reasons, [], "stale or foreign ACKs and failed signaling cannot end the wait early")
@@ -295,7 +315,7 @@ func _quiesced_departure_deadline(context: RefCounted, code: int, timely_departu
 	var mesh: BrowserMesh = fixture.mesh
 	var started: int = 100
 	var cutoff: int = started + 3_000_000
-	var prepare: Array = [Fixture.U, lobby.game_match.adapter.status().generation, {Lobby.MESH_DEPARTURE_SIGNAL: "prepare"}]
+	var prepare: Array = [Fixture.U, lobby.game_match.adapter.status().generation, { Lobby.MESH_DEPARTURE_SIGNAL: "prepare" }]
 	client.control_inbox.append(prepare)
 	lobby.tick(started, 0)
 	context.equal(lobby.state, "quiesced", "prepare waits for the SDK departure")

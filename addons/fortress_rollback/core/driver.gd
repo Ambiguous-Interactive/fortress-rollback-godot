@@ -18,6 +18,7 @@ class LocalInput:
 	var sample_frame: int
 	var bytes: PackedByteArray
 
+
 	func _init(slot: int, frame: int, sample: PackedByteArray) -> void:
 		player = slot
 		sample_frame = frame
@@ -28,6 +29,7 @@ class SaveResult:
 	extends RefCounted
 	var ok: bool
 	var checksum: PackedByteArray
+
 
 	func _init(callback_ok: bool = true, saved_checksum: PackedByteArray = PackedByteArray()) -> void:
 		ok = callback_ok
@@ -46,6 +48,7 @@ class StepResult:
 	## Ordered request that failed or could not start (Types.Kind), or -1 when unavailable.
 	var failure_kind: int = -1
 	var events: Array[RefCounted] = []
+
 
 	func _init(result_code: int, before: int, after: int) -> void:
 		code = result_code
@@ -297,7 +300,7 @@ func statistics() -> Types.Statistics:
 ## Owned opt-in canonical evidence, including after failure. Empty before configuration or while capture is disabled.
 ## Payloads remain local; callers decide whether to save or share them.
 func diagnostic_trace() -> Dictionary:
-	return _session.diagnostic_trace() if _session != null else {}
+	return _session.diagnostic_trace() if _session != null else { }
 
 
 ## Owned local sample retained through a stalled step; MISSING_LOCAL_INPUT when a new sample is needed.

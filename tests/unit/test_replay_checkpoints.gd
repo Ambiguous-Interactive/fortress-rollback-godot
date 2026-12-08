@@ -22,6 +22,7 @@ class FaultGame:
 	var save_calls: int = 0
 	var cached_checksum: PackedByteArray = PackedByteArray()
 
+
 	func save_state(frame: int, writer: Writer) -> Driver.SaveResult:
 		save_calls += 1
 		if fault == "save reentry":
@@ -40,8 +41,10 @@ class FaultGame:
 			result.checksum.resize(1048576)
 		return result
 
+
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		return game.simulate_frame(frame, inputs)
+
 
 	# Variant intentionally exercises malformed application callback results.
 	func load_state(frame: int, reader: Reader) -> Variant:

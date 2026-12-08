@@ -19,9 +19,11 @@ class SaveGame:
 	var fault_frame: int
 	var retained_writer: Writer
 
+
 	func _init(mode: String, frame: int) -> void:
 		fault = mode
 		fault_frame = frame
+
 
 	# Variant exercises invalid results at the public callback boundary.
 	func save_state(frame: int, writer: Writer) -> Variant:
@@ -43,6 +45,7 @@ class SaveGame:
 					saved.checksum.resize(15)
 		return saved
 
+
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		return game.simulate_frame(frame, inputs)
 
@@ -60,6 +63,7 @@ class WrongSave:
 	func simulate_frame(_frame: int, _inputs: Types.FrameInputs) -> bool:
 		return true
 
+
 	func save_state() -> Driver.SaveResult:
 		return null
 
@@ -70,8 +74,10 @@ class WrongLoad:
 	func simulate_frame(_frame: int, _inputs: Types.FrameInputs) -> bool:
 		return true
 
+
 	func save_state(frame: int, writer: Writer) -> Driver.SaveResult:
 		return Game.new().save_state(frame, writer)
+
 
 	func load_state() -> bool:
 		return false
@@ -84,18 +90,22 @@ class FailureGame:
 	var owner: WeakRef
 	var terminate_callback: bool = false
 
+
 	func _accept(kind: int) -> bool:
 		if kind == fail_kind and terminate_callback:
 			owner.get_ref().terminate()
 		return kind != fail_kind
+
 
 	func save_state(frame: int, writer: Writer) -> Driver.SaveResult:
 		var result: Driver.SaveResult = game.save_state(frame, writer)
 		result.ok = _accept(Types.Kind.SAVE)
 		return result
 
+
 	func load_state(frame: int, reader: RefCounted) -> bool:
 		return game.load_state(frame, reader) and _accept(Types.Kind.LOAD)
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		return game.simulate_frame(frame, inputs) and _accept(Types.Kind.ADVANCE)

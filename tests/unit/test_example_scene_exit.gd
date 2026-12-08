@@ -13,6 +13,7 @@ class ClosingGame:
 	extends IntegrationGame
 	var closing: Callable
 
+
 	func save_state(frame: int, writer: Writer) -> Driver.SaveResult:
 		if closing.is_valid():
 			closing.call()
@@ -67,7 +68,7 @@ func _fixture(example: String) -> Dictionary:
 			sessions.append(peer._core)
 			drivers.append(peer._driver)
 		games.assign(match_game.games)
-	return {"node": node, "sessions": sessions, "drivers": drivers, "games": games, "replay": replay}
+	return { "node": node, "sessions": sessions, "drivers": drivers, "games": games, "replay": replay }
 
 
 func _retained(context: RefCounted, example: String, failed: bool, manual: bool) -> void:
@@ -197,9 +198,15 @@ func _callbacks(context: RefCounted) -> void:
 func _expert_gap_recovery(context: RefCounted) -> void:
 	for lag: int in [0, 3, 12]:
 		for row: PackedInt32Array in [
-			PackedInt32Array([0, 0, 0]), PackedInt32Array([1, 0, 0]), PackedInt32Array([8, 0, 0]),
-			PackedInt32Array([8, 4, 0]), PackedInt32Array([128, 128, 0]),
-			PackedInt32Array([1, 0, 1]), PackedInt32Array([8, 0, 1]), PackedInt32Array([8, 4, 1]), PackedInt32Array([128, 128, 1]),
+			PackedInt32Array([0, 0, 0]),
+			PackedInt32Array([1, 0, 0]),
+			PackedInt32Array([8, 0, 0]),
+			PackedInt32Array([8, 4, 0]),
+			PackedInt32Array([128, 128, 0]),
+			PackedInt32Array([1, 0, 1]),
+			PackedInt32Array([8, 0, 1]),
+			PackedInt32Array([8, 4, 1]),
+			PackedInt32Array([128, 128, 1]),
 		]:
 			var scene: PackedScene = load("res://examples/integration/integration.tscn")
 			var node: Node = scene.instantiate()

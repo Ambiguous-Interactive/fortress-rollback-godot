@@ -344,7 +344,10 @@ func _retain_checkpoint(checkpoint: Checkpoint) -> void:
 		if retained.frame == checkpoint.frame:
 			return
 	_checkpoints.append(checkpoint)
-	_checkpoints.sort_custom(func(first: Checkpoint, second: Checkpoint) -> bool: return first.frame < second.frame)
+	_checkpoints.sort_custom(
+		func(first: Checkpoint, second: Checkpoint) -> bool:
+			return first.frame < second.frame,
+	)
 	# Backward inspection may insert an older boundary than every retained noninitial checkpoint.
 	if _checkpoints.size() > _checkpoint_capacity:
 		_checkpoints.remove_at(1)
@@ -452,9 +455,9 @@ func _needs_save() -> bool:
 
 
 func _is_cache_boundary() -> bool:
-	return _checkpoint_interval > 0 and (
-		(_frame < _replay.frame_count() and _frame % _checkpoint_interval == 0)
-		or (_frame == _replay.frame_count() and not _replay.checksum(_frame).is_empty())
+	return (
+		_checkpoint_interval > 0
+		and ((_frame < _replay.frame_count() and _frame % _checkpoint_interval == 0) or (_frame == _replay.frame_count() and not _replay.checksum(_frame).is_empty()))
 	)
 
 
@@ -555,10 +558,7 @@ func _needs_terminal_validation() -> bool:
 ## Healthy playback at its final boundary, with no open request or game callback.
 ## Navigation and revalidation suspend completion until their ordered work succeeds.
 func is_complete() -> bool:
-	return (
-		_replay != null and _reason == Types.Code.OK and _batch == null and not _is_stepping
-		and _frame >= _replay.frame_count() and not _needs_terminal_validation()
-	)
+	return (_replay != null and _reason == Types.Code.OK and _batch == null and not _is_stepping and _frame >= _replay.frame_count() and not _needs_terminal_validation())
 
 
 func failure_frame() -> int:

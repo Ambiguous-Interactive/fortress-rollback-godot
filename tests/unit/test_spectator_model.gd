@@ -15,6 +15,7 @@ class TranscriptGame:
 	extends GameFixture.Game
 	var transcript: PackedByteArray = PackedByteArray()
 
+
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		transcript.append(frame)
 		for player: int in range(inputs.size().value):
@@ -27,9 +28,10 @@ class TranscriptGame:
 # It deliberately has no physical ring, core queues, packet decoder or session requests.
 class Model:
 	extends RefCounted
-	var received: Dictionary = {}
+	var received: Dictionary = { }
 	var played: int = 0
 	var transcript: PackedByteArray = PackedByteArray()
+
 
 	func ready(delay: int, closed: bool) -> int:
 		var playable: Array[int] = []
@@ -43,13 +45,12 @@ class Model:
 					playable.pop_back()
 		return playable.size()
 
+
 	func consume() -> void:
 		transcript.append(played)
 		transcript.append_array(Fixture.new()._row(played)[0])
 		transcript.append_array(Fixture.new()._row(played)[1])
 		played += 1
-
-
 
 
 func _key() -> PackedByteArray:
@@ -176,11 +177,7 @@ func _explore(context: RefCounted, seed_value: int, capacity: int, delay: int) -
 			context.equal(code, CODE.OK, label + " delivered complete row")
 			model.received[frame] = true
 			var frontier: int = viewer.host_frontier()
-			context.equal(
-				stream.receive_packet(packets[frame], now_us),
-				CODE.OK,
-				label + " retained duplicate is idempotent after input closes"
-			)
+			context.equal(stream.receive_packet(packets[frame], now_us), CODE.OK, label + " retained duplicate is idempotent after input closes")
 			context.equal(viewer.host_frontier(), frontier, label + " duplicate leaves accepted history unchanged")
 			context.equal(viewer.status().current_frame, model.played, label + " duplicate never simulates history")
 			duplicates += 1

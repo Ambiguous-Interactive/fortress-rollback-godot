@@ -24,6 +24,7 @@ class Outgoing:
 	var recipient: String
 	var envelope: PackedByteArray
 
+
 	func _init(to_uuid: String, bytes: PackedByteArray) -> void:
 		recipient = to_uuid
 		envelope = bytes
@@ -33,6 +34,7 @@ class Incoming:
 	extends RefCounted
 	var sender: String
 	var payload: PackedByteArray
+
 
 	func _init(from_uuid: String, bytes: PackedByteArray) -> void:
 		sender = from_uuid
@@ -48,7 +50,7 @@ var _receive_packet: Callable
 var _options: Types.Options
 var _session: PackedByteArray = PackedByteArray()
 var _local_wire_uuid: PackedByteArray
-var _remote_wire_uuids: Dictionary = {}
+var _remote_wire_uuids: Dictionary = { }
 var _pending: Array[Outgoing] = []
 var _attachment_revision: int = -1
 var _addressed_revision: int = -1
@@ -59,8 +61,8 @@ var _web_socket_budget: int = Types.stock_web_socket_budget()
 var _received: Array[Incoming] = []
 var _pending_bytes: int = 0
 var _received_bytes: int = 0
-var _last_received_us: Dictionary = {}
-var _receive_overflow: Dictionary = {}
+var _last_received_us: Dictionary = { }
+var _receive_overflow: Dictionary = { }
 # Variant carries the peer's nullable handshake token owned by the current FIFO head.
 var _receive_token: Variant = null
 var _receive_token_ready: bool = false
@@ -84,13 +86,28 @@ func configure(client: Object, sdk_config: Object, protocol_info: Object, member
 
 
 ## The receiver accepts (sender_uuid, owned_bytes) and returns an I.Code.
-func configure_packet_receiver(client: Object, sdk_config: Object, protocol_info: Object, membership: Membership, adapter: Adapter,
-		receive_packet: Callable, options: Types.Options = null) -> int:
+func configure_packet_receiver(
+	client: Object,
+	sdk_config: Object,
+	protocol_info: Object,
+	membership: Membership,
+	adapter: Adapter,
+	receive_packet: Callable,
+	options: Types.Options = null,
+) -> int:
 	return _configure(client, sdk_config, protocol_info, membership, adapter, null, options, receive_packet)
 
 
-func _configure(client: Object, sdk_config: Object, protocol_info: Object, membership: Membership, adapter: Adapter, peer: Peer,
-		options: Types.Options, receive_packet: Callable) -> int:
+func _configure(
+	client: Object,
+	sdk_config: Object,
+	protocol_info: Object,
+	membership: Membership,
+	adapter: Adapter,
+	peer: Peer,
+	options: Types.Options,
+	receive_packet: Callable,
+) -> int:
 	if _client != null or _busy:
 		return Code.WRONG_STATE
 	_busy = true
@@ -102,8 +119,16 @@ func _configure(client: Object, sdk_config: Object, protocol_info: Object, membe
 	return code
 
 
-func _bind(client: Object, sdk_config: Object, protocol_info: Object, membership: Membership, adapter: Adapter, peer: Peer,
-		options: Types.Options, receive_packet: Callable) -> int:
+func _bind(
+	client: Object,
+	sdk_config: Object,
+	protocol_info: Object,
+	membership: Membership,
+	adapter: Adapter,
+	peer: Peer,
+	options: Types.Options,
+	receive_packet: Callable,
+) -> int:
 	var controls: Types.Options = Types.Options.new() if options == null else Types.copy_options(options)
 	if client == null or sdk_config == null or protocol_info == null or membership == null or adapter == null or not Types.valid_options(controls):
 		return Code.INVALID_ARGUMENT
@@ -143,9 +168,12 @@ func _bind(client: Object, sdk_config: Object, protocol_info: Object, membership
 	var limits: Dictionary = _relay_limits(protocol_info, sdk_config)
 	if limits.is_empty():
 		return Code.INVALID_ARGUMENT
-	if limits.message_pack_payload_bytes != initial_payload_limit or _relay_limits(protocol_info, sdk_config) != limits \
-		or _detach_requested or not is_instance_valid(client) or not is_instance_valid(sdk_config) or not is_instance_valid(protocol_info) \
-		or adapter.recorded_lifetime_revision() != observed_revision:
+	if (
+		limits.message_pack_payload_bytes != initial_payload_limit or _relay_limits(protocol_info, sdk_config) != limits \
+				or _detach_requested
+		or not is_instance_valid(client) or not is_instance_valid(sdk_config) or not is_instance_valid(protocol_info)
+	) \
+			or adapter.recorded_lifetime_revision() != observed_revision:
 		return Code.WRONG_STATE
 	var revision: int = state.lifetime_revision if can_address and not tracks_addressed_plan and state.addressed else -1
 	# A retained envelope reserves enough room for any carrier it can use after a replan.
@@ -153,8 +181,11 @@ func _bind(client: Object, sdk_config: Object, protocol_info: Object, membership
 	var envelope_size: int = controls.max_packet_bytes + Envelope.HEADER_BYTES
 	var send_size: int = envelope_size + overhead
 	var receive_size: int = envelope_size + 128 + (NEGOTIATED_WIRE_OVERHEAD if negotiated else 0)
-	if limits.max_buffered_bytes < send_size or limits.max_outbound_frame_bytes < send_size \
-		or controls.max_pending_bytes < send_size or controls.max_socket_buffered_bytes < send_size:
+	if (
+		limits.max_buffered_bytes < send_size or limits.max_outbound_frame_bytes < send_size \
+				or controls.max_pending_bytes < send_size
+		or controls.max_socket_buffered_bytes < send_size
+	):
 		return Code.TOO_LARGE
 	# The server strips the outer binary carrier before checking the payload allowance.
 	if initial_payload_limit > 0 and envelope_size > initial_payload_limit:
@@ -316,7 +347,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 				break
 			var bytes: PackedByteArray = pending.envelope.duplicate()
 			var sent: Error = client.call("send_game_data_binary_to", pending.recipient, bytes) if use_addressed \
-				else client.call("send_game_data_binary", bytes)
+					else client.call("send_game_data_binary", bytes)
 			# A callback can fence the session after the SDK has accepted these bytes.
 			if sent == OK:
 				_pending_bytes -= send_size
@@ -397,8 +428,10 @@ func status() -> Dictionary:
 
 ## Check whether the queue can accept another maximum-sized envelope.
 func can_receive_packet() -> bool:
-	return (_client != null and _failure == Code.OK and _received.size() < _options.max_received_packets
-		and _options.max_packet_bytes + Envelope.HEADER_BYTES <= _options.max_received_bytes - _received_bytes)
+	return (
+		_client != null and _failure == Code.OK and _received.size() < _options.max_received_packets
+		and _options.max_packet_bytes + Envelope.HEADER_BYTES <= _options.max_received_bytes - _received_bytes
+	)
 
 
 func detach() -> void:
@@ -494,7 +527,7 @@ func _gate(observe_sdk: bool = true, approved_revision: int = -1) -> int:
 	if _failure != Code.OK:
 		return _failure
 	if state.attachment_revision != _attachment_revision or state.route not in ["mesh", "relay", "relay_required"] \
-		or (_peer == null and not _receive_packet.is_valid()):
+			or (_peer == null and not _receive_packet.is_valid()):
 		return Code.WRONG_STATE
 	if _addressed_revision >= 0 and (observe_sdk or adapter.get_script() == Adapter) and state.lifetime_revision != _addressed_revision:
 		return Code.WRONG_STATE
@@ -523,26 +556,26 @@ func _reject(code: int) -> void:
 
 static func _relay_limits(protocol_info: Object, config: Object) -> Dictionary:
 	if not is_instance_valid(protocol_info):
-		return {}
+		return { }
 	var data: Variant = protocol_info.call("to_dict")
 	if not data is Dictionary or not is_instance_valid(protocol_info):
-		return {}
+		return { }
 	var payload_limit: int = _message_pack_payload_limit(data)
 	if payload_limit < 0:
-		return {}
+		return { }
 	# The optional SDK exposes configuration values through Object.get().
 	var advertised: Variant = protocol_info.get("max_outbound_message_size")
 	if not is_instance_valid(config) or not _raw_mode(config):
-		return {}
-	var limits: Dictionary = {"server_frame_bytes": advertised if advertised is int else 0, "message_pack_payload_bytes": payload_limit}
+		return { }
+	var limits: Dictionary = { "server_frame_bytes": advertised if advertised is int else 0, "message_pack_payload_bytes": payload_limit }
 	for field: String in ["max_outbound_frame_bytes", "max_inbound_frame_bytes", "max_buffered_bytes", "max_inbound_packets_per_poll"]:
 		if not is_instance_valid(config):
-			return {}
+			return { }
 		var value: Variant = config.get(field)
 		if not value is int or value < 1:
-			return {}
+			return { }
 		limits[field] = value
-	return limits if is_instance_valid(protocol_info) and is_instance_valid(config) and limits.max_inbound_packets_per_poll <= 4096 else {}
+	return limits if is_instance_valid(protocol_info) and is_instance_valid(config) and limits.max_inbound_packets_per_poll <= 4096 else { }
 
 
 static func _message_pack_payload_limit(data: Dictionary) -> int:
@@ -553,7 +586,7 @@ static func _message_pack_payload_limit(data: Dictionary) -> int:
 	var disclosures: Variant = data.game_data_limits
 	if not disclosures is Array or disclosures.is_empty() or disclosures.size() > 16:
 		return -1
-	var encodings: Dictionary = {}
+	var encodings: Dictionary = { }
 	var message_pack_limit: int = 0
 	for entry: Variant in disclosures:
 		if not entry is Dictionary or not entry.get("encoding") is String:

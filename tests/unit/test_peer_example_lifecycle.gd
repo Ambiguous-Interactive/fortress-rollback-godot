@@ -13,10 +13,10 @@ class FailingGame:
 	extends Match.Game
 	var failed_writer: RefCounted
 
+
 	func save_state(_frame: int, writer: Match.Simulation.Writer) -> Driver.SaveResult:
 		failed_writer = writer
 		return Driver.SaveResult.new(false)
-
 
 
 func cases() -> PackedStringArray:
@@ -48,8 +48,7 @@ func _healthy(context: RefCounted) -> Match:
 
 func _terminal_partition(context: RefCounted) -> void:
 	var game: Match = _healthy(context)
-	var confirmed: PackedInt64Array = PackedInt64Array([
-		game.sessions[0].status().confirmed_frame, game.sessions[1].status().confirmed_frame])
+	var confirmed: PackedInt64Array = PackedInt64Array([game.sessions[0].status().confirmed_frame, game.sessions[1].status().confirmed_frame])
 	game.is_partitioned = true
 	for tick: int in range(450):
 		game.tick(PackedInt32Array([2, 8]))
@@ -86,7 +85,11 @@ func _terminal_partition(context: RefCounted) -> void:
 		var failing_game: FailingGame = FailingGame.new()
 		var frame: int = callback_failure.games[failed].frame
 		context.equal(failing_game.load_state(frame, Match.Reader.new(callback_failure.games[failed].canonical_bytes(), true)), true, "failure fixture restores canonical state")
-		context.equal(callback_failure.sessions[failed]._driver.configure(callback_failure.sessions[failed]._core, failing_game), Types.Code.OK, "attach actual failing SAVE callback")
+		context.equal(
+			callback_failure.sessions[failed]._driver.configure(callback_failure.sessions[failed]._core, failing_game),
+			Types.Code.OK,
+			"attach actual failing SAVE callback",
+		)
 		callback_failure.games[failed] = failing_game
 		var other_before: int = callback_failure.games[1 - failed].frame
 		context.equal(callback_failure.tick(PackedInt32Array([2, 8])), I.Code.INPUT_FAILED, "callback termination reports stopped match")
@@ -165,9 +168,9 @@ func _delivery_terminal_order(context: RefCounted) -> void:
 			goodbye.connection_id = game._ids[sender].duplicate()
 			var encoded: Match.T.Result = Codec.encode(goodbye, Match.T.Limits.new())
 			context.equal(encoded.code, Match.T.Code.OK, "real goodbye packet encodes for the existing incarnation")
-			var terminal: Dictionary = {"sender": sender, "due": game.now_us, "bytes": encoded.bytes}
-			var malformed: Dictionary = {"sender": 1 - sender, "due": game.now_us, "bytes": PackedByteArray([0])}
-			game._packets = [{"sender": sender, "due": game.now_us + 100 * Match.TICK_US, "bytes": encoded.bytes}]
+			var terminal: Dictionary = { "sender": sender, "due": game.now_us, "bytes": encoded.bytes }
+			var malformed: Dictionary = { "sender": 1 - sender, "due": game.now_us, "bytes": PackedByteArray([0]) }
+			game._packets = [{ "sender": sender, "due": game.now_us + 100 * Match.TICK_US, "bytes": encoded.bytes }]
 			game._packets.append(terminal if terminal_first else malformed)
 			game._packets.append(malformed if terminal_first else terminal)
 			var expected: int = I.Code.INPUT_FAILED if terminal_first else I.Code.INVALID_PACKET

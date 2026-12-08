@@ -8,11 +8,22 @@ const Replay = preload("res://addons/fortress_rollback/core/replay.gd")
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray([
-		"consent", "capture", "replay", "replay_stall", "replay_finish", "replay_finish_empty",
-		"replay_finish_synchronizing", "replay_finish_interrupted", "replay_finish_terminal_reason",
-		"replay_finish_at_cap", "replay_finish_past_cap", "replay_finish_cancel",
-	])
+	return PackedStringArray(
+		[
+			"consent",
+			"capture",
+			"replay",
+			"replay_stall",
+			"replay_finish",
+			"replay_finish_empty",
+			"replay_finish_synchronizing",
+			"replay_finish_interrupted",
+			"replay_finish_terminal_reason",
+			"replay_finish_at_cap",
+			"replay_finish_past_cap",
+			"replay_finish_cancel",
+		]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -71,7 +82,7 @@ func run_case(name: String, context: RefCounted) -> void:
 				context.equal(
 					report.trace.replay_command,
 					"godot --headless --path . --script scripts/diagnose_trace.gd -- fortress-diagnostics.json",
-					"capture supplies the actual offline reproduction command"
+					"capture supplies the actual offline reproduction command",
 				)
 				report.trace.seed = "caller edit"
 				context.equal(game.peer.diagnostics().trace.seed, "1701", "export owns metadata")
@@ -107,14 +118,14 @@ func _replay(context: RefCounted, mode: String) -> void:
 		if small_cap:
 			game.peer._core._config.replay_max_frames = 3
 		var plan: Fixture.MembershipFixture.Plan = Fixture.MembershipFixture.Plan.new()
-		plan.data.peers = [{"player_id": Fixture.V if uuid == Fixture.U else Fixture.U, "initiate": uuid == Fixture.U}]
+		plan.data.peers = [{ "player_id": Fixture.V if uuid == Fixture.U else Fixture.U, "initiate": uuid == Fixture.U }]
 		client.session_plan.emit(plan)
 		var config: Fixture.RelayFixture.SDKConfig = Fixture.RelayFixture.SDKConfig.new()
 		config.max_buffered_bytes = 4096
 		config.max_outbound_frame_bytes = 4096
 		var info: Fixture.RelayFixture.Info = Fixture.RelayFixture.Info.new()
 		context.equal(game.start_transport(client, mesh, config, info, 0), OK, "start recorded match")
-		fixtures.append({"driver": game, "client": client, "mesh": mesh, "transport": transport, "config": config, "info": info})
+		fixtures.append({ "driver": game, "client": client, "mesh": mesh, "transport": transport, "config": config, "info": info })
 	if mode in ["replay_finish_empty", "replay_finish_synchronizing"]:
 		_empty_finish(context, fixtures, helper, mode == "replay_finish_synchronizing")
 		return

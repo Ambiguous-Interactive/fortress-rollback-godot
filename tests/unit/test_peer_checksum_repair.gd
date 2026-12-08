@@ -54,8 +54,8 @@ func _pending_repair_is_not_a_loss(context: RefCounted) -> void:
 	checksums.sent(_peer(), 10)
 	context.equal(checksums.status().next_frame, 11, "the next boundary is the withheld frame")
 	var scheduled: Dictionary = checksums.scheduled(core, core.status().confirmed_frame)
-	context.equal(scheduled, {}, "the withheld checksum is not scheduled yet")
-	context.equal(checksums.failure, {}, "a pending repair is not a lost history")
+	context.equal(scheduled, { }, "the withheld checksum is not scheduled yet")
+	context.equal(checksums.failure, { }, "a pending repair is not a lost history")
 
 
 # A snapshot that no repair will restore is a lost history and must still end
@@ -65,7 +65,7 @@ func _lost_snapshot_still_fails(context: RefCounted) -> void:
 	checksums.configure([_peer()], 1, 128, 128)
 	checksums.sent(_peer(), 10)
 	var core: LostCore = LostCore.new()
-	context.equal(checksums.scheduled(core, 100), {}, "no checksum is scheduled")
+	context.equal(checksums.scheduled(core, 100), { }, "no checksum is scheduled")
 	context.equal(checksums.failure.get("kind"), "checksum_history_unavailable", "the lost history is reported")
 	context.equal(checksums.failure.get("frame"), 11, "the lost frame is named")
 
@@ -79,10 +79,10 @@ func _lost_snapshot_under_a_repair_still_fails(context: RefCounted) -> void:
 	var checksums: Checksums = Checksums.new()
 	checksums.configure([_peer()], 1, 128, 128)
 	checksums.sent(_peer(), 10)
-	context.equal(checksums.scheduled(core, 100), {}, "the boundary waits for the repair")
-	context.equal(checksums.failure, {}, "the pending repair is not a loss yet")
+	context.equal(checksums.scheduled(core, 100), { }, "the boundary waits for the repair")
+	context.equal(checksums.failure, { }, "the pending repair is not a loss yet")
 	core.repair_frame = -1
-	context.equal(checksums.scheduled(core, 100), {}, "no checksum is scheduled")
+	context.equal(checksums.scheduled(core, 100), { }, "no checksum is scheduled")
 	context.equal(checksums.failure.get("kind"), "checksum_history_unavailable", "the lost history is reported")
 	context.equal(checksums.failure.get("frame"), 11, "the lost frame is named")
 
@@ -90,6 +90,7 @@ func _lost_snapshot_under_a_repair_still_fails(context: RefCounted) -> void:
 # A core whose snapshot at the boundary is gone and no repair will restore it.
 class LostCore extends RefCounted:
 	var repair_frame: int = -1
+
 
 	func status() -> RefCounted:
 		var result: Types.Status = Types.Status.new()

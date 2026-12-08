@@ -42,6 +42,7 @@ class MetadataLabel:
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_PASS
 
+
 	func _make_custom_tooltip(text: String) -> Object:
 		var tooltip: Label = Label.new()
 		tooltip.text = text

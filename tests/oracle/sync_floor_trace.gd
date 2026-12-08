@@ -31,6 +31,7 @@ class Game:
 	var pending: int = 0
 	var total: int = 0
 
+
 	func bytes() -> PackedByteArray:
 		var state: PackedByteArray = PackedByteArray()
 		state.resize(16)
@@ -39,6 +40,7 @@ class Game:
 		state.encode_u32(8, pending)
 		state.encode_u32(12, total)
 		return state
+
 
 	func restore(state: PackedByteArray) -> String:
 		if state.size() != 16:
@@ -49,6 +51,7 @@ class Game:
 		total = state.decode_u32(12)
 		return ""
 
+
 	func checksum() -> String:
 		# FNV-1a over the sixteen state bytes; int64 arithmetic wraps, which is
 		# exactly the mod-2**64 value, so the halves format the unsigned digest.
@@ -57,8 +60,10 @@ class Game:
 			hash = (hash ^ byte) * 1099511628211
 		return _u64_hex(~hash) + _u64_hex(hash)
 
+
 	func _u64_hex(value: int) -> String:
 		return "%08x%08x" % [(value >> 32) & 0xFFFFFFFF, value & 0xFFFFFFFF]
+
 
 	func simulate(values: PackedByteArray) -> void:
 		rng = (rng * 1664525 + 1013904223) & 4294967295
@@ -97,7 +102,7 @@ func _initialize() -> void:
 		_error = "artifact is not a JSON object"
 		_fail(_error)
 		return
-	var result: Dictionary = {}
+	var result: Dictionary = { }
 	if args[0] == "--bundle":
 		result = _bundle(parser.data, revision)
 	else:
@@ -112,35 +117,35 @@ func _initialize() -> void:
 func _bundle(bundle: Dictionary, revision: String) -> Dictionary:
 	if bundle.size() != 2 or bundle.get("format") != 1 or not bundle.get("cases") is Array:
 		_error = "invalid bundle envelope"
-		return {}
+		return { }
 	var cases: Array = bundle["cases"]
 	if cases.is_empty() or cases.size() > MAX_BUNDLE_CASES:
 		_error = "invalid bundle case count"
-		return {}
+		return { }
 	var results: Array[Dictionary] = []
-	var seen: Dictionary = {}
+	var seen: Dictionary = { }
 	for entry: Variant in cases:
 		if not entry is Dictionary or entry.size() != 2 or not entry.get("name") is String or not entry.get("scenario") is Dictionary:
 			_error = "invalid bundle case"
-			return {}
+			return { }
 		var name: String = entry["name"]
 		if name.is_empty() or seen.has(name):
 			_error = "empty or duplicate bundle case name"
-			return {}
+			return { }
 		seen[name] = true
 		var trace: Dictionary = _execute(entry["scenario"], revision)
 		if not _error.is_empty():
 			_error = "%s: %s" % [name, _error]
-			return {}
-		results.append({"name": name, "trace": trace})
-	return {"format": 1, "cases": results}
+			return { }
+		results.append({ "name": name, "trace": trace })
+	return { "format": 1, "cases": results }
 
 
 func _execute(source: Dictionary, revision: String) -> Dictionary:
 	var problem: String = _artifact_problem(source, revision)
 	if not problem.is_empty():
 		_error = problem
-		return {}
+		return { }
 	var operations: Array = source["operations"]
 	var configuration: RefCounted = Config.new()
 	configuration.player_count = 3
@@ -158,14 +163,14 @@ func _execute(source: Dictionary, revision: String) -> Dictionary:
 	_session = Session.new()
 	if _session.configure(configuration) != Types.Code.OK:
 		_error = "session configuration rejected"
-		return {}
+		return { }
 	_game = Game.new()
 	var records: Array[Dictionary] = []
 	for index: int in range(operations.size()):
 		records.append(_operation(operations[index], index))
 		if not _error.is_empty():
-			return {}
-	return {"format": 1, "operations": records}
+			return { }
+	return { "format": 1, "operations": records }
 
 
 func _artifact_problem(source: Dictionary, revision: String) -> String:
@@ -175,16 +180,9 @@ func _artifact_problem(source: Dictionary, revision: String) -> String:
 	if source["upstream_revision"] != revision:
 		return "stale upstream revision"
 	if (
-		not _whole(source["players"])
-		or not _whole(source["max_prediction"])
-		or not _whole(source["queue_capacity"])
-		or not _whole(source["input_width"])
-		or not _whole(source["input_delay"])
-		or int(source["players"]) != 3
-		or int(source["max_prediction"]) != 4
-		or int(source["queue_capacity"]) != 9
-		or int(source["input_width"]) != 1
-		or int(source["input_delay"]) not in [0, 2]
+		not _whole(source["players"]) or not _whole(source["max_prediction"]) or not _whole(source["queue_capacity"])
+		or not _whole(source["input_width"]) or not _whole(source["input_delay"]) or int(source["players"]) != 3 or int(source["max_prediction"]) != 4
+		or int(source["queue_capacity"]) != 9 or int(source["input_width"]) != 1 or int(source["input_delay"]) not in [0, 2]
 	):
 		return "artifact outside the canonical floor configuration"
 	var operations: Array = source["operations"]
@@ -201,9 +199,18 @@ func _scheduled(source: Dictionary) -> bool:
 		return false
 	var expected: Array = ["kind"]
 	expected.append_array(KIND_FIELDS[source["kind"]])
-	var keys_ok: bool = source.keys().all(func(key: Variant) -> bool: return key in expected)
-	var fields_ok: bool = KIND_FIELDS[source["kind"]].all(func(field: Variant) -> bool: return source.has(field) and (field == "bytes" or _whole(source[field])))
-	var ranges_ok: bool = ["player", "frame", "value"].all(func(field: Variant) -> bool: return not source.has(field) or source[field] >= 0)
+	var keys_ok: bool = source.keys().all(
+		func(key: Variant) -> bool:
+			return key in expected,
+	)
+	var fields_ok: bool = KIND_FIELDS[source["kind"]].all(
+		func(field: Variant) -> bool:
+			return source.has(field) and (field == "bytes" or _whole(source[field])),
+	)
+	var ranges_ok: bool = ["player", "frame", "value"].all(
+		func(field: Variant) -> bool:
+			return not source.has(field) or source[field] >= 0,
+	)
 	var player_ok: bool = not source.has("player") or (source["player"] >= 0 and source["player"] <= 2)
 	var bytes_ok: bool = not source.has("bytes") or (source["bytes"] is String and _hex_bytes(source["bytes"]))
 	return keys_ok and fields_ok and ranges_ok and player_ok and bytes_ok
@@ -224,7 +231,7 @@ func _hex_bytes(value: String) -> bool:
 
 
 func _operation(source: Dictionary, index: int) -> Dictionary:
-	var record: Dictionary = {"index": index, "kind": source["kind"]}
+	var record: Dictionary = { "index": index, "kind": source["kind"] }
 	match source["kind"]:
 		"receive":
 			var code: int = _session.receive_input(int(source["player"]), int(source["frame"]), source["bytes"].hex_decode()).code
@@ -293,8 +300,7 @@ func _observe() -> Dictionary:
 		var confirmed: RefCounted = queue.confirmed_input(floor_value)
 		var retained: RefCounted = queue.retained_confirmed_input(floor_value)
 		(
-			players
-			. append(
+			players.append(
 				{
 					"range": null if span.is_empty() else [span[0], span[1]],
 					"confirmed_floor": confirmed.bytes.hex_encode() if confirmed.code == Queue.Code.OK else null,
@@ -302,7 +308,7 @@ func _observe() -> Dictionary:
 				}
 			)
 		)
-	return {"floor": floor_value, "players": players}
+	return { "floor": floor_value, "players": players }
 
 
 func _consume(batch: RefCounted, requests: Array, record: Dictionary) -> String:
@@ -353,7 +359,7 @@ func _request(request: RefCounted, requests: Array, record: Dictionary) -> Strin
 						{
 							"player": player,
 							"bytes": input.bytes.hex_encode(),
-							"status": "confirmed" if input.status == Queue.Status.CONFIRMED else "predicted" if input.status == Queue.Status.PREDICTED else "disconnected"
+							"status": "confirmed" if input.status == Queue.Status.CONFIRMED else "predicted" if input.status == Queue.Status.PREDICTED else "disconnected",
 						}
 					)
 				if failure.is_empty():
@@ -367,7 +373,7 @@ func _request(request: RefCounted, requests: Array, record: Dictionary) -> Strin
 	var repaired_without_advance: bool = record.has("completion_code") and request.kind == Types.Kind.ADVANCE and completion.code == Types.Code.PREDICTION_STALL
 	if not failure.is_empty() or (completion.code != Types.Code.OK and not repaired_without_advance):
 		return "%s (completion %s)" % [failure, Types.Code.find_key(completion.code)]
-	requests.append({"kind": kind, "frame": request.frame, "state_bytes": _game.bytes().hex_encode(), "checksum": _game.checksum(), "inputs": inputs})
+	requests.append({ "kind": kind, "frame": request.frame, "state_bytes": _game.bytes().hex_encode(), "checksum": _game.checksum(), "inputs": inputs })
 	return ""
 
 

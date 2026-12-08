@@ -14,6 +14,7 @@ class DrainingGame:
 	var viewer_ref: WeakRef
 	var drain_counts: PackedInt32Array = PackedInt32Array()
 
+
 	func _reenter() -> void:
 		var viewer: RefCounted = viewer_ref.get_ref()
 		drain_counts.append(viewer.drain_events().size())
@@ -206,9 +207,12 @@ func _notification_events(context: RefCounted) -> void:
 			func(_code: int, _before: int, _after: int) -> void:
 				if cancel:
 					viewer.terminate(Types.Code.PROTOCOL_FAILED)
-				drain_counts.append(viewer.drain_events().size())
+				drain_counts.append(viewer.drain_events().size()),
 		)
-		driver.step_completed.connect(func(_code: int, _before: int, _after: int) -> void: drain_counts.append(viewer.drain_events().size()))
+		driver.step_completed.connect(
+			func(_code: int, _before: int, _after: int) -> void:
+				drain_counts.append(viewer.drain_events().size()),
+		)
 		var empty: Array[Driver.LocalInput] = []
 		var completed: Driver.StepResult = driver.step(0, empty)
 		context.equal(completed.code, Types.Code.OK, "notification follows completed host row")

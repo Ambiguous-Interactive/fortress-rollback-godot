@@ -309,11 +309,8 @@ func _set_host_delay(index: int) -> void:
 
 func _can_set_host_delay() -> bool:
 	return (
-		demo.host != null
-		and demo._mutation_code() != Types.Code.BUSY
-		and not demo.is_finishing
-		and not demo.is_host_finished
-		and demo.host.loop.session.status().lifecycle != Types.Lifecycle.TERMINATED
+		demo.host != null and demo._mutation_code() != Types.Code.BUSY and not demo.is_finishing
+		and not demo.is_host_finished and demo.host.loop.session.status().lifecycle != Types.Lifecycle.TERMINATED
 	)
 
 
@@ -397,10 +394,8 @@ func _update_label() -> void:
 	if demo.is_paused and status.lifecycle != Types.Lifecycle.TERMINATED and not playback.input_closed and playback.available_frames == 0:
 		buffer_notice = "Input buffer full. P: resume or C: catch up to receive more.\n"
 	_label.text = (
-		("DEMO PAUSED | G: resume host, delivery and viewer\n" if _is_service_paused else "")
-		+ "Delayed spectator | %s\n" % state
-		+ "Scroll for controls; both game views stay visible.\n"
-		+ "A/D or arrows: move host | Space: fire\nP: pause viewer | N: step viewer | C: catch up once\nF: follow live\n"
+		("DEMO PAUSED | G: resume host, delivery and viewer\n" if _is_service_paused else "") + "Delayed spectator | %s\n" % state
+		+ "Scroll for controls; both game views stay visible.\n" + "A/D or arrows: move host | Space: fire\nP: pause viewer | N: step viewer | C: catch up once\nF: follow live\n"
 		+ "1/2/3: host delivery 0/3/12 ticks | H: pause/resume host | T: step host\n"
 		+ "E: end host\nY / [: less delay | U / ]: more delay\nI / Comma: slower catch-up | O / Period: faster catch-up\n"
 		+ "L: lose host link | V: save viewed replay | R: restart\n"
@@ -411,13 +406,8 @@ func _update_label() -> void:
 		+ ("Host paused. Outstanding inputs still confirm; viewer can catch up.\n" if demo.is_host_paused and not demo.is_finishing else "")
 		+ "Viewer holds %d confirmed frames and catches up at most %d per tick.\n" % [policy[0], policy[2]]
 		+ "Buffered %d confirmed frames | Later rows %d\n" % [playback.buffered_frames, playback.pending_frames - playback.buffered_frames]
-		+ host_notice
-		+ gap_notice
-		+ buffer_notice
-		+ _recording_feedback()
-		+ "A long viewer pause can exceed retained history while the host runs.\n"
-		+ "Two local views. Live spectator networking is not connected."
-		+ ("\n" + _replay_notice if not _replay_notice.is_empty() else "")
+		+ host_notice + gap_notice + buffer_notice + _recording_feedback() + "A long viewer pause can exceed retained history while the host runs.\n"
+		+ "Two local views. Live spectator networking is not connected." + ("\n" + _replay_notice if not _replay_notice.is_empty() else "")
 	)
 
 	_follow_live_button.position = Vector2(24, _label.position.y + _label.get_minimum_size().y + 8)
@@ -432,7 +422,7 @@ func _update_label() -> void:
 
 func _stop_reason(status: Types.Status) -> String:
 	if status.reason in [Types.Code.CALLBACK_FAILED, Types.Code.SNAPSHOT_FAILED]:
-		var operations: Dictionary = {Types.Kind.SAVE: "saving state", Types.Kind.LOAD: "loading state", Types.Kind.ADVANCE: "simulating input"}
+		var operations: Dictionary = { Types.Kind.SAVE: "saving state", Types.Kind.LOAD: "loading state", Types.Kind.ADVANCE: "simulating input" }
 		var text: String = "failed while " + operations.get(status.failure_kind, "processing game state")
 		if status.failure_frame >= 0:
 			text += " at frame %d" % status.failure_frame

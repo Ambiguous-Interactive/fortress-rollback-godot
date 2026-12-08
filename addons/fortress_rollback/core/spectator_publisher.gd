@@ -160,11 +160,8 @@ func prepare_packet() -> Types.InputResult:
 		return result
 	if not _packet.is_empty():
 		if (
-			_packet[5] == Stream.ROW
-			and status.pending_rollback_frame < 0
-			and _next_frame + 1 < status.current_frame
-			and _next_frame + 1 <= status.confirmed_frame
-			and _host.confirmed_inputs(_next_frame + 1) == null
+			_packet[5] == Stream.ROW and status.pending_rollback_frame < 0 and _next_frame + 1 < status.current_frame
+			and _next_frame + 1 <= status.confirmed_frame and _host.confirmed_inputs(_next_frame + 1) == null
 		):
 			result.code = Code.HISTORY_UNAVAILABLE
 			return result

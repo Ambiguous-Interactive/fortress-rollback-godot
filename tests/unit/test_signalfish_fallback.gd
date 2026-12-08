@@ -13,9 +13,32 @@ const E = preload("res://addons/fortress_rollback/transport/signalfish_relay_env
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["overlap", "unready", "busy", "atomic", "clock", "relay_plan", "plan_fence", "room_fence", "reentry", "fatal_relay",
-		"fairness", "restore", "readiness_gap", "restoration_headroom", "transport_replacement", "timer_recovery", "routing_lifetime", "untried_tail",
-		"restore_with_other_relay_backlog", "replacement_grace", "mixed_fifo", "replan_capacity"])
+	return PackedStringArray(
+		[
+			"overlap",
+			"unready",
+			"busy",
+			"atomic",
+			"clock",
+			"relay_plan",
+			"plan_fence",
+			"room_fence",
+			"reentry",
+			"fatal_relay",
+			"fairness",
+			"restore",
+			"readiness_gap",
+			"restoration_headroom",
+			"transport_replacement",
+			"timer_recovery",
+			"routing_lifetime",
+			"untried_tail",
+			"restore_with_other_relay_backlog",
+			"replacement_grace",
+			"mixed_fifo",
+			"replan_capacity",
+		]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -26,8 +49,13 @@ func run_case(name: String, context: RefCounted) -> void:
 			_untried_tail(context)
 		context.finish()
 		return
-	var fixture: Dictionary = build(context, name in ["fairness", "restore_with_other_relay_backlog"], 0 if name == "mixed_fifo" else 10,
-		2 if name == "restore_with_other_relay_backlog" else -1, 10 if name == "replacement_grace" else 0)
+	var fixture: Dictionary = build(
+		context,
+		name in ["fairness", "restore_with_other_relay_backlog"],
+		0 if name == "mixed_fifo" else 10,
+		2 if name == "restore_with_other_relay_backlog" else -1,
+		10 if name == "replacement_grace" else 0,
+	)
 	match name:
 		"overlap":
 			context.equal(fixture.relay.poll(0).code, F.Code.OK, "relay serviceable during mesh plan")
@@ -98,7 +126,7 @@ func build(context: RefCounted, three_peers: bool = false, grace: int = 10, rout
 	context.equal(adapter.attach(client, mesh, membership), OK, "attach mesh plan")
 	var plan: M.Plan = M.Plan.new()
 	if three_peers:
-		plan.data.peers.append({"player_id": M.W, "initiate": false})
+		plan.data.peers.append({ "player_id": M.W, "initiate": false })
 	client.session_plan.emit(plan)
 	var config: R.SDKConfig = R.SDKConfig.new()
 	var info: R.Info = R.Info.new()
@@ -125,8 +153,18 @@ func build(context: RefCounted, three_peers: bool = false, grace: int = 10, rout
 	options.direct_silence_us = silence_us
 	var fallback: F = F.new()
 	context.equal(fallback.configure(direct, relay, membership, adapter, peer, options), F.Code.OK, "coordinator configured")
-	return {"fallback": fallback, "direct": direct, "relay": relay, "membership": membership, "peer": peer,
-		"client": client, "mesh": mesh, "adapter": adapter, "config": config, "info": info}
+	return {
+		"fallback": fallback,
+		"direct": direct,
+		"relay": relay,
+		"membership": membership,
+		"peer": peer,
+		"client": client,
+		"mesh": mesh,
+		"adapter": adapter,
+		"config": config,
+		"info": info,
+	}
 
 
 func destroy(fixture: Dictionary) -> void:
@@ -178,8 +216,7 @@ func _atomic(context: RefCounted, fixture: Dictionary) -> void:
 	context.equal(fixture.fallback.status().pending_packets, 0, "oversized batch leaves the queue empty")
 	var full_bytes: P.Packet = packet(fixture, 1)
 	full_bytes.bytes.resize(512)
-	context.equal((fixture.fallback as F).enqueue_batch([full_bytes, packet(fixture, 2)]), F.Code.TOO_LARGE,
-		"combined payload exceeds empty coordinator byte capacity")
+	context.equal((fixture.fallback as F).enqueue_batch([full_bytes, packet(fixture, 2)]), F.Code.TOO_LARGE, "combined payload exceeds empty coordinator byte capacity")
 	context.equal(fixture.fallback.status().pending_bytes, 0, "oversized coordinator batch leaves no owned bytes")
 	var retry: Array[P.Packet] = [packet(fixture, 2)]
 	context.equal((fixture.fallback as F).enqueue_batch([full_bytes]), F.Code.OK, "one packet fits at byte capacity")
@@ -254,8 +291,7 @@ func _replan_capacity(context: RefCounted, fixture: Dictionary) -> void:
 	direct_options.max_packet_bytes = 512
 	for size: int in [0, 511, 512]:
 		options.max_pending_bytes = size
-		var code: int = fallback.configure_replanning_with_options(direct, fixture.relay, fixture.membership, fixture.adapter,
-			fixture.peer, fixture.mesh, direct_options, options)
+		var code: int = fallback.configure_replanning_with_options(direct, fixture.relay, fixture.membership, fixture.adapter, fixture.peer, fixture.mesh, direct_options, options)
 		context.equal(code, F.Code.OK if size == 512 else F.Code.INVALID_ARGUMENT, "capacity must fit the effective replan packet limit")
 		fallback.detach()
 
@@ -329,19 +365,24 @@ func _restore_with_other_relay_backlog(context: RefCounted, fixture: Dictionary)
 	fixture.client.busy = false
 	fallback.poll(17)
 	var session_id: PackedByteArray = fixture.membership.handshake_message().session_id
-	context.equal(fixture.client.sent, [E.encode(session_id, M.U, M.V, PackedByteArray([1])),
-		E.encode(session_id, M.U, M.W, other.bytes)], "relay publishes both original envelopes in FIFO order")
+	context.equal(
+		fixture.client.sent,
+		[E.encode(session_id, M.U, M.V, PackedByteArray([1])), E.encode(session_id, M.U, M.W, other.bytes)],
+		"relay publishes both original envelopes in FIFO order",
+	)
 
 
 class SelectiveTransport:
 	extends D.Transport
 	var busy_target: int = 0
 
+
 	func put_packet(bytes: PackedByteArray) -> Error:
 		return ERR_BUSY if target == busy_target else super.put_packet(bytes)
 
+
 	func get_peer(id: int) -> Dictionary:
-		return {"connected": connected or id != M.M.uuid_to_peer_id(M.V), "channels": [channel, channel, channel]}
+		return { "connected": connected or id != M.M.uuid_to_peer_id(M.V), "channels": [channel, channel, channel] }
 
 
 func _readiness_gap(context: RefCounted, fixture: Dictionary) -> void:

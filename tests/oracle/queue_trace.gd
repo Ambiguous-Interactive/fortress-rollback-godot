@@ -31,7 +31,7 @@ func _initialize() -> void:
 	var cases: Array[Dictionary] = []
 	for case: Dictionary in bundle["cases"]:
 		cases.append(_execute(case))
-	print(PREFIX + JSON.stringify({"format": 1, "upstream_revision": revision, "complete": true, "cases": cases}))
+	print(PREFIX + JSON.stringify({ "format": 1, "upstream_revision": revision, "complete": true, "cases": cases }))
 	quit(0)
 
 
@@ -88,10 +88,10 @@ func _execute(case: Dictionary) -> Dictionary:
 				"bytes": bytes,
 				"status": status,
 				"first_incorrect": queue.first_incorrect_frame(),
-				"delay": queue.frame_delay()
+				"delay": queue.frame_delay(),
 			}
 		)
-	return {"name": case["name"], "records": records}
+	return { "name": case["name"], "records": records }
 
 
 # Variant is required at the untrusted JSON boundary; validate before narrowing types.
@@ -102,7 +102,7 @@ func _valid_bundle(value: Variant, revision: String) -> bool:
 		return false
 	if not value["cases"] is Array or value["cases"].is_empty() or value["cases"].size() > 1000:
 		return false
-	var names: Dictionary = {}
+	var names: Dictionary = { }
 	for case: Variant in value["cases"]:
 		if not _valid_case(case, names):
 			return false

@@ -43,9 +43,9 @@ var _consumed: int = 0
 var _activity: int = 0
 var _sent: int = 0
 var _refused_destination: PackedByteArray = PackedByteArray()
-var _last_received_us: Dictionary = {}
-var _sent_channels: Dictionary = {}
-var _quality_replies: Dictionary = {}
+var _last_received_us: Dictionary = { }
+var _sent_channels: Dictionary = { }
+var _quality_replies: Dictionary = { }
 
 
 ## Exclusive PacketPeer consumer: never assign this mesh peer to MultiplayerAPI.
@@ -75,8 +75,23 @@ func _configure(mesh: Object, membership: Membership, adapter: Adapter, peer: Pe
 	var transport: Object = mesh.call("get_multiplayer_peer")
 	if transport == null:
 		return Code.WRONG_STATE
-	for method: String in ["poll", "get_connection_status", "get_unique_id", "has_peer", "get_peer", "get_packet_peer", "get_packet_channel", "get_packet_mode",
-		"get_available_packet_count", "get_packet", "get_packet_error", "set_target_peer", "set_transfer_mode", "set_transfer_channel", "put_packet"]:
+	for method: String in [
+		"poll",
+		"get_connection_status",
+		"get_unique_id",
+		"has_peer",
+		"get_peer",
+		"get_packet_peer",
+		"get_packet_channel",
+		"get_packet_mode",
+		"get_available_packet_count",
+		"get_packet",
+		"get_packet_error",
+		"set_target_peer",
+		"set_transfer_mode",
+		"set_transfer_channel",
+		"put_packet",
+	]:
 		if not transport.has_method(method):
 			return Code.INVALID_ARGUMENT
 	if transport.call("get_connection_status") != MultiplayerPeer.CONNECTION_CONNECTED:
@@ -247,8 +262,11 @@ func _receive(transport: Object, now_us: int, factory: Callable, result: Types.R
 				_failure = Code.SDK_FAILURE
 				result.code = _failure
 				return
-			if uuid.is_empty() or uuid == _membership.local_uuid() or channel != 0 or mode != MultiplayerPeer.TRANSFER_MODE_UNRELIABLE \
-				or _incoming.is_empty() or _incoming.size() > _options.max_packet_bytes:
+			if (
+				uuid.is_empty() or uuid == _membership.local_uuid() or channel != 0 or mode != MultiplayerPeer.TRANSFER_MODE_UNRELIABLE \
+						or _incoming.is_empty()
+				or _incoming.size() > _options.max_packet_bytes
+			):
 				_rejected += 1
 				_incoming.clear()
 				continue
@@ -303,7 +321,7 @@ func _receive(transport: Object, now_us: int, factory: Callable, result: Types.R
 
 
 func _peer_entry(transport: Object, destination: int) -> Dictionary:
-	return transport.call("get_peer", destination) if transport.call("has_peer", destination) else {}
+	return transport.call("get_peer", destination) if transport.call("has_peer", destination) else { }
 
 
 func _gameplay_channel(entry: Dictionary) -> Object:
@@ -322,7 +340,7 @@ func _channel_gate(entry: Dictionary, channel: Object, size: int) -> int:
 	if channel.call("get_ready_state") != WebRTCDataChannel.STATE_OPEN:
 		return Code.BACKPRESSURE
 	if channel.call("is_ordered") or channel.get("write_mode") != WebRTCDataChannel.WRITE_MODE_BINARY \
-		or channel.call("get_max_packet_life_time") != 1:
+			or channel.call("get_max_packet_life_time") != 1:
 		return Code.INCOMPATIBLE_MODE
 	var buffered: int = channel.call("get_buffered_amount")
 	return Code.BACKPRESSURE if buffered < 0 or buffered > _options.max_socket_buffered_bytes - size else Code.OK
@@ -339,7 +357,7 @@ func _gate() -> int:
 	if not is_instance_valid(mesh) or not is_instance_valid(transport) or state.route != "mesh" or state.generation != _generation or state.lifetime_revision != _revision:
 		_failure = Code.WRONG_STATE
 	elif mesh.call("get_multiplayer_peer") != transport or transport.call("get_connection_status") != MultiplayerPeer.CONNECTION_CONNECTED \
-		or transport.call("get_unique_id") != Membership.uuid_to_peer_id(_membership.local_uuid()):
+			or transport.call("get_unique_id") != Membership.uuid_to_peer_id(_membership.local_uuid()):
 		_failure = Code.WRONG_STATE
 	elif _peer == null and not _receive_packet.is_valid():
 		_failure = Code.WRONG_STATE
@@ -347,8 +365,14 @@ func _gate() -> int:
 
 
 func status() -> Dictionary:
-	return {"code": _gate(), "pending_packets": _pending.size(), "pending_bytes": _pending_bytes,
-		"received_packets": 0 if _incoming.is_empty() else 1, "received_bytes": _incoming.size(), "rejected": _rejected}
+	return {
+		"code": _gate(),
+		"pending_packets": _pending.size(),
+		"pending_bytes": _pending_bytes,
+		"received_packets": 0 if _incoming.is_empty() else 1,
+		"received_bytes": _incoming.size(),
+		"rejected": _rejected,
+	}
 
 
 func detach() -> void:

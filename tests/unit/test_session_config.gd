@@ -22,17 +22,36 @@ func run_case(name: String, context: RefCounted) -> void:
 	var expected: Dictionary
 	if name == "defaults":
 		expected = {
-			"players": 2, "prediction": 8, "check_distance": 2, "input_delay": 0, "queue": 128, "snapshot_slots": 9,
-			"dense_snapshots": true, "checksum_interval": 60, "checksum_history": 128,
+			"players": 2,
+			"prediction": 8,
+			"check_distance": 2,
+			"input_delay": 0,
+			"queue": 128,
+			"snapshot_slots": 9,
+			"dense_snapshots": true,
+			"checksum_interval": 60,
+			"checksum_history": 128,
 		}
 	else:
 		expected = {
-			"queue_minimum": 2, "raw_delay_maximum": 1, "raw_delay_rejection": "invalid_queue_configuration",
-			"session_delay_118": 118, "session_delay_119": "invalid_session_configuration", "session_delay_120": "invalid_session_configuration",
-			"lockstep_prediction": 0, "lockstep_history": 1, "prediction_128": 128, "prediction_129": "invalid_session_configuration",
-			"check_distance_below_window": 7, "check_distance_at_window": 8,
-			"checksum_interval_off": true, "checksum_interval_one": true, "checksum_interval_zero_as_on": "disabled",
-			"checksum_history_zero": "invalid_lifecycle_options", "checksum_history_one": true, "checksum_history_4097": false,
+			"queue_minimum": 2,
+			"raw_delay_maximum": 1,
+			"raw_delay_rejection": "invalid_queue_configuration",
+			"session_delay_118": 118,
+			"session_delay_119": "invalid_session_configuration",
+			"session_delay_120": "invalid_session_configuration",
+			"lockstep_prediction": 0,
+			"lockstep_history": 1,
+			"prediction_128": 128,
+			"prediction_129": "invalid_session_configuration",
+			"check_distance_below_window": 7,
+			"check_distance_at_window": 8,
+			"checksum_interval_off": true,
+			"checksum_interval_one": true,
+			"checksum_interval_zero_as_on": "disabled",
+			"checksum_history_zero": "invalid_lifecycle_options",
+			"checksum_history_one": true,
+			"checksum_history_4097": false,
 		}
 	for field: String in expected:
 		context.equal(actual[field], expected[field], name + " " + field)
@@ -78,9 +97,15 @@ func _defaults(context: RefCounted) -> Dictionary:
 	var peer: Dictionary = _peer_configure(config.input_delay, profile)
 	context.equal(peer.code, InputEndpoint.Code.OK, "start a peer with default checksum cadence")
 	return {
-		"players": config.player_count, "prediction": config.max_prediction_frames, "check_distance": config.check_distance,
-		"input_delay": session.input_delay(0), "queue": config.queue_capacity, "snapshot_slots": config.history_slots, "dense_snapshots": saves == [0, 1],
-		"checksum_interval": peer.next_checksum_frame, "checksum_history": Lifecycle.Options.new().max_checksum_frames,
+		"players": config.player_count,
+		"prediction": config.max_prediction_frames,
+		"check_distance": config.check_distance,
+		"input_delay": session.input_delay(0),
+		"queue": config.queue_capacity,
+		"snapshot_slots": config.history_slots,
+		"dense_snapshots": saves == [0, 1],
+		"checksum_interval": peer.next_checksum_frame,
+		"checksum_history": Lifecycle.Options.new().max_checksum_frames,
 	}
 
 
@@ -95,7 +120,8 @@ func _bounds(context: RefCounted) -> Dictionary:
 	var config: Config = _settings()
 	var session: Session = Session.new()
 	var observed: Dictionary = {
-		"queue_minimum": 2, "raw_delay_maximum": added.frame,
+		"queue_minimum": 2,
+		"raw_delay_maximum": added.frame,
 		"raw_delay_rejection": "invalid_queue_configuration" if queue_rejection == Queue.Code.INVALID_CONFIGURATION else queue_rejection,
 	}
 	for delay: int in [118, 119, 120]:
@@ -181,7 +207,7 @@ func _peer_configure(delay: int, profile: Protocol.Config) -> Dictionary:
 	var peer: Peer = Peer.new()
 	var code: int = peer.configure_expert(config, local, Handshake.Options.new(), InputEndpoint.Options.new())
 	var checksums: Dictionary = peer.network_status().checksums
-	return {"code": code, "next_checksum_frame": checksums.get("next_frame", -1)}
+	return { "code": code, "next_checksum_frame": checksums.get("next_frame", -1) }
 
 
 # Variant carries the accepted integer setting or a semantic rejection.

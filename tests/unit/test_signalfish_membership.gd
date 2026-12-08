@@ -103,8 +103,10 @@ func _collision(context: RefCounted) -> void:
 	context.equal(M.uuid_to_peer_id(first), 1697314605, "independent FNV collision fixture")
 	context.equal(M.uuid_to_peer_id(second), 1697314605, "second collision fixture")
 	var invalid: Array[PackedStringArray] = [
-		PackedStringArray([first, second]), PackedStringArray([U, U]),
-		PackedStringArray([U, "00000000-0000-0000-0000-00000000000A"]), PackedStringArray([U, "bad"])
+		PackedStringArray([first, second]),
+		PackedStringArray([U, U]),
+		PackedStringArray([U, "00000000-0000-0000-0000-00000000000A"]),
+		PackedStringArray([U, "bad"]),
 	]
 	for roster: PackedStringArray in invalid:
 		var membership: M = M.new()
@@ -154,7 +156,6 @@ func _negotiate(context: RefCounted, mismatch: String) -> void:
 		return
 	for tick: int in 6:
 		for packet: P.Packet in first.drain_outbox():
-
 			var result: int = right.receive(second, packet.bytes, U, tick)
 			context.equal(result == I.Code.OK, true, "right receives attributed startup")
 		for packet: P.Packet in second.drain_outbox():
@@ -293,6 +294,7 @@ class FakeClient:
 	signal player_left(uuid: String)
 	signal player_joined
 
+
 	func get_player_id() -> String:
 		return U
 
@@ -301,9 +303,11 @@ class FakeMesh:
 	extends Node
 	var attached: bool = false
 
+
 	func attach(_client: Object) -> Error:
 		attached = true
 		return OK
+
 
 	func detach() -> void:
 		attached = false
@@ -311,7 +315,8 @@ class FakeMesh:
 
 class Plan:
 	extends RefCounted
-	var data: Dictionary = {"generation": U, "topology": "mesh", "transport": "webrtc", "fallback": "relay", "peers": [{"player_id": V, "initiate": false}]}
+	var data: Dictionary = { "generation": U, "topology": "mesh", "transport": "webrtc", "fallback": "relay", "peers": [{ "player_id": V, "initiate": false }] }
+
 
 	func to_dict() -> Dictionary:
 		return data.duplicate(true)

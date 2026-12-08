@@ -152,15 +152,18 @@ func _serial_drop(context: RefCounted, mesh: Dictionary, elapsed: int) -> int:
 ## True for one survivor's COMMITTED report.
 func _is_committed_report(packet: Dictionary) -> bool:
 	var decoded: T.Result = Codec.decode(packet.bytes, _limits(4))
-	return decoded.code == T.Code.OK and decoded.message.kind == T.Kind.DROP_BARRIER \
-		and decoded.message.phase == Drop.Phase.REPORT and decoded.message.stage == Drop.Stage.COMMITTED
+	return (
+		decoded.code == T.Code.OK and decoded.message.kind == T.Kind.DROP_BARRIER \
+				and decoded.message.phase == Drop.Phase.REPORT
+		and decoded.message.stage == Drop.Stage.COMMITTED
+	)
 
 
 ## True when the survivor confirms every acknowledgement it needs.
 func _confirmed(mesh: Dictionary, survivor: int) -> bool:
 	var barrier: Variant = mesh.peers[survivor]._drops.barrier(_id(TARGET).hex_encode())
 	return barrier != null and barrier.state == Drop.COMMITTED \
-		and mesh.peers[survivor]._drops._commit_confirmed(mesh.peers[survivor], barrier)
+			and mesh.peers[survivor]._drops._commit_confirmed(mesh.peers[survivor], barrier)
 
 
 ## True when every participant confirms the target's committed operation.

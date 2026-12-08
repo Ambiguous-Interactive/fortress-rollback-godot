@@ -15,10 +15,12 @@ class SyncRestoreGame:
 
 	var restore_delta: int = 0
 
+
 	func save_state(frame: int, writer: RefCounted) -> Driver.SaveResult:
 		var saved: Driver.SaveResult = super.save_state(frame, writer)
 		saved.checksum = _checksum_bytes()
 		return saved
+
 
 	func load_state(frame: int, reader: RefCounted) -> bool:
 		if not super.load_state(frame, reader):
@@ -33,13 +35,16 @@ class EmptySnapshotGame:
 	var driver: WeakRef
 	var restored_rows: Array[Dictionary] = []
 
+
 	func save_state(_frame: int, _writer: RefCounted) -> Driver.SaveResult:
 		var checksum: PackedByteArray = PackedByteArray()
 		checksum.resize(16)
 		return Driver.SaveResult.new(true, checksum)
 
+
 	func load_state(_frame: int, reader: RefCounted) -> bool:
 		return reader.is_complete()
+
 
 	func simulate_frame(frame: int, _inputs: Types.FrameInputs) -> bool:
 		if frame == 1:
@@ -49,9 +54,7 @@ class EmptySnapshotGame:
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray([
-		"owned_window", "disabled_equality", "bounds", "failed_callback", "local_divergence", "distance_one", "rollback_window", "driver_export",
-	])
+	return PackedStringArray(["owned_window", "disabled_equality", "bounds", "failed_callback", "local_divergence", "distance_one", "rollback_window", "driver_export"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -108,7 +111,7 @@ func _run(context: RefCounted, name: String) -> void:
 		context.equal(game.trace, reference.trace, "trace never adds game callbacks")
 	var report: Dictionary = session.call("diagnostic_trace")
 	if name == "disabled_equality":
-		context.equal(report, {}, "disabled captures no evidence")
+		context.equal(report, { }, "disabled captures no evidence")
 		return
 	context.equal(report.schema, "fortress-canonical-trace-v1", "versioned canonical trace")
 	context.equal(report.seed, "1701", "explicit application seed")
@@ -162,7 +165,7 @@ func _local_divergence(context: RefCounted) -> void:
 			var divergence: Dictionary = report.first_divergence
 			if not omit:
 				context.equal(result.code, Types.Code.OK, "a complete restore passes the same canonical checks")
-				context.equal(divergence, {}, "healthy control has no divergence evidence")
+				context.equal(divergence, { }, "healthy control has no divergence evidence")
 				continue
 
 			context.equal(result.code, Types.Code.DESYNC, "the wrong restore value causes a real sync-test failure")
@@ -234,9 +237,11 @@ func _distance_one(context: RefCounted) -> void:
 				context.equal(expert_status.failure_kind, Types.Kind.SAVE, "expert status names the second SAVE that detected the mismatch")
 				context.equal(expert_status.current_frame, frame, "expert failure publishes no forward frame")
 				context.equal(session.status().current_frame, frame, "the failed batch publishes no forward frame")
-				context.equal(game.trace.slice(prior_callbacks), PackedStringArray([
-					"save:%d" % frame, "load:%d" % (frame - 1), "advance:%d" % (frame - 1), "save:%d" % frame,
-				]), "compare before applying the new input")
+				context.equal(
+					game.trace.slice(prior_callbacks),
+					PackedStringArray(["save:%d" % frame, "load:%d" % (frame - 1), "advance:%d" % (frame - 1), "save:%d" % frame]),
+					"compare before applying the new input",
+				)
 				var report: Dictionary = driver.diagnostic_trace()
 				var divergence: Dictionary = report.first_divergence
 				context.equal(divergence.get("local_checksum"), "00".repeat(16), "replayed checksum is constant")
@@ -353,7 +358,7 @@ func _driver_export(context: RefCounted) -> void:
 	context.equal(empty.has_method("diagnostic_trace"), true, "driver exposes canonical failure evidence")
 	if not empty.has_method("diagnostic_trace"):
 		return
-	context.equal(empty.call("diagnostic_trace"), {}, "unconfigured driver has no canonical evidence")
+	context.equal(empty.call("diagnostic_trace"), { }, "unconfigured driver has no canonical evidence")
 	var fixture: RefCounted = Fixture.new()
 	for enabled: bool in [false, true]:
 		var session: Session = Session.new()
@@ -362,8 +367,9 @@ func _driver_export(context: RefCounted) -> void:
 		var driver: RefCounted = Driver.new(session, game)
 		var notices: Array[Dictionary] = []
 		var owner: WeakRef = weakref(driver)
-		driver.step_completed.connect(func(_code: int, _before: int, _after: int) -> void:
-			notices.append(owner.get_ref().diagnostic_trace())
+		driver.step_completed.connect(
+			func(_code: int, _before: int, _after: int) -> void:
+				notices.append(owner.get_ref().diagnostic_trace()),
 		)
 		for frame: int in range(4):
 			context.equal(driver.step(frame, fixture._samples(frame)).code, Types.Code.OK, "complete steps before failure")
@@ -379,7 +385,7 @@ func _driver_export(context: RefCounted) -> void:
 			edited.first_divergence.source = "mutated"
 			context.equal(driver.call("diagnostic_trace"), retained, "nested export mutation cannot change retained evidence")
 		else:
-			context.equal(retained, {}, "disabled capture exports no payloads")
+			context.equal(retained, { }, "disabled capture exports no payloads")
 		game.fail_kind = Types.Kind.ADVANCE
 		context.equal(driver.step(4, fixture._samples(4)).code, Types.Code.CALLBACK_FAILED, "actual callback failure stops driver")
 		var failed: Dictionary = driver.call("diagnostic_trace")
@@ -390,5 +396,5 @@ func _driver_export(context: RefCounted) -> void:
 			context.equal(failed.frames[-1].frame, 2, "failed rollback stops at its actual boundary")
 			context.equal(failed.frames[-1].inputs.is_empty(), true, "failed callback never claims applied inputs")
 		context.equal(driver.configure(fixture._session(), Fixture.Game.new()), Types.Code.OK, "replace stopped session")
-		context.equal(driver.call("diagnostic_trace"), {}, "replacement clears the previous session evidence")
+		context.equal(driver.call("diagnostic_trace"), { }, "replacement clears the previous session evidence")
 		context.equal(notices[-1], failed, "retained failure evidence survives replacement")

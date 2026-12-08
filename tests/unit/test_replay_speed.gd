@@ -16,17 +16,20 @@ class FocusGame:
 	var notified: bool = false
 	var focus_frame: int = 0
 
+
 	func save_state(saved_frame: int, writer: Writer) -> Driver.SaveResult:
 		var result: Driver.SaveResult = super.save_state(saved_frame, writer)
 		if focus_during_save:
 			_notify_focus_loss(saved_frame)
 		return result
 
+
 	func simulate_frame(input_frame: int, inputs: Types.FrameInputs) -> bool:
 		var result: bool = super.simulate_frame(input_frame, inputs)
 		if not focus_during_save:
 			_notify_focus_loss(input_frame)
 		return result
+
 
 	func _notify_focus_loss(at_frame: int) -> void:
 		if not notified and at_frame == focus_frame:
@@ -456,7 +459,9 @@ func _timeline(context: RefCounted) -> void:
 		@warning_ignore("integer_division")
 		var time: String = "%d:%02d" % [seconds / 60, seconds % 60]
 		context.equal(
-			node._status.text.begins_with("Selected frame %d (%s). Release to navigate." % [selected, time]), true, "drag immediately previews the selected frame and recorded time"
+			node._status.text.begins_with("Selected frame %d (%s). Release to navigate." % [selected, time]),
+			true,
+			"drag immediately previews the selected frame and recorded time",
 		)
 		context.equal(node.viewer.current_frame(), 1, "selection preview does not move the displayed state")
 		context.bytes_equal(node.viewer.game.canonical_bytes(), selected_state, 1, "selection preview preserves canonical state")
@@ -581,7 +586,9 @@ func _focus_loss(context: RefCounted) -> void:
 		callback_node._physics_process(0.0)
 		context.equal(game.notified, true, "actual game callback delivers focus loss")
 		context.equal(
-			[callback_node.viewer.current_frame(), callback_node.viewer.is_playing], [1, false], "focus pause finishes one accepted owner before another fast-playback frame"
+			[callback_node.viewer.current_frame(), callback_node.viewer.is_playing],
+			[1, false],
+			"focus pause finishes one accepted owner before another fast-playback frame",
 		)
 		context.equal(callback_node.viewer._player.is_current_state_validated(), true, "callback focus pause validates its completed displayed state")
 		callback_node._physics_process(0.0)
@@ -610,7 +617,7 @@ func _focus_loss(context: RefCounted) -> void:
 		context.equal(
 			[boundary_node.viewer.current_frame(), boundary_node.viewer.is_playing],
 			[boundary_game.focus_frame, false],
-			"focus during Repeat start or end validation prevents automatic resumption"
+			"focus during Repeat start or end validation prevents automatic resumption",
 		)
 		boundary_node._physics_process(0.0)
 		context.equal(boundary_node.viewer.current_frame(), boundary_game.focus_frame, "Repeat boundary stays paused after its validation owner releases")

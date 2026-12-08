@@ -152,11 +152,14 @@ func _stopped(slot: int, step: Driver.StepResult, code: int, detail: String, end
 	if not _terminal_observation(slot, step.frame_after, detail, endpoint):
 		return false
 	var retry: Driver.StepResult = _step(slot)
-	return (retry.code == Types.Code.TERMINATED and retry.reason == code and retry.frame_after == step.frame_after
-		and _terminal_observation(slot, step.frame_after, detail, endpoint))
+	return (
+		retry.code == Types.Code.TERMINATED and retry.reason == code and retry.frame_after == step.frame_after and _terminal_observation(slot, step.frame_after, detail, endpoint)
+	)
 
 
 func _terminal_observation(slot: int, frame: int, detail: String, endpoint: int) -> bool:
 	var driver: Driver = _drivers[slot]
-	return (_games[slot].frame == frame and driver.native_terminal_detail() == detail and driver.native_terminal_endpoint() == endpoint
-		and driver.native_interrupted_endpoints().is_empty() and driver.drain_native_packets().is_empty())
+	return (
+		_games[slot].frame == frame and driver.native_terminal_detail() == detail and driver.native_terminal_endpoint() == endpoint
+		and driver.native_interrupted_endpoints().is_empty() and driver.drain_native_packets().is_empty()
+	)

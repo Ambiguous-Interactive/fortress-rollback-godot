@@ -11,8 +11,8 @@ const GAME_VERSION: String = "fortress-online-integer-v1"
 var game: Game = Game.new()
 var is_playing: bool = false
 var message: String = "Open a canonical diagnostic JSON capture."
-var _trace: Dictionary = {}
-var _session_failure: Dictionary = {}
+var _trace: Dictionary = { }
+var _session_failure: Dictionary = { }
 var _player: Player = Player.new()
 var _index: int = 0
 var _code: int = Types.Code.NOT_CONFIGURED
@@ -170,10 +170,10 @@ func _metadata(field: String) -> String:
 
 
 func _capture_failure() -> Dictionary:
-	var value: Variant = _trace.get("first_divergence", {})
+	var value: Variant = _trace.get("first_divergence", { })
 	if not value is Dictionary:
-		return {}
-	var result: Dictionary = {}
+		return { }
+	var result: Dictionary = { }
 	for field: String in ["frame", "peer_index", "source", "snapshot_available", "local_checksum", "remote_checksum"]:
 		var item: Variant = value.get(field)
 		if item is String:
@@ -188,7 +188,7 @@ func _reported_session_failure(report: Dictionary) -> Dictionary:
 	var kind: Variant = report.get("failure_kind", -1)
 	var frame: Variant = report.get("failure_frame", -1)
 	if not (kind is int or kind is float) or not is_finite(kind) or kind < 0 or kind > 2 or kind != int(kind):
-		return {}
+		return { }
 	if not (frame is int or frame is float) or not is_finite(frame) or frame < 0 or frame > 2147483647 or frame != int(frame):
-		return {}
-	return {"callback": ["save_state", "load_state", "simulate_frame"][int(kind)], "frame": int(frame)}
+		return { }
+	return { "callback": ["save_state", "load_state", "simulate_frame"][int(kind)], "frame": int(frame) }

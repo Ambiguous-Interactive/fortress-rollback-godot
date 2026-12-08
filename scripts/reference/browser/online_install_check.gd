@@ -45,7 +45,7 @@ func _check() -> void:
 	offline.free()
 	var info: Dictionary = Engine.get_version_info()
 	var identity: String = "%d.%d.%d.%s %s" % [info.major, info.minor, info.patch, info.status, info.hash]
-	print("FORTRESS_CLEAN_INSTALL:" + JSON.stringify({"missing_sdk_message": message, "offline_frame": 24, "offline_state": canonical, "engine_identity": identity}))
+	print("FORTRESS_CLEAN_INSTALL:" + JSON.stringify({ "missing_sdk_message": message, "offline_frame": 24, "offline_state": canonical, "engine_identity": identity }))
 	quit()
 
 

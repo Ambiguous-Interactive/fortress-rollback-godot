@@ -101,7 +101,11 @@ func _open_failure_message(code: int) -> String:
 
 
 func _compatible(
-	recording: Replay, changes: Array[int], status_changes: Array[int], player_changes: Array[PackedInt64Array], player_status_changes: Array[PackedInt64Array]
+	recording: Replay,
+	changes: Array[int],
+	status_changes: Array[int],
+	player_changes: Array[PackedInt64Array],
+	player_status_changes: Array[PackedInt64Array],
 ) -> bool:
 	if recording.player_count() > MAX_PLAYERS or recording.input_width() != 1 or recording.frame_count() > MAX_FRAMES:
 		return false
@@ -187,11 +191,7 @@ func terminate() -> void:
 
 ## Playing can resume a completed nonempty recording when Repeat is enabled; single-step still refuses its final boundary.
 func can_toggle_play() -> bool:
-	return (
-		not _is_busy()
-		and not is_seeking()
-		and (can_step() or is_playing or (_repeat_playback and frame_count() > 0 and _player.is_complete()))
-	)
+	return (not _is_busy() and not is_seeking() and (can_step() or is_playing or (_repeat_playback and frame_count() > 0 and _player.is_complete())))
 
 
 func toggle_play() -> void:
@@ -421,8 +421,7 @@ func recording_details() -> String:
 	if _recording == null:
 		return "No recording loaded."
 	return (
-		"\n"
-		. join(
+		"\n".join(
 			PackedStringArray(
 				[
 					"Recorded engine: " + JSON.stringify(_recording.engine_version()),
@@ -630,7 +629,7 @@ func _complete_message() -> String:
 func _failure_message(frame: int, code: int, expected: PackedByteArray, actual: PackedByteArray) -> String:
 	var text: String = "Replay stopped at frame %d: %s (code %d)." % [frame, Types.reason_text(code), code]
 	if code in [Types.Code.CALLBACK_FAILED, Types.Code.SNAPSHOT_FAILED]:
-		var operations: Dictionary = {Types.Kind.SAVE: "saving state", Types.Kind.LOAD: "loading state", Types.Kind.ADVANCE: "simulating input"}
+		var operations: Dictionary = { Types.Kind.SAVE: "saving state", Types.Kind.LOAD: "loading state", Types.Kind.ADVANCE: "simulating input" }
 		text += " Failed while %s." % operations.get(_player.failure_kind(), "processing game state")
 	var comparison: String = _player.failure_comparison()
 	if not comparison.is_empty():
@@ -658,8 +657,7 @@ func failure_report_bytes() -> PackedByteArray:
 		"playback_engine": Engine.get_version_info().string,
 		"replay_sha256": _recording_sha256,
 		"replay_bytes": _recording_bytes,
-		"failure":
-		{
+		"failure": {
 			"frame": _player.failure_frame(),
 			"code": _player.failure_code(),
 			"request_kind": _player.failure_kind(),
@@ -667,8 +665,7 @@ func failure_report_bytes() -> PackedByteArray:
 			"expected": _player.failure_expected_checksum().hex_encode(),
 			"actual": _player.failure_actual_checksum().hex_encode(),
 		},
-		"recording":
-		{
+		"recording": {
 			"engine": _recording.engine_version(),
 			"addon": _recording.addon_version(),
 			"upstream": _recording.upstream_revision(),
@@ -676,8 +673,8 @@ func failure_report_bytes() -> PackedByteArray:
 			"seed": _recording.game_seed(),
 			"frames": _recording.frame_count(),
 		},
-		"observed_state": {"frame": current_frame(), "bytes": game.canonical_bytes().hex_encode()},
-		"coverage": {"checked": checked_checksum_count(), "recorded": recorded_checksum_count()},
+		"observed_state": { "frame": current_frame(), "bytes": game.canonical_bytes().hex_encode() },
+		"coverage": { "checked": checked_checksum_count(), "recorded": recorded_checksum_count() },
 	}
 	var bytes: PackedByteArray = DiagnosticTrace.to_json(report).to_utf8_buffer()
 	return bytes if bytes.size() <= MAX_FAILURE_REPORT_BYTES else PackedByteArray()
@@ -691,9 +688,7 @@ func has_failure() -> bool:
 ## Active navigation and game work refuse export; failed playback may export its preceding history.
 func can_export_prefix() -> bool:
 	return (
-		_recording != null
-		and not _is_busy()
-		and not is_seeking()
+		_recording != null and not _is_busy() and not is_seeking()
 		and (current_frame() > 0 or (not _recording.checksum(_recording.frame_count()).is_empty() and not _recording.checksum(0).is_empty()))
 	)
 

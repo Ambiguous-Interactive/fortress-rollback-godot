@@ -24,8 +24,11 @@ func run_case(name: String, context: RefCounted) -> void:
 		scene._finish_match()
 	if name == "completion_focus_pause":
 		var scene_ref: WeakRef = weakref(scene)
-		scene._demo.loop.driver.step_completed.connect(func(_code: int, _before: int, _after: int) -> void:
-			scene_ref.get_ref().notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT), CONNECT_ONE_SHOT)
+		scene._demo.loop.driver.step_completed.connect(
+			func(_code: int, _before: int, _after: int) -> void:
+				scene_ref.get_ref().notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT),
+			CONNECT_ONE_SHOT,
+		)
 		var before: int = scene._demo.tick_count
 		scene._physics_process(0.0)
 		context.equal(scene._demo.tick_count, before + 1, "focus notification preserves accepted service")
@@ -61,8 +64,16 @@ func _snapshot(scene: Node2D) -> Array:
 	var pending: Array[PackedInt64Array] = []
 	for row: RefCounted in scene._demo._pending:
 		pending.append(PackedInt64Array([row.frame, row.due_tick, row.buttons]))
-	return [scene._demo.tick_count, scene._demo.loop.game.canonical_bytes(), pending, scene._demo.effects.total_count,
-		scene._demo.loop._sample_frame, scene._demo.loop._sample.duplicate(), scene._pulses.duplicate(), scene._last_effect]
+	return [
+		scene._demo.tick_count,
+		scene._demo.loop.game.canonical_bytes(),
+		pending,
+		scene._demo.effects.total_count,
+		scene._demo.loop._sample_frame,
+		scene._demo.loop._sample.duplicate(),
+		scene._pulses.duplicate(),
+		scene._last_effect,
+	]
 
 
 # Value: protects=replay inspection and focus pause preserve exact viewed state; fails_when=background playback advances; why_new=live pause bypasses replay; seam=none
@@ -188,8 +199,11 @@ func _finished_replay_ownership(context: RefCounted) -> void:
 	context.equal(scene._replay_code, Types.Code.FRAME_EXHAUSTED, "unrelated live ownership preserves completed replay status")
 	var request: Types.Request = opened.batch.next_request()
 	var saved: RefCounted = scene._demo.loop.game.save_state(request.frame, request.writer)
-	context.equal(session.complete_request(request.batch_id, request.request_id, saved.ok, saved.checksum).code, Types.Code.OK,
-		"live expert completes boundary capture without replay mutation")
+	context.equal(
+		session.complete_request(request.batch_id, request.request_id, saved.ok, saved.checksum).code,
+		Types.Code.OK,
+		"live expert completes boundary capture without replay mutation",
+	)
 	context.equal(opened.batch.next_request() == null, true, "live capture releases its temporary ownership")
 	scene._physics_process(0.0)
 	context.equal(scene._replay_code, Types.Code.FRAME_EXHAUSTED, "released ownership preserves completed replay status")

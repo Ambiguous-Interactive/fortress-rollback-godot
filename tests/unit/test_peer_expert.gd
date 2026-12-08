@@ -65,7 +65,7 @@ func _batch_ownership(context: RefCounted) -> void:
 	peer.step_completed.connect(
 		func(code: int, _before: int, _after: int) -> void:
 			notices.append(code)
-			codes.append(peer_ref.get_ref().begin_recovery(1).code)
+			codes.append(peer_ref.get_ref().begin_recovery(1).code),
 	)
 	var opened: Types.Result = peer.begin_step(1, fixture._inputs(mesh, 0))
 	context.equal(opened.code, Types.Code.READY, "publication opens manual ordered batch")
@@ -125,7 +125,7 @@ func _callback_failures(context: RefCounted) -> void:
 				func(code: int, before: int, after: int) -> void:
 					var target: Peer = peer_ref.get_ref()
 					notices.append(Vector3i(code, before, after))
-					observed.append(Vector4i(writer.status(), target.status().failure_frame, target.status().failure_kind, target.poll(1)))
+					observed.append(Vector4i(writer.status(), target.status().failure_frame, target.status().failure_kind, target.poll(1))),
 			)
 			context.equal(peer.close(0), I.Code.INVALID_ARGUMENT, "backdated cancellation preserves the pending request")
 			context.equal(notices, [], "refused close publishes no completion")

@@ -81,11 +81,12 @@ func _wire_status(context: RefCounted) -> void:
 	context.equal(
 		stream.encode_row(16909060, row, PackedByteArray([1, 3])).hex_encode(),
 		"465247530301020001000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fd2deccf9f3deb3d06e7cc546fabec43b040302019d9c42b084659941b3c44ddf035e381300010103",
-		"independent Python struct and HMAC v3 status golden"
+		"independent Python struct and HMAC v3 status golden",
 	)
 	var legacy: PackedByteArray = (
-		("465247530201020001000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fd2deccf9f3deb3d06e7cc546fabec43b04030201731411334fcded23e53b538704c81eba0001")
-		. hex_decode()
+		(
+			"465247530201020001000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fd2deccf9f3deb3d06e7cc546fabec43b04030201731411334fcded23e53b538704c81eba0001"
+		).hex_decode()
 	)
 	context.equal(stream.receive_packet(legacy, 0), Code.PROTOCOL_FAILED, "frozen v2 byte-only packet is incompatible")
 	var old: RefCounted = Stream.new()

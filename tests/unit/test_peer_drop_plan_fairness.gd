@@ -66,7 +66,7 @@ func run_case(name: String, context: RefCounted) -> void:
 				context.equal(
 					decoded.message.kind == T.Kind.DROP_BARRIER and decoded.message.stage == Drop.Stage.HISTORY and decoded.message.phase == Drop.Phase.BACKFILL,
 					false,
-					"the refused link gets no donor chunks before its plan is accepted"
+					"the refused link gets no donor chunks before its plan is accepted",
 				)
 			if decoded.code != T.Code.OK or decoded.message.kind != T.Kind.DROP_BARRIER or packet.to != _id(2):
 				continue

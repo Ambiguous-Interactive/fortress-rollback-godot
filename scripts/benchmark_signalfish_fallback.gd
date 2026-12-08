@@ -56,6 +56,9 @@ func _initialize() -> void:
 			timings.append(elapsed)
 		var ranked: Array[int] = timings.duplicate()
 		ranked.sort()
-		print(JSON.stringify({"peers": count, "packets": PACKETS, "turns": TURNS, "checks": canonical.size(), "median_us": ranked[3],
-			"samples_us": timings, "ordered_sha256": digest}))
+		print(
+			JSON.stringify(
+				{ "peers": count, "packets": PACKETS, "turns": TURNS, "checks": canonical.size(), "median_us": ranked[3], "samples_us": timings, "ordered_sha256": digest }
+			)
+		)
 	quit()

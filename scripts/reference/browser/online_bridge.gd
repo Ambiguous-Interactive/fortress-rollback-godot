@@ -34,7 +34,8 @@ class Scheduling:
 	var _last_transport_us: int = 0
 	var _last_current: int = -1
 	var _last_confirmed: int = -1
-	var _submitted: Dictionary = {}
+	var _submitted: Dictionary = { }
+
 
 	## A new room starts a new summary: the counters describe one room, not the page.
 	func reset() -> void:
@@ -50,6 +51,7 @@ class Scheduling:
 		_last_current = -1
 		_last_confirmed = -1
 		_submitted.clear()
+
 
 	## One service turn: the host clock, the elapsed transport clock and the local/confirmed frames.
 	## A turn outside a running match stamps no frame, so room setup is not a confirmation wait.
@@ -88,9 +90,11 @@ class Scheduling:
 			if int(frame) <= confirmed:
 				_submitted.erase(frame)
 
+
 	## The nominal fixed-tick turns a pause covered.
 	func _nominal_turns(gap_us: int) -> int:
 		return maxi(1, gap_us * maxi(1, Engine.physics_ticks_per_second) / 1000000)
+
 
 	func summary() -> Dictionary:
 		return {
@@ -101,7 +105,7 @@ class Scheduling:
 			"max_gap_transport_us": max_gap_transport_us,
 			"confirmation_max_gap_us": confirmation_max_gap_us,
 			"confirmation_max_gap_turns": confirmation_max_gap_turns,
-			"confirmed_frames": confirmed_frames
+			"confirmed_frames": confirmed_frames,
 		}
 
 
@@ -111,8 +115,13 @@ class TurnMultiplayer:
 	var sdk_client: Node
 	var mesh_script: Script
 
+
 	@warning_ignore("native_method_override")
-	func add_peer(connection: WebRTCPeerConnection, peer_id: int, unreliable_lifetime: int = 1) -> Error:
+	func add_peer(
+		connection: WebRTCPeerConnection,
+		peer_id: int,
+		unreliable_lifetime: int = 1,
+	) -> Error:
 		for player: RefCounted in sdk_client.call("get_players"):
 			var uuid: String = player.get("id")
 			if mesh_script.call("uuid_to_peer_id", uuid) == peer_id:
@@ -126,13 +135,14 @@ class ObservedRelay:
 
 	const RelayTypes = preload("res://addons/fortress_rollback/transport/signalfish_relay_types.gd")
 
-	var repair: Dictionary = {}
+	var repair: Dictionary = { }
 	var turn_mesh: bool = false
 	var _repair_frame: int = -1
 	var _repair_slot: int = -1
 	var _absent_at_poll: bool = false
 	var _queued_capture: Incoming
-	var _carriers: Dictionary = {}
+	var _carriers: Dictionary = { }
+
 
 	func _on_binary(from_uuid: String, encoding: int, bytes: PackedByteArray) -> void:
 		var before: int = _received.size()
@@ -149,16 +159,19 @@ class ObservedRelay:
 			_repair_slot = _membership.slot(from_uuid)
 			_queued_capture = incoming
 
+
 	# The SDK emits game_data_binary_received synchronously during this transport signal.
 	func capture_carrier(bytes: PackedByteArray, is_text: bool) -> void:
 		if _queued_capture != null and not is_text:
 			_carriers[_queued_capture] = bytes.hex_encode()
 		_queued_capture = null
 
+
 	func poll(now_us: int, next_token_factory: Callable = Callable()) -> RelayTypes.Result:
 		if _repair_frame >= 0 and repair.is_empty() and _peer != null:
 			_absent_at_poll = _peer._core.retained_input(_repair_slot, _repair_frame).is_empty()
 		return super.poll(now_us, next_token_factory)
+
 
 	func _consume_incoming(accepted_at_us: int = -1) -> void:
 		var incoming: Incoming = _received[0]
@@ -182,13 +195,14 @@ class ObservedRelay:
 		var wire: String = incoming.payload.hex_encode()
 		var input: String = sample.hex_encode()
 		var accepted: bool = turn_mesh or (_absent_at_poll and not carrier.is_empty())
-		repair = {"slot": slot, "frame": missing, "wire": wire, "input": input, "accepted": accepted, "at_us": accepted_at_us}
+		repair = { "slot": slot, "frame": missing, "wire": wire, "input": input, "accepted": accepted, "at_us": accepted_at_us }
 		if not turn_mesh:
 			# The first retained original owns the verdict even if the delivery lacks a private carrier.
 			repair["was_absent"] = _absent_at_poll
 			repair["carrier_observed"] = not carrier.is_empty()
 			if accepted:
 				JavaScriptBridge.eval("window.fortressWideMesh.recordRelayRepair(...%s)" % JSON.stringify([wire, input, carrier, _absent_at_poll]))
+
 
 	static func _covers(payload: PackedByteArray, frame: int) -> bool:
 		if payload.size() < 54 or payload.decode_u16(6) != 3:
@@ -201,7 +215,7 @@ class ObservedFallback:
 	extends Fallback
 
 	func _activate_relay(uuid: String, trigger: String, readiness: int = -1) -> void:
-		var watch: Dictionary = _direct_since.get(uuid, {})
+		var watch: Dictionary = _direct_since.get(uuid, { })
 		var observation: Dictionary = {
 			"local_slot": _membership.slot(_membership.local_uuid()),
 			"remote_slot": _membership.slot(uuid),
@@ -210,10 +224,17 @@ class ObservedFallback:
 			"revision": _revision,
 		}
 		if trigger == "receive_silence":
-			observation.merge({"direct_since_us": watch.since, "direct_channel_instance_id": watch.channel, "last_direct_us": _direct.last_received_us(uuid),
-				"last_relay_us": _relay.last_received_us(uuid), "silence_limit_us": _options.direct_silence_us})
+			observation.merge(
+				{
+					"direct_since_us": watch.since,
+					"direct_channel_instance_id": watch.channel,
+					"last_direct_us": _direct.last_received_us(uuid),
+					"last_relay_us": _relay.last_received_us(uuid),
+					"silence_limit_us": _options.direct_silence_us,
+				}
+			)
 		elif trigger == "send_unavailable":
-			observation.merge({"unavailable_since_us": _unavailable_since[uuid], "fallback_after_us": _options.fallback_after_us, "readiness": readiness})
+			observation.merge({ "unavailable_since_us": _unavailable_since[uuid], "fallback_after_us": _options.fallback_after_us, "readiness": readiness })
 		elif trigger == "plan_revision":
 			observation["next_revision"] = _adapter.status().lifetime_revision
 		super._activate_relay(uuid, trigger, readiness)
@@ -222,7 +243,7 @@ class ObservedFallback:
 
 class ObservedLobby:
 	extends Lobby
-	var resume: Dictionary = {}
+	var resume: Dictionary = { }
 	var label: String = ""
 	var scheduling: Scheduling = Scheduling.new()
 
@@ -232,24 +253,27 @@ class ObservedLobby:
 	var turn_mesh: bool = false
 	var turn_watch_us: int = -1
 	var turn_disconnect_us: int = -1
-	var turn_expiry_clocks: Dictionary = {}
-	var _previous_turn_clocks: Dictionary = {}
+	var turn_expiry_clocks: Dictionary = { }
+	var _previous_turn_clocks: Dictionary = { }
 	var _previous_turn_host_us: int = -1
-	var turn_queue_bytes: Dictionary = {"relay_received": 0, "relay_pending": 0, "direct_pending": 0, "coordinator_pending": 0}
-	var mesh_setup: Dictionary = {}
-	var mesh_queue_samples: Dictionary = {"relay_received": 0, "relay_pending": 0, "direct_pending": 0, "coordinator_pending": 0}
-	var mesh_relay_peers: Dictionary = {}
+	var turn_queue_bytes: Dictionary = { "relay_received": 0, "relay_pending": 0, "direct_pending": 0, "coordinator_pending": 0 }
+	var mesh_setup: Dictionary = { }
+	var mesh_queue_samples: Dictionary = { "relay_received": 0, "relay_pending": 0, "direct_pending": 0, "coordinator_pending": 0 }
+	var mesh_relay_peers: Dictionary = { }
 	var reconnect_info: RefCounted
 	var prepare_finalized_match: bool = false
-	var promotion: Dictionary = {}
-	var promotion_mesh_boundary: Dictionary = {}
+	var promotion: Dictionary = { }
+	var promotion_mesh_boundary: Dictionary = { }
+
 
 	## A new room starts a new summary, so the counters describe one room.
 	func connect_room(endpoint: String, player_name: String, room: String, now_us: int, slots: int = 2) -> Error:
 		return _observe_connection(super.connect_room(endpoint, player_name, room, now_us, slots))
 
+
 	func connect_relay_room(endpoint: String, player_name: String, room: String, now_us: int, slots: int) -> Error:
 		return _observe_connection(super.connect_relay_room(endpoint, player_name, room, now_us, slots))
+
 
 	func _observe_connection(code: Error) -> Error:
 		if code == OK and OS.has_feature("web"):
@@ -283,11 +307,13 @@ class ObservedLobby:
 			scheduling.reset()
 		return code
 
+
 	func _turn_multiplayer(sdk_client: Node, mesh_script: Script) -> WebRTCMultiplayerPeer:
 		var peer: TurnMultiplayer = TurnMultiplayer.new()
 		peer.sdk_client = sdk_client
 		peer.mesh_script = mesh_script
 		return peer
+
 
 	func _maybe_start_transport(route: String, now_us: int, revision: int) -> void:
 		super._maybe_start_transport(route, now_us, revision)
@@ -298,23 +324,25 @@ class ObservedLobby:
 			turn_watch_us = options.get("direct_silence_us")
 			turn_disconnect_us = game_match.peer._lifecycle.disconnect_timeout_us
 
+
 	func _turn_clocks(peers: Dictionary) -> Dictionary:
-		var clocks: Dictionary = {}
+		var clocks: Dictionary = { }
 		for identity: String in peers:
 			var uuid: String = game_match.membership.uuid_for_remote_identity(identity.hex_decode())
 			var endpoint: Dictionary = peers[identity]
-			clocks[uuid] = {"identity": identity, "state": endpoint.state,
-				"now_us": endpoint.now_us, "last_recv_us": endpoint.last_recv_us}
+			clocks[uuid] = { "identity": identity, "state": endpoint.state, "now_us": endpoint.now_us, "last_recv_us": endpoint.last_recv_us }
 		return clocks
+
 
 	func _fail(reason: String) -> void:
 		if turn_mesh and state == "playing":
 			turn_expiry_clocks = _turn_clocks(game_match.peer.network_status().peers)
 			for uuid: String in turn_expiry_clocks:
-				turn_expiry_clocks[uuid]["previous"] = _previous_turn_clocks.get(uuid, {})
+				turn_expiry_clocks[uuid]["previous"] = _previous_turn_clocks.get(uuid, { })
 				turn_expiry_clocks[uuid]["previous_host_us"] = _previous_turn_host_us
 			JavaScriptBridge.eval("window.fortressTurnMesh.terminal()")
 		super._fail(reason)
+
 
 	func _on_room(info: RefCounted) -> void:
 		super._on_room(info)
@@ -323,8 +351,15 @@ class ObservedLobby:
 		if prepare_finalized_match:
 			_prepare_promoted_room()
 
+
 	func watch_finalized_roster() -> void:
-		client.connect("player_joined", func(_player: RefCounted) -> void: _prepare_promoted_room(), CONNECT_ONE_SHOT)
+		client.connect(
+			"player_joined",
+			func(_player: RefCounted) -> void:
+				_prepare_promoted_room(),
+			CONNECT_ONE_SHOT,
+		)
+
 
 	func _prepare_promoted_room() -> void:
 		# The fixture's temporary seat finalized the room. Freeze the new game
@@ -343,24 +378,23 @@ class ObservedLobby:
 		has_readied = true
 		client.connect("session_plan", _observe_promotion_plan)
 
+
 	func _observe_promotion_plan(plan: RefCounted) -> void:
 		var route: Dictionary = game_match.adapter.status()
 		if route.route != "mesh" or route.generation != plan.get("generation") or not promotion_mesh_boundary.is_empty():
 			return
 		var core: Session = game_match.peer._core
-		promotion_mesh_boundary = {
-			"generation": route.generation,
-			"submitted": core.received_frames()[game_match.local_slot],
-			"confirmed": core.status().confirmed_frame,
-		}
+		promotion_mesh_boundary = { "generation": route.generation, "submitted": core.received_frames()[game_match.local_slot], "confirmed": core.status().confirmed_frame }
+
 
 	func request_promotion() -> void:
-		promotion = {"code": ERR_UNAVAILABLE}
+		promotion = { "code": ERR_UNAVAILABLE }
 		if client != null and client.has_signal("mesh_promotion_result"):
 			client.connect("mesh_promotion_result", _record_promotion, CONNECT_ONE_SHOT)
 			promotion["code"] = promote_to_mesh()
 			if promotion.code != OK and client != null and client.is_connected("mesh_promotion_result", _record_promotion):
 				client.disconnect("mesh_promotion_result", _record_promotion)
+
 
 	func _record_promotion(result: RefCounted) -> void:
 		var data: Dictionary = result.get("data")
@@ -369,6 +403,7 @@ class ObservedLobby:
 		promotion["generation"] = data.get("generation", "")
 		promotion["error_code"] = data.get("error_code", "")
 
+
 	func _poll_client() -> int:
 		var budget: int = super._poll_client()
 		if observe_wide_mesh and state == "playing":
@@ -376,6 +411,7 @@ class ObservedLobby:
 			if turn_mesh:
 				turn_queue_bytes.relay_received = maxi(turn_queue_bytes.relay_received, game_match.relay.status().received_bytes)
 		return budget
+
 
 	func tick(now_us: int, buttons: int) -> void:
 		# A new room starts a new summary, so the counters describe one room.
@@ -417,7 +453,7 @@ class ObservedLobby:
 				"frame_before": before,
 				"frame_after": game_match.peer.status().current_frame,
 				"state": state,
-				"message": message
+				"message": message,
 			}
 		var playing: bool = state == "playing"
 		var status: Variant = game_match.peer.status()
@@ -426,7 +462,7 @@ class ObservedLobby:
 
 class ObservedGame:
 	extends Simulation
-	var saves: Dictionary = {}
+	var saves: Dictionary = { }
 	var restores: int = 0
 	var first_restore_frame: int = -1
 	var report_mesh_load: bool = false
@@ -434,7 +470,8 @@ class ObservedGame:
 	var predicted_frame: int = -1
 	var predicted_boundary: String = ""
 	var lifetime: int = 0
-	var predicted_inputs: Dictionary = {}
+	var predicted_inputs: Dictionary = { }
+
 
 	func simulate_frame(input_frame: int, frame_inputs: Types.FrameInputs) -> bool:
 		var predicted: bool = false
@@ -449,6 +486,7 @@ class ObservedGame:
 			predicted_frame = input_frame
 		return accepted
 
+
 	func save_state(saved_frame: int, writer: Writer) -> Driver.SaveResult:
 		var result: Driver.SaveResult = super.save_state(saved_frame, writer)
 		if result.ok and saved_frame < 256:
@@ -457,6 +495,7 @@ class ObservedGame:
 			if restores == 0 and predicted_frame >= 2 and saved_frame == predicted_frame + 1 and predicted_boundary.is_empty():
 				predicted_boundary = bytes
 		return result
+
 
 	func load_state(saved_frame: int, reader: Reader) -> bool:
 		var accepted: bool = super.load_state(saved_frame, reader)
@@ -474,19 +513,19 @@ class ObservedGame:
 var scene: Node2D
 var observed: ObservedGame
 var inputs: Array[int] = []
-var snapshots: Dictionary = {}
+var snapshots: Dictionary = { }
 var command_id: int = 0
 var old_callbacks: Array[Dictionary] = []
-var stale_callbacks: Dictionary = {}
-var replay_playback: Dictionary = {}
-var replay_observation: Dictionary = {}
+var stale_callbacks: Dictionary = { }
+var replay_playback: Dictionary = { }
+var replay_observation: Dictionary = { }
 var observe_replay_interruption: bool = false
 var diagnostic_scene: Node2D
 var viewer_scene: Node2D
 var game_lifetime: int = 0
 var reconnected_client: Node
-var reconnect_result: Dictionary = {}
-var relay_sample: Dictionary = {}
+var reconnect_result: Dictionary = { }
+var relay_sample: Dictionary = { }
 
 
 func _ready() -> void:
@@ -551,7 +590,7 @@ func _process(_delta: float) -> void:
 		"inputs": inputs,
 		"snapshots": snapshots,
 		"terminal_reason": lobby.game_match.peer.status().reason,
-		"failure_diagnostic": lobby.game_match.peer.diagnostics() if lobby.state == "failed" else {},
+		"failure_diagnostic": lobby.game_match.peer.diagnostics() if lobby.state == "failed" else { },
 		"failure_clocks": failure_clocks(lobby) if lobby.state == "failed" else [],
 		"restores": observed.restores if observed != null else 0,
 		"predicted_frame": observed.predicted_frame if observed != null else -1,
@@ -572,7 +611,7 @@ func _process(_delta: float) -> void:
 		"resume": lobby.resume,
 		"scheduling": lobby.scheduling.summary(),
 		"host_now_us": lobby._last_now,
-		"epoch_us": lobby._epoch
+		"epoch_us": lobby._epoch,
 	}
 	if observe_replay_interruption:
 		result["replay_finish_enabled"] = not scene.finish_replay_button.disabled
@@ -597,11 +636,11 @@ func _process(_delta: float) -> void:
 		result["prediction_save"] = observed.saves.get(observed.predicted_frame + 1, "") if observed != null else ""
 	if bool(JavaScriptBridge.eval("Boolean(window.fortressReplans)")):
 		var plan: Dictionary = lobby.game_match.adapter.status()
-		result["replan"] = {"route": plan.route, "generation": plan.generation, "revision": plan.lifetime_revision}
+		result["replan"] = { "route": plan.route, "generation": plan.generation, "revision": plan.lifetime_revision }
 		result["physics_paused"] = not scene.is_physics_processing()
 	if bool(JavaScriptBridge.eval("Boolean(window.fortressMeshPromotion)")):
 		var plan: Dictionary = lobby.game_match.adapter.status()
-		result["replan"] = {"route": plan.route, "generation": plan.generation, "revision": plan.lifetime_revision}
+		result["replan"] = { "route": plan.route, "generation": plan.generation, "revision": plan.lifetime_revision }
 		result["promotion"] = lobby.promotion
 		result["mesh_boundary"] = lobby.promotion_mesh_boundary
 		result["predicted_boundary"] = observed.predicted_boundary if observed != null else ""
@@ -617,7 +656,7 @@ func _process(_delta: float) -> void:
 			"relay_peers": route.relay_peers,
 			"relay_peers_seen": lobby.mesh_relay_peers.keys(),
 			"sampled_queue_peaks": lobby.mesh_queue_samples,
-			"predicted_inputs": observed.predicted_inputs if observed != null else {},
+			"predicted_inputs": observed.predicted_inputs if observed != null else { },
 		}
 	var observed_relay: ObservedRelay = lobby.game_match.relay as ObservedRelay
 	if observed_relay != null and not lobby.turn_mesh:
@@ -627,7 +666,7 @@ func _process(_delta: float) -> void:
 		result["turn_disconnect_us"] = lobby.turn_disconnect_us
 		result["turn_expiry_clocks"] = lobby.turn_expiry_clocks
 		result["turn_queue_bytes"] = lobby.turn_queue_bytes
-		result["turn_repair"] = observed_relay.repair if observed_relay != null else {}
+		result["turn_repair"] = observed_relay.repair if observed_relay != null else { }
 		var core: Session = lobby.game_match.peer._core
 		result["received_frames"] = core.received_frames() if core != null else PackedInt32Array()
 		var frame: int = int(JavaScriptBridge.eval("window.fortressTurnMesh.repair?.frame ?? -2"))
@@ -649,7 +688,7 @@ func _capture_inputs(lobby: ObservedLobby) -> void:
 
 
 static func confirmed_snapshots(core: Session, saves: Dictionary) -> Dictionary:
-	var result: Dictionary = {}
+	var result: Dictionary = { }
 	if core._mutation_code() != Session.Code.OK or not core._config.checksums_enabled:
 		return result
 	var status: Session.Types.Status = core.status()
@@ -748,7 +787,7 @@ func _command(value: Dictionary) -> void:
 				for connection: Dictionary in lobby.client.get_signal_connection_list(signal_name):
 					if connection.callable.get_object() != lobby._callbacks:
 						continue
-					old_callbacks.append({"kind": signal_name, "callable": connection.callable, "receiver": connection.callable.get_object(), "info": lobby._info})
+					old_callbacks.append({ "kind": signal_name, "callable": connection.callable, "receiver": connection.callable.get_object(), "info": lobby._info })
 		"old_callbacks":
 			var lobby: Lobby = scene.controller as Lobby
 			var before: Dictionary = callback_boundary(lobby)
@@ -767,7 +806,7 @@ func _command(value: Dictionary) -> void:
 							callback.callable.call("delayed old-room error")
 					calls += 1
 					kinds.append(callback.kind)
-			stale_callbacks = {"calls": calls, "kinds": kinds, "before": before, "after": callback_boundary(lobby)}
+			stale_callbacks = { "calls": calls, "kinds": kinds, "before": before, "after": callback_boundary(lobby) }
 		"leave":
 			if not scene.leave_button.disabled:
 				scene.leave_button.pressed.emit()
@@ -787,7 +826,7 @@ func _command(value: Dictionary) -> void:
 			var before: Dictionary = _relay_boundary(lobby)
 			var carrier: String = str(JavaScriptBridge.eval("window.fortressRelayReconnect.injectStale()"))
 			lobby.client.call("poll")
-			relay_sample = {"before": before, "after": _relay_boundary(lobby), "carrier": carrier}
+			relay_sample = { "before": before, "after": _relay_boundary(lobby), "carrier": carrier }
 
 
 func _seed_operation(method: StringName) -> void:
@@ -801,7 +840,7 @@ func _reconnect_seat(lobby: ObservedLobby) -> void:
 	var info: RefCounted = lobby.reconnect_info
 	lobby.reconnect_info = null
 	if info == null or lobby.state != "failed":
-		reconnect_result = {"error": ERR_UNAVAILABLE}
+		reconnect_result = { "error": ERR_UNAVAILABLE }
 		return
 	reconnected_client = lobby.client.get_script().new()
 	add_child(reconnected_client)
@@ -813,7 +852,7 @@ func _reconnect_seat(lobby: ObservedLobby) -> void:
 	if code == OK:
 		code = reconnected_client.call("reconnect", info.get("player_id"), info.get("room_id"), info.get("reconnection_token"))
 	if code != OK:
-		reconnect_result = {"error": code}
+		reconnect_result = { "error": code }
 
 
 func _on_reconnected(info: RefCounted, _events: Array) -> void:
@@ -824,11 +863,11 @@ func _on_reconnected(info: RefCounted, _events: Array) -> void:
 			var raw: Dictionary = player.get("raw")
 			epoch = int(raw.get("epoch", -1))
 			break
-	reconnect_result = {"room_id": info.get("room_id"), "uuid": uuid, "epoch": epoch}
+	reconnect_result = { "room_id": info.get("room_id"), "uuid": uuid, "epoch": epoch }
 
 
 func _on_reconnect_failed(_reason: String, code: int) -> void:
-	reconnect_result = {"error": code}
+	reconnect_result = { "error": code }
 
 
 func _release_reconnected_client(_code: int, _reason: String) -> void:
@@ -841,12 +880,17 @@ func _relay_boundary(lobby: ObservedLobby) -> Dictionary:
 	var relay_status: Dictionary = game.relay.status()
 	var status: Types.Status = game.peer.status()
 	return {
-		"frame": status.current_frame, "confirmed": status.confirmed_frame,
+		"frame": status.current_frame,
+		"confirmed": status.confirmed_frame,
 		"canonical": game.game.canonical_bytes().hex_encode(),
-		"pending_packets": relay_status.pending_packets, "pending_bytes": relay_status.pending_bytes,
-		"received_packets": relay_status.received_packets, "received_bytes": relay_status.received_bytes,
-		"rejected": relay_status.rejected, "last_receive_code": relay_status.last_receive_code,
-		"caller_pending": game._pending.size(), "coordinator_pending": game.fallback.status().pending_packets,
+		"pending_packets": relay_status.pending_packets,
+		"pending_bytes": relay_status.pending_bytes,
+		"received_packets": relay_status.received_packets,
+		"received_bytes": relay_status.received_bytes,
+		"rejected": relay_status.rejected,
+		"last_receive_code": relay_status.last_receive_code,
+		"caller_pending": game._pending.size(),
+		"coordinator_pending": game.fallback.status().pending_packets,
 	}
 
 
@@ -861,7 +905,7 @@ func callback_boundary(lobby: Lobby) -> Dictionary:
 		"frame": lobby.game_match.peer.status().current_frame,
 		"canonical": lobby.game_match.game.canonical_bytes().hex_encode(),
 		"failure": lobby.game_match.failure,
-		"info_id": str(lobby._info.get_instance_id()) if lobby._info != null else ""
+		"info_id": str(lobby._info.get_instance_id()) if lobby._info != null else "",
 	}
 
 
@@ -869,25 +913,25 @@ func _play_replay(hex: String) -> Dictionary:
 	var recording: Replay = Replay.new()
 	var decoded: int = recording.decode(hex.hex_decode(), 16384)
 	if decoded != Replay.DecodeCode.OK or recording.frame_count() > 256:
-		return {"decode_code": decoded}
+		return { "decode_code": decoded }
 	var game: Simulation = Simulation.new()
 	var player: ReplayPlayer = ReplayPlayer.new()
 	var code: int = player.configure(recording, game, Simulation.SNAPSHOT_BYTES)
 	while code == Session.Code.OK:
 		code = player.step()
-	return {"decode_code": decoded, "code": code, "frames": player.current_frame(), "failure_frame": player.failure_frame(), "canonical": game.canonical_bytes().hex_encode()}
+	return { "decode_code": decoded, "code": code, "frames": player.current_frame(), "failure_frame": player.failure_frame(), "canonical": game.canonical_bytes().hex_encode() }
 
 
 func viewer_report() -> Dictionary:
 	if viewer_scene == null:
-		return {}
+		return { }
 	var viewer: RefCounted = viewer_scene.viewer
 	var result: Dictionary = {
 		"frame": viewer.current_frame(),
 		"frames": viewer.frame_count(),
 		"playing": viewer.is_playing,
 		"message": viewer.message,
-		"state": viewer.game.canonical_bytes().hex_encode()
+		"state": viewer.game.canonical_bytes().hex_encode(),
 	}
 	if viewer.player_count() > 2:
 		var bounds: Rect2 = viewer_scene._game_rect()
@@ -904,11 +948,11 @@ func viewer_report() -> Dictionary:
 func failure_clocks(lobby: Lobby) -> Array[Dictionary]:
 	var clocks: Array[Dictionary] = []
 	for endpoint: Dictionary in lobby.game_match.peer.network_status().peers.values():
-		clocks.append({"now_us": endpoint.get("now_us", -1), "last_recv_us": endpoint.get("last_recv_us", -1), "last_send_us": endpoint.get("last_send_us", -1)})
+		clocks.append({ "now_us": endpoint.get("now_us", -1), "last_recv_us": endpoint.get("last_recv_us", -1), "last_send_us": endpoint.get("last_send_us", -1) })
 	return clocks
 
 
 func diagnostic_viewer_report() -> Dictionary:
 	if diagnostic_scene == null:
-		return {}
-	return {"status": diagnostic_scene.viewer.status(), "state": diagnostic_scene.viewer.game.canonical_bytes().hex_encode(), "message": diagnostic_scene.viewer.message}
+		return { }
+	return { "status": diagnostic_scene.viewer.status(), "state": diagnostic_scene.viewer.game.canonical_bytes().hex_encode(), "message": diagnostic_scene.viewer.message }

@@ -81,11 +81,11 @@ static func service(owner: RefCounted, host: Variant, barrier: RefCounted, now_u
 		var published: bool = false
 		for index: int in host._ids.size():
 			if barrier.participants.has(host._ids[index].hex_encode()):
-				var previous: Dictionary = history.plan_sent_to.get(index, {})
+				var previous: Dictionary = history.plan_sent_to.get(index, { })
 				if not previous.is_empty() and previous.digest == barrier.digest and ((local_donor and not history.plan_turn) or now_us - int(previous.at) < History.RETRY_US):
 					continue
 				if owner._publish(host, index, plan) == I.Code.OK:
-					history.plan_sent_to[index] = {"digest": barrier.digest, "at": now_us}
+					history.plan_sent_to[index] = { "digest": barrier.digest, "at": now_us }
 					published = true
 		if local_donor and history.plan_turn and published:
 			history.plan_turn = false
@@ -105,7 +105,7 @@ static func service(owner: RefCounted, host: Variant, barrier: RefCounted, now_u
 		var index: int = (first_peer + offset) % host._ids.size()
 		if not barrier.participants.has(host._ids[index].hex_encode()):
 			continue
-		if proposer and history.plan_sent_to.get(index, {}).get("digest", -1) != barrier.digest:
+		if proposer and history.plan_sent_to.get(index, { }).get("digest", -1) != barrier.digest:
 			complete = false
 			continue
 		var cursor: int = history.cursors.get(index, 0)
@@ -142,7 +142,7 @@ static func _plan_due(host: Variant, barrier: RefCounted, now_us: int) -> bool:
 	for index: int in host._ids.size():
 		if not barrier.participants.has(host._ids[index].hex_encode()):
 			continue
-		var previous: Dictionary = barrier.history.plan_sent_to.get(index, {})
+		var previous: Dictionary = barrier.history.plan_sent_to.get(index, { })
 		if previous.is_empty() or previous.digest != barrier.digest or now_us - int(previous.at) >= History.RETRY_US:
 			return true
 	return false

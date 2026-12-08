@@ -21,10 +21,35 @@ extends RefCounted
 ## joins the agreement. Finished operations are journaled, so a replayed or
 ## stale proposal is refused outright.
 
-enum Phase { PREPARE = 1, REPORT = 2, BACKFILL = 3, COMMIT = 4, ABORT = 5 }
-enum Stage { NONE = 0, INVENTORY = 1, READY = 2, COMMITTED = 3, NEEDS_VALUE = 4, HISTORY = 5 }
-enum Role { FOLLOWER = 0, PROPOSER = 1 }
-enum Abort { SUPERSEDED = 1, MISSING_HISTORY = 2, CONFLICTING_HISTORY = 3, PARTICIPANT_LOST = 4, TIMEOUT = 5, GENERATION_CHANGED = 6, RESOURCE_LIMIT = 7, MISSING_WITNESS = 8 }
+enum Phase {
+	PREPARE = 1,
+	REPORT = 2,
+	BACKFILL = 3,
+	COMMIT = 4,
+	ABORT = 5,
+}
+enum Stage {
+	NONE = 0,
+	INVENTORY = 1,
+	READY = 2,
+	COMMITTED = 3,
+	NEEDS_VALUE = 4,
+	HISTORY = 5,
+}
+enum Role {
+	FOLLOWER = 0,
+	PROPOSER = 1,
+}
+enum Abort {
+	SUPERSEDED = 1,
+	MISSING_HISTORY = 2,
+	CONFLICTING_HISTORY = 3,
+	PARTICIPANT_LOST = 4,
+	TIMEOUT = 5,
+	GENERATION_CHANGED = 6,
+	RESOURCE_LIMIT = 7,
+	MISSING_WITNESS = 8,
+}
 const PENDING: String = "pending"
 const COMMITTED: String = "committed"
 const FAILED: String = "failed"
@@ -75,17 +100,17 @@ class Barrier:
 	var digest: int = 0
 	var value: PackedByteArray = PackedByteArray()
 	var state: String = PENDING
-	var receipts: Dictionary = {}
-	var answers: Dictionary = {}
-	var certificates: Dictionary = {}
-	var acknowledged: Dictionary = {}
+	var receipts: Dictionary = { }
+	var answers: Dictionary = { }
+	var certificates: Dictionary = { }
+	var acknowledged: Dictionary = { }
 	## Commit confirmations are retained even when they arrive before this
 	## follower applies the COMMIT: every participant certified the same value
 	## before the proposer committed, so an early confirmation is still the
 	## confirmation of this operation (#425).
-	var commit_acks: Dictionary = {}
+	var commit_acks: Dictionary = { }
 	var participants: PackedStringArray = PackedStringArray()
-	var chunks: Dictionary = {}
+	var chunks: Dictionary = { }
 	var chunk_count: int = 0
 	var certified: bool = false
 	var adopted: bool = false
@@ -94,11 +119,11 @@ class Barrier:
 	## membership, so no message is journaled twice; the overflow policy is
 	## eviction of departed members, whose entries can never authorize another
 	## retry. The donor transfer keeps its own structurally bounded journals.
-	var sent_to: Dictionary = {}
+	var sent_to: Dictionary = { }
 	var started_us: int = 0
 	var chunk_budget: int = 0
 	var history: History = History.new()
-	var ready_receipts: Dictionary = {}
+	var ready_receipts: Dictionary = { }
 	## An automatic timeout departure needs an independent witness before the
 	## certificate commits; goodbye and explicit departures keep their path.
 	var automatic: bool = false
@@ -113,14 +138,14 @@ class Barrier:
 	var committed_at: int = 0
 	## Bounded replies to a peer's repeated confirmation. Without a cap, two
 	## confirmed followers would answer each other's replies forever.
-	var confirmation_replies: Dictionary = {}
+	var confirmation_replies: Dictionary = { }
 	## True when this follower's confirmation publication was refused. The
 	## service loop retries only the refused links until they accept it.
 	var confirmation_failed: bool = false
 	## Survivors that acknowledged this broken operation's participant-loss
 	## abort. The sender keeps retrying until every live participant replies or
 	## the bounded window expires.
-	var abort_acks: Dictionary = {}
+	var abort_acks: Dictionary = { }
 	## Prepare messages this survivor refused because the sender did not own the
 	## coordination, named another operation or carried an unreproducible
 	## roster. The live foreign-proposal witness reads the count and the last
@@ -132,10 +157,10 @@ class Barrier:
 	var refused_reason: String = ""
 
 
-var _departed: Dictionary = {}
-var _dropped: Dictionary = {}
-var _barriers: Dictionary = {}
-var _prepares: Dictionary = {}
+var _departed: Dictionary = { }
+var _dropped: Dictionary = { }
+var _barriers: Dictionary = { }
+var _prepares: Dictionary = { }
 ## The closed-operation journal: the full identity of every finished operation.
 ## A replayed proposal or value of a closed operation is refused instead of
 ## re-opening it, while commits and acknowledgements stay answerable.
@@ -226,8 +251,15 @@ func observed(host: Variant, index: int, reason: Variant = 0) -> bool:
 			# histories. The one-member certificate keeps the pinned last-survivor
 			# freeze, and goodbye departures keep their explicit path
 			# (wallstop/fortress-rollback#385).
-			host._publish_event({"kind": "peer_drop_unconfirmed", "peer": host._ids[index].duplicate(),
-				"reason": "missing_quorum", "reachable": quorum["reachable"], "membership": quorum["membership"]})
+			host._publish_event(
+				{
+					"kind": "peer_drop_unconfirmed",
+					"peer": host._ids[index].duplicate(),
+					"reason": "missing_quorum",
+					"reachable": quorum["reachable"],
+					"membership": quorum["membership"],
+				}
+			)
 			host._core.terminate(Types.Code.PROTOCOL_FAILED)
 			return false
 	if last_survivor:
@@ -239,7 +271,7 @@ func observed(host: Variant, index: int, reason: Variant = 0) -> bool:
 			lower = mini(lower, upper)
 	if upper < lower or (last_survivor and not Inventory.covers(receipts, slots, lower, upper)):
 		# An incomplete retained interval cannot authorize a grouped freeze.
-		host._publish_event({"kind": "peer_drop_unconfirmed", "peer": host._ids[index].duplicate(), "reason": "missing_history"})
+		host._publish_event({ "kind": "peer_drop_unconfirmed", "peer": host._ids[index].duplicate(), "reason": "missing_history" })
 		host._core.terminate(Types.Code.PROTOCOL_FAILED)
 		return false
 	if last_survivor:
@@ -268,7 +300,7 @@ func observed(host: Variant, index: int, reason: Variant = 0) -> bool:
 	barrier.chunk_budget = Transfer.budget(host, barrier.slots.size())
 	barrier.available_through = _available_through(host, barrier)
 	_barriers[key] = barrier
-	host._publish_event({"kind": "peer_drop_pending", "peer": host._ids[index].duplicate(), "frame": upper})
+	host._publish_event({ "kind": "peer_drop_pending", "peer": host._ids[index].duplicate(), "frame": upper })
 	if _prepares.has(key):
 		# The proposer reached this survivor before it observed the departure itself.
 		var stored: Dictionary = _prepares[key]
@@ -298,7 +330,7 @@ func service(host: Variant, now_us: int) -> void:
 					# acknowledges it. A lost commit must not leave a survivor behind.
 					_retry(host, barrier, now_us, Phase.COMMIT)
 			elif now_us - barrier.committed_at < CONFIRM_BROADCAST_US \
-				and (barrier.confirmation_failed or not _commit_confirmed(host, barrier)):
+					and (barrier.confirmation_failed or not _commit_confirmed(host, barrier)):
 				# Repeat this follower's own confirmation so one lost or
 				# refused follower-to-follower report cannot strand a healthy
 				# operation. A refused send retries only the refused links.
@@ -358,7 +390,7 @@ func received(host: Variant, index: int, event: Dictionary) -> void:
 				_refuse_prepare(barrier, event, "coordinator")
 			return
 		if (phase == Phase.BACKFILL or phase == Phase.COMMIT) \
-			and int(event.get("participants_digest", 0)) != barrier.roster_digest:
+				and int(event.get("participants_digest", 0)) != barrier.roster_digest:
 			# A value or a commit whose carried roster the receiver cannot
 			# reproduce is refused; a legitimate commit replay carries the same
 			# frozen roster and stays answerable.
@@ -516,7 +548,7 @@ func _receive_prepare(host: Variant, index: int, key: String, barrier: Barrier, 
 		# the replayed prepare is still checked against the coordinator.
 		if _prepares.size() >= 8:
 			_prepares.clear()
-		_prepares[key] = {"event": event.duplicate(true), "sender": index}
+		_prepares[key] = { "event": event.duplicate(true), "sender": index }
 		return
 	if not _owns_lowest(host, index, barrier.index):
 		# Only the survivor that owns the lowest surviving slot may propose.
@@ -561,7 +593,7 @@ func _receive_report(host: Variant, index: int, key: String, barrier: Barrier, e
 		return
 	var identity: String = host._ids[index].hex_encode()
 	if not barrier.participants.has(identity) \
-		or int(event.get("participants_digest", 0)) != barrier.roster_digest:
+			or int(event.get("participants_digest", 0)) != barrier.roster_digest:
 		# Only a certified participant of the frozen roster may report, and its
 		# carried roster must be the one this proposer reproduced.
 		return
@@ -640,7 +672,7 @@ func _receive_report(host: Variant, index: int, key: String, barrier: Barrier, e
 		if witnessed != bool(answer.witnessed):
 			_abort(host, barrier, Abort.CONFLICTING_HISTORY)
 			return
-		var certificate: Dictionary = {"cut": int(event.get("cut", -1)), "digest": int(event.get("cut_digest", 0)), "witnessed": witnessed}
+		var certificate: Dictionary = { "cut": int(event.get("cut", -1)), "digest": int(event.get("cut_digest", 0)), "witnessed": witnessed }
 		if barrier.certificates.has(identity):
 			if barrier.certificates[identity] != certificate:
 				_abort(host, barrier, Abort.CONFLICTING_HISTORY)
@@ -756,11 +788,9 @@ func _abort_acknowledged(host: Variant, barrier: Barrier) -> bool:
 ## This tier derives one operation locally from the target's frozen roster and eras.
 func _matches_identity(barrier: Barrier, event: Dictionary) -> bool:
 	return (
-		int(event.get("operation", -1)) == barrier.operation
-		and int(event.get("coordinator", -1)) == barrier.coordinator
+		int(event.get("operation", -1)) == barrier.operation and int(event.get("coordinator", -1)) == barrier.coordinator
 		and int(event.get("coordinator_generation", -1)) == barrier.coordinator_generation
-		and int(event.get("target_set_digest", -1)) == barrier.target_set_digest
-		and event.get("slots", PackedByteArray()) == _targets(barrier)
+		and int(event.get("target_set_digest", -1)) == barrier.target_set_digest and event.get("slots", PackedByteArray()) == _targets(barrier)
 	)
 
 
@@ -815,7 +845,7 @@ func _break_commit(host: Variant, barrier: Barrier) -> void:
 	barrier.broken = true
 	barrier.broken_at = host._now
 	_send(host, barrier, Phase.ABORT, Stage.NONE, Abort.PARTICIPANT_LOST)
-	host._publish_event({"kind": "peer_drop_unconfirmed", "peer": host._ids[barrier.index].duplicate(), "reason": "participant_lost"})
+	host._publish_event({ "kind": "peer_drop_unconfirmed", "peer": host._ids[barrier.index].duplicate(), "reason": "participant_lost" })
 
 
 ## Every committed operation that this departing member leaves open. The same
@@ -888,7 +918,7 @@ func _frozen_value(host: Variant, barrier: Barrier, cut: int) -> PackedByteArray
 func _freeze(host: Variant, index: int, cut: int, value: PackedByteArray, certified: bool) -> bool:
 	var key: String = host._ids[index].hex_encode()
 	if not _can_freeze(host, index, cut):
-		host._publish_event({"kind": "peer_drop_unconfirmed", "peer": host._ids[index].duplicate(), "reason": "missing_history"})
+		host._publish_event({ "kind": "peer_drop_unconfirmed", "peer": host._ids[index].duplicate(), "reason": "missing_history" })
 		host._core.terminate(Types.Code.PROTOCOL_FAILED)
 		return false
 	var offset: int = 0
@@ -906,13 +936,13 @@ func _freeze(host: Variant, index: int, cut: int, value: PackedByteArray, certif
 			code = host._core.freeze_player(slot, cut)
 		if code != Types.Code.OK:
 			# Without an agreed value the survivors would freeze on different bytes.
-			host._publish_event({"kind": "peer_drop_unconfirmed", "peer": host._ids[index].duplicate(), "reason": "missing_history"})
+			host._publish_event({ "kind": "peer_drop_unconfirmed", "peer": host._ids[index].duplicate(), "reason": "missing_history" })
 			host._core.terminate(Types.Code.PROTOCOL_FAILED)
 			return false
-	_dropped[key] = {"frame": cut, "slots": host._slots_by_peer[index].duplicate()}
+	_dropped[key] = { "frame": cut, "slots": host._slots_by_peer[index].duplicate() }
 	# The departed peer never reports another checksum and must not hold the window back.
 	host._checksums.abandon(host._ids[index])
-	host._publish_event({"kind": "peer_dropped", "peer": host._ids[index].duplicate(), "frame": cut})
+	host._publish_event({ "kind": "peer_dropped", "peer": host._ids[index].duplicate(), "frame": cut })
 	return true
 
 
@@ -927,7 +957,7 @@ func _can_freeze(host: Variant, index: int, cut: int) -> bool:
 func _fail(host: Variant, barrier: Barrier, reason: String, notify: bool = true) -> void:
 	barrier.state = FAILED
 	_close_operation(barrier)
-	host._publish_event({"kind": "peer_drop_unconfirmed", "peer": host._ids[barrier.index].duplicate(), "reason": reason})
+	host._publish_event({ "kind": "peer_drop_unconfirmed", "peer": host._ids[barrier.index].duplicate(), "reason": reason })
 	if notify:
 		# The other survivors stop waiting instead of timing out on their own.
 		var abort: int = Abort.MISSING_WITNESS if reason == "missing_witness" else Abort.MISSING_HISTORY if reason in ["missing_history", "no_common_window"] else Abort.TIMEOUT
@@ -942,7 +972,7 @@ func _abort(host: Variant, barrier: Barrier, reason: int) -> void:
 	barrier.state = FAILED
 	_close_operation(barrier)
 	_send(host, barrier, Phase.ABORT, Stage.NONE, reason)
-	host._publish_event({"kind": "peer_drop_unconfirmed", "peer": host._ids[barrier.index].duplicate(), "reason": _abort_reason(reason)})
+	host._publish_event({ "kind": "peer_drop_unconfirmed", "peer": host._ids[barrier.index].duplicate(), "reason": _abort_reason(reason) })
 	host._core.terminate(Types.Code.PROTOCOL_FAILED)
 
 
@@ -972,9 +1002,12 @@ func publication_due(host: Variant, barrier: Barrier, phase: int, stage: int) ->
 	for index: int in host._ids.size():
 		if index == barrier.index or is_gone(host._ids[index].hex_encode()):
 			continue
-		var previous: Dictionary = barrier.sent_to.get(index, {})
-		if previous.is_empty() or previous.phase != phase or previous.stage != stage \
-			or previous.digest != digest or host._now - int(previous.at) >= RETRY_US:
+		var previous: Dictionary = barrier.sent_to.get(index, { })
+		if (
+			previous.is_empty() or previous.phase != phase or previous.stage != stage \
+					or previous.digest != digest
+			or host._now - int(previous.at) >= RETRY_US
+		):
 			return true
 	return false
 
@@ -1005,16 +1038,19 @@ func _send(host: Variant, barrier: Barrier, phase: int, stage: int = Stage.NONE,
 			continue
 		if phase == Phase.ABORT and barrier.abort_acks.has(key):
 			continue
-		var previous: Dictionary = barrier.sent_to.get(index, {})
-		if retry and not previous.is_empty() and previous.phase == phase and previous.stage == stage \
-			and previous.digest == payload.cut_digest and host._now - int(previous.at) < RETRY_US:
+		var previous: Dictionary = barrier.sent_to.get(index, { })
+		if (
+			retry and not previous.is_empty() and previous.phase == phase and previous.stage == stage \
+					and previous.digest == payload.cut_digest
+			and host._now - int(previous.at) < RETRY_US
+		):
 			continue
 		var code: int = _publish(host, index, payload)
 		if code != I.Code.OK:
 			# A refused barrier message never reaches the survivor.
 			sent = false
 		else:
-			barrier.sent_to[index] = {"phase": phase, "stage": stage, "digest": payload.cut_digest, "at": host._now}
+			barrier.sent_to[index] = { "phase": phase, "stage": stage, "digest": payload.cut_digest, "at": host._now }
 			if phase == Phase.REPORT and stage == Stage.READY:
 				# An accepted certificate yields to donor data despite another refused link.
 				barrier.history.plan_turn = false
@@ -1067,7 +1103,8 @@ func _payload(barrier: Barrier, phase: int, stage: int, reason: int) -> Dictiona
 		"data": _targets(barrier),
 		"bytes": (
 			Inventory.encode(barrier.ready_receipts if stage == Stage.READY else barrier.receipts, barrier.slots)
-			if phase == Phase.REPORT and stage in [Stage.INVENTORY, Stage.READY] else PackedByteArray()
+			if phase == Phase.REPORT and stage in [Stage.INVENTORY, Stage.READY]
+			else PackedByteArray()
 		),
 	}
 
@@ -1236,7 +1273,7 @@ func _automatic_quorum(host: Variant, index: int) -> Dictionary:
 		var status: Dictionary = host._endpoint(peer).status()
 		if status.get("state") == "running" and status.get("interrupted") != true:
 			reachable += 1
-	return {"met": reachable * 2 > membership, "reachable": reachable, "membership": membership}
+	return { "met": reachable * 2 > membership, "reachable": reachable, "membership": membership }
 
 
 ## The lowest surviving slot decides which survivor proposes the coordinated drop.

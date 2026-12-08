@@ -17,7 +17,7 @@ const LIFETIME_SIGNALS: Array[String] = [
 	"player_joined",
 	"authentication_error",
 	"reconnection_failed",
-	"spectator_joined"
+	"spectator_joined",
 ]
 
 ## Opt in when the room owner will explicitly detach after a remote departure.
@@ -35,12 +35,12 @@ var _restart_required: bool = false
 var _room_id: String = ""
 var _lifetime_revision: int = 0
 var _attachment_revision: int = -1
-var _addressed_peers: Dictionary = {}
-var _frozen_addressed_peers: Dictionary = {}
+var _addressed_peers: Dictionary = { }
+var _frozen_addressed_peers: Dictionary = { }
 var _is_applying_plan: bool = false
 var _follow_replans: bool = false
-var _seen_generations: Dictionary = {}
-var _state: Dictionary = {"route": "unconfigured", "generation": "", "offerers": {}, "error": OK, "byte_delivery_implemented": false}
+var _seen_generations: Dictionary = { }
+var _state: Dictionary = { "route": "unconfigured", "generation": "", "offerers": { }, "error": OK, "byte_delivery_implemented": false }
 
 
 ## Supply installed SDK objects. No SDK class names or resources are loaded here.
@@ -68,7 +68,7 @@ func _attach(client: Object, mesh: Object, membership: Membership) -> Error:
 	_client = weakref(client)
 	_mesh = weakref(mesh)
 	_membership = membership
-	_state = {"route": "awaiting_plan", "generation": "", "offerers": {}, "error": OK, "byte_delivery_implemented": false}
+	_state = { "route": "awaiting_plan", "generation": "", "offerers": { }, "error": OK, "byte_delivery_implemented": false }
 	for signal_name: String in LIFETIME_SIGNALS:
 		if client.has_signal(signal_name):
 			client.connect(signal_name, _on_transport_ended)
@@ -130,7 +130,7 @@ func detach() -> void:
 	_frozen_addressed_peers.clear()
 	_seen_generations.clear()
 	_follow_replans = false
-	_state = {"route": "unconfigured", "generation": "", "offerers": {}, "error": OK, "byte_delivery_implemented": false}
+	_state = { "route": "unconfigured", "generation": "", "offerers": { }, "error": OK, "byte_delivery_implemented": false }
 	_is_detaching = false
 
 
@@ -171,7 +171,7 @@ func _apply_checked_plan(plan: Object) -> Error:
 		return _refuse(ERR_INVALID_DATA)
 	if not data.get("peers") is Array or data.peers.size() > _membership.roster().size() - 1:
 		return _refuse(ERR_INVALID_DATA)
-	var offerers: Dictionary = {}
+	var offerers: Dictionary = { }
 	for entry: Variant in data.peers:
 		if not entry is Dictionary or not entry.get("player_id") is String or not entry.get("initiate") is bool:
 			return _refuse(ERR_INVALID_DATA)
@@ -192,7 +192,7 @@ func _apply_checked_plan(plan: Object) -> Error:
 		return _refuse(ERR_UNAVAILABLE)
 	# Variant is the optional SDK's raw addressed recipient list.
 	var addressed_value: Variant = data.get("addressed_binary_peers")
-	var addressed_peers: Dictionary = _validated_addressed_peers(addressed_value) if _follow_replans or route != "mesh" else {}
+	var addressed_peers: Dictionary = _validated_addressed_peers(addressed_value) if _follow_replans or route != "mesh" else { }
 	if _follow_replans:
 		if addressed_value != null and (not addressed_value is Array or addressed_value.size() != addressed_peers.size()):
 			_restart_required = true
@@ -223,7 +223,7 @@ func _apply_checked_plan(plan: Object) -> Error:
 	if authority_changed:
 		_lifetime_revision += 1
 	_addressed_peers = addressed_peers
-	_state = {"route": route, "generation": data.generation, "offerers": offerers.duplicate(), "error": OK, "byte_delivery_implemented": false}
+	_state = { "route": route, "generation": data.generation, "offerers": offerers.duplicate(), "error": OK, "byte_delivery_implemented": false }
 	return OK
 
 
@@ -260,18 +260,18 @@ func follows_transport_plans() -> bool:
 
 func _validated_addressed_peers(value: Variant) -> Dictionary:
 	if not value is Array or value.size() > _membership.roster().size() - 1:
-		return {}
-	var remotes: Dictionary = {}
+		return { }
+	var remotes: Dictionary = { }
 	for entry: Variant in value:
 		if not entry is Dictionary or not entry.get("player_id") is String:
-			return {}
+			return { }
 		var uuid: String = entry.player_id
 		if not Membership.valid_uuid(uuid) or uuid == _membership.local_uuid() or _membership.slot(uuid) < 0 or remotes.has(uuid):
-			return {}
+			return { }
 		# Godot JSON numbers may be floats. Every u32 value has an exact float representation.
 		var epoch: Variant = entry.get("epoch")
 		if not (epoch is int or epoch is float) or not is_finite(float(epoch)) or epoch < 1 or epoch > 4294967295 or epoch != floorf(float(epoch)):
-			return {}
+			return { }
 		remotes[uuid] = int(epoch)
 	return remotes
 
@@ -344,7 +344,7 @@ func _stop_mesh() -> void:
 func _refuse(code: Error, retain_mesh: bool = false) -> Error:
 	_lifetime_revision += 1
 	_addressed_peers.clear()
-	_state = {"route": "restart_required" if _restart_required else "blocked", "generation": "", "offerers": {}, "error": code, "byte_delivery_implemented": false}
+	_state = { "route": "restart_required" if _restart_required else "blocked", "generation": "", "offerers": { }, "error": code, "byte_delivery_implemented": false }
 	if not retain_mesh:
 		_stop_mesh()
 	return code
@@ -361,8 +361,11 @@ func _on_transport_ended(_first: Variant = null, _second: Variant = null) -> voi
 func _on_player_left(uuid: String = "") -> void:
 	if _restart_required:
 		return
-	var retain_mesh: bool = retain_mesh_on_player_departure and _state.route == "mesh" and _membership != null \
-		and uuid != _membership.local_uuid() and _membership.slot(uuid) >= 0
+	var retain_mesh: bool = (
+		retain_mesh_on_player_departure and _state.route == "mesh" and _membership != null \
+				and uuid != _membership.local_uuid()
+		and _membership.slot(uuid) >= 0
+	)
 	_restart_required = true
 	_refuse(ERR_UNAVAILABLE, retain_mesh)
 	if retain_mesh:

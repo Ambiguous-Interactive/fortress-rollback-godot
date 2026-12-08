@@ -146,7 +146,7 @@ func _fences(context: RefCounted) -> void:
 func _repair(context: RefCounted) -> void:
 	var session: RefCounted = Session.new()
 	session.configure(_settings())
-	var game: Dictionary = {"value": 0, "loads": 0}
+	var game: Dictionary = { "value": 0, "loads": 0 }
 	for frame: int in range(3):
 		session.submit_local_input(0, frame, PackedByteArray([frame + 1]))
 		_consume(context, session, game)

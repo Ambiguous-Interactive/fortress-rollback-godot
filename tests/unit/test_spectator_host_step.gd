@@ -22,6 +22,7 @@ class StoppingGame:
 	var failure_kind: int
 	var stopped: bool = false
 
+
 	func _stop(kind: int) -> bool:
 		if kind != failure_kind:
 			return false
@@ -29,11 +30,14 @@ class StoppingGame:
 		owner.get_ref().terminate(Types.Code.PROTOCOL_FAILED)
 		return true
 
+
 	func save_state(frame: int, writer: Writer) -> Driver.SaveResult:
 		return Driver.SaveResult.new(false) if _stop(Types.Kind.SAVE) else super.save_state(frame, writer)
 
+
 	func load_state(frame: int, reader: Reader) -> bool:
 		return false if _stop(Types.Kind.LOAD) else super.load_state(frame, reader)
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		return false if _stop(Types.Kind.ADVANCE) else super.simulate_frame(frame, inputs)
@@ -78,7 +82,7 @@ func _host_step(context: RefCounted) -> void:
 	var first: Array[PackedByteArray] = [PackedByteArray([0]), PackedByteArray([Demo.Host.remote_buttons(0)])]
 	var statuses: PackedInt32Array = PackedInt32Array([Queue.Status.CONFIRMED, Queue.Status.CONFIRMED])
 	reference.simulate_frame(0, Types.FrameInputs.new(first, statuses))
-	var original_samples: Dictionary = {}
+	var original_samples: Dictionary = { }
 	for tick: int in range(35):
 		var before: int = scene.demo.host.loop.game.frame
 		var buttons: int = Game.RIGHT | Game.FIRE if tick % 2 == 0 else Game.LEFT
@@ -170,7 +174,7 @@ func _host_step_ownership(context: RefCounted) -> void:
 			func(_code: int, _before: int, _after: int) -> void:
 				var active: Demo = demo_ref.get_ref()
 				observations.append(active.step_host(Game.LEFT))
-				observations.append(1 if active.is_host_paused else 0)
+				observations.append(1 if active.is_host_paused else 0),
 		)
 		for tick: int in range(20):
 			demo.tick(Game.RIGHT)
@@ -194,7 +198,11 @@ func _host_failure_feedback(context: RefCounted) -> void:
 		if failed:
 			context.equal(scene._code, Types.Code.CALLBACK_FAILED, "single host step retains its actual failure code")
 			context.equal(scene.demo.host.loop.session.status().failure_kind, Types.Kind.ADVANCE, "real host ADVANCE failed")
-			context.equal(scene._label.text.contains("Host stopped: failed while simulating input at frame 0"), true, "host callback evidence remains visible after viewer forwarding")
+			context.equal(
+				scene._label.text.contains("Host stopped: failed while simulating input at frame 0"),
+				true,
+				"host callback evidence remains visible after viewer forwarding",
+			)
 			context.equal(scene._step_host_button.disabled, true, "failed host cannot step again")
 			scene._restart_button.pressed.emit()
 			context.equal(scene._code, Types.Code.OK, "restart clears host failure")
@@ -333,5 +341,11 @@ func _focus_pause(context: RefCounted) -> void:
 
 
 func _service_state(scene: Node2D) -> Array:
-	return [scene.demo.host.loop.game.canonical_bytes(), scene.demo.game.canonical_bytes(), scene.demo.host.tick_count,
-		scene.demo._tick_count, scene.demo.host.pending_input_count(), scene.demo.next_host_frame]
+	return [
+		scene.demo.host.loop.game.canonical_bytes(),
+		scene.demo.game.canonical_bytes(),
+		scene.demo.host.tick_count,
+		scene.demo._tick_count,
+		scene.demo.host.pending_input_count(),
+		scene.demo.next_host_frame,
+	]

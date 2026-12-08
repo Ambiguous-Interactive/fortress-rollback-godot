@@ -30,20 +30,20 @@ func _init(inner: WebRTCPeerConnection = null) -> void:
 		func(kind: String, sdp: String) -> void:
 			var target: Object = owner.get_ref()
 			if is_instance_valid(target) and target._is_active:
-				target.session_description_created.emit(kind, sdp)
+				target.session_description_created.emit(kind, sdp),
 	)
 	_inner.ice_candidate_created.connect(
 		func(mid: String, index: int, candidate: String) -> void:
 			var target: Object = owner.get_ref()
 			if is_instance_valid(target) and target._is_active:
-				target.ice_candidate_created.emit(mid, index, candidate)
+				target.ice_candidate_created.emit(mid, index, candidate),
 	)
 
 	_inner.data_channel_received.connect(
 		func(channel: WebRTCDataChannel) -> void:
 			var target: Object = owner.get_ref()
 			if is_instance_valid(target) and target._is_active:
-				target.data_channel_received.emit(channel)
+				target.data_channel_received.emit(channel),
 	)
 
 

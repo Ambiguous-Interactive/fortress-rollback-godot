@@ -16,6 +16,7 @@ class RecordingEffects:
 	extends Effects
 	var ids: PackedInt64Array = PackedInt64Array()
 
+
 	func play(id: int) -> void:
 		ids.append(id)
 
@@ -26,6 +27,7 @@ class EagerEffects:
 	extends RefCounted
 	var ids: PackedInt64Array = PackedInt64Array()
 	var _last: int = 0
+
 
 	func observe(game: Game) -> void:
 		for index: int in range(maxi(0, game.shot_total - Game.SHOT_SLOTS), game.shot_total):
@@ -38,6 +40,7 @@ class EagerEffects:
 class CountingLoads:
 	extends Game
 	var loads: int = 0
+
 
 	func load_state(saved_frame: int, reader: Reader) -> bool:
 		loads += 1
@@ -110,11 +113,11 @@ func _confirmed_effects(context: RefCounted) -> void:
 	# lag: remote input arrives this many ticks late, in bursts every `burst` ticks.
 	# 12 exceeds the 8-frame prediction window.
 	var rows: Array[Dictionary] = [
-		{"lag": 0, "burst": 1, "mispredicts": false, "stalls": false},
-		{"lag": 3, "burst": 1, "mispredicts": true, "stalls": false},
-		{"lag": 3, "burst": 6, "mispredicts": true, "stalls": true},
-		{"lag": 7, "burst": 1, "mispredicts": true, "stalls": false},
-		{"lag": 12, "burst": 1, "mispredicts": true, "stalls": true},
+		{ "lag": 0, "burst": 1, "mispredicts": false, "stalls": false },
+		{ "lag": 3, "burst": 1, "mispredicts": true, "stalls": false },
+		{ "lag": 3, "burst": 6, "mispredicts": true, "stalls": true },
+		{ "lag": 7, "burst": 1, "mispredicts": true, "stalls": false },
+		{ "lag": 12, "burst": 1, "mispredicts": true, "stalls": true },
 	]
 	for row: Dictionary in rows:
 		var lag: int = row["lag"]

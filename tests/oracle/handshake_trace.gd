@@ -36,15 +36,19 @@ func _initialize() -> void:
 			token = String(operation.next_token).hex_decode()
 		var code: int
 		match operation.kind:
-			"begin": code = endpoint.begin(int(operation.now_us), token)
-			"poll": code = endpoint.poll(int(operation.now_us), token)
+			"begin":
+				code = endpoint.begin(int(operation.now_us), token)
+			"poll":
+				code = endpoint.poll(int(operation.now_us), token)
 			"receive":
 				var encoded: T.Result = Codec.encode(_message(operation.message), _limits)
 				if encoded.code != T.Code.OK:
 					quit(4)
 					return
 				code = endpoint.receive(encoded.bytes, String(operation.source).hex_decode(), int(operation.now_us), token)
-			_: quit(5); return
+			_:
+				quit(5)
+				return
 		var packets: Array[Dictionary] = []
 		for packet: PackedByteArray in endpoint.drain_outbox():
 			var decoded: T.Result = Codec.decode(packet, _limits)
@@ -52,8 +56,8 @@ func _initialize() -> void:
 				quit(6)
 				return
 			packets.append(_project_message(decoded.message))
-		records.append({"code": code, "transitions": endpoint.drain_transitions(), "events": endpoint.drain_events(), "packets": packets})
-	print("FORTRESS_HANDSHAKE_RESULT " + JSON.stringify({"format": 1, "complete": true, "records": records}))
+		records.append({ "code": code, "transitions": endpoint.drain_transitions(), "events": endpoint.drain_events(), "packets": packets })
+	print("FORTRESS_HANDSHAKE_RESULT " + JSON.stringify({ "format": 1, "complete": true, "records": records }))
 	quit(0)
 
 
@@ -80,11 +84,20 @@ func _message(value: Dictionary) -> T.Message:
 
 
 func _project_message(message: T.Message) -> Dictionary:
-	return {"kind": "request" if message.kind == T.Kind.SYNC_REQUEST else "reply", "token": message.token.hex_encode(),
-		"sender": message.sender_id.hex_encode(), "connection": message.connection_id.hex_encode(), "min_compat_version": message.min_compat_version,
-		"features": message.features, "config_digest": message.config_digest.hex_encode(), "player_count": message.config.player_count,
-		"input_width": message.config.input_width, "fps": message.config.fps, "max_prediction": message.config.max_prediction,
-		"desync_interval": message.config.desync_interval}
+	return {
+		"kind": "request" if message.kind == T.Kind.SYNC_REQUEST else "reply",
+		"token": message.token.hex_encode(),
+		"sender": message.sender_id.hex_encode(),
+		"connection": message.connection_id.hex_encode(),
+		"min_compat_version": message.min_compat_version,
+		"features": message.features,
+		"config_digest": message.config_digest.hex_encode(),
+		"player_count": message.config.player_count,
+		"input_width": message.config.input_width,
+		"fps": message.config.fps,
+		"max_prediction": message.config.max_prediction,
+		"desync_interval": message.config.desync_interval,
+	}
 
 
 # gdlint: disable=max-returns
@@ -111,8 +124,20 @@ func _valid_fixture(value: Variant) -> bool:
 
 
 func _valid_message(value: Variant) -> bool:
-	var names: Array[String] = ["kind", "token", "sender", "connection", "min_compat_version", "features", "config_digest",
-		"player_count", "input_width", "fps", "max_prediction", "desync_interval"]
+	var names: Array[String] = [
+		"kind",
+		"token",
+		"sender",
+		"connection",
+		"min_compat_version",
+		"features",
+		"config_digest",
+		"player_count",
+		"input_width",
+		"fps",
+		"max_prediction",
+		"desync_interval",
+	]
 	if not value is Dictionary or not _keys(value, names) or not value.kind in ["request", "reply"]:
 		return false
 	for field: String in ["token", "sender", "connection", "config_digest"]:

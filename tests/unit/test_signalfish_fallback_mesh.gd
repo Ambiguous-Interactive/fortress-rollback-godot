@@ -61,7 +61,7 @@ func _build(context: RefCounted, index: int, replay_frames: int = 0, client_over
 	plan.data.peers.clear()
 	for uuid: String in ROSTER:
 		if uuid != client.local:
-			plan.data.peers.append({"player_id": uuid, "initiate": client.local < uuid})
+			plan.data.peers.append({ "player_id": uuid, "initiate": client.local < uuid })
 	client.session_plan.emit(plan)
 	var sdk_config: R.SDKConfig = R.SDKConfig.new()
 	var info: R.Info = R.Info.new()
@@ -97,9 +97,9 @@ func _build(context: RefCounted, index: int, replay_frames: int = 0, client_over
 		"loads": 0,
 		"fault_loads": 0,
 		"comparisons": 0,
-		"saved": {},
+		"saved": { },
 		"fault_comparisons": 0,
-		"session_id": membership.handshake_message().session_id
+		"session_id": membership.handshake_message().session_id,
 	}
 
 
@@ -243,7 +243,7 @@ func _deliver(target: Dictionary, source: String, bytes: PackedByteArray, relay:
 	if overlap:
 		target.transport.duplicates += 1
 	if not relay or overlap:
-		target.transport.incoming.append({"source": M.M.uuid_to_peer_id(source), "channel": 0, "mode": 0, "bytes": bytes.duplicate()})
+		target.transport.incoming.append({ "source": M.M.uuid_to_peer_id(source), "channel": 0, "mode": 0, "bytes": bytes.duplicate() })
 		target.transport.direct_deliveries += 1
 	if relay or overlap:
 		var envelope: PackedByteArray = E.encode(target.membership.handshake_message().session_id, source, target.client.local, bytes)
@@ -262,7 +262,7 @@ func _prefixes(context: RefCounted) -> Array[PackedByteArray]:
 	for frame: int in 20:
 		var inputs: Array[Dictionary] = []
 		for player: int in 3:
-			inputs.append({"player": player, "bytes": _sample(player, frame).hex_encode(), "status": "confirmed"})
+			inputs.append({ "player": player, "bytes": _sample(player, frame).hex_encode(), "status": "confirmed" })
 		context.equal(game.advance(inputs), "", "independent original-input replay")
 		result.append(game.bytes())
 	return result
@@ -272,6 +272,7 @@ class Client:
 	extends R.Client
 	var local: String = ""
 
+
 	func get_player_id() -> String:
 		return local
 
@@ -279,23 +280,26 @@ class Client:
 class Transport:
 	extends D.Transport
 	var local: String = ""
-	var blocked: Dictionary = {}
-	var silent: Dictionary = {}
-	var link_channels: Dictionary = {}
+	var blocked: Dictionary = { }
+	var silent: Dictionary = { }
+	var link_channels: Dictionary = { }
 	var silent_sends: int = 0
 	var routed: Array[Dictionary] = []
 	var direct_deliveries: int = 0
 	var relay_deliveries: int = 0
 	var duplicates: int = 0
-	var direct_sends: Dictionary = {}
-	var gameplay_sends: Dictionary = {}
+	var direct_sends: Dictionary = { }
+	var gameplay_sends: Dictionary = { }
 	var refuse_next_quality_for: int = 0
+
 
 	func get_unique_id() -> int:
 		return M.M.uuid_to_peer_id(local)
 
+
 	func get_peer(id: int) -> Dictionary:
-		return {"connected": not blocked.has(id), "channels": [channel, channel, link_channels.get(id, channel)]}
+		return { "connected": not blocked.has(id), "channels": [channel, channel, link_channels.get(id, channel)] }
+
 
 	func put_packet(bytes: PackedByteArray) -> Error:
 		direct_sends[target] = int(direct_sends.get(target, 0)) + 1
@@ -307,5 +311,5 @@ class Transport:
 		if silent.has(target):
 			silent_sends += 1
 		else:
-			routed.append({"target": target, "bytes": bytes.duplicate()})
+			routed.append({ "target": target, "bytes": bytes.duplicate() })
 		return OK

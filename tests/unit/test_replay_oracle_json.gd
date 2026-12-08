@@ -18,19 +18,26 @@ func run_case(name: String, context: RefCounted) -> void:
 			'{ "key": {"key": 1}, "other": [{"key": 2}, {"key": 3}] }',
 			'{"key": "\\\"key\\\": 1.0 \\\\ 2e0 { }", "other": 1}',
 			'{"\\u006bey": 1, "other": 2}',
-			'[{"key": 1}, {"key": 2}]', '{"key": -2}', '{"key": -0}'
+			'[{"key": 1}, {"key": 2}]',
+			'{"key": -2}',
+			'{"key": -0}',
 		]:
 			context.equal(Tokens.validate(text), "", "valid raw token scopes: " + text)
 	else:
-		for text: String in [
-			'{"key": 1, "key": 2}',
-			'{"key": 1, "\\u006bey": 2}',
-			'{"outer": [{"key": 1, "\\u006bey": 2}]}',
-			'{"outer": {"key": 1, "key": 2}}'
-		]:
+		for text: String in ['{"key": 1, "key": 2}', '{"key": 1, "\\u006bey": 2}', '{"outer": [{"key": 1, "\\u006bey": 2}]}', '{"outer": {"key": 1, "key": 2}}']:
 			context.equal(Tokens.validate(text), "duplicate object key", "duplicate raw token: " + text)
-		for text: String in ['{"key": 1.0}', '{"key": 1e0}', '{"key": 1E+0}', '{"key": 02}', '{"key": +2}',
-                           '{"key": -}', '{"key": --1}', '{"key": .1}', '{"key": 1.}', '{"key": 1e+}']:
+		for text: String in [
+			'{"key": 1.0}',
+			'{"key": 1e0}',
+			'{"key": 1E+0}',
+			'{"key": 02}',
+			'{"key": +2}',
+			'{"key": -}',
+			'{"key": --1}',
+			'{"key": .1}',
+			'{"key": 1.}',
+			'{"key": 1e+}',
+		]:
 			context.equal(Tokens.validate(text), "invalid integer token", "noninteger spelling: " + text)
 		for text: String in ['{"key": -2}', '{"key": -0}']:
 			context.equal(Tokens.validate(text, true), "invalid unsigned token", "unsigned policy: " + text)
@@ -48,4 +55,4 @@ func _records_load(context: RefCounted) -> void:
 	context.equal(game.load_state(0, reader), true, "a redundant original-boundary load succeeds")
 	context.equal(reader.is_complete(), true, "the LOAD consumes the complete original snapshot")
 	context.equal(game.bytes(), original, "the extra LOAD preserves canonical state")
-	context.equal(game.records, [{"kind": "load", "frame": 0, "bytes": original.hex_encode(), "inputs": []}], "the actual LOAD remains visible to exact request comparison")
+	context.equal(game.records, [{ "kind": "load", "frame": 0, "bytes": original.hex_encode(), "inputs": [] }], "the actual LOAD remains visible to exact request comparison")

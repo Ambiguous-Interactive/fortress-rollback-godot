@@ -15,9 +15,9 @@ var _session: PackedByteArray = PackedByteArray()
 var _incarnation: PackedByteArray = PackedByteArray()
 var _profile: T.Config = null
 var _digest: PackedByteArray = PackedByteArray()
-var _ids: Dictionary = {}
-var _identity_uuids: Dictionary = {}
-var _godot_ids: Dictionary = {}
+var _ids: Dictionary = { }
+var _identity_uuids: Dictionary = { }
+var _godot_ids: Dictionary = { }
 
 
 ## Freeze one UUID per player slot. A new rollback session requires a new instance.
@@ -31,9 +31,9 @@ func configure(local_uuid: String, roster: PackedStringArray, session_id: Packed
 		return ERR_INVALID_PARAMETER
 	var sorted: PackedStringArray = roster.duplicate()
 	sorted.sort()
-	var identities: Dictionary = {}
-	var numeric: Dictionary = {}
-	var core: Dictionary = {}
+	var identities: Dictionary = { }
+	var numeric: Dictionary = { }
+	var core: Dictionary = { }
 	for uuid: String in sorted:
 		if not valid_uuid(uuid) or identities.has(uuid):
 			return ERR_INVALID_DATA
@@ -165,7 +165,16 @@ static func valid_uuid(uuid: String) -> bool:
 static func _copy_profile(profile: T.Config) -> T.Config:
 	var owned: T.Config = T.Config.new()
 	var fields: Array[String] = [
-		"player_count", "input_width", "fps", "max_prediction", "input_delay", "desync_interval", "input_format", "snapshot_format", "checksum_algorithm", "queue_capacity"
+		"player_count",
+		"input_width",
+		"fps",
+		"max_prediction",
+		"input_delay",
+		"desync_interval",
+		"input_format",
+		"snapshot_format",
+		"checksum_algorithm",
+		"queue_capacity",
 	]
 	for field: String in fields:
 		owned.set(field, profile.get(field))

@@ -49,19 +49,35 @@ func run(host: Node, count: int) -> bool:
 			host.errors.append("physical_socket_transport")
 			return false
 		client.set("transport", socket_transport)
-	client.protocol_info.connect(func(info: RefCounted) -> void: host.infos[0] = info)
-	client.lobby_state_changed.connect(func(_state: int, _players: PackedStringArray, all_ready: bool) -> void: host.lobby_ready[0] = all_ready)
+	client.protocol_info.connect(
+		func(info: RefCounted) -> void:
+			host.infos[0] = info,
+	)
+	client.lobby_state_changed.connect(
+		func(_state: int, _players: PackedStringArray, all_ready: bool) -> void:
+			host.lobby_ready[0] = all_ready,
+	)
 	host._observe_client(client)
-	if host.repeat_polls_enabled: host.generation.observe(client)
-	client.room_joined.connect(func(info: RefCounted) -> void: host.room_infos[0] = info)
-	client.game_data_binary_received.connect(func(_sender: String, _encoding: int, _bytes: PackedByteArray) -> void: host.received_binary += 1)
+	if host.repeat_polls_enabled:
+		host.generation.observe(client)
+	client.room_joined.connect(
+		func(info: RefCounted) -> void:
+			host.room_infos[0] = info,
+	)
+	client.game_data_binary_received.connect(
+		func(_sender: String, _encoding: int, _bytes: PackedByteArray) -> void:
+			host.received_binary += 1,
+	)
 	var mode: SDKConfig = client_config(host.endpoint)
 	if host.physical.relay_only:
 		mode.supported_transports = PackedStringArray(["relay"])
 		mode.supported_topologies = PackedStringArray(["relay"])
 	if client.configure(mode) != OK or client.connect_to_server() != OK:
 		return false
-	if not await host._wait(func() -> bool: return client.is_authenticated() and host.infos.size() == 1):
+	if not await host._wait(
+		func() -> bool:
+			return client.is_authenticated() and host.infos.size() == 1,
+	):
 		return false
 	host.stage = "room_join"
 	var params: SDK.JoinRoomParams = SDK.JoinRoomParams.new()
@@ -70,15 +86,24 @@ func run(host: Node, count: int) -> bool:
 	params.max_players = count + int(host.repeat_polls_enabled)
 	params.supports_authority = false
 	if host.local_index != 0:
-		if not await host._wait(func() -> bool: return JavaScriptBridge.eval("window.fortressRoom || ''") != ""):
+		if not await host._wait(
+			func() -> bool:
+				return JavaScriptBridge.eval("window.fortressRoom || ''") != "",
+		):
 			return false
 		params.room_code = JavaScriptBridge.eval("window.fortressRoom")
 	if client.join_room(params) != OK:
 		return false
-	if not await host._wait(func() -> bool: return not client.get_room_code().is_empty()):
+	if not await host._wait(
+		func() -> bool:
+			return not client.get_room_code().is_empty(),
+	):
 		return false
 	JavaScriptBridge.eval("document.body.dataset.fortressRoom = " + JSON.stringify(client.get_room_code()))
-	if not await host._wait(func() -> bool: return client.get_players().size() == count):
+	if not await host._wait(
+		func() -> bool:
+			return client.get_players().size() == count,
+	):
 		return false
 	host.stage = "freeze_membership"
 	host.membership_frozen = true
@@ -88,7 +113,8 @@ func run(host: Node, count: int) -> bool:
 	var session: PackedByteArray = PackedByteArray()
 	session.resize(16)
 	session.fill(count)
-	if host.physical.enabled: session = host.clients[0].get_room_id().replace("-", "").hex_decode()
+	if host.physical.enabled:
+		session = host.clients[0].get_room_id().replace("-", "").hex_decode()
 	for index: int in host.clients.size():
 		var profile: T.Config = T.Config.new()
 		profile.player_count = count
@@ -115,7 +141,7 @@ func run(host: Node, count: int) -> bool:
 			for index: int in host.clients.size():
 				if not host.lobby_ready.get(index, false):
 					return false
-			return true
+			return true,
 	):
 		return false
 	host.stage = "start_game"
@@ -126,7 +152,7 @@ func run(host: Node, count: int) -> bool:
 			for adapter: Adapter in host.adapters:
 				if adapter.status().route != ("relay" if host.physical.relay_only else "mesh"):
 					return false
-			return true
+			return true,
 	):
 		return false
 	if not host.physical.relay_only and not await _connect_mesh(host, count):
@@ -144,7 +170,11 @@ func run(host: Node, count: int) -> bool:
 			config.diagnostic_version = "fortress-webrtc-integer-v1"
 			config.diagnostic_seed = "0"
 		config.storage_budget_bytes = 1048576
-		var game: Game = host.timed_game if host.timed_game != null else Game.new(count, JavaScriptBridge.eval("window.fortressCorrupt || false"), 8 if observe_donor_history else 0)
+		var game: Game = (
+			host.timed_game
+			if host.timed_game != null
+			else Game.new(count, JavaScriptBridge.eval("window.fortressCorrupt || false"), 8 if observe_donor_history else 0)
+		)
 		host.games.append(game)
 		var peer: Peer = Peer.new()
 		host.peers.append(peer)
@@ -169,9 +199,10 @@ func run(host: Node, count: int) -> bool:
 		if begun != I.Code.OK:
 			host.errors.append("begin_%d" % begun)
 			return false
-		if host.physical.relay_only: continue
+		if host.physical.relay_only:
+			continue
 		var control_drop: bool = bool(JavaScriptBridge.eval("window.fortressDropMissing || false")) \
-			or bool(JavaScriptBridge.eval("window.fortressDropCommit || false"))
+				or bool(JavaScriptBridge.eval("window.fortressDropCommit || false"))
 		var direct: Direct = DropDirect.new() if control_drop else Direct.new()
 		if host.drop_overlap:
 			direct = Overlap.new()
@@ -200,7 +231,7 @@ func _connect_mesh(host: Node, count: int) -> bool:
 			for info: Dictionary in connected.values():
 				if not info.get("connected", false):
 					return false
-			return true
+			return true,
 	):
 		return false
 	var observed: Dictionary = host.meshes[0].get_multiplayer_peer().call("get_peers")
@@ -214,9 +245,9 @@ func _connect_mesh(host: Node, count: int) -> bool:
 						"ordered": channel.call("is_ordered"),
 						"life": channel.call("get_max_packet_life_time"),
 						"retransmits": channel.call("get_max_retransmits"),
-						"max_packet_size_method": channel.has_method("get_max_packet_size")
+						"max_packet_size_method": channel.has_method("get_max_packet_size"),
 					}
-				)
+				),
 			)
 	return true
 
@@ -226,8 +257,10 @@ class PollAdapter:
 
 	var _observe: Callable
 
+
 	func _init(observe: Callable) -> void:
 		_observe = observe
+
 
 	func receive_mesh(peer: Peer, packet: PackedByteArray, attributed_peer_id: int, now_us: int, next_token: Variant = null) -> int:
 		var code: int = super.receive_mesh(peer, packet, attributed_peer_id, now_us, next_token)
@@ -246,7 +279,7 @@ class DropDirect:
 	var _history_sender: String
 	var _held_history: PackedByteArray = PackedByteArray()
 	var _held_sender: String
-	var _held_token: Variant = null  # The core receive token is nullable.
+	var _held_token: Variant = null # The core receive token is nullable.
 	var _history_armed: bool = false
 	var _observe_history: bool = false
 	var _drop_identity: PackedByteArray = PackedByteArray()
@@ -255,7 +288,7 @@ class DropDirect:
 	var _drop_through: int = -1
 	var _unsupported: int = 0
 	var _overlaps: int = 0
-	var _frames: Dictionary = {}
+	var _frames: Dictionary = { }
 	var _history_remaining: int = 0
 	var _history_dropped: int = 0
 	var _history_resends: int = 0
@@ -279,6 +312,7 @@ class DropDirect:
 	var _commit_retry_us: int = -1
 	var _commit_retry_slot: int = -1
 
+
 	func configure(mesh: Object, membership: Membership, adapter: Adapter, peer: Peer, options: DirectTypes.Options = null) -> int:
 		_witness_peer = peer
 		_observe_history = bool(JavaScriptBridge.eval("window.fortressDropMissing && !window.fortressDropHistoryLost"))
@@ -286,12 +320,15 @@ class DropDirect:
 			return configure_packet_receiver(mesh, membership, adapter, _receive_history_boundary, options)
 		return super.configure(mesh, membership, adapter, peer, options)
 
+
 	func arm_history_receive(sender: String) -> void:
 		_history_sender = sender
 		_history_armed = true
 
+
 	func held_history() -> PackedByteArray:
 		return _held_history.duplicate()
+
 
 	func release_history(now_us: int) -> int:
 		_history_armed = false
@@ -299,9 +336,13 @@ class DropDirect:
 		_held_token = null
 		return code
 
+
 	func _receive_history_boundary(sender: String, bytes: PackedByteArray) -> int:
-		if _history_armed and sender == _history_sender and bytes.size() >= 46 \
-			and bytes[6] == T.Kind.DROP_BARRIER and bytes[44] == Drop.Phase.BACKFILL and bytes[45] == Drop.Stage.HISTORY:
+		if (
+			_history_armed and sender == _history_sender and bytes.size() >= 46 \
+					and bytes[6] == T.Kind.DROP_BARRIER
+			and bytes[44] == Drop.Phase.BACKFILL and bytes[45] == Drop.Stage.HISTORY
+		):
 			if _held_history.is_empty():
 				_held_history = bytes
 				_held_sender = sender
@@ -309,9 +350,11 @@ class DropDirect:
 			return I.Code.OK
 		return _dispatch_packet(sender, bytes, _clock, _token)
 
+
 	# The adapter accepts either an owned handshake token or null.
 	func _dispatch_packet(sender: String, bytes: PackedByteArray, now_us: int, token: Variant) -> int:
 		return _adapter.receive_mesh(_witness_peer, bytes, Membership.uuid_to_peer_id(sender), now_us, token)
+
 
 	func arm_drop(identity: PackedByteArray, from_frame: int, through_frame: int, slot: int) -> void:
 		_drop_identity = identity.duplicate()
@@ -319,15 +362,18 @@ class DropDirect:
 		_drop_through = through_frame
 		_drop_slot = slot
 
+
 	## Withhold the first retained-history chunks this page sends, so the
 	## recipient must retry before it can install the missing rows. Only the
 	## selected donor sends history, so arming both survivors is safe.
 	func arm_history_drop(count: int) -> void:
 		_history_remaining = count
 
+
 	## Withhold the first commit or commit acknowledgement this page sends.
 	func arm_commit_drop(count: int) -> void:
 		_commit_remaining = count
+
 
 	func poll(now_us: int, next_token_factory: Callable = Callable()) -> DirectTypes.Result:
 		_clock = now_us
@@ -338,16 +384,25 @@ class DropDirect:
 		_record_sent_commit_retries(retries, result.sent, now_us)
 		return result
 
+
 	func drop_report(include_destination: bool = false) -> Dictionary:
 		var frames: Array[int] = []
 		for frame: int in _frames.keys():
 			frames.append(frame)
 		frames.sort()
-		var result: Dictionary = {"dropped": frames.size(), "from": _drop_from, "through": _drop_through,
-			"frames": frames, "overlaps": _overlaps, "slot": _drop_slot, "unsupported": _unsupported}
+		var result: Dictionary = {
+			"dropped": frames.size(),
+			"from": _drop_from,
+			"through": _drop_through,
+			"frames": frames,
+			"overlaps": _overlaps,
+			"slot": _drop_slot,
+			"unsupported": _unsupported,
+		}
 		if include_destination:
 			result["destination"] = _drop_identity.hex_encode()
 		return result
+
 
 	func history_report() -> Dictionary:
 		return {
@@ -358,6 +413,7 @@ class DropDirect:
 			"count": _history_drop_count,
 			"chunks": _history_drop_counts.duplicate(),
 		}
+
 
 	## The withheld commit or acknowledgement and its first retry on this link.
 	func commit_report() -> Dictionary:
@@ -374,6 +430,7 @@ class DropDirect:
 			"retry": _commit_retry,
 			"delay_us": _commit_retry_us - _commit_dropped_us if _commit_retry_us >= 0 and _commit_dropped_us >= 0 else -1,
 		}
+
 
 	## Count retries of the withheld phase only when the channel accepts the send.
 	func _withhold_commit(now_us: int) -> Array[Dictionary]:
@@ -417,10 +474,11 @@ class DropDirect:
 					_commit_batch_duplicates += 1
 					_pending_bytes = maxi(0, _pending_bytes - packet.bytes.size())
 					continue
-				retries.append({"index": kept.size(), "bytes": packet_hex, "slot": destination_slot})
+				retries.append({ "index": kept.size(), "bytes": packet_hex, "slot": destination_slot })
 			kept.append(packet)
 		_pending = kept
 		return retries
+
 
 	## Count a retry only after the poll sent its queue position. A refused packet
 	## stays queued, so a later poll counts it once at its actual send time.
@@ -434,6 +492,7 @@ class DropDirect:
 				_commit_retry_us = now_us
 				_commit_retry_slot = int(retry["slot"])
 
+
 	func _withhold_history() -> void:
 		if _membership == null or (_history_remaining <= 0 and _history_dropped == 0):
 			return
@@ -446,8 +505,11 @@ class DropDirect:
 				kept.append(packet)
 				continue
 			var decoded: T.Result = Codec.decode(packet.bytes, limits)
-			if decoded.code != T.Code.OK or decoded.message.kind != T.Kind.DROP_BARRIER \
-				or decoded.message.phase != Drop.Phase.BACKFILL or decoded.message.stage != Drop.Stage.HISTORY:
+			if (
+				decoded.code != T.Code.OK or decoded.message.kind != T.Kind.DROP_BARRIER \
+						or decoded.message.phase != Drop.Phase.BACKFILL
+				or decoded.message.stage != Drop.Stage.HISTORY
+			):
 				kept.append(packet)
 				continue
 			if _history_remaining > 0:
@@ -464,13 +526,14 @@ class DropDirect:
 				_pending_bytes = maxi(0, _pending_bytes - packet.bytes.size())
 				continue
 			if _history_dropped > 0 and int(decoded.message.chunk_index) == 0 \
-				and int(decoded.message.operation) == _history_drop_operation:
+					and int(decoded.message.operation) == _history_drop_operation:
 				# The donor restarted the same operation's journal after the
 				# withheld chunk, so the receiver cannot have installed the
 				# interval before this retry.
 				_history_resends += 1
 			kept.append(packet)
 		_pending = kept
+
 
 	func _withhold_missing_inputs() -> void:
 		if _drop_identity.is_empty() or _membership == null or _witness_peer == null:
@@ -508,6 +571,7 @@ class DropDirect:
 			_pending_bytes = maxi(0, _pending_bytes - packet.bytes.size())
 		_pending = kept
 
+
 	func _trim_input(packet: Peer.Packet, message: T.Message, limits: T.Limits) -> Array[Peer.Packet]:
 		var result: Array[Peer.Packet] = []
 		var count: int = message.frame_count
@@ -540,6 +604,7 @@ class DropDirect:
 				result.append(piece)
 		return result
 
+
 	func _segment(packet: Peer.Packet, message: T.Message, limits: T.Limits, start: int, last: int) -> Peer.Packet:
 		var piece: T.Message = T.Message.new()
 		piece.kind = T.Kind.INPUT
@@ -560,6 +625,7 @@ class DropDirect:
 			_overlaps += 1
 			return null
 		return Peer.Packet.new(packet.to, encoded.bytes)
+
 
 	func _destination(packet: Peer.Packet) -> PackedByteArray:
 		return _membership.identity(_membership.uuid_for_peer_id(packet.to.decode_u32(0)))
@@ -586,5 +652,5 @@ static func publish_progress(host: Node) -> void:
 	for endpoint_status: Dictionary in peer.network_status().peers.values():
 		received.append(endpoint_status.last_received_frame)
 		acked.append(endpoint_status.last_acked_frame)
-	var progress: Dictionary = {"received": received, "acked": acked, "confirmed": peer.status().confirmed_frame}
+	var progress: Dictionary = { "received": received, "acked": acked, "confirmed": peer.status().confirmed_frame }
 	JavaScriptBridge.eval("document.body.dataset.fortressProgress = " + JSON.stringify(JSON.stringify(progress)))

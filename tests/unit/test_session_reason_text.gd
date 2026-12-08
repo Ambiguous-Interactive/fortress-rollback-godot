@@ -15,8 +15,10 @@ const OnlineMatch = preload("res://examples/online/match.gd")
 class RefusingFallback extends OnlineMatch.Fallback:
 	const _Relay = preload("res://addons/fortress_rollback/transport/signalfish_relay_types.gd")
 
+
 	func enqueue_batch(_packets) -> int:
 		return _Relay.Code.WRONG_STATE
+
 
 	func poll(_now_us: int, _next_token_factory: Callable = Callable()) -> _Relay.Result:
 		return _Relay.Result.new(_Relay.Code.SDK_FAILURE)
@@ -27,13 +29,13 @@ class RefusingFallback extends OnlineMatch.Fallback:
 class RefusingPeer extends OnlineMatch.Peer:
 	const _Endpoint = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
 
+
 	func poll(_now_us: Variant, _tokens: Variant = []) -> int:
 		return _Endpoint.Code.WRONG_CONNECTION
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["known_reasons", "unknown_reasons", "scene_messages", "peer_failures", "spectator_stops", "endpoint_reasons",
-		"transport_reasons", "online_stops"])
+	return PackedStringArray(["known_reasons", "unknown_reasons", "scene_messages", "peer_failures", "spectator_stops", "endpoint_reasons", "transport_reasons", "online_stops"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -92,10 +94,7 @@ func _spectator_stops(context: RefCounted) -> void:
 	status.reason = Types.Code.TERMINATED
 	context.equal(scene._stop_reason(status), "viewing canceled (code %d)" % Types.Code.TERMINATED, "spectator stop keeps its wording beside its code")
 	status.reason = Types.Code.NOT_SYNCHRONIZED
-	context.equal(
-		scene._stop_reason(status), "waiting for synchronization (code %d)" % Types.Code.NOT_SYNCHRONIZED,
-		"unmapped spectator reasons use the shared text"
-	)
+	context.equal(scene._stop_reason(status), "waiting for synchronization (code %d)" % Types.Code.NOT_SYNCHRONIZED, "unmapped spectator reasons use the shared text")
 	scene.free()
 
 
@@ -137,7 +136,7 @@ func _online_stops(context: RefCounted) -> void:
 	context.equal(
 		match_scene.failure,
 		"Transport queue stopped: transport is not configured for this call (code %d). Leave and create a new room." % RelayTypes.Code.WRONG_STATE,
-		"the transport queue stop names its transport cause beside its code"
+		"the transport queue stop names its transport cause beside its code",
 	)
 	match_scene.failure = ""
 	match_scene._pending = []
@@ -145,7 +144,7 @@ func _online_stops(context: RefCounted) -> void:
 	context.equal(
 		match_scene.failure,
 		"Transport stopped: the transport sdk failed (code %d). Leave and create a new room." % RelayTypes.Code.SDK_FAILURE,
-		"the transport stop names its transport cause beside its code"
+		"the transport stop names its transport cause beside its code",
 	)
 	match_scene.failure = ""
 	match_scene.peer = RefusingPeer.new()
@@ -153,5 +152,5 @@ func _online_stops(context: RefCounted) -> void:
 	context.equal(
 		match_scene.failure,
 		"Protocol stopped: packet on the wrong connection (code %d). Leave and create a new room." % Endpoint.Code.WRONG_CONNECTION,
-		"the protocol stop names its endpoint cause beside its code"
+		"the protocol stop names its endpoint cause beside its code",
 	)

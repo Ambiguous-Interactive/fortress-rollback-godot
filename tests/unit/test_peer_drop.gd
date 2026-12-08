@@ -105,7 +105,7 @@ func _build(context: RefCounted, behavior: int, window: int = 8) -> Dictionary:
 		tokens.append(peer_tokens)
 	for index: int in range(peers.size()):
 		context.equal(peers[index].begin(0, tokens[index]), I.Code.OK, "begin mesh")
-	var mesh: Dictionary = {"peers": peers, "games": games, "now": 0}
+	var mesh: Dictionary = { "peers": peers, "games": games, "now": 0 }
 	for iteration: int in range(6):
 		_deliver(context, mesh, _drain(mesh))
 	return mesh
@@ -122,7 +122,7 @@ func _drain(mesh: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for source: int in range(mesh.peers.size()):
 		for packet: Peer.Packet in mesh.peers[source].drain_outbox():
-			result.append({"from": source, "to": packet.to[0] - 1, "bytes": packet.bytes})
+			result.append({ "from": source, "to": packet.to[0] - 1, "bytes": packet.bytes })
 	return result
 
 
@@ -205,7 +205,14 @@ func _continue(context: RefCounted) -> void:
 	context.equal(survivor.network_status().frames_ahead, 0, "no connected remote means zero pacing advantage")
 	context.equal(survivor.diagnostics().frames_ahead, 0, "diagnostics expose the same empty-mesh pacing value")
 	var events: Array[Dictionary] = survivor.drain_events()
-	context.equal(events.any(func(event: Dictionary) -> bool: return event.kind == "wait_recommendation"), false, "solo continuation publishes no pacing recommendation")
+	context.equal(
+		events.any(
+			func(event: Dictionary) -> bool:
+				return event.kind == "wait_recommendation",
+		),
+		false,
+		"solo continuation publishes no pacing recommendation",
+	)
 
 
 ## The default policy still ends the match when a peer goes silent.
@@ -346,12 +353,12 @@ func _advance(context: RefCounted, session: RefCounted, frame: int, remote: Pack
 
 ## The input rows the game actually simulated, keyed by frame; a resimulated frame wins.
 func _rows(game: RefCounted) -> Dictionary:
-	var result: Dictionary = {}
+	var result: Dictionary = { }
 	for request: Dictionary in game.requests:
 		if request.kind != "advance":
 			continue
 		var row: Array = []
 		for input: Dictionary in request.inputs:
-			row.append({"bytes": input.bytes, "status": input.status})
+			row.append({ "bytes": input.bytes, "status": input.status })
 		result[request.frame] = row
 	return result

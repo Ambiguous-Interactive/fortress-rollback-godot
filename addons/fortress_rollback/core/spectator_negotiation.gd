@@ -3,7 +3,11 @@ extends RefCounted
 
 # gdlint: disable=constant-name,max-returns
 
-enum AgreementState { PENDING, AGREED, REFUSED }
+enum AgreementState {
+	PENDING,
+	AGREED,
+	REFUSED,
+}
 
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Code = Types.Code

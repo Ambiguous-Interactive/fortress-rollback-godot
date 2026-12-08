@@ -9,8 +9,8 @@ var _missing_peer: int = 0
 var _seen: int = 0
 var _dropped_chunk: bool = false
 var _reordered: bool = false
-var _held: Dictionary = {}
-var _donor_sources: Dictionary = {}
+var _held: Dictionary = { }
+var _donor_sources: Dictionary = { }
 var _width: int = 1028
 var _window: int = 8
 var _slots: int = 1
@@ -22,12 +22,14 @@ class WideGame:
 	const S = preload("res://addons/fortress_rollback/core/session_types.gd")
 	var frame: int = 0
 	var values: PackedInt64Array = PackedInt64Array()
-	var states: Dictionary = {}
+	var states: Dictionary = { }
 	var requests: Array[Dictionary] = []
+
 
 	func _init(players: int = 3) -> void:
 		values.resize(players)
 		values.fill(0)
+
 
 	func bytes() -> PackedByteArray:
 		var state: PackedByteArray = PackedByteArray()
@@ -37,10 +39,12 @@ class WideGame:
 			state.encode_s64(8 + player * 8, values[player])
 		return state
 
+
 	func save_state(at: int, writer: RefCounted) -> D.SaveResult:
 		var checksum: PackedByteArray = PackedByteArray()
 		checksum.resize(16)
 		return D.SaveResult.new(at == frame and writer.write_bytes(bytes()) == 0, checksum)
+
 
 	func load_state(at: int, reader: RefCounted) -> bool:
 		var loaded: RefCounted = reader.read_bytes(8 * (values.size() + 1))
@@ -51,6 +55,7 @@ class WideGame:
 			values[player] = loaded.bytes.decode_s64(8 + player * 8)
 		return true
 
+
 	func simulate_frame(at: int, inputs: S.FrameInputs) -> bool:
 		if at != frame:
 			return false
@@ -59,15 +64,25 @@ class WideGame:
 				values[player] += value
 		frame += 1
 		states[at] = bytes()
-		requests.append({"kind": "advance", "frame": at})
+		requests.append({ "kind": "advance", "frame": at })
 		return true
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray([
-		"remote_donor", "loss_reorder", "conflicting_duplicate", "malformed_chunk", "wrong_donor",
-		"lost_history_timeout", "resource_limit", "multiple_target_slots", "no_donor", "conflicting_overlap",
-	])
+	return PackedStringArray(
+		[
+			"remote_donor",
+			"loss_reorder",
+			"conflicting_duplicate",
+			"malformed_chunk",
+			"wrong_donor",
+			"lost_history_timeout",
+			"resource_limit",
+			"multiple_target_slots",
+			"no_donor",
+			"conflicting_overlap",
+		]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -112,8 +127,13 @@ func run_case(name: String, context: RefCounted) -> void:
 			context.equal(mesh.peers[survivor]._core.frozen_frame(2 * _slots), -1, "failed recovery leaves the target unfrozen")
 			context.equal(mesh.peers[survivor].status().lifecycle, Types.Lifecycle.TERMINATED, "failed historical recovery terminates explicitly")
 		var expected_reason: String = {
-			"conflicting_duplicate": "conflicting_history", "malformed_chunk": "conflicting_history", "wrong_donor": "conflicting_history",
-			"conflicting_overlap": "conflicting_history", "lost_history_timeout": "timeout", "no_donor": "missing_history", "resource_limit": "resource_limit",
+			"conflicting_duplicate": "conflicting_history",
+			"malformed_chunk": "conflicting_history",
+			"wrong_donor": "conflicting_history",
+			"conflicting_overlap": "conflicting_history",
+			"lost_history_timeout": "timeout",
+			"no_donor": "missing_history",
+			"resource_limit": "resource_limit",
 		}[name]
 		context.equal(mesh.reasons.is_empty(), false, "historical recovery publishes its refusal cause")
 		for reason: String in mesh.reasons:
@@ -219,7 +239,7 @@ func _recording_mesh(context: RefCounted, replay_frames: int, game_factory: Call
 		for remote: PackedByteArray in peers[player].peer_ids():
 			tokens.append(_id(remote[0] + player * 8, 16))
 		context.equal(peers[player].begin(0, tokens), I.Code.OK, "begin wide-input handshake")
-	var mesh: Dictionary = {"peers": peers, "games": games, "now": 0, "cuts": {}, "unconfirmed": 0, "reasons": [], "count": peer_count * _slots}
+	var mesh: Dictionary = { "peers": peers, "games": games, "now": 0, "cuts": { }, "unconfirmed": 0, "reasons": [], "count": peer_count * _slots }
 	for iteration: int in range(6):
 		_deliver(context, mesh, _drain(mesh))
 	return mesh
@@ -238,7 +258,7 @@ func _deliver(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary],
 				decoded.message.bytes.encode_s32(3 if _mode == "no_donor" else 7, 8 if _mode == "no_donor" else 6)
 				var encoded: T.Result = Codec.encode(decoded.message, _limits(mesh.count))
 				context.equal(encoded.code, T.Code.OK, "encode a bounded retained interval for a recovery fault")
-				accepted.append({"from": packet.from, "to": packet.to, "bytes": encoded.bytes})
+				accepted.append({ "from": packet.from, "to": packet.to, "bytes": encoded.bytes })
 				continue
 		if decoded.code == T.Code.OK and decoded.message.kind == T.Kind.DROP_BARRIER and decoded.message.phase == Drop.Phase.BACKFILL:
 			if decoded.message.stage == Drop.Stage.HISTORY:
@@ -256,7 +276,7 @@ func _deliver(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary],
 					if decoded.message.chunk_index == 1 and not _held.is_empty():
 						accepted.append(packet)
 						accepted.append(_held)
-						_held = {}
+						_held = { }
 						_reordered = true
 						continue
 				if _mode in ["malformed_chunk", "conflicting_duplicate", "conflicting_overlap"]:
@@ -271,14 +291,14 @@ func _deliver(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary],
 							altered.bytes[0] ^= 1
 					var encoded: T.Result = Codec.encode(altered, _limits(mesh.count))
 					context.equal(encoded.code, T.Code.OK, "encode a structurally valid conflicting history packet")
-					accepted.append({"from": packet.from, "to": packet.to, "bytes": encoded.bytes})
+					accepted.append({ "from": packet.from, "to": packet.to, "bytes": encoded.bytes })
 					continue
 				if _mode == "wrong_donor":
 					decoded.message.sender_id = _id(1 - packet.from)
 					decoded.message.connection_id = _id(21 - packet.from)
 					var encoded: T.Result = Codec.encode(decoded.message, _limits(mesh.count))
 					context.equal(encoded.code, T.Code.OK, "encode a real survivor attributed as the wrong donor")
-					accepted.append({"from": 1 - packet.from, "to": 1 - packet.to, "bytes": encoded.bytes})
+					accepted.append({ "from": 1 - packet.from, "to": 1 - packet.to, "bytes": encoded.bytes })
 					continue
 		accepted.append(packet)
 	super._deliver(context, mesh, accepted, terminated)
