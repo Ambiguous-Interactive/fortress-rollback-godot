@@ -76,6 +76,17 @@ class GDScriptFormatTest(unittest.TestCase):
         self.assertEqual(gdscript_format.selected(self.root, staged=True), ["a.gd", "nested/b.gd", "new.gd"])
         requested = [str(self.root / "a.gd"), str(self.root / sorted(gdscript_format.EXCLUDED)[0])]
         self.assertEqual(gdscript_format.selected(self.root, requested=requested), ["a.gd"])
+        git(self.root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "staged")
+        (self.root / "link.gd").symlink_to("a.gd")
+        git(self.root, "add", "link.gd")
+        git(self.root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "link")
+        (self.root / "link.gd").unlink()
+        self.write("link.gd", "extends Node\n")
+        git(self.root, "add", "link.gd")
+        self.assertEqual(gdscript_format.selected(self.root, staged=True), ["link.gd"])
+        self.write(".editorconfig", "root = true\n")
+        git(self.root, "add", ".editorconfig")
+        self.assertEqual(gdscript_format.selected(self.root, staged=True), ["-v.gd", "a.gd", "link.gd", "nested/b.gd", "new.gd"])
 
     def run_main(self, *arguments: str, **fake_environment: str) -> tuple[int, list[list[str]], str]:
         fake = self.root / "fake-formatter"

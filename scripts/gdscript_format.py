@@ -57,7 +57,10 @@ def selected(root: Path, staged: bool = False, requested: list[str] | None = Non
     Staged names come from the index and may be absent from the working tree; the others must exist.
     """
     if staged:
-        names = git_paths(root, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR")
+        names = git_paths(root, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMRT")
+        # A staged .editorconfig change can reformat any file, so it checks every staged GDScript file.
+        if git_paths(root, "diff", "--cached", "--name-only", "-z", pathspec=".editorconfig"):
+            names = git_paths(root, "ls-files", "-z", "--cached")
     elif requested:
         names = [Path(os.path.relpath(Path(name).resolve(), root)).as_posix() for name in requested]
     else:
