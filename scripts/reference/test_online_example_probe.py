@@ -945,6 +945,20 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
             with self.subTest(position=position), self.assertRaisesRegex(ValueError, 'delayed'):
                 validate_result(changed)
 
+    # Value: protects=the wide room baseline sample; fails_when=a link reached relay before it and restored before the sample; seam=shipped receipt verifier
+    def test_a_room_must_never_reach_relay_before_its_baseline_sample(self):
+        # The clean healthy room passes.
+        validate_wide_mesh(receipt(), 4, role='healthy')
+        for remotes in ((0,), (1, 2, 3)):
+            with self.subTest(remotes=remotes):
+                try:
+                    validate_wide_mesh(receipt(warmup_relay=remotes), 4, role='healthy')
+                except ValueError as error:
+                    self.assertIn('relay_peers_seen=', str(error))
+                    self.assertIn('expected=[]', str(error))
+                else:
+                    self.fail('a healthy room accepted a warmup relay transition')
+
 
 class OnlineProbeStepTimingTests(unittest.TestCase):
     # Value: protects=the elapsed time of every online probe step; fails_when=a step runs without a duration; seam=source shape
@@ -991,20 +1005,6 @@ class OnlineProbeStepTimingTests(unittest.TestCase):
                       {'timings': {'replay_import_us': '12'}}):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 browser_step_durations(value)
-
-    # Value: protects=the wide room baseline sample; fails_when=a link reached relay before it and restored before the sample; seam=shipped receipt verifier
-    def test_a_room_must_never_reach_relay_before_its_baseline_sample(self):
-        # The clean healthy room passes.
-        validate_wide_mesh(receipt(), 4, role='healthy')
-        for remotes in ((0,), (1, 2, 3)):
-            with self.subTest(remotes=remotes):
-                try:
-                    validate_wide_mesh(receipt(warmup_relay=remotes), 4, role='healthy')
-                except ValueError as error:
-                    self.assertIn('relay_peers_seen=', str(error))
-                    self.assertIn('expected=[]', str(error))
-                else:
-                    self.fail('a healthy room accepted a warmup relay transition')
 
     # Value: protects=pure JSON on the browser stdout; fails_when=the probe cannot parse the browser result; seam=script source
     def test_the_browser_script_prints_one_json_result_and_names_its_sub_steps(self):
