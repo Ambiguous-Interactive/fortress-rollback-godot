@@ -207,14 +207,12 @@ func _run() -> void:
 		if not await _exercise_tail(receipt):
 			return
 	elif status_control:
-		if not await (
-			_wait(
-				func() -> bool:
-					return JavaScriptBridge.eval("window.fortressDropStatusRejected===true") or (viewer_left_frame < 0 and not _publish()),
-				"viewer status control rejection",
-			)
-			or not errors.is_empty()
-		):
+		var rejected: bool = await _wait(
+			func() -> bool:
+				return JavaScriptBridge.eval("window.fortressDropStatusRejected===true") or (viewer_left_frame < 0 and not _publish()),
+			"viewer status control rejection",
+		)
+		if not rejected or not errors.is_empty():
 			return
 	elif late_signal.is_empty():
 		response = await _until("/done", not host_departure and not viewer_departure)
