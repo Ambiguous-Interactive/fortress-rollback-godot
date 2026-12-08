@@ -1120,6 +1120,11 @@ def validate_wide_mesh(result, count, *, silent=False, role=None):
             checks = [('relay_peers', relay_routes['relay_peers'], active_relay)]
             if stage is restored:
                 checks.append(('relay_peers_seen', relay_routes['relay_peers_seen'], expected_relay))
+            elif stage is start:
+                # The baseline sample has no legitimate relay history in any
+                # role: a link that fell back and restored before the sample is
+                # a defect the live list cannot show.
+                checks.append(('relay_peers_seen', relay_routes['relay_peers_seen'], []))
             if stage is not start or role:
                 checks.append(('relay', set(stage['relay']), carrier_ids))
             mismatches = [(name, actual, wanted) for name, actual, wanted in checks if actual != wanted]
