@@ -1,5 +1,5 @@
 .PHONY: replay-probes p2p-probes drop-history-probes handshake-probes spectator-model formal-controls queue-probes oracle-probes test-oracle
-.PHONY: hot-path-probes representation-probes lint-source hooks lint-llm test-llm
+.PHONY: hot-path-probes representation-probes lint-source format-gd lint-gd hooks lint-llm test-llm
 .PHONY: test-reference reference-baseline llm-index llm-index-prune pre-commit
 .PHONY: godot-check test-godot test-focus test-changed gate prune prune-apply disk scratch
 
@@ -12,6 +12,14 @@ FILTER ?=
 ## Enforce the 180-character maximum across repository source files
 lint-source:
 	$(PY) scripts/check_source_line_lengths.py
+
+## Format GDScript with the pinned gdscript-formatter; FILES="a.gd b.gd" limits it to those files
+format-gd:
+	$(PY) scripts/gdscript_format.py format $(FILES)
+
+## Fail when GDScript needs formatting or has lint findings; FILES="a.gd b.gd" limits it to those files
+lint-gd:
+	$(PY) scripts/gdscript_format.py check $(FILES)
 
 ## Install git hooks (sets core.hooksPath to .githooks/)
 hooks:

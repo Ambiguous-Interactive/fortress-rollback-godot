@@ -43,8 +43,8 @@ npx @devcontainers/cli@0.89.0 up --workspace-folder . --remove-existing-containe
 | Codex CLI | latest at build (npm `@openai/codex`) | OpenAI coding agent (reads `AGENTS.md`, `.agents/skills/`) |
 | godot-mcp server | pinned `0.1.1` (npm global) | `godot` MCP server; no npm dependency at runtime |
 | gh | latest | GitHub CLI (reads `GITHUB_TOKEN`) |
-| uv | pinned `0.13.6` | Python tooling; installs `gdtoolkit` |
-| gdformat / gdlint | pinned `4.5.0` | GDScript formatter/linter (via `uv tool`) |
+| uv | pinned `0.13.6` | Python tooling |
+| gdscript-formatter | digest-pinned `0.28.0` in `docs/reference/pins.json` | GDQuest's GDScript formatter and linter; `make format-gd`, `make lint-gd` |
 | ripgrep, fd, bat, fzf, jq | apt, Ubuntu 24.04 | Fast search/navigation for humans and agents |
 | Chromium `156.0.8078.4` + Firefox `157.0` | digest-pinned in `docs/reference/pins.json` | Real-browser witnessing (`@playwright/test` 1.64.1) |
 | xvfb, xdotool | apt, Ubuntu 24.04 | Firefox window witnesses under a virtual display |
@@ -159,10 +159,11 @@ VS Code extensions are declared in `devcontainer.json` (`customizations`):
 Godot Tools, Godot Files, Godot Format, Claude Code, GitLens, EditorConfig,
 Makefile Tools, Code Spell Checker, Error Lens, Even Better TOML.
 
-Formatter note: the Godot Format extension bundles **GDQuest's** GDScript
-formatter for format-on-save. The CLI `gdformat`/`gdlint` tools (used by
-agents) come from the pinned **gdtoolkit**. Both set a 180-character line limit.
-The two engines can format the same code differently.
+Formatter note: format-on-save, `make format-gd` and `make lint-gd` run the same
+digest-pinned GDQuest `gdscript-formatter`. The Godot Format extension skips its
+bundled binary and runs the `~/.local/bin` link that `post-create.sh` makes, with
+structure verification on and the `private-access` lint rule off, like the CLI.
+The CLI reads the 180-column limit and tab indentation from `.editorconfig`.
 
 ## Secrets (`.devcontainer/devcontainer.env`)
 
@@ -373,7 +374,7 @@ are neutralized inside the script. It is **off by default**. To enable:
 | Bump Godot | `build.args.GODOT_VERSION` **and** `containerEnv.GODOT_VERSION` in `devcontainer.json`; the Dockerfile `ARG` default is a fallback for bare `docker build` |
 | Bump Node | `NODE_VERSION` arg in `Dockerfile` |
 | Bump uv | `UV_VERSION` arg in `Dockerfile` |
-| Bump gdtoolkit | `GDTOOLKIT_VERSION` in `post-create.sh` (env-overridable) |
+| Bump gdscript-formatter | `VERSION` in `scripts/gdscript_format.py` **and** both `gdscript-formatter-*` artifacts in `docs/reference/pins.json` |
 | Bump godot-mcp | pinned npm install in `Dockerfile` |
 | Refresh Codex / OpenCode | nothing to edit — they track latest; `npm install -g <pkg>@latest` in place, or rebuild with `--build-no-cache` (see Version policy) |
 | Refresh Claude Code | it is digest-pinned in `devcontainer-lock.json`; drop that entry and rebuild — `--build-no-cache` does not affect it |

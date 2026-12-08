@@ -128,6 +128,16 @@
       "url": "https://static.rust-lang.org/dist/channel-rust-1.99.1.toml",
       "digest": "fb152be80975c194aa5fc684b2aec3a6e14e2b855efe2faa4e5f8ae6e590f463",
       "algorithm": "sha256"
+    },
+    "gdscript-formatter-0.28.0-linux-aarch64.zip": {
+      "url": "https://github.com/GDQuest/GDScript-formatter/releases/download/0.28.0/gdscript-formatter-0.28.0-linux-aarch64.zip",
+      "digest": "8afb2ed4ef8f4855b3e614f91ffc348178bad8c1d6e9e8d6365722b500f2731c",
+      "algorithm": "sha256"
+    },
+    "gdscript-formatter-0.28.0-linux-x86_64.zip": {
+      "url": "https://github.com/GDQuest/GDScript-formatter/releases/download/0.28.0/gdscript-formatter-0.28.0-linux-x86_64.zip",
+      "digest": "c59a96c0de55f98568945eb60c91de6d20e994545cb36145425ec1558174de04",
+      "algorithm": "sha256"
     }
   },
   "rust": {

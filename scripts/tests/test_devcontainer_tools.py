@@ -327,7 +327,7 @@ class BrowserCapabilityTests(unittest.TestCase):
         steps = [(index, line) for index, line in enumerate(lines) if line.startswith('step "')]
         # Each stamped step is followed by the command it runs, in order, and no
         # other echo exists, so the stamped prefix can only come from the helper.
-        commands = ["npm-global-perms.sh", "make -C", "uv tool install", "acquire-browsers.sh", "verify.sh"]
+        commands = ["npm-global-perms.sh", "make -C", "gdscript_format.py", "acquire-browsers.sh", "verify.sh"]
         self.assertEqual(len(steps), len(commands), "every post-create step must be stamped")
         for (index, line), command in zip(steps, commands):
             with self.subTest(step=line):

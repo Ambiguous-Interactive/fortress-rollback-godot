@@ -32,6 +32,10 @@
             "settings": {
                 "godotTools.editorPath.godot4": "/usr/local/bin/godot",
                 "godotTools.lsp.serverPort": 6005,
+                "godotFormatter.useBuiltInBinary": false,
+                "godotFormatter.gdscriptFormatterPath": "/home/vscode/.local/bin/gdscript-formatter",
+                "godotFormatter.verifyStructure": true,
+                "godotFormatter.linterIgnoredRules": "private-access",
                 "godotFormatter.maxLineLength": 180,
                 "godotFormatter.linterMaxLineLength": 180,
                 "[gdscript]": {

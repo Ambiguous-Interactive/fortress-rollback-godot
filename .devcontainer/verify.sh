@@ -30,9 +30,9 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(dirname "$SCRIPT_DIR")"
 
-# uv tool shims (gdformat/gdlint) land in ~/.local/bin, which plain
+# The gdscript-formatter link lands in ~/.local/bin, which plain
 # `docker exec` sessions (devcontainer exec, CI) do not source from .bashrc.
-: "${HOME:?HOME not set — cannot locate uv tool shims}"
+: "${HOME:?HOME not set — cannot locate ~/.local/bin}"
 export PATH="$HOME/.local/bin:$PATH"
 
 pass=0
@@ -177,9 +177,13 @@ else
   bad "unsupported architecture for the pinned browsers: $(uname -m)"
 fi
 
-section "GDScript tooling (gdtoolkit via uv)"
-check_cmd gdformat --version
-check_cmd gdlint --version
+section "GDScript formatter (pinned in docs/reference/pins.json)"
+pinned_formatter="$(python3 "$ROOT/scripts/gdscript_format.py" --version)"
+if formatter="$(gdscript-formatter --version 2>/dev/null)" && [ "$formatter" = "gdscript-formatter $pinned_formatter" ]; then
+  ok "$formatter"
+else
+  bad "gdscript-formatter ${pinned_formatter} not on PATH (found: ${formatter:-none}); run: python3 scripts/gdscript_format.py install --link ~/.local/bin"
+fi
 
 section "Disk hygiene"
 check_disk_budget "$ROOT"
