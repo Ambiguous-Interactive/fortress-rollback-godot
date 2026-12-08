@@ -21,7 +21,7 @@ format-gd:
 lint-gd:
 	$(PY) scripts/gdscript_format.py check $(FILES)
 
-## Compile every tracked GDScript file under both pinned engines and compare with the known failures
+## Compile every GDScript file under both pinned engines in a project copy; probe scripts compile in a probe layout
 compile-gd:
 	$(PY) scripts/gdscript_compile.py
 
