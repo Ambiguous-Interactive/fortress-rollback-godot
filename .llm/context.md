@@ -122,6 +122,7 @@ across repository source files. File line-count caps remain separate.
 | Check source line widths | `make lint-source` |
 | Format GDScript | `make format-gd` |
 | Check GDScript formatting and lint | `make lint-gd` |
+| Compile every GDScript file on both pinned engines | `make compile-gd` |
 | Validate the whole harness | `make lint-llm` |
 | Run harness self-tests | `make test-llm` |
 | Regenerate index + agent stubs | `make llm-index` |

@@ -129,7 +129,8 @@ make lint-gd    # fail on unformatted files or lint findings
 ```
 
 Both targets cover every tracked GDScript file; `FILES="a.gd b.gd"` limits them.
-The git hook checks staged GDScript, and the Gate runs `make lint-gd`.
+The git hook checks staged GDScript, and the Gate runs `make lint-gd` and
+`make compile-gd`, which compiles every script under both pinned engines.
 Format-on-save runs the same pinned build with the same settings. The
 `private-access` rule is off: session helpers read their host's state through
 the host argument.
@@ -141,9 +142,8 @@ typed local instead.
 An inline lambda inside an `if` condition joined with `and`/`or`, or inside a
 conditional expression, formats into code Godot cannot parse, and
 `--verify-structure` does not catch it. Name the lambda in a `Callable` local
-first. After a large rewrite, run `make test-godot`, and compile every script
-under both engine pins against the unchanged tree; see
-[gdscript-formatter](../../knowledge/gdscript-formatter.md).
+first, and run `make compile-gd` and `make test-godot` after a large rewrite;
+see [gdscript-formatter](../../knowledge/gdscript-formatter.md).
 
 Suppress a finding with `# gdlint-ignore <rule>` at the end of its line, or
 `# gdlint-ignore-next-line <rule>` above it; separate rules with commas. Give

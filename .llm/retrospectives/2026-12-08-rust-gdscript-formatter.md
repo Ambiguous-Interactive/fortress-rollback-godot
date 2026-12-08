@@ -38,6 +38,7 @@
 | 3 | Corrected the `godot-check` description. | `Makefile` | The planted-error run above. |
 | 4 | Made the benchmark reader accept both layouts, with a test that fails against the old regex. | `scripts/reference/session_benchmark.py`, `test_session_benchmark.py` | `python3 -m unittest test_session_benchmark` before and after the mutation. |
 | 5 | Recorded that `post-create.sh` reads no arguments. | `../knowledge/devcontainer-tooling.md` | Script header and argument search. |
+| 6 | Added `make compile-gd` to the Gate: it compiles every script under both pins and holds each known failure to a dependency error. | `scripts/gdscript_compile.py`, `.github/workflows/gate.yml` | Restored broken files fail it; `test_gdscript_compile.py` fails for each mutated verdict. |
 
 ## Prune Ledger
 
@@ -60,8 +61,6 @@
 
 - State: `findings-acted`
 - Follow-ups, each awaiting a decision:
-  - a permanent CI step that compiles every script on both pins against
-    the unchanged tree;
   - upstream reports to GDQuest (lambda breakage, multi-pass settling,
     joins past the width) and to the Godot Format extension (`argsLinter`);
   - `.git-blame-ignore-revs` with the reformat's squash commit;

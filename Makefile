@@ -1,5 +1,5 @@
 .PHONY: replay-probes p2p-probes drop-history-probes handshake-probes spectator-model formal-controls queue-probes oracle-probes test-oracle
-.PHONY: hot-path-probes representation-probes lint-source format-gd lint-gd hooks lint-llm test-llm
+.PHONY: hot-path-probes representation-probes lint-source format-gd lint-gd compile-gd hooks lint-llm test-llm
 .PHONY: test-reference reference-baseline llm-index llm-index-prune pre-commit
 .PHONY: godot-check test-godot test-focus test-changed gate prune prune-apply disk scratch
 
@@ -20,6 +20,10 @@ format-gd:
 ## Fail when GDScript needs formatting or has lint findings; FILES="a.gd b.gd" limits it to those files
 lint-gd:
 	$(PY) scripts/gdscript_format.py check $(FILES)
+
+## Compile every tracked GDScript file under both pinned engines and compare with the known failures
+compile-gd:
+	$(PY) scripts/gdscript_compile.py
 
 ## Install git hooks (sets core.hooksPath to .githooks/)
 hooks:
@@ -140,8 +144,8 @@ pre-commit: lint-source lint-gd lint-llm test-llm
 ## Fast pre-push loop: the harness checks plus only suites affected by changes
 ## since BASE (default origin/main). The minimum bar before every push; the
 ## Gate workflow runs the same selection in CI.
-gate: pre-commit test-changed
+gate: pre-commit compile-gd test-changed
 
-## Import the Godot project headless; it does not compile scripts, so a syntax error passes
+## Import the Godot project headless; it does not compile scripts, so a syntax error passes (see compile-gd)
 godot-check:
 	godot --headless --path . --import
