@@ -17,7 +17,8 @@ import gdscript_format  # noqa: E402
 from git_test_environment import fixture_environment  # noqa: E402
 
 # A stand-in formatter. It logs each argument list and fails --check when a file it reads from its
-# working directory contains BAD, or when FAKE_FAIL names the mode. Excluded files fail the --stdout
+# working directory contains BAD, TWO, ONE or NEVER, or when FAKE_FAIL names the mode. Each format
+# pass turns TWO into ONE and ONE into OK, and leaves NEVER alone. Excluded files fail the --stdout
 # probe unless FAKE_HANDLES_EXCLUDED is set.
 FAKE = """#!/usr/bin/env python3
 import json, os, sys
@@ -27,7 +28,12 @@ with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as log:
     log.write(json.dumps(arguments) + "\\n")
 if arguments[0] == "--stdout":
     sys.exit(0 if os.environ.get("FAKE_HANDLES_EXCLUDED") else 1)
-bad = arguments[0] == "--check" and any("BAD" in open(name, encoding="utf-8").read() for name in files)
+if arguments[0] == "--verify-structure":
+    for name in files:
+        text = open(name, encoding="utf-8").read()
+        open(name, "w", encoding="utf-8").write(text.replace("ONE", "OK").replace("TWO", "ONE"))
+marks = ("BAD", "TWO", "ONE", "NEVER")
+bad = arguments[0] == "--check" and any(mark in open(name, encoding="utf-8").read() for name in files for mark in marks)
 sys.exit(1 if bad or arguments[0] in os.environ.get("FAKE_FAIL", "").split(",") else 0)
 """
 FILES = ["-v.gd", "a.gd", "nested/b.gd", "new.gd"]
@@ -113,10 +119,18 @@ class GDScriptFormatTest(unittest.TestCase):
         status, calls, _ = self.run_main("check", "--staged")
         self.assertEqual((status, calls[0]), (0, ["--check", "--", "a.gd"]))
 
-    # Value: protects=format refuses structure-changing rewrites; fails_when=--verify-structure is dropped; why_new=one file already trips it; seam=fake formatter
-    def test_format_verifies_structure(self):
+    # Value: protects=format checks structure and settles; fails_when=--verify-structure is dropped or one pass is trusted; why_new=31 files need two passes; seam=fake formatter
+    def test_format_verifies_structure_and_repeats_until_check_passes(self):
         status, calls, _ = self.run_main("format")
-        self.assertEqual((status, calls), (0, [["--verify-structure", "--", *FILES]]))
+        self.assertEqual((status, calls), (0, [["--verify-structure", "--", *FILES], ["--check", "--", *FILES]]))
+        self.write("a.gd", "TWO\n")
+        status, calls, _ = self.run_main("format")
+        self.assertEqual((status, (self.root / "a.gd").read_text(encoding="utf-8")), (0, "OK\n"))
+        self.assertEqual([call[0] for call in calls], ["--verify-structure", "--check"] * 2)
+        self.write("a.gd", "NEVER\n")
+        status, calls, stderr = self.run_main("format")
+        self.assertEqual((status, len(calls)), (1, 2 * gdscript_format.FORMAT_PASSES))
+        self.assertIn("did not settle", stderr)
 
     # Value: protects=hosts without a pinned build stop with a reason; fails_when=macOS picks a Linux build; why_new=new tool; seam=none
     def test_only_linux_builds_are_pinned(self):

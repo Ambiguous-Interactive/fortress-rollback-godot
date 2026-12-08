@@ -18,6 +18,8 @@ VERSION = "0.28.0"
 TARGETS = {"aarch64": "linux-aarch64", "x86_64": "linux-x86_64"}
 # Session helpers read their host's private state through the host argument by design.
 DISABLED_RULES = ("private-access",)
+# One pass can leave continuation lines that the next pass reindents; two passes settle today's tree.
+FORMAT_PASSES = 3
 EXCLUDED = {
     "tests/runner-controls/parse_error.gd": "the runner's parse-error fixture must stay unparseable",
     "scripts/reference/signalfish_spectator_live.gd": "--verify-structure rejects the formatter's output for this file",
@@ -65,6 +67,16 @@ def selected(root: Path, staged: bool = False, requested: list[str] | None = Non
 
 def format_command(tool: Path, files: list[str]) -> list[str]:
     return [str(tool), "--verify-structure", "--", *files]
+
+
+def format_until_stable(tool: Path, files: list[str], cwd: Path) -> int:
+    """Repeat formatting until --check accepts every file, so one run leaves nothing for the check to flag."""
+    for _ in range(FORMAT_PASSES):
+        status = subprocess.run(format_command(tool, files), cwd=cwd, check=False).returncode
+        if status or not subprocess.run(check_commands(tool, files)[0], cwd=cwd, capture_output=True, check=False).returncode:
+            return status
+    print(f"gdscript: formatting did not settle after {FORMAT_PASSES} passes; `--check` still flags a file", file=sys.stderr)
+    return 1
 
 
 def check_commands(tool: Path, files: list[str]) -> list[list[str]]:
@@ -129,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     files = selected(ROOT, staged, arguments.files)
     if arguments.command == "format":
-        return subprocess.run(format_command(tool, files), cwd=ROOT, check=False).returncode if files else 0
+        return format_until_stable(tool, files, ROOT) if files else 0
     failed = (failed_staged_checks(tool, ROOT, files) if staged else failed_checks(tool, files, ROOT)) if files else 0
     if failed:
         print("gdscript: run `make format-gd` for formatting; fix lint findings or add `# gdlint-ignore-next-line <rule>`", file=sys.stderr)
