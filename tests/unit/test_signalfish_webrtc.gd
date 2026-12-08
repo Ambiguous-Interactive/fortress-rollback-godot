@@ -10,8 +10,23 @@ const V: String = M.V
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["send", "atomic", "channel", "receive", "fences", "reentry", "plan_cycle", "plan_roles", "plan_repeat", "plan_detach",
-		"configuration", "activity", "removed_receive_cursor"])
+	return PackedStringArray(
+		[
+			"send",
+			"atomic",
+			"channel",
+			"receive",
+			"fences",
+			"reentry",
+			"plan_cycle",
+			"plan_roles",
+			"plan_repeat",
+			"plan_detach",
+			"configuration",
+			"activity",
+			"removed_receive_cursor",
+		]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -60,7 +75,7 @@ func build(context: RefCounted) -> Dictionary:
 	options.max_receives_per_poll = 1
 	var direct: W = W.new()
 	context.equal(direct.configure(mesh, membership, adapter, peer, options), W.Code.OK, "direct configured")
-	return {"direct": direct, "membership": membership, "peer": peer, "client": client, "mesh": mesh, "adapter": adapter}
+	return { "direct": direct, "membership": membership, "peer": peer, "client": client, "mesh": mesh, "adapter": adapter }
 
 
 func destroy(fixture: Dictionary) -> void:
@@ -78,7 +93,11 @@ func _configuration(context: RefCounted, fixture: Dictionary) -> void:
 	fixture.direct.detach()
 	var options: W.Options = W.Options.new()
 	options.max_packet_bytes = 1201
-	context.equal(fixture.direct.configure(fixture.mesh, fixture.membership, fixture.adapter, fixture.peer, options), W.Code.INVALID_ARGUMENT, "reject oversized configured datagram")
+	context.equal(
+		fixture.direct.configure(fixture.mesh, fixture.membership, fixture.adapter, fixture.peer, options),
+		W.Code.INVALID_ARGUMENT,
+		"reject oversized configured datagram",
+	)
 	context.equal(fixture.direct.configure(fixture.mesh, fixture.membership, fixture.adapter, fixture.peer), W.Code.OK, "default direct options fit actual engine")
 
 
@@ -150,14 +169,16 @@ func _receive(context: RefCounted, fixture: Dictionary) -> void:
 	var remote: P = helper._peer(context, remote_membership)
 	var bytes: PackedByteArray = remote.drain_outbox()[0].bytes
 	var transport: Transport = fixture.mesh.transport
-	transport.incoming.append({"source": 987, "channel": 0, "mode": 0, "bytes": bytes})
-	transport.incoming.append({"source": remote_membership.uuid_to_peer_id(V), "channel": 0, "mode": 0, "bytes": bytes})
+	transport.incoming.append({ "source": 987, "channel": 0, "mode": 0, "bytes": bytes })
+	transport.incoming.append({ "source": remote_membership.uuid_to_peer_id(V), "channel": 0, "mode": 0, "bytes": bytes })
 	context.equal(fixture.direct.poll(0).received, 0, "unknown peer refused before decoding")
 	context.equal(transport.incoming.size(), 1, "bad ingress also consumes bounded work")
 	context.equal(fixture.direct.poll(1).received, 1, "attribution captured before PacketPeer advances")
 	context.equal(fixture.direct.status().rejected, 1, "one rejected identity")
-	for row: Dictionary in [{"source": remote_membership.uuid_to_peer_id(V), "channel": 1, "mode": 0, "bytes": bytes},
-		{"source": remote_membership.uuid_to_peer_id(V), "channel": 0, "mode": 2, "bytes": bytes}]:
+	for row: Dictionary in [
+		{ "source": remote_membership.uuid_to_peer_id(V), "channel": 1, "mode": 0, "bytes": bytes },
+		{ "source": remote_membership.uuid_to_peer_id(V), "channel": 0, "mode": 2, "bytes": bytes },
+	]:
 		transport.incoming.append(row)
 		context.equal(fixture.direct.poll(2).received, 0, "wrong channel or reliability ignored")
 	context.equal(fixture.direct.status().rejected, 3, "all incompatible ingress counted")
@@ -225,12 +246,12 @@ func _activity(context: RefCounted, fixture: Dictionary) -> void:
 	context.equal(fixture.direct.idle(), true, "a fresh direct transport is idle")
 	context.equal(fixture.direct.poll(0).activity, 0, "an empty socket moves no traffic")
 	context.equal(fixture.direct.idle(), true, "an empty socket keeps the transport idle")
-	transport.incoming.append({"source": 987, "channel": 0, "mode": 0, "bytes": bytes})
+	transport.incoming.append({ "source": 987, "channel": 0, "mode": 0, "bytes": bytes })
 	var refused: W.Result = fixture.direct.poll(1)
 	context.equal(refused.activity, 1, "a refused packet is still traffic")
 	context.equal(refused.received, 0, "a refused packet delivers no input")
 	context.equal(fixture.direct.idle(), false, "refused traffic keeps a service batch alive")
-	transport.incoming.append({"source": remote_membership.uuid_to_peer_id(V), "channel": 0, "mode": 0, "bytes": bytes})
+	transport.incoming.append({ "source": remote_membership.uuid_to_peer_id(V), "channel": 0, "mode": 0, "bytes": bytes })
 	var accepted: W.Result = fixture.direct.poll(2)
 	context.equal(accepted.activity, 1, "an accepted packet is traffic")
 	context.equal(accepted.received, 1, "an accepted packet delivers one input")
@@ -257,7 +278,7 @@ func _removed_receive_cursor(context: RefCounted) -> void:
 		var adapter: A = A.new()
 		context.equal(adapter.attach(client, mesh, membership), OK, "attach actual adapter for " + control)
 		var plan: M.Plan = M.Plan.new()
-		plan.data.peers.append({"player_id": M.W, "initiate": true})
+		plan.data.peers.append({ "player_id": M.W, "initiate": true })
 		client.session_plan.emit(plan)
 		var options: W.Options = W.Options.new()
 		options.max_receives_per_poll = 1 if control == "removed_single" else 2
@@ -272,14 +293,16 @@ func _removed_receive_cursor(context: RefCounted) -> void:
 		transport.selected_peer = source
 		transport.removed_peer = control != "live"
 		transport.read_error = ERR_BUG if control == "other_error" else ERR_UNAVAILABLE
-		var end_room: Callable = func() -> void: client.room_left.emit()
+		var end_room: Callable = func() -> void:
+			client.room_left.emit()
 		match control:
-			"packet_lifetime": transport.on_read = end_room
-			"error_lifetime": transport.on_error = end_room
-			"presence_lifetime": transport.on_absent = end_room
-		transport.incoming.assign([
-			{"source": membership.uuid_to_peer_id(M.W), "channel": 0, "mode": 0, "bytes": PackedByteArray([41, 42])}
-		])
+			"packet_lifetime":
+				transport.on_read = end_room
+			"error_lifetime":
+				transport.on_error = end_room
+			"presence_lifetime":
+				transport.on_absent = end_room
+		transport.incoming.assign([{ "source": membership.uuid_to_peer_id(M.W), "channel": 0, "mode": 0, "bytes": PackedByteArray([41, 42]) }])
 		var first: W.Result = direct.poll(0)
 		var expected: int = W.Code.SDK_FAILURE
 		if control.begins_with("removed"):
@@ -305,6 +328,7 @@ class FakeMesh:
 	extends M.FakeMesh
 	var transport: Transport = Transport.new()
 
+
 	func get_multiplayer_peer() -> Object:
 		return transport
 
@@ -320,17 +344,22 @@ class Channel:
 	var retransmits: int = 65535
 	var on_buffered: Callable = Callable()
 
+
 	func get_max_packet_life_time() -> int:
 		return lifetime
+
 
 	func get_max_retransmits() -> int:
 		return retransmits
 
+
 	func get_ready_state() -> int:
 		return state
 
+
 	func is_ordered() -> bool:
 		return ordered
+
 
 	func get_buffered_amount() -> int:
 		if on_buffered.is_valid():
@@ -351,48 +380,63 @@ class Transport:
 	var on_poll: Callable = Callable()
 	var maximum: int = 1200
 
+
 	func poll() -> void:
 		if on_poll.is_valid():
 			on_poll.call()
 
+
 	func get_connection_status() -> int:
 		return MultiplayerPeer.CONNECTION_CONNECTED
+
 
 	func get_unique_id() -> int:
 		return M.M.uuid_to_peer_id(U)
 
+
 	func has_peer(_id: int) -> bool:
 		return true
 
+
 	func get_peer(_id: int) -> Dictionary:
-		return {"connected": connected, "channels": [channel, channel, channel]}
+		return { "connected": connected, "channels": [channel, channel, channel] }
+
 
 	func get_packet_peer() -> int:
 		return incoming[0].source if not incoming.is_empty() else 0
 
+
 	func get_packet_channel() -> int:
 		return incoming[0].channel if not incoming.is_empty() else 0
+
 
 	func get_packet_mode() -> int:
 		return incoming[0].mode if not incoming.is_empty() else 2
 
+
 	func get_available_packet_count() -> int:
 		return incoming.size()
+
 
 	func get_packet() -> PackedByteArray:
 		return incoming.pop_front().bytes
 
+
 	func get_packet_error() -> int:
 		return OK
+
 
 	func set_target_peer(value: int) -> void:
 		target = value
 
+
 	func set_transfer_mode(value: int) -> void:
 		mode = value
 
+
 	func set_transfer_channel(value: int) -> void:
 		channel_number = value
+
 
 	func put_packet(bytes: PackedByteArray) -> Error:
 		if busy:
@@ -411,6 +455,7 @@ class CursorTransport:
 	var on_error: Callable
 	var on_absent: Callable
 
+
 	func has_peer(id: int) -> bool:
 		if not removed_peer or id != M.M.uuid_to_peer_id(V):
 			return true
@@ -418,8 +463,10 @@ class CursorTransport:
 			on_absent.call()
 		return false
 
+
 	func get_packet_peer() -> int:
 		return selected_peer if selected_peer != 0 else super.get_packet_peer()
+
 
 	func get_packet() -> PackedByteArray:
 		if selected_peer != 0:
@@ -430,6 +477,7 @@ class CursorTransport:
 			return PackedByteArray()
 		last_error = OK
 		return super.get_packet()
+
 
 	func get_packet_error() -> int:
 		if on_error.is_valid():

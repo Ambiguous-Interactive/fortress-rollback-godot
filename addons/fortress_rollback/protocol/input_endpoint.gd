@@ -1,8 +1,6 @@
 class_name FortressInputEndpoint
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 const L = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
 const Lifecycle = preload("res://addons/fortress_rollback/protocol/endpoint_lifecycle.gd")
 
@@ -15,7 +13,7 @@ const V = preload("res://addons/fortress_rollback/protocol/protocol_validation.g
 
 var _status_nudge_interval_us: int = 200000
 var _lifecycle: L.Options = null
-var _fatal_event: Dictionary = {}
+var _fatal_event: Dictionary = { }
 var _handshake: Handshake = null
 var _local: T.Message = null
 var _remote: PackedByteArray = PackedByteArray()
@@ -25,7 +23,7 @@ var _options: I.Options = null
 var _limits: T.Limits = null
 var _accept_input: Callable = Callable()
 var _busy: bool = false
-var _state: Dictionary = {}
+var _state: Dictionary = { }
 var _outbox: Array[PackedByteArray] = []
 var _events: Array[Dictionary] = []
 var _transitions: Array[Dictionary] = []
@@ -77,8 +75,7 @@ func configure(local: Variant, remote_sender: Variant, handshake_options: Varian
 	_local_players = local_players
 	_remote_players = remote_players
 	_options = I.Options.new()
-	for field: String in ["retry_interval_us", "max_pending_frames", "max_received_frames", "max_input_frames", "max_outbox", "max_events",
-		"max_transitions", "max_buffer_bytes"]:
+	for field: String in ["retry_interval_us", "max_pending_frames", "max_received_frames", "max_input_frames", "max_outbox", "max_events", "max_transitions", "max_buffer_bytes"]:
 		_options.set(field, options.get(field))
 	_lifecycle = L.copy_options(lifecycle_options) if lifecycle_options != null and lifecycle_options.enabled else null
 	_status_nudge_interval_us = lifecycle_options.keepalive_interval_us if lifecycle_options != null else L.Options.new().keepalive_interval_us
@@ -86,10 +83,23 @@ func configure(local: Variant, remote_sender: Variant, handshake_options: Varian
 	_accept_input = accept_input
 	var statuses: Array[Dictionary] = []
 	for slot: int in range(_limits.player_count):
-		statuses.append({"disconnected": false, "last_frame": -1, "epoch": 0})
-	_state = {"now_us": -1, "last_submitted_frame": -1, "last_sent_frame": -1, "last_received_frame": -1, "last_acked_frame": -1,
-		"last_input_progress_us": -1, "last_input_send_us": -1, "last_nudge_us": -1, "last_acked_input": PackedByteArray(),
-		"pending": {}, "received": {}, "peer_statuses": statuses, "connect_statuses": statuses.duplicate(true), "terminated": false}
+		statuses.append({ "disconnected": false, "last_frame": -1, "epoch": 0 })
+	_state = {
+		"now_us": -1,
+		"last_submitted_frame": -1,
+		"last_sent_frame": -1,
+		"last_received_frame": -1,
+		"last_acked_frame": -1,
+		"last_input_progress_us": -1,
+		"last_input_send_us": -1,
+		"last_nudge_us": -1,
+		"last_acked_input": PackedByteArray(),
+		"pending": { },
+		"received": { },
+		"peer_statuses": statuses,
+		"connect_statuses": statuses.duplicate(true),
+		"terminated": false,
+	}
 	_peer_delay = -1
 	if _lifecycle != null:
 		_state.merge(Lifecycle.initial(_lifecycle))
@@ -130,8 +140,8 @@ func poll(now_us: Variant, next_token: Variant = null, statuses: Variant = [], s
 	if not statuses.is_empty():
 		_merge_statuses(plan, statuses, "connect_statuses")
 	var is_nudge_due: bool = status_nudge and plan.state.pending.is_empty() and not plan.state.last_acked_input.is_empty() \
-		and now_us - plan.state.last_input_send_us > _status_nudge_interval_us \
-		and (plan.state.last_nudge_us == -1 or now_us - plan.state.last_nudge_us > _status_nudge_interval_us)
+			and now_us - plan.state.last_input_send_us > _status_nudge_interval_us \
+			and (plan.state.last_nudge_us == -1 or now_us - plan.state.last_nudge_us > _status_nudge_interval_us)
 	if now_us - plan.state.last_input_progress_us > _options.retry_interval_us:
 		if not plan.state.pending.is_empty():
 			_send_pending(plan)
@@ -301,7 +311,7 @@ func can_submit_frames(start_frame: int, count: int) -> int:
 
 func status() -> Dictionary:
 	if _handshake == null:
-		return {}
+		return { }
 	var result: Dictionary = _state.duplicate(true)
 	var handshake: Dictionary = _handshake.status()
 	result.state = "terminated" if _state.terminated else handshake.state
@@ -326,11 +336,7 @@ func _round_trip_time_ms() -> int:
 
 
 func _timing_status() -> Dictionary:
-	return {
-		"round_trip_time_ms": _round_trip_time_ms(),
-		"local_frame_advantage": _state.local_frame_advantage,
-		"remote_frame_advantage": _state.remote_frame_advantage
-	}
+	return { "round_trip_time_ms": _round_trip_time_ms(), "local_frame_advantage": _state.local_frame_advantage, "remote_frame_advantage": _state.remote_frame_advantage }
 
 
 func _is_running() -> bool:
@@ -407,7 +413,7 @@ func _status_code(statuses: Variant) -> int:
 func _plan(now_us: int) -> Dictionary:
 	var state: Dictionary = _state.duplicate(true)
 	state.now_us = now_us
-	return {"state": state, "outbox": [], "events": [], "transitions": []}
+	return { "state": state, "outbox": [], "events": [], "transitions": [] }
 
 
 func _packet(kind: int) -> T.Message:
@@ -482,7 +488,7 @@ func _receive_frames(plan: Dictionary, message: T.Message) -> int:
 		if plan.state.received.has(frame) and plan.state.received[frame] != bytes:
 			return I.Code.CONFLICT
 		if frame > plan.state.last_received_frame:
-			staged.append({"frame": frame, "data": bytes})
+			staged.append({ "frame": frame, "data": bytes })
 	var gap: bool = message.start_frame > plan.state.last_received_frame + 1
 	# The first frame of a match arrives at the peer's own declared delay, not the local
 	# one: input delay is each endpoint's own schedule in the pinned upstream. The value
@@ -513,10 +519,13 @@ func _receive_frames(plan: Dictionary, message: T.Message) -> int:
 	var reply: T.Message = _packet(T.Kind.INPUT_ACK)
 	reply.ack_frame = plan.state.last_received_frame if staged.is_empty() else staged[-1].frame
 	plan.outbox.append(Codec.encode(reply, _limits).bytes)
-	_trace(plan, "receive_input", "gap" if gap else ("reference" if undecodable else
-			("duplicate" if staged.is_empty() else "progress")))
+	_trace(plan, "receive_input", ("gap"
+			if gap
+			else ("reference"
+				if undecodable
+				else ("duplicate" if staged.is_empty() else "progress"))))
 	if not staged.is_empty():
-		plan.events.append({"kind": "inputs_received", "start_frame": staged[0].frame, "frame_count": staged.size()})
+		plan.events.append({ "kind": "inputs_received", "start_frame": staged[0].frame, "frame_count": staged.size() })
 	code = _capacity(plan)
 	if code != I.Code.OK:
 		return code
@@ -530,7 +539,7 @@ func _receive_frames(plan: Dictionary, message: T.Message) -> int:
 			for event: Dictionary in plan.events:
 				if event.kind != "inputs_received":
 					_events.append(event)
-			_events.append({"kind": "input_failed", "frame": entry.frame})
+			_events.append({ "kind": "input_failed", "frame": entry.frame })
 			plan.transitions[-1].disposition = "input_failed"
 			plan.transitions[-1].last_received_frame = _state.last_received_frame
 			_transitions.append(plan.transitions[-1])
@@ -554,15 +563,22 @@ func _receive_frames(plan: Dictionary, message: T.Message) -> int:
 
 
 func _trace(plan: Dictionary, action: String, disposition: String) -> void:
-	plan.transitions.append({"action": action, "disposition": disposition, "last_received_frame": plan.state.last_received_frame,
-		"last_acked_frame": plan.state.last_acked_frame, "pending_frames": plan.state.pending.size()})
+	plan.transitions.append(
+		{
+			"action": action,
+			"disposition": disposition,
+			"last_received_frame": plan.state.last_received_frame,
+			"last_acked_frame": plan.state.last_acked_frame,
+			"pending_frames": plan.state.pending.size(),
+		}
+	)
 
 
 func _capacity(plan: Dictionary) -> int:
 	if _lifecycle != null and _events.size() + plan.events.size() > _options.max_events:
 		_state.terminated = true
 		_state.now_us = plan.state.now_us
-		_fatal_event = {"kind": "event_capacity_exceeded", "terminal_cause": plan.events.duplicate(true)}
+		_fatal_event = { "kind": "event_capacity_exceeded", "terminal_cause": plan.events.duplicate(true) }
 		return I.Code.BACKPRESSURE
 	if _outbox.size() + plan.outbox.size() > _options.max_outbox or _events.size() + plan.events.size() > _options.max_events:
 		return I.Code.BACKPRESSURE
@@ -582,7 +598,7 @@ func _commit(plan: Dictionary) -> int:
 		if _lifecycle != null and _events.size() + plan.events.size() > _options.max_events:
 			_state.terminated = true
 			_state.now_us = plan.state.now_us
-			_fatal_event = {"kind": "event_capacity_exceeded", "terminal_cause": plan.events.duplicate(true)}
+			_fatal_event = { "kind": "event_capacity_exceeded", "terminal_cause": plan.events.duplicate(true) }
 		return code
 	if _lifecycle != null and not plan.outbox.is_empty():
 		plan.state.last_send_us = plan.state.now_us
@@ -679,5 +695,5 @@ func close(now_us: Variant, reason: Variant = 0) -> int:
 	for index: int in range(3):
 		plan.outbox.append(_encode(goodbye))
 	plan.state.terminated = true
-	plan.events.append({"kind": "disconnected", "reason": reason})
+	plan.events.append({ "kind": "disconnected", "reason": reason })
 	return _commit(plan)

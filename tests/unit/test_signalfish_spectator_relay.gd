@@ -30,6 +30,7 @@ class Client:
 	var on_room: Callable
 	var reads_before_room_callback: int = 0
 
+
 	func get_room_id() -> String:
 		if reads_before_room_callback > 0:
 			reads_before_room_callback -= 1
@@ -39,11 +40,14 @@ class Client:
 			callback.call()
 		return room
 
+
 	func get_connection_state() -> int:
 		return connection
 
+
 	func get_player_id() -> String:
 		return player
+
 
 	func get_session_state() -> int:
 		return state
@@ -53,6 +57,7 @@ class Info:
 	extends RelayFixture.Info
 	var capabilities: Array[String] = ["spectator_relay"]
 	var on_info: Callable
+
 
 	func to_dict() -> Dictionary:
 		if on_info.is_valid():
@@ -70,14 +75,16 @@ class JSONInfo:
 	var protocol_version: Variant = 3
 	var max_outbound_message_size: Variant = 4096
 
+
 	func to_dict() -> Dictionary:
-		return {"protocol_version": 3.0, "max_outbound_message_size": 4096.0, "capabilities": ["spectator_relay"], "game_data_formats": ["message_pack"]}
+		return { "protocol_version": 3.0, "max_outbound_message_size": 4096.0, "capabilities": ["spectator_relay"], "game_data_formats": ["message_pack"] }
 
 
 class DepartureGame:
 	extends GameFixture.Game
 	var departure: Callable
 	var input_code: int = -1
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		departure.call()
@@ -90,6 +97,7 @@ class CallbackConfig:
 	var client: RefCounted
 	var reads: int = 0
 	var attack: bool = false
+
 
 	# Variant represents fields supplied by the optional SDK configuration object.
 	func _get(field: StringName) -> Variant:
@@ -142,7 +150,7 @@ func cases() -> PackedStringArray:
 			"configure_lifetime",
 			"source_departures",
 			"source_callback_lifetime",
-			"closed_tail_departure"
+			"closed_tail_departure",
 		]
 	)
 
@@ -175,7 +183,7 @@ func _fixture(context: RefCounted, negotiate: bool = true, receives: int = 1, pa
 		context.equal(Fixture.new().negotiate(publisher, stream), Types.Code.OK, "separate explicit startup control exchange")
 	var game: RefCounted = GameFixture.Game.new()
 	var driver: Driver = Driver.new(stream.playback_session(), game)
-	return {"relay": relay, "stream": stream, "client": client, "config": config, "info": info, "publisher": publisher, "driver": driver, "game": game}
+	return { "relay": relay, "stream": stream, "client": client, "config": config, "info": info, "publisher": publisher, "driver": driver, "game": game }
 
 
 func _emit(fixture: Dictionary, packet: PackedByteArray) -> void:
@@ -359,7 +367,7 @@ func _lifetimes(context: RefCounted) -> void:
 				context.equal(
 					fixture.stream.configure(Fixture.new()._config(), helper._identity(), helper._key(), helper._digest(), 0, 100, 128),
 					Types.Code.OK,
-					"fresh stream with equal dimensions"
+					"fresh stream with equal dimensions",
 				)
 			"replace_session":
 				context.equal(fixture.stream.playback_session().configure(Fixture.new()._config()), Types.Code.OK, "independent viewer replacement")
@@ -368,7 +376,7 @@ func _lifetimes(context: RefCounted) -> void:
 				fixture.relay.detach()
 				callback.call(HOST, 1, row)
 		if event in ["replace_stream", "replace_session"]:
-			context.equal(fixture.relay.status().host, {}, "stale bridge cannot describe replacement viewer host: " + event)
+			context.equal(fixture.relay.status().host, { }, "stale bridge cannot describe replacement viewer host: " + event)
 		context.equal(fixture.relay.poll(1).code, Relay.Code.INCOMPATIBLE_MODE if event == "budget" else Relay.Code.WRONG_STATE, "old SDK lifetime cannot deliver " + event)
 		if event == "replace_session":
 			context.equal(fixture.stream.playback_session().status().lifecycle, Types.Lifecycle.RUNNING, "independently configured viewer survives stale bridge")
@@ -433,7 +441,7 @@ func _configuration(context: RefCounted) -> void:
 		context.equal(
 			code,
 			Relay.Code.WRONG_STATE if field == "role" else (Relay.Code.TOO_LARGE if field == "size" else Relay.Code.INCOMPATIBLE_MODE),
-			"specific configuration refusal " + field
+			"specific configuration refusal " + field,
 		)
 		fixture.relay.detach()
 
@@ -481,7 +489,9 @@ func _retained_callbacks(context: RefCounted) -> void:
 	var options: Relay.Options = Relay.Options.new()
 	options.max_packet_bytes = 128
 	context.equal(
-		fixture.relay.configure(fixture.client, fixture.config, fixture.info, fixture.stream, HOST, options), Relay.Code.OK, "same bridge installs a fresh delivery lifetime"
+		fixture.relay.configure(fixture.client, fixture.config, fixture.info, fixture.stream, HOST, options),
+		Relay.Code.OK,
+		"same bridge installs a fresh delivery lifetime",
 	)
 	Fixture.new().negotiate(fixture.publisher, fixture.stream)
 	var row: PackedByteArray = fixture.stream.encode_row(0, Fixture.new()._row(0))
@@ -569,7 +579,8 @@ func _control_invalid(context: RefCounted) -> void:
 	for output: Variant in [true, 0.0, "0", null, FAILED]:
 		var fixture: Dictionary = _fixture(context, false)
 		_emit(fixture, fixture.publisher.encode_offer())
-		var sender: Callable = func(_packet: PackedByteArray) -> Variant: return output
+		var sender: Callable = func(_packet: PackedByteArray) -> Variant:
+			return output
 		context.equal(fixture.relay.poll(1, sender).code, Relay.Code.SDK_FAILURE, "malformed or fatal control return fails closed")
 		context.equal(fixture.relay.status().code, Relay.Code.SDK_FAILURE, "control failure remains latched")
 		context.equal(fixture.relay.status().accept_pending, false, "fatal control failure releases acceptance")
@@ -594,7 +605,7 @@ func _control_lifetime(context: RefCounted) -> void:
 					context.equal(
 						fixture.stream.configure(Fixture.new()._config(), helper._identity(), helper._key(), helper._digest(), 1, 100, 128),
 						Types.Code.OK,
-						"callback installs a new stream lifetime"
+						"callback installs a new stream lifetime",
 					)
 					if event == "replace":
 						var options: Relay.Options = Relay.Options.new()
@@ -602,7 +613,7 @@ func _control_lifetime(context: RefCounted) -> void:
 						context.equal(
 							fixture.relay.configure(fixture.client, fixture.config, fixture.info, fixture.stream, HOST, options),
 							Relay.Code.OK,
-							"callback installs new bridge lifetime"
+							"callback installs new bridge lifetime",
 						)
 			return true
 		context.equal(fixture.relay.poll(1, sender).code, Relay.Code.WRONG_STATE, "lifetime invalidation wins over malformed output")
@@ -731,7 +742,7 @@ func _heartbeat_fairness(context: RefCounted) -> void:
 		context.equal(
 			fixture.relay.status().received_bytes,
 			blocked * (Stream.HEADER_BYTES + 4) + pending_heartbeats * Stream.HEADER_BYTES,
-			"exact refused rows and at most one unprocessed heartbeat remain charged"
+			"exact refused rows and at most one unprocessed heartbeat remain charged",
 		)
 		if fixture.stream.playback_session().host_frontier() == 0:
 			context.equal(fixture.driver.step(0, _empty()).code, Types.Code.OK, "viewer plays its original row despite ongoing heartbeats")
@@ -847,7 +858,17 @@ func _clean_tail_retries(context: RefCounted) -> void:
 func _getter_lifetime(context: RefCounted) -> void:
 	for entry: String in ["poll", "ingress", "status"]:
 		for action: String in [
-			"control", "reentry", "detach", "replace", "signal", "ingress", "signal_ingress", "terminate_ingress", "overflow_signal", "player_change", "config_change"
+			"control",
+			"reentry",
+			"detach",
+			"replace",
+			"signal",
+			"ingress",
+			"signal_ingress",
+			"terminate_ingress",
+			"overflow_signal",
+			"player_change",
+			"config_change",
 		]:
 			var fixture: Dictionary = _fixture(context)
 			var previous: RefCounted = fixture.stream.playback_session()
@@ -881,12 +902,14 @@ func _getter_lifetime(context: RefCounted) -> void:
 						context.equal(
 							fixture.stream.configure(Fixture.new()._config(), helper._identity(), helper._key(), helper._digest(), 1, 100, 128),
 							Types.Code.OK,
-							"SDK getter replaces stream"
+							"SDK getter replaces stream",
 						)
 						var options: Relay.Options = Relay.Options.new()
 						options.max_packet_bytes = 128
 						context.equal(
-							fixture.relay.configure(fixture.client, fixture.config, fixture.info, fixture.stream, HOST, options), Relay.Code.OK, "SDK getter installs fresh bridge"
+							fixture.relay.configure(fixture.client, fixture.config, fixture.info, fixture.stream, HOST, options),
+							Relay.Code.OK,
+							"SDK getter installs fresh bridge",
 						)
 			if entry == "poll":
 				var result: Relay.Types.Result = fixture.relay.poll(1)
@@ -897,13 +920,13 @@ func _getter_lifetime(context: RefCounted) -> void:
 				context.equal(
 					fixture.relay.status().received_packets,
 					(2 if action == "ingress" else 1) if action in ["control", "reentry", "ingress"] else 0,
-					"old ingress cannot enqueue into replacement"
+					"old ingress cannot enqueue into replacement",
 				)
 			else:
 				var observation: Dictionary = fixture.relay.status()
 				if action in ["detach", "replace"]:
 					context.equal(observation.code, Relay.Code.WRONG_STATE, "getter replacement rejects old status lifetime")
-					context.equal(observation.host, {}, "old status call cannot report replacement host liveness")
+					context.equal(observation.host, { }, "old status call cannot report replacement host liveness")
 				elif action == "control":
 					context.equal(observation.host.code, Types.Code.OK, "unchanged status lifetime retains host observation")
 			if action in ["detach", "replace", "signal", "signal_ingress", "terminate_ingress", "overflow_signal"] or action in ["player_change", "config_change"]:
@@ -934,7 +957,18 @@ func _getter_lifetime(context: RefCounted) -> void:
 func _status_lifetime(context: RefCounted) -> void:
 	_status_owned_requests(context)
 	for action: String in [
-		"control", "capacity_control", "room", "connection", "role", "identity", "raw", "budget", "frame_capacity", "buffer_capacity", "first_cause", "replace_session"
+		"control",
+		"capacity_control",
+		"room",
+		"connection",
+		"role",
+		"identity",
+		"raw",
+		"budget",
+		"frame_capacity",
+		"buffer_capacity",
+		"first_cause",
+		"replace_session",
 	]:
 		var fixture: Dictionary = _fixture(context)
 		_emit(fixture, fixture.publisher.encode_offer())
@@ -978,7 +1012,7 @@ func _status_lifetime(context: RefCounted) -> void:
 		context.equal(observation.accept_pending, healthy, "failed status releases pending acceptance: " + action)
 		if action == "replace_session":
 			context.equal(fixture.driver.status().lifecycle, Types.Lifecycle.RUNNING, "stale status preserves independent replacement")
-			context.equal(observation.host, {}, "stale status hides replacement host")
+			context.equal(observation.host, { }, "stale status hides replacement host")
 		else:
 			context.equal(fixture.driver.step(3, _empty()).code, Types.Code.OK if healthy else Types.Code.TERMINATED, "status fences already playable callbacks: " + action)
 			context.equal(fixture.game.value, 1 if healthy else 0, "failed status cannot simulate original buffered row: " + action)
@@ -1031,14 +1065,26 @@ func _configure_lifetime(context: RefCounted) -> void:
 	_joint_observation(context)
 	for boundary: String in ["room", "protocol"]:
 		for action: String in [
-			"control", "reentry", "detach", "replace", "player_change", "state_change", "connection_change", "options_change", "config_change", "signal", "joined_signal"
+			"control",
+			"reentry",
+			"detach",
+			"replace",
+			"player_change",
+			"state_change",
+			"connection_change",
+			"options_change",
+			"config_change",
+			"signal",
+			"joined_signal",
 		]:
 			var fixture: Dictionary = _fixture(context, false)
 			fixture.relay.detach()
 
 			var helper: RefCounted = StreamFixture.new()
 			context.equal(
-				fixture.stream.configure(Fixture.new()._config(), helper._identity(), helper._key(), helper._digest(), 0, 100, 128), Types.Code.OK, "fresh setup lifetime"
+				fixture.stream.configure(Fixture.new()._config(), helper._identity(), helper._key(), helper._digest(), 0, 100, 128),
+				Types.Code.OK,
+				"fresh setup lifetime",
 			)
 			var options: Relay.Options = Relay.Options.new()
 			options.max_packet_bytes = 128
@@ -1063,7 +1109,7 @@ func _configure_lifetime(context: RefCounted) -> void:
 					context.equal(
 						fixture.relay.configure(fixture.client, fixture.config, fixture.info, fixture.stream, HOST, options),
 						Relay.Code.WRONG_STATE,
-						"recursive configuration cannot install another lifetime"
+						"recursive configuration cannot install another lifetime",
 					)
 			if boundary == "room":
 				fixture.client.on_room = callback
@@ -1076,7 +1122,9 @@ func _configure_lifetime(context: RefCounted) -> void:
 				expected = Relay.Code.INCOMPATIBLE_MODE
 			context.equal(code, expected, "only uninterrupted configuration commits")
 			context.equal(
-				fixture.client.get_signal_connection_list("game_data_binary_received").size(), 1 if code == Relay.Code.OK else 0, "rejected setup installs no SDK callbacks"
+				fixture.client.get_signal_connection_list("game_data_binary_received").size(),
+				1 if code == Relay.Code.OK else 0,
+				"rejected setup installs no SDK callbacks",
 			)
 			for signal_name: String in Relay.LIFETIME_SIGNALS:
 				if fixture.client.has_signal(signal_name):
@@ -1091,7 +1139,7 @@ func _configure_lifetime(context: RefCounted) -> void:
 				context.equal(
 					fixture.relay.configure(fixture.client, fixture.config, fixture.info, fixture.stream, HOST, options),
 					Relay.Code.OK,
-					"rejected setup releases configuration guard"
+					"rejected setup releases configuration guard",
 				)
 			fixture.relay.detach()
 
@@ -1104,7 +1152,9 @@ func _joint_observation(context: RefCounted) -> void:
 		fixture.relay.detach()
 		var helper: RefCounted = StreamFixture.new()
 		context.equal(
-			fixture.stream.configure(Fixture.new()._config(), helper._identity(), helper._key(), helper._digest(), 0, 100, 128), Types.Code.OK, "joint-observation fresh stream"
+			fixture.stream.configure(Fixture.new()._config(), helper._identity(), helper._key(), helper._digest(), 0, 100, 128),
+			Types.Code.OK,
+			"joint-observation fresh stream",
 		)
 		var config: CallbackConfig = CallbackConfig.new()
 		config.client = fixture.client
@@ -1135,13 +1185,16 @@ func _source_departures(context: RefCounted) -> void:
 			for selected: bool in [false, true]:
 				var fixture: Dictionary = _fixture(context)
 				var departing: String = HOST if selected else FOREIGN
-				var callback: Callable = func() -> void: fixture.client.emit_signal(signal_name, departing)
+				var callback: Callable = func() -> void:
+					fixture.client.emit_signal(signal_name, departing)
 				var setup: bool = boundary.ends_with("setup")
 				if setup:
 					fixture.relay.detach()
 					var helper: RefCounted = StreamFixture.new()
 					context.equal(
-						fixture.stream.configure(Fixture.new()._config(), helper._identity(), helper._key(), helper._digest(), 0, 100, 128), Types.Code.OK, "fresh source lifetime"
+						fixture.stream.configure(Fixture.new()._config(), helper._identity(), helper._key(), helper._digest(), 0, 100, 128),
+						Types.Code.OK,
+						"fresh source lifetime",
 					)
 					if boundary == "protocol_setup":
 						fixture.info.on_info = callback
@@ -1152,7 +1205,7 @@ func _source_departures(context: RefCounted) -> void:
 					context.equal(
 						fixture.relay.configure(fixture.client, fixture.config, fixture.info, fixture.stream, HOST, options),
 						Relay.Code.WRONG_STATE if selected else Relay.Code.OK,
-						"setup fences only selected source departure"
+						"setup fences only selected source departure",
 					)
 					context.equal(fixture.stream.playback_session().status().lifecycle, Types.Lifecycle.RUNNING, "rejected setup cannot acquire fresh viewer")
 				else:
@@ -1180,7 +1233,8 @@ func _source_callback_lifetime(context: RefCounted) -> void:
 			context.equal(fixture.relay.poll(1).received, 1, "original row ready for callback")
 			var game: DepartureGame = DepartureGame.new()
 			var client_ref: WeakRef = weakref(fixture.client)
-			game.departure = func() -> void: client_ref.get_ref().emit_signal(signal_name, HOST if selected else FOREIGN)
+			game.departure = func() -> void:
+				client_ref.get_ref().emit_signal(signal_name, HOST if selected else FOREIGN)
 			var driver: Driver = Driver.new(fixture.stream.playback_session(), game)
 			context.equal(driver.step(2, _empty()).code, Types.Code.TERMINATED if selected else Types.Code.OK, "host event during callback cannot commit abandoned playback")
 			context.equal(game.input_code, Types.Code.EXPIRED_VIEW if selected else Types.Code.OK, "known host loss expires active bounded inputs")
@@ -1194,7 +1248,9 @@ func _source_callback_lifetime(context: RefCounted) -> void:
 		fixture.relay.detach()
 		var helper: RefCounted = StreamFixture.new()
 		context.equal(
-			fixture.stream.configure(Fixture.new()._config(), helper._identity(), helper._key(), helper._digest(), 0, 100, 128), Types.Code.OK, "explicit replacement viewer"
+			fixture.stream.configure(Fixture.new()._config(), helper._identity(), helper._key(), helper._digest(), 0, 100, 128),
+			Types.Code.OK,
+			"explicit replacement viewer",
 		)
 		var options: Relay.Options = Relay.Options.new()
 		options.max_packet_bytes = 128
@@ -1212,8 +1268,18 @@ func _source_callback_lifetime(context: RefCounted) -> void:
 func _closed_tail_departure(context: RefCounted) -> void:
 	for signal_name: String in ["player_left", "player_reconnected"]:
 		for boundary: String in [
-			"control", "missing", "idle", "getter", "receive_getter", "ingress_getter", "accept",
-			"accept_cancel_before", "accept_cancel_after", "callback", "cancel_playback", "viewer_change"
+			"control",
+			"missing",
+			"idle",
+			"getter",
+			"receive_getter",
+			"ingress_getter",
+			"accept",
+			"accept_cancel_before",
+			"accept_cancel_after",
+			"callback",
+			"cancel_playback",
+			"viewer_change",
 		]:
 			var fixture: Dictionary = _fixture(context)
 			var row_zero: PackedByteArray = fixture.stream.encode_row(0, Fixture.new()._row(0))
@@ -1232,7 +1298,8 @@ func _closed_tail_departure(context: RefCounted) -> void:
 				_emit(fixture, fixture.publisher.encode_offer() if in_accept else row_zero)
 			var client: Client = fixture.client
 			var client_ref: WeakRef = weakref(client)
-			var departure: Callable = func() -> void: client_ref.get_ref().emit_signal(signal_name, HOST)
+			var departure: Callable = func() -> void:
+				client_ref.get_ref().emit_signal(signal_name, HOST)
 			if boundary in ["getter", "receive_getter", "ingress_getter"]:
 				client.on_room = departure
 				client.reads_before_room_callback = 2 if boundary == "receive_getter" else 0

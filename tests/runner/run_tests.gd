@@ -99,7 +99,7 @@ func _initialize() -> void:
 		_discover("res://tests/" + category, paths)
 	paths.sort()
 	var scripts: Array[Script] = []
-	var seen: Dictionary = {}
+	var seen: Dictionary = { }
 	for path: String in paths:
 		if seen.has(path) or not ResourceLoader.exists(path):
 			_fail("missing_or_duplicate_suite: " + path)
@@ -137,7 +137,7 @@ func _initialize() -> void:
 # script errors in the parent, so the same record is available on both pins.
 func _publish_watch(error_count: int = -1) -> void:
 	var count: int = _watch_errors().size() if error_count < 0 else error_count
-	print(WATCH_PREFIX + JSON.stringify({"available": _logger != null or _supervised, "errors": count}))
+	print(WATCH_PREFIX + JSON.stringify({ "available": _logger != null or _supervised, "errors": count }))
 
 
 # The script errors this engine reported so far, in the order it reported them.
@@ -171,7 +171,7 @@ func _install_watch() -> void:
 
 # Print each suite's case inventory so a launcher can run one case per process.
 func _list(scripts: Array[Script]) -> void:
-	var inventory: Dictionary = {}
+	var inventory: Dictionary = { }
 	for script: Script in scripts:
 		var suite: Variant = script.new() if script.can_instantiate() else null
 		if not suite is RefCounted or not suite.has_method("cases") or not suite.cases() is PackedStringArray:
@@ -198,7 +198,7 @@ func _discover(path: String, paths: Array[String]) -> void:
 
 
 func _fail(reason: String) -> void:
-	print(PREFIX + JSON.stringify({"format": 1, "complete": true, "passed": false, "count": 0, "records": [], "errors": [{"kind": reason}]}))
+	print(PREFIX + JSON.stringify({ "format": 1, "complete": true, "passed": false, "count": 0, "records": [], "errors": [{ "kind": reason }] }))
 	_publish_watch()
 	_finish(1)
 

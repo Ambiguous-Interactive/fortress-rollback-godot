@@ -9,9 +9,12 @@ const L = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
 const H = preload("res://addons/fortress_rollback/protocol/handshake_types.gd")
 const Fixture = preload("res://tests/unit/test_input_endpoint.gd")
 
+
 func cases() -> PackedStringArray:
-	return PackedStringArray(["control_receive", "strict_timers", "liveness", "quality", "checksum_goodbye", "capacity", "pacing", "long_running",
-		"retention_failure", "status_nudge_capacity"])
+	return PackedStringArray(
+		["control_receive", "strict_timers", "liveness", "quality", "checksum_goodbye", "capacity", "pacing", "long_running", "retention_failure", "status_nudge_capacity"]
+	)
+
 
 func run_case(_name: String, context: RefCounted) -> void:
 	if _name != "control_receive":
@@ -32,12 +35,12 @@ func run_case(_name: String, context: RefCounted) -> void:
 		context.equal(fixture._decoded(packets[0]).token, message.token, "wide echo preserved")
 	context.finish()
 
+
 func _ready(fixture: RefCounted, sink: RefCounted, options: L.Options = null, inputs: I.Options = null) -> E:
 	var endpoint: E = E.new()
 	var handshake: H.Options = H.Options.new()
 	handshake.roundtrips = 1
-	endpoint.configure(fixture._local(), fixture._id(2), handshake, inputs if inputs != null else I.Options.new(), sink.accept,
-		options if options != null else L.Options.new())
+	endpoint.configure(fixture._local(), fixture._id(2), handshake, inputs if inputs != null else I.Options.new(), sink.accept, options if options != null else L.Options.new())
 	endpoint.begin(0, fixture._id(1, 16))
 	endpoint.drain_outbox()
 	var reply: T.Message = fixture._local(2)
@@ -48,10 +51,12 @@ func _ready(fixture: RefCounted, sink: RefCounted, options: L.Options = null, in
 	endpoint.drain_transitions()
 	return endpoint
 
+
 func _message(fixture: RefCounted, kind: int) -> T.Message:
 	var result: T.Message = fixture._local(2)
 	result.kind = kind
 	return result
+
 
 func _strict_timers(context: RefCounted) -> void:
 	var f: RefCounted = Fixture.new()
@@ -69,13 +74,13 @@ func _strict_timers(context: RefCounted) -> void:
 	context.equal(endpoint.drain_events().size(), 0, "no interruption at equality")
 	endpoint.drain_outbox()
 	endpoint.poll(500002)
-	context.equal(endpoint.drain_events(), [{"kind": "network_interrupted", "disconnect_timeout_ms": 1500}], "notify remaining constant")
+	context.equal(endpoint.drain_events(), [{ "kind": "network_interrupted", "disconnect_timeout_ms": 1500 }], "notify remaining constant")
 	endpoint.drain_outbox()
 	endpoint.poll(2000001)
 	context.equal(endpoint.status().state, "running", "timeout equality still runs")
 	endpoint.drain_outbox()
 	context.equal(endpoint.poll(2000002), I.Code.OK, "timeout strict boundary")
-	context.equal(endpoint.drain_events(), [{"kind": "disconnected", "reason": "timeout"}], "timeout emits once")
+	context.equal(endpoint.drain_events(), [{ "kind": "disconnected", "reason": "timeout" }], "timeout emits once")
 	context.equal(endpoint.status().state, "terminated", "fixed membership closes on timeout")
 	context.equal(endpoint.poll(2000003), I.Code.TERMINATED, "terminal cannot resurrect")
 	options.quality_report_interval_us = 1000000
@@ -98,6 +103,7 @@ func _strict_timers(context: RefCounted) -> void:
 	context.equal(endpoint.poll(200001), I.Code.OK, "service immediately after handshake reply")
 	context.equal(endpoint.drain_outbox().size(), 0, "handshake reply postpones keepalive")
 
+
 func _liveness(context: RefCounted) -> void:
 	var f: RefCounted = Fixture.new()
 	var endpoint: E = _ready(f, Fixture.Sink.new())
@@ -113,7 +119,7 @@ func _liveness(context: RefCounted) -> void:
 	context.equal(endpoint.status(), before, "invalid body preserves clocks")
 	message.connection_id = f._id(20)
 	context.equal(endpoint.receive(f._encode(message), f._id(2), 600000), I.Code.OK, "keepalive resumes")
-	context.equal(endpoint.drain_events(), [{"kind": "network_resumed"}], "resume once")
+	context.equal(endpoint.drain_events(), [{ "kind": "network_resumed" }], "resume once")
 	context.equal(endpoint.status().last_recv_us, 600000, "accepted packet refreshes liveness")
 	endpoint.receive(f._encode(message), f._id(2), 600001)
 	context.equal(endpoint.drain_events().size(), 0, "duplicate connected traffic emits no resume")
@@ -122,6 +128,7 @@ func _liveness(context: RefCounted) -> void:
 	endpoint.receive(f._encode(ack), f._id(2), 700000)
 	context.equal(endpoint.status().last_recv_us, 700000, "valid future ACK is ignored but remains liveness evidence")
 	context.equal(endpoint.status().last_acked_frame, -1, "future ACK cannot consume input")
+
 
 func _quality(context: RefCounted) -> void:
 	var f: RefCounted = Fixture.new()
@@ -144,6 +151,7 @@ func _quality(context: RefCounted) -> void:
 	context.equal(endpoint.poll(310001.0), I.Code.INVALID_ARGUMENT, "float time rejected")
 	context.equal(endpoint.poll(310000), I.Code.INVALID_ARGUMENT, "clock cannot rewind")
 
+
 func _checksum_goodbye(context: RefCounted) -> void:
 	var f: RefCounted = Fixture.new()
 	var endpoint: E = _ready(f, Fixture.Sink.new())
@@ -157,7 +165,7 @@ func _checksum_goodbye(context: RefCounted) -> void:
 	report.connection_id = f._id(20)
 	context.equal(endpoint.receive(f._encode(report), f._id(2), 3), I.Code.OK, "receive checksum report")
 	var events: Array[Dictionary] = endpoint.drain_events()
-	context.equal(events, [{"kind": "checksum_received", "frame": 123, "checksum": report.checksum}], "checksum publication owned")
+	context.equal(events, [{ "kind": "checksum_received", "frame": 123, "checksum": report.checksum }], "checksum publication owned")
 	context.equal(endpoint.close(4, 7), I.Code.OK, "explicit close")
 	var packets: Array[PackedByteArray] = endpoint.drain_outbox()
 	context.equal(packets.size(), 3, "source three best effort goodbyes")
@@ -172,8 +180,9 @@ func _checksum_goodbye(context: RefCounted) -> void:
 	endpoint.drain_outbox()
 	endpoint.drain_events()
 	endpoint.receive(f._encode(goodbye), f._id(2), 600000)
-	context.equal(endpoint.drain_events(), [{"kind": "network_resumed"}, {"kind": "disconnected", "reason": 5}], "resume precedes remote closure event")
+	context.equal(endpoint.drain_events(), [{ "kind": "network_resumed" }, { "kind": "disconnected", "reason": 5 }], "resume precedes remote closure event")
 	context.equal(endpoint.status().state, "terminated", "remote goodbye stops fixed membership")
+
 
 func _capacity(context: RefCounted) -> void:
 	_terminal_capacity_matrix(context)
@@ -192,7 +201,7 @@ func _capacity(context: RefCounted) -> void:
 	inputs.max_events = 128
 	inputs.max_outbox = 1
 	endpoint = _ready(f, Fixture.Sink.new(), null, inputs)
-	endpoint.send_checksum(0, f._id(1,16), 2)
+	endpoint.send_checksum(0, f._id(1, 16), 2)
 	var before: Dictionary = endpoint.status()
 	var quality: T.Message = _message(f, T.Kind.QUALITY_REPORT)
 	quality.frame_advantage = 9
@@ -236,13 +245,14 @@ func _terminal_capacity_matrix(context: RefCounted) -> void:
 				context.equal(events.size(), 2, "genuine overflow respects event bound plus reserved fatal slot")
 				context.equal(events[-1].kind, "event_capacity_exceeded", "only genuine event overflow uses overflow diagnostic")
 			else:
-				var expected: Array = [{"kind": "disconnected", "reason": "timeout" if action == "timeout" else 7}]
+				var expected: Array = [{ "kind": "disconnected", "reason": "timeout" if action == "timeout" else 7 }]
 				if action == "timeout":
-					expected.push_front({"kind": "network_interrupted", "disconnect_timeout_ms": 1500})
+					expected.push_front({ "kind": "network_interrupted", "disconnect_timeout_ms": 1500 })
 				context.equal(events, expected, "owned actual terminal causes survive unrelated queue pressure")
 			context.equal(endpoint.drain_outbox().size() <= inputs.max_outbox, true, "terminal refusal never exceeds packet bound")
 			context.equal(endpoint.drain_transitions().size() <= inputs.max_transitions, true, "terminal refusal never exceeds transition bound")
 			context.equal(endpoint.drain_events().size(), 0, "terminal diagnostics drain exactly once")
+
 
 # Value: protects=resume before terminal retention failure; fails_when=committed resume event is discarded; why_new=existing refusal coverage lacks interrupted input; seam=none
 func _retention_failure(context: RefCounted) -> void:
@@ -257,7 +267,7 @@ func _retention_failure(context: RefCounted) -> void:
 		endpoint.drain_events()
 		endpoint.drain_outbox()
 		context.equal(endpoint.receive(f._encode(f._input(0, PackedByteArray([1, 2]))), f._id(2), 600000), I.Code.INPUT_FAILED, "retention refusal terminates")
-		context.equal(endpoint.drain_events(), [{"kind": "network_resumed"}, {"kind": "input_failed", "frame": fail_frame}], "resume precedes failure without success event")
+		context.equal(endpoint.drain_events(), [{ "kind": "network_resumed" }, { "kind": "input_failed", "frame": fail_frame }], "resume precedes failure without success event")
 		context.equal(endpoint.status().last_received_frame, fail_frame - 1, "only admitted prefix retained")
 		context.equal(endpoint.status().interrupted, false, "published resume matches state")
 		context.equal(endpoint.drain_outbox().size(), 0, "failure never acknowledges speculative input")
@@ -272,6 +282,7 @@ func _retention_failure(context: RefCounted) -> void:
 	context.equal(endpoint.receive(f._encode(f._input(0, PackedByteArray([1]))), f._id(2), 600000), I.Code.BACKPRESSURE, "resume and retention publication reserved together")
 	context.equal(sink.frames.size(), 0, "capacity failure precedes irreversible sink")
 	context.equal(endpoint.drain_events()[0].kind, "event_capacity_exceeded", "fatal capacity remains observable")
+
 
 func _pacing(context: RefCounted) -> void:
 	var f: RefCounted = Fixture.new()
@@ -302,6 +313,7 @@ func _pacing(context: RefCounted) -> void:
 	context.equal(endpoint.update_local_frame_advantage(true), I.Code.INVALID_FRAME, "bool frame rejected")
 	options.time_sync_window = 4097
 	context.equal(L.valid_options(options), false, "window allocation hard cap")
+
 
 func _long_running(context: RefCounted) -> void:
 	var f: RefCounted = Fixture.new()
@@ -353,10 +365,10 @@ func _status_nudge_capacity(context: RefCounted) -> void:
 				context.equal(f._decoded(packets[0]).kind, T.Kind.QUALITY_REPORT, "deferred quality is eventually published")
 			context.equal(endpoint.status().last_quality_us, 200010, "quality timer advances only after publication")
 			context.equal(endpoint.poll(600011, null, statuses, true), I.Code.OK, "overdue control cannot block interruption with input")
-			context.equal(endpoint.drain_events(), [{"kind": "network_interrupted", "disconnect_timeout_ms": 1500}], "interruption survives input priority")
+			context.equal(endpoint.drain_events(), [{ "kind": "network_interrupted", "disconnect_timeout_ms": 1500 }], "interruption survives input priority")
 			endpoint.drain_outbox()
 			endpoint.drain_transitions()
 			context.equal(endpoint.poll(2000011, null, statuses, true), I.Code.OK, "overdue control cannot block timeout with input")
 			context.equal(endpoint.status().state, "terminated", "liveness still terminates at original deadline")
-			context.equal(endpoint.drain_events(), [{"kind": "disconnected", "reason": "timeout"}], "timeout diagnostic retained")
+			context.equal(endpoint.drain_events(), [{ "kind": "disconnected", "reason": "timeout" }], "timeout diagnostic retained")
 			context.equal(endpoint.drain_outbox().size() <= capacity, true, "terminal publication remains bounded")

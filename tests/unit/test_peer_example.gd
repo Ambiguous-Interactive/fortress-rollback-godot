@@ -8,11 +8,13 @@ const Session = preload("res://addons/fortress_rollback/core/session.gd")
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
+const PEER_SCENE: String = "res://examples/peer/peer.tscn"
 
 
 class ObservedGame:
 	extends Match.Game
-	var prefixes: Dictionary = {}
+	var prefixes: Dictionary = { }
+
 
 	func simulate_frame(input_frame: int, inputs: Types.FrameInputs) -> bool:
 		var accepted: bool = super.simulate_frame(input_frame, inputs)
@@ -40,7 +42,7 @@ func run_case(name: String, context: RefCounted) -> void:
 		"reset":
 			_reset(context)
 		"scene":
-			var scene: PackedScene = load("res://examples/peer/peer.tscn")
+			var scene: PackedScene = load(PEER_SCENE)
 			var node: Node = scene.instantiate()
 			context.equal(node is Node2D, true, "playable scene loads without oracle dependencies")
 			node.call("_ready")
@@ -76,7 +78,7 @@ func _recovery(context: RefCounted) -> void:
 				context.bytes_equal(game.games[peer].canonical_bytes(), expected[frame], frame, "seed=1701 confirmed canonical prefix vs submitted input history")
 	context.equal(mini(game.games[0].frame, game.games[1].frame) > before + 100, true, "both peers resume beyond prediction window")
 	# Peers may finish different frames; compare owned confirmed snapshots at one shared frame.
-	var snapshots: Array[Dictionary] = [{}, {}]
+	var snapshots: Array[Dictionary] = [{ }, { }]
 	for tick: int in range(80):
 		game.tick(PackedInt32Array([0, 0]))
 		for peer: int in range(2):
@@ -117,8 +119,12 @@ func _sustained_faults(context: RefCounted) -> void:
 			if game.last_codes[peer] in [Types.Code.OK, Types.Code.PREDICTION_STALL] and boundary > checked_frame[peer] and boundary > 0:
 				context.equal(observed.prefixes.has(boundary), true, "corrected confirmed boundary remains observed")
 				if observed.prefixes.has(boundary):
-					context.bytes_equal(observed.prefixes[boundary], expected[boundary], boundary,
-						"seed=1701 active loss/reorder/latency confirmed prefix peer=%d tick=%d" % [peer, tick])
+					context.bytes_equal(
+						observed.prefixes[boundary],
+						expected[boundary],
+						boundary,
+						"seed=1701 active loss/reorder/latency confirmed prefix peer=%d tick=%d" % [peer, tick],
+					)
 					comparisons[peer] += 1
 					checked_frame[peer] = boundary
 	context.equal(game.drop_every, 7, "default loss stays active during all comparisons")
@@ -200,10 +206,7 @@ func _reference(count: int) -> Array[PackedByteArray]:
 	for frame: int in range(count):
 		var first: int = 0 if frame < 2 else ((frame - 2) * 7) % 16
 		var second: int = 0 if frame < 2 else ((frame - 2) * 3) % 16
-		var inputs: Array[Driver.LocalInput] = [
-			Driver.LocalInput.new(0, frame, PackedByteArray([first])),
-			Driver.LocalInput.new(1, frame, PackedByteArray([second])),
-		]
+		var inputs: Array[Driver.LocalInput] = [Driver.LocalInput.new(0, frame, PackedByteArray([first])), Driver.LocalInput.new(1, frame, PackedByteArray([second]))]
 		driver.step(frame, inputs)
 		result.append(simulation.canonical_bytes())
 	return result
@@ -212,7 +215,7 @@ func _reference(count: int) -> Array[PackedByteArray]:
 # Value: protects=peer scene delay prompts and keys after termination; fails_when=historical sessions advertise live actions;
 # why_new=match tests do not inspect scene text or handlers; seam=actual scene and peer lifetime
 func _scene_delay_actions(context: RefCounted) -> void:
-	var scene: PackedScene = load("res://examples/peer/peer.tscn")
+	var scene: PackedScene = load(PEER_SCENE)
 	var node: Node = scene.instantiate()
 	node.call("_ready")
 	var game: Match = node._match
@@ -228,7 +231,7 @@ func _scene_delay_actions(context: RefCounted) -> void:
 			reset.keycode = KEY_R
 			node.call("_unhandled_key_input", reset)
 		elif phase == "match_failure":
-			game._packets.append({"sender": 0, "due": game.now_us, "bytes": PackedByteArray([0])})
+			game._packets.append({ "sender": 0, "due": game.now_us, "bytes": PackedByteArray([0]) })
 			context.equal(game.tick(PackedInt32Array([0, 0])) != I.Code.OK, true, "actual encoded delivery failure")
 			context.equal(game.failure != I.Code.OK, true, "actual service failure stays latched")
 			var stopped_at: int = game.now_us

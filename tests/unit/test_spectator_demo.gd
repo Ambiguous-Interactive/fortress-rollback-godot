@@ -15,6 +15,7 @@ class RestartGame:
 	extends Game
 	var on_advance: Callable
 
+
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		on_advance.call()
 		return super.simulate_frame(frame, inputs)
@@ -24,10 +25,12 @@ class FailingViewerGame:
 	extends Game
 	var fail_kind: int = -1
 
+
 	func save_state(frame: int, writer: Game.Writer) -> Demo.Driver.SaveResult:
 		if fail_kind == Types.Kind.SAVE:
 			return Demo.Driver.SaveResult.new(false)
 		return super.save_state(frame, writer)
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		if fail_kind == Types.Kind.ADVANCE:
@@ -62,7 +65,7 @@ func cases() -> PackedStringArray:
 			"terminal_feedback",
 			"host_delay_controls",
 			"host_pause",
-			"readable_layout"
+			"readable_layout",
 		]
 	)
 
@@ -96,7 +99,7 @@ func run_case(name: String, context: RefCounted) -> void:
 			"restart_busy",
 			"service_busy",
 			"playback_feedback",
-			"terminal_feedback"
+			"terminal_feedback",
 		]
 	):
 		call("_" + name, context)
@@ -638,7 +641,7 @@ func _restart_lifetimes(context: RefCounted) -> void:
 		context.equal(
 			old_driver.step(35 * Demo.Host.TICK_US, samples).code,
 			Types.Code.OK if scenario == "control" else Types.Code.TERMINATED,
-			"old driver cannot consume history after replacement"
+			"old driver cannot consume history after replacement",
 		)
 		context.equal(old_replay.step(), Types.Code.OK if scenario == "control" else Types.Code.TERMINATED, "host replay retires with its match")
 		context.equal(old_stream.poll(35 * Demo.Host.TICK_US), Types.Code.OK if scenario == "control" else Types.Code.TERMINATED, "old stream cannot service retired playback")
@@ -779,7 +782,7 @@ func _service_observation(demo: RefCounted) -> Array:
 		demo.is_paused,
 		demo.is_finishing,
 		demo.viewer.status().reason,
-		demo.viewer.playback_policy()
+		demo.viewer.playback_policy(),
 	]
 
 
@@ -802,7 +805,7 @@ func _playback_feedback(context: RefCounted) -> void:
 	context.equal(
 		scene._label.text.get_slice("\n", 0),
 		"Delayed spectator | WATCHING | viewing delay (12 confirmed frames buffered)",
-		"delayed feedback names its reason and exact buffered count"
+		"delayed feedback names its reason and exact buffered count",
 	)
 	context.equal(scene.demo.viewer.set_playback(0, 4, 4), Types.Code.OK, "release viewing delay for input-gap observation")
 	while scene.demo.viewer.recommended_steps() > 0:
@@ -820,7 +823,7 @@ func _playback_feedback(context: RefCounted) -> void:
 	context.equal(
 		scene._label.text.contains("Buffered %d confirmed frames | Later rows 0" % scene.demo.viewer.playback_status().buffered_frames),
 		true,
-		"paused backlog remains visible as host continues"
+		"paused backlog remains visible as host continues",
 	)
 	context.equal(scene.demo.finish_host(), Types.Code.OK, "stop host while viewer is paused")
 	for tick: int in range(20):
@@ -879,7 +882,11 @@ func _terminal_feedback(context: RefCounted) -> void:
 					scene.demo.is_paused = true
 			if actor == "completion":
 				var viewer: WeakRef = weakref(scene.demo.viewer)
-				scene.demo.driver.step_completed.connect(func(_code: int, _before: int, _after: int) -> void: viewer.get_ref().terminate(expected), CONNECT_ONE_SHOT)
+				scene.demo.driver.step_completed.connect(
+					func(_code: int, _before: int, _after: int) -> void:
+						viewer.get_ref().terminate(expected),
+					CONNECT_ONE_SHOT,
+				)
 			else:
 				scene.demo.viewer.terminate(expected)
 				scene._update_label()
@@ -923,7 +930,7 @@ func _gap_feedback(context: RefCounted) -> void:
 	context.equal(
 		scene._label.text.get_slice("\n", 0),
 		"Delayed spectator | BUFFERING | waiting for confirmed frame 0 (2 later frames received)",
-		"gap feedback names the exact missing frame and retained later rows"
+		"gap feedback names the exact missing frame and retained later rows",
 	)
 	scene.demo.is_paused = true
 	scene._update_label()
@@ -936,7 +943,7 @@ func _gap_feedback(context: RefCounted) -> void:
 	context.equal(
 		scene._label.text.get_slice("\n", 0),
 		"Delayed spectator | BUFFERING | waiting for confirmed frame 2 (1 later frame received)",
-		"known missing input explains why viewing delay cannot release buffered rows"
+		"known missing input explains why viewing delay cannot release buffered rows",
 	)
 	scene.demo.is_paused = true
 	scene._update_label()
@@ -957,7 +964,7 @@ func _gap_feedback(context: RefCounted) -> void:
 	context.equal(
 		scene._label.text.get_slice("\n", 0),
 		"Delayed spectator | BUFFERING | waiting for confirmed frame 2 (1 later frame received)",
-		"feedback follows the remaining gap after playback"
+		"feedback follows the remaining gap after playback",
 	)
 	context.equal(scene.demo.stream.receive_packet(scene.demo.stream.encode_row(2, row), 0), Types.Code.OK, "last missing original row recovers viewing")
 	scene.demo.is_paused = false
@@ -1694,7 +1701,9 @@ func _failure_feedback(context: RefCounted) -> void:
 				if replay_player.is_complete():
 					break
 			context.equal(
-				replay_player.is_final_state_validated(), captured_before_failure, "retained prefix preserves existing checksum coverage without inventing a final checksum"
+				replay_player.is_final_state_validated(),
+				captured_before_failure,
+				"retained prefix preserves existing checksum coverage without inventing a final checksum",
 			)
 			context.bytes_equal(replay_game.canonical_bytes(), original.canonical_bytes(), 5, "failed viewer replay matches independent original prefix")
 			var canonical: PackedByteArray = game.canonical_bytes()
@@ -1723,7 +1732,8 @@ func _failure_feedback(context: RefCounted) -> void:
 		}[code]
 		context.equal(
 			scene._label.text.contains("STOPPED: %s (code %d) | R: start again" % [reason, code]),
-			true, "stopped viewer gives a named cause without inventing a callback frame"
+			true,
+			"stopped viewer gives a named cause without inventing a callback frame",
 		)
 		scene.free()
 

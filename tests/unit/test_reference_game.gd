@@ -14,11 +14,13 @@ class Client:
 	var game: RefCounted = ReferenceGame.new(2, 2)
 	var omitted: String = ""
 
+
 	func save_state(_frame: int, writer: RefCounted) -> Driver.SaveResult:
 		var checksum: PackedByteArray = PackedByteArray()
 		checksum.resize(16)
 		# A deliberate collision proves that exact snapshot bytes guard sync-test.
 		return Driver.SaveResult.new(writer.write_bytes(game.bytes()) == SnapshotStatus.Code.OK, checksum)
+
 
 	func load_state(_frame: int, reader: RefCounted) -> bool:
 		var old_rng: int = game.rng
@@ -32,11 +34,12 @@ class Client:
 			game.pending = old_pending
 		return true
 
+
 	func simulate_frame(_frame: int, inputs: Types.FrameInputs) -> bool:
 		var slots: Array[Dictionary] = []
 		for player: int in range(inputs.size().value):
 			var input: Types.InputResult = inputs.read(player)
-			slots.append({"player": player, "bytes": input.bytes.hex_encode(), "status": "confirmed"})
+			slots.append({ "player": player, "bytes": input.bytes.hex_encode(), "status": "confirmed" })
 		return game.advance(slots).is_empty()
 
 
@@ -85,7 +88,7 @@ func _run(context: RefCounted, omitted: String) -> void:
 			bytes.resize(4)
 			bytes.encode_u32(0, (frame + 1) * (player + 3))
 			samples.append(Driver.LocalInput.new(player, frame, bytes))
-			slots.append({"player": player, "bytes": bytes.hex_encode(), "status": "confirmed"})
+			slots.append({ "player": player, "bytes": bytes.hex_encode(), "status": "confirmed" })
 		var result: RefCounted = driver.step(frame, samples)
 		if result.code == Types.Code.DESYNC:
 			failed = true

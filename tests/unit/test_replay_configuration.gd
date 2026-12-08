@@ -44,10 +44,24 @@ func run_case(name: String, context: RefCounted) -> void:
 	else:
 		var fields: PackedStringArray = PackedStringArray(["_inputs", "_statuses", "_flags", "_checksums", "_digests", "_neutral"])
 		if name == "malformed_metadata":
-			fields = PackedStringArray([
-				"version", "metadata count", "metadata encoding", "metadata size", "delay", "prediction", "skipped count", "flag", "status",
-				"terminal", "historical terminal", "skipped input", "skipped status", "legacy status",
-			])
+			fields = PackedStringArray(
+				[
+					"version",
+					"metadata count",
+					"metadata encoding",
+					"metadata size",
+					"delay",
+					"prediction",
+					"skipped count",
+					"flag",
+					"status",
+					"terminal",
+					"historical terminal",
+					"skipped input",
+					"skipped status",
+					"legacy status",
+				]
+			)
 		for expert: bool in [false, true]:
 			for field: String in fields:
 				for length_delta: int in ([-1, 1] if name == "malformed_storage" else [0]):
@@ -73,8 +87,10 @@ func _invalid_config_type(context: RefCounted) -> void:
 		else:
 			context.equal(player.step(), Types.Code.OK, "real config control advances")
 		for foreign: RefCounted in [similar, RefCounted.new()]:
-			var code: int = player.configure_expert(recording, Simulation.SNAPSHOT_BYTES, foreign) if expert else player.configure(
-				recording, Simulation.new(), Simulation.SNAPSHOT_BYTES, 0, 0, foreign
+			var code: int = (
+				player.configure_expert(recording, Simulation.SNAPSHOT_BYTES, foreign)
+				if expert
+				else player.configure(recording, Simulation.new(), Simulation.SNAPSHOT_BYTES, 0, 0, foreign)
 			)
 			context.equal(code, Types.Code.INCOMPATIBLE_RECORDING, "wrong config type refuses both public playback modes")
 		context.equal(recording.matches_config(RefCounted.new()), false, "an unrelated object refuses without property access")

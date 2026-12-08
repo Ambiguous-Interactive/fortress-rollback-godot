@@ -29,17 +29,15 @@ func _init() -> void:
 func supervise(user_arguments: PackedStringArray) -> Dictionary:
 	var directory: String = OS.get_cache_dir().path_join("fortress-runner")
 	DirAccess.make_dir_recursive_absolute(directory)
-	var path: String = directory.path_join(
-		"run-%d-%d.log" % [OS.get_process_id(), Time.get_ticks_usec()])
-	var command: PackedStringArray = PackedStringArray([
-		OS.get_executable_path(), "--headless", "--path", ProjectSettings.globalize_path("res://"),
-		"--log-file", path, "--script", "res://tests/runner/run_tests.gd", "--",
-	])
+	var path: String = directory.path_join("run-%d-%d.log" % [OS.get_process_id(), Time.get_ticks_usec()])
+	var command: PackedStringArray = PackedStringArray(
+		[OS.get_executable_path(), "--headless", "--path", ProjectSettings.globalize_path("res://"), "--log-file", path, "--script", "res://tests/runner/run_tests.gd", "--"]
+	)
 	command.append_array(user_arguments)
 	command.append("--abort-child")
 	_thread = Thread.new()
 	if _thread.start(_execute.bind(command)) != OK:
-		return {"result": null, "errors": 0, "exit": 1}
+		return { "result": null, "errors": 0, "exit": 1 }
 	var published: int = 0
 	while _thread.is_alive():
 		published = _publish(path, published)
@@ -54,7 +52,7 @@ func supervise(user_arguments: PackedStringArray) -> Dictionary:
 	if result is Dictionary:
 		_apply(result, errors)
 		exit = 0 if bool(result.get("passed")) else 1
-	return {"result": result, "errors": errors.size(), "exit": exit}
+	return { "result": result, "errors": errors.size(), "exit": exit }
 
 
 # The child keeps the same user arguments as the parent. Only the log file and
@@ -108,29 +106,34 @@ func _result(text: String) -> Variant:
 # the launcher and the 4.7.2 logger report them.
 func _script_errors(text: String) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
-	var executing: Dictionary = {}
-	var pending: Dictionary = {}
+	var executing: Dictionary = { }
+	var pending: Dictionary = { }
 	for raw: String in text.split("\n"):
 		var line: String = raw.substr(5) if raw.begins_with("USER ") else raw
 		if line.begins_with(PROGRESS_PREFIX):
 			var value: Variant = JSON.parse_string(line.substr(PROGRESS_PREFIX.length()))
 			var current: Variant = value.get("executing") if value is Dictionary else null
-			executing = current if current is Dictionary else {}
-			pending = {}
+			executing = current if current is Dictionary else { }
+			pending = { }
 			continue
 		var header: RegExMatch = _header.search(line)
 		if header != null:
-			pending = {"suite": str(executing.get("suite", "")), "case": str(executing.get("case", "")),
-				"file": null, "line": null, "message": header.get_string(1).strip_edges()}
+			pending = {
+				"suite": str(executing.get("suite", "")),
+				"case": str(executing.get("case", "")),
+				"file": null,
+				"line": null,
+				"message": header.get_string(1).strip_edges(),
+			}
 			entries.append(pending)
 			continue
 		var location: RegExMatch = _location.search(line)
 		if not pending.is_empty() and location != null:
 			pending["file"] = location.get_string("file")
 			pending["line"] = int(location.get_string("line"))
-			pending = {}
+			pending = { }
 			continue
-		pending = {}
+		pending = { }
 	return entries
 
 
@@ -139,7 +142,7 @@ func _script_errors(text: String) -> Array[Dictionary]:
 # repetitions are equal the abort came after the last assertion, so both carry
 # the entry, as the 4.7.2 logger route does.
 func _apply(result: Dictionary, errors: Array[Dictionary]) -> void:
-	var grouped: Dictionary = {}
+	var grouped: Dictionary = { }
 	var order: Array[String] = []
 	for error: Dictionary in errors:
 		var suite: String = str(error.get("suite", ""))
@@ -154,8 +157,15 @@ func _apply(result: Dictionary, errors: Array[Dictionary]) -> void:
 	for key: String in order:
 		var reports: Array = grouped[key]
 		var first: Dictionary = reports[0]
-		var entry: Dictionary = {"kind": "case_aborted", "suite": first["suite"], "case": first["case"],
-			"file": first["file"], "line": first["line"], "message": first["message"], "aborts": reports.size()}
+		var entry: Dictionary = {
+			"kind": "case_aborted",
+			"suite": first["suite"],
+			"case": first["case"],
+			"file": first["file"],
+			"line": first["line"],
+			"message": first["message"],
+			"aborts": reports.size(),
+		}
 		var record: Variant = _record(result, first["suite"], first["case"])
 		if not record is Dictionary:
 			_add_error(result, entry)
@@ -168,7 +178,9 @@ func _apply(result: Dictionary, errors: Array[Dictionary]) -> void:
 				counts.append(run["assertions"])
 		var top: int = counts.max() if not counts.is_empty() else 0
 		var targets: Array = runs.filter(
-			func(run: Variant) -> bool: return run is Dictionary and typeof(run.get("assertions")) == TYPE_INT and run["assertions"] < top)
+			func(run: Variant) -> bool:
+				return run is Dictionary and typeof(run.get("assertions")) == TYPE_INT and run["assertions"] < top,
+		)
 		if targets.is_empty():
 			targets = runs
 		for run: Variant in targets:
@@ -193,7 +205,10 @@ func _add_error(result: Dictionary, entry: Dictionary) -> void:
 	if not errors is Array:
 		return
 	for item: Variant in errors:
-		if item is Dictionary and item.get("kind") == "case_aborted" \
-				and item.get("suite") == entry["suite"] and item.get("case") == entry["case"]:
+		if (
+			item is Dictionary and item.get("kind") == "case_aborted" \
+					and item.get("suite") == entry["suite"]
+			and item.get("case") == entry["case"]
+		):
 			return
 	errors.append(entry)

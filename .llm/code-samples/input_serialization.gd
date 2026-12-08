@@ -6,7 +6,7 @@
 class_name InputFrameCodec
 extends RefCounted
 
-const PACKET_MAGIC: int = 0x4652  # "FR"
+const PACKET_MAGIC: int = 0x4652 # "FR"
 const PACKET_VERSION: int = 1
 const TYPE_INPUT: int = 1
 
@@ -29,8 +29,8 @@ static func encode(frame: int, buttons: PackedInt64Array) -> PackedByteArray:
 		if buttons[i] != 0:
 			mask |= 1 << i
 	buf.put_u16(mask)
-	buf.put_u16(0)  # reserved for analog axis 0 (quantized u16)
-	buf.put_u16(0)  # reserved for analog axis 1 (quantized u16)
+	buf.put_u16(0) # reserved for analog axis 0 (quantized u16)
+	buf.put_u16(0) # reserved for analog axis 1 (quantized u16)
 	return buf.data_array
 
 
@@ -41,18 +41,18 @@ static func decode(data: PackedByteArray) -> Dictionary:
 	buf.data_array = data
 	if data.size() < 12:
 		push_error("input packet truncated (%d bytes)" % data.size())
-		return {}
+		return { }
 	if buf.get_u16() != PACKET_MAGIC or buf.get_u8() != PACKET_VERSION:
 		push_error("input packet magic/version mismatch")
-		return {}
+		return { }
 	var type := buf.get_u8()
 	if type != TYPE_INPUT:
 		push_error("unexpected packet type %d" % type)
-		return {}
+		return { }
 	var frame := buf.get_u32()
 	var mask := buf.get_u16()
 	var buttons := PackedInt64Array()
 	buttons.resize(BUTTON_COUNT)
 	for i in BUTTON_COUNT:
 		buttons[i] = 1 if (mask & (1 << i)) != 0 else 0
-	return {"frame": frame, "buttons": buttons}
+	return { "frame": frame, "buttons": buttons }

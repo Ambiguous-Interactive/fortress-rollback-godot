@@ -25,17 +25,17 @@ ACCESS = re.compile(rf"(?:(?<![\w])(?:pre)?load|\.\s*(?:change_scene_to_file|cha
 REVIEWED_READERS = {
     "addons/fortress_rollback/transport/signalfish_websocket_transport.gd": "1de6fd518611dacf7cfe82a936d8c91508c98e5f2d3c435dcdb055dd72b67a1a",
     "examples/online/diagnostic_scene.gd": "7659c077fa390489ca7134ac5ec96146ca305362c4c657433976b1d408b0ff8f",
-    "examples/online/replay_scene.gd": "939be6e3d7d70baa635fd7fd4117a85842c0d26a8f9bee3335bb3360bbf4f144",
-    "tests/oracle/p2p_trace.gd": "cb26b5ebf78902efbaced30848e960fdd26f53c8589cf6f15ce72a472aa7b119",
-    "tests/oracle/replay_session_trace.gd": "8cbabef01cca3cfa627555b73420a26884fe74451b0bb491f29b3c2854ad4955",
-    "tests/runner/abort_supervisor.gd": "e22b3f8b74b9e31d61f0af1cb824be7f2a847f8252c913e0cd004373b0744113",
-    "tests/runner/run_tests.gd": "2ee26d3f3f890bf0c30a4b05c0127971af0120a51f85181c76a91ac6152ae674",
-    "tests/unit/test_diagnostic_viewer.gd": "e444e5f83a5ac1059fb711aafc44a41dc50680fe92b7adb555dc3389c8785679",
-    "tests/unit/test_example_scene_exit.gd": "3f08ea607bfe91462171d1d1db2a9c0bef78428017a966b54f3d9522745c7e7e",
-    "tests/unit/test_example_shortcuts.gd": "0c2396cc579298fd8a7b2d06770605a52b343ec45d0a8ad382a3efc2ba6c8ee6",
-    "tests/unit/test_online_example.gd": "d44bba2e37de77a3be33f2e2b89b9b8b9d65849c4221dbf77aeb098a79957dea",
-    "tests/unit/test_replay_viewer.gd": "c37a5135686841034e8797a9560567a3fe5ea37aef4bb335758bc6c83f62aac5",
-    "tests/unit/test_replay_viewer_prefix.gd": "91522f8602503ac28d080fff29590d3e775fc4623eb3317116b23404c99db613",
+    "examples/online/replay_scene.gd": "23a7e88aa6665674ac1d8d7cf41c1bde154d12619f753cdd53f8dd0c6521cdc0",
+    "tests/oracle/p2p_trace.gd": "739ed9d10b8cb3e811b6c23554d70ad0d942610d86e445b663fc9f8e585c8706",
+    "tests/oracle/replay_session_trace.gd": "676ccbf06f99061bb5220a4a266860474498191b4aaf4e159c09c5fc396cd20b",
+    "tests/runner/abort_supervisor.gd": "74e6782d05678b241e65ce54c49fbf929296bb56e9167e65a2b715a1e9d5e959",
+    "tests/runner/run_tests.gd": "c8c46b7426841def23c9f1e7ed03487223a837216bee847866832737cc586996",
+    "tests/unit/test_diagnostic_viewer.gd": "49edb3537281ac017e88601d547709d12b802aa71053a682b72c5a85d2919d56",
+    "tests/unit/test_example_scene_exit.gd": "512a95fd751c9174814b22c0312412fb1a0804c35a21dda9d1d77ddd430047a2",
+    "tests/unit/test_example_shortcuts.gd": "92e579a629554a03f0558ee8d039a76eec00f9d8f9dffd93a8cc5b2104e9f8fc",
+    "tests/unit/test_online_example.gd": "150c57f60f170be67d602b795223ccc3c3f3cd823698fb215670c0acba9affbf",
+    "tests/unit/test_replay_viewer.gd": "3b425ef7f9fa90a4f5983c6a7af26de25368e6101756bcef3b9a7279301c4df5",
+    "tests/unit/test_replay_viewer_prefix.gd": "cd497a9b70b1d1a7a27fd13d15d84472591760523e4c7ffa3a2f6fd2725fef3b",
 }
 # These host programs run in distinct entry points. Keep launcher imports, setup, workflow, pins and unknown files broad.
 REFERENCE_TOOLS = {

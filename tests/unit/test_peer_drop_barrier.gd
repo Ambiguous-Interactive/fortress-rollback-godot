@@ -39,7 +39,7 @@ func cases() -> PackedStringArray:
 			"skewed_roster_proposal_is_refused",
 			"replayed_operation_is_refused",
 			"journal_evicts_departed_members",
-			"foreign_roster_commit_replay"
+			"foreign_roster_commit_replay",
 		]
 	)
 
@@ -111,8 +111,14 @@ func _sample(player: int, frame: int) -> PackedByteArray:
 
 ## Peers with the lifecycle enabled, so a silent peer is detected by the timeout.
 func _build(
-	context: RefCounted, behavior: int, window: int = 8, count: int = 3, timeouts: Array[int] = [], barrier_timeout_us: int = 250000,
-	replay_frames: int = 64, snapshot_bytes: int = 32
+	context: RefCounted,
+	behavior: int,
+	window: int = 8,
+	count: int = 3,
+	timeouts: Array[int] = [],
+	barrier_timeout_us: int = 250000,
+	replay_frames: int = 64,
+	snapshot_bytes: int = 32,
 ) -> Dictionary:
 	var peers: Array[Peer] = []
 	var games: Array[RefCounted] = []
@@ -169,7 +175,7 @@ func _build(
 		tokens.append(peer_tokens)
 	for index: int in range(peers.size()):
 		context.equal(peers[index].begin(0, tokens[index]), I.Code.OK, "begin mesh")
-	var mesh: Dictionary = {"peers": peers, "games": games, "now": 0, "cuts": {}, "unconfirmed": 0, "reasons": [], "count": count}
+	var mesh: Dictionary = { "peers": peers, "games": games, "now": 0, "cuts": { }, "unconfirmed": 0, "reasons": [], "count": count }
 	for iteration: int in range(6):
 		_deliver(context, mesh, _drain(mesh))
 	return mesh
@@ -188,7 +194,7 @@ func _drain(mesh: Dictionary) -> Array[Dictionary]:
 	for source: int in range(mesh.peers.size()):
 		for packet: Peer.Packet in mesh.peers[source].drain_outbox():
 			var decoded: T.Result = Codec.decode(packet.bytes, _limits(mesh.count))
-			result.append({"from": source, "to": packet.to[0] - 1, "bytes": packet.bytes})
+			result.append({ "from": source, "to": packet.to[0] - 1, "bytes": packet.bytes })
 		mesh.peers[source].drain_transitions()
 		for event: Dictionary in mesh.peers[source].drain_events():
 			if event.kind == "peer_dropped":
@@ -197,7 +203,7 @@ func _drain(mesh: Dictionary) -> Array[Dictionary]:
 				mesh.unconfirmed += 1
 				mesh.reasons.append(event.reason)
 				if mesh.has("drop_failures"):
-					mesh.drop_failures.append({"peer": source, "target": event.peer.hex_encode(), "reason": event.reason, "at_us": mesh.now})
+					mesh.drop_failures.append({ "peer": source, "target": event.peer.hex_encode(), "reason": event.reason, "at_us": mesh.now })
 	return result
 
 
@@ -259,7 +265,7 @@ func _detect(
 	deliver_acks: bool = true,
 	alterations: Array[Dictionary] = [],
 	injections: Array[Dictionary] = [],
-	terminated: bool = false
+	terminated: bool = false,
 ) -> void:
 	var waited: int = 0
 	var pending: Array[Dictionary] = injections.duplicate()
@@ -303,7 +309,7 @@ func _alter(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary], a
 	var result: Array[Dictionary] = []
 	for packet: Dictionary in packets:
 		var decoded: T.Result = Codec.decode(packet.bytes, _limits(mesh.count))
-		var matched: Dictionary = {}
+		var matched: Dictionary = { }
 		if decoded.code == T.Code.OK and decoded.message.kind == T.Kind.DROP_BARRIER:
 			for alteration: Dictionary in alterations:
 				if int(alteration["phase"]) == decoded.message.phase and int(alteration["stage"]) == decoded.message.stage:
@@ -316,7 +322,7 @@ func _alter(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary], a
 			decoded.message.set(field, matched["fields"][field])
 		var encoded: T.Result = Codec.encode(decoded.message, _limits(mesh.count))
 		context.equal(encoded.code, T.Code.OK, "encode the altered barrier")
-		var altered: Dictionary = {"from": packet.from, "to": packet.to, "bytes": encoded.bytes}
+		var altered: Dictionary = { "from": packet.from, "to": packet.to, "bytes": encoded.bytes }
 		if bool(matched.get("replace", false)):
 			result.append(altered)
 		else:
@@ -377,13 +383,13 @@ func _cuts(mesh: Dictionary, survivors: Array[int]) -> Array[int]:
 
 ## The input rows the game actually simulated, keyed by frame.
 func _rows(game: RefCounted) -> Dictionary:
-	var result: Dictionary = {}
+	var result: Dictionary = { }
 	for request: Dictionary in game.requests:
 		if request.kind != "advance":
 			continue
 		var row: Array = []
 		for input: Dictionary in request.inputs:
-			row.append({"bytes": input.bytes, "status": input.status})
+			row.append({ "bytes": input.bytes, "status": input.status })
 		result[request.frame] = row
 	return result
 
@@ -485,14 +491,7 @@ func _deliver_partition(context: RefCounted, mesh: Dictionary, components: Array
 
 ## The first and third peers keep their link while the link between the first
 ## and second survivor is cut, so each of them times the other out alone.
-func _split(
-	context: RefCounted,
-	mesh: Dictionary,
-	elapsed: int,
-	alterations: Array[Dictionary] = [],
-	injections: Array[Dictionary] = [],
-	components: Array = [[0, 2]]
-) -> void:
+func _split(context: RefCounted, mesh: Dictionary, elapsed: int, alterations: Array[Dictionary] = [], injections: Array[Dictionary] = [], components: Array = [[0, 2]]) -> void:
 	var waited: int = 0
 	var pending: Array[Dictionary] = injections.duplicate()
 	while waited < elapsed:
@@ -625,7 +624,7 @@ func _witnessed_death_commits(context: RefCounted) -> void:
 	var mesh: Dictionary = _build(context, L.Disconnect.CONTINUE)
 	_play(context, mesh, 6, true)
 	_leave(context, mesh, 2)
-	var wire_flags: Dictionary = {}
+	var wire_flags: Dictionary = { }
 	var waited: int = 0
 	while waited < 600000 and not (mesh.cuts.has(0) and mesh.cuts.has(1)):
 		mesh.now += 1000
@@ -702,8 +701,8 @@ func _false_witness_fails_closed(context: RefCounted) -> void:
 	var mesh: Dictionary = _split_build(context)
 	_play(context, mesh, 6, true)
 	var alterations: Array[Dictionary] = [
-		{"phase": 2, "stage": 1, "fields": {"witnessed": 0}, "replace": true},
-		{"phase": 2, "stage": 2, "fields": {"witnessed": 0}, "replace": true},
+		{ "phase": 2, "stage": 1, "fields": { "witnessed": 0 }, "replace": true },
+		{ "phase": 2, "stage": 2, "fields": { "witnessed": 0 }, "replace": true },
 	]
 	_split(context, mesh, 700000, alterations)
 	context.equal(mesh.cuts.is_empty(), true, "an unwitnessed certificate freezes no slot")
@@ -719,9 +718,7 @@ func _false_witness_fails_closed(context: RefCounted) -> void:
 func _mismatched_attestation_aborts(context: RefCounted) -> void:
 	var mesh: Dictionary = _split_build(context)
 	_play(context, mesh, 6, true)
-	var alterations: Array[Dictionary] = [
-		{"phase": 2, "stage": 1, "fields": {"witnessed": 0}, "replace": true},
-	]
+	var alterations: Array[Dictionary] = [{ "phase": 2, "stage": 1, "fields": { "witnessed": 0 }, "replace": true }]
 	_split(context, mesh, 700000, alterations)
 	context.equal(mesh.cuts.is_empty(), true, "a conflicting attestation freezes no slot")
 	context.equal(mesh.reasons.has("conflicting_history"), true, "the survivors report the conflicting attestation")
@@ -747,7 +744,7 @@ func _unreported_window_certificate_is_refused(context: RefCounted) -> void:
 	# The third peer is still linked to the isolated second peer, so it has
 	# observed no departure when the forged certificate arrives; it has not
 	# reported its own window to the coordinator either.
-	var injections: Array[Dictionary] = [{"to": 0, "from": 2, "fields": _forged_ready_fields.bind(mesh)}]
+	var injections: Array[Dictionary] = [{ "to": 0, "from": 2, "fields": _forged_ready_fields.bind(mesh) }]
 	_split(context, mesh, 358000, [], injections)
 	var barrier: Variant = _barrier(mesh, 1)
 	context.equal(int(barrier.certificates.size()), 0, "the forged certificate is not counted")
@@ -788,8 +785,8 @@ func _goodbye_certificate_keeps_the_explicit_path(context: RefCounted) -> void:
 	context.equal(mesh.peers[2].close(mesh.now, 7), I.Code.OK, "the departing peer says goodbye")
 	_deliver(context, mesh, _drain(mesh), true)
 	var alterations: Array[Dictionary] = [
-		{"phase": 2, "stage": 1, "fields": {"witnessed": 0}, "replace": true},
-		{"phase": 2, "stage": 2, "fields": {"witnessed": 0}, "replace": true},
+		{ "phase": 2, "stage": 1, "fields": { "witnessed": 0 }, "replace": true },
+		{ "phase": 2, "stage": 2, "fields": { "witnessed": 0 }, "replace": true },
 	]
 	_detect(context, mesh, [0, 1], 600000, true, alterations, [], true)
 	var cuts: Array[int] = _cuts(mesh, [0, 1])
@@ -937,7 +934,7 @@ func _conflicting_certificate(context: RefCounted) -> void:
 	_play(context, mesh, 6, true)
 	_leave(context, mesh, 2)
 	# The certificate of one survivor names another value.
-	_detect(context, mesh, [0, 1], 600000, true, [{"phase": 2, "stage": 2, "fields": {"cut_digest": 1}, "replace": true}], [], true)
+	_detect(context, mesh, [0, 1], 600000, true, [{ "phase": 2, "stage": 2, "fields": { "cut_digest": 1 }, "replace": true }], [], true)
 	context.equal(mesh.reasons.has("conflicting_history"), true, "the survivors report the conflicting history")
 	for survivor: int in [0, 1]:
 		context.equal(mesh.peers[survivor].status().lifecycle, Types.Lifecycle.TERMINATED, "the match ends instead of freezing divergent values")
@@ -1014,17 +1011,17 @@ func _stale_messages(context: RefCounted) -> void:
 	_leave(context, mesh, 2)
 	var injections: Array[Dictionary] = [
 		# A stale operation.
-		{"to": 1, "from": 0, "fields": _stale_operation_fields.bind(mesh)},
+		{ "to": 1, "from": 0, "fields": _stale_operation_fields.bind(mesh) },
 		# A prepare of another connected era.
-		{"to": 1, "from": 0, "fields": _other_era_fields.bind(mesh)},
+		{ "to": 1, "from": 0, "fields": _other_era_fields.bind(mesh) },
 		# A prepare of another target set.
-		{"to": 1, "from": 0, "fields": _other_target_fields.bind(mesh)},
+		{ "to": 1, "from": 0, "fields": _other_target_fields.bind(mesh) },
 		# A proposal from a survivor that does not own the lowest surviving slot.
-		{"to": 0, "from": 1, "fields": _foreign_proposal_fields.bind(mesh)},
+		{ "to": 0, "from": 1, "fields": _foreign_proposal_fields.bind(mesh) },
 		# A commit without a certificate.
-		{"to": 1, "from": 0, "fields": _uncertified_commit_fields.bind(mesh)},
+		{ "to": 1, "from": 0, "fields": _uncertified_commit_fields.bind(mesh) },
 	]
-	_detect(context, mesh, [0, 1], 600000, true, [{"phase": 2, "stage": 2, "fields": {"cut_digest": 7}, "replace": false}], injections)
+	_detect(context, mesh, [0, 1], 600000, true, [{ "phase": 2, "stage": 2, "fields": { "cut_digest": 7 }, "replace": false }], injections)
 	var cuts: Array[int] = _cuts(mesh, [0, 1])
 	context.equal(cuts[0] >= 0, true, "the first survivor publishes the drop")
 	context.equal(cuts[1], cuts[0], "both survivors freeze the same frame")
@@ -1077,9 +1074,7 @@ func _skewed_roster_proposal_is_refused(context: RefCounted) -> void:
 	var mesh: Dictionary = _build(context, L.Disconnect.CONTINUE)
 	_play(context, mesh, 6, true)
 	_leave(context, mesh, 2)
-	var injections: Array[Dictionary] = [
-		{"to": 1, "from": 0, "fields": _skewed_roster_fields.bind(mesh)},
-	]
+	var injections: Array[Dictionary] = [{ "to": 1, "from": 0, "fields": _skewed_roster_fields.bind(mesh) }]
 	_detect(context, mesh, [0, 1], 600000, true, [], injections)
 	var cuts: Array[int] = _cuts(mesh, [0, 1])
 	context.equal(cuts[0] >= 0, true, "the genuine proposal still completes the drop")
@@ -1091,7 +1086,7 @@ func _skewed_roster_proposal_is_refused(context: RefCounted) -> void:
 
 ## The identity fields of the closed operation, addressed to the departed target.
 func _closed_operation_event(mesh: Dictionary, fields: Dictionary) -> Dictionary:
-	var event: Dictionary = {}
+	var event: Dictionary = { }
 	for field: String in ["operation", "target_set_digest", "coordinator", "coordinator_generation"]:
 		event[field] = _identity_fields(mesh)[field]
 	for field: String in fields:
@@ -1113,23 +1108,11 @@ func _replayed_operation_is_refused(context: RefCounted) -> void:
 		context.equal(mesh.peers[survivor].status().lifecycle, Types.Lifecycle.TERMINATED, "the operation closed without a certificate")
 	var follower: Variant = mesh.peers[1]._drops.barrier(_id(2).hex_encode())
 	# A replayed value chunk of the closed operation.
-	var value: Dictionary = _closed_operation_event(mesh, {
-		"phase": 3,
-		"stage": 0,
-		"chunk_index": 0,
-		"chunk_count": 1,
-		"bytes": PackedByteArray([1, 2, 3]),
-	})
+	var value: Dictionary = _closed_operation_event(mesh, { "phase": 3, "stage": 0, "chunk_index": 0, "chunk_count": 1, "bytes": PackedByteArray([1, 2, 3]) })
 	mesh.peers[1]._drops.received(mesh.peers[1], 0, value)
 	context.equal(int(follower.chunks.size()), 0, "the replayed value of the closed operation is refused")
 	# A replayed donor plan of the closed operation.
-	var plan: Dictionary = _closed_operation_event(mesh, {
-		"phase": 1,
-		"stage": 5,
-		"cut": 12,
-		"bound": 0,
-		"bytes": PackedByteArray([0, 16, 0]),
-	})
+	var plan: Dictionary = _closed_operation_event(mesh, { "phase": 1, "stage": 5, "cut": 12, "bound": 0, "bytes": PackedByteArray([0, 16, 0]) })
 	mesh.peers[1]._drops.received(mesh.peers[1], 0, plan)
 	context.equal(int(follower.history.first), -1, "the replayed plan of the closed operation is refused")
 
@@ -1178,12 +1161,12 @@ func _foreign_roster_commit_replay(context: RefCounted) -> void:
 	base["cut_digest"] = int(follower.digest)
 	base["slots"] = _identity_fields(mesh)["data"]
 	base["participants_digest"] = int(mesh.peers[1]._drops.live_roster_digest(mesh.peers[1]))
-	var before: int = int(follower.sent_to.get(0, {}).get("at", -1))
+	var before: int = int(follower.sent_to.get(0, { }).get("at", -1))
 	var foreign: Dictionary = base.duplicate()
 	foreign["participants_digest"] = int(base["participants_digest"]) + 1
 	mesh.peers[1]._drops.received(mesh.peers[1], 0, foreign)
-	context.equal(int(follower.sent_to.get(0, {}).get("at", -1)), before, "a foreign-roster commit replay emits no acknowledgement")
+	context.equal(int(follower.sent_to.get(0, { }).get("at", -1)), before, "a foreign-roster commit replay emits no acknowledgement")
 	mesh.now += 2000
 	mesh.peers[1]._drops.received(mesh.peers[1], 0, base.duplicate())
-	context.equal(int(follower.sent_to.get(0, {}).get("at", -1)) != before, true, "the honest replay still re-acknowledges")
+	context.equal(int(follower.sent_to.get(0, { }).get("at", -1)) != before, true, "the honest replay still re-acknowledges")
 	context.equal(mesh.peers[0].status().lifecycle, Types.Lifecycle.RUNNING, "the replays disturb no agreement")

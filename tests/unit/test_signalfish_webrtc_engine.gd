@@ -47,11 +47,11 @@ func _wrapper(context: RefCounted, name: String) -> void:
 	var inner: Inner = Inner.new()
 	var wrapper: WebRTCPeerConnectionExtension = Connection.new(inner)
 	if name == "channel_options":
-		var config: Dictionary = {"id": 3, "negotiated": true, "ordered": false, "maxPacketLifetime": 1}
+		var config: Dictionary = { "id": 3, "negotiated": true, "ordered": false, "maxPacketLifetime": 1 }
 		wrapper.create_data_channel("unreliable", config)
-		context.equal(inner.config, {"id": 3, "negotiated": true, "ordered": false, "maxPacketLifetime": 1, "maxPacketLifeTime": 1}, "browser standard lifetime spelling added")
+		context.equal(inner.config, { "id": 3, "negotiated": true, "ordered": false, "maxPacketLifetime": 1, "maxPacketLifeTime": 1 }, "browser standard lifetime spelling added")
 		context.equal(config.has("maxPacketLifeTime"), false, "SDK configuration never mutated")
-		wrapper.create_data_channel("reliable", {"id": 1, "ordered": true})
+		wrapper.create_data_channel("reliable", { "id": 1, "ordered": true })
 		context.equal(inner.config.has("maxPacketLifeTime"), false, "reliable channel retains policy")
 	else:
 		var sink: Sink = Sink.new()
@@ -64,7 +64,7 @@ func _wrapper(context: RefCounted, name: String) -> void:
 		inner.session_description_created.emit("offer", "owned-sdp")
 		inner.ice_candidate_created.emit("mid", 2, "owned-ice")
 		context.equal(sink.values, ["offer", "owned-sdp", "mid", 2, "owned-ice"], "engine events forwarded exactly")
-		context.equal(wrapper.initialize({"iceServers": []}), OK, "initialize delegated")
+		context.equal(wrapper.initialize({ "iceServers": [] }), OK, "initialize delegated")
 		context.equal(wrapper.poll(), ERR_BUSY, "delegate poll failure preserved")
 		context.equal(wrapper.add_ice_candidate("mid", 2, "ice"), ERR_INVALID_DATA, "candidate error preserved")
 		wrapper.close()
@@ -76,14 +76,14 @@ func _initialize_lifetime(context: RefCounted) -> void:
 		var inner: Inner = Inner.new()
 		inner.initialize_code = first_code
 		var wrapper: WebRTCPeerConnectionExtension = Connection.new(inner)
-		context.equal(wrapper.initialize({}), first_code, "initial native result preserved")
+		context.equal(wrapper.initialize({ }), first_code, "initial native result preserved")
 		context.equal(inner.live_connections, 1 if first_code == OK else 0, "initial setup closes implicit browser handle")
-		context.equal(wrapper.initialize({}), ERR_ALREADY_IN_USE, "reinitialization requires a fresh wrapper")
+		context.equal(wrapper.initialize({ }), ERR_ALREADY_IN_USE, "reinitialization requires a fresh wrapper")
 		context.equal(inner.live_connections, 0, "refused reinitialization closes old native lifetime")
 		context.equal(
 			inner.operations,
 			["close", "initialize", "close"] if first_code == OK else ["close", "initialize", "close", "close"],
-			"failed setup and refused reuse close their native resources"
+			"failed setup and refused reuse close their native resources",
 		)
 
 
@@ -125,12 +125,12 @@ func _candidate_media_ids(context: RefCounted) -> void:
 		"x".repeat(65537),
 		sdp.replace("data_7", "x".repeat(257)),
 		sdp.replace("data_7", "contains space"),
-		many + "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\na=mid:media_64\n"
+		many + "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\na=mid:media_64\n",
 	]:
 		wrapper.set_remote_description("offer", invalid)
 		context.equal(wrapper.add_ice_candidate("", 0, "invalid"), ERR_INVALID_PARAMETER, "ambiguous or oversized mapping refused")
 	wrapper.set_remote_description("offer", sdp)
-	wrapper.initialize({})
+	wrapper.initialize({ })
 	context.equal(wrapper.add_ice_candidate("", 0, "stale"), ERR_INVALID_PARAMETER, "initialize fences old media IDs")
 	wrapper.set_remote_description("offer", sdp)
 	wrapper.close()
@@ -150,7 +150,7 @@ func _description_reentry(context: RefCounted) -> void:
 				if action == "close":
 					active.close()
 				elif action == "initialize":
-					context.equal(active.initialize({}), OK, "reentrant initialize succeeds")
+					context.equal(active.initialize({ }), OK, "reentrant initialize succeeds")
 				else:
 					inner.description_code = ERR_INVALID_DATA if action == "nested_failure" else OK
 					context.equal(active.set_remote_description("answer", sdp.replace("obsolete", "replacement")), inner.description_code, "nested native result preserved")
@@ -166,7 +166,7 @@ func _description_reentry(context: RefCounted) -> void:
 				context.equal(
 					wrapper.add_ice_candidate("", 0, "stale"),
 					ERR_UNCONFIGURED if action == "close" else ERR_INVALID_PARAMETER,
-					"lifecycle and rejected nested SDP keep mapping cleared"
+					"lifecycle and rejected nested SDP keep mapping cleared",
 				)
 
 
@@ -179,7 +179,7 @@ func _delayed_callbacks(context: RefCounted) -> void:
 		wrapper.session_description_created.connect(sink.description)
 		wrapper.ice_candidate_created.connect(sink.candidate)
 		wrapper.data_channel_received.connect(sink.channel)
-		context.equal(wrapper.initialize({}), OK, "initial connection lifetime starts")
+		context.equal(wrapper.initialize({ }), OK, "initial connection lifetime starts")
 		var channel: WebRTCDataChannelExtension = WebRTCDataChannelExtension.new()
 		inner.session_description_created.emit("offer", "current")
 		context.equal(sink.values, ["offer", "current"], "active connection forwards current SDP")
@@ -187,7 +187,7 @@ func _delayed_callbacks(context: RefCounted) -> void:
 		if transition == "close":
 			wrapper.close()
 		else:
-			context.equal(wrapper.initialize({}), ERR_ALREADY_IN_USE, "replacement requires a fresh native wrapper")
+			context.equal(wrapper.initialize({ }), ERR_ALREADY_IN_USE, "replacement requires a fresh native wrapper")
 		inner.session_description_created.emit("answer", "obsolete")
 		inner.ice_candidate_created.emit("old-mid", 0, "obsolete")
 		inner.data_channel_received.emit(channel)
@@ -197,7 +197,7 @@ func _delayed_callbacks(context: RefCounted) -> void:
 		context.equal(wrapper.set_remote_description("answer", "obsolete"), ERR_UNCONFIGURED, "ended lifetime refuses delayed signaling")
 		var fresh_inner: Inner = Inner.new()
 		var fresh: WebRTCPeerConnectionExtension = Connection.new(fresh_inner)
-		context.equal(fresh.initialize({}), OK, "fresh wrapper starts replacement lifetime")
+		context.equal(fresh.initialize({ }), OK, "fresh wrapper starts replacement lifetime")
 		fresh.session_description_created.connect(sink.description)
 		fresh.ice_candidate_created.connect(sink.candidate)
 		fresh.data_channel_received.connect(sink.channel)
@@ -223,12 +223,12 @@ func _initialize_reentry(context: RefCounted) -> void:
 				if action == "close":
 					active.close()
 				else:
-					nested.append(active.initialize({}))
+					nested.append(active.initialize({ }))
 			if stage == "close":
 				inner.on_close = callback
 			else:
 				inner.on_initialize = callback
-			context.equal(wrapper.initialize({}), ERR_UNAVAILABLE, "callback prevents obsolete outer initialization: " + stage)
+			context.equal(wrapper.initialize({ }), ERR_UNAVAILABLE, "callback prevents obsolete outer initialization: " + stage)
 			context.equal(inner.live_connections, 0, "callback closes native lifetime: " + stage)
 			if stage == "close":
 				context.equal(inner.operations, ["close", "close"], "obsolete initialization never reaches native setup")
@@ -242,6 +242,7 @@ class PublicMesh:
 	extends RefCounted
 	var transport: WebRTCMultiplayerPeer = WebRTCMultiplayerPeer.new()
 
+
 	func get_multiplayer_peer() -> Object:
 		return transport
 
@@ -252,11 +253,14 @@ class Sink:
 	var values: Array[Variant] = []
 	var received_channel: WebRTCDataChannel = null
 
+
 	func channel(value: WebRTCDataChannel) -> void:
 		received_channel = value
 
+
 	func description(kind: String, sdp: String) -> void:
 		values.append_array([kind, sdp])
+
 
 	func candidate(mid: String, index: int, ice: String) -> void:
 		values.append_array([mid, index, ice])
@@ -264,7 +268,7 @@ class Sink:
 
 class Inner:
 	extends WebRTCPeerConnectionExtension
-	var config: Dictionary = {}
+	var config: Dictionary = { }
 	var closed: bool = false
 	var operations: Array[String] = []
 	var live_connections: int = 1
@@ -276,6 +280,7 @@ class Inner:
 	# Variant records the public candidate tuple string, index, string.
 	var candidate_values: Array[Variant] = []
 
+
 	func _initialize(_config: Dictionary) -> Error:
 		operations.append("initialize")
 		if initialize_code == OK:
@@ -286,12 +291,15 @@ class Inner:
 			callback.call()
 		return initialize_code
 
+
 	func _create_data_channel(_label: String, options: Dictionary) -> WebRTCDataChannel:
 		config = options.duplicate(true)
 		return null
 
+
 	func _poll() -> Error:
 		return ERR_BUSY
+
 
 	func _set_remote_description(_kind: String, _sdp: String) -> Error:
 		var code: Error = description_code
@@ -300,9 +308,11 @@ class Inner:
 			session_description_created.emit("answer", "synchronous-native-answer")
 		return code
 
+
 	func _add_ice_candidate(mid: String, index: int, candidate: String) -> Error:
 		candidate_values = [mid, index, candidate]
 		return ERR_INVALID_DATA
+
 
 	func _close() -> void:
 		var callback: Callable = on_close

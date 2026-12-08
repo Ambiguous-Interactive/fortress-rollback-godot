@@ -13,7 +13,7 @@ func _init(players: int, input_width: int = 4) -> void:
 
 
 func _record(kind: String, frame: int, inputs: Array[Dictionary]) -> void:
-	requests.append({"kind": kind, "frame": frame, "inputs": inputs, "state_bytes": game.bytes().hex_encode(), "checksum": game.checksum()})
+	requests.append({ "kind": kind, "frame": frame, "inputs": inputs, "state_bytes": game.bytes().hex_encode(), "checksum": game.checksum() })
 
 
 func save_state(frame: int, writer: RefCounted) -> Driver.SaveResult:
@@ -42,7 +42,7 @@ func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		if input.code != Types.Code.OK or input.status not in [Queue.Status.CONFIRMED, Queue.Status.PREDICTED, Queue.Status.DISCONNECTED] or input.bytes.size() != game.width:
 			return false
 		var status: String = "confirmed" if input.status == Queue.Status.CONFIRMED else ("predicted" if input.status == Queue.Status.PREDICTED else "disconnected")
-		traced.append({"player": player, "bytes": input.bytes.hex_encode(), "status": status})
+		traced.append({ "player": player, "bytes": input.bytes.hex_encode(), "status": status })
 	if not game.advance(traced).is_empty():
 		return false
 	_record("advance", frame, traced)

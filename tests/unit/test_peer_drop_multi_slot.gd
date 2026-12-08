@@ -2,10 +2,7 @@ extends "res://tests/unit/test_peer_drop_barrier.gd"
 
 const Drop = preload("res://addons/fortress_rollback/core/peer_drop_barrier.gd")
 const Reference = preload("res://tests/oracle/reference_game.gd")
-const LAYOUTS: Dictionary = {
-	"interleaved_slots": [0, 1, 2, 0, 1, 2],
-	"reversed_slot_ownership": [2, 1, 0, 2, 1, 0],
-}
+const LAYOUTS: Dictionary = { "interleaved_slots": [0, 1, 2, 0, 1, 2], "reversed_slot_ownership": [2, 1, 0, 2, 1, 0] }
 
 
 func cases() -> PackedStringArray:
@@ -33,7 +30,8 @@ func _last_survivor(context: RefCounted, missing_slot: bool) -> void:
 			var advanced: bool = false
 			for slot: int in owners.size():
 				if owners[slot] == 1 and not advanced:
-					context.equal(mesh.peers[0]._core.receive_input(slot, 6, _sample(slot, 6)).code, Types.Code.OK, "one target slot accepts an extra actual row through the core API")
+					var received_code: int = mesh.peers[0]._core.receive_input(slot, 6, _sample(slot, 6)).code
+					context.equal(received_code, Types.Code.OK, "one target slot accepts an extra actual row through the core API")
 					advanced = true
 			_detect(context, mesh, [0], 600000, true, [], [], true)
 			for slot: int in owners.size():
@@ -58,7 +56,7 @@ func _last_survivor(context: RefCounted, missing_slot: bool) -> void:
 		context.equal(mesh.unconfirmed, 0, "complete local multi-handle history keeps the final survivor running")
 		_play(context, mesh, 12, true, [0], 1)
 		var reference: RefCounted = Reference.new(owners.size(), 2)
-		var states: Dictionary = {}
+		var states: Dictionary = { }
 		for request: Dictionary in mesh.games[0].requests:
 			if request.kind == "advance":
 				states[request.frame] = request.state_bytes
@@ -67,7 +65,7 @@ func _last_survivor(context: RefCounted, missing_slot: bool) -> void:
 			for slot: int in owners.size():
 				var cut: int = first_cut if owners[slot] == 2 else expected_cut
 				var frozen: bool = owners[slot] != 0 and frame > cut
-				row.append({"player": slot, "bytes": _sample(slot, cut if frozen else frame).hex_encode(), "status": "disconnected" if frozen else "confirmed"})
+				row.append({ "player": slot, "bytes": _sample(slot, cut if frozen else frame).hex_encode(), "status": "disconnected" if frozen else "confirmed" })
 			context.equal(reference.advance(row), "", "the original six-player input history advances independently")
 			context.equal(states.get(frame, ""), reference.bytes().hex_encode(), "the final survivor preserves the complete original multi-handle history")
 
@@ -131,17 +129,17 @@ func _multi_slot(context: RefCounted, owners: Array) -> void:
 
 func _compare_original_history(context: RefCounted, mesh: Dictionary, owners: Array, cut: int, shared: int) -> void:
 	var reference: RefCounted = Reference.new(owners.size(), 2)
-	var states: Dictionary = {}
+	var states: Dictionary = { }
 	for frame: int in range(shared):
 		var row: Array[Dictionary] = []
 		for slot: int in range(owners.size()):
 			var frozen: bool = owners[slot] == 2 and frame > cut
-			row.append({"player": slot, "bytes": _sample(slot, cut if frozen else frame).hex_encode(), "status": "disconnected" if frozen else "confirmed"})
+			row.append({ "player": slot, "bytes": _sample(slot, cut if frozen else frame).hex_encode(), "status": "disconnected" if frozen else "confirmed" })
 		context.equal(reference.advance(row), "", "the independent original-input history advances")
 		states[frame] = reference.bytes().hex_encode()
 	for survivor: int in [0, 1]:
 		var rows: Dictionary = _rows(mesh.games[survivor])
-		var actual_states: Dictionary = {}
+		var actual_states: Dictionary = { }
 		for request: Dictionary in mesh.games[survivor].requests:
 			if request.kind == "advance":
 				actual_states[request.frame] = request.state_bytes
@@ -171,8 +169,8 @@ func _drain(mesh: Dictionary) -> Array[Dictionary]:
 		for packet: Peer.Packet in mesh.peers[source].drain_outbox():
 			var decoded: T.Result = Codec.decode(packet.bytes, _limits(mesh.count))
 			if decoded.code == T.Code.OK and decoded.message.kind == T.Kind.DROP_BARRIER:
-				mesh.barrier_packets.append({"from": source, "to": packet.to[0] - 1, "message": decoded.message})
-			result.append({"from": source, "to": packet.to[0] - 1, "bytes": packet.bytes})
+				mesh.barrier_packets.append({ "from": source, "to": packet.to[0] - 1, "message": decoded.message })
+			result.append({ "from": source, "to": packet.to[0] - 1, "bytes": packet.bytes })
 		mesh.peers[source].drain_transitions()
 		for event: Dictionary in mesh.peers[source].drain_events():
 			if event.kind == "peer_dropped":
@@ -246,13 +244,13 @@ func _build_layout(context: RefCounted, owners: Array) -> Dictionary:
 		"peers": peers,
 		"games": games,
 		"now": 0,
-		"cuts": {},
+		"cuts": { },
 		"unconfirmed": 0,
 		"reasons": [],
 		"count": owners.size(),
 		"owners": owners,
 		"barrier_packets": [],
-		"drop_events": {},
+		"drop_events": { },
 	}
 	for iteration: int in range(6):
 		_deliver(context, mesh, _drain(mesh))

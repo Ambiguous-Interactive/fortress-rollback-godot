@@ -17,24 +17,29 @@ class CancelClient:
 	var closes: int = 0
 	var leave_stage: String = ""
 
+
 	func poll() -> void:
 		polls += 1
 		if armed:
 			armed = false
 			left.emit()
 
+
 	func close(_code: int, _reason: String) -> Error:
 		closes += 1
 		left.emit()
 		return OK
 
+
 	func get_players() -> Array[RefCounted]:
 		return [RoomPlayer.new(Fixture.U), RoomPlayer.new(Fixture.V)]
+
 
 	func set_ready() -> Error:
 		if leave_stage == "ready":
 			left.emit()
 		return OK
+
 
 	func start_game() -> Error:
 		left.emit()
@@ -44,6 +49,7 @@ class CancelClient:
 class RoomPlayer:
 	extends RefCounted
 	var id: String
+
 
 	func _init(uuid: String) -> void:
 		id = uuid
@@ -56,10 +62,12 @@ class RoomMatch:
 	var leave_on_start: bool = false
 	var starts: int = 0
 
+
 	func freeze(_client: Object, _mesh: Object, _roster: PackedStringArray, _incarnation: PackedByteArray) -> Error:
 		if leave_on_freeze:
 			owner.get_ref().disconnect_room()
 		return OK
+
 
 	func start_transport(_client: Object, _mesh: Object, _config: Object, _info: Object, _now_us: int) -> Error:
 		starts += 1
@@ -73,11 +81,12 @@ class StartupAdapter:
 	var owner: WeakRef
 	var armed: bool = false
 
+
 	func status() -> Dictionary:
 		if armed:
 			armed = false
 			owner.get_ref().disconnect_room()
-		return {"route": "mesh"}
+		return { "route": "mesh" }
 
 
 class StartupTransport:
@@ -85,14 +94,16 @@ class StartupTransport:
 	var owner: WeakRef
 	var phase: String
 
+
 	func poll() -> void:
 		if phase == "poll":
 			owner.get_ref().disconnect_room()
 
+
 	func get_peers() -> Dictionary:
 		if phase == "peers":
 			owner.get_ref().disconnect_room()
-		return {2: {"connected": true}}
+		return { 2: { "connected": true } }
 
 
 class StartupMesh:
@@ -100,6 +111,7 @@ class StartupMesh:
 	var controller: WeakRef
 	var phase: String
 	var transport: StartupTransport = StartupTransport.new()
+
 
 	func get_multiplayer_peer() -> Object:
 		if phase == "getter":
@@ -112,10 +124,12 @@ class CancelCoordinator:
 	var owner: WeakRef
 	var boundary: String
 
+
 	func enqueue_batch(_packets: Array[Fixture.Peer.Packet]) -> int:
 		if boundary == "enqueue":
 			owner.get_ref().detach()
 		return Code.OK
+
 
 	func poll(_now_us: int, _factory: Callable = Callable()) -> Result:
 		owner.get_ref().detach()
@@ -127,6 +141,7 @@ class CancelMesh:
 	signal left
 	var armed: bool = false
 	var polls: int = 0
+
 
 	func poll() -> void:
 		polls += 1
@@ -142,6 +157,7 @@ class CancelGame:
 	var canceled_frame: int = -1
 	var calls_after_cancel: int = 0
 
+
 	func cancel(kind: int) -> bool:
 		if canceled_frame >= 0:
 			calls_after_cancel += 1
@@ -152,10 +168,12 @@ class CancelGame:
 		owner.get_ref().detach()
 		return true
 
+
 	func save_state(saved_frame: int, writer: RefCounted) -> Driver.SaveResult:
 		var saved: Driver.SaveResult = super.save_state(saved_frame, writer)
 		cancel(Types.Kind.SAVE)
 		return saved
+
 
 	func simulate_frame(input_frame: int, inputs: Types.FrameInputs) -> bool:
 		var advanced: bool = super.simulate_frame(input_frame, inputs)
@@ -242,7 +260,7 @@ func _match_leave(context: RefCounted, notification: bool) -> void:
 				func(_code: int, _before: int, _after: int) -> void:
 					game.canceled_frame = game.frame
 					target.detach(),
-				CONNECT_ONE_SHOT
+				CONNECT_ONE_SHOT,
 			)
 		else:
 			game.boundary = kind

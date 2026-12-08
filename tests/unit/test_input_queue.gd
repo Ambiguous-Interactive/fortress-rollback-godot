@@ -6,10 +6,22 @@ const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray([
-		"delay", "insertion", "prediction", "prediction_reentry", "repeat_last_after_prune", "ring", "validation", "ownership", "reclaim", "reclaim_delay",
-		"frozen_delay", "released_freeze_cut"
-	])
+	return PackedStringArray(
+		[
+			"delay",
+			"insertion",
+			"prediction",
+			"prediction_reentry",
+			"repeat_last_after_prune",
+			"ring",
+			"validation",
+			"ownership",
+			"reclaim",
+			"reclaim_delay",
+			"frozen_delay",
+			"released_freeze_cut",
+		]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:

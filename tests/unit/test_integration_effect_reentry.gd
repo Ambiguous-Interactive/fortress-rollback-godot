@@ -1,7 +1,5 @@
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 # Value: protects=confirmed effect callbacks preserve their active match; fails_when=effect hooks reenter service or replace owners;
 # why_new=driver guards end before effects run; seam=application Effects.play override
 const Demo = preload("res://examples/integration/demo.gd")
@@ -12,6 +10,7 @@ const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 class CallbackEffects:
 	extends Demo.DemoEffects
 	var callback: Callable
+
 
 	func play(id: int) -> void:
 		if callback.is_valid():
@@ -118,7 +117,7 @@ func _snapshot(demo: Demo) -> Array:
 		demo.loop.session._time,
 		demo.loop.session.received_frames(),
 		demo.loop.game.canonical_bytes(),
-		demo.effects.total_count
+		demo.effects.total_count,
 	]
 
 

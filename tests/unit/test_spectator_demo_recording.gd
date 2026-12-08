@@ -16,6 +16,7 @@ class SaveScene:
 	var exported_bytes: PackedByteArray = PackedByteArray()
 	var export_calls: int = 0
 
+
 	func _export_replay() -> void:
 		export_calls += 1
 		exported_bytes = demo.replay_bytes()
@@ -25,6 +26,7 @@ class SaveScene:
 class FailingSaveGame:
 	extends Game
 	var overflow: bool = false
+
 
 	func save_state(frame: int, writer: RefCounted) -> Driver.SaveResult:
 		var saved: Driver.SaveResult = super.save_state(frame, writer)
@@ -100,7 +102,7 @@ func _capture_guards(context: RefCounted) -> void:
 	demo.driver.step_completed.connect(
 		func(_code: int, _before: int, _after: int) -> void:
 			var target: RefCounted = owner.get_ref()
-			notices.append(target.call("replay_bytes").size())
+			notices.append(target.call("replay_bytes").size()),
 	)
 	var frame: int = demo.game.frame
 	_check(context, demo.call("replay_bytes"), demo.game.canonical_bytes(), frame)
@@ -199,7 +201,9 @@ func _check(context: RefCounted, bytes: PackedByteArray, canonical: PackedByteAr
 		var game: Game = Game.new()
 		var player: Player = Player.new()
 		context.equal(
-			player.configure_expert(recording, Game.SNAPSHOT_BYTES) if expert else player.configure(recording, game, Game.SNAPSHOT_BYTES), Types.Code.OK, "replay configures"
+			player.configure_expert(recording, Game.SNAPSHOT_BYTES) if expert else player.configure(recording, game, Game.SNAPSHOT_BYTES),
+			Types.Code.OK,
+			"replay configures",
 		)
 		for _work: int in frames + 2:
 			var code: int = _dispatch(player, game) if expert else player.step()

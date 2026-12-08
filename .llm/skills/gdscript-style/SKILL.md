@@ -124,17 +124,40 @@ For bounded native file reads, pass the captured checked length to `get_buffer`;
 ## Formatting / Linting
 
 ```sh
-make format-gd FILES="a.gd b.gd"  # rewrite; refuses rewrites that change code structure
-make lint-gd FILES="a.gd b.gd"    # fail on unformatted files or lint findings
+make format-gd  # rewrite; refuses rewrites that change code structure
+make lint-gd    # fail on unformatted files or lint findings
 ```
 
-Without `FILES`, both targets cover every tracked GDScript file. Most files predate
-the formatter, so pass the files you change until the tree is reformatted.
+Both targets cover every tracked GDScript file; `FILES="a.gd b.gd"` limits them.
+The git hook checks staged GDScript without using the network: it skips the
+formatter's checks until the devcontainer setup or `make lint-gd` downloads the
+pinned build. The Gate runs `make lint-gd` and `make compile-gd`, which compiles
+every script under both pinned engines.
 Format-on-save runs the same pinned build with the same settings. The
 `private-access` rule is off: session helpers read their host's state through
 the host argument.
-Suppress one finding with `# gdlint-ignore-next-line <rule>` and a reason.
-gdtoolkit's `# gdlint: disable=` comments have no effect.
+
+The formatter can join a wrapped call into a line over 180 columns, and a hand
+re-wrap does not survive the next format. Store part of the expression in a
+typed local instead.
+
+An inline lambda inside an `if` condition joined with `and`/`or`, or inside a
+conditional expression, formats into code Godot cannot parse, and
+`--verify-structure` does not catch it. Name the lambda in a `Callable` local
+first, and run `make compile-gd` and `make test-godot` after a large rewrite;
+see [gdscript-formatter](../../knowledge/gdscript-formatter.md).
+
+Do not combine `await` with `and`/`or` in one expression. When such a line is
+too long, the formatter writes `await (f() or g())`, which awaits the whole
+condition. Store the awaited value in a typed local, then test the local;
+`make lint-gd` rejects every `await (`. A group Godot needs, as in
+`await (a if c else b)`, goes in a typed local too; await the local.
+
+Suppress a finding with `# gdlint-ignore <rule>` at the end of its line, or
+`# gdlint-ignore-next-line <rule>` above it; separate rules with commas. Give
+the reason in a comment nearby unless the line shows it, as an enum or type
+alias such as `const Code = Types.Code` does. gdtoolkit's `# gdlint: disable=`
+has no effect.
 
 Related: [determinism](../determinism/SKILL.md),
 [rollback-fundamentals](../rollback-fundamentals/SKILL.md).

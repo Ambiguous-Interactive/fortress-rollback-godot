@@ -1,8 +1,6 @@
 class_name FortressDiagnosticPlayer
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 ## Offline canonical-window reproduction through the existing driver game callbacks.
 ## No network, input sampling, command execution, or writes to the captured artifact.
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
@@ -16,7 +14,7 @@ var _game: RefCounted
 var _capacity: int = 0
 var _index: int = 0
 var _reason: int = Types.Code.OK
-var _failure: Dictionary = {}
+var _failure: Dictionary = { }
 var _busy: bool = false
 var _restored: bool = false
 var _validated: int = 0
@@ -43,7 +41,7 @@ func configure(trace: Dictionary, game: RefCounted, max_snapshot_bytes: int, pla
 	_capacity = max_snapshot_bytes
 	_index = 0
 	_reason = Types.Code.OK
-	_failure = {}
+	_failure = { }
 	_restored = false
 	_validated = 0
 	_advanced = 0
@@ -73,7 +71,7 @@ func step() -> int:
 	if code == Types.Code.OK and not row.inputs.is_empty():
 		var inputs: Types.FrameInputs = Types.FrameInputs.new(row.inputs, row.statuses)
 		_active_view = inputs
-		var ok: Variant = _game.simulate_frame(row.frame, inputs)  # Application callback return type is validated at the boundary.
+		var ok: Variant = _game.simulate_frame(row.frame, inputs) # Application callback return type is validated at the boundary.
 		inputs._expire()
 		_active_view = null
 		code = _reason if _reason != Types.Code.OK else (Types.Code.OK if ok is bool and ok else Types.Code.CALLBACK_FAILED)
@@ -83,7 +81,7 @@ func step() -> int:
 	if code != Types.Code.OK:
 		_reason = code
 		if _failure.is_empty():
-			_failure = {"frame": row.frame, "kind": "callback" if code == Types.Code.CALLBACK_FAILED else "snapshot"}
+			_failure = { "frame": row.frame, "kind": "callback" if code == Types.Code.CALLBACK_FAILED else "snapshot" }
 		return code
 	_index += 1
 	return Types.Code.OK
@@ -121,10 +119,10 @@ func _compare(row: Dictionary) -> int:
 		var offset: int = 0
 		while offset < mini(actual.size(), row.state.size()) and actual[offset] == row.state[offset]:
 			offset += 1
-		_failure = {"frame": row.frame, "kind": "state", "byte": offset, "expected_bytes": row.state.size(), "actual_bytes": actual.size()}
+		_failure = { "frame": row.frame, "kind": "state", "byte": offset, "expected_bytes": row.state.size(), "actual_bytes": actual.size() }
 		return Types.Code.DESYNC
 	if not row.checksum.is_empty() and saved.checksum != row.checksum:
-		_failure = {"frame": row.frame, "kind": "checksum", "expected": row.checksum.hex_encode(), "actual": saved.checksum.hex_encode()}
+		_failure = { "frame": row.frame, "kind": "checksum", "expected": row.checksum.hex_encode(), "actual": saved.checksum.hex_encode() }
 		return Types.Code.DESYNC
 	_validated += 1
 	return Types.Code.OK
@@ -142,12 +140,12 @@ func terminate() -> void:
 	_reason = Types.Code.TERMINATED
 	var row: Dictionary = _rows[mini(_index, _rows.size() - 1)]
 	var frame: int = row.frame + int(_index == _rows.size() and not row.inputs.is_empty())
-	_failure = {"frame": frame, "kind": "cancelled"}
+	_failure = { "frame": frame, "kind": "cancelled" }
 
 
 ## Counts only successful canonical comparisons and ADVANCE callbacks; no remote mismatch claim.
 func report() -> Dictionary:
-	return {"complete": is_complete(), "validated_states": _validated, "advanced_frames": _advanced, "failure": _failure.duplicate(true)}
+	return { "complete": is_complete(), "validated_states": _validated, "advanced_frames": _advanced, "failure": _failure.duplicate(true) }
 
 
 func is_complete() -> bool:

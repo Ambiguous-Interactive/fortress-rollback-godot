@@ -12,6 +12,7 @@ class CaptureGame:
 	var on_save: Callable
 	var fail_save: bool = false
 
+
 	func save_state(frame: int, writer: Game.Writer) -> Game.Driver.SaveResult:
 		if on_save.is_valid():
 			on_save.call()

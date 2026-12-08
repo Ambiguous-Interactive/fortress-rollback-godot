@@ -41,21 +41,17 @@ const HASH_MASK: int = 9223372036854775807
 const BASELINE: Dictionary = {
 	"snapshot": 4150103641047209673,
 	"snapshot_read": 4150103641047209673,
-	"steady": {2: 1276642125363926553, 4: 193693954048565353, 8: 167760427949277961},
-	"rollback": {2: 804470947006420549, 4: 8216305103245225058, 8: 7771464832153107854},
-	"codec": {2: 1009799064992073792, 4: 5039977378390133760, 8: 8583044641210005760},
+	"steady": { 2: 1276642125363926553, 4: 193693954048565353, 8: 167760427949277961 },
+	"rollback": { 2: 804470947006420549, 4: 8216305103245225058, 8: 7771464832153107854 },
+	"codec": { 2: 1009799064992073792, 4: 5039977378390133760, 8: 8583044641210005760 },
 }
 
-const SESSION_PROFILES: Dictionary = {
-	"standard": [1, 4096, 8],
-	"confirmed": [4, 64, 0],
-	"wide": [32, 32768, 128],
-}
+const SESSION_PROFILES: Dictionary = { "standard": [1, 4096, 8], "confirmed": [4, 64, 0], "wide": [32, 32768, 128] }
 const PROFILE_CHECKSUMS: Dictionary = {
-	"confirmed": {"steady": {2: 7645241476565252393, 4: 3802319890454443657, 8: 4012819466042920329}},
+	"confirmed": { "steady": { 2: 7645241476565252393, 4: 3802319890454443657, 8: 4012819466042920329 } },
 	"wide": {
-		"steady": {2: 1243881472194388329, 4: 442825353446519689, 8: 7724761427425437705},
-		"rollback": {2: 8531740227939068230, 4: 6763184614524384610, 8: 5114214254888774618},
+		"steady": { 2: 1243881472194388329, 4: 442825353446519689, 8: 7724761427425437705 },
+		"rollback": { 2: 8531740227939068230, 4: 6763184614524384610, 8: 5114214254888774618 },
 	},
 }
 
@@ -72,8 +68,10 @@ class ControlWriter:
 	var _cursor: int = 0
 	var _error: int = Status.Code.OK
 
+
 	func _init(capacity: int) -> void:
 		_bytes.resize(capacity)
+
 
 	func write_bytes(bytes: PackedByteArray) -> int:
 		if bytes.size() > _bytes.size() - _cursor:
@@ -83,6 +81,7 @@ class ControlWriter:
 			_bytes[_cursor + index] = bytes[index]
 		_cursor += bytes.size()
 		return Status.Code.OK
+
 
 	func written() -> PackedByteArray:
 		return _bytes.slice(0, _cursor)
@@ -95,8 +94,10 @@ class ControlReader:
 	var _bytes: PackedByteArray = PackedByteArray()
 	var _cursor: int = 0
 
+
 	func _init(bytes: PackedByteArray) -> void:
 		_bytes = bytes.duplicate()
+
 
 	func read_into(destination: PackedByteArray) -> int:
 		if destination.size() > _bytes.size() - _cursor:
@@ -113,17 +114,21 @@ class DriverGame:
 	var checksum_bytes: PackedByteArray = PackedByteArray()
 	var checksum: int = HASH_OFFSET
 
+
 	func _init() -> void:
 		state.resize(STATE_BYTES)
 		state.fill(1)
 		checksum_bytes.resize(16)
 		checksum_bytes[15] = 255
 
+
 	func save_state(_frame: int, writer: RefCounted) -> Driver.SaveResult:
 		return Driver.SaveResult.new(writer.write_bytes(state) == Status.Code.OK, checksum_bytes)
 
+
 	func load_state(_frame: int, reader: RefCounted) -> bool:
 		return reader.read_into(state) == Status.Code.OK and reader.is_complete()
+
 
 	func simulate_frame(_frame: int, inputs: Types.FrameInputs) -> bool:
 		for player: int in range(inputs.player_count()):
@@ -143,8 +148,7 @@ func _initialize() -> void:
 	var reports: Array[Dictionary] = []
 	for players: int in PLAYER_COUNTS:
 		(
-			reports
-			. append(
+			reports.append(
 				{
 					"players": players,
 					"steady": _steady(players),
@@ -157,8 +161,14 @@ func _initialize() -> void:
 			)
 		)
 	var report: Dictionary = {
-		"engine": Engine.get_version_info().string, "state_bytes": STATE_BYTES, "frames": FRAMES, "samples": SAMPLES, "window": WINDOW,
-		"snapshot": snapshot, "snapshot_read": snapshot_read, "reports": reports
+		"engine": Engine.get_version_info().string,
+		"state_bytes": STATE_BYTES,
+		"frames": FRAMES,
+		"samples": SAMPLES,
+		"window": WINDOW,
+		"snapshot": snapshot,
+		"snapshot_read": snapshot_read,
+		"reports": reports,
 	}
 	if not _matches_baseline(report):
 		push_error("the measured result differs from the published baseline")
@@ -195,17 +205,17 @@ func _driver(players: int, byte_only: bool = false) -> Dictionary:
 			for player: int in range(1, players):
 				if session.receive_input(player, frame, PackedByteArray([(frame + player) & 255])).code != Types.Code.OK:
 					_fail("driver remote input rejected")
-					return {}
+					return { }
 			local[0].sample_frame = frame
 			var result: RefCounted = driver.step_local(frame, local_bytes) if byte_only else driver.step(frame, local)
 			if result.code != Types.Code.OK or result.frame_before != frame or result.frame_after != frame + 1:
 				_fail("driver frame did not complete")
-				return {}
+				return { }
 		samples.append(Time.get_ticks_usec() - start)
 		checksum = game.checksum
 		if checksum != BASELINE.steady[players]:
 			_fail("driver state differs from the expert workload")
-			return {}
+			return { }
 	return _summary(samples, checksum, FRAMES)
 
 
@@ -221,18 +231,18 @@ func _local_preflight(players: int) -> Dictionary:
 	var session: Session = Session.new()
 	if session.configure(config) != Types.Code.OK:
 		_fail("local preflight session configuration failed")
-		return {}
+		return { }
 	var bytes: PackedByteArray = PackedByteArray([7])
-	var result: Dictionary = {}
+	var result: Dictionary = { }
 	var iterations: int = 10000
 	for staged: bool in [false, true]:
 		if staged:
 			for player: int in players:
 				if session.submit_local_input(player, 0, bytes).code != Types.Code.OK:
 					_fail("local preflight sample not retained")
-					return {}
+					return { }
 		var expected: int = Types.Code.OK if staged else Types.Code.MISSING_LOCAL_INPUT
-		var measurements: Dictionary = {}
+		var measurements: Dictionary = { }
 		for owned: bool in [true, false]:
 			var samples: Array[int] = []
 			for sample: int in 5:
@@ -247,7 +257,7 @@ func _local_preflight(players: int) -> Dictionary:
 				for code: int in codes:
 					if code != expected:
 						_fail("local preflight observed incorrect sample readiness")
-						return {}
+						return { }
 			measurements["owned" if owned else "scalar"] = _summary(samples, expected * iterations * players, iterations * players)
 		result["retained" if staged else "missing"] = measurements
 	return result
@@ -314,11 +324,11 @@ func _codec(players: int) -> Dictionary:
 			var encoded: RefCounted = Codec.encode(message, limits)
 			if encoded.code != PTypes.Code.OK:
 				_fail("codec encode failed")
-				return {}
+				return { }
 			var decoded: RefCounted = Codec.decode(encoded.bytes, limits)
 			if decoded.code != PTypes.Code.OK:
 				_fail("codec decode failed")
-				return {}
+				return { }
 			checksum = _hash_bytes(decoded.message.data, checksum)
 		samples.append(Time.get_ticks_usec() - start)
 	return _summary(samples, checksum, FRAMES)
@@ -338,14 +348,14 @@ func _steady_run(players: int) -> Dictionary:
 			var remote: PackedByteArray = _sample(frame + player)
 			if session.receive_input(player, frame, remote).code != Types.Code.OK:
 				_fail("remote input rejected")
-				return {}
+				return { }
 		checksum = _advance(session, state, checksum)
 		frame = session.status().current_frame
 	if session.status().current_frame != FRAMES:
 		_fail("the steady run did not reach the last frame")
-		return {}
+		return { }
 	var usec: int = Time.get_ticks_usec() - start
-	return {"usec": usec, "checksum": checksum}
+	return { "usec": usec, "checksum": checksum }
 
 
 func _rollback_run(players: int) -> Dictionary:
@@ -368,20 +378,20 @@ func _rollback_run(players: int) -> Dictionary:
 					var remote: PackedByteArray = _sample(delivered + player)
 					if session.receive_input(player, delivered, remote).code != Types.Code.OK:
 						_fail("remote input rejected")
-						return {}
+						return { }
 				delivered += 1
 		checksum = _advance(session, state, checksum)
 	if session.status().current_frame != FRAMES:
 		_fail("the rollback run did not reach the last frame")
-		return {}
+		return { }
 	var statistics: RefCounted = session.statistics()
 	# The session predicts WINDOW frames ahead of the last confirmed frame, so
 	# the deepest correction it can reach rewinds WINDOW - 1 frames.
 	if statistics.rollback_count == 0 or statistics.max_rollback_depth != _prediction_window - 1:
 		_fail("the rollback run did not correct the window: %d rollbacks, depth %d" % [statistics.rollback_count, statistics.max_rollback_depth])
-		return {}
+		return { }
 	var usec: int = Time.get_ticks_usec() - start
-	return {"usec": usec, "checksum": checksum}
+	return { "usec": usec, "checksum": checksum }
 
 
 func _snapshot_read(payload: PackedByteArray) -> Dictionary:
@@ -393,15 +403,11 @@ func _snapshot_read(payload: PackedByteArray) -> Dictionary:
 		var production_first: bool = sample % 2 == 0
 		var run: Dictionary = _snapshot_read_run(payload, production_first)
 		if run.is_empty():
-			return {}
+			return { }
 		production.append(run["production_us"])
 		control.append(run["control_us"])
 		checksum = run["checksum"]
-		records.append({
-			"order": "production-control" if production_first else "control-production",
-			"production_us": run["production_us"],
-			"control_us": run["control_us"],
-		})
+		records.append({ "order": "production-control" if production_first else "control-production", "production_us": run["production_us"], "control_us": run["control_us"] })
 	var result: Dictionary = _summary(production, checksum, FRAMES)
 	result["control_p50_us"] = _percentile(control, 50)
 	result["control_p95_us"] = _percentile(control, 95)
@@ -424,13 +430,13 @@ func _snapshot_read_run(payload: PackedByteArray, production_first: bool) -> Dic
 		control = _time_control_read(payload, control_bytes)
 		production = _time_production_read(payload, production_bytes)
 	if production < 0 or control < 0:
-		return {}
+		return { }
 	var checksum: int = HASH_OFFSET
 	for bytes: PackedByteArray in production_bytes:
 		checksum = _hash_bytes(bytes, checksum)
 	for bytes: PackedByteArray in control_bytes:
 		checksum = _hash_bytes(bytes, checksum)
-	return {"production_us": production, "control_us": control, "checksum": checksum}
+	return { "production_us": production, "control_us": control, "checksum": checksum }
 
 
 func _time_production_read(payload: PackedByteArray, output: Array[PackedByteArray]) -> int:
@@ -469,7 +475,7 @@ func _snapshot_run(payload: PackedByteArray) -> Dictionary:
 		var writer: RefCounted = Writer.new(STATE_BYTES)
 		if writer.write_bytes(payload) != Status.Code.OK:
 			_fail("production writer failed")
-			return {}
+			return { }
 		production_bytes.append(writer._written_copy())
 	var production: int = Time.get_ticks_usec() - start
 	start = Time.get_ticks_usec()
@@ -477,7 +483,7 @@ func _snapshot_run(payload: PackedByteArray) -> Dictionary:
 		var writer: RefCounted = ControlWriter.new(STATE_BYTES)
 		if writer.write_bytes(payload) != Status.Code.OK:
 			_fail("control writer failed")
-			return {}
+			return { }
 		control_bytes.append(writer.written())
 	var control: int = Time.get_ticks_usec() - start
 	var checksum: int = HASH_OFFSET
@@ -485,7 +491,7 @@ func _snapshot_run(payload: PackedByteArray) -> Dictionary:
 		checksum = _hash_bytes(bytes, checksum)
 	for bytes: PackedByteArray in control_bytes:
 		checksum = _hash_bytes(bytes, checksum)
-	return {"production_us": production, "control_us": control, "checksum": checksum}
+	return { "production_us": production, "control_us": control, "checksum": checksum }
 
 
 # Advances the session by one batch and returns the updated checksum.

@@ -1,7 +1,5 @@
 extends "res://tests/oracle/p2p_trace.gd"
 
-# gdlint: disable=max-returns
-
 const WIDTH: int = 64
 const SLOTS: int = 3
 const ROWS: int = 4
@@ -40,22 +38,21 @@ func _initialize() -> void:
 
 
 func _audit(flight: Array) -> Dictionary:
-	var scenario: Dictionary = {"format": 1, "players": SLOTS + 1, "input_delay": 0, "max_prediction": 8,
-		"input_width": WIDTH, "layout": [SLOTS, 1], "operations": []}
+	var scenario: Dictionary = { "format": 1, "players": SLOTS + 1, "input_delay": 0, "max_prediction": 8, "input_width": WIDTH, "layout": [SLOTS, 1], "operations": [] }
 	if not _start(scenario, PACKET_BOUND):
-		return {}
+		return { }
 	for frame: int in range(ROWS + 1):
 		for slot: int in range(SLOTS):
 			if not _step(slot, flight[frame][slot]):
-				return {}
+				return { }
 		if not _step(SLOTS, "00".repeat(WIDTH)):
-			return {}
+			return { }
 	var full: int = _flight_after_step(ROWS - 1)
 	var fitting: int = _flight_after_step(ROWS - 2)
 	var next: int = _flight_after_step(ROWS)
 	if full < 0 or fitting < 0 or next < 0:
 		_fail("missing boundary flight")
-		return {}
+		return { }
 	var wire: PackedByteArray = raw_packets[full].duplicate()
 	var smaller_wire: PackedByteArray = raw_packets[fitting].duplicate()
 	var clipped: Dictionary = packets[next].semantic
@@ -64,32 +61,39 @@ func _audit(flight: Array) -> Dictionary:
 		expected.append("".join(flight[frame]))
 	if packets[full].semantic.frames != expected or clipped.frames != expected or wire.size() != PACKET_BOUND or raw_packets[next].size() != PACKET_BOUND:
 		_fail("boundary flight or next send clipping")
-		return {}
+		return { }
 	var accepted_before: int = peers[1].status().confirmed_frame
-	if not _operation({"kind": "deliver", "packet": full, "now_us": records.size() + 1}, records.size()):
-		return {}
+	if not _operation({ "kind": "deliver", "packet": full, "now_us": records.size() + 1 }, records.size()):
+		return { }
 	if not _step(SLOTS, "00".repeat(WIDTH)):
-		return {}
+		return { }
 	var accepted_after: int = peers[1].status().confirmed_frame
 	if accepted_before != -1 or accepted_after != ROWS - 1:
 		_fail("accepted packet confirmation")
-		return {}
+		return { }
 	if not _confirmed_matches(flight, ROWS):
-		return {}
+		return { }
 
 	# Run the lower budget with and without the refused flight. Both runs
 	# must continue through prediction, delivery of the smaller flight and repair.
 	var after_refusal: Dictionary = _receiver_run(scenario, flight, smaller_wire, wire)
 	if after_refusal.is_empty():
-		return {}
+		return { }
 	var control: Dictionary = _receiver_run(scenario, flight, smaller_wire, PackedByteArray())
 	if after_refusal != control:
 		_fail("Godot refusal changed subsequent gameplay")
-		return {}
+		return { }
 	return {
-		"encoded_packet_bytes": wire.size(), "rows": ROWS, "accepted_packet_bound": PACKET_BOUND, "refused_packet_bound": PACKET_BOUND - 1,
-		"refused_code": "INVALID_PACKET", "confirmed_before": accepted_before, "confirmed_after_accept": accepted_after,
-		"confirmed_after_refusal": after_refusal.confirmed, "speculative_state": after_refusal.speculative_state, "repaired_state": after_refusal.repaired_state,
+		"encoded_packet_bytes": wire.size(),
+		"rows": ROWS,
+		"accepted_packet_bound": PACKET_BOUND,
+		"refused_packet_bound": PACKET_BOUND - 1,
+		"refused_code": "INVALID_PACKET",
+		"confirmed_before": accepted_before,
+		"confirmed_after_accept": accepted_after,
+		"confirmed_after_refusal": after_refusal.confirmed,
+		"speculative_state": after_refusal.speculative_state,
+		"repaired_state": after_refusal.repaired_state,
 		"repaired_confirmed_frame": after_refusal.repaired_confirmed_frame,
 	}
 
@@ -97,10 +101,10 @@ func _audit(flight: Array) -> Dictionary:
 func _receiver_run(scenario: Dictionary, flight: Array, fitting: PackedByteArray, refused: PackedByteArray) -> Dictionary:
 	_reset_model()
 	if not _start(scenario, PACKET_BOUND - 1):
-		return {}
+		return { }
 	for frame: int in range(ROWS + 1):
 		if not _step(SLOTS, "00".repeat(WIDTH)):
-			return {}
+			return { }
 	var peer: Peer = peers[1]
 	var before_frame: int = peer.status().current_frame
 	var before_confirmation: int = peer.status().confirmed_frame
@@ -109,29 +113,37 @@ func _receiver_run(scenario: Dictionary, flight: Array, fitting: PackedByteArray
 	var before_receipt: int = peer.network_status().peers[remote].last_received_frame
 	if not refused.is_empty() and peer.receive_and_poll(refused, _id(0), records.size() + 1) != I.Code.INVALID_PACKET:
 		_fail("Godot accepted a packet above its configured bound")
-		return {}
-	if before_receipt != -1 or before_confirmation != -1 or peer.status().current_frame != before_frame \
-			or peer.status().confirmed_frame != before_confirmation or peer.network_status().peers[remote].last_received_frame != before_receipt \
-			or games[1].game.bytes() != before_state or peer.confirmed_inputs(0) != null or not peer.drain_outbox().is_empty():
+		return { }
+	if (
+		(
+			before_receipt != -1 or before_confirmation != -1 or peer.status().current_frame != before_frame \
+					or peer.status().confirmed_frame != before_confirmation
+			or peer.network_status().peers[remote].last_received_frame != before_receipt
+		) \
+				or games[1].game.bytes() != before_state
+		or peer.confirmed_inputs(0) != null or not peer.drain_outbox().is_empty()
+	):
 		_fail("oversize Godot packet changed receive history")
-		return {}
+		return { }
 	if not _step(SLOTS, "00".repeat(WIDTH)):
-		return {}
+		return { }
 	if peer.status().confirmed_frame != before_confirmation or peer.confirmed_inputs(0) != null:
 		_fail("oversize Godot packet staged a confirmed input")
-		return {}
+		return { }
 	var speculative: String = games[1].game.bytes().hex_encode()
 	if peer.receive_and_poll(fitting, _id(0), records.size() + 1) != I.Code.OK or not _step(SLOTS, "00".repeat(WIDTH)):
 		_fail("Godot could not resume from a fitting flight")
-		return {}
+		return { }
 	if not _confirmed_matches(flight, ROWS - 1):
-		return {}
+		return { }
 	var requests: Array = records[-1].requests
 	if requests.is_empty() or requests[0].kind != "load" or requests[0].frame != 0:
 		_fail("fitting flight did not repair frame zero")
-		return {}
+		return { }
 	var result: Dictionary = {
-		"confirmed": before_confirmation, "speculative_state": speculative, "repaired_state": games[1].game.bytes().hex_encode(),
+		"confirmed": before_confirmation,
+		"speculative_state": speculative,
+		"repaired_state": games[1].game.bytes().hex_encode(),
 		"repaired_confirmed_frame": peer.status().confirmed_frame,
 	}
 	_reset_model()
@@ -157,7 +169,7 @@ func _reset_model() -> void:
 
 
 func _step(slot: int, sample: String) -> bool:
-	return _operation({"kind": "step", "peer": slot, "bytes": sample, "now_us": records.size() + 1}, records.size())
+	return _operation({ "kind": "step", "peer": slot, "bytes": sample, "now_us": records.size() + 1 }, records.size())
 
 
 func _flight_after_step(frame: int) -> int:

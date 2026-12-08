@@ -1,8 +1,6 @@
 class_name FortressConfig
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Replay = preload("res://addons/fortress_rollback/core/replay.gd")
 const MAX_WINDOW: int = 128
@@ -85,12 +83,8 @@ func validate() -> int:
 ## Runtime object metadata adds bounded overhead; this is not a heap-size guarantee.
 func required_storage_bytes() -> int:
 	return (
-		diagnostic_trace_storage_bytes()
-		+ (queue_capacity * (player_count * (input_width + 1) + 8) if spectator else 0)
-		+ (history_slots + 2) * max_snapshot_bytes
-		+ history_slots * 40
-		+ history_slots * (max_snapshot_bytes + 16)
-		+ player_count * ((queue_capacity + 1) * input_width + queue_capacity * 8 + 6 * input_width)
+		diagnostic_trace_storage_bytes() + (queue_capacity * (player_count * (input_width + 1) + 8) if spectator else 0) + (history_slots + 2) * max_snapshot_bytes
+		+ history_slots * 40 + history_slots * (max_snapshot_bytes + 16) + player_count * ((queue_capacity + 1) * input_width + queue_capacity * 8 + 6 * input_width)
 	)
 
 

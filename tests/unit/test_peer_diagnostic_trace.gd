@@ -26,8 +26,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			for index: int in range(2):
 				var advancing: RefCounted = current.peers[index]
 				if name == "real_divergence" and current == mesh and advancing._checksum_confirmation > 3:
-					advancing._events.append({"kind": "test_bank_full"})
-					advancing._events.append({"kind": "test_bank_full"})
+					advancing._events.append({ "kind": "test_bank_full" })
+					advancing._events.append({ "kind": "test_bank_full" })
 				current.peers[index].step(current.now, fixture._inputs(current, index))
 			var packets: Array[Dictionary] = fixture._drain(current)
 			for packet: Dictionary in packets:
@@ -39,7 +39,7 @@ func run_case(name: String, context: RefCounted) -> void:
 			if name == "healthy_equality":
 				context.equal(mesh.games[index].game.bytes(), baseline.games[index].game.bytes(), "opt-in preserves exact canonical gameplay")
 				context.equal(mesh.games[index].requests, baseline.games[index].requests, "opt-in preserves exact callback trace")
-				context.equal(report.trace.first_divergence, {}, "healthy corrected gameplay never claims divergence")
+				context.equal(report.trace.first_divergence, { }, "healthy corrected gameplay never claims divergence")
 				context.equal(baseline.peers[index].diagnostics().has("trace"), false, "default report has no payload trace")
 			if peer.status().reason == Types.Code.DESYNC:
 				observed = true
@@ -61,8 +61,14 @@ func _assert_failure(context: RefCounted, fixture: RefCounted, mesh: Dictionary,
 	context.equal(trace.first_divergence.snapshot_available, true, "divergent canonical state retained")
 	context.equal(trace.seed, "2", "application seed explicitly owned")
 	context.equal(trace.application_version, "p2p-reference-v1", "application version explicitly owned")
-	var row: Dictionary = trace.frames.filter(func(value: Dictionary) -> bool: return value.frame == 3)[0]
-	var saved: Array = mesh.games[index].requests.filter(func(value: Dictionary) -> bool: return value.kind == "save" and value.frame == 3)
+	var row: Dictionary = trace.frames.filter(
+		func(value: Dictionary) -> bool:
+			return value.frame == 3,
+	)[0]
+	var saved: Array = mesh.games[index].requests.filter(
+		func(value: Dictionary) -> bool:
+			return value.kind == "save" and value.frame == 3,
+	)
 	context.equal(row.state, saved[-1].state_bytes, "actual completed saved canonical bytes")
 	context.equal(row.checksum, trace.first_divergence.local_checksum, "trace snapshot matches divergent checksum domain")
 	for input: Dictionary in row.inputs:

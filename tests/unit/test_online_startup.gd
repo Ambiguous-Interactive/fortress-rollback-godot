@@ -11,10 +11,9 @@ const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray([
-		"asymmetric_direct", "asymmetric_relay", "early_validation", "native_relay_plan", "native_ingress_pressure", "native_terminal_endpoint",
-		"native_sync_deadline"
-	])
+	return PackedStringArray(
+		["asymmetric_direct", "asymmetric_relay", "early_validation", "native_relay_plan", "native_ingress_pressure", "native_terminal_endpoint", "native_sync_deadline"]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -90,8 +89,11 @@ func run_case(name: String, context: RefCounted) -> void:
 				var frame: int = early.start_frame + offset
 				context.equal(fixture.driver.peer.status().confirmed_frame >= frame, true, "recovered original early input is confirmed")
 				for index: int in early.players.size():
-					context.equal(observed.samples[frame][early.players[index]], early.data[offset * early.players.size() + index],
-						"corrected simulation retains original early packet bytes on both peers frame=%d slot=%d" % [frame, early.players[index]])
+					context.equal(
+						observed.samples[frame][early.players[index]],
+						early.data[offset * early.players.size() + index],
+						"corrected simulation retains original early packet bytes on both peers frame=%d slot=%d" % [frame, early.players[index]],
+					)
 			var later: int = early.start_frame + early.frame_count + 2
 			context.equal(observed.samples[later][early.players[0]], 1, "later keyboard change remains distinct from recovered early input")
 		fixture.driver.detach()
@@ -105,7 +107,7 @@ func _deliver(receiver: Dictionary, uuid: String, bytes: PackedByteArray, relay:
 		var envelope: PackedByteArray = Match.Relay.Envelope.encode(receiver.driver.membership.handshake_message().session_id, uuid, receiver.client.local, bytes)
 		receiver.client.game_data_binary_received.emit(uuid, 1, envelope)
 	else:
-		receiver.transport.incoming.append({"source": Match.Membership.uuid_to_peer_id(uuid), "channel": 0, "mode": 0, "bytes": bytes.duplicate()})
+		receiver.transport.incoming.append({ "source": Match.Membership.uuid_to_peer_id(uuid), "channel": 0, "mode": 0, "bytes": bytes.duplicate() })
 
 
 func _early_validation(context: RefCounted) -> void:
@@ -122,9 +124,17 @@ func _early_validation(context: RefCounted) -> void:
 	context.equal(endpoint._handshake.status().state, "synchronizing", "validation exercises unfinished local handshake")
 	context.equal(endpoint._handshake.status().remote_connection.is_empty(), false, "received first reply freezes expected remote incarnation")
 	var profile: Protocol.Message = fixtures[0].driver.membership.handshake_message()
-	var kinds: Array[int] = [Protocol.Kind.INPUT_ACK, Protocol.Kind.QUALITY_REPORT, Protocol.Kind.QUALITY_REPLY,
-		Protocol.Kind.CHECKSUM_REPORT, Protocol.Kind.KEEP_ALIVE, Protocol.Kind.GOODBYE, Protocol.Kind.FLOOR_REQUEST, Protocol.Kind.FLOOR_REPLY,
-		Protocol.Kind.DROP_BARRIER]
+	var kinds: Array[int] = [
+		Protocol.Kind.INPUT_ACK,
+		Protocol.Kind.QUALITY_REPORT,
+		Protocol.Kind.QUALITY_REPLY,
+		Protocol.Kind.CHECKSUM_REPORT,
+		Protocol.Kind.KEEP_ALIVE,
+		Protocol.Kind.GOODBYE,
+		Protocol.Kind.FLOOR_REQUEST,
+		Protocol.Kind.FLOOR_REPLY,
+		Protocol.Kind.DROP_BARRIER,
+	]
 	for kind: int in kinds:
 		var message: Protocol.Message = fixtures[0].driver.membership.handshake_message()
 		message.kind = kind
@@ -226,8 +236,10 @@ class LobbyClient:
 	var incoming: Array[PackedByteArray] = []
 	var _draining: bool = false
 
+
 	func get_room_id() -> String:
 		return Example.ROOM
+
 
 	func poll() -> void:
 		if _draining:
@@ -238,6 +250,7 @@ class LobbyClient:
 				break
 			game_data_binary_received.emit(Example.V, 1, incoming.pop_front())
 		_draining = false
+
 
 	func close(_code: int, _reason: String) -> void:
 		pass
@@ -316,7 +329,9 @@ func _native_ingress_pressure(context: RefCounted) -> void:
 		client.incoming.append(_native_envelope(game, sample))
 
 	client.game_data_binary_received.connect(
-		func(_sender: String, _encoding: int, _bytes: PackedByteArray) -> void: lobby._poll_client(), Object.CONNECT_ONE_SHOT
+		func(_sender: String, _encoding: int, _bytes: PackedByteArray) -> void:
+			lobby._poll_client(),
+		Object.CONNECT_ONE_SHOT,
 	)
 	lobby._poll_client()
 	context.equal(game.relay.status().code, Match.Relay.Code.OK, "a fully addressed SDK burst is paced before overflow")
@@ -349,7 +364,8 @@ func _native_ingress_pressure(context: RefCounted) -> void:
 	game.relay.poll(9)
 	lobby.backend = "legacy"
 	lobby._requested_route = "mesh"
-	var previous_guard: Callable = func() -> bool: return true
+	var previous_guard: Callable = func() -> bool:
+		return true
 	client.transport.can_receive_packet = previous_guard
 	var accepted_before: int = ingress.accepted.size()
 	for index: int in 129:
@@ -380,6 +396,7 @@ class NativeIngress:
 	var full: bool = true
 	var accepted: Array[PackedByteArray] = []
 
+
 	func receive_from_result(endpoint: int, bytes: PackedByteArray) -> int:
 		if endpoint != 2 or bytes.size() != 2:
 			return Match.Driver.Native.ReceiveCode.REJECTED
@@ -389,27 +406,32 @@ class NativeIngress:
 		return Match.Driver.Native.ReceiveCode.ACCEPTED
 
 
-
 class NativeSyncBinding:
 	extends NativeIngress
 
 	var steps: int = 0
 
+
 	func step_roster(_sample: PackedByteArray, _callbacks: RefCounted) -> int:
 		steps += 1
 		return 1
 
+
 	func current_frame() -> int:
 		return 0
+
 
 	func confirmed_frame() -> int:
 		return -1
 
+
 	func is_running() -> bool:
 		return not accepted.is_empty()
 
+
 	func interrupted_endpoints() -> PackedInt32Array:
 		return PackedInt32Array()
+
 
 	func drain_routed_packets() -> Array[Dictionary]:
 		return []
@@ -472,8 +494,10 @@ class LegacyTerminal:
 
 	var detail: String = "disconnected"
 
+
 	func step_roster(_sample: PackedByteArray, _callbacks: RefCounted) -> int:
 		return -1
+
 
 	func terminal_reason() -> String:
 		return detail

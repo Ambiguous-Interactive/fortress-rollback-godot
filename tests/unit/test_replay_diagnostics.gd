@@ -92,7 +92,7 @@ func _restore_evidence(context: RefCounted) -> void:
 			context.bytes_equal(player.failure_expected_checksum(), replay.checksum(6), 6, "checkpoint expected checksum")
 			context.bytes_equal(player.failure_actual_checksum(), Simulation.checksum(game.game.canonical_bytes()), 6, "checkpoint actual checksum")
 		else:
-			var codes: Dictionary = {"none": Types.Code.OK, "false": Types.Code.CALLBACK_FAILED, "underflow": Types.Code.SNAPSHOT_FAILED}
+			var codes: Dictionary = { "none": Types.Code.OK, "false": Types.Code.CALLBACK_FAILED, "underflow": Types.Code.SNAPSHOT_FAILED }
 			context.equal(code, codes.get(fault, Types.Code.DESYNC), "callback result")
 			context.equal(player.failure_expected_checksum().is_empty(), true, fault + " has no checksum pair")
 			context.equal(player.failure_actual_checksum().is_empty(), true, fault + " has no misleading computed checksum")
@@ -140,7 +140,11 @@ func _boundary_validation(context: RefCounted) -> void:
 		game.owner = weakref(player)
 		var before: PackedByteArray = game.game.canonical_bytes()
 		var expected: int = {
-			"none": Types.Code.OK, "checksum": Types.Code.DESYNC, "overflow": Types.Code.SNAPSHOT_FAILED, "false": Types.Code.CALLBACK_FAILED, "save reentry": Types.Code.OK
+			"none": Types.Code.OK,
+			"checksum": Types.Code.DESYNC,
+			"overflow": Types.Code.SNAPSHOT_FAILED,
+			"false": Types.Code.CALLBACK_FAILED,
+			"save reentry": Types.Code.OK,
 		}[fault]
 		context.equal(player.call("validate_current_frame"), expected, fault + " paused validation uses bounded snapshot callback")
 		context.equal(player.current_frame(), 8, "validation does not consume selected input")
@@ -203,7 +207,9 @@ func _stepped_boundaries(context: RefCounted) -> void:
 					context.equal(viewer.message.contains("stopped at frame %d" % boundary), true, "Step reports the selected failed frame")
 					context.equal(viewer.message.contains("Expected: " + replay.checksum(boundary).hex_encode()), true, "Step retains recorded failure evidence")
 					context.equal(
-						viewer.message.contains("Actual: " + Simulation.checksum(expected.canonical_bytes()).hex_encode()), true, "Step retains computed failure evidence"
+						viewer.message.contains("Actual: " + Simulation.checksum(expected.canonical_bytes()).hex_encode()),
+						true,
+						"Step retains computed failure evidence",
 					)
 					var message: String = viewer.message
 					viewer.step()
@@ -320,15 +326,19 @@ func _failure_download(context: RefCounted) -> void:
 		context.equal(report.failure.code, Types.Code.DESYNC, "report preserves the real failure code")
 		context.equal(report.failure.comparison, "state_checksum" if fault == "checksum" else "input_digest", "report names the hash domain")
 		context.equal(
-			node.viewer.message.contains("state checksum mismatch" if fault == "checksum" else "input digest mismatch"), true, "visible evidence names the failed comparison"
+			node.viewer.message.contains("state checksum mismatch" if fault == "checksum" else "input digest mismatch"),
+			true,
+			"visible evidence names the failed comparison",
 		)
 		context.equal(
-			report.failure.expected, replay.checksum(8).hex_encode() if fault == "checksum" else replay.input_digest(8).hex_encode(), "report preserves expected comparison hash"
+			report.failure.expected,
+			replay.checksum(8).hex_encode() if fault == "checksum" else replay.input_digest(8).hex_encode(),
+			"report preserves expected comparison hash",
 		)
 		context.equal(
 			report.failure.actual,
 			Simulation.checksum(before).hex_encode() if fault == "checksum" else replay.computed_input_digest(8).hex_encode(),
-			"report preserves computed comparison hash"
+			"report preserves computed comparison hash",
 		)
 		context.equal(report.observed_state.frame, 8, "state observation names the exposed frame")
 		context.equal(report.observed_state.bytes, before.hex_encode(), "report keeps the actual displayed state without claiming validation")

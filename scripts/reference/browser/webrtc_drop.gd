@@ -26,25 +26,30 @@ var _foreign_sent: int = 0
 
 
 func observe_relay(host: Node) -> void:
-	host.clients[0].game_data_binary_received.connect(func(sender: String, encoding: int, bytes: PackedByteArray) -> void:
-		var envelope: RefCounted = Envelope.decode(bytes, 1024)
-		if encoding != 1 or envelope.code != 0 or envelope.sender != sender \
-			or envelope.recipient != host.clients[0].get_player_id() \
-			or envelope.session != host.memberships[0].handshake_message().session_id:
-			return
-		var limits: T.Limits = T.Limits.new()
-		limits.player_count = host.player_count
-		var decoded: T.Result = Codec.decode(envelope.payload, limits)
-		if decoded.code != T.Code.OK or decoded.message.kind != T.Kind.DROP_BARRIER \
-			or decoded.message.sender_id != host.memberships[0].identity(sender) or decoded.message.session_id != envelope.session:
-			return
-		var packet: String = envelope.payload.hex_encode()
-		if packet in relay_barriers:
-			return
-		if relay_barriers.size() >= 128:
-			host.errors.append("peer_drop_relay_capture_overflow")
-			return
-		relay_barriers.append(packet))
+	host.clients[0].game_data_binary_received.connect(
+		func(sender: String, encoding: int, bytes: PackedByteArray) -> void:
+			var envelope: RefCounted = Envelope.decode(bytes, 1024)
+			if encoding != 1 or envelope.code != 0 or envelope.sender != sender \
+					or envelope.recipient != host.clients[0].get_player_id() \
+					or envelope.session != host.memberships[0].handshake_message().session_id:
+				return
+			var limits: T.Limits = T.Limits.new()
+			limits.player_count = host.player_count
+			var decoded: T.Result = Codec.decode(envelope.payload, limits)
+			if (
+				decoded.code != T.Code.OK or decoded.message.kind != T.Kind.DROP_BARRIER \
+						or decoded.message.sender_id != host.memberships[0].identity(sender)
+				or decoded.message.session_id != envelope.session
+			):
+				return
+			var packet: String = envelope.payload.hex_encode()
+			if packet in relay_barriers:
+				return
+			if relay_barriers.size() >= 128:
+				host.errors.append("peer_drop_relay_capture_overflow")
+				return
+			relay_barriers.append(packet),
+	)
 
 
 func observed(event: Dictionary) -> void:
@@ -101,11 +106,19 @@ func run(host: Node, count: int) -> bool:
 	if JavaScriptBridge.eval("window.fortressDropRelay || false"):
 		observe_relay(host)
 	host.stage = "handshake"
-	if not await host._wait(func() -> bool: return host.peers[0].network_status().state == "running", true):
+	if not await host._wait(
+		func() -> bool:
+			return host.peers[0].network_status().state == "running",
+		true,
+	):
 		return false
 	JavaScriptBridge.eval("document.body.dataset.fortressUuid = " + JSON.stringify(host.clients[0].get_player_id()))
 	JavaScriptBridge.eval("document.body.dataset.fortressHandshakeReady = 'true'")
-	if not await host._wait(func() -> bool: return JavaScriptBridge.eval("window.fortressFirstStepReady || false"), true):
+	if not await host._wait(
+		func() -> bool:
+			return JavaScriptBridge.eval("window.fortressFirstStepReady || false"),
+		true,
+	):
 		return false
 	var peer: Peer = host.peers[0]
 	var slot: int = host.memberships[0].slot(host.clients[0].get_player_id())
@@ -122,7 +135,7 @@ func run(host: Node, count: int) -> bool:
 	var history_lost: bool = bool(JavaScriptBridge.eval("window.fortressDropHistoryLost || false"))
 	var unequal_history: bool = missing_history and not history_lost
 	var donor_uuid: String = ""
-	var history_hold: Dictionary = {}
+	var history_hold: Dictionary = { }
 	var opening_expected: int = -1
 	var expected_target_receipt: int = -1
 	var coordinator_identity: PackedByteArray = PackedByteArray()
@@ -172,7 +185,11 @@ func run(host: Node, count: int) -> bool:
 			# Frame four carries the real receipt for the other side's original frame three.
 			host.stage = "peer_drop_opening_receipts"
 			var receipt_key: String = coordinator_identity.hex_encode() if host.local_index == 2 else departing_key
-			if not await host._wait(func() -> bool: return peer.network_status().peers[receipt_key].last_received_frame >= 3, true):
+			if not await host._wait(
+				func() -> bool:
+					return peer.network_status().peers[receipt_key].last_received_frame >= 3,
+				true,
+			):
 				return false
 		if not missing_history or (unequal_history and frame <= 3):
 			if not await host._wait(
@@ -181,7 +198,7 @@ func run(host: Node, count: int) -> bool:
 						if endpoint.last_received_frame < frame - 1:
 							return false
 					return true,
-				true
+				true,
 			):
 				return false
 		host._update_transport_clock()
@@ -202,8 +219,8 @@ func run(host: Node, count: int) -> bool:
 		if not await host._wait(
 			func() -> bool:
 				return peer.network_status().peers[departing_key].last_received_frame >= expected_target_receipt \
-					and peer.status().confirmed_frame >= opening_expected,
-			true
+						and peer.status().confirmed_frame >= opening_expected,
+			true,
 		):
 			return false
 		host._update_transport_clock()
@@ -218,12 +235,18 @@ func run(host: Node, count: int) -> bool:
 	JavaScriptBridge.eval("document.body.dataset.fortressDropReady = 'true'")
 	if JavaScriptBridge.eval("window.fortressDropClose || false"):
 		host.stage = "peer_drop_readiness"
-		if not await host._wait(func() -> bool: return JavaScriptBridge.eval("window.fortressDropArm || false"), true):
+		if not await host._wait(
+			func() -> bool:
+				return JavaScriptBridge.eval("window.fortressDropArm || false"),
+			true,
+		):
 			return false
 		host.stage = "peer_drop_physical_departure"
 		JavaScriptBridge.eval("document.body.dataset.fortressDropPaused = 'true'")
 		if not await host._wait_passive(
-			func() -> bool: return JavaScriptBridge.eval("window.fortressDropGo || false"), host.PHYSICAL_DEPARTURE_WAIT_US
+			func() -> bool:
+				return JavaScriptBridge.eval("window.fortressDropGo || false"),
+			host.PHYSICAL_DEPARTURE_WAIT_US,
 		):
 			host.errors.append("physical_departure_wait_timeout")
 			return false
@@ -240,12 +263,17 @@ func run(host: Node, count: int) -> bool:
 			else:
 				host.errors.append("peer_drop_room_gate_timeout")
 			return false
-		elif not await host._wait_passive(func() -> bool: return JavaScriptBridge.eval("window.fortressDropGo || false"), 4000000):
+		elif not await host._wait_passive(
+			func() -> bool:
+				return JavaScriptBridge.eval("window.fortressDropGo || false"),
+			4000000,
+		):
 			host.errors.append("peer_drop_room_gate")
 			return false
 	elif not await host._wait(
-		func() -> bool: return JavaScriptBridge.eval("window.fortressDropGo || false"),
-		not (rollback_departure and host.local_index == 2)
+		func() -> bool:
+			return JavaScriptBridge.eval("window.fortressDropGo || false"),
+		not (rollback_departure and host.local_index == 2),
 	):
 		return false
 	if room_departure:
@@ -277,7 +305,10 @@ func run(host: Node, count: int) -> bool:
 			held_packets = held.size()
 			JavaScriptBridge.eval("document.body.dataset.fortressFrame = '7'")
 			JavaScriptBridge.eval("document.body.dataset.fortressDropPrepared = '7'")
-			if not await host._wait(func() -> bool: return JavaScriptBridge.eval("window.fortressDropSend || false")):
+			if not await host._wait(
+				func() -> bool:
+					return JavaScriptBridge.eval("window.fortressDropSend || false"),
+			):
 				return false
 			var waiting: Dictionary = host.transports[0].status()
 			if waiting.get("pending_packets", 0) != 0:
@@ -298,10 +329,13 @@ func run(host: Node, count: int) -> bool:
 			host.received_packets += sent.received
 			sent_packets = sent.sent
 			JavaScriptBridge.eval("document.body.dataset.fortressDropSubmitted = '7'")
-			if not await host._wait(func() -> bool: return JavaScriptBridge.eval("window.fortressDropRelease || false")):
+			if not await host._wait(
+				func() -> bool:
+					return JavaScriptBridge.eval("window.fortressDropRelease || false"),
+			):
 				return false
 			submitted = 8
-		var missing_inputs: Dictionary = {}
+		var missing_inputs: Dictionary = { }
 		if host.transports[0].has_method("drop_report"):
 			missing_inputs = host.transports[0].drop_report(unequal_history)
 		host.records.append(
@@ -342,7 +376,11 @@ func run(host: Node, count: int) -> bool:
 			return false
 	if rollback_departure:
 		host.stage = "peer_drop_rollback"
-		if not await host._wait(func() -> bool: return peer.status().pending_rollback_frame == 7, true):
+		if not await host._wait(
+			func() -> bool:
+				return peer.status().pending_rollback_frame == 7,
+			true,
+		):
 			host.errors.append("peer_drop_rollback_pending")
 			return false
 		for event: Dictionary in events:
@@ -365,7 +403,7 @@ func run(host: Node, count: int) -> bool:
 				if row.get("dropped", false):
 					return true
 			return false,
-		true
+		true,
 	):
 		return false
 	if not rollback_departure:
@@ -378,7 +416,7 @@ func run(host: Node, count: int) -> bool:
 	if rollback_departure and (pending_at_detection != 7 or cut != 7):
 		host.errors.append("peer_drop_rollback_pending")
 		return false
-	var cuts: Dictionary = {departing_slot: cut}
+	var cuts: Dictionary = { departing_slot: cut }
 	var prediction_gap: int = peer.status().current_frame - cut - 1
 	if rollback_departure and prediction_gap != 0:
 		host.errors.append("peer_drop_rollback_gap_%d" % prediction_gap)
@@ -390,7 +428,7 @@ func run(host: Node, count: int) -> bool:
 	host.stage = "peer_drop_gameplay"
 	var comparisons: int = 0
 	var loop_end: int = 12 if second_departure else 40
-	var serial_ready: Dictionary = {}
+	var serial_ready: Dictionary = { }
 	var serial_release: String = ""
 	if not second_boundary.is_empty():
 		host.stage = "peer_drop_first_commit_ack"
@@ -398,7 +436,9 @@ func run(host: Node, count: int) -> bool:
 		# has a remaining acknowledgement to receive in this three-page room.
 		if barrier.role == Drop.Role.PROPOSER:
 			if not await host._wait(
-				func() -> bool: return not barrier.broken and barrier.acknowledged.has(barrier.participants[0]), true
+				func() -> bool:
+					return not barrier.broken and barrier.acknowledged.has(barrier.participants[0]),
+				true,
 			):
 				return false
 		serial_ready = {
@@ -408,7 +448,7 @@ func run(host: Node, count: int) -> bool:
 			"first_target": departing_uuid,
 			"session_id": host.memberships[0].handshake_message().session_id.hex_encode(),
 			"operation": barrier.operation,
-			"digest": "%016x" % barrier.digest
+			"digest": "%016x" % barrier.digest,
 		}
 		loop_end = 8 if second_boundary == "after-ack" else 40
 	host.stage = "peer_drop_gameplay"
@@ -419,7 +459,7 @@ func run(host: Node, count: int) -> bool:
 					if not row.get("dropped", false) and row.last_received_frame < frame - 1:
 						return false
 				return true,
-			true
+			true,
 		):
 			return false
 		host._update_transport_clock()
@@ -438,7 +478,11 @@ func run(host: Node, count: int) -> bool:
 	if not second_boundary.is_empty():
 		if second_boundary == "last-turn":
 			host.stage = "peer_drop_last_turn_receipt"
-			if not await host._wait(func() -> bool: return peer.status().confirmed_frame == loop_end - 1, true):
+			if not await host._wait(
+				func() -> bool:
+					return peer.status().confirmed_frame == loop_end - 1,
+				true,
+			):
 				return false
 		serial_ready["departure_boundary"] = peer.status().current_frame
 		serial_ready["confirmation"] = peer.status().confirmed_frame
@@ -446,12 +490,12 @@ func run(host: Node, count: int) -> bool:
 		if host.local_index == 1:
 			host.stage = "peer_drop_second_release"
 			if not await host._wait(
-				func() -> bool: return JavaScriptBridge.eval("typeof window.fortressSecondRelease === 'string'"), true
+				func() -> bool:
+					return JavaScriptBridge.eval("typeof window.fortressSecondRelease === 'string'"),
+				true,
 			):
 				return false
-			serial_release = JavaScriptBridge.eval(
-				"(() => { const release = window.fortressSecondRelease; window.fortressSecondRelease = null; return release; })()"
-			)
+			serial_release = JavaScriptBridge.eval("(() => { const release = window.fortressSecondRelease; window.fortressSecondRelease = null; return release; })()")
 			# Receipt confirmation can precede correction of the last sampled
 			# turn. Repair at the held boundary without another local input.
 			var recovered: Driver.StepResult = peer.recover(host.transport_us)
@@ -465,14 +509,14 @@ func run(host: Node, count: int) -> bool:
 				if barrier.role == Drop.Role.PROPOSER:
 					return not barrier.acknowledged.is_empty()
 				return int(host.transports[0].commit_report().get("resends", 0)) > 0,
-			true
+			true,
 		):
 			return false
 	var certificates: Array[Dictionary] = []
 	for identity: String in barrier.certificates:
 		var certificate: Dictionary = barrier.certificates[identity]
-		certificates.append({"peer": identity, "cut": certificate.cut, "digest": "%016x" % int(certificate.digest)})
-	var dropped_frames: Dictionary = {}
+		certificates.append({ "peer": identity, "cut": certificate.cut, "digest": "%016x" % int(certificate.digest) })
+	var dropped_frames: Dictionary = { }
 	var dropped_count: int = 0
 	var pending_events: int = 0
 	var opening_frontier: int = -1
@@ -484,8 +528,8 @@ func run(host: Node, count: int) -> bool:
 			pending_events += 1
 			if event.peer == departing_identity and not dropped_frames.has(departing_key):
 				opening_frontier = event.frame
-	var history: Dictionary = host.transports[0].history_report() if host.transports[0].has_method("history_report") else {}
-	var commit: Dictionary = host.transports[0].commit_report() if host.transports[0].has_method("commit_report") else {}
+	var history: Dictionary = host.transports[0].history_report() if host.transports[0].has_method("history_report") else { }
+	var commit: Dictionary = host.transports[0].commit_report() if host.transports[0].has_method("commit_report") else { }
 	var row: Dictionary = {
 		"players": count,
 		"departed": false,
@@ -548,7 +592,7 @@ func run(host: Node, count: int) -> bool:
 		"target_set_digest": "%016x" % barrier.target_set_digest,
 		"roster_digest": "%016x" % barrier.roster_digest,
 		"direct": host._transport_totals(),
-		"mixed": host.mixed.report() if host.mixed_enabled else {}
+		"mixed": host.mixed.report() if host.mixed_enabled else { },
 	}
 	if missing_history:
 		if not history_hold.is_empty():
@@ -594,7 +638,9 @@ func run(host: Node, count: int) -> bool:
 			return false
 		host.stage = "peer_drop_second_departure"
 		if not await host._wait(
-			func() -> bool: return peer._drops.is_dropped(second_identity.hex_encode()), true
+			func() -> bool:
+				return peer._drops.is_dropped(second_identity.hex_encode()),
+			true,
 		):
 			return false
 		var second_cut: int = peer._drops.freeze_frame(second_identity.hex_encode())
@@ -638,7 +684,11 @@ func run(host: Node, count: int) -> bool:
 		row["second_freeze_frame"] = second_cut
 		row["second_frontier"] = second_frontier
 	host.stage = "final_confirmation"
-	if not await host._wait(func() -> bool: return peer.status().confirmed_frame >= final_turn - 2, true):
+	if not await host._wait(
+		func() -> bool:
+			return peer.status().confirmed_frame >= final_turn - 2,
+		true,
+	):
 		return false
 	if second_departure:
 		var frozen_row: S.FrameInputs = peer.confirmed_inputs(int(row["second_freeze_frame"]) + 1)
@@ -694,12 +744,11 @@ func _exposed_row(peer: Peer, frame: int, count: int) -> Array[Dictionary]:
 		var input: S.InputResult = input_row.read(slot)
 		if input.code != S.Code.OK or input.status != Queue.Status.CONFIRMED:
 			return []
-		row.append({"bytes": input.bytes.hex_encode(), "status": input.status})
+		row.append({ "bytes": input.bytes.hex_encode(), "status": input.status })
 	return row
 
 
-func _run_history_lost(host: Node, count: int, slot: int, departing_slot: int,
-		departing_identity: PackedByteArray, steps_taken: int) -> bool:
+func _run_history_lost(host: Node, count: int, slot: int, departing_slot: int, departing_identity: PackedByteArray, steps_taken: int) -> bool:
 	var peer: RefCounted = host.peers[0]
 	host.stage = "peer_drop_history_lost"
 	# The terminal path must keep servicing each survivor's own barrier timeout
@@ -754,8 +803,7 @@ func _run_history_lost(host: Node, count: int, slot: int, departing_slot: int,
 		await host.get_tree().create_timer(0.002).timeout
 	var barrier: Drop.Barrier = peer._drops.barrier(departing_identity.hex_encode())
 	if barrier == null or barrier.state != Drop.FAILED or peer.status().lifecycle != S.Lifecycle.TERMINATED:
-		host.errors.append("peer_drop_history_lost_barrier_%s_%d" % [
-			"missing" if barrier == null else barrier.state, peer.status().lifecycle])
+		host.errors.append("peer_drop_history_lost_barrier_%s_%d" % ["missing" if barrier == null else barrier.state, peer.status().lifecycle])
 		return false
 	var pending_events: int = 0
 	var drop_events: int = 0
@@ -792,7 +840,7 @@ func _run_history_lost(host: Node, count: int, slot: int, departing_slot: int,
 	var confirmed_prefix: int = barrier.upper
 	var comparisons: int = 0
 	for frame: int in range(1, confirmed_prefix + 1):
-		if host.games[0].history.get(frame) != expected(host, frame, count, {}):
+		if host.games[0].history.get(frame) != expected(host, frame, count, { }):
 			host.errors.append("peer_drop_history_lost_canonical_%d" % frame)
 			return false
 		comparisons += 1
@@ -812,7 +860,7 @@ func _run_history_lost(host: Node, count: int, slot: int, departing_slot: int,
 			return false
 		if target == departing_slot:
 			frozen_frame = observed_freeze
-	var history: Dictionary = {}
+	var history: Dictionary = { }
 	for transport: Variant in host.transports:
 		if transport.has_method("history_report"):
 			var report: Dictionary = transport.history_report()
@@ -846,7 +894,7 @@ func _run_history_lost(host: Node, count: int, slot: int, departing_slot: int,
 			"terminal_transport_code": terminal_transport_code,
 			"terminal_enqueue_code": terminal_enqueue_code,
 			"drop_events": 0,
-			"drop_frames": {},
+			"drop_frames": { },
 			"pending_events": pending_events,
 			"history_donor": barrier.history.donor,
 			"history_first": barrier.history.first,
@@ -869,7 +917,7 @@ func _run_history_lost(host: Node, count: int, slot: int, departing_slot: int,
 			"coordinator_generation": barrier.coordinator_generation,
 			"target_set_digest": "%016x" % barrier.target_set_digest,
 			"direct": host._transport_totals(),
-			"mixed": {},
+			"mixed": { },
 		}
 	)
 	return true
@@ -879,13 +927,15 @@ func _run_history_lost(host: Node, count: int, slot: int, departing_slot: int,
 ## when the server later announces a room departure. The survivors stop servicing
 ## the rollback endpoint after the drop completes and poll only the SDK client
 ## until the membership fence latches.
-func _finish_after_drop(host: Node, row: Dictionary, count: int, departing_uuid: String,
-		departing_slot: int, departing_identity: PackedByteArray, cuts: Dictionary) -> bool:
+func _finish_after_drop(host: Node, row: Dictionary, count: int, departing_uuid: String, departing_slot: int, departing_identity: PackedByteArray, cuts: Dictionary) -> bool:
 	var peer: RefCounted = host.peers[0]
 	var barrier: Drop.Barrier = peer._drops.barrier(departing_identity.hex_encode())
-	if row.get("state") != Drop.COMMITTED or barrier == null or barrier.state != Drop.COMMITTED \
-		or not (row.get("freeze_frame") is int) or row.get("freeze_frame") < 0 \
-		or row.get("frozen_value", "") == "":
+	if (
+		row.get("state") != Drop.COMMITTED or barrier == null or barrier.state != Drop.COMMITTED \
+				or not (row.get("freeze_frame") is int)
+		or row.get("freeze_frame") < 0
+	) \
+			or row.get("frozen_value", "") == "":
 		host.errors.append("peer_drop_room_after_drop_uncertified")
 		return false
 	host.stage = "peer_drop_room_after_drop"
@@ -929,9 +979,15 @@ func _finish_after_drop(host: Node, row: Dictionary, count: int, departing_uuid:
 	if frames_after_fence != 0:
 		host.errors.append("peer_drop_room_continued")
 		return false
-	if int(row["frames_submitted"]) != fence_frame or departing_slot < 0 \
-		or departing_slot >= frozen_roster.size() or frozen_roster[departing_slot] != departing_uuid \
-		or room_roster_after.size() != count - 1 or room_roster_after.has(departing_uuid):
+	if (
+		(
+			int(row["frames_submitted"]) != fence_frame or departing_slot < 0 \
+					or departing_slot >= frozen_roster.size()
+			or frozen_roster[departing_slot] != departing_uuid
+		) \
+				or room_roster_after.size() != count - 1
+		or room_roster_after.has(departing_uuid)
+	):
 		host.errors.append("peer_drop_room_after_drop_identity")
 		return false
 	return true
@@ -1037,28 +1093,29 @@ func _run_room_departure(host: Node, count: int, slot: int, uuid: String, steps_
 		kind = "room_left_after_drop"
 	elif JavaScriptBridge.eval("window.fortressDropRoomBeforeDrop || false"):
 		kind = "room_left_before_drop"
-	host.records.append({
-		"players": count,
-		"departed": true,
-		"departure_sequence": 1,
-		"departure_kind": kind,
-		"slot": slot,
-		"frames_submitted": steps_taken,
-		"uuid": uuid,
-		"roster": host.memberships[0].roster(),
-		"room_code_before": room_code,
-		"room_code_after": host.clients[0].get_room_code(),
-		"room_left": true,
-		"connected": host.clients[0].is_connected_to_server(),
-		"authenticated": host.clients[0].is_authenticated(),
-		"session_id": host.memberships[0].handshake_message().session_id.hex_encode(),
-	})
+	host.records.append(
+		{
+			"players": count,
+			"departed": true,
+			"departure_sequence": 1,
+			"departure_kind": kind,
+			"slot": slot,
+			"frames_submitted": steps_taken,
+			"uuid": uuid,
+			"roster": host.memberships[0].roster(),
+			"room_code_before": room_code,
+			"room_code_after": host.clients[0].get_room_code(),
+			"room_left": true,
+			"connected": host.clients[0].is_connected_to_server(),
+			"authenticated": host.clients[0].is_authenticated(),
+			"session_id": host.memberships[0].handshake_message().session_id.hex_encode(),
+		}
+	)
 	JavaScriptBridge.eval("document.body.dataset.fortressRoomLeft = 'true'")
 	return true
 
 
-func _run_pending_room_fence(host: Node, count: int, slot: int, departing_uuid: String, departing_slot: int,
-		departing_identity: PackedByteArray, steps_taken: int) -> bool:
+func _run_pending_room_fence(host: Node, count: int, slot: int, departing_uuid: String, departing_slot: int, departing_identity: PackedByteArray, steps_taken: int) -> bool:
 	var peer: RefCounted = host.peers[0]
 	host.stage = "peer_drop_room_pending"
 	var pending: bool = false
@@ -1097,7 +1154,7 @@ func _run_pending_room_fence(host: Node, count: int, slot: int, departing_uuid: 
 			pending_events += 1
 	var comparisons: int = 0
 	for frame: int in range(1, fence_frame):
-		if host.games[0].history.get(frame) != expected(host, frame, count, {}):
+		if host.games[0].history.get(frame) != expected(host, frame, count, { }):
 			host.errors.append("peer_drop_room_pending_history_%d" % frame)
 			return false
 		comparisons += 1
@@ -1132,11 +1189,14 @@ func _run_pending_room_fence(host: Node, count: int, slot: int, departing_uuid: 
 		"canonical_comparisons": comparisons,
 		"canonical_unchanged": true,
 		"direct": host._transport_totals(),
-		"mixed": host.mixed.report() if host.mixed_enabled else {},
+		"mixed": host.mixed.report() if host.mixed_enabled else { },
 	}
-	if fence_frame != 7 or status.route != "restart_required" or departing_slot < 0 \
-		or departing_slot >= frozen_roster.size() or slot == departing_slot \
-		or frozen_roster[departing_slot] != departing_uuid:
+	if (
+		fence_frame != 7 or status.route != "restart_required" or departing_slot < 0 \
+				or departing_slot >= frozen_roster.size()
+		or slot == departing_slot
+	) \
+			or frozen_roster[departing_slot] != departing_uuid:
 		host.errors.append("peer_drop_room_pending_fence")
 		return false
 	if room_roster_after.size() != count - 1 or room_roster_after.has(departing_uuid):
@@ -1164,8 +1224,16 @@ func _wait_membership_fence(host: Node, departing_uuid: String) -> bool:
 	return false
 
 
-func _run_room_fence(host: Node, count: int, slot: int, departing_uuid: String, departing_slot: int,
-		departing_identity: PackedByteArray, continue_after_fence: bool, steps_taken: int) -> bool:
+func _run_room_fence(
+	host: Node,
+	count: int,
+	slot: int,
+	departing_uuid: String,
+	departing_slot: int,
+	departing_identity: PackedByteArray,
+	continue_after_fence: bool,
+	steps_taken: int,
+) -> bool:
 	var peer: RefCounted = host.peers[0]
 	var fence_frame: int = peer.status().current_frame
 	host.stage = "peer_drop_room_fence"
@@ -1210,15 +1278,18 @@ func _run_room_fence(host: Node, count: int, slot: int, departing_uuid: String, 
 		"drop_pending_events": pending_events,
 		"barrier_open": barrier_open,
 		"direct": host._transport_totals(),
-		"mixed": host.mixed.report() if host.mixed_enabled else {},
+		"mixed": host.mixed.report() if host.mixed_enabled else { },
 	}
-	if fence_frame != 7 or status.route != "restart_required" or departing_slot < 0 \
-		or departing_slot >= frozen_roster.size() or slot == departing_slot \
-		or frozen_roster[departing_slot] != departing_uuid:
+	if (
+		fence_frame != 7 or status.route != "restart_required" or departing_slot < 0 \
+				or departing_slot >= frozen_roster.size()
+		or slot == departing_slot
+	) \
+			or frozen_roster[departing_slot] != departing_uuid:
 		host.errors.append("peer_drop_room_fence")
 		return false
 	if room_roster_after.size() != count - 1 or room_roster_after.has(departing_uuid) \
-		or host.clients[0].get_player_id() == departing_uuid:
+			or host.clients[0].get_player_id() == departing_uuid:
 		host.errors.append("peer_drop_room_identity")
 		return false
 	if drop_events != 0 or pending_events != 0 or barrier_open:

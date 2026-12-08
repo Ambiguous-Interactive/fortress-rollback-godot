@@ -5,14 +5,14 @@ var game := Game.new(2)
 var session := FortressNativeSession.new()
 var history: Array = []
 var loads: int = 0
-var replaced: Dictionary = {}
+var replaced: Dictionary = { }
 var corrected_fault := false
 var checkpoint := ""
 var slot: int = -1
 var control: String
 var endpoint: String
 var http := HTTPRequest.new()
-var report: Dictionary = {}
+var report: Dictionary = { }
 
 
 func _ready() -> void:
@@ -48,7 +48,7 @@ func _reply(result: int, code: int, _headers: PackedStringArray, body: PackedByt
 		return
 	var cmd: Dictionary = JSON.parse_string(body.get_string_from_utf8())
 	if cmd.has("finish"):
-		report = {"ack": true}
+		report = { "ack": true }
 		_send.call_deferred()
 		return
 	if cmd.has("done"):
@@ -89,7 +89,7 @@ func _reply(result: int, code: int, _headers: PackedStringArray, body: PackedByt
 		"checkpoint": checkpoint,
 		"status": status,
 		"packets": outgoing,
-		"step_us": elapsed
+		"step_us": elapsed,
 	}
 	_send.call_deferred()
 
@@ -117,7 +117,7 @@ func advance_game(bytes: PackedByteArray, statuses: PackedByteArray) -> bool:
 	var sample: Array = []
 	for index: int in range(statuses.size()):
 		var part := bytes.slice(4 * index, 4 * index + 4)
-		rows.append({"player": index, "bytes": part.hex_encode(), "status": ["confirmed", "predicted", "disconnected"][statuses[index]]})
+		rows.append({ "player": index, "bytes": part.hex_encode(), "status": ["confirmed", "predicted", "disconnected"][statuses[index]] })
 		sample.append(part.decode_u32(0))
 	if game.frame >= 8 and game.frame < 12 and replaced.has(game.frame) and replaced[game.frame] != sample:
 		corrected_fault = true

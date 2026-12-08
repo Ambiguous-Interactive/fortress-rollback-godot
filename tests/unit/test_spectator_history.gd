@@ -9,7 +9,7 @@ const Publisher = preload("res://addons/fortress_rollback/core/spectator_publish
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
-const Code = Types.Code
+const Code = Types.Code # gdlint-ignore constant-name
 const FRAMES: int = 24
 
 
@@ -136,8 +136,11 @@ func _history(context: RefCounted, players: int, width: int, delay: int, erase_s
 		for player: int in range(players):
 			var input: Types.InputResult = recording.inputs(frame).read(player)
 			context.equal(input.bytes, _sample(0 if player == players - 1 else frame, player, width), "recorded original bytes")
-			context.equal(input.status, Queue.Status.DISCONNECTED if not erase_status and frame > 0 and player == players - 1 else Queue.Status.CONFIRMED,
-				"recorded finalized status")
+			context.equal(
+				input.status,
+				Queue.Status.DISCONNECTED if not erase_status and frame > 0 and player == players - 1 else Queue.Status.CONFIRMED,
+				"recorded finalized status",
+			)
 
 
 func _service(context: RefCounted, driver: Driver, viewer: RefCounted, game: Game, expected: PackedInt64Array, now_us: int, erase_status: bool) -> void:

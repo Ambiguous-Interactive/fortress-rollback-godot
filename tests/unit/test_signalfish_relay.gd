@@ -17,9 +17,29 @@ const W: String = Fixtures.W
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["golden", "negotiation", "pressure", "atomic", "ingress", "receive_budget", "fences", "overflow", "traffic",
-		"sdk_socket_budget", "web_socket_budget", "poll_pressure_causes", "addressed_plan", "addressed_gdscript", "addressed_wire_caps",
-		"addressed_fences", "addressed_reentry", "addressed_replans", "setup_ownership"])
+	return PackedStringArray(
+		[
+			"golden",
+			"negotiation",
+			"pressure",
+			"atomic",
+			"ingress",
+			"receive_budget",
+			"fences",
+			"overflow",
+			"traffic",
+			"sdk_socket_budget",
+			"web_socket_budget",
+			"poll_pressure_causes",
+			"addressed_plan",
+			"addressed_gdscript",
+			"addressed_wire_caps",
+			"addressed_fences",
+			"addressed_reentry",
+			"addressed_replans",
+			"setup_ownership",
+		]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -90,7 +110,7 @@ func _build(context: RefCounted, max_received_bytes: int = 1048576, socket_budge
 	options.max_socket_buffered_bytes = socket_budget
 	var relay: Relay = Relay.new()
 	context.equal(relay.configure(client, config, info, membership, adapter, peer, options), Relay.Code.OK, "binary relay configured")
-	return {"relay": relay, "client": client, "mesh": mesh, "adapter": adapter, "membership": membership, "peer": peer, "config": config, "info": info}
+	return { "relay": relay, "client": client, "mesh": mesh, "adapter": adapter, "membership": membership, "peer": peer, "config": config, "info": info }
 
 
 func _destroy(fixture: Dictionary) -> void:
@@ -106,9 +126,7 @@ func _packet(fixture: Dictionary, value: int) -> Peer.Packet:
 
 func _golden(context: RefCounted) -> void:
 	var session: PackedByteArray = PackedByteArray([7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-	var expected: PackedByteArray = (
-		"4653523101070000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000001030000000001ff"
-	).hex_decode()
+	var expected: PackedByteArray = ("4653523101070000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000001030000000001ff").hex_decode()
 	var encoded: PackedByteArray = Envelope.encode(session, V, U, PackedByteArray([0, 1, 255]))
 	context.bytes_equal(encoded, expected, 0, "independent fixed-width envelope")
 	var decoded: Envelope.Decoded = Envelope.decode(encoded, 512)
@@ -165,8 +183,11 @@ func _pressure(context: RefCounted) -> void:
 	fixture.client.transport.on_buffered = Callable()
 	var options: Relay.Options = Relay.Options.new()
 	options.max_packet_bytes = 512
-	context.equal(fixture.relay.configure(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, fixture.peer, options),
-		Relay.Code.OK, "reconfigure after deferred relay detach")
+	context.equal(
+		fixture.relay.configure(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, fixture.peer, options),
+		Relay.Code.OK,
+		"reconfigure after deferred relay detach",
+	)
 
 	_destroy(fixture)
 
@@ -224,7 +245,7 @@ func _web_socket_budget(context: RefCounted) -> void:
 
 # Value: protects=pressure attribution during partial sends; fails_when=receive pressure or a full second head erases successful sends; seam=SDK poll
 func _poll_pressure_causes(context: RefCounted) -> void:
-	var complete: Array = [{"player_id": V, "epoch": 2}, {"player_id": W, "epoch": 3}]
+	var complete: Array = [{ "player_id": V, "epoch": 2 }, { "player_id": W, "epoch": 3 }]
 	for socket_pressure: bool in [false, true]:
 		var client: AddressedClient = AddressedClient.new()
 		var controls: Relay.Options = _addressed_controls()
@@ -232,12 +253,17 @@ func _poll_pressure_causes(context: RefCounted) -> void:
 		var relay: Relay = fixture.relay
 		var socket_limit: int = fixture.config.max_buffered_bytes
 		if socket_pressure:
-			client.on_send = func() -> void: client.transport.buffered = socket_limit
+			client.on_send = func() -> void:
+				client.transport.buffered = socket_limit
 		else:
 			relay.detach()
-			var receive: Callable = func(_sender: String, _bytes: PackedByteArray) -> int: return I.Code.BACKPRESSURE
-			context.equal(relay.configure_packet_receiver(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, receive, controls),
-				Relay.Code.OK, "configure a receiver that retains its input")
+			var receive: Callable = func(_sender: String, _bytes: PackedByteArray) -> int:
+				return I.Code.BACKPRESSURE
+			context.equal(
+				relay.configure_packet_receiver(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, receive, controls),
+				Relay.Code.OK,
+				"configure a receiver that retains its input",
+			)
 			var session: PackedByteArray = fixture.membership.handshake_message().session_id
 			client.game_data_binary_received.emit(V, 1, Envelope.encode(session, V, U, PackedByteArray([7])))
 		context.equal(relay.enqueue_batch([_packet(fixture, 9), _packet(fixture, 10)]), Relay.Code.OK, "own two sends")
@@ -288,18 +314,18 @@ func _ingress(context: RefCounted) -> void:
 	var oversized: PackedByteArray = good.duplicate()
 	oversized.resize(570)
 	var rows: Array[Dictionary] = [
-		{"sender": W, "encoding": 1, "bytes": good, "code": Relay.Code.WRONG_SOURCE},
-		{"sender": U, "encoding": 1, "bytes": good, "code": Relay.Code.WRONG_SOURCE},
-		{"sender": V.left(35) + "A", "encoding": 1, "bytes": good, "code": Relay.Code.WRONG_SOURCE},
-		{"sender": V, "encoding": 0, "bytes": good, "code": Relay.Code.INCOMPATIBLE_MODE},
-		{"sender": V, "encoding": 1, "bytes": Envelope.encode(session, U, U, PackedByteArray([1])), "code": Relay.Code.WRONG_SOURCE},
-		{"sender": V, "encoding": 1, "bytes": Envelope.encode(stale, U, W, PackedByteArray([1])), "code": Relay.Code.WRONG_SOURCE},
-		{"sender": V, "encoding": 1, "bytes": Envelope.encode(stale, V, U, PackedByteArray([1])), "code": Relay.Code.WRONG_SESSION},
-		{"sender": V, "encoding": 1, "bytes": Envelope.encode(stale, V, W, PackedByteArray([1])), "code": Relay.Code.WRONG_SESSION},
-		{"sender": V, "encoding": 1, "bytes": bad_version, "code": Relay.Code.INVALID_ENVELOPE},
-		{"sender": V, "encoding": 1, "bytes": bad_size, "code": Relay.Code.INVALID_ENVELOPE},
-		{"sender": V, "encoding": 1, "bytes": oversized, "code": Relay.Code.TOO_LARGE},
-		{"sender": V, "encoding": 1, "bytes": Envelope.encode(session, V, W, PackedByteArray([1])), "code": Relay.Code.NOT_RECIPIENT}
+		{ "sender": W, "encoding": 1, "bytes": good, "code": Relay.Code.WRONG_SOURCE },
+		{ "sender": U, "encoding": 1, "bytes": good, "code": Relay.Code.WRONG_SOURCE },
+		{ "sender": V.left(35) + "A", "encoding": 1, "bytes": good, "code": Relay.Code.WRONG_SOURCE },
+		{ "sender": V, "encoding": 0, "bytes": good, "code": Relay.Code.INCOMPATIBLE_MODE },
+		{ "sender": V, "encoding": 1, "bytes": Envelope.encode(session, U, U, PackedByteArray([1])), "code": Relay.Code.WRONG_SOURCE },
+		{ "sender": V, "encoding": 1, "bytes": Envelope.encode(stale, U, W, PackedByteArray([1])), "code": Relay.Code.WRONG_SOURCE },
+		{ "sender": V, "encoding": 1, "bytes": Envelope.encode(stale, V, U, PackedByteArray([1])), "code": Relay.Code.WRONG_SESSION },
+		{ "sender": V, "encoding": 1, "bytes": Envelope.encode(stale, V, W, PackedByteArray([1])), "code": Relay.Code.WRONG_SESSION },
+		{ "sender": V, "encoding": 1, "bytes": bad_version, "code": Relay.Code.INVALID_ENVELOPE },
+		{ "sender": V, "encoding": 1, "bytes": bad_size, "code": Relay.Code.INVALID_ENVELOPE },
+		{ "sender": V, "encoding": 1, "bytes": oversized, "code": Relay.Code.TOO_LARGE },
+		{ "sender": V, "encoding": 1, "bytes": Envelope.encode(session, V, W, PackedByteArray([1])), "code": Relay.Code.NOT_RECIPIENT },
 	]
 	for row: Dictionary in rows:
 		fixture.client.game_data_binary_received.emit(row.sender, row.encoding, row.bytes)
@@ -339,7 +365,7 @@ func _fences(context: RefCounted) -> void:
 
 
 func _reattachment_fences(context: RefCounted) -> void:
-	var complete: Array = [{"player_id": V, "epoch": 2}, {"player_id": W, "epoch": 3}]
+	var complete: Array = [{ "player_id": V, "epoch": 2 }, { "player_id": W, "epoch": 3 }]
 	for follow_replans: bool in [false, true]:
 		for replace_attachment: bool in [false, true]:
 			var client: AddressedClient = AddressedClient.new()
@@ -371,21 +397,27 @@ func _reattachment_fences(context: RefCounted) -> void:
 				context.equal(relay.status().pending_packets, 1, "unsent output remains owned until detach")
 				context.equal(client.attempts.size() + client.sent.size(), 0, "the SDK sees no stale send")
 				relay.detach()
-				context.equal(relay.configure_packet_receiver(client, fixture.config, fixture.info, fixture.membership, adapter, _receive_native, controls),
-					Relay.Code.OK, "the caller can configure a fresh relay on the current attachment")
+				context.equal(
+					relay.configure_packet_receiver(client, fixture.config, fixture.info, fixture.membership, adapter, _receive_native, controls),
+					Relay.Code.OK,
+					"the caller can configure a fresh relay on the current attachment",
+				)
 				context.equal(relay.poll(1).sent, 0, "the fresh relay starts without retired output")
 			else:
 				context.equal(result.code, Relay.Code.OK, "the same attachment keeps serving the validated plan")
 				context.equal(result.received, 1, "the original attachment delivers input")
 				context.equal(result.sent, 1, "the original attachment sends output")
 				if follow_replans:
-					context.equal(client.attempts, [{"recipient": V, "bytes": outgoing}], "private send preserves exact bytes")
+					context.equal(client.attempts, [{ "recipient": V, "bytes": outgoing }], "private send preserves exact bytes")
 				else:
 					context.equal(client.sent, [outgoing], "broadcast preserves exact bytes")
 			var unbound_client: AddressedClient = AddressedClient.new()
 			var unbound_relay: Relay = Relay.new()
-			context.equal(unbound_relay.configure_packet_receiver(unbound_client, fixture.config, fixture.info, fixture.membership, adapter, _receive_native, controls),
-				Relay.Code.WRONG_STATE, "a matching player UUID cannot bind another SDK client")
+			context.equal(
+				unbound_relay.configure_packet_receiver(unbound_client, fixture.config, fixture.info, fixture.membership, adapter, _receive_native, controls),
+				Relay.Code.WRONG_STATE,
+				"a matching player UUID cannot bind another SDK client",
+			)
 			context.equal(unbound_client.get_signal_connection_list("game_data_binary_received").size(), 0, "a mismatched binding installs no listener")
 			unbound_relay.detach()
 			unbound_client.free()
@@ -408,7 +440,7 @@ func _custom_adapter(context: RefCounted) -> void:
 	adapter = ReceivingAdapter.new()
 	adapter.allow_addressed = false
 	var client: AddressedClient = AddressedClient.new()
-	var addressed: Array = [{"player_id": V, "epoch": 2}, {"player_id": W, "epoch": 3}]
+	var addressed: Array = [{ "player_id": V, "epoch": 2 }, { "player_id": W, "epoch": 3 }]
 	fixture = _addressed_fixture(context, client, addressed, _addressed_controls(), true, adapter)
 	var packets: Array[Peer.Packet] = [_packet(fixture, 22)]
 	context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.OK, "own a frame with custom broadcast authority")
@@ -434,15 +466,18 @@ class ReceivingAdapter:
 	var observed_payload: PackedByteArray
 	var allow_addressed: bool = true
 
+
 	func status() -> Dictionary:
 		status_observed = true
 		return super.status()
+
 
 	func relay_status(client: Object, membership: Membership) -> Dictionary:
 		var data: Dictionary = super.relay_status(client, membership)
 		data.erase("attachment_revision")
 		data.addressed = data.addressed and allow_addressed
 		return data
+
 
 	func receive_relay(_peer: Peer, packet: PackedByteArray, _from: String, _now_us: int, _next_token: Variant = null) -> int:
 		observed_payload = packet.duplicate()
@@ -459,13 +494,13 @@ func _overflow(context: RefCounted) -> void:
 	context.equal(fixture.relay.status().received_packets, 2, "bounded receive occupancy")
 	context.equal(
 		fixture.relay.status().get("receive_overflow"),
-		{"packets": 2, "bytes": envelope.size() * 2, "packet_limit": 2, "byte_limit": 1048576, "refused_bytes": envelope.size()},
-		"the first refusal identifies the exact packet and byte pressure"
+		{ "packets": 2, "bytes": envelope.size() * 2, "packet_limit": 2, "byte_limit": 1048576, "refused_bytes": envelope.size() },
+		"the first refusal identifies the exact packet and byte pressure",
 	)
 	context.equal(fixture.relay.poll(0).code, Relay.Code.RECEIVE_OVERFLOW, "cannot silently repair overflow")
 	context.equal(fixture.client.sent.size(), 0, "overflow cannot publish new sends")
 	fixture.relay.detach()
-	context.equal(fixture.relay.status().get("receive_overflow"), {}, "detach releases the old receipt")
+	context.equal(fixture.relay.status().get("receive_overflow"), { }, "detach releases the old receipt")
 	_destroy(fixture)
 
 	fixture = _build(context, 569)
@@ -478,7 +513,7 @@ func _overflow(context: RefCounted) -> void:
 	context.equal(fixture.relay.can_receive_packet(), false, "the full byte budget admits no more SDK frames")
 	fixture.client.game_data_binary_received.emit(V, 1, envelope)
 	var receipt: Dictionary = fixture.relay.status().receive_overflow
-	context.equal(receipt, {"packets": 1, "bytes": 569, "packet_limit": 2, "byte_limit": 569, "refused_bytes": 569}, "byte pressure is distinguishable")
+	context.equal(receipt, { "packets": 1, "bytes": 569, "packet_limit": 2, "byte_limit": 569, "refused_bytes": 569 }, "byte pressure is distinguishable")
 	receipt.clear()
 	context.equal(fixture.relay.status().receive_overflow.packets, 1, "status owns the returned overflow receipt")
 	_destroy(fixture)
@@ -533,6 +568,7 @@ class ReceivingPeer:
 	var on_receive: Callable
 	var result_code: int
 
+
 	func receive(_packet: Variant, _attributed_sender: Variant, _now_us: Variant, _next_token: Variant = null) -> int:
 		on_receive.call()
 		return result_code
@@ -575,8 +611,14 @@ class ReplanMesh:
 		return null
 
 
-func _addressed_fixture(context: RefCounted, client: Client, entries: Variant, controls: Relay.Options, follow_replans: bool = false,
-		selected_adapter: Adapter = null) -> Dictionary:
+func _addressed_fixture(
+	context: RefCounted,
+	client: Client,
+	entries: Variant,
+	controls: Relay.Options,
+	follow_replans: bool = false,
+	selected_adapter: Adapter = null,
+) -> Dictionary:
 	var fixture: RefCounted = Fixtures.new()
 	var membership: Membership = fixture._membership(context, U, PackedStringArray([U, V, W]))
 	var mesh: ReplanMesh = ReplanMesh.new()
@@ -593,7 +635,7 @@ func _addressed_fixture(context: RefCounted, client: Client, entries: Variant, c
 	var info: Info = Info.new()
 	var relay: Relay = Relay.new()
 	context.equal(relay.configure_packet_receiver(client, config, info, membership, adapter, _receive_native, controls), Relay.Code.OK, "native relay setup")
-	return {"relay": relay, "client": client, "mesh": mesh, "adapter": adapter, "membership": membership, "config": config, "info": info, "plan": plan}
+	return { "relay": relay, "client": client, "mesh": mesh, "adapter": adapter, "membership": membership, "config": config, "info": info, "plan": plan }
 
 
 func _receive_native(_player: String, _bytes: PackedByteArray) -> int:
@@ -607,12 +649,25 @@ func _addressed_controls() -> Relay.Options:
 
 
 func _addressed_plan(context: RefCounted) -> void:
-	var complete: Array = [{"player_id": W, "epoch": 4294967295}, {"player_id": V, "epoch": 1.0}]
-	var alternatives: Array = [null, {}, [], [complete[0]], [complete[0], complete[0]], [complete[0], {"player_id": U, "epoch": 1}],
-		[complete[0], {"player_id": "bad", "epoch": 1}], [complete[0], {"player_id": V}], [complete[0], {"player_id": V, "epoch": true}],
-		[complete[0], {"player_id": V, "epoch": 0}], [complete[0], {"player_id": V, "epoch": 1.25}],
-		[complete[0], {"player_id": V, "epoch": 4294967296}], [complete[0], {"player_id": V, "epoch": NAN}],
-		[complete[0], {"player_id": V, "epoch": "1"}], [complete[0], false], complete]
+	var complete: Array = [{ "player_id": W, "epoch": 4294967295 }, { "player_id": V, "epoch": 1.0 }]
+	var alternatives: Array = [
+		null,
+		{ },
+		[],
+		[complete[0]],
+		[complete[0], complete[0]],
+		[complete[0], { "player_id": U, "epoch": 1 }],
+		[complete[0], { "player_id": "bad", "epoch": 1 }],
+		[complete[0], { "player_id": V }],
+		[complete[0], { "player_id": V, "epoch": true }],
+		[complete[0], { "player_id": V, "epoch": 0 }],
+		[complete[0], { "player_id": V, "epoch": 1.25 }],
+		[complete[0], { "player_id": V, "epoch": 4294967296 }],
+		[complete[0], { "player_id": V, "epoch": NAN }],
+		[complete[0], { "player_id": V, "epoch": "1" }],
+		[complete[0], false],
+		complete,
+	]
 	for index: int in alternatives.size():
 		var client: AddressedClient = AddressedClient.new()
 		var fixture: Dictionary = _addressed_fixture(context, client, alternatives[index], _addressed_controls())
@@ -638,7 +693,7 @@ func _addressed_plan(context: RefCounted) -> void:
 
 
 func _addressed_gdscript(context: RefCounted) -> void:
-	var complete: Array = [{"player_id": V, "epoch": 2}, {"player_id": W, "epoch": 3}]
+	var complete: Array = [{ "player_id": V, "epoch": 2 }, { "player_id": W, "epoch": 3 }]
 	for private_route: bool in [false, true]:
 		var client: AddressedClient = AddressedClient.new()
 		var controls: Relay.Options = _addressed_controls()
@@ -646,8 +701,11 @@ func _addressed_gdscript(context: RefCounted) -> void:
 		var relay: Relay = fixture.relay
 		relay.detach()
 		var peer: Peer = Peer.new()
-		context.equal(relay.configure(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, peer, controls),
-			Relay.Code.OK, "configure the GDScript peer route")
+		context.equal(
+			relay.configure(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, peer, controls),
+			Relay.Code.OK,
+			"configure the GDScript peer route",
+		)
 		var fallback: Fallback = Fallback.new()
 		var configured: int = fallback.configure_replanning(Direct.new(), relay, fixture.membership, fixture.adapter, peer, fixture.mesh, Direct.Options.new())
 		context.equal(configured, Relay.Code.WRONG_STATE if private_route else Relay.Code.OK, "only plan-independent relay may rebind direct")
@@ -656,13 +714,13 @@ func _addressed_gdscript(context: RefCounted) -> void:
 		context.equal(relay.enqueue_batch(packets), Relay.Code.OK, "queue input for a frozen recipient")
 		context.equal(relay.poll(0).sent, 1, "one original envelope is sent")
 		var envelope: PackedByteArray = Envelope.encode(fixture.membership.handshake_message().session_id, U, V, PackedByteArray([7]))
-		context.equal(client.attempts, [{"recipient": V, "bytes": envelope}] if private_route else [], "use a private send only for a complete relay plan")
+		context.equal(client.attempts, [{ "recipient": V, "bytes": envelope }] if private_route else [], "use a private send only for a complete relay plan")
 		context.equal(client.sent, [] if private_route else [envelope], "retain ordinary delivery when the plan is incomplete")
 		_destroy(fixture)
 
 
 func _addressed_wire_caps(context: RefCounted) -> void:
-	var complete: Array = [{"player_id": V, "epoch": 2}, {"player_id": W, "epoch": 3}]
+	var complete: Array = [{ "player_id": V, "epoch": 2 }, { "player_id": W, "epoch": 3 }]
 	for overhead: int in [0, 1, 17]:
 		var client: Client = Client.new()
 		if overhead != 0:
@@ -675,24 +733,39 @@ func _addressed_wire_caps(context: RefCounted) -> void:
 		var fixture: Dictionary = _addressed_fixture(context, client, complete, controls)
 		fixture.relay.detach()
 		fixture.config.max_outbound_frame_bytes = frame - 1
-		context.equal(fixture.relay.configure_packet_receiver(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, _receive_native, controls),
-			Relay.Code.TOO_LARGE, "SDK outbound cap includes lane overhead")
+		context.equal(
+			fixture.relay.configure_packet_receiver(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, _receive_native, controls),
+			Relay.Code.TOO_LARGE,
+			"SDK outbound cap includes lane overhead",
+		)
 		fixture.config.max_outbound_frame_bytes = frame
 		fixture.config.max_buffered_bytes = frame - 1
-		context.equal(fixture.relay.configure_packet_receiver(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, _receive_native, controls),
-			Relay.Code.TOO_LARGE, "SDK socket cap includes lane overhead")
+		context.equal(
+			fixture.relay.configure_packet_receiver(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, _receive_native, controls),
+			Relay.Code.TOO_LARGE,
+			"SDK socket cap includes lane overhead",
+		)
 		fixture.config.max_buffered_bytes = frame
 		if overhead > 0:
 			controls.max_pending_bytes = frame - 1
-			context.equal(fixture.relay.configure_packet_receiver(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, _receive_native, controls),
-				Relay.Code.TOO_LARGE, "relay queue cap includes lane overhead")
+			context.equal(
+				fixture.relay.configure_packet_receiver(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, _receive_native, controls),
+				Relay.Code.TOO_LARGE,
+				"relay queue cap includes lane overhead",
+			)
 			controls.max_pending_bytes = frame
 			controls.max_socket_buffered_bytes = frame - 1
-			context.equal(fixture.relay.configure_packet_receiver(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, _receive_native, controls),
-				Relay.Code.TOO_LARGE, "relay socket cap includes lane overhead")
+			context.equal(
+				fixture.relay.configure_packet_receiver(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, _receive_native, controls),
+				Relay.Code.TOO_LARGE,
+				"relay socket cap includes lane overhead",
+			)
 			controls.max_socket_buffered_bytes = frame
-		context.equal(fixture.relay.configure_packet_receiver(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, _receive_native, controls),
-			Relay.Code.OK, "exact lane cap accepted")
+		context.equal(
+			fixture.relay.configure_packet_receiver(client, fixture.config, fixture.info, fixture.membership, fixture.adapter, _receive_native, controls),
+			Relay.Code.OK,
+			"exact lane cap accepted",
+		)
 		var packets: Array[Peer.Packet] = [_packet(fixture, 9)]
 		packets[0].bytes.resize(44)
 		var oversized: Array[Peer.Packet] = [packets[0], _packet(fixture, 10)]
@@ -716,7 +789,7 @@ func _addressed_wire_caps(context: RefCounted) -> void:
 
 
 func _addressed_fences(context: RefCounted) -> void:
-	var complete: Array = [{"player_id": V, "epoch": 2}, {"player_id": W, "epoch": 3}]
+	var complete: Array = [{ "player_id": V, "epoch": 2 }, { "player_id": W, "epoch": 3 }]
 	var client: AddressedClient = AddressedClient.new()
 	var fixture: Dictionary = _addressed_fixture(context, client, complete, _addressed_controls())
 	var packets: Array[Peer.Packet] = [_packet(fixture, 7), Peer.Packet.new(fixture.membership.identity(W), PackedByteArray([8]))]
@@ -727,13 +800,13 @@ func _addressed_fences(context: RefCounted) -> void:
 	context.equal(fixture.relay.poll(0).code, Relay.Code.BACKPRESSURE, "private refusal is retryable")
 	context.equal(fixture.relay.status().pending_packets, 2, "private refusal keeps the exact head")
 	context.equal(client.sent.size(), 0, "private refusal cannot become broadcast")
-	context.equal(client.attempts, [{"recipient": V, "bytes": envelope}], "private uses the frozen UUID and byte-identical envelope")
+	context.equal(client.attempts, [{ "recipient": V, "bytes": envelope }], "private uses the frozen UUID and byte-identical envelope")
 	client.private_code = OK
 	context.equal(fixture.relay.poll(1).sent, 2, "retry preserves FIFO")
 	context.equal(client.attempts[1], client.attempts[0], "private retry descriptor is unchanged")
 	context.equal(client.attempts[2].recipient, W, "the next peer remains behind the retry")
 	context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.OK, "queue before changed-negotiation fence")
-	fixture.plan.data.addressed_binary_peers = [{"player_id": V, "epoch": 4}, complete[1]]
+	fixture.plan.data.addressed_binary_peers = [{ "player_id": V, "epoch": 4 }, complete[1]]
 	client.session_plan.emit(fixture.plan)
 	fixture.plan.data.addressed_binary_peers = complete
 	client.session_plan.emit(fixture.plan)
@@ -742,7 +815,7 @@ func _addressed_fences(context: RefCounted) -> void:
 	context.equal(client.sent.size(), 0, "old-lifetime private packets cannot broadcast")
 	_destroy(fixture)
 
-	for changed: Array in [[{"player_id": V, "epoch": 4}, complete[1]], [complete[0]]]:
+	for changed: Array in [[{ "player_id": V, "epoch": 4 }, complete[1]], [complete[0]]]:
 		client = AddressedClient.new()
 		fixture = _addressed_fixture(context, client, complete, _addressed_controls(), true)
 		var authority: Dictionary = fixture.adapter.status()
@@ -760,7 +833,7 @@ func _addressed_fences(context: RefCounted) -> void:
 
 # Value: protects=owned relay bytes across fresh plans; fails_when=private delivery binds to a retired plan or changes the FIFO head; seam=relay send and SDK plan signal
 func _addressed_replans(context: RefCounted) -> void:
-	var complete: Array = [{"player_id": V, "epoch": 2}, {"player_id": W, "epoch": 3}]
+	var complete: Array = [{ "player_id": V, "epoch": 2 }, { "player_id": W, "epoch": 3 }]
 	var client: AddressedClient = AddressedClient.new()
 	var fixture: Dictionary = _addressed_fixture(context, client, complete, _addressed_controls(), true)
 	var plan: Fixtures.Plan = fixture.plan
@@ -770,16 +843,16 @@ func _addressed_replans(context: RefCounted) -> void:
 	context.equal(relay.enqueue_batch(packets), Relay.Code.OK, "retain the first relay envelope")
 	client.private_code = ERR_BUSY
 	context.equal(relay.poll(0).code, Relay.Code.BACKPRESSURE, "the addressed SDK refuses the original head")
-	context.equal(client.attempts, [{"recipient": V, "bytes": envelope}], "the first attempt uses the complete relay plan")
+	context.equal(client.attempts, [{ "recipient": V, "bytes": envelope }], "the first attempt uses the complete relay plan")
 	packets[0].bytes[0] = 99
 	plan.data.generation = "10000000-0000-0000-0000-000000000071"
 	plan.data.topology = "mesh"
 	plan.data.transport = "webrtc"
-	plan.data.peers = [{"player_id": V, "initiate": true}, {"player_id": W, "initiate": false}]
+	plan.data.peers = [{ "player_id": V, "initiate": true }, { "player_id": W, "initiate": false }]
 	client.session_plan.emit(plan)
 	client.private_code = OK
 	context.equal(relay.poll(1).sent, 1, "a fresh mesh plan continues addressed relay")
-	context.equal(client.attempts, [{"recipient": V, "bytes": envelope}, {"recipient": V, "bytes": envelope}], "mesh fallback sends the exact refused head")
+	context.equal(client.attempts, [{ "recipient": V, "bytes": envelope }, { "recipient": V, "bytes": envelope }], "mesh fallback sends the exact refused head")
 	context.equal(client.sent.size(), 0, "a complete mesh plan avoids broadcast copies")
 	context.equal(relay.status().pending_bytes, 0, "acceptance releases the full reserved size")
 
@@ -792,7 +865,7 @@ func _addressed_replans(context: RefCounted) -> void:
 
 	context.equal(relay.enqueue_batch(packets), Relay.Code.OK, "retain bytes before epoch changes")
 	plan.data.generation = "10000000-0000-0000-0000-000000000073"
-	plan.data.addressed_binary_peers = [{"player_id": V, "epoch": 4}]
+	plan.data.addressed_binary_peers = [{ "player_id": V, "epoch": 4 }]
 	client.session_plan.emit(plan)
 	context.equal(relay.poll(3).code, Relay.Code.WRONG_STATE, "even a partial list cannot move output to a replacement epoch")
 	context.equal(client.attempts.size(), 2, "epoch change reaches neither SDK send")
@@ -804,7 +877,7 @@ func _addressed_replans(context: RefCounted) -> void:
 	packets = [_packet(fixture, 12)]
 	context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.OK, "queue before malformed recipient authority")
 	fixture.plan.data.generation = "10000000-0000-0000-0000-000000000074"
-	fixture.plan.data.addressed_binary_peers = [{"player_id": V, "epoch": 4}, complete[1], complete[0]]
+	fixture.plan.data.addressed_binary_peers = [{ "player_id": V, "epoch": 4 }, complete[1], complete[0]]
 	client.session_plan.emit(fixture.plan)
 	context.equal(fixture.relay.poll(4).code, Relay.Code.WRONG_STATE, "malformed authority cannot bypass the epoch check")
 	context.equal(client.attempts.is_empty() and client.sent.is_empty(), true, "malformed authority publishes no retained bytes")
@@ -812,12 +885,13 @@ func _addressed_replans(context: RefCounted) -> void:
 
 
 func _addressed_reentry(context: RefCounted) -> void:
-	var complete: Array = [{"player_id": V, "epoch": 2}, {"player_id": W, "epoch": 3}]
+	var complete: Array = [{ "player_id": V, "epoch": 2 }, { "player_id": W, "epoch": 3 }]
 	var client: AddressedClient = AddressedClient.new()
 	var fixture: Dictionary = _addressed_fixture(context, client, complete, _addressed_controls())
 	var packets: Array[Peer.Packet] = [_packet(fixture, 7)]
 	context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.OK, "own a packet before the buffer read")
-	client.transport.on_buffered = func() -> void: client.on_identity = fixture.relay.detach
+	client.transport.on_buffered = func() -> void:
+		client.on_identity = fixture.relay.detach
 	var detached: Relay.Result = fixture.relay.poll(0)
 	context.equal(detached.code, Relay.Code.WRONG_STATE, "deferred detach stops the poll")
 	context.equal(detached.sent, 0, "identity callback detaches before the SDK call")
@@ -832,8 +906,11 @@ func _addressed_reentry(context: RefCounted) -> void:
 		context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.OK, "own a packet before the transport replacement")
 		var replacement: Transport = Transport.new()
 		replacement.buffered = 262144
-		var swap: Callable = func() -> void: client.transport = replacement
-		client.transport.on_buffered = (func() -> void: client.on_identity = swap) if during_gate else swap
+		var swap: Callable = func() -> void:
+			client.transport = replacement
+		var gated_swap: Callable = func() -> void:
+			client.on_identity = swap
+		client.transport.on_buffered = gated_swap if during_gate else swap
 		var replaced: Relay.Result = fixture.relay.poll(0)
 		context.equal(replaced.code, Relay.Code.SDK_FAILURE, "transport replaced during %s" % ("identity gate" if during_gate else "buffer read"))
 		context.equal(client.attempts.size(), 0, "a different physical socket cannot use the old socket budget")
@@ -847,7 +924,7 @@ func _addressed_reentry(context: RefCounted) -> void:
 		packets = [_packet(fixture, 9)]
 		context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.OK, "own one packet before send reentry")
 		client.on_send = func() -> void:
-			fixture.plan.data.addressed_binary_peers = [{"player_id": V, "epoch": 4}, complete[1]]
+			fixture.plan.data.addressed_binary_peers = [{ "player_id": V, "epoch": 4 }, complete[1]]
 			client.session_plan.emit(fixture.plan)
 		var fenced: Relay.Result = fixture.relay.poll(0)
 		context.equal(fenced.code, Relay.Code.WRONG_STATE, "send callback publishes the expired plan immediately")
@@ -879,8 +956,10 @@ func _addressed_reentry(context: RefCounted) -> void:
 	packets = [_packet(fixture, 12)]
 	context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.OK, "own a frame before the SDK lifetime check")
 	var frame: int = Envelope.HEADER_BYTES + packets[0].bytes.size() + 17
-	var lower_budget: Callable = func() -> void: fixture.config.max_buffered_bytes = frame - 1
-	client.transport.on_buffered = func() -> void: client.on_identity = lower_budget
+	var lower_budget: Callable = func() -> void:
+		fixture.config.max_buffered_bytes = frame - 1
+	client.transport.on_buffered = func() -> void:
+		client.on_identity = lower_budget
 	context.equal(fixture.relay.poll(0).code, Relay.Code.BACKPRESSURE, "the new cap applies immediately after the lifetime check")
 	context.equal(client.attempts.size(), 0, "an older budget cannot dispatch the frame")
 	context.equal(fixture.relay.status().pending_packets, 1, "the frame stays owned under the new budget")
@@ -892,8 +971,10 @@ func _addressed_reentry(context: RefCounted) -> void:
 	context.equal(fixture.relay.enqueue_batch(packets), Relay.Code.OK, "own two frames before checking send order")
 	var config: SDKConfig = fixture.config
 	var schedule_budget_change: Callable = func() -> void:
-		client.on_identity = func() -> void: config.max_buffered_bytes = frame - 1
-	client.transport.on_buffered = func() -> void: client.on_identity = schedule_budget_change
+		client.on_identity = func() -> void:
+			config.max_buffered_bytes = frame - 1
+	client.transport.on_buffered = func() -> void:
+		client.on_identity = schedule_budget_change
 	client.on_send = func() -> void:
 		context.equal(config.max_buffered_bytes >= frame, true, "no callback invalidates the byte budget before the SDK send")
 	var ordered: Relay.Result = fixture.relay.poll(0)
@@ -905,7 +986,7 @@ func _addressed_reentry(context: RefCounted) -> void:
 
 
 func _send_lifetime_getters(context: RefCounted) -> void:
-	var complete: Array = [{"player_id": V, "epoch": 2}, {"player_id": W, "epoch": 3}]
+	var complete: Array = [{ "player_id": V, "epoch": 2 }, { "player_id": W, "epoch": 3 }]
 	for transport_getter: bool in [false, true]:
 		var client: AddressedClient = AddressedClient.new()
 		var fixture: Dictionary = _addressed_fixture(context, client, complete, _addressed_controls(), true)
@@ -918,7 +999,8 @@ func _send_lifetime_getters(context: RefCounted) -> void:
 			context.equal(adapter.attach(client, fixture.mesh, fixture.membership, true), OK, "reattach during the getter")
 			client.session_plan.emit(fixture.plan)
 		if transport_getter:
-			client.transport.on_buffered = func() -> void: client.on_transport_read = replace
+			client.transport.on_buffered = func() -> void:
+				client.on_transport_read = replace
 		else:
 			fixture.config.on_buffered_limit = replace
 		var result: Relay.Result = relay.poll(0)
@@ -948,12 +1030,15 @@ func _setup_ownership(context: RefCounted) -> void:
 		if mode == "adapter_detach":
 			fixture.info.on_outbound_limit = fixture.adapter.detach
 		elif mode == "limit_changed":
-			fixture.info.on_outbound_limit = func() -> void: fixture.config.max_inbound_frame_bytes = 1
+			fixture.info.on_outbound_limit = func() -> void:
+				fixture.config.max_inbound_frame_bytes = 1
 		elif mode in ["late_limit_changed", "format_getter"]:
-			var lower_limit: Callable = func() -> void: fixture.config.max_inbound_frame_bytes = 1
+			var lower_limit: Callable = func() -> void:
+				fixture.config.max_inbound_frame_bytes = 1
 			fixture.info.on_outbound_limit = func() -> void:
 				if mode == "format_getter":
-					fixture.config.on_format = func() -> void: fixture.config.on_buffered_limit = lower_limit
+					fixture.config.on_format = func() -> void:
+						fixture.config.on_buffered_limit = lower_limit
 				else:
 					fixture.config.on_buffered_limit = lower_limit
 		var code: int = relay.configure(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, fixture.peer, options)
@@ -996,6 +1081,7 @@ class Client:
 	var busy: bool = false
 	var sent: Array[PackedByteArray] = []
 
+
 	func send_game_data_binary(bytes: PackedByteArray) -> Error:
 		if busy:
 			return ERR_BUSY
@@ -1007,6 +1093,7 @@ class NegotiatedOnlyClient:
 	extends Client
 
 	var negotiated: bool = true
+
 
 	func has_addressed_binary_game_data() -> bool:
 		return negotiated
@@ -1020,6 +1107,7 @@ class AddressedClient:
 	var on_identity: Callable
 	var on_send: Callable
 
+
 	func get_player_id() -> String:
 		if on_identity.is_valid():
 			var callback: Callable = on_identity
@@ -1027,8 +1115,9 @@ class AddressedClient:
 			callback.call()
 		return super.get_player_id()
 
+
 	func send_game_data_binary_to(recipient: String, bytes: PackedByteArray) -> Error:
-		attempts.append({"recipient": recipient, "bytes": bytes.duplicate()})
+		attempts.append({ "recipient": recipient, "bytes": bytes.duplicate() })
 		if on_send.is_valid():
 			on_send.call()
 		return private_code
@@ -1040,6 +1129,7 @@ class Transport:
 	var max_packets_per_poll: int = 256
 	var can_receive_packet: Callable
 	var on_buffered: Callable = Callable()
+
 
 	func get_buffered_amount() -> int:
 		if on_buffered.is_valid():
@@ -1084,5 +1174,6 @@ class Info:
 			return max_outbound_message_size
 	var formats: Array[String] = ["message_pack"]
 
+
 	func to_dict() -> Dictionary:
-		return {"game_data_formats": formats, "protocol_version": protocol_version}
+		return { "game_data_formats": formats, "protocol_version": protocol_version }

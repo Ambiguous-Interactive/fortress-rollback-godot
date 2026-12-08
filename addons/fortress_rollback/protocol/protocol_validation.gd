@@ -10,17 +10,9 @@ static func frame(value: int, nullable: bool = true) -> bool:
 
 static func limits(value: T.Limits) -> bool:
 	return (
-		value.max_packet_bytes >= 44
-		and value.max_packet_bytes <= 1048576
-		and value.max_input_frames >= 1
-		and value.max_input_frames <= 65535
-		and value.player_count >= 2
-		and value.player_count <= 8
-		and value.input_width >= 1
-		and value.input_width <= 65536
-		and value.expected_session_id.size() in [0, 16]
-		and value.expected_sender_id.size() in [0, 8]
-		and value.expected_connection_id.size() in [0, 8]
+		value.max_packet_bytes >= 44 and value.max_packet_bytes <= 1048576 and value.max_input_frames >= 1 and value.max_input_frames <= 65535
+		and value.player_count >= 2 and value.player_count <= 8 and value.input_width >= 1 and value.input_width <= 65536
+		and value.expected_session_id.size() in [0, 16] and value.expected_sender_id.size() in [0, 8] and value.expected_connection_id.size() in [0, 8]
 	)
 
 

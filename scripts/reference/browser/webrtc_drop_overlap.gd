@@ -1,6 +1,5 @@
 extends "res://addons/fortress_rollback/transport/signalfish_webrtc.gd"
 
-# gdlint: disable=constant-name,max-returns
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 const Drop = preload("res://addons/fortress_rollback/core/peer_drop_barrier.gd")
 const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
@@ -17,9 +16,9 @@ var _pending_survivor: String
 var _second: String
 var _cutoff: bool = false
 var _withheld: int = 0
-var _goodbyes_sent: Dictionary = {}
+var _goodbyes_sent: Dictionary = { }
 var _trace: Array[Dictionary] = []
-var _observed: Dictionary = {}
+var _observed: Dictionary = { }
 
 
 func configure(mesh: Object, membership: Membership, adapter: Adapter, peer: Peer, options: Types.Options = null) -> int:
@@ -47,7 +46,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Resul
 				_withheld += 1
 				_note("commit_withheld", recipient, packet.bytes)
 				continue
-			controls.append({"index": passing.size(), "kind": control, "peer": recipient, "bytes": packet.bytes})
+			controls.append({ "index": passing.size(), "kind": control, "peer": recipient, "bytes": packet.bytes })
 		passing.append(packet)
 	_pending = passing
 	var result: Types.Result = super.poll(now_us, next_token_factory)
@@ -66,7 +65,7 @@ func _receive_boundary(sender: String, bytes: PackedByteArray) -> int:
 	var control: String = "" if _first.is_empty() else _control(bytes)
 	if control == "commit" and sender == _coordinator and _membership.local_uuid() == _second:
 		var sent: int = int(JavaScriptBridge.eval("window.fortressRtc.sent"))
-		_note("commit_at_cutoff", sender, bytes, {"sent": sent})
+		_note("commit_at_cutoff", sender, bytes, { "sent": sent })
 		_cutoff = true
 		_pending.clear()
 		_pending_bytes = 0
@@ -103,12 +102,12 @@ func _control(bytes: PackedByteArray) -> String:
 	return ""
 
 
-func _note(kind: String, uuid: String, bytes: PackedByteArray = PackedByteArray(), detail: Dictionary = {}) -> void:
+func _note(kind: String, uuid: String, bytes: PackedByteArray = PackedByteArray(), detail: Dictionary = { }) -> void:
 	var key: String = kind + ":" + uuid
 	if _observed.has(key):
 		return
 	_observed[key] = true
-	_trace.append({"kind": kind, "peer": uuid, "us": _clock, "bytes": bytes.hex_encode(), "detail": detail})
+	_trace.append({ "kind": kind, "peer": uuid, "us": _clock, "bytes": bytes.hex_encode(), "detail": detail })
 
 
 func _observe_agreement() -> void:
@@ -117,18 +116,22 @@ func _observe_agreement() -> void:
 	if barrier == null:
 		return
 	if barrier.certified or barrier.certificates.size() == 2:
-		_note("certified", _first, PackedByteArray(), {"cut": barrier.cut, "digest": "%016x" % barrier.digest,
-			"certificates": barrier.certificates.keys()})
+		_note("certified", _first, PackedByteArray(), { "cut": barrier.cut, "digest": "%016x" % barrier.digest, "certificates": barrier.certificates.keys() })
 	if _session._drops.is_dropped(target):
-		_note("frozen", _first, PackedByteArray(), {"cut": _session._core.frozen_frame(_membership.slot(_first)), "value": barrier.value.hex_encode()})
+		_note("frozen", _first, PackedByteArray(), { "cut": _session._core.frozen_frame(_membership.slot(_first)), "value": barrier.value.hex_encode() })
 
 
 func run_overlap(host: Node, first: String) -> bool:
 	host.stage = "peer_drop_overlap_confirmation"
-	if not await host._wait(func() -> bool: return _recover_prefix(host), true):
+	if not await host._wait(
+		func() -> bool:
+			return _recover_prefix(host),
+		true,
+	):
 		return false
 	JavaScriptBridge.eval("document.body.dataset.fortressDropReady = 'true'")
-	var released: Callable = func() -> bool: return bool(JavaScriptBridge.eval("window.fortressDropGo || false"))
+	var released: Callable = func() -> bool:
+		return bool(JavaScriptBridge.eval("window.fortressDropGo || false"))
 	if not await host._wait(_ready_to_start.bind(host, released), true):
 		return false
 	_first = first
@@ -157,17 +160,29 @@ func run_overlap(host: Node, first: String) -> bool:
 		complete = await _wait_for_overlap(host, local)
 	var target: String = _membership.identity(first).hex_encode()
 	var barrier: Drop.Barrier = _session._drops.barrier(target)
-	host.records.append({
-		"uuid": local, "slot": slot, "roster": roster, "room": host.clients[0].get_room_id(),
-		"session_id": _membership.handshake_message().session_id.hex_encode(), "connection": _session._local_connection.hex_encode(),
-		"confirmed_prefix": prefix,
-		"original": original, "final": _history(host, prefix), "trace": _trace, "withheld": _withheld,
-		"frame": _session.status().current_frame, "reason": S.reason_text(_session.status().reason),
-		"freeze_frame": _session._core.frozen_frame(_membership.slot(first)), "state": barrier.state if barrier != null else "",
-		"frozen_value": barrier.value.hex_encode() if _session._drops.is_dropped(target) else "",
-		"acknowledged": barrier.acknowledged.keys() if barrier != null else [],
-		"sent_at_end": int(JavaScriptBridge.eval("window.fortressRtc.sent")), "goodbyes_sent": _goodbyes_sent,
-	})
+	host.records.append(
+		{
+			"uuid": local,
+			"slot": slot,
+			"roster": roster,
+			"room": host.clients[0].get_room_id(),
+			"session_id": _membership.handshake_message().session_id.hex_encode(),
+			"connection": _session._local_connection.hex_encode(),
+			"confirmed_prefix": prefix,
+			"original": original,
+			"final": _history(host, prefix),
+			"trace": _trace,
+			"withheld": _withheld,
+			"frame": _session.status().current_frame,
+			"reason": S.reason_text(_session.status().reason),
+			"freeze_frame": _session._core.frozen_frame(_membership.slot(first)),
+			"state": barrier.state if barrier != null else "",
+			"frozen_value": barrier.value.hex_encode() if _session._drops.is_dropped(target) else "",
+			"acknowledged": barrier.acknowledged.keys() if barrier != null else [],
+			"sent_at_end": int(JavaScriptBridge.eval("window.fortressRtc.sent")),
+			"goodbyes_sent": _goodbyes_sent,
+		}
+	)
 	return complete
 
 
@@ -234,7 +249,7 @@ func _observe_events() -> void:
 	for event: Dictionary in _session.drain_events():
 		if event.kind in ["disconnected", "peer_drop_pending", "peer_drop_unconfirmed", "peer_dropped"]:
 			var uuid: String = _uuid_for_identity(event.peer)
-			_note(event.kind, uuid, PackedByteArray(), {"reason": event.get("reason"), "frame": event.get("frame")})
+			_note(event.kind, uuid, PackedByteArray(), { "reason": event.get("reason"), "frame": event.get("frame") })
 	_session.drain_transitions()
 
 

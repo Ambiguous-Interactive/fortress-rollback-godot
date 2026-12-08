@@ -5,10 +5,14 @@ const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Writer = preload("res://addons/fortress_rollback/core/snapshot_writer.gd")
 const Reader = preload("res://addons/fortress_rollback/core/snapshot_reader.gd")
 # Mirrors the native binding receive codes.
-enum ReceiveCode { ACCEPTED, REJECTED, FULL }
+enum ReceiveCode {
+	ACCEPTED,
+	REJECTED,
+	FULL,
+}
 
 const INPUT_BYTES: int = 4
-const WIRE_PROFILES: Dictionary = {"fortress-native-d124c890-v1-u32": 2, "fortress-native-25e8020d-v6-u32": 6}
+const WIRE_PROFILES: Dictionary = { "fortress-native-d124c890-v1-u32": 2, "fortress-native-25e8020d-v6-u32": 6 }
 
 var _native: RefCounted
 var _sync_test: bool = false
@@ -28,6 +32,7 @@ var _terminal_endpoint: int
 var _busy: bool = false
 var _last_now: int = -1
 
+
 ## Requires the separately installed native addon.
 static func available() -> bool:
 	return not installed_profile().is_empty()
@@ -39,7 +44,7 @@ static func installed_profile() -> String:
 
 static func _instantiate() -> RefCounted:
 	if ClassDB.class_exists(&"FortressNativeSession") and ClassDB.class_has_method(&"FortressNativeSession", &"wire_profile") \
-		and ClassDB.class_has_method(&"FortressNativeSession", &"receive_from_result"):
+			and ClassDB.class_has_method(&"FortressNativeSession", &"receive_from_result"):
 		return ClassDB.instantiate(&"FortressNativeSession")
 	return null
 

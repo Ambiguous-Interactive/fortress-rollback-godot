@@ -31,7 +31,7 @@ func execute(
 	case_names: PackedStringArray = [],
 	progress: Callable = Callable(),
 	clock: Callable = Callable(),
-	observer: Callable = Callable()
+	observer: Callable = Callable(),
 ) -> Dictionary:
 	var records: Array[Dictionary] = []
 	var errors: Array[Dictionary] = []
@@ -41,21 +41,21 @@ func execute(
 	var attributed: int = 0
 	for script: Script in scripts:
 		if not script.can_instantiate():
-			errors.append({"kind": "uninstantiable_suite", "suite": script.resource_path})
+			errors.append({ "kind": "uninstantiable_suite", "suite": script.resource_path })
 			continue
 		# Dynamic suite protocol is intentionally checked at this plugin boundary.
 		var inventory: Variant = script.new()
 		if not inventory is RefCounted or not inventory.has_method("cases"):
-			errors.append({"kind": "invalid_suite", "suite": script.resource_path})
+			errors.append({ "kind": "invalid_suite", "suite": script.resource_path })
 			continue
 		var names: Variant = inventory.cases()
 		if not names is PackedStringArray:
-			errors.append({"kind": "invalid_inventory", "suite": script.resource_path})
+			errors.append({ "kind": "invalid_inventory", "suite": script.resource_path })
 			continue
-		var seen: Dictionary = {}
+		var seen: Dictionary = { }
 		for name: String in names:
 			if name.is_empty() or seen.has(name):
-				errors.append({"kind": "invalid_case_name", "suite": script.resource_path})
+				errors.append({ "kind": "invalid_case_name", "suite": script.resource_path })
 				continue
 			seen[name] = true
 			if not filter_text.is_empty() and not name.contains(filter_text):
@@ -63,42 +63,45 @@ func execute(
 			if not case_names.is_empty() and name not in case_names:
 				continue
 			var started: int = _read_clock(clock)
-			_publish(progress, {"completed": completed, "executing": {"suite": script.resource_path, "case": name, "started": started}, "last_completed": last_completed})
+			_publish(progress, { "completed": completed, "executing": { "suite": script.resource_path, "case": name, "started": started }, "last_completed": last_completed })
 			var runs: Array[Dictionary] = []
 			var aborts: Array[Array] = []
 			for repetition: int in range(2):
 				var instance: Variant = script.new()
 				var context: RefCounted = Context.new(fixed_seed)
 				if not instance is RefCounted or not instance.has_method("run_case"):
-					context.failures.append({"kind": "invalid_suite"})
+					context.failures.append({ "kind": "invalid_suite" })
 				else:
 					instance.run_case(name, context)
 				if not context.is_complete:
-					context.failures.append({"kind": "incomplete_case"})
+					context.failures.append({ "kind": "incomplete_case" })
 				if context.assertions == 0:
-					context.failures.append({"kind": "zero_assertions"})
+					context.failures.append({ "kind": "zero_assertions" })
 				var recorded: Array = _observed(observer, script.resource_path, name, repetition)
 				aborts.append(recorded.slice(attributed))
 				attributed = recorded.size()
-				runs.append({"assertions": context.assertions, "failures": context.failures, "states": context.states})
+				runs.append({ "assertions": context.assertions, "failures": context.failures, "states": context.states })
 			_report_abort(script.resource_path, name, runs, aborts, errors)
 			if runs[0] != runs[1]:
 				errors.append(_first_difference(script.resource_path, name, runs))
-			records.append({"suite": script.resource_path, "case": name, "category": category, "seed": str(fixed_seed), "runs": runs})
+			records.append({ "suite": script.resource_path, "case": name, "category": category, "seed": str(fixed_seed), "runs": runs })
 			completed += 1
 			var finished: int = _read_clock(clock)
-			last_completed = {"suite": script.resource_path, "case": name, "started": started, "finished": finished, "elapsed": finished - started}
-			_publish(progress, {"completed": completed, "executing": null, "last_completed": last_completed})
+			last_completed = { "suite": script.resource_path, "case": name, "started": started, "finished": finished, "elapsed": finished - started }
+			_publish(progress, { "completed": completed, "executing": null, "last_completed": last_completed })
 	for name: String in case_names:
-		if not records.any(func(record: Dictionary) -> bool: return record["case"] == name):
-			errors.append({"kind": "unknown_case", "case": name})
+		if not records.any(
+			func(record: Dictionary) -> bool:
+				return record["case"] == name,
+		):
+			errors.append({ "kind": "unknown_case", "case": name })
 	if records.is_empty():
-		errors.append({"kind": "zero_matching_cases"})
+		errors.append({ "kind": "zero_matching_cases" })
 	var is_pass: bool = errors.is_empty()
 	for record: Dictionary in records:
 		for run: Dictionary in record["runs"]:
 			is_pass = is_pass and run["failures"].is_empty()
-	return {"format": 1, "complete": true, "passed": is_pass, "count": records.size(), "errors": errors, "records": records}
+	return { "format": 1, "complete": true, "passed": is_pass, "count": records.size(), "errors": errors, "records": records }
 
 
 func _read_clock(clock: Callable) -> int:
@@ -148,7 +151,7 @@ func _publish(progress: Callable, value: Dictionary) -> void:
 
 
 func _first_difference(suite: String, case_name: String, runs: Array[Dictionary]) -> Dictionary:
-	var result: Dictionary = {"kind": "repeat_divergence", "suite": suite, "case": case_name}
+	var result: Dictionary = { "kind": "repeat_divergence", "suite": suite, "case": case_name }
 	var first: Array = runs[0]["states"]
 	var second: Array = runs[1]["states"]
 	for index: int in range(mini(first.size(), second.size())):

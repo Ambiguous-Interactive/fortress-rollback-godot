@@ -34,7 +34,7 @@ static func validate(text: String, unsigned_numbers: bool = false) -> String:
 					return "duplicate object key"
 				keys[parser.data] = true
 		elif character == "{":
-			objects.append({})
+			objects.append({ })
 		elif character == "}":
 			if objects.is_empty():
 				return "invalid bundle"

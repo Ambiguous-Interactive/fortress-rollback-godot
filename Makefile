@@ -1,5 +1,5 @@
 .PHONY: replay-probes p2p-probes drop-history-probes handshake-probes spectator-model formal-controls queue-probes oracle-probes test-oracle
-.PHONY: hot-path-probes representation-probes lint-source format-gd lint-gd hooks lint-llm test-llm
+.PHONY: hot-path-probes representation-probes lint-source format-gd lint-gd compile-gd hooks lint-llm test-llm
 .PHONY: test-reference reference-baseline llm-index llm-index-prune pre-commit
 .PHONY: godot-check test-godot test-focus test-changed gate prune prune-apply disk scratch
 
@@ -21,10 +21,14 @@ format-gd:
 lint-gd:
 	$(PY) scripts/gdscript_format.py check $(FILES)
 
+## Compile every GDScript file under both pinned engines in a project copy; probe scripts compile in a probe layout
+compile-gd:
+	$(PY) scripts/gdscript_compile.py
+
 ## Install git hooks (sets core.hooksPath to .githooks/)
 hooks:
 	git config core.hooksPath .githooks
-	@echo "Installed hooks: commits now run the .llm harness checks."
+	@echo "Installed hooks: commits now run the .llm harness and staged GDScript checks."
 
 ## Report reclaimable machine-local caches and scratch; delete nothing
 prune:
@@ -135,13 +139,13 @@ llm-index-prune:
 	$(PY) scripts/llm/generate_skill_stubs.py --write --prune
 
 ## Everything the pre-commit hook runs
-pre-commit: lint-source lint-llm test-llm
+pre-commit: lint-source lint-gd lint-llm test-llm
 
 ## Fast pre-push loop: the harness checks plus only suites affected by changes
 ## since BASE (default origin/main). The minimum bar before every push; the
 ## Gate workflow runs the same selection in CI.
-gate: pre-commit test-changed
+gate: pre-commit compile-gd test-changed
 
-## Validate the Godot project headless (parse scripts, import assets)
+## Import the Godot project headless; it does not compile scripts, so a syntax error passes (see compile-gd)
 godot-check:
 	godot --headless --path . --import

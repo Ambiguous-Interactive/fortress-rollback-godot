@@ -9,9 +9,9 @@ var _max_payload: int = 0
 var _seed: String = ""
 var _version: String = ""
 var _command: String = ""
-var _rows: Dictionary = {}
+var _rows: Dictionary = { }
 var _frontier: int = -1
-var _failure: Dictionary = {}
+var _failure: Dictionary = { }
 
 
 ## Serialize JSON-compatible diagnostic dictionaries without Godot-only control escapes.
@@ -55,18 +55,18 @@ func configure(config: RefCounted) -> void:
 func save(frame: int, bytes: PackedByteArray, checksum: PackedByteArray) -> void:
 	if not _accept(frame):
 		return
-	_rows[frame] = {"state": bytes.duplicate(), "state_available": true, "checksum": checksum.duplicate(), "inputs": []}
+	_rows[frame] = { "state": bytes.duplicate(), "state_available": true, "checksum": checksum.duplicate(), "inputs": [] }
 
 
 func advance(frame: int, inputs: RefCounted) -> void:
 	if not _accept(frame):
 		return
 	if not _rows.has(frame):
-		_rows[frame] = {"state": PackedByteArray(), "state_available": false, "checksum": PackedByteArray(), "inputs": []}
+		_rows[frame] = { "state": PackedByteArray(), "state_available": false, "checksum": PackedByteArray(), "inputs": [] }
 	var applied: Array[Dictionary] = []
 	for player: int in range(inputs.size().value):
 		var input: RefCounted = inputs.read(player)
-		applied.append({"player": player, "bytes": input.bytes.duplicate(), "status": input.status})
+		applied.append({ "player": player, "bytes": input.bytes.duplicate(), "status": input.status })
 	_rows[frame].inputs = applied
 
 
@@ -93,7 +93,7 @@ func freeze(frame: int, peer_index: int, local: PackedByteArray, remote: PackedB
 		"source": source,
 		"local_checksum": local.hex_encode(),
 		"remote_checksum": remote.hex_encode(),
-		"snapshot_available": _rows.has(frame) and _rows[frame].state_available
+		"snapshot_available": _rows.has(frame) and _rows[frame].state_available,
 	}
 	return true
 
@@ -107,7 +107,7 @@ func freeze_sync_test(frame: int, saved: History.Inspection, original: History.I
 
 func report() -> Dictionary:
 	if _limit == 0:
-		return {}
+		return { }
 	var frames: Array[Dictionary] = []
 	var retained_payload: int = 0
 	var keys: Array = _rows.keys()
@@ -117,9 +117,9 @@ func report() -> Dictionary:
 		var inputs: Array[Dictionary] = []
 		retained_payload += row.state.size() + row.checksum.size()
 		for input: Dictionary in row.inputs:
-			inputs.append({"player": input.player, "bytes": input.bytes.hex_encode(), "status": input.status})
+			inputs.append({ "player": input.player, "bytes": input.bytes.hex_encode(), "status": input.status })
 			retained_payload += input.bytes.size()
-		frames.append({"frame": frame, "state": row.state.hex_encode(), "state_available": row.state_available, "checksum": row.checksum.hex_encode(), "inputs": inputs})
+		frames.append({ "frame": frame, "state": row.state.hex_encode(), "state_available": row.state_available, "checksum": row.checksum.hex_encode(), "inputs": inputs })
 	var divergence: Dictionary = _failure.duplicate()
 	if divergence.has("original_state"):
 		var original: PackedByteArray = divergence.original_state
@@ -139,7 +139,7 @@ func report() -> Dictionary:
 		"max_export_bytes": 2 * _max_payload + _limit * 1280 + 8192,
 		"retained_payload_bytes": retained_payload,
 		"first_divergence": divergence,
-		"frames": frames
+		"frames": frames,
 	}
 
 

@@ -4,7 +4,6 @@ extends RefCounted
 ## Final step or recovery outcome after game callbacks and peer controls. Mutating reentry remains BUSY.
 signal step_completed(code: int, frame_before: int, frame_after: int)
 
-# gdlint: disable=max-returns
 const Config = preload("res://addons/fortress_rollback/core/config.gd")
 const Session = preload("res://addons/fortress_rollback/core/session.gd")
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
@@ -28,6 +27,7 @@ class Packet:
 	var to: PackedByteArray
 	var bytes: PackedByteArray
 
+
 	func _init(destination: PackedByteArray, payload: PackedByteArray) -> void:
 		to = destination.duplicate()
 		bytes = payload.duplicate()
@@ -41,14 +41,14 @@ var _manual_identity: int = 0
 var _manual_before: int = 0
 var _manual_operation: int = 0
 var _config: Config = null
-var _peers: Dictionary = {}
+var _peers: Dictionary = { }
 var _ids: Array[PackedByteArray] = []
 ## The full fixed roster in slot order, so the coordinated drop can derive the
 ## same survivor set on every member; the remote view alone omits this member.
 var _roster: Array[PackedByteArray] = []
 var _slots_by_peer: Array[PackedInt32Array] = []
 # Endpoint indexes that already seeded their slots' expected first frames.
-var _bound_starts: Dictionary = {}
+var _bound_starts: Dictionary = { }
 ## A coordinated drop barrier agrees the frozen frame between the survivors.
 ## The survivor that owns the lowest surviving slot proposes the cut, every other
 ## survivor answers with the frame window it can still freeze, and the proposer
@@ -61,13 +61,13 @@ var _checksums: Checksums
 ## The connection identity of the local peer; it names the local connected era.
 var _local_connection: PackedByteArray = PackedByteArray()
 var _events: Array[Dictionary] = []
-var _fatal_event: Dictionary = {}
+var _fatal_event: Dictionary = { }
 var _next_wait: int = 0
 var _frames_ahead: int = 0
 var _terminal_notified: bool = false
 var _checksum_confirmation: int = -1
 var _request_checksum_confirmation: int = -1
-var _diagnostic_failure: Dictionary = {}
+var _diagnostic_failure: Dictionary = { }
 var _fps: int = 60
 var _advisor: Advisor = Advisor.new()
 
@@ -102,7 +102,7 @@ func _configure(config: Variant, local: Variant, game: Variant, handshake_option
 	if profile.max_prediction != config.max_prediction_frames or profile.queue_capacity != config.queue_capacity or profile.neutral_input != config.neutral_input:
 		return I.Code.INVALID_ARGUMENT
 	var locals: PackedInt32Array = PackedInt32Array()
-	var remotes: Dictionary = {}
+	var remotes: Dictionary = { }
 	for slot: int in range(profile.player_count):
 		var sender: PackedByteArray = profile.roster[slot]
 		if sender == local.sender_id:
@@ -142,7 +142,7 @@ func _configure(config: Variant, local: Variant, game: Variant, handshake_option
 		driver = Driver.new()
 		if driver.configure(core, game) != Types.Code.OK:
 			return I.Code.INVALID_ARGUMENT
-	var peers: Dictionary = {}
+	var peers: Dictionary = { }
 	var keys: Array = remotes.keys()
 	keys.sort()
 	var slots_by_peer: Array[PackedInt32Array] = []
@@ -165,7 +165,7 @@ func _configure(config: Variant, local: Variant, game: Variant, handshake_option
 	_config.local_players = locals
 	_peers = peers
 	_slots_by_peer = slots_by_peer
-	_bound_starts = {}
+	_bound_starts = { }
 	_drops.reset()
 	for key: String in keys:
 		_ids.append(remotes[key].duplicate())
@@ -179,7 +179,7 @@ func _configure(config: Variant, local: Variant, game: Variant, handshake_option
 		_ids,
 		profile.desync_interval if _lifecycle.enabled and config.checksums_enabled else 0,
 		_lifecycle.max_checksum_frames,
-		config.max_prediction_frames + max_input_delay(config)
+		config.max_prediction_frames + max_input_delay(config),
 	)
 	return I.Code.OK
 
@@ -643,7 +643,7 @@ func diagnostics() -> Dictionary:
 	var peers: Array[Dictionary] = []
 	for index: int in range(_ids.size()):
 		var endpoint: Dictionary = _endpoint(index).status()
-		var row: Dictionary = {"index": index, "state": endpoint.state}
+		var row: Dictionary = { "index": index, "state": endpoint.state }
 		for field: String in ["pending_frames", "last_received_frame", "last_acked_frame", "round_trip_time_ms", "average_frame_advantage"]:
 			row[field] = endpoint.get(field, 0)
 		if _is_dropped(index):
@@ -662,17 +662,16 @@ func diagnostics() -> Dictionary:
 		"failure_kind": observed.failure_kind,
 		"pending_rollback_frame": observed.pending_rollback_frame,
 		"frames_ahead": _frames_ahead,
-		"statistics":
-		{
+		"statistics": {
 			"rollback_count": counts.rollback_count,
 			"resimulated_frames": counts.resimulated_frames,
 			"advanced_frames": counts.advanced_frames,
 			"prediction_stalls": counts.prediction_stalls,
 			"last_rollback_depth": counts.last_rollback_depth,
-			"max_rollback_depth": counts.max_rollback_depth
+			"max_rollback_depth": counts.max_rollback_depth,
 		},
 		"peers": peers,
-		"failure": _owned_event(_diagnostic_failure)
+		"failure": _owned_event(_diagnostic_failure),
 	}
 
 	if _config != null and _config.diagnostic_trace_frames > 0:
@@ -681,7 +680,7 @@ func diagnostics() -> Dictionary:
 
 
 func _diagnostic_event(event: Dictionary, depth: int = 0) -> Dictionary:
-	var result: Dictionary = {}
+	var result: Dictionary = { }
 	for field: String in ["kind", "frame"]:
 		if event.has(field):
 			result[field] = event[field]
@@ -714,7 +713,7 @@ func peer_ids() -> Array[PackedByteArray]:
 
 
 func network_status() -> Dictionary:
-	var peers: Dictionary = {}
+	var peers: Dictionary = { }
 	for key: String in _peers:
 		peers[key] = _peers[key].status()
 	var state: String = "unconfigured"
@@ -722,7 +721,7 @@ func network_status() -> Dictionary:
 		state = "running" if _running() else "synchronizing"
 		if _core.status().lifecycle == Types.Lifecycle.TERMINATED:
 			state = "terminated"
-	return {"state": state, "peers": peers, "last_now_us": _now, "frames_ahead": _frames_ahead, "checksums": _checksums.status() if _checksums != null else {}}
+	return { "state": state, "peers": peers, "last_now_us": _now, "frames_ahead": _frames_ahead, "checksums": _checksums.status() if _checksums != null else { } }
 
 
 func drain_outbox() -> Array[Packet]:
@@ -917,7 +916,7 @@ func _running() -> bool:
 func _samples_code(samples: Variant) -> int:
 	if not samples is Array or samples.size() > _config.local_players.size():
 		return Types.Code.MISSING_LOCAL_INPUT
-	var seen: Dictionary = {}
+	var seen: Dictionary = { }
 	for sample: Variant in samples:
 		if not sample is Driver.LocalInput or not _config.local_players.has(sample.player) or seen.has(sample.player):
 			return Types.Code.INVALID_PLAYER
@@ -1106,7 +1105,7 @@ func _refresh_frame_advantage() -> void:
 func _publish_event(event: Dictionary) -> void:
 	if _events.size() >= _lifecycle.max_events:
 		if _fatal_event.is_empty():
-			_fatal_event = {"kind": "event_capacity_exceeded", "terminal_cause": [_owned_event(event)]}
+			_fatal_event = { "kind": "event_capacity_exceeded", "terminal_cause": [_owned_event(event)] }
 		elif _fatal_event.kind == "event_capacity_exceeded" and event.kind in ["disconnected", "event_capacity_exceeded"]:
 			_retain_terminal_cause(event)
 		_core.terminate(Types.Code.PROTOCOL_FAILED)
@@ -1139,7 +1138,7 @@ func _service_controls(now_us: int, send_reports: bool) -> int:
 		_refresh_frame_advantage()
 	if send_reports and current > _next_wait and _frames_ahead >= 3:
 		_next_wait = current + 60
-		_publish_event({"kind": "wait_recommendation", "skip_frames": _frames_ahead})
+		_publish_event({ "kind": "wait_recommendation", "skip_frames": _frames_ahead })
 		if _core.status().lifecycle == Types.Lifecycle.TERMINATED:
 			_terminate_links()
 			return I.Code.TERMINATED
@@ -1150,7 +1149,7 @@ func _service_controls(now_us: int, send_reports: bool) -> int:
 		# Compare retained pairs before scheduling can evict their local/remote inventories.
 		# Publication follows the outgoing report, retaining the source packet order.
 		var prior_comparison: int = _checksums.compare(_core, _ids, _checksum_confirmation)
-		var prior_failure: Dictionary = _owned_event(_checksums.failure) if prior_comparison != Types.Code.OK else {}
+		var prior_failure: Dictionary = _owned_event(_checksums.failure) if prior_comparison != Types.Code.OK else { }
 		var scheduled: Dictionary = _checksums.scheduled(_core, _checksum_confirmation)
 		if prior_comparison == Types.Code.OK and not _checksums.failure.is_empty():
 			return _checksum_failure(Types.Code.HISTORY_UNAVAILABLE, _checksums.failure)
@@ -1197,7 +1196,7 @@ func _publish_delay_recommendation() -> bool:
 	var suggested: int = _advisor.observe(local_count, current, max_input_delay(_config), round_trip_ms, _fps)
 	if suggested == -1:
 		return false
-	_publish_event({"kind": "input_delay_recommendation", "player": player, "current_delay": current, "suggested_delay": suggested, "round_trip_time_ms": round_trip_ms})
+	_publish_event({ "kind": "input_delay_recommendation", "player": player, "current_delay": current, "suggested_delay": suggested, "round_trip_time_ms": round_trip_ms })
 	return _core.status().lifecycle == Types.Lifecycle.TERMINATED
 
 
@@ -1224,7 +1223,7 @@ func _owned_value(value: Variant) -> Variant:
 			result.append(_owned_value(entry))
 		return result
 	if value is Dictionary:
-		var result: Dictionary = {}
+		var result: Dictionary = { }
 		for key: Variant in value:
 			result[key] = _owned_value(value[key])
 		return result
@@ -1252,9 +1251,9 @@ func _terminate_links() -> void:
 		if _endpoint(index).status().state == "running":
 			var code: int = _endpoint(index).close(_now, 255)
 			if code != I.Code.OK:
-				failures.append({"peer": _ids[index].duplicate(), "code": code})
+				failures.append({ "peer": _ids[index].duplicate(), "code": code })
 	if not failures.is_empty():
 		if _fatal_event.is_empty():
-			_fatal_event = {"kind": "goodbye_backpressure", "close_failures": failures}
+			_fatal_event = { "kind": "goodbye_backpressure", "close_failures": failures }
 		else:
 			_fatal_event["close_failures"] = failures

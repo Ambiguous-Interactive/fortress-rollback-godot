@@ -4,7 +4,10 @@ extends RefCounted
 ## What a session does when a peer stops answering. Every peer of a mesh must use the same
 ## behavior: Halt ends the match for everybody, Continue freezes the departed player's slot
 ## at the agreed confirmed frame and keeps the survivors playing.
-enum Disconnect { HALT, CONTINUE }
+enum Disconnect {
+	HALT,
+	CONTINUE,
+}
 
 
 class Options:
@@ -19,6 +22,7 @@ class Options:
 	var max_events: int = 1024
 	var disconnect_behavior: int = Disconnect.HALT
 	var drop_barrier_timeout_us: int = 250000
+
 
 static func valid_options(value: Variant) -> bool:
 	if not value is Options:
@@ -36,9 +40,20 @@ static func valid_options(value: Variant) -> bool:
 			return false
 	return true
 
+
 static func copy_options(value: Options) -> Options:
 	var result: Options = Options.new()
-	for field: String in ["enabled", "quality_report_interval_us", "keepalive_interval_us", "disconnect_notify_us", "disconnect_timeout_us",
-		"time_sync_window", "max_checksum_frames", "max_events", "disconnect_behavior", "drop_barrier_timeout_us"]:
+	for field: String in [
+		"enabled",
+		"quality_report_interval_us",
+		"keepalive_interval_us",
+		"disconnect_notify_us",
+		"disconnect_timeout_us",
+		"time_sync_window",
+		"max_checksum_frames",
+		"max_events",
+		"disconnect_behavior",
+		"drop_barrier_timeout_us",
+	]:
 		result.set(field, value.get(field))
 	return result

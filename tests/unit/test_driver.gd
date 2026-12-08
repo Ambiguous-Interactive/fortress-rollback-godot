@@ -11,6 +11,7 @@ class AcknowledgementCountingSession:
 	extends Session
 	var acknowledgements: Array[Types.Result] = []
 
+
 	func complete_request(batch_id: int, request_id: int, callback_ok: bool, checksum: PackedByteArray = PackedByteArray()) -> Types.Result:
 		var result: Types.Result = super.complete_request(batch_id, request_id, callback_ok, checksum)
 		acknowledgements.append(result)
@@ -35,6 +36,7 @@ class Game:
 	var trace_reports: Array[Dictionary] = []
 	var _restore_bytes: PackedByteArray = PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0])
 
+
 	func _reenter() -> void:
 		if terminating_session != null and trace[trace.size() - 1].begins_with(["save", "load", "advance"][terminating_kind]):
 			terminating_session.terminate()
@@ -51,10 +53,12 @@ class Game:
 			reentry_codes.append(driver.step(0, inputs).code)
 			reentry_codes.append(driver.configure(null, null))
 
+
 	func _checksum_bytes() -> PackedByteArray:
 		var checksum: PackedByteArray = PackedByteArray()
 		checksum.resize(16)
 		return checksum
+
 
 	func save_state(frame: int, writer: RefCounted) -> Driver.SaveResult:
 		trace.append("save:%d" % frame)
@@ -73,6 +77,7 @@ class Game:
 		checksum.encode_s64(0, value)
 		return Driver.SaveResult.new(fail_kind != Types.Kind.SAVE, checksum)
 
+
 	func load_state(frame: int, reader: RefCounted) -> bool:
 		trace.append("load:%d" % frame)
 		_reenter()
@@ -82,6 +87,7 @@ class Game:
 			return false
 		value = _restore_bytes.decode_s64(0)
 		return fail_kind != Types.Kind.LOAD
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		trace.append("advance:%d" % frame)
@@ -97,11 +103,22 @@ class Game:
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray([
-		"parity", "reentry", "failure", "validation", "stall", "terminate_reconfigure",
-		"notifications", "input_validation", "missing_samples", "input_exhaustion",
-		"client_status", "unavailable_rollback_snapshot",
-	])
+	return PackedStringArray(
+		[
+			"parity",
+			"reentry",
+			"failure",
+			"validation",
+			"stall",
+			"terminate_reconfigure",
+			"notifications",
+			"input_validation",
+			"missing_samples",
+			"input_exhaustion",
+			"client_status",
+			"unavailable_rollback_snapshot",
+		]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -312,7 +329,10 @@ func _stall(context: RefCounted) -> void:
 	var game: Game = Game.new()
 	var driver: RefCounted = Driver.new(session, game)
 	var notices: Array[PackedInt32Array] = []
-	driver.step_completed.connect(func(code: int, before: int, after: int) -> void: notices.append(PackedInt32Array([code, before, after])))
+	driver.step_completed.connect(
+		func(code: int, before: int, after: int) -> void:
+			notices.append(PackedInt32Array([code, before, after])),
+	)
 	for frame: int in range(2):
 		var samples: Array[Driver.LocalInput] = [Driver.LocalInput.new(0, frame, PackedByteArray([1]))]
 		context.equal(driver.step(frame, samples).code, Types.Code.OK, "predict")
@@ -386,7 +406,7 @@ func _notifications(context: RefCounted) -> void:
 				context.equal(game.retained_inputs.read(0).code, Types.Code.EXPIRED_VIEW, "request views expired before notification")
 			var empty: Array[Driver.LocalInput] = []
 			context.equal(current_driver.step(0, empty).code, Types.Code.BUSY, "notification cannot advance recursively")
-			context.equal(current_driver.configure(session, game), Types.Code.BUSY, "notification cannot replace callbacks")
+			context.equal(current_driver.configure(session, game), Types.Code.BUSY, "notification cannot replace callbacks"),
 	)
 	for frame: int in range(5):
 		var result: Driver.StepResult = driver.step(frame, _samples(frame))
@@ -401,7 +421,10 @@ func _notifications(context: RefCounted) -> void:
 	var busy_session: RefCounted = _session()
 	var busy_driver: RefCounted = Driver.new(busy_session, Game.new())
 	var busy_notices: Array[int] = []
-	busy_driver.step_completed.connect(func(code: int, _before: int, _after: int) -> void: busy_notices.append(code))
+	busy_driver.step_completed.connect(
+		func(code: int, _before: int, _after: int) -> void:
+			busy_notices.append(code),
+	)
 	for sample: Driver.LocalInput in _samples(0):
 		busy_session.submit_local_input(sample.player, sample.sample_frame, sample.bytes)
 	context.equal(busy_session.begin_advance().code, Types.Code.READY, "expert owns open batch")
@@ -419,10 +442,9 @@ func _input_validation(context: RefCounted) -> void:
 		Driver.LocalInput.new(1, 0, PackedByteArray([1, 2])),
 		Driver.LocalInput.new(0, 0, PackedByteArray([2])),
 	]
-	var codes: PackedInt32Array = PackedInt32Array([
-		Types.Code.INVALID_CONFIGURATION, Types.Code.INVALID_PLAYER, Types.Code.INVALID_FRAME,
-		Types.Code.INPUT_WIDTH, Types.Code.INPUT_ALREADY_SUBMITTED,
-	])
+	var codes: PackedInt32Array = PackedInt32Array(
+		[Types.Code.INVALID_CONFIGURATION, Types.Code.INVALID_PLAYER, Types.Code.INVALID_FRAME, Types.Code.INPUT_WIDTH, Types.Code.INPUT_ALREADY_SUBMITTED]
+	)
 	for index: int in range(malformed.size()):
 		var session: RefCounted = _session()
 		var game: Game = Game.new()
@@ -445,7 +467,8 @@ func _input_validation(context: RefCounted) -> void:
 	context.equal(session.scheduled_local_input(1).code, Types.Code.MISSING_LOCAL_INPUT, "conflict rejects valid prefix")
 	context.bytes_equal(session.scheduled_local_input(0).bytes, PackedByteArray([2]), 0, "expert sample preserved")
 	var repeated: Array[Driver.LocalInput] = [
-		Driver.LocalInput.new(0, 0, PackedByteArray([2])), Driver.LocalInput.new(0, 0, PackedByteArray([2])),
+		Driver.LocalInput.new(0, 0, PackedByteArray([2])),
+		Driver.LocalInput.new(0, 0, PackedByteArray([2])),
 		Driver.LocalInput.new(1, 0, PackedByteArray([4])),
 	]
 	context.equal(driver.step(0, repeated).code, Types.Code.OK, "identical duplicates and expert sample remain idempotent")

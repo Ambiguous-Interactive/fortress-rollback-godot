@@ -11,15 +11,24 @@ func cases() -> PackedStringArray:
 
 func run_case(name: String, context: RefCounted) -> void:
 	match name:
-		"golden": _golden(context)
-		"barrier_golden": _barrier_golden(context)
-		"truncation": _truncation(context)
-		"malformed": _malformed(context)
-		"limits": _limits(context)
-		"types": _types(context)
-		"ownership": _ownership(context)
-		"semantics": _semantics(context)
-		"hostile_bytes": _hostile_bytes(context)
+		"golden":
+			_golden(context)
+		"barrier_golden":
+			_barrier_golden(context)
+		"truncation":
+			_truncation(context)
+		"malformed":
+			_malformed(context)
+		"limits":
+			_limits(context)
+		"types":
+			_types(context)
+		"ownership":
+			_ownership(context)
+		"semantics":
+			_semantics(context)
+		"hostile_bytes":
+			_hostile_bytes(context)
 	context.finish()
 
 
@@ -199,7 +208,6 @@ func _limits(context: RefCounted) -> void:
 	message.start_frame = 2147483647
 	context.equal(Codec.encode(message, limits).code != 0, true, "frame range overflow")
 
-
 	limits = Types.Limits.new()
 	limits.player_count = 8
 	limits.input_width = 65536
@@ -238,7 +246,7 @@ func _limits(context: RefCounted) -> void:
 
 func _types(context: RefCounted) -> void:
 	# Variant is intentional: exercise callers at the public untrusted boundary.
-	for wrong: Variant in [null, 1, true, 1.0, "bytes", [], {}, PackedInt32Array([1]), RefCounted.new()]:
+	for wrong: Variant in [null, 1, true, 1.0, "bytes", [], { }, PackedInt32Array([1]), RefCounted.new()]:
 		context.equal(Codec.decode(wrong, Types.Limits.new()).code != 0, true, "wrong packet type")
 		context.equal(Codec.encode(wrong, Types.Limits.new()).code != 0, true, "wrong message type")
 		context.equal(Codec.decode(PackedByteArray(), wrong).code != 0, true, "wrong limits type")
@@ -254,10 +262,9 @@ func _types(context: RefCounted) -> void:
 		message.set(field, PackedByteArray([1]))
 		context.equal(Codec.encode(message, Types.Limits.new()).code != 0, true, "wrong field byte width " + field)
 	for field: String in ["ack_frame", "frame", "reason", "round_seq"]:
-		message = _message({"ack_frame": 4, "frame": 7, "reason": 9, "round_seq": 10}[field])
+		message = _message({ "ack_frame": 4, "frame": 7, "reason": 9, "round_seq": 10 }[field])
 		message.set(field, -2)
 		context.equal(Codec.encode(message, Types.Limits.new()).code != 0, true, "negative scalar " + field)
-
 
 
 func _ownership(context: RefCounted) -> void:

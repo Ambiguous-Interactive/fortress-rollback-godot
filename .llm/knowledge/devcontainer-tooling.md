@@ -18,6 +18,7 @@ Operational facts learned while building this repo's devcontainer
 | For fail-closed firewall setup, DROP policies must be the immediate successors of the filter-table flush: every fallible statement (chain deletes, NAT replay, network fetches) belongs either before the flush (gather phase) or guarded behind the policies. | Adversarial review rounds 2-4 each found a residual flush→policy window (mangle flush, xargs NAT replay, `iptables -X`); final ordering verified in `.devcontainer/init-firewall.sh`. | 2026-10-09 |
 | OpenCode 2.0.26 initializes its runtime MCP catalog asynchronously, so a successful `debug config` followed immediately by `mcp list` can still report no servers in a fresh daemon. | PR #54 first fresh image runs: all three discovery checks failed on both architectures; isolated fresh-service reproduction: first list empty, second list names pending; `.devcontainer/verify-tools.sh` now polls within a fixed deadline. | 2026-10-10 |
 | Devcontainers CLI 0.89.0 uses `--build-no-cache`, not `--no-cache`, to rebuild image layers without cache. | `npx @devcontainers/cli@0.89.0 up --help`; corrected `.devcontainer/README.md` command and maintenance table. | 2026-10-10 |
+| `.devcontainer/post-create.sh` reads no arguments, so `post-create.sh --help` runs the whole setup: hooks, the formatter link and `verify.sh`. Read its header instead. | Running it with `--help` started every step; each is idempotent, so nothing changed. The script has no `$1`, `$@` or `getopts`. | 2026-12-08 |
 
 ## Native CLI publication
 

@@ -17,13 +17,13 @@ func _init(fixed_seed: int) -> void:
 func equal(actual: Variant, expected: Variant, label: String) -> void:
 	assertions += 1
 	if actual != expected:
-		failures.append({"kind": "equality", "label": label, "expected": str(expected), "actual": str(actual)})
+		failures.append({ "kind": "equality", "label": label, "expected": str(expected), "actual": str(actual) })
 
 
 func table(rows: Array[Dictionary]) -> void:
 	for row: Dictionary in rows:
 		if not row.has_all(["actual", "expected", "label"]):
-			failures.append({"kind": "invalid_assertion_row"})
+			failures.append({ "kind": "invalid_assertion_row" })
 		else:
 			equal(row["actual"], row["expected"], str(row["label"]))
 
@@ -38,14 +38,14 @@ func bytes_equal(actual: PackedByteArray, expected: PackedByteArray, frame: int,
 	if difference < 0 and actual.size() != expected.size():
 		difference = mini(actual.size(), expected.size())
 	if difference >= 0:
-		failures.append({"kind": "bytes", "label": label, "frame": frame, "byte": difference, "expected": expected.hex_encode(), "actual": actual.hex_encode()})
+		failures.append({ "kind": "bytes", "label": label, "frame": frame, "byte": difference, "expected": expected.hex_encode(), "actual": actual.hex_encode() })
 
 
 func state(frame: int, canonical_bytes: PackedByteArray) -> void:
-	states.append({"frame": frame, "bytes": canonical_bytes.hex_encode()})
+	states.append({ "frame": frame, "bytes": canonical_bytes.hex_encode() })
 
 
 func finish() -> void:
 	if is_complete:
-		failures.append({"kind": "duplicate_completion"})
+		failures.append({ "kind": "duplicate_completion" })
 	is_complete = true

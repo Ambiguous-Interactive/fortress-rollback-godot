@@ -1,7 +1,9 @@
 extends "res://tests/unit/test_webrtc_mesh_backlog.gd"
 
+
 func cases() -> PackedStringArray:
 	return PackedStringArray(["default_single", "default_batched", "readiness_boundary", "aborted_wait"])
+
 
 func run_case(name: String, context: RefCounted) -> void:
 	if name == "aborted_wait":
@@ -40,6 +42,7 @@ func run_case(name: String, context: RefCounted) -> void:
 		context.equal(confirmed, 15, "every peer confirms original sixteen-frame log")
 	context.finish()
 
+
 # Value: protects=host yield ordering; fails_when=ready waits flush deferred packets; why_new=backlog counts alone omit chronology; seam=fixture delivery observer
 class BoundaryFixture:
 	extends "res://tests/unit/test_webrtc_mesh_backlog.gd"
@@ -48,6 +51,7 @@ class BoundaryFixture:
 	var ready_frame: int = -1
 	var ready_staged_waits: int = 0
 	var ready_final_flushes: int = 0
+
 
 	func _received(links: Array[Dictionary], frame: int) -> bool:
 		observed_ready = super._received(links, frame)
@@ -59,14 +63,18 @@ class BoundaryFixture:
 					break
 		return observed_ready
 
+
 	func _flush(links: Array[Dictionary]) -> int:
 		if observed_ready and links[0].peer.status().current_frame == ready_frame:
 			ready_wait_flushes += 1
 		var confirmed: bool = true
 		for link: Dictionary in links:
-			if link.peer.status().confirmed_frame < 1: confirmed = false
-		if confirmed: ready_final_flushes += 1
+			if link.peer.status().confirmed_frame < 1:
+				confirmed = false
+		if confirmed:
+			ready_final_flushes += 1
 		return super._flush(links)
+
 
 # Value: protects=failed gameplay return; fails_when=confirmation services an aborted game; why_new=ready control never aborts; seam=fixture readiness refusal
 class AbortedFixture:
@@ -74,11 +82,14 @@ class AbortedFixture:
 	var wait_checks: int = 0
 	var services_after_check: int = 0
 
+
 	func _received(_links: Array[Dictionary], _frame: int) -> bool:
 		wait_checks += 1
 		services_after_check = 0
 		return false
 
+
 	func _service(context: RefCounted, links: Array[Dictionary], now: int) -> void:
-		if wait_checks > 0: services_after_check += 1
+		if wait_checks > 0:
+			services_after_check += 1
 		super._service(context, links, now)

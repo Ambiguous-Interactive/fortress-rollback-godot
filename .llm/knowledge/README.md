@@ -47,5 +47,7 @@ evidence. Facts without evidence do not get in (curation gate).
   reports an aborted function and what the test host must do about it
 - [ci-hosted-runners.md](./ci-hosted-runners.md) — hosted-runner 504-outage
   classification and spaced-rerun recovery, per-step timing extraction
+- [gdscript-formatter.md](./gdscript-formatter.md) — what the pinned formatter's
+  structure check misses, compiling every script after a rewrite, layout gotchas
 - [plan-hygiene.md](./plan-hygiene.md) — why root `PLAN.md` is capped and
   what belongs in issues, docs, retrospectives and `progress/` instead

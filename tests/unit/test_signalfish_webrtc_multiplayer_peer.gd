@@ -3,11 +3,13 @@ extends RefCounted
 # Value: protects=SDK cleanup after engine peer removal; fails_when=missing peer removal emits engine errors; why_new=channel doubles keep peers; seam=public call
 const Peer = preload("res://addons/fortress_rollback/transport/signalfish_webrtc_multiplayer_peer.gd")
 
+
 class Connection:
 	extends WebRTCPeerConnectionExtension
 
 	func _get_connection_state() -> WebRTCPeerConnection.ConnectionState:
 		return WebRTCPeerConnection.STATE_NEW
+
 
 	func _create_data_channel(_label: String, _options: Dictionary) -> WebRTCDataChannel:
 		return WebRTCDataChannelExtension.new()
@@ -15,6 +17,7 @@ class Connection:
 
 func cases() -> PackedStringArray:
 	return PackedStringArray(["idempotent_removal"])
+
 
 func run_case(_name: String, context: RefCounted) -> void:
 	var peer: WebRTCMultiplayerPeer = Peer.create()

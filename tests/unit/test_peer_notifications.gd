@@ -48,7 +48,7 @@ func run_case(name: String, context: RefCounted) -> void:
 			context.equal(target.configure(null, null, null, null, null), I.Code.BUSY, "signal cannot configure")
 			context.equal(target.step(999, []).code, Types.Code.BUSY, "signal cannot recursively step")
 			context.equal(target.receive(PackedByteArray(), target.peer_ids()[0], 999), I.Code.BUSY, "signal cannot receive")
-			context.equal(target.drain_outbox().size(), 0, "signal cannot drain unpublished work")
+			context.equal(target.drain_outbox().size(), 0, "signal cannot drain unpublished work"),
 	)
 	if name == "completion":
 		for round_index: int in 7:
@@ -113,9 +113,12 @@ func _shared_engine(context: RefCounted) -> void:
 					else:
 						if action == "cancel_configure":
 							core.terminate(Types.Code.DESYNC)
-						codes.append(core.configure(config))
+						codes.append(core.configure(config)),
 			)
-			peer.step_completed.connect(func(_code: int, _before: int, _after: int) -> void: frames.append(core.status().current_frame))
+			peer.step_completed.connect(
+				func(_code: int, _before: int, _after: int) -> void:
+					frames.append(core.status().current_frame),
+			)
 			var result: Driver.StepResult = _invoke(peer, fixture, mesh, operation)
 			context.equal(codes, [Types.Code.BUSY], "peer notification protects shared engine: " + operation + "/" + action)
 			context.equal(frames, [result.frame_after], "later peer handler sees completed frontier: " + operation + "/" + action)
@@ -139,7 +142,7 @@ func _handler_stop(context: RefCounted) -> void:
 			func(code: int, _before: int, _after: int) -> void:
 				notices.append(code)
 				core.terminate(Types.Code.DESYNC)
-				core.terminate(Types.Code.CALLBACK_FAILED)
+				core.terminate(Types.Code.CALLBACK_FAILED),
 		)
 		var result: Driver.StepResult = _invoke(peer, fixture, mesh, operation)
 		context.equal(result.code, Types.Code.OK, "handler cancellation preserves completed operation code")
@@ -176,7 +179,10 @@ func _external_facade(context: RefCounted) -> void:
 		var peer_ref: WeakRef = weakref(peer)
 		var observations: Array[int] = []
 		var notices: Array[int] = []
-		peer.step_completed.connect(func(code: int, _before: int, _after: int) -> void: notices.append(code))
+		peer.step_completed.connect(
+			func(code: int, _before: int, _after: int) -> void:
+				notices.append(code),
+		)
 		# Keep actual peer controls queued while another facade completes a SAVE-only batch.
 		context.equal(peer.poll(200000), I.Code.OK, "queue controls before shared facade completion")
 		var before: Dictionary = peer.network_status()
@@ -207,13 +213,13 @@ func _external_facade(context: RefCounted) -> void:
 						observations.append(target.drain_transitions().size())
 				if action != "drain":
 					observations.append(code)
-				context.equal(target._core.begin_recovery().code, Types.Code.BUSY, "peer attempt cannot release another facade's notification guard")
+				context.equal(target._core.begin_recovery().code, Types.Code.BUSY, "peer attempt cannot release another facade's notification guard"),
 		)
 		context.equal(alternate.capture_replay_boundary().code, Types.Code.OK, "shared driver completes original capture")
 		context.equal(
 			observations,
 			[0, 0, 0] if action == "drain" else [I.Code.BUSY if action in ["poll", "receive", "receive_and_poll", "close"] else Types.Code.BUSY],
-			"peer ownership crosses alternate facade: " + action
+			"peer ownership crosses alternate facade: " + action,
 		)
 		context.equal(notices.size(), 0, "BUSY peer attempts emit no completion")
 		context.equal(peer.network_status(), before, "blocked shared-facade attempt preserves endpoints and clock")
@@ -236,7 +242,7 @@ func _capture_outcomes(context: RefCounted) -> void:
 				func(code: int, before: int, after: int) -> void:
 					notices.append(Vector3i(code, before, after))
 					var target: Peer = peer_ref.get_ref()
-					reentry.append(target.begin_capture_replay_boundary().code if expert else target.capture_replay_boundary().code)
+					reentry.append(target.begin_capture_replay_boundary().code if expert else target.capture_replay_boundary().code),
 			)
 			var actions: Array[int] = [Types.Code.NOT_SYNCHRONIZED]
 			if start:

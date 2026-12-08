@@ -15,6 +15,7 @@ class ObservedGame:
 	extends Game
 	var observed: PackedInt32Array = PackedInt32Array()
 
+
 	func simulate_frame(frame_number: int, inputs: Types.FrameInputs) -> bool:
 		for slot: int in range(inputs.size().value):
 			observed.append(inputs.read(slot).status)
@@ -38,10 +39,12 @@ class HostileCallback:
 	var view: RefCounted
 	var reentry: Array[int] = []
 
+
 	func _reenter() -> void:
 		if player != null:
 			reentry.append(player.get_ref().step())
-			reentry.append(player.get_ref().configure({}, self, SNAPSHOT_BYTES))
+			reentry.append(player.get_ref().configure({ }, self, SNAPSHOT_BYTES))
+
 
 	func load_state(frame_number: int, reader: RefCounted) -> bool:
 		_reenter()
@@ -52,6 +55,7 @@ class HostileCallback:
 			reader.read_bytes(SNAPSHOT_BYTES + 1)
 			return true
 		return mode != "load_failed" and super.load_state(frame_number, reader)
+
 
 	func save_state(frame_number: int, writer: RefCounted) -> Driver.SaveResult:
 		_reenter()
@@ -65,6 +69,7 @@ class HostileCallback:
 		if mode in ["save_empty_checksum", "save_wide_checksum"]:
 			saved.checksum.resize(0 if mode == "save_empty_checksum" else 17)
 		return saved
+
 
 	func simulate_frame(frame_number: int, inputs: Types.FrameInputs) -> bool:
 		_reenter()
@@ -147,7 +152,7 @@ func _mismatch(context: RefCounted) -> void:
 	for frame: int in range(2, 6):
 		context.equal(player.step(), Types.Code.OK, "matching prefix before changed rule")
 	context.equal(player.step(), Types.Code.DESYNC, "localizes first changed canonical boundary")
-	context.equal(player.report().failure, {"frame": 6, "kind": "state", "byte": 24, "expected_bytes": 136, "actual_bytes": 136}, "reports first differing byte")
+	context.equal(player.report().failure, { "frame": 6, "kind": "state", "byte": 24, "expected_bytes": 136, "actual_bytes": 136 }, "reports first differing byte")
 	context.equal(player.step(), Types.Code.DESYNC, "failure latched")
 	trace.frames[2].checksum = "00".repeat(16)
 	context.equal(player.configure(trace, Game.new(), Game.SNAPSHOT_BYTES), Types.Code.OK, "configure checksum disagreement")
@@ -196,7 +201,7 @@ func _malformed(context: RefCounted) -> void:
 	missing.frames[0].state = ""
 	missing.frames[0].checksum = ""
 	mutations.append(missing)
-	mutations.append({"schema": valid.schema, "frames": [valid.frames[0]]})
+	mutations.append({ "schema": valid.schema, "frames": [valid.frames[0]] })
 	for trace: Dictionary in mutations:
 		var game: Game = Game.new()
 		context.equal(Player.new().configure(trace, game, Game.SNAPSHOT_BYTES), Types.Code.INVALID_CONFIGURATION, "malformed trace rejected before callbacks")
@@ -204,9 +209,9 @@ func _malformed(context: RefCounted) -> void:
 
 
 func _callbacks(context: RefCounted) -> void:
-	for mode: String in [
-		"load_trailing", "load_underflow", "load_failed", "save_overflow", "save_failed", "save_empty_checksum", "save_wide_checksum", "advance_failed", "healthy"
-	]:
+	var modes: Array[String] = ["load_trailing", "load_underflow", "load_failed", "save_overflow", "save_failed", "save_empty_checksum"]
+	modes.append_array(["save_wide_checksum", "advance_failed", "healthy"])
+	for mode: String in modes:
 		var game: HostileCallback = HostileCallback.new()
 		game.mode = mode
 		var player: Player = Player.new()
@@ -221,7 +226,7 @@ func _callbacks(context: RefCounted) -> void:
 		context.equal(
 			game.view.size().code if game.view.has_method("size") else game.view.status(),
 			Types.Code.EXPIRED_VIEW if mode in ["advance_failed", "healthy"] else SnapshotStatus.Code.EXPIRED_VIEW,
-			"callback view expires"
+			"callback view expires",
 		)
 
 

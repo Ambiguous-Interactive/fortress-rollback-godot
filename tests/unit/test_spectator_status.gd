@@ -11,7 +11,7 @@ const Publisher = preload("res://addons/fortress_rollback/core/spectator_publish
 const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
-const Code = Types.Code
+const Code = Types.Code # gdlint-ignore constant-name
 
 
 class Game:
@@ -66,9 +66,8 @@ func _rows(context: RefCounted) -> void:
 		context.equal(session.receive_host_frame(12, Fixture.new()._row(12), PackedByteArray([1])).code, Code.INVALID_CONFIGURATION, "partial statuses cannot imply defaults")
 		context.equal(session.host_frontier(), 11, "invalid status is atomic")
 		context.equal(session.receive_host_frame(12, Fixture.new()._row(12)).code, Code.OK, "byte-only call defaults to confirmed")
-		context.equal(
-			session.receive_host_frame(12, Fixture.new()._row(12), PackedByteArray([1, 3])).code, Code.INPUT_ALREADY_SUBMITTED, "same bytes with conflicting status are refused"
-		)
+		var conflict_code: int = session.receive_host_frame(12, Fixture.new()._row(12), PackedByteArray([1, 3])).code
+		context.equal(conflict_code, Code.INPUT_ALREADY_SUBMITTED, "same bytes with conflicting status are refused")
 		context.equal(driver.step(12, _empty()).code, Code.OK, "default row still playable")
 		context.equal(session.confirmed_inputs(12).read(1).status, Queue.Status.CONFIRMED, "old API keeps confirmed default")
 		context.equal(session.confirmed_inputs(0), null, "wrapped status tags cannot decorate stale input")
@@ -82,11 +81,12 @@ func _wire_status(context: RefCounted) -> void:
 	context.equal(
 		stream.encode_row(16909060, row, PackedByteArray([1, 3])).hex_encode(),
 		"465247530301020001000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fd2deccf9f3deb3d06e7cc546fabec43b040302019d9c42b084659941b3c44ddf035e381300010103",
-		"independent Python struct and HMAC v3 status golden"
+		"independent Python struct and HMAC v3 status golden",
 	)
 	var legacy: PackedByteArray = (
-		("465247530201020001000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fd2deccf9f3deb3d06e7cc546fabec43b04030201731411334fcded23e53b538704c81eba0001")
-		. hex_decode()
+		(
+			"465247530201020001000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fd2deccf9f3deb3d06e7cc546fabec43b04030201731411334fcded23e53b538704c81eba0001"
+		).hex_decode()
 	)
 	context.equal(stream.receive_packet(legacy, 0), Code.PROTOCOL_FAILED, "frozen v2 byte-only packet is incompatible")
 	var old: RefCounted = Stream.new()

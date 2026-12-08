@@ -22,6 +22,7 @@ class Client:
 	signal room_left
 	signal reconnected
 
+
 	func close(_code: int, _reason: String) -> Error:
 		return OK
 
@@ -37,13 +38,16 @@ class JoiningClient:
 	var closes: int = 0
 	var deliver_room: bool = false
 
+
 	func poll() -> void:
 		polls += 1
 		if deliver_room:
 			room_joined.emit(RefCounted.new())
 
+
 	func is_authenticated() -> bool:
 		return false
+
 
 	func close(_code: int, _reason: String) -> Error:
 		closes += 1
@@ -53,6 +57,7 @@ class JoiningClient:
 class JoiningMesh:
 	extends Node
 	var polls: int = 0
+
 
 	func poll() -> void:
 		polls += 1
@@ -82,7 +87,7 @@ func run_case(name: String, context: RefCounted) -> void:
 		lobby._connect_callbacks()
 		var unrelated: Callbacks = Callbacks.new(lobby, lobby._connection_revision)
 		lobby.client.protocol_info.connect(unrelated.on_info)
-		bridge._command({"kind": "capture_callbacks"})
+		bridge._command({ "kind": "capture_callbacks" })
 		context.equal(bridge.old_callbacks.size(), 4, "actual observer captures all required SDK callback kinds")
 		lobby.disconnect_room()
 		lobby.client = Client.new()
@@ -204,7 +209,8 @@ func _terminal_input_capture(context: RefCounted) -> void:
 	var driver: Bridge.Driver = Bridge.Driver.new(core, bridge.observed)
 	for frame: int in 2:
 		var samples: Array[Bridge.Driver.LocalInput] = [
-			Bridge.Driver.LocalInput.new(0, frame, PackedByteArray([frame + 1])), Bridge.Driver.LocalInput.new(1, frame, PackedByteArray([4]))
+			Bridge.Driver.LocalInput.new(0, frame, PackedByteArray([frame + 1])),
+			Bridge.Driver.LocalInput.new(1, frame, PackedByteArray([4])),
 		]
 		context.equal(driver.step(frame, samples).code, Bridge.Session.Code.OK, "source submits actual input")
 		if frame == 0:

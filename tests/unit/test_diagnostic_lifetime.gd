@@ -25,6 +25,7 @@ class ReentrantGame:
 	var cancelled_view_expired: bool = false
 	var scene_ref: WeakRef
 
+
 	func _attempt(kind: int, active_view: RefCounted) -> void:
 		if kind != callback_kind or attempted:
 			return
@@ -67,15 +68,18 @@ class ReentrantGame:
 		observations.append(target.status() == before)
 		observations.append(target.message == message)
 
+
 	func load_state(frame_number: int, reader: RefCounted) -> bool:
 		callback_calls.append(Types.Kind.LOAD)
 		_attempt(Types.Kind.LOAD, reader)
 		return true if action == "terminate" and attempted else super.load_state(frame_number, reader)
 
+
 	func save_state(frame_number: int, writer: RefCounted) -> Driver.SaveResult:
 		callback_calls.append(Types.Kind.SAVE)
 		_attempt(Types.Kind.SAVE, writer)
 		return Driver.SaveResult.new() if action == "terminate" and attempted else super.save_state(frame_number, writer)
+
 
 	func simulate_frame(frame_number: int, inputs: Types.FrameInputs) -> bool:
 		callback_calls.append(Types.Kind.ADVANCE)
@@ -141,15 +145,18 @@ func _player_cancellation(context: RefCounted) -> void:
 		if kind == Types.Kind.ADVANCE:
 			calls.append(Types.Kind.ADVANCE)
 		context.equal(game.callback_calls, calls, "cancellation prevents every later callback")
-		context.equal(game.view.size().code if kind == Types.Kind.ADVANCE else game.view.status(),
-			Types.Code.EXPIRED_VIEW if kind == Types.Kind.ADVANCE else SnapshotStatus.Code.EXPIRED_VIEW, "cancellation expires the active view immediately")
+		context.equal(
+			game.view.size().code if kind == Types.Kind.ADVANCE else game.view.status(),
+			Types.Code.EXPIRED_VIEW if kind == Types.Kind.ADVANCE else SnapshotStatus.Code.EXPIRED_VIEW,
+			"cancellation expires the active view immediately",
+		)
 		context.equal(player.is_complete(), false, "cancelled work cannot claim completion")
 		context.equal(player.report().advanced_frames, 0, "cancelled ADVANCE cannot publish completed work")
-		context.equal(player.report().failure, {"frame": 2, "kind": "cancelled"}, "cancellation records its captured boundary")
+		context.equal(player.report().failure, { "frame": 2, "kind": "cancelled" }, "cancellation records its captured boundary")
 		context.equal(player.step(), Types.Code.TERMINATED, "later service preserves cancellation")
 		context.equal(player.configure(Fixture.capture(), Game.new(), Game.SNAPSHOT_BYTES), Types.Code.OK, "fresh explicit configuration releases cancellation")
 		context.equal(player.step(), Types.Code.OK, "fresh lifetime runs normally")
-		context.equal(player.report().failure, {}, "fresh lifetime clears prior failure")
+		context.equal(player.report().failure, { }, "fresh lifetime clears prior failure")
 	var empty: Player = Player.new()
 	empty.terminate()
 	context.equal(empty.step(), Types.Code.NOT_CONFIGURED, "unconfigured cancellation stays harmless")
@@ -218,7 +225,7 @@ func _scene_exit(context: RefCounted) -> void:
 		context.equal(
 			viewer.message,
 			message if mode == "failed" else "Playback stopped. Restart to inspect again.",
-			"diagnostic exit names cancellation while retaining existing failure text"
+			"diagnostic exit names cancellation while retaining existing failure text",
 		)
 		context.equal(viewer.is_playing, false, "diagnostic scene exit stops cadence")
 		context.equal(viewer.can_step(), false, "diagnostic scene exit stops controller playback")

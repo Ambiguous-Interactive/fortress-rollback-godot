@@ -46,7 +46,7 @@ static func project(message: T.Message) -> Dictionary:
 			record["players"] = players
 			var statuses: Array[Dictionary] = []
 			for status: T.Status in message.statuses:
-				statuses.append({"disconnected": status.disconnected, "last_frame": status.last_frame, "epoch": status.epoch})
+				statuses.append({ "disconnected": status.disconnected, "last_frame": status.last_frame, "epoch": status.epoch })
 			record["statuses"] = statuses
 			record["data"] = message.data.hex_encode()
 		T.Kind.INPUT_ACK:

@@ -27,6 +27,7 @@ class SceneClient:
 	func get_room_code() -> String:
 		return "ROOM01"
 
+
 	func get_players() -> Array:
 		return []
 
@@ -36,8 +37,10 @@ class PollingNode:
 	var polls: int = 0
 	var closes: int = 0
 
+
 	func poll() -> void:
 		polls += 1
+
 
 	func close(_code: int, _reason: String) -> Error:
 		closes += 1
@@ -46,7 +49,8 @@ class PollingNode:
 
 class ObservedGame:
 	extends Simulation
-	var samples: Dictionary = {}
+	var samples: Dictionary = { }
+
 
 	func simulate_frame(input_frame: int, inputs: Types.FrameInputs) -> bool:
 		if not super.simulate_frame(input_frame, inputs):
@@ -60,6 +64,7 @@ class CallbackGame:
 	var core_ref: WeakRef
 	var callback_visible: int = -1
 
+
 	func save_state(saved_frame: int, writer: Bridge.Writer) -> Driver.SaveResult:
 		var result: Driver.SaveResult = super.save_state(saved_frame, writer)
 		callback_visible = Bridge.confirmed_snapshots(core_ref.get_ref(), saves).size()
@@ -72,11 +77,13 @@ class RefusedCoordinator:
 	var observed: Array[PackedByteArray] = []
 	var attempts: int = 0
 
+
 	func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 		attempts += 1
 		for packet: Peer.Packet in packets:
 			observed.append(packet.bytes.duplicate())
 		return Code.BACKPRESSURE if is_blocked else Code.OK
+
 
 	func poll(_now_us: int, _factory: Callable = Callable()) -> Result:
 		return Result.new(Code.OK)
@@ -86,11 +93,12 @@ class ObservedCoordinator:
 	extends Fallback
 	var attempts: Array[Dictionary] = []
 
+
 	func enqueue_batch(packets: Array[Peer.Packet]) -> int:
 		var packet: Peer.Packet = packets[0]
 		var identity: Array[PackedByteArray] = [packet.to.duplicate(), packet.bytes.duplicate()]
 		var code: int = super.enqueue_batch(packets)
-		attempts.append({"code": code, "packet": identity})
+		attempts.append({ "code": code, "packet": identity })
 		return code
 
 
@@ -98,8 +106,10 @@ class IdleCoordinator:
 	extends Fallback
 	var polls: int = 0
 
+
 	func enqueue_batch(_packets: Array[Peer.Packet]) -> int:
 		return Code.OK
+
 
 	func poll(_now_us: int, _factory: Callable = Callable()) -> Result:
 		polls += 1
@@ -110,12 +120,15 @@ class BusyCoordinator:
 	extends Fallback
 	var polls: int = 0
 
+
 	func enqueue_batch(_packets: Array[Peer.Packet]) -> int:
 		return Code.OK
+
 
 	func poll(_now_us: int, _factory: Callable = Callable()) -> Result:
 		polls += 1
 		return Result.new(Code.OK)
+
 
 	# A route with queued work never reports itself idle.
 	func idle() -> bool:
@@ -144,7 +157,7 @@ func cases() -> PackedStringArray:
 			"viewer_lifetime",
 			"scheduling_gaps",
 			"delay_actions",
-			"staged_input"
+			"staged_input",
 		]
 	)
 
@@ -238,15 +251,16 @@ func _staged_input(context: RefCounted) -> void:
 			lobby._last_now = last_now
 			lobby.client = sdk_client
 			lobby.mesh = sdk_mesh
-			context.equal(
-				target.peer._core.submit_local_input(target.local_slot, frame, PackedByteArray([Simulation.RIGHT])).code, Types.Code.OK, "expert retains next original input"
-			)
+			var submitted_code: int = target.peer._core.submit_local_input(target.local_slot, frame, PackedByteArray([Simulation.RIGHT])).code
+			context.equal(submitted_code, Types.Code.OK, "expert retains next original input")
 			var before: Array = [target._last_now, target._tokens, target._held, target.stalls, target.game.canonical_bytes()]
 			var service: RefCounted = target if facade == "match" else lobby
 			service.tick(last_now + 100000, Simulation.LEFT)
 			context.equal(target.failure, "", "conflicting keyboard input preserves the healthy match")
 			context.equal(
-				[target._last_now, target._tokens, target._held, target.stalls, target.game.canonical_bytes()], before, "conflict refuses before clock, transport and local caching"
+				[target._last_now, target._tokens, target._held, target.stalls, target.game.canonical_bytes()],
+				before,
+				"conflict refuses before clock, transport and local caching",
 			)
 			context.equal(lobby._last_now, last_now, "rejected lobby tick preserves accepted time")
 			context.equal(sdk_client.polls + sdk_mesh.polls, 0, "conflicting input does not poll the SDK")
@@ -286,9 +300,8 @@ func _staged_input_terminal(context: RefCounted) -> void:
 						fixture.driver._service(round_index)
 					_deliver(fixtures)
 				var target: Match = fixtures[0].driver
-				context.equal(
-					target.peer._core.submit_local_input(target.local_slot, 0, PackedByteArray([Simulation.RIGHT])).code, Types.Code.OK, "retain original before terminal preflight"
-				)
+				var submitted_code: int = target.peer._core.submit_local_input(target.local_slot, 0, PackedByteArray([Simulation.RIGHT])).code
+				context.equal(submitted_code, Types.Code.OK, "retain original before terminal preflight")
 				match ending:
 					"terminated":
 						target.peer._core.terminate()
@@ -314,7 +327,7 @@ func _staged_input_terminal(context: RefCounted) -> void:
 					context.equal(
 						target.peer.status().reason,
 						Types.Code.FRAME_EXHAUSTED if ending.ends_with("limit") else Types.Code.TERMINATED,
-						"shared first terminal reason survives input conflict"
+						"shared first terminal reason survives input conflict",
 					)
 				if facade == "lobby":
 					context.equal(lobby.state, "failed", "lobby reports ended match despite conflicting buttons")
@@ -344,14 +357,14 @@ func _fixture(context: RefCounted, uuid: String, configured_peer: Peer = null, r
 	game_match.record_replay = record_replay
 	context.equal(game_match.freeze(client, mesh, PackedStringArray([V, U]), PackedByteArray([1, 2, 3, 4, 5, 6, 7, 8])), OK, "freeze real game membership")
 	var plan: MembershipFixture.Plan = MembershipFixture.Plan.new()
-	plan.data.peers = [{"player_id": V if uuid == U else U, "initiate": uuid == U}]
+	plan.data.peers = [{ "player_id": V if uuid == U else U, "initiate": uuid == U }]
 	client.session_plan.emit(plan)
 	var config: RelayFixture.SDKConfig = RelayFixture.SDKConfig.new()
 	config.max_buffered_bytes = 4096
 	config.max_outbound_frame_bytes = 4096
 	var info: RelayFixture.Info = RelayFixture.Info.new()
 	context.equal(game_match.start_transport(client, mesh, config, info, 0), OK, "start real peer + composed transport")
-	return {"driver": game_match, "client": client, "mesh": mesh, "transport": transport, "config": config, "info": info}
+	return { "driver": game_match, "client": client, "mesh": mesh, "transport": transport, "config": config, "info": info }
 
 
 func _deliver(fixtures: Array[Dictionary]) -> void:
@@ -359,7 +372,7 @@ func _deliver(fixtures: Array[Dictionary]) -> void:
 		var receiver: Dictionary = fixtures[1 - source]
 		var sender: Dictionary = fixtures[source]
 		for packet: Dictionary in sender.transport.routed:
-			receiver.transport.incoming.append({"source": Match.Membership.uuid_to_peer_id(sender.client.local), "channel": 0, "mode": 0, "bytes": packet.bytes})
+			receiver.transport.incoming.append({ "source": Match.Membership.uuid_to_peer_id(sender.client.local), "channel": 0, "mode": 0, "bytes": packet.bytes })
 		sender.transport.routed.clear()
 		for bytes: PackedByteArray in sender.client.sent:
 			receiver.client.game_data_binary_received.emit(sender.client.local, 1, bytes)
@@ -448,14 +461,20 @@ func _partitioned_batch(context: RefCounted) -> void:
 	relay_options.max_packet_bytes = Match.PACKET_BYTES
 	relay_options.max_pending_packets = 1
 	relay_options.max_sends_per_poll = 1
-	context.equal(game_match.relay.configure(fixture.client, fixture.config, fixture.info, game_match.membership, game_match.adapter, game_match.peer, relay_options),
-		Match.Relay.Code.OK, "one-packet relay")
+	context.equal(
+		game_match.relay.configure(fixture.client, fixture.config, fixture.info, game_match.membership, game_match.adapter, game_match.peer, relay_options),
+		Match.Relay.Code.OK,
+		"one-packet relay",
+	)
 	var options: Fallback.Options = Fallback.Options.new()
 	options.max_pending_packets = 1
 	options.max_routes_per_poll = 1
 	options.fallback_after_us = 0
-	context.equal(game_match.fallback.configure(game_match.direct, game_match.relay, game_match.membership, game_match.adapter, game_match.peer, options),
-		Fallback.Code.OK, "one-packet coordinator")
+	context.equal(
+		game_match.fallback.configure(game_match.direct, game_match.relay, game_match.membership, game_match.adapter, game_match.peer, options),
+		Fallback.Code.OK,
+		"one-packet coordinator",
+	)
 	var first: Array[Peer.Packet] = game_match.peer.drain_outbox()
 	context.equal(first.size(), 1, "initial synchronization publishes one packet")
 	context.equal(game_match.fallback.enqueue_batch(first), Fallback.Code.OK, "older packet is coordinator owned")
@@ -631,7 +650,8 @@ func _idle_batch(context: RefCounted) -> void:
 func _observer_history(context: RefCounted) -> void:
 	var rejected: Bridge.ObservedGame = Bridge.ObservedGame.new()
 	var predicted_inputs: Types.FrameInputs = Types.FrameInputs.new(
-		[PackedByteArray([2]), PackedByteArray([0])], PackedInt32Array([Bridge.Queue.Status.CONFIRMED, Bridge.Queue.Status.PREDICTED])
+		[PackedByteArray([2]), PackedByteArray([0])],
+		PackedInt32Array([Bridge.Queue.Status.CONFIRMED, Bridge.Queue.Status.PREDICTED]),
 	)
 	context.equal(rejected.simulate_frame(2, predicted_inputs), false, "an invalid callback cannot prove prediction")
 	context.equal(rejected.predicted_frame, -1, "failed simulation leaves the prediction barrier closed")
@@ -723,19 +743,19 @@ func _recording_warning(context: RefCounted, node: Node) -> void:
 	var full: String = "Replay recording limit reached. Press Finish replay now to include the final state."
 	var omitted: String = "Replay recording limit passed. Later gameplay and its final state are outside the recording."
 	var rows: Array[Dictionary] = [
-		{"capacity": 304, "frames": 3, "deliver": true, "warning": "", "label": "before warning threshold"},
-		{"capacity": 304, "frames": 4, "deliver": true, "warning": near, "label": "five-second warning threshold"},
-		{"capacity": 3, "frames": 3, "deliver": false, "warning": full, "label": "pending inputs fill the cap"},
-		{"capacity": 3, "frames": 3, "deliver": true, "warning": full, "label": "finalized inputs fill the cap"},
-		{"capacity": 3, "frames": 4, "deliver": true, "warning": omitted, "label": "gameplay exceeds the cap"},
-		{"capacity": 0, "frames": 4, "deliver": true, "warning": "", "label": "recording disabled"},
-		{"capacity": 3, "frames": 3, "deliver": true, "warning": "", "finishing": true, "label": "finishing already stops gameplay"},
-		{"capacity": 3, "frames": 3, "deliver": false, "warning": "", "state": "offline", "label": "Leave suppresses unavailable finish action"},
-		{"capacity": 3, "frames": 3, "deliver": true, "warning": "", "state": "failed", "label": "failure suppresses unavailable finish action"},
-		{"capacity": 3, "frames": 4, "deliver": true, "warning": omitted, "state": "offline", "label": "Leave retains omitted disclosure"},
-		{"capacity": 3, "frames": 4, "deliver": true, "warning": omitted, "state": "failed", "label": "failure retains omitted disclosure"},
-		{"capacity": 3, "frames": 3, "deliver": true, "warning": "", "state": "playing", "label": "detached match rejects stale playing state"},
-		{"capacity": 3, "frames": 3, "deliver": true, "warning": "", "failure": "Disconnected.", "label": "match failure rejects finish before lobby cleanup"},
+		{ "capacity": 304, "frames": 3, "deliver": true, "warning": "", "label": "before warning threshold" },
+		{ "capacity": 304, "frames": 4, "deliver": true, "warning": near, "label": "five-second warning threshold" },
+		{ "capacity": 3, "frames": 3, "deliver": false, "warning": full, "label": "pending inputs fill the cap" },
+		{ "capacity": 3, "frames": 3, "deliver": true, "warning": full, "label": "finalized inputs fill the cap" },
+		{ "capacity": 3, "frames": 4, "deliver": true, "warning": omitted, "label": "gameplay exceeds the cap" },
+		{ "capacity": 0, "frames": 4, "deliver": true, "warning": "", "label": "recording disabled" },
+		{ "capacity": 3, "frames": 3, "deliver": true, "warning": "", "finishing": true, "label": "finishing already stops gameplay" },
+		{ "capacity": 3, "frames": 3, "deliver": false, "warning": "", "state": "offline", "label": "Leave suppresses unavailable finish action" },
+		{ "capacity": 3, "frames": 3, "deliver": true, "warning": "", "state": "failed", "label": "failure suppresses unavailable finish action" },
+		{ "capacity": 3, "frames": 4, "deliver": true, "warning": omitted, "state": "offline", "label": "Leave retains omitted disclosure" },
+		{ "capacity": 3, "frames": 4, "deliver": true, "warning": omitted, "state": "failed", "label": "failure retains omitted disclosure" },
+		{ "capacity": 3, "frames": 3, "deliver": true, "warning": "", "state": "playing", "label": "detached match rejects stale playing state" },
+		{ "capacity": 3, "frames": 3, "deliver": true, "warning": "", "failure": "Disconnected.", "label": "match failure rejects finish before lobby cleanup" },
 	]
 	for row: Dictionary in rows:
 		var recorded: Dictionary = _fixture(context, U)
@@ -883,7 +903,7 @@ func _delay_actions(context: RefCounted) -> void:
 			context.equal(
 				game_match.peer.input_delay(game_match.local_slot),
 				before_click + (3 if phase == "live" else 1 if actionable else 0),
-				"visible manual button shares actual match readiness"
+				"visible manual button shares actual match readiness",
 			)
 			if not actionable:
 				suggestion_button.pressed.emit()
@@ -912,7 +932,7 @@ func _fresh_room(context: RefCounted, node: Node, previous: Match) -> void:
 		"disconnected",
 		"going_away",
 		"room_left",
-		"reconnected"
+		"reconnected",
 	]:
 		client += "signal " + signal_name + "\n"
 	client += "func set_auto_reconnect(_enabled: bool) -> void: pass\nfunc configure(_config: Object) -> Error: return OK\n"
@@ -927,7 +947,7 @@ func _fresh_room(context: RefCounted, node: Node, previous: Match) -> void:
 		"supported_topologies: PackedStringArray",
 		"game_data_format: String",
 		"decode_msgpack_payloads: bool",
-		"auto_poll: bool"
+		"auto_poll: bool",
 	]:
 		config += "var " + property + "\n"
 	var sources: Array[String] = [client, config, "extends Node\nvar multiplayer_peer_factory: Callable\nvar peer_connection_factory: Callable\n"]

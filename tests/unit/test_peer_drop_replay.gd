@@ -19,6 +19,7 @@ class RecordingGame:
 		hash.update(bytes())
 		return Driver.SaveResult.new(at == frame and writer.write_bytes(bytes()) == 0, hash.finish())
 
+
 	func simulate_frame(at: int, inputs: Types.FrameInputs) -> bool:
 		if not super.simulate_frame(at, inputs):
 			return false
@@ -42,7 +43,12 @@ func run_case(name: String, context: RefCounted) -> void:
 	_reordered = false
 	_held.clear()
 	_donor_sources.clear()
-	var mesh: Dictionary = _recording_mesh(context, FRAMES, func(players: int) -> RefCounted: return RecordingGame.new(players))
+	var mesh: Dictionary = _recording_mesh(
+		context,
+		FRAMES,
+		func(players: int) -> RefCounted:
+			return RecordingGame.new(players),
+	)
 	_play(context, mesh, 6, true)
 	_leave(context, mesh, 2)
 	for slot: int in range(2 * _slots, 3 * _slots):
@@ -51,7 +57,7 @@ func run_case(name: String, context: RefCounted) -> void:
 	_detect(context, mesh, [0, 1], 800000, true, [], [], true)
 	context.equal(_seen > 0, true, "actual encoded historical chunks were delivered")
 	context.equal(_donor_sources.keys(), [1 - _missing_peer], "only the selected survivor supplies original history")
-	context.equal(mesh.cuts, {0: CUT, 1: CUT}, "all survivors commit the receipt-raised cut")
+	context.equal(mesh.cuts, { 0: CUT, 1: CUT }, "all survivors commit the receipt-raised cut")
 	if _mode == "remote_donor":
 		context.equal(mesh.peers[0]._drops.barrier(_id(2).hex_encode()).history.donor, 1, "the donor differs from the coordinator")
 	else:
@@ -121,7 +127,7 @@ func _play_recording(context: RefCounted, source: Replay, expert: bool, fault: S
 	var bound: int = 8 * (decoded.player_count() + 1)
 	var configured: int = player.configure_expert(decoded, bound) if expert else player.configure(decoded, game, bound)
 	context.equal(configured, Types.Code.OK, "configure decoded callback/expert playback")
-	var stop: int = {"none": FRAMES + 1, "last_input": FRAMES - 1, "disconnect_status": CUT + 2, "terminal": FRAMES}[fault]
+	var stop: int = { "none": FRAMES + 1, "last_input": FRAMES - 1, "disconnect_status": CUT + 2, "terminal": FRAMES }[fault]
 	for boundary: int in stop:
 		context.equal(_dispatch(player, game) if expert else player.step(), Types.Code.OK, "play finalized rows and matching state checksums")
 		if fault != "disconnect_status" or boundary < CUT + 1:

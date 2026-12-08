@@ -22,11 +22,16 @@ func _initialize() -> void:
 			if repetition > 0:
 				times.append(sample["usec"])
 		var row: Dictionary = {
-			"workload": workload, "events": kinds, "samples": EVENT_SAMPLES, "elapsed_us": times,
-			"p50_us": _percentile(times, 50), "p95_us": _percentile(times, 95), "p99_us": _percentile(times, 99),
+			"workload": workload,
+			"events": kinds,
+			"samples": EVENT_SAMPLES,
+			"elapsed_us": times,
+			"p50_us": _percentile(times, 50),
+			"p95_us": _percentile(times, 95),
+			"p99_us": _percentile(times, 99),
 		}
 		reports.append(row)
-	print(JSON.stringify({"engine": Engine.get_version_info().string, "event_capacity": EVENT_CAPACITY, "warmups": 1, "reports": reports}))
+	print(JSON.stringify({ "engine": Engine.get_version_info().string, "event_capacity": EVENT_CAPACITY, "warmups": 1, "reports": reports }))
 	quit()
 
 
@@ -66,5 +71,5 @@ func _event_drain(workload: String) -> Dictionary:
 	context.equal(mesh.games[0].game.bytes(), before, "event publication preserves canonical gameplay state")
 	if not context.failures.is_empty():
 		_fail("event benchmark %s disagrees with the lifecycle contract: %s" % [workload, context.failures])
-		return {}
-	return {"kinds": kinds, "usec": elapsed}
+		return { }
+	return { "kinds": kinds, "usec": elapsed }

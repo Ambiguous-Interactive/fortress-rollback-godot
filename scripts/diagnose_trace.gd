@@ -11,29 +11,29 @@ const MAX_FILE_BYTES: int = 1048576
 func _initialize() -> void:
 	var arguments: PackedStringArray = OS.get_cmdline_user_args()
 	if arguments.size() != 1:
-		_finish(Types.Code.INVALID_CONFIGURATION, {"error": "usage: -- <diagnostic.json>"})
+		_finish(Types.Code.INVALID_CONFIGURATION, { "error": "usage: -- <diagnostic.json>" })
 		return
 	var file: FileAccess = FileAccess.open(arguments[0], FileAccess.READ)
 	if file == null or file.get_length() > MAX_FILE_BYTES:
-		_finish(Types.Code.INVALID_CONFIGURATION, {"error": "unreadable or oversized diagnostic file"})
+		_finish(Types.Code.INVALID_CONFIGURATION, { "error": "unreadable or oversized diagnostic file" })
 		return
 	var parser: JSON = JSON.new()
 	if parser.parse(file.get_as_text()) != OK or not parser.data is Dictionary:
-		_finish(Types.Code.INVALID_CONFIGURATION, {"error": "invalid diagnostic JSON"})
+		_finish(Types.Code.INVALID_CONFIGURATION, { "error": "invalid diagnostic JSON" })
 		return
 	var trace: Dictionary = parser.data
 	if trace.has("trace"):
 		if not trace.trace is Dictionary:
-			_finish(Types.Code.INVALID_CONFIGURATION, {"error": "invalid trace object"})
+			_finish(Types.Code.INVALID_CONFIGURATION, { "error": "invalid trace object" })
 			return
 		trace = trace.trace
 	if trace.get("application_version") != "fortress-online-integer-v1":
-		_finish(Types.Code.INVALID_CONFIGURATION, {"error": "requires fortress-online-integer-v1 capture"})
+		_finish(Types.Code.INVALID_CONFIGURATION, { "error": "requires fortress-online-integer-v1 capture" })
 		return
 	var player: Player = Player.new()
 	var code: int = player.configure(trace, Game.new(), Game.SNAPSHOT_BYTES)
 	if code != Types.Code.OK:
-		_finish(code, {"error": "requires a contiguous window with initial SAVE and later comparison state"})
+		_finish(code, { "error": "requires a contiguous window with initial SAVE and later comparison state" })
 		return
 	for index: int in range(129):
 		code = player.step()

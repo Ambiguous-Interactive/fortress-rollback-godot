@@ -15,15 +15,13 @@ const REUSED_INDEX: int = NEAREST % CAPACITY
 
 var _cut: int = FIRST_MISSING
 var _hold_history: bool = false
-var _held_history: Dictionary = {}
+var _held_history: Dictionary = { }
 var _commit_publications: int = 0
 var _ready_publications: Array[int] = []
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray([
-		"original_donor_chunk_arrives", "chosen_donor_leaves_before_history", "wrapped_donor_retains_history", "wrapped_donor_leaves_before_history",
-	])
+	return PackedStringArray(["original_donor_chunk_arrives", "chosen_donor_leaves_before_history", "wrapped_donor_retains_history", "wrapped_donor_leaves_before_history"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -38,7 +36,7 @@ func run_case(name: String, context: RefCounted) -> void:
 	var mesh: Dictionary = _recording_mesh(context, 64, Callable(), CAPACITY, 4)
 	mesh.drop_failures = []
 	_play(context, mesh, FIRST_MISSING if wrapped else 6, true)
-	var retention: Dictionary = {}
+	var retention: Dictionary = { }
 	if wrapped:
 		retention = _wrap_boundary(context, mesh)
 	else:
@@ -68,19 +66,32 @@ func run_case(name: String, context: RefCounted) -> void:
 		context.equal([barrier.history.first, barrier.history.cut], [FIRST_MISSING, _cut], "the adopted plan names the missing interval")
 		var decoded: T.Result = Codec.decode(_held_history[recipient].bytes, _limits(mesh.count))
 		var chunk: T.Message = decoded.message
-		context.equal([chunk.operation, chunk.coordinator, chunk.coordinator_generation], [barrier.operation, barrier.coordinator, barrier.coordinator_generation],
-			"the held chunk names the adopted operation")
-		context.equal([chunk.target_set_digest, chunk.participants_digest], [barrier.target_set_digest, barrier.roster_digest],
-			"the held chunk names the fixed target and participant sets")
-		context.equal(chunk.data, PackedByteArray([TARGET, barrier.generations[0] & 255, barrier.generations[0] >> 8]),
-			"the held chunk carries the original target and era")
+		context.equal(
+			[chunk.operation, chunk.coordinator, chunk.coordinator_generation],
+			[barrier.operation, barrier.coordinator, barrier.coordinator_generation],
+			"the held chunk names the adopted operation",
+		)
+		context.equal(
+			[chunk.target_set_digest, chunk.participants_digest],
+			[barrier.target_set_digest, barrier.roster_digest],
+			"the held chunk names the fixed target and participant sets",
+		)
+		context.equal(chunk.data, PackedByteArray([TARGET, barrier.generations[0] & 255, barrier.generations[0] >> 8]), "the held chunk carries the original target and era")
 		context.equal(chunk.available_through, DONOR, "the held chunk names the selected donor")
 		context.equal(mesh.peers[recipient]._core.received_frames()[TARGET], FIRST_MISSING - 1, "the recipient lacks the original target row")
-		opening.append({
-			"peer": recipient, "donor": barrier.history.donor, "coordinator": barrier.coordinator, "operation": barrier.operation,
-			"receipt": mesh.peers[recipient]._core.received_frames()[TARGET], "first": barrier.history.first,
-			"cut": barrier.history.cut, "bytes": chunk.bytes.hex_encode(), "certified": certified,
-		})
+		opening.append(
+			{
+				"peer": recipient,
+				"donor": barrier.history.donor,
+				"coordinator": barrier.coordinator,
+				"operation": barrier.operation,
+				"receipt": mesh.peers[recipient]._core.received_frames()[TARGET],
+				"first": barrier.history.first,
+				"cut": barrier.history.cut,
+				"bytes": chunk.bytes.hex_encode(),
+				"certified": certified,
+			}
+		)
 	context.equal(mesh.peers[DONOR]._core.retained_input(TARGET, _cut), _sample(TARGET, _cut), "the donor retains the exact missing input")
 	_hold_history = false
 	var outcome: Dictionary
@@ -91,9 +102,9 @@ func run_case(name: String, context: RefCounted) -> void:
 	if wrapped:
 		for index: int in range(2):
 			var after: Array = outcome.peers[index].replay if outcome.has("peers") \
-				else _check_original_replay(context, mesh.peers[index * 2], FIRST_MISSING - 1)
+					else _check_original_replay(context, mesh.peers[index * 2], FIRST_MISSING - 1)
 			context.equal(after, retention.exposed[index], "both outcomes preserve the earlier exposed original replay")
-	var receipt: Dictionary = {"case": name, "opening": opening, "outcome": outcome}
+	var receipt: Dictionary = { "case": name, "opening": opening, "outcome": outcome }
 	if wrapped:
 		receipt.retention = retention
 	print("FORTRESS_DONOR_DEPARTURE " + JSON.stringify(receipt))
@@ -140,12 +151,19 @@ func _wrap_boundary(context: RefCounted, mesh: Dictionary) -> Dictionary:
 		var original_tag: int = target_queue._frames[original_index]
 		context.equal(reused_tag, NEAREST if player == DONOR else REUSED_INDEX, "only the donor physically replaces the earlier target row")
 		context.equal(original_tag, FIRST_MISSING if player == DONOR else -1, "only the donor has a physical tag for the missing row")
-		eligible.append({
-			"peer": player, "current": peer.status().current_frame, "confirmed": peer.status().confirmed_frame,
-			"receipt": peer._core.received_frames()[TARGET], "floor": peer._core.rollback_floor(),
-			"capacity": target_queue._frames.size(), "original": actual.hex_encode(),
-			"reused_tags": [initial_tags[player].x, reused_tag], "original_tags": [initial_tags[player].y, original_tag],
-		})
+		eligible.append(
+			{
+				"peer": player,
+				"current": peer.status().current_frame,
+				"confirmed": peer.status().confirmed_frame,
+				"receipt": peer._core.received_frames()[TARGET],
+				"floor": peer._core.rollback_floor(),
+				"capacity": target_queue._frames.size(),
+				"original": actual.hex_encode(),
+				"reused_tags": [initial_tags[player].x, reused_tag],
+				"original_tags": [initial_tags[player].y, original_tag],
+			}
+		)
 		context.equal(target_queue._frames.size(), CAPACITY, "every eligible survivor uses the negotiated minimum capacity")
 		context.equal(peer.status().confirmed_frame, FIRST_MISSING - 1, "each eligible survivor reaches the contiguous receipt bound")
 		context.equal(peer._core.rollback_floor(), FIRST_MISSING - 1, "the prediction limit makes the rollback floor reach the receipt bound")
@@ -166,8 +184,11 @@ func _wrap_boundary(context: RefCounted, mesh: Dictionary) -> Dictionary:
 		exposed.append(_check_original_replay(context, peer, FIRST_MISSING - 1))
 	return {
 		"eligible": eligible,
-		"target_current": target.status().current_frame, "target_confirmed": target.status().confirmed_frame,
-		"target_step": Types.Code.find_key(steps[TARGET]), "gossip": gossip, "exposed": exposed,
+		"target_current": target.status().current_frame,
+		"target_confirmed": target.status().confirmed_frame,
+		"target_step": Types.Code.find_key(steps[TARGET]),
+		"gossip": gossip,
+		"exposed": exposed,
 	}
 
 
@@ -175,7 +196,7 @@ func _send_goodbye(context: RefCounted, mesh: Dictionary, peer: int, terminal: b
 	mesh.now += 1000
 	context.equal(mesh.peers[peer].close(mesh.now), I.Code.OK, "the departing endpoint publishes Goodbye")
 	var goodbyes: Array[Dictionary] = []
-	var destinations: Dictionary = {}
+	var destinations: Dictionary = { }
 	for packet: Dictionary in _drain(mesh):
 		var decoded: T.Result = Codec.decode(packet.bytes, _limits(mesh.count))
 		if packet.from == peer and decoded.code == T.Code.OK and decoded.message.kind == T.Kind.GOODBYE:
@@ -196,8 +217,8 @@ func _service(context: RefCounted, mesh: Dictionary, active: Array[int]) -> void
 
 
 func _check_refusal(context: RefCounted, mesh: Dictionary) -> Dictionary:
-	var before: Dictionary = {}
-	var before_receipts: Dictionary = {}
+	var before: Dictionary = { }
+	var before_receipts: Dictionary = { }
 	for recipient: int in [0, 2]:
 		before[recipient] = _snapshot(mesh, recipient)
 		before_receipts[recipient] = mesh.peers[recipient]._core.received_frames()[TARGET]
@@ -236,21 +257,39 @@ func _check_refusal(context: RefCounted, mesh: Dictionary) -> Dictionary:
 		var after: Array = _snapshot(mesh, recipient)
 		context.equal(after, before[recipient], "the late chunk preserves frame, confirmation, state and replay length")
 		var replay: Array = _check_original_replay(context, peer, mini(before[recipient][0] - 1, before[recipient][1]))
-		peers.append({
-			"peer": recipient, "before": before[recipient], "terminal": terminal, "after": after, "replay": replay,
-			"target_receipts": receipts, "late_rows": late_rows,
-			"lifecycle": Types.Lifecycle.find_key(lifecycle), "receive": I.Code.find_key(receive_code), "step": Types.Code.find_key(step_code),
-			"frozen": [peer._core.frozen_frame(TARGET), peer._core.frozen_frame(DONOR)],
-		})
+		peers.append(
+			{
+				"peer": recipient,
+				"before": before[recipient],
+				"terminal": terminal,
+				"after": after,
+				"replay": replay,
+				"target_receipts": receipts,
+				"late_rows": late_rows,
+				"lifecycle": Types.Lifecycle.find_key(lifecycle),
+				"receive": I.Code.find_key(receive_code),
+				"step": Types.Code.find_key(step_code),
+				"frozen": [peer._core.frozen_frame(TARGET), peer._core.frozen_frame(DONOR)],
+			}
+		)
 	_drain(mesh)
 	context.equal([_ready_publications[0], _ready_publications[2]], [0, 0], "neither missing recipient publishes READY")
 	context.equal(_commit_publications, 0, "no survivor publishes COMMIT without the complete agreement")
 	context.equal(mesh.cuts.is_empty(), true, "no survivor publishes a partial freeze")
-	context.equal(mesh.peers[DONOR]._core.retained_input(TARGET, FIRST_MISSING), _sample(TARGET, FIRST_MISSING),
-		"the departed donor still owns the row but can no longer contribute to the certificate")
+	context.equal(
+		mesh.peers[DONOR]._core.retained_input(TARGET, FIRST_MISSING),
+		_sample(TARGET, FIRST_MISSING),
+		"the departed donor still owns the row but can no longer contribute to the certificate",
+	)
 	return {
-		"goodbye": goodbye, "goodbye_at": goodbye_at, "late_at": mesh.now, "failures": mesh.drop_failures,
-		"peers": peers, "cuts": mesh.cuts, "commit_publications": _commit_publications, "ready_publications": _ready_publications,
+		"goodbye": goodbye,
+		"goodbye_at": goodbye_at,
+		"late_at": mesh.now,
+		"failures": mesh.drop_failures,
+		"peers": peers,
+		"cuts": mesh.cuts,
+		"commit_publications": _commit_publications,
+		"ready_publications": _ready_publications,
 	}
 
 
@@ -276,8 +315,8 @@ func _check_original_replay(context: RefCounted, peer: Peer, through: int) -> Ar
 			for player: int in range(4):
 				context.equal(row.read(player).bytes, _sample(player, frame), "the replay preserves the original sample")
 				context.equal(row.read(player).status, Queue.Status.CONFIRMED, "the replay preserves the confirmed status")
-				samples.append({"bytes": row.read(player).bytes.hex_encode(), "status": Queue.Status.find_key(row.read(player).status).to_lower()})
-			rows.append({"frame": frame, "inputs": samples})
+				samples.append({ "bytes": row.read(player).bytes.hex_encode(), "status": Queue.Status.find_key(row.read(player).status).to_lower() })
+			rows.append({ "frame": frame, "inputs": samples })
 	return rows
 
 
@@ -296,7 +335,7 @@ func _check_delivery(context: RefCounted, mesh: Dictionary) -> Dictionary:
 			var actual: PackedByteArray = peer._core.retained_input(TARGET, frame)
 			context.equal(actual, _sample(TARGET, frame), "all survivors install every original donor row")
 			rows.append_array(actual)
-		installed.append({"peer": survivor, "cut": cut, "bytes": rows.hex_encode()})
+		installed.append({ "peer": survivor, "cut": cut, "bytes": rows.hex_encode() })
 	_play(context, mesh, 16, true, [0, DONOR, 2], TARGET)
 	var through: int = mesh.peers[DONOR].status().confirmed_frame - 1
 	for recipient: int in [0, 2]:
@@ -314,8 +353,8 @@ func _check_delivery(context: RefCounted, mesh: Dictionary) -> Dictionary:
 			var state: PackedByteArray = mesh.games[survivor].states.get(frame, PackedByteArray())
 			context.equal(state, expected.bytes(), "each continuation preserves the original canonical prefix")
 			states.append(state.hex_encode())
-		canonical.append({"frame": frame, "states": states})
-	return {"installed": installed, "cuts": mesh.cuts, "canonical": canonical}
+		canonical.append({ "frame": frame, "states": states })
+	return { "installed": installed, "cuts": mesh.cuts, "canonical": canonical }
 
 
 func _drain(mesh: Dictionary) -> Array[Dictionary]:
@@ -339,8 +378,11 @@ func _deliver(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary],
 			var message: T.Message = decoded.message
 			if packet.from == TARGET and packet.to != DONOR and message.kind == T.Kind.INPUT and message.start_frame + message.frame_count > FIRST_MISSING:
 				continue
-			if _hold_history and packet.from == DONOR and packet.to in [0, 2] and message.kind == T.Kind.DROP_BARRIER \
-				and message.phase == Drop.Phase.BACKFILL and message.stage == Drop.Stage.HISTORY:
+			if (
+				_hold_history and packet.from == DONOR and packet.to in [0, 2] and message.kind == T.Kind.DROP_BARRIER \
+						and message.phase == Drop.Phase.BACKFILL
+				and message.stage == Drop.Stage.HISTORY
+			):
 				context.equal([message.bound, message.cut, message.chunk_index, message.chunk_count], [FIRST_MISSING, _cut, 0, 1], "the held chunk spans the missing interval")
 				var original: PackedByteArray = PackedByteArray()
 				for frame: int in range(FIRST_MISSING, _cut + 1):

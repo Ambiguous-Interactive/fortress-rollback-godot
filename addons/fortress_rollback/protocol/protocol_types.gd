@@ -8,8 +8,31 @@ const FEATURE_HISTORY_DROP: int = 3
 ## roster digest, the frame window, the chunk fields and the two length words.
 const BARRIER_BODY_BYTES: int = 62
 
-enum Kind { SYNC_REQUEST = 1, SYNC_REPLY, INPUT, INPUT_ACK, QUALITY_REPORT, QUALITY_REPLY, CHECKSUM_REPORT, KEEP_ALIVE, GOODBYE, FLOOR_REQUEST, FLOOR_REPLY, DROP_BARRIER }
-enum Code { OK, INVALID_TYPE, INVALID_LIMITS, INVALID_MESSAGE, INVALID_PACKET, UNSUPPORTED_VERSION, UNSUPPORTED_KIND, LIMIT_EXCEEDED, IDENTITY_MISMATCH }
+enum Kind {
+	SYNC_REQUEST = 1,
+	SYNC_REPLY,
+	INPUT,
+	INPUT_ACK,
+	QUALITY_REPORT,
+	QUALITY_REPLY,
+	CHECKSUM_REPORT,
+	KEEP_ALIVE,
+	GOODBYE,
+	FLOOR_REQUEST,
+	FLOOR_REPLY,
+	DROP_BARRIER,
+}
+enum Code {
+	OK,
+	INVALID_TYPE,
+	INVALID_LIMITS,
+	INVALID_MESSAGE,
+	INVALID_PACKET,
+	UNSUPPORTED_VERSION,
+	UNSUPPORTED_KIND,
+	LIMIT_EXCEEDED,
+	IDENTITY_MISMATCH,
+}
 
 
 class Config:
@@ -98,7 +121,8 @@ class Result:
 	var code: int = Code.OK
 	var bytes: PackedByteArray = PackedByteArray()
 	var message: Message = null
-	var projection: Dictionary = {}
+	var projection: Dictionary = { }
+
 
 	func _init(value: int = Code.OK) -> void:
 		code = value

@@ -1,14 +1,24 @@
 class_name FortressSpectatorSession
 extends "res://addons/fortress_rollback/core/session.gd"
 
-# gdlint: disable=max-returns
-
 ## Single trusted host's confirmed input stream, played by the shared expert/driver engine.
 ## The caller authenticates host/session identity before delivering atomic rows. No network protocol is implied.
 ## Start from the host's initial game state; admission at a later frame requires separate state transfer.
 
-enum EventKind { WAITING_FOR_HOST, SYNCHRONIZED, HOST_FINISHED, TERMINATED }
-enum PlaybackState { WAITING_FOR_INPUT, DELAYED, PLAYABLE, FINAL_TAIL, COMPLETE, STOPPED }
+enum EventKind {
+	WAITING_FOR_HOST,
+	SYNCHRONIZED,
+	HOST_FINISHED,
+	TERMINATED,
+}
+enum PlaybackState {
+	WAITING_FOR_INPUT,
+	DELAYED,
+	PLAYABLE,
+	FINAL_TAIL,
+	COMPLETE,
+	STOPPED,
+}
 
 
 class Event:
@@ -16,6 +26,7 @@ class Event:
 	var kind: int
 	var frame: int
 	var reason: int
+
 
 	func _init(event_kind: int, event_frame: int, event_reason: int = Code.OK) -> void:
 		kind = event_kind
@@ -206,7 +217,7 @@ func playback_status() -> Dictionary:
 		"playable_frames": playable,
 		"recommended_steps": recommended_steps(),
 		"input_closed": _host_finished,
-		"reason": _reason
+		"reason": _reason,
 	}
 
 

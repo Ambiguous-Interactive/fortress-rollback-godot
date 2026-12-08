@@ -13,6 +13,7 @@ class ReusingGame:
 	extends Fixture.Game
 	var sample: PackedByteArray = PackedByteArray([0])
 
+
 	func simulate_frame(frame: int, inputs: RefCounted) -> bool:
 		trace.append("advance:%d" % frame)
 		retained_inputs = inputs
@@ -28,6 +29,7 @@ class StatusGame:
 	var sample: PackedByteArray = PackedByteArray([0])
 	var reusable: bool = false
 	var observed: PackedInt32Array = PackedInt32Array()
+
 
 	func simulate_frame(frame: int, inputs: RefCounted) -> bool:
 		trace.append("advance:%d" % frame)

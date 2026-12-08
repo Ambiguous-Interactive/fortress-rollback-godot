@@ -19,6 +19,7 @@ class ObservedLobby:
 	extends OnlineFixture.Lobby
 	var sampled: int = -1
 
+
 	func tick(_now_us: int, buttons: int) -> void:
 		sampled = buttons
 
@@ -26,6 +27,7 @@ class ObservedLobby:
 class KeyObserver:
 	extends Node
 	var received: Array[int] = []
+
 
 	func _unhandled_key_input(event: InputEvent) -> void:
 		if event is InputEventKey and event.pressed:
@@ -371,7 +373,7 @@ func _replay_wheel() -> void:
 			_check(controls.scroll_vertical != scroll_before, "wheel over timeline scrolls parent controls")
 			_check(
 				before == [scene.viewer.current_frame(), scene.viewer.is_playing, scene.viewer.has_failure(), scene.viewer.failure_report_bytes(), scene._timeline.value],
-				"wheel preserves playback and failure evidence"
+				"wheel preserves playback and failure evidence",
 			)
 		if not playback_failed:
 			await _pointer(scene._timeline.get_global_rect().get_center(), true)
@@ -438,7 +440,7 @@ func _online_controls() -> void:
 			online._physics_process(0.0)
 			_check(
 				lobby.sampled == OnlineFixture.Simulation.UP and not root.gui_get_focus_owner() is LineEdit,
-				"arrow movement survives active button click %s turn %d" % [button.text, index]
+				"arrow movement survives active button click %s turn %d" % [button.text, index],
 			)
 			event.pressed = false
 			Input.parse_input_event(event)
@@ -506,7 +508,7 @@ func _submitted_restore_failure() -> void:
 		scene.viewer.game = game.game
 		_check(
 			scene.viewer._player.configure(scene.viewer._recording, game, Fixture.Simulation.SNAPSHOT_BYTES, 300, 121) == ViewerTypes.Code.OK,
-			"configure recorded cache restoration control"
+			"configure recorded cache restoration control",
 		)
 		for frame: int in range(302):
 			scene.viewer.step()
@@ -564,14 +566,17 @@ func _spectator_shortcuts() -> void:
 	for alias: Key in [KEY_U, KEY_Y, KEY_I, KEY_O]:
 		await _key(alias)
 		var expected: PackedInt64Array = {
-			KEY_U: PackedInt64Array([13, 4, 4]), KEY_Y: PackedInt64Array([12, 4, 4]), KEY_I: PackedInt64Array([12, 4, 3]), KEY_O: PackedInt64Array([12, 4, 4])
+			KEY_U: PackedInt64Array([13, 4, 4]),
+			KEY_Y: PackedInt64Array([12, 4, 4]),
+			KEY_I: PackedInt64Array([12, 4, 3]),
+			KEY_O: PackedInt64Array([12, 4, 4]),
 		}[alias]
 		_check(local.demo.viewer.playback_policy() == expected, "unshifted spectator policy alias routes through GUI")
 		await _key(alias, true)
 		_check(local.demo.viewer.playback_policy() == expected, "modified spectator policy alias preserves policy")
 	_check(
 		local.demo.host.loop.game.frame == 0 and local.demo.game.frame == 0 and root.gui_get_focus_owner() == null,
-		"policy aliases preserve both game boundaries and movement focus"
+		"policy aliases preserve both game boundaries and movement focus",
 	)
 	await _key(KEY_3)
 	_check(local.demo.host.lag_ticks == 12, "ordinary US number row selects host delivery")
@@ -768,7 +773,8 @@ func _peer_controls() -> void:
 		_check(root.get_visible_rect().encloses(arena), "both peer arenas remain visible below controls")
 	await _click(local._actions.reset)
 	_check(
-		local._match.games[0].frame == 0 and local._match.latency_ticks == 12 and not local._match.is_partitioned, "pointer reset starts a fresh peer match preserving fault policy"
+		local._match.games[0].frame == 0 and local._match.latency_ticks == 12 and not local._match.is_partitioned,
+		"pointer reset starts a fresh peer match preserving fault policy",
 	)
 	local.queue_free()
 	await process_frame
@@ -882,7 +888,7 @@ func _inspection_shortcuts() -> void:
 			var entered: String = (field as LineEdit).text if field is LineEdit else (field as TextEdit).text
 			_check(
 				scene.viewer.current_frame() == 600 and not scene.viewer.is_seeking() and entered.ends_with("i" if code == KEY_I else "io"),
-				"letter alternatives preserve actual LineEdit and TextEdit input"
+				"letter alternatives preserve actual LineEdit and TextEdit input",
 			)
 		field.release_focus()
 		field.queue_free()
@@ -1082,8 +1088,7 @@ func _effects_replay_controls() -> void:
 	await _click(local._pause_button)
 	var saved: PackedByteArray = local._demo.replay_game.canonical_bytes()
 	local._physics_process(0.0)
-	_check(local._demo.replay_game.canonical_bytes() == saved and local._demo.replay_player.current_frame() == 3,
-		"real pointer pauses effects replay at exact canonical frame")
+	_check(local._demo.replay_game.canonical_bytes() == saved and local._demo.replay_player.current_frame() == 3, "real pointer pauses effects replay at exact canonical frame")
 	await _click(local._step_button)
 	_check(local._demo.replay_player.current_frame() == 4, "real pointer steps exactly one effects replay frame")
 	local._physics_process(0.0)
@@ -1095,8 +1100,7 @@ func _effects_replay_controls() -> void:
 	saved = local._demo.replay_game.canonical_bytes()
 	for tick: int in 4:
 		local._physics_process(0.0)
-	_check(local._demo.replay_game.canonical_bytes() == saved and local._demo.replay_player.current_frame() == 5,
-		"focus loss holds effects replay canonical state")
+	_check(local._demo.replay_game.canonical_bytes() == saved and local._demo.replay_player.current_frame() == 5, "focus loss holds effects replay canonical state")
 	local.notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_IN)
 	local._physics_process(0.0)
 	_check(local._demo.replay_game.canonical_bytes() == saved, "focus return requires explicit effects replay resume")
@@ -1105,8 +1109,7 @@ func _effects_replay_controls() -> void:
 	await _click(local._pause_button)
 	local._physics_process(0.0)
 	_check(local._demo.replay_player.current_frame() == 7, "pointer resumes focus-paused effects replay")
-	_check(local._demo.loop.game.canonical_bytes() == live and local._demo.tick_count == clock,
-		"effects replay controls preserve the exact live match and delivery clock")
+	_check(local._demo.loop.game.canonical_bytes() == live and local._demo.tick_count == clock, "effects replay controls preserve the exact live match and delivery clock")
 	await _click(local._replay_button)
 	_check(local._is_paused, "returning from replay preserves focus-paused live match")
 	local.queue_free()

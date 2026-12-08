@@ -6,8 +6,7 @@ const Manual = preload("res://tests/oracle/replay_manual.gd")
 func _initialize() -> void:
 	var args: PackedStringArray = OS.get_cmdline_user_args()
 	if (
-		args.size() not in [1, 2]
-		or (args.size() == 2 and args[1] != "--expert")
+		args.size() not in [1, 2] or (args.size() == 2 and args[1] != "--expert")
 		or (
 			args[0]
 			not in [
@@ -25,7 +24,7 @@ func _initialize() -> void:
 				"--remote-recording-withhold",
 				"--remote-recording-neutral",
 				"--remote-recording-long",
-				"--remote-recording-neutral-long"
+				"--remote-recording-neutral-long",
 			]
 		)
 	):
@@ -94,7 +93,7 @@ func _initialize() -> void:
 			var requests: Array[String] = []
 			for index: int in range(first, games[peer].records.size()):
 				requests.append(games[peer].records[index].kind)
-			services[peer].append({"round": turn, "before": before, "after": int(games[peer].state[0]), "requests": requests})
+			services[peer].append({ "round": turn, "before": before, "after": int(games[peer].state[0]), "requests": requests })
 		if asymmetric:
 			for peer: int in 2:
 				var period: int = 5 if pressure and peer == 1 else peer + 2
@@ -107,7 +106,7 @@ func _initialize() -> void:
 						return
 					count += 1
 				received[peer] = int(games[1 - peer].state[0]) - 1 if pressure else turn
-				deliveries.append({"round": turn, "peer": peer, "rows": count})
+				deliveries.append({ "round": turn, "peer": peer, "rows": count })
 			continue
 		if turn % 2 == 1 and args[0] != "--remote-recording-withhold":
 			var delivered_rows: int = 0
@@ -117,7 +116,7 @@ func _initialize() -> void:
 						_fail("remote receipt failed")
 						return
 					delivered_rows += 1
-			deliveries.append({"round": turn, "rows": delivered_rows})
+			deliveries.append({ "round": turn, "rows": delivered_rows })
 	if pressure and (games[0].state[0] != rounds or games[1].state[0] != rounds):
 		_fail("pressure service bound exhausted")
 		return
@@ -138,7 +137,7 @@ func _initialize() -> void:
 			var requests: Array[String] = []
 			for index: int in range(first, games[peer].records.size()):
 				requests.append(games[peer].records[index].kind)
-			recovery.append({"peer": peer, "rows": count, "before": rounds, "after": int(games[peer].state[0]), "requests": requests})
+			recovery.append({ "peer": peer, "rows": count, "before": rounds, "after": int(games[peer].state[0]), "requests": requests })
 	var peers: Array[Dictionary] = []
 	for peer: int in 2:
 		if terminal and expert and manuals[peer].capture(sessions[peer], games[peer]) != Types.Code.OK:
@@ -154,7 +153,7 @@ func _initialize() -> void:
 			_fail("remote recording roundtrip failed")
 			return
 		var rows: Array[Array] = []
-		var checksums: Array = []  # Recorded checksum evidence is absent or hexadecimal bytes.
+		var checksums: Array = [] # Recorded checksum evidence is absent or hexadecimal bytes.
 		for frame: int in decoded.frame_count():
 			var row: Array[int] = []
 			for slot: int in 2:
@@ -178,12 +177,12 @@ func _initialize() -> void:
 				"frames": rows,
 				"checksums": checksums,
 				"skipped": decoded.skipped_frames(),
-				"playback": playback
+				"playback": playback,
 			}
 		)
 		if terminal:
 			peers[-1].terminal_checksum = decoded.checksum(rounds).hex_encode()
-	var result: Dictionary = {"format": 1, "peers": peers, "deliveries": deliveries}
+	var result: Dictionary = { "format": 1, "peers": peers, "deliveries": deliveries }
 	if asymmetric:
 		result.recovery = recovery
 	if expert:

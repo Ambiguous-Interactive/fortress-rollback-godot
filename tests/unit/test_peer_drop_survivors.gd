@@ -109,7 +109,7 @@ func _build(context: RefCounted, behavior: int) -> Dictionary:
 		tokens.append(peer_tokens)
 	for index: int in range(peers.size()):
 		context.equal(peers[index].begin(0, tokens[index]), I.Code.OK, "begin mesh")
-	var mesh: Dictionary = {"peers": peers, "games": games, "now": 0, "departed": PackedInt32Array()}
+	var mesh: Dictionary = { "peers": peers, "games": games, "now": 0, "departed": PackedInt32Array() }
 	for _round: int in range(12):
 		_deliver(context, mesh, _drain(mesh))
 	return mesh
@@ -126,7 +126,7 @@ func _drain(mesh: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for source: int in range(mesh.peers.size()):
 		for packet: Peer.Packet in mesh.peers[source].drain_outbox():
-			result.append({"from": source, "to": packet.to[0] - 1, "bytes": packet.bytes})
+			result.append({ "from": source, "to": packet.to[0] - 1, "bytes": packet.bytes })
 	return result
 
 
@@ -179,15 +179,15 @@ func _depart(context: RefCounted, mesh: Dictionary, departed: int) -> PackedInt3
 ## The frame every survivor froze, keyed by the peer that published it.
 ## A survivor that starts the coordinated drop publishes the pending frame first.
 func _drops(mesh: Dictionary) -> Dictionary:
-	var result: Dictionary = {}
+	var result: Dictionary = { }
 	for index: int in range(PLAYERS):
 		for event: Dictionary in mesh.peers[index].drain_events():
 			if event.kind == "peer_dropped":
-				var entry: Dictionary = result.get(index, {})
+				var entry: Dictionary = result.get(index, { })
 				entry["frame"] = int(event.frame)
 				result[index] = entry
 			elif event.kind == "peer_drop_pending":
-				var entry: Dictionary = result.get(index, {})
+				var entry: Dictionary = result.get(index, { })
 				entry["pending"] = int(event.frame)
 				result[index] = entry
 	return result
@@ -195,13 +195,13 @@ func _drops(mesh: Dictionary) -> Dictionary:
 
 ## The input rows the game actually simulated, keyed by frame.
 func _rows(game: RefCounted) -> Dictionary:
-	var result: Dictionary = {}
+	var result: Dictionary = { }
 	for request: Dictionary in game.requests:
 		if request.kind != "advance":
 			continue
 		var row: Array = []
 		for input: Dictionary in request.inputs:
-			row.append({"bytes": input.bytes, "status": input.status})
+			row.append({ "bytes": input.bytes, "status": input.status })
 		result[request.frame] = row
 	return result
 

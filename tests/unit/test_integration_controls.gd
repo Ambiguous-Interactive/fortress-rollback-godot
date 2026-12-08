@@ -12,10 +12,12 @@ class CallbackGame:
 	var callback: Callable
 	var from_save: bool = true
 
+
 	func save_state(frame: int, writer: Game.Writer) -> Driver.SaveResult:
 		if from_save and callback.is_valid():
 			callback.call()
 		return super.save_state(frame, writer)
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		if not from_save and callback.is_valid():
@@ -36,10 +38,19 @@ func _snapshot(demo: Demo) -> Array:
 	var pending: Array = []
 	for sample: RefCounted in demo._pending:
 		pending.append([sample.frame, sample.due_tick, sample.buttons])
-	return [demo.tick_count, demo.stall_count, demo.lag_ticks, demo._remote_sample_frame,
-		demo.loop._sample_frame, demo.loop._sample.duplicate(), pending,
-		demo.loop.session.received_frames(), demo.loop.session._time,
-		demo.loop.game.canonical_bytes(), demo.effects.recent_ids.duplicate()]
+	return [
+		demo.tick_count,
+		demo.stall_count,
+		demo.lag_ticks,
+		demo._remote_sample_frame,
+		demo.loop._sample_frame,
+		demo.loop._sample.duplicate(),
+		pending,
+		demo.loop.session.received_frames(),
+		demo.loop.session._time,
+		demo.loop.game.canonical_bytes(),
+		demo.effects.recent_ids.duplicate(),
+	]
 
 
 func _attempt(demo: Demo, control: String) -> int:

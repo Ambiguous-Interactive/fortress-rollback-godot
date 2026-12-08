@@ -16,10 +16,21 @@ const GRACE_US: int = 3000000
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray([
-		"ready_mesh", "relay_plan", "explicit_relay_fallback", "mesh_room_sizes", "missing_links", "missing_multiplayer_peer",
-		"connection_deadline", "wide_relay", "wide_mesh_service_budget", "live_replan", "explicit_fallback_replan",
-	])
+	return PackedStringArray(
+		[
+			"ready_mesh",
+			"relay_plan",
+			"explicit_relay_fallback",
+			"mesh_room_sizes",
+			"missing_links",
+			"missing_multiplayer_peer",
+			"connection_deadline",
+			"wide_relay",
+			"wide_mesh_service_budget",
+			"live_replan",
+			"explicit_fallback_replan",
+		]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -44,14 +55,18 @@ class Client:
 	var polls: int = 0
 	var players: Array[RefCounted] = []
 
+
 	func get_player_id() -> String:
 		return local
+
 
 	func get_players() -> Array[RefCounted]:
 		return players
 
+
 	func set_ready() -> Error:
 		return OK
+
 
 	func poll() -> void:
 		polls += 1
@@ -64,7 +79,7 @@ class Transport:
 	func get_peers() -> Dictionary:
 		var uuid: String = Example.V if local == Example.U else Example.U
 		var id: int = Match.Membership.uuid_to_peer_id(uuid)
-		return {id: get_peer(id)}
+		return { id: get_peer(id) }
 
 
 class StartupMesh:
@@ -84,6 +99,7 @@ class SceneLobby:
 
 	var sizes: PackedInt32Array = []
 	var profiles: PackedStringArray = []
+
 
 	func _connect_selected(_endpoint: String, _name: String, _code: String, _now_us: int, _backend: String, slots: int, route: String) -> Error:
 		player_count = slots
@@ -197,7 +213,7 @@ func _check_handshakes(context: RefCounted, game: Match, packets: Array[Match.Pe
 	var limits: Match.Protocol.Limits = Match.Protocol.Limits.new()
 	limits.player_count = roster.size()
 	var destinations: PackedStringArray = []
-	var tokens: Dictionary = {}
+	var tokens: Dictionary = { }
 	for packet: Match.Peer.Packet in packets:
 		destinations.append(game.membership.uuid_for_remote_identity(packet.to))
 		var decoded: Match.Protocol.Result = Codec.decode(packet.bytes, limits)
@@ -246,9 +262,9 @@ func _room(context: RefCounted, index: int, name: String) -> Dictionary:
 			plan.data.fallback = "relay"
 			plan.data.peers.clear()
 		_:
-			plan.data.peers = [{"player_id": SLOTS[1 - index], "initiate": index == 0}]
+			plan.data.peers = [{ "player_id": SLOTS[1 - index], "initiate": index == 0 }]
 	client.session_plan.emit(plan)
-	return {"lobby": lobby, "driver": game, "client": client, "mesh": mesh, "transport": transport}
+	return { "lobby": lobby, "driver": game, "client": client, "mesh": mesh, "transport": transport }
 
 
 func _play_room(name: String, context: RefCounted) -> void:
@@ -364,7 +380,7 @@ func _replan(room: Dictionary, index: int, generation: int, direct: bool) -> voi
 	plan.data.generation = "20000000-0000-0000-0000-%012d" % generation
 	plan.data.topology = "mesh" if direct else "relay"
 	plan.data.transport = "webrtc" if direct else "relay"
-	plan.data.peers = [{"player_id": SLOTS[1 - index], "initiate": index == 0}] if direct else []
+	plan.data.peers = [{ "player_id": SLOTS[1 - index], "initiate": index == 0 }] if direct else []
 	room.client.session_plan.emit(plan)
 
 

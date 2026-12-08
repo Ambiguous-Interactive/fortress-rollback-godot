@@ -17,6 +17,7 @@ class CountingEndpoint:
 	extends Endpoint
 	var identity_checks: int = 0
 
+
 	func _nonzero(bytes: PackedByteArray, width: int) -> bool:
 		identity_checks += 1
 		return super._nonzero(bytes, width)
@@ -28,15 +29,24 @@ func cases() -> PackedStringArray:
 
 func run_case(name: String, context: RefCounted) -> void:
 	match name:
-		"roundtrips": _roundtrips(context)
-		"echoes": _echoes(context)
-		"mismatch": _mismatch(context)
-		"delay_profile": _delay_profile(context)
-		"time": _time(context)
-		"identity": _identity(context)
-		"backpressure": _backpressure(context)
-		"timeout_pressure": _timeout_pressure(context)
-		"ownership": _ownership(context)
+		"roundtrips":
+			_roundtrips(context)
+		"echoes":
+			_echoes(context)
+		"mismatch":
+			_mismatch(context)
+		"delay_profile":
+			_delay_profile(context)
+		"time":
+			_time(context)
+		"identity":
+			_identity(context)
+		"backpressure":
+			_backpressure(context)
+		"timeout_pressure":
+			_timeout_pressure(context)
+		"ownership":
+			_ownership(context)
 	context.finish()
 
 
@@ -65,7 +75,7 @@ func _endpoint(options: H.Options = null) -> Endpoint:
 	return endpoint
 
 
-func _packet(kind: int, token: int, changes: Dictionary = {}, connection: int = 20) -> PackedByteArray:
+func _packet(kind: int, token: int, changes: Dictionary = { }, connection: int = 20) -> PackedByteArray:
 	var message: T.Message = _message(2, connection)
 	message.kind = kind
 	message.token = _id(token, 16)
@@ -91,7 +101,7 @@ func _roundtrips(context: RefCounted) -> void:
 	context.equal(endpoint.remote_packet_bytes(), 65536, "local packet limit before any reply")
 	var advertised: Array[int] = [9000, 4000, 70000]
 	for token: int in range(1, 4):
-		var reply: PackedByteArray = _packet(T.Kind.SYNC_REPLY, token, {"max_packet_bytes": advertised[token - 1]})
+		var reply: PackedByteArray = _packet(T.Kind.SYNC_REPLY, token, { "max_packet_bytes": advertised[token - 1] })
 		context.equal(endpoint.receive(reply, _id(2), token, _id(token + 1, 16)), H.Code.OK, "valid echo")
 		context.equal(endpoint.remote_packet_bytes(), [9000, 4000, 4000][token - 1], "smallest advertised packet limit kept")
 		context.equal(endpoint.status().remaining, 3 - token, "single decrement")
@@ -102,10 +112,10 @@ func _roundtrips(context: RefCounted) -> void:
 		context.equal(events.size(), 1, "one event")
 		context.equal(events[0].kind, "synchronizing" if token < 3 else "synchronized", "event after post state")
 	context.equal(endpoint.status().state, "running", "running")
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 90, {"fps": 30}), _id(2), 4), H.Code.OK, "running answers foreign config")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 90, { "fps": 30 }), _id(2), 4), H.Code.OK, "running answers foreign config")
 	context.equal(endpoint.drain_outbox().size(), 1, "running reply")
 	context.equal(endpoint.drain_events().size(), 0, "no running config poison")
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 91, {"max_packet_bytes": 100}), _id(2), 5), H.Code.OK, "running answers a request")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 91, { "max_packet_bytes": 100 }), _id(2), 5), H.Code.OK, "running answers a request")
 	endpoint.drain_outbox()
 	context.equal(endpoint.remote_packet_bytes(), 4000, "a remote request does not change the packet limit")
 	context.state(0, JSON.stringify(endpoint.drain_transitions()).to_utf8_buffer())
@@ -115,16 +125,16 @@ func _echoes(context: RefCounted) -> void:
 	var endpoint: Endpoint = _endpoint()
 	context.equal(endpoint.begin(0, _id(1, 16)), H.Code.OK, "start")
 	endpoint.drain_outbox()
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 99, {"fps": 30}), _id(2), 1), H.Code.OK, "unknown before config")
-	context.equal(endpoint.status().mismatch, {}, "unknown cannot poison")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 99, { "fps": 30 }), _id(2), 1), H.Code.OK, "unknown before config")
+	context.equal(endpoint.status().mismatch, { }, "unknown cannot poison")
 	context.equal(endpoint.poll(201, _id(1, 16)), H.Code.OK, "live collision emits")
 	context.equal(endpoint.status().pending.size(), 1, "collision one outstanding")
 	context.equal(endpoint.status().requests_sent, 2, "collision counted send")
 	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 202, _id(2, 16)), H.Code.OK, "one collision echo")
 	context.equal(endpoint.status().remaining, 4, "one success")
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1, {"fps": 30}), _id(2), 203), H.Code.OK, "duplicate before config")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1, { "fps": 30 }), _id(2), 203), H.Code.OK, "duplicate before config")
 	context.equal(endpoint.status().remaining, 4, "duplicate no decrement")
-	context.equal(endpoint.status().mismatch, {}, "duplicate no poison")
+	context.equal(endpoint.status().mismatch, { }, "duplicate no poison")
 	var before: Dictionary = endpoint.status()
 	context.equal(endpoint.poll(403, _id(1, 16)), H.Code.TOKEN_REUSED, "consumed fence")
 	context.equal(endpoint.status(), before, "fence atomic")
@@ -132,12 +142,38 @@ func _echoes(context: RefCounted) -> void:
 
 
 func _mismatch(context: RefCounted) -> void:
-	var changes: Array[Dictionary] = [{"min_compat_version": 2}, {"player_count": 3, "roster": [_id(1), _id(2), _id(3)]},
-		{"input_width": 2, "neutral_input": PackedByteArray([0, 0])}, {"fps": 30}, {"max_prediction": 4}, {"desync_interval": 0}, {"features": 1},
-		{"input_format": 2}, {"snapshot_format": 2}, {"checksum_algorithm": 2}, {"queue_capacity": 256}, {"neutral_input": PackedByteArray([1])},
-		{"roster": [_id(2), _id(1)]}, {"config_digest": _id(1)}]
-	var expected: Array[String] = ["min_compat_version", "player_count", "input_width", "fps", "max_prediction", "desync_interval", "features",
-		"input_format", "snapshot_format", "checksum_algorithm", "queue_capacity", "neutral_input", "roster", "config_digest"]
+	var changes: Array[Dictionary] = [
+		{ "min_compat_version": 2 },
+		{ "player_count": 3, "roster": [_id(1), _id(2), _id(3)] },
+		{ "input_width": 2, "neutral_input": PackedByteArray([0, 0]) },
+		{ "fps": 30 },
+		{ "max_prediction": 4 },
+		{ "desync_interval": 0 },
+		{ "features": 1 },
+		{ "input_format": 2 },
+		{ "snapshot_format": 2 },
+		{ "checksum_algorithm": 2 },
+		{ "queue_capacity": 256 },
+		{ "neutral_input": PackedByteArray([1]) },
+		{ "roster": [_id(2), _id(1)] },
+		{ "config_digest": _id(1) },
+	]
+	var expected: Array[String] = [
+		"min_compat_version",
+		"player_count",
+		"input_width",
+		"fps",
+		"max_prediction",
+		"desync_interval",
+		"features",
+		"input_format",
+		"snapshot_format",
+		"checksum_algorithm",
+		"queue_capacity",
+		"neutral_input",
+		"roster",
+		"config_digest",
+	]
 	for index: int in range(changes.size()):
 		var endpoint: Endpoint = _endpoint()
 		endpoint.begin(0, _id(1, 16))
@@ -155,7 +191,7 @@ func _mismatch(context: RefCounted) -> void:
 		context.state(index, JSON.stringify(endpoint.status()).to_utf8_buffer())
 	var endpoint: Endpoint = _endpoint()
 	endpoint.begin(0, _id(1, 16))
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1, {"fps": 30, "features": 1}), _id(2), 1), H.Code.OK, "known incompatible echo")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1, { "fps": 30, "features": 1 }), _id(2), 1), H.Code.OK, "known incompatible echo")
 	context.equal(endpoint.status().mismatch.field, "fps", "upstream precedence")
 	context.equal(endpoint.status().pending.size(), 0, "bad known echo consumed")
 	context.equal(endpoint.status().remote_connection, "", "bad echo never binds")
@@ -170,15 +206,15 @@ func _delay_profile(context: RefCounted) -> void:
 	var endpoint: Endpoint = _endpoint(options)
 	context.equal(endpoint.begin(0, _id(1, 16)), H.Code.OK, "start foreign-delay profile")
 	endpoint.drain_outbox()
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1, {"input_delay": 2}), _id(2), 1), H.Code.OK, "foreign delay binds")
-	context.equal(endpoint.status().mismatch, {}, "delay is not an agreement field")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1, { "input_delay": 2 }), _id(2), 1), H.Code.OK, "foreign delay binds")
+	context.equal(endpoint.status().mismatch, { }, "delay is not an agreement field")
 	context.equal(endpoint.status().remote_input_delay, 2, "declared peer delay exposed")
 	context.equal(endpoint.status().state, "running", "running with a foreign delay")
 	context.equal(endpoint.drain_events().size(), 1, "one synchronized event")
 	var endpoint2: Endpoint = _endpoint(options)
 	endpoint2.begin(0, _id(1, 16))
 	endpoint2.drain_outbox()
-	context.equal(endpoint2.receive(_packet(T.Kind.SYNC_REQUEST, 90, {"input_delay": 2, "queue_capacity": 256}), _id(2), 1), H.Code.OK, "bounded mismatch delivered")
+	context.equal(endpoint2.receive(_packet(T.Kind.SYNC_REQUEST, 90, { "input_delay": 2, "queue_capacity": 256 }), _id(2), 1), H.Code.OK, "bounded mismatch delivered")
 	context.equal(endpoint2.status().mismatch.get("field", "missing"), "queue_capacity", "delay mismatch reports the next refusing field")
 
 
@@ -206,7 +242,7 @@ func _time(context: RefCounted) -> void:
 	context.equal(endpoint.drain_events().size(), 0, "equal boundary no timeout")
 	context.equal(endpoint.poll(211, _id(2, 16)), H.Code.OK, "strictly later retry and timeout")
 	context.equal(endpoint.drain_outbox().size(), 1, "retry")
-	context.equal(endpoint.drain_events()[0], {"kind": "sync_timeout", "elapsed_ms": 0}, "timeout payload")
+	context.equal(endpoint.drain_events()[0], { "kind": "sync_timeout", "elapsed_ms": 0 }, "timeout payload")
 	context.equal(endpoint.poll(412, _id(3, 16)), H.Code.OK, "timeout nonterminal")
 	context.equal(endpoint.drain_events().size(), 0, "timeout once")
 	var before: Dictionary = endpoint.status()
@@ -245,15 +281,15 @@ func _identity(context: RefCounted) -> void:
 	endpoint.begin(0, _id(1, 16))
 	var before: Dictionary = endpoint.status()
 	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(3), 1), H.Code.WRONG_SOURCE, "transport source")
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1, {"session_id": _id(8, 16)}), _id(2), 1), H.Code.WRONG_SOURCE, "session source")
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1, {"sender_id": _id(3)}), _id(2), 1), H.Code.WRONG_SOURCE, "header source")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1, { "session_id": _id(8, 16) }), _id(2), 1), H.Code.WRONG_SOURCE, "session source")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1, { "sender_id": _id(3) }), _id(2), 1), H.Code.WRONG_SOURCE, "header source")
 	context.equal(endpoint.receive(PackedByteArray([1]), _id(2), 1), H.Code.INVALID_PACKET, "malformed")
 	context.equal(endpoint.receive(_packet(T.Kind.KEEP_ALIVE, 1), _id(2), 1), H.Code.UNSUPPORTED_KIND, "handshake scope")
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1, {}, 0), _id(2), 1), H.Code.WRONG_CONNECTION, "zero era")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1, { }, 0), _id(2), 1), H.Code.WRONG_CONNECTION, "zero era")
 	context.equal(endpoint.status(), before, "all hostile atomic")
 	endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 1, _id(2, 16))
 	before = endpoint.status()
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 2, {}, 21), _id(2), 2), H.Code.WRONG_CONNECTION, "bound era")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 2, { }, 21), _id(2), 2), H.Code.WRONG_CONNECTION, "bound era")
 	context.equal(endpoint.status(), before, "era rejection atomic")
 
 
@@ -297,17 +333,20 @@ func _backpressure(context: RefCounted) -> void:
 			endpoint.drain_outbox()
 			endpoint.drain_transitions()
 		var before: Dictionary = endpoint.status()
-		context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1 if bound in ["max_outbox", "max_transitions"] else 2), _id(2), 2, _id(3, 16)),
-			H.Code.BACKPRESSURE, "queue bound %s" % bound)
+		context.equal(
+			endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1 if bound in ["max_outbox", "max_transitions"] else 2), _id(2), 2, _id(3, 16)),
+			H.Code.BACKPRESSURE,
+			"queue bound %s" % bound,
+		)
 		context.equal(endpoint.status(), before, "all state atomic %s" % bound)
 	var options: H.Options = H.Options.new()
 	options.max_outbox = 1
 	var endpoint: Endpoint = _endpoint(options)
 	endpoint.begin(0, _id(1, 16))
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 9, {"fps": 30}), _id(2), 1), H.Code.BACKPRESSURE, "reply blocked before failure")
-	context.equal(endpoint.status().mismatch, {}, "no premature terminal state")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 9, { "fps": 30 }), _id(2), 1), H.Code.BACKPRESSURE, "reply blocked before failure")
+	context.equal(endpoint.status().mismatch, { }, "no premature terminal state")
 	endpoint.drain_outbox()
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 9, {"fps": 30}), _id(2), 1), H.Code.OK, "retry same request after drain")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 9, { "fps": 30 }), _id(2), 1), H.Code.OK, "retry same request after drain")
 	context.equal(endpoint.status().mismatch.field, "fps", "terminal with reply queued")
 
 
@@ -348,7 +387,7 @@ func _ownership(context: RefCounted) -> void:
 	var counted: CountingEndpoint = CountingEndpoint.new()
 	context.equal(counted.configure(oversized, _id(2), H.Options.new()), H.Code.INVALID_ARGUMENT, "oversized roster rejected")
 	context.equal(counted.identity_checks <= 4, true, "oversized roster rejected before proportional validation (%d checks)" % counted.identity_checks)
-	context.equal(counted.status(), {}, "oversized roster never publishes state")
+	context.equal(counted.status(), { }, "oversized roster never publishes state")
 	var local: T.Message = _message()
 	var remote: PackedByteArray = _id(2)
 	var options: H.Options = H.Options.new()
@@ -371,7 +410,7 @@ func _ownership(context: RefCounted) -> void:
 	context.equal(endpoint.status().remaining, 4, "status owned")
 	context.equal(endpoint.status().pending.size(), 1, "pending owned")
 	context.equal(endpoint.configure(_message(), _id(2), H.Options.new()), H.Code.WRONG_STATE, "one shot")
-	for bad: Variant in [null, 1, {}]:
+	for bad: Variant in [null, 1, { }]:
 		context.equal(Endpoint.new().configure(bad, _id(2), H.Options.new()), H.Code.INVALID_ARGUMENT, "type gate")
 	local = _message()
 	local.config.roster = [_id(1), _id(1)]

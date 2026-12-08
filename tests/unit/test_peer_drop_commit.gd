@@ -1,17 +1,28 @@
 extends "res://tests/unit/test_peer_drop_barrier.gd"
 
 const Drop = preload("res://addons/fortress_rollback/core/peer_drop_barrier.gd")
-const SCENARIOS: Dictionary = {"clean_ack_quiescence": false, "lost_first_ack_recommits": true}
+const SCENARIOS: Dictionary = { "clean_ack_quiescence": false, "lost_first_ack_recommits": true }
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray([
-		"clean_ack_quiescence", "lost_first_ack_recommits", "malformed_committed_ack", "malformed_duplicate_commit",
-		"early_committed_ack", "wrong_sender_commit", "commit_deadline",
-		"duplicate_ready_control", "contradictory_ready_cut", "contradictory_ready_digest",
-		"drained_commit_pins_the_frontier", "refused_checksum_pins_the_frontier",
-		"held_commit_early_confirmation", "held_commit_delayed_confirmation",
-	])
+	return PackedStringArray(
+		[
+			"clean_ack_quiescence",
+			"lost_first_ack_recommits",
+			"malformed_committed_ack",
+			"malformed_duplicate_commit",
+			"early_committed_ack",
+			"wrong_sender_commit",
+			"commit_deadline",
+			"duplicate_ready_control",
+			"contradictory_ready_cut",
+			"contradictory_ready_digest",
+			"drained_commit_pins_the_frontier",
+			"refused_checksum_pins_the_frontier",
+			"held_commit_early_confirmation",
+			"held_commit_delayed_confirmation",
+		]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -51,7 +62,7 @@ func _advanced_fixture(context: RefCounted, hold_phase: int, hold_stage: int, re
 	var mesh: Dictionary = _build(context, L.Disconnect.CONTINUE)
 	_play(context, mesh, 62, true)
 	_leave(context, mesh, 2)
-	mesh.merge({"monitor_commit": true, "lose_first": false, "lost_acks": 0, "commits": [], "acks": [], "delivered_acks": 0})
+	mesh.merge({ "monitor_commit": true, "lose_first": false, "lost_acks": 0, "commits": [], "acks": [], "delivered_acks": 0 })
 	_hold_packets(mesh, hold_phase, hold_stage, recipient)
 	for tick: int in range(700):
 		mesh.now += 1000
@@ -69,13 +80,24 @@ func _advanced_fixture(context: RefCounted, hold_phase: int, hold_stage: int, re
 ## The endpoint event one real received barrier packet queues.
 func _barrier_event(message: T.Message) -> Dictionary:
 	return {
-		"kind": "drop_barrier", "phase": message.phase, "stage": message.stage, "reason": message.reason,
-		"operation": message.operation, "coordinator": message.coordinator, "coordinator_generation": message.coordinator_generation,
-		"target_set_digest": message.target_set_digest, "participants_digest": message.participants_digest,
-		"cut": message.cut, "bound": message.bound,
-		"available_through": message.available_through, "cut_digest": message.cut_digest,
-		"chunk_index": message.chunk_index, "chunk_count": message.chunk_count, "witnessed": message.witnessed,
-		"slots": message.data.duplicate(), "bytes": message.bytes.duplicate(),
+		"kind": "drop_barrier",
+		"phase": message.phase,
+		"stage": message.stage,
+		"reason": message.reason,
+		"operation": message.operation,
+		"coordinator": message.coordinator,
+		"coordinator_generation": message.coordinator_generation,
+		"target_set_digest": message.target_set_digest,
+		"participants_digest": message.participants_digest,
+		"cut": message.cut,
+		"bound": message.bound,
+		"available_through": message.available_through,
+		"cut_digest": message.cut_digest,
+		"chunk_index": message.chunk_index,
+		"chunk_count": message.chunk_count,
+		"witnessed": message.witnessed,
+		"slots": message.data.duplicate(),
+		"bytes": message.bytes.duplicate(),
 	}
 
 
@@ -261,10 +283,10 @@ func _service_commit(context: RefCounted, mesh: Dictionary, now_us: int = -1) ->
 func _drain(mesh: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	if not mesh.has("drop_events"):
-		mesh.drop_events = {}
+		mesh.drop_events = { }
 	for source: int in range(mesh.peers.size()):
 		for packet: Peer.Packet in mesh.peers[source].drain_outbox():
-			result.append({"from": source, "to": packet.to[0] - 1, "bytes": packet.bytes})
+			result.append({ "from": source, "to": packet.to[0] - 1, "bytes": packet.bytes })
 		mesh.peers[source].drain_transitions()
 		for event: Dictionary in mesh.peers[source].drain_events():
 			if event.kind == "peer_dropped":
@@ -291,7 +313,7 @@ func _deliver(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary],
 			continue
 		var message: T.Message = decoded.message
 		if message.kind == T.Kind.DROP_BARRIER:
-			var captured: Dictionary = {"from": packet.from, "to": packet.to, "bytes": packet.bytes.duplicate(), "message": message, "now": mesh.now}
+			var captured: Dictionary = { "from": packet.from, "to": packet.to, "bytes": packet.bytes.duplicate(), "message": message, "now": mesh.now }
 			if message.phase == int(mesh.get("hold_phase", -1)) and message.stage == int(mesh.get("hold_stage", -1)) and packet.to == int(mesh.get("hold_to", -1)):
 				mesh.held.append(captured)
 				continue
@@ -371,7 +393,7 @@ func _held_fixture(context: RefCounted, phase: int, stage: int, recipient: int, 
 	var mesh: Dictionary = _build(context, L.Disconnect.CONTINUE, 8, count)
 	_play(context, mesh, 6, true)
 	_leave(context, mesh, 2)
-	mesh.merge({"monitor_commit": true, "lose_first": false, "lost_acks": 0, "commits": [], "acks": [], "delivered_acks": 0})
+	mesh.merge({ "monitor_commit": true, "lose_first": false, "lost_acks": 0, "commits": [], "acks": [], "delivered_acks": 0 })
 	_hold_packets(mesh, phase, stage, recipient)
 	_wait_for_held(context, mesh)
 	return mesh
@@ -395,10 +417,10 @@ func _receive_copy(context: RefCounted, mesh: Dictionary, packet: Dictionary, fi
 func _committed_mutations(message: T.Message) -> Array[Dictionary]:
 	var mutations: Array[Dictionary] = []
 	for field: String in ["cut", "cut_digest", "operation", "coordinator", "coordinator_generation", "target_set_digest"]:
-		mutations.append({field: int(message.get(field)) + 1})
+		mutations.append({ field: int(message.get(field)) + 1 })
 	var targets: PackedByteArray = message.data.duplicate()
 	targets[1] += 1
-	mutations.append({"data": targets})
+	mutations.append({ "data": targets })
 	return mutations
 
 
@@ -451,7 +473,7 @@ func _held_commit_delayed_confirmation(context: RefCounted) -> void:
 		if packet.bytes.is_empty():
 			# The filler that refused the endpoint is not a packet.
 			continue
-		dispatched.append({"from": 1, "to": packet.to[0] - 1, "bytes": packet.bytes})
+		dispatched.append({ "from": 1, "to": packet.to[0] - 1, "bytes": packet.bytes })
 	context.equal(dispatched.size() > 0, true, "the accepted confirmation reaches its destinations")
 	_deliver(context, mesh, dispatched, true)
 	for tick: int in range(20):
@@ -478,7 +500,7 @@ func _held_commit_delayed_confirmation(context: RefCounted) -> void:
 func _commit_closed(mesh: Dictionary, survivor: int) -> bool:
 	var barrier: Drop.Barrier = mesh.peers[survivor]._drops.barrier(_id(2).hex_encode())
 	return barrier != null and barrier.state == Drop.COMMITTED \
-		and mesh.peers[survivor]._drops._commit_confirmed(mesh.peers[survivor], barrier)
+			and mesh.peers[survivor]._drops._commit_confirmed(mesh.peers[survivor], barrier)
 
 
 # Value: protects=committed handshake rejects foreign identity/value; fails_when=bad ACK completes or duplicate COMMIT re-ACKs; why_new=post-drop validation; seam=none
@@ -501,7 +523,7 @@ func _malformed_committed(context: RefCounted, is_ack: bool) -> void:
 				break
 		context.equal(mesh.commits.size(), 2, "invalid ACKs leave the actual COMMIT retry armed")
 	else:
-		_receive_copy(context, mesh, commit, {})
+		_receive_copy(context, mesh, commit, { })
 	context.equal(mesh.held.size(), 2, "the valid duplicate COMMIT produces exactly one re-ACK")
 	_release_original(context, mesh, ack)
 	context.equal(proposer.acknowledged.has(_id(1).hex_encode()), true, "the valid original ACK completes after malformed copies")
@@ -524,7 +546,7 @@ func _early_committed_ack(context: RefCounted) -> void:
 	var proposer: Drop.Barrier = _barrier(mesh)
 	context.equal(proposer.state, Drop.PENDING, "the real READY is held before the proposer commits")
 	context.equal(mesh.commits.size(), 0, "no COMMIT has been emitted before the early ACK")
-	_receive_copy(context, mesh, ready, {"stage": Drop.Stage.COMMITTED})
+	_receive_copy(context, mesh, ready, { "stage": Drop.Stage.COMMITTED })
 	context.equal(proposer.acknowledged.has(_id(1).hex_encode()), false, "an exact-value early ACK cannot pre-ack the pending operation")
 	_hold_packets(mesh, Drop.Phase.REPORT, Drop.Stage.COMMITTED, 0)
 	_release_original(context, mesh, ready)
@@ -552,7 +574,7 @@ func _wrong_sender_commit(context: RefCounted) -> void:
 	context.equal(follower.certified, true, "follower three has certified the actual coordinator value")
 	context.equal(follower.state, Drop.PENDING, "the coordinator COMMIT to follower three is held")
 	var before: int = mesh.acks.size()
-	_receive_copy(context, mesh, commit, {}, 1)
+	_receive_copy(context, mesh, commit, { }, 1)
 	context.equal(follower.state, Drop.PENDING, "survivor one cannot commit follower three using coordinator body bytes")
 	context.equal(mesh.drop_events.get(3, []), [], "wrong-sender COMMIT publishes no drop")
 	context.equal(mesh.acks.size(), before, "wrong-sender COMMIT emits no COMMITTED ACK")
@@ -568,7 +590,7 @@ func _wrong_sender_commit(context: RefCounted) -> void:
 	recipients.sort()
 	context.equal(recipients, [0, 1], "the valid ACK reports address both other survivors exactly once")
 	context.equal(_barrier(mesh).acknowledged.has(_id(3).hex_encode()), true, "the coordinator records follower three's valid ACK")
-	_receive_copy(context, mesh, commit, {}, 1)
+	_receive_copy(context, mesh, commit, { }, 1)
 	context.equal(mesh.acks.size(), before + 2, "wrong-sender duplicate COMMIT also emits no re-ACK")
 	context.equal(mesh.drop_events.get(3, []), [commit.message.cut], "follower three publishes exactly the valid coordinator drop")
 	for survivor: int in [0, 1, 3]:
@@ -584,13 +606,13 @@ func _duplicate_ready(context: RefCounted, name: String) -> void:
 		return
 	var ready: Dictionary = mesh.held[0]
 	var proposer: Drop.Barrier = _barrier(mesh)
-	var untouched: Dictionary = {}
+	var untouched: Dictionary = { }
 	for slot: int in range(4):
 		untouched[slot] = mesh.peers[0]._core.retained_input(slot, 5)
 	_release_original(context, mesh, ready)
 	context.equal(proposer.certificates.size(), 1, "one original certificate is accepted before another survivor answers")
 	context.equal(proposer.state, Drop.PENDING, "the other survivor still prevents irreversible commit")
-	var fields: Dictionary = {}
+	var fields: Dictionary = { }
 	if name == "contradictory_ready_cut":
 		fields.cut = int(ready.message.cut) + 1
 	elif name == "contradictory_ready_digest":
@@ -601,7 +623,7 @@ func _duplicate_ready(context: RefCounted, name: String) -> void:
 	context.equal(
 		mesh.peers[0].status().lifecycle,
 		Types.Lifecycle.TERMINATED if conflicting else Types.Lifecycle.RUNNING,
-		"an identical retry is idempotent; a contradictory retry fails closed"
+		"an identical retry is idempotent; a contradictory retry fails closed",
 	)
 	context.equal(proposer.certificates.size(), 1, "a duplicate never contributes another participant certificate")
 	context.equal(mesh.peers[0]._core.frozen_frame(2), -1, "neither repeated certificate alone can freeze the target")
@@ -614,7 +636,7 @@ func _duplicate_ready(context: RefCounted, name: String) -> void:
 	# Hold until both other survivors have published their original READY.
 	for turn: int in range(20):
 		_service_commit(context, mesh)
-		var senders: Dictionary = {}
+		var senders: Dictionary = { }
 		for packet: Dictionary in mesh.held:
 			senders[packet.from] = true
 		if senders.size() == 2:
@@ -634,16 +656,16 @@ func _duplicate_ready(context: RefCounted, name: String) -> void:
 		through = mini(through, mesh.peers[survivor].status().confirmed_frame - 1)
 	context.equal(through > int(ready.message.cut), true, "the idempotent retry control confirms gameplay beyond the original cut")
 	var reference: RefCounted = preload("res://tests/oracle/reference_game.gd").new(4, 2)
-	var expected: Dictionary = {}
+	var expected: Dictionary = { }
 	for frame: int in range(through + 1):
 		var row: Array[Dictionary] = []
 		for slot: int in range(4):
 			var frozen: bool = slot == 2 and frame > int(ready.message.cut)
-			row.append({"player": slot, "bytes": _sample(slot, int(ready.message.cut) if frozen else frame).hex_encode(), "status": "disconnected" if frozen else "confirmed"})
+			row.append({ "player": slot, "bytes": _sample(slot, int(ready.message.cut) if frozen else frame).hex_encode(), "status": "disconnected" if frozen else "confirmed" })
 		context.equal(reference.advance(row), "", "the original canonical input history advances independently")
 		expected[frame] = reference.bytes().hex_encode()
 	for survivor: int in [0, 1, 3]:
-		var actual: Dictionary = {}
+		var actual: Dictionary = { }
 		for request: Dictionary in mesh.games[survivor].requests:
 			if request.kind == "advance":
 				actual[request.frame] = request.state_bytes

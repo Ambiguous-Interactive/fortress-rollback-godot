@@ -1,12 +1,11 @@
 class_name FortressSpectatorPublisher
 extends RefCounted
 
-# gdlint: disable=constant-name,max-returns
 const Session = preload("res://addons/fortress_rollback/core/session.gd")
 const Stream = preload("res://addons/fortress_rollback/core/spectator_stream.gd")
 const Negotiation = preload("res://addons/fortress_rollback/core/spectator_negotiation.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
-const Code = Types.Code
+const Code = Types.Code # gdlint-ignore constant-name
 
 ## One host's bounded confirmed-row cursor. Acknowledgement means transport acceptance, not delivery.
 ## The caller authenticates recipients, retries delivery and stops the host before finish_host().
@@ -160,11 +159,8 @@ func prepare_packet() -> Types.InputResult:
 		return result
 	if not _packet.is_empty():
 		if (
-			_packet[5] == Stream.ROW
-			and status.pending_rollback_frame < 0
-			and _next_frame + 1 < status.current_frame
-			and _next_frame + 1 <= status.confirmed_frame
-			and _host.confirmed_inputs(_next_frame + 1) == null
+			_packet[5] == Stream.ROW and status.pending_rollback_frame < 0 and _next_frame + 1 < status.current_frame
+			and _next_frame + 1 <= status.confirmed_frame and _host.confirmed_inputs(_next_frame + 1) == null
 		):
 			result.code = Code.HISTORY_UNAVAILABLE
 			return result

@@ -26,8 +26,16 @@ func run_case(name: String, context: RefCounted) -> void:
 # and the case that was executing.
 func _progress(context: RefCounted) -> void:
 	var seen: Array[Dictionary] = []
-	var result: Dictionary = Scenarios.new().execute([Suite], "unit", "", 1701, PackedStringArray(),
-		func(value: Dictionary) -> void: seen.append(value), _tick_clock())
+	var result: Dictionary = Scenarios.new().execute(
+		[Suite],
+		"unit",
+		"",
+		1701,
+		PackedStringArray(),
+		func(value: Dictionary) -> void:
+			seen.append(value),
+		_tick_clock(),
+	)
 	context.equal(result["passed"], true, "the observed suite passes")
 	var expected: PackedStringArray = Suite.new().cases()
 	context.equal(seen.size(), expected.size() * 2, "every case reports its start and its completion")
@@ -59,10 +67,18 @@ func _elapsed_time(context: RefCounted) -> void:
 		reads[0] = mini(index + 1, readings.size() - 1)
 		return readings[index]
 	var seen: Array[Dictionary] = []
-	var result: Dictionary = Scenarios.new().execute([Timing], "unit", "", 1701, PackedStringArray(),
-		func(value: Dictionary) -> void: seen.append(value), scripted)
+	var result: Dictionary = Scenarios.new().execute(
+		[Timing],
+		"unit",
+		"",
+		1701,
+		PackedStringArray(),
+		func(value: Dictionary) -> void:
+			seen.append(value),
+		scripted,
+	)
 	context.equal(result["passed"], true, "the timing suite passes")
-	var elapsed: Dictionary = {}
+	var elapsed: Dictionary = { }
 	for record: Dictionary in seen:
 		var completion: Variant = record["last_completed"]
 		if completion != null:
@@ -70,10 +86,18 @@ func _elapsed_time(context: RefCounted) -> void:
 	context.equal(elapsed.get("slow", -1), 900, "the slow case reports the injected elapsed time")
 	context.equal(elapsed.get("fast", -1), 100, "the fast case reports the injected elapsed time")
 	# The real clock orders the same two cases without a machine-dependent bound.
-	var measured: Dictionary = {}
+	var measured: Dictionary = { }
 	var wall_seen: Array[Dictionary] = []
-	var wall: Dictionary = Scenarios.new().execute([Timing], "unit", "", 1701, PackedStringArray(),
-		func(value: Dictionary) -> void: wall_seen.append(value), _wall_clock())
+	var wall: Dictionary = Scenarios.new().execute(
+		[Timing],
+		"unit",
+		"",
+		1701,
+		PackedStringArray(),
+		func(value: Dictionary) -> void:
+			wall_seen.append(value),
+		_wall_clock(),
+	)
 	context.equal(wall["passed"], true, "the timing suite passes with the real clock")
 	for record: Dictionary in wall_seen:
 		var completion: Variant = record["last_completed"]
@@ -87,8 +111,16 @@ func _elapsed_time(context: RefCounted) -> void:
 # The observation stays out of the canonical result.
 func _canonical_result(context: RefCounted) -> void:
 	var plain: Dictionary = Scenarios.new().execute([Suite], "unit", "", 1701)
-	var observed: Dictionary = Scenarios.new().execute([Suite], "unit", "", 1701, PackedStringArray(),
-		func(_value: Dictionary) -> void: pass, _tick_clock())
+	var observed: Dictionary = Scenarios.new().execute(
+		[Suite],
+		"unit",
+		"",
+		1701,
+		PackedStringArray(),
+		func(_value: Dictionary) -> void:
+			pass,
+		_tick_clock(),
+	)
 	context.equal(observed["records"], plain["records"], "the observed records are the canonical records")
 	context.equal(observed["count"], plain["count"], "the observed count is the canonical count")
 	context.equal(observed["passed"], plain["passed"], "the observed verdict is the canonical verdict")

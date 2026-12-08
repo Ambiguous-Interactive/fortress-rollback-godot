@@ -1,7 +1,5 @@
 extends SceneTree
 
-# Stop at the first missed precondition so an idle or incomplete workload has no timing result.
-# gdlint: disable=max-returns
 const Config = preload("res://addons/fortress_rollback/core/config.gd")
 const Session = preload("res://addons/fortress_rollback/core/session.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
@@ -24,12 +22,11 @@ func _initialize() -> void:
 		push_error("Workload did not execute as specified")
 		quit(1)
 		return
-	print(JSON.stringify({
-		"capture_us": capture_us, "rejected_us": rejected_us, "correction_us": correction_us, "replay_digest": digest, "replay_exports": replay_exports,
-	}))
+	print(JSON.stringify({ "capture_us": capture_us, "rejected_us": rejected_us, "correction_us": correction_us, "replay_digest": digest, "replay_exports": replay_exports }))
 	quit(0)
 
 
+# Each measurement stops at its first missed precondition, so an idle or incomplete workload has no timing result.
 func _measure_capture() -> bool:
 	var config: Config = Config.new()
 	config.max_prediction_frames = 0
@@ -108,7 +105,7 @@ func _measure_exports(session: Session) -> bool:
 		sha.start(HashingContext.HASH_SHA256)
 		sha.update(bytes)
 		samples.sort()
-		replay_exports.append({"frames": frames, "median_us_for_200": samples[2], "digest": sha.finish().hex_encode()})
+		replay_exports.append({ "frames": frames, "median_us_for_200": samples[2], "digest": sha.finish().hex_encode() })
 	return true
 
 

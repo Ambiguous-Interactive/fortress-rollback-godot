@@ -18,6 +18,7 @@ class Game:
 	var records: Array[Dictionary] = []
 	var input_width: int = 4
 
+
 	func bytes() -> PackedByteArray:
 		var result: PackedByteArray = PackedByteArray()
 		result.resize(16)
@@ -25,10 +26,12 @@ class Game:
 			result.encode_u32(index * 4, state[index])
 		return result
 
+
 	func save_state(frame: int, writer: Writer) -> Driver.SaveResult:
-		records.append({"kind": "save", "frame": frame, "bytes": bytes().hex_encode(), "inputs": []})
+		records.append({ "kind": "save", "frame": frame, "bytes": bytes().hex_encode(), "inputs": [] })
 		writer.write_bytes(bytes())
 		return Driver.SaveResult.new(true, bytes())
+
 
 	func load_state(frame: int, reader: Reader) -> bool:
 		var loaded: Reader.ReadResult = reader.read_bytes(16)
@@ -36,8 +39,9 @@ class Game:
 			return false
 		for index: int in 4:
 			state[index] = loaded.bytes.decode_u32(index * 4)
-		records.append({"kind": "load", "frame": frame, "bytes": bytes().hex_encode(), "inputs": []})
+		records.append({ "kind": "load", "frame": frame, "bytes": bytes().hex_encode(), "inputs": [] })
 		return true
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		if frame != state[0]:
@@ -56,12 +60,12 @@ class Game:
 					status = "predicted"
 				Queue.Status.DISCONNECTED:
 					status = "disconnected"
-			observed.append({"value": value, "status": status})
+			observed.append({ "value": value, "status": status })
 			state[1] = (state[1] * 33 + value + slot) & 0xffffffff
 			state[2] = (state[2] * 1664525 + 1013904223) & 0xffffffff
 			state[3] = ((state[3] + state[1]) & 0xffffffff) ^ state[2]
 		state[0] += 1
-		records.append({"kind": "advance", "frame": frame, "bytes": bytes().hex_encode(), "inputs": observed})
+		records.append({ "kind": "advance", "frame": frame, "bytes": bytes().hex_encode(), "inputs": observed })
 		return true
 
 
@@ -85,7 +89,7 @@ func _initialize() -> void:
 		return
 	if args[0] in ["--recording", "--recording-extraction"]:
 		var recorded: Array[Dictionary] = []
-		for value: Variant in parser.data:  # Checked recording-only schema precedes every conversion.
+		for value: Variant in parser.data: # Checked recording-only schema precedes every conversion.
 			if not _valid_recording_case(value):
 				_fail("invalid recording case")
 				return
@@ -94,20 +98,17 @@ func _initialize() -> void:
 				_fail("recording failed")
 				return
 			recorded.append(result)
-		print("FORTRESS_REPLAY_RESULT " + JSON.stringify({"format": 1, "cases": recorded}))
+		print("FORTRESS_REPLAY_RESULT " + JSON.stringify({ "format": 1, "cases": recorded }))
 		quit(0)
 		return
 	var results: Array[Dictionary] = []
-	for value: Variant in parser.data:  # JSON input is checked before constructing production objects.
+	for value: Variant in parser.data: # JSON input is checked before constructing production objects.
 		if not value is Dictionary or value.size() != 6:
 			_fail("invalid case")
 			return
 		if (
-			not value.get("name") is String
-			or not value.get("validate") is bool
-			or not value.get("replay") is String
-			or not value.get("replay_v4") is String
-			or not value.get("replay_v6") is String
+			not value.get("name") is String or not value.get("validate") is bool or not value.get("replay") is String
+			or not value.get("replay_v4") is String or not value.get("replay_v6") is String
 		):
 			_fail("invalid case fields")
 			return
@@ -135,7 +136,7 @@ func _initialize() -> void:
 					result.input_width = replay.input_width()
 				result.name = value.name + ("-v%d" % version if version != 5 else "") + ("-expert" if expert else "")
 				results.append(result)
-	print("FORTRESS_REPLAY_RESULT " + JSON.stringify({"format": 1, "cases": results}))
+	print("FORTRESS_REPLAY_RESULT " + JSON.stringify({ "format": 1, "cases": results }))
 	quit(0)
 
 
@@ -148,7 +149,7 @@ func _play(replay: Replay, seed: int, validate: bool, expert: bool) -> Dictionar
 	var bound: int = 16 if validate else 0
 	var code: int = player.configure_expert(replay, bound) if expert else player.configure(replay, game, bound)
 	if code != Types.Code.OK:
-		return {}
+		return { }
 	for attempt: int in range(replay.frame_count() + (2 if replay._format_version == 6 else 1)):
 		code = _expert_step(player, game) if expert else player.step()
 		if code != Types.Code.OK:
@@ -161,7 +162,7 @@ func _play(replay: Replay, seed: int, validate: bool, expert: bool) -> Dictionar
 		"code": code,
 		"failure_frame": player.failure_frame(),
 		"records": game.records,
-		"bytes": game.bytes().hex_encode()
+		"bytes": game.bytes().hex_encode(),
 	}
 
 	if replay.input_width() != 4:
@@ -199,15 +200,15 @@ func _fail(message: String) -> void:
 	quit(1)
 
 
-func _valid_recording_case(value: Variant) -> bool:  # External JSON can contain arbitrary types.
+func _valid_recording_case(value: Variant) -> bool: # External JSON can contain arbitrary types.
 	if not value is Dictionary or value.size() != 6 or not value.get("name") is String:
 		return false
 	for field: String in ["players", "count", "delay", "prediction", "seed"]:
 		if not value.get(field) is float or value[field] != floor(value[field]):
 			return false
 	return (
-		value.players >= 2 and value.players <= 8 and value.count >= 0 and value.count <= 64
-		and value.delay >= 0 and value.delay <= 2 and value.prediction in [0.0, 2.0] and value.seed >= 0 and value.seed <= 0xffffffff
+		value.players >= 2 and value.players <= 8 and value.count >= 0 and value.count <= 64 and value.delay >= 0
+		and value.delay <= 2 and value.prediction in [0.0, 2.0] and value.seed >= 0 and value.seed <= 0xffffffff
 	)
 
 
@@ -230,7 +231,7 @@ func _record(value: Dictionary, extract: bool = false) -> Dictionary:
 	config.storage_budget_bytes = config.required_storage_bytes()
 	var session: Session = Session.new()
 	if session.configure(config) != Types.Code.OK:
-		return {}
+		return { }
 	var game: Game = Game.new()
 	game.state[1] = int(value.seed)
 	game.state[2] = int(value.seed)
@@ -248,32 +249,32 @@ func _record(value: Dictionary, extract: bool = false) -> Dictionary:
 			bytes.encode_u32(0, (int(value.seed) + frame * 1234567 + slot * 0x1020304) & 0xffffffff)
 			samples.append(Driver.LocalInput.new(slot, frame, bytes))
 		if driver.step(frame, samples).code != Types.Code.OK:
-			return {}
+			return { }
 		var requests: Array[String] = []
 		for index: int in range(first_record, game.records.size()):
 			requests.append(game.records[index].kind)
-		services.append({"before": frame, "after": int(game.state[0]), "requests": requests})
+		services.append({ "before": frame, "after": int(game.state[0]), "requests": requests })
 		if extract and game.state[0] == extraction_frame:
 			extracted = session.replay()
 			extracted_bytes = extracted.to_bytes()
 			extracted_decoded = Replay.new()
 			if extracted_decoded.decode(extracted_bytes) != Replay.DecodeCode.OK:
-				return {}
+				return { }
 	var replay: Replay = extracted if extract else session.replay()
 	if replay == null:
-		return {}
+		return { }
 	var decoded: Replay = extracted_decoded if extract else Replay.new()
 	if (not extract and decoded.decode(replay.to_bytes()) != Replay.DecodeCode.OK) or decoded.to_bytes() != replay.to_bytes():
-		return {}
+		return { }
 	var rows: Array[Array] = []
-	var checksums: Array = []  # JSON checksum evidence is null or a hexadecimal string.
+	var checksums: Array = [] # JSON checksum evidence is null or a hexadecimal string.
 	for frame: int in decoded.frame_count():
 		var row: Array[int] = []
 		var inputs: Types.FrameInputs = decoded.inputs(frame)
 		for slot: int in decoded.player_count():
 			var input: Types.InputResult = inputs.read(slot)
 			if input.status != Queue.Status.CONFIRMED:
-				return {}
+				return { }
 			row.append(input.bytes.decode_u32(0))
 		rows.append(row)
 		var checksum: PackedByteArray = decoded.checksum(frame)
@@ -287,16 +288,26 @@ func _record(value: Dictionary, extract: bool = false) -> Dictionary:
 			advances.append(record.bytes)
 	var played: Dictionary = _play(decoded, int(value.seed), true, false)
 	played.name = value.name
-	var result: Dictionary = {"name": value.name, "frames": rows, "checksums": checksums, "skipped": decoded.skipped_frames(),
-		"players": decoded.player_count(), "total_frames": decoded.frame_count(), "records": game.records,
-		"advances": advances, "saves": saves, "services": services, "playback": played}
+	var result: Dictionary = {
+		"name": value.name,
+		"frames": rows,
+		"checksums": checksums,
+		"skipped": decoded.skipped_frames(),
+		"players": decoded.player_count(),
+		"total_frames": decoded.frame_count(),
+		"records": game.records,
+		"advances": advances,
+		"saves": saves,
+		"services": services,
+		"playback": played,
+	}
 	if extract:
 		var later: Replay = session.replay()
 		var later_decoded: Replay = Replay.new()
 		if later_decoded.decode(later.to_bytes()) != Replay.DecodeCode.OK:
-			return {}
+			return { }
 		var later_rows: Array[Array] = []
-		var later_checksums: Array = []  # Optional recorded checksum is null or hexadecimal bytes.
+		var later_checksums: Array = [] # Optional recorded checksum is null or hexadecimal bytes.
 		for frame: int in later_decoded.frame_count():
 			var row: Array[int] = []
 			for slot: int in config.player_count:
@@ -306,7 +317,14 @@ func _record(value: Dictionary, extract: bool = false) -> Dictionary:
 			later_checksums.append(null if checksum.is_empty() else checksum.hex_encode())
 		var later_playback: Dictionary = _play(later_decoded, int(value.seed), true, false)
 		later_playback.name = value.name
-		result.extraction = {"at": extraction_frame, "final_frame": int(game.state[0]),
-			"early_unchanged": replay.to_bytes() == extracted_bytes and extracted_decoded.to_bytes() == extracted_bytes, "second_extraction_refused": false,
-			"later_frames": later_decoded.frame_count(), "later_rows": later_rows, "later_checksums": later_checksums, "later_playback": later_playback}
+		result.extraction = {
+			"at": extraction_frame,
+			"final_frame": int(game.state[0]),
+			"early_unchanged": replay.to_bytes() == extracted_bytes and extracted_decoded.to_bytes() == extracted_bytes,
+			"second_extraction_refused": false,
+			"later_frames": later_decoded.frame_count(),
+			"later_rows": later_rows,
+			"later_checksums": later_checksums,
+			"later_playback": later_playback,
+		}
 	return result

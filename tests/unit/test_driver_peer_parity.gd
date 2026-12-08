@@ -128,7 +128,7 @@ func _compare(context: RefCounted, driven: Dictionary, expert: Dictionary, origi
 		var status: Types.Status = left.status()
 		_compare_finalized_inputs(context, left, right, checks)
 		if status.pending_rollback_frame == -1:
-			var latest: Dictionary = {}
+			var latest: Dictionary = { }
 			for request: Dictionary in driven.games[index].requests:
 				var boundary: int = request.frame + (1 if request.kind == "advance" else 0)
 				latest[boundary] = request.state_bytes.hex_decode()
@@ -213,11 +213,7 @@ func _deliver(context: RefCounted, fixture: RefCounted, driven: Dictionary, expe
 func _temporal_permutation_control(context: RefCounted) -> void:
 	var collector: RefCounted = Collector.new(context.seed)
 	_run(collector, 2, 0, false, true)
-	var expected: Dictionary = {
-		"independent finalized callback boundary:11": 2,
-		"independent finalized callback boundary:12": 4,
-		"independent finalized current boundary:12": 2,
-	}
+	var expected: Dictionary = { "independent finalized callback boundary:11": 2, "independent finalized callback boundary:12": 4, "independent finalized current boundary:12": 2 }
 	context.equal(collector.failures.size(), 8, "paired permutation rejects eight intermediate prefixes")
 	for failure: Dictionary in collector.failures:
 		context.equal(failure.kind, "bytes", "permutation fails a canonical byte comparison")
@@ -232,18 +228,12 @@ func _temporal_permutation_control(context: RefCounted) -> void:
 func _load_control(context: RefCounted) -> void:
 	var collector: RefCounted = Collector.new(context.seed)
 	_run(collector, 2, 0, false, false, true)
-	var first: Dictionary = collector.failures[0] if not collector.failures.is_empty() else {}
+	var first: Dictionary = collector.failures[0] if not collector.failures.is_empty() else { }
 	(
-		context
-		. equal(
+		context.equal(
 			first,
-			{
-				"kind": "equality",
-				"label": "same recovery outcome",
-				"actual": str(Types.Code.OK),
-				"expected": str(Types.Code.SNAPSHOT_FAILED),
-			},
-			"skipped expert LOAD fails at the actual recovery acknowledgement"
+			{ "kind": "equality", "label": "same recovery outcome", "actual": str(Types.Code.OK), "expected": str(Types.Code.SNAPSHOT_FAILED) },
+			"skipped expert LOAD fails at the actual recovery acknowledgement",
 		)
 	)
 	var has_request_divergence: bool = false
@@ -261,7 +251,7 @@ func _original(context: RefCounted, count: int, delay: int, target: int) -> Arra
 		var row: Array[Dictionary] = []
 		for player: int in range(count):
 			var bytes: PackedByteArray = PackedByteArray([0, 0, 0, 0]) if frame < delay else _sample(player, frame - delay)
-			row.append({"player": player, "bytes": bytes.hex_encode(), "status": "confirmed"})
+			row.append({ "player": player, "bytes": bytes.hex_encode(), "status": "confirmed" })
 		context.equal(game.advance(row), "", "independent original input simulation")
 		boundaries.append(game.bytes())
 	return boundaries
@@ -365,7 +355,12 @@ func _manual(peer: Peer, game: RefCounted, now_us: int, samples: Array[Driver.Lo
 # Value: protects=expert/driver parity after one link accepts a sample; fails_when=refusal loses or republishes it;
 # why_new=delivery-loss parity never fills publication capacity; seam=none
 func _partial_publication(
-	context: RefCounted, skip_advance: bool = false, retained: bool = false, multiple: bool = false, runtime_delay: bool = false, skip_delay_advance: bool = false
+	context: RefCounted,
+	skip_advance: bool = false,
+	retained: bool = false,
+	multiple: bool = false,
+	runtime_delay: bool = false,
+	skip_delay_advance: bool = false,
 ) -> void:
 	var fixture: RefCounted = Fixture.new()
 	var count: int = 6 if multiple else 3
@@ -374,7 +369,10 @@ func _partial_publication(
 	for mesh: Dictionary in [driven, expert]:
 		var notices: Array[PackedInt64Array] = []
 		mesh.notices = notices
-		mesh.peers[0].step_completed.connect(func(code: int, before: int, after: int) -> void: notices.append(PackedInt64Array([code, before, after])))
+		mesh.peers[0].step_completed.connect(
+			func(code: int, before: int, after: int) -> void:
+				notices.append(PackedInt64Array([code, before, after])),
+		)
 	for index: int in range(3):
 		var left: Driver.StepResult = driven.peers[index].step(1, _inputs(driven, index))
 		var right: Driver.StepResult = _manual(expert.peers[index], expert.games[index], 1, _inputs(expert, index), true)
@@ -468,7 +466,7 @@ func _partial_publication(
 	for frame: int in range(2):
 		var row: Array[Dictionary] = []
 		for player: int in range(count):
-			row.append({"player": player, "bytes": _sample(player, frame if driven.owners[player] == 0 else 0).hex_encode(), "status": "confirmed"})
+			row.append({ "player": player, "bytes": _sample(player, frame if driven.owners[player] == 0 else 0).hex_encode(), "status": "confirmed" })
 		context.equal(original.advance(row), "", "independent partially delivered history")
 	context.bytes_equal(driven.games[0].game.bytes(), original.bytes(), 2, "driver retry matches independent input history")
 	context.bytes_equal(expert.games[0].game.bytes(), original.bytes(), 2, "expert retry matches independent input history")
@@ -477,8 +475,7 @@ func _partial_publication(
 		context.equal(driven.peers[index].drain_transitions(), expert.peers[index].drain_transitions(), "same accumulated protocol transitions through partial publication")
 	context.equal(driven.notices, expert.notices, "same completion notification transcript through partial publication")
 	(
-		context
-		. equal(
+		context.equal(
 			driven.notices,
 			[
 				PackedInt64Array([Types.Code.OK, 0, 1]),
@@ -486,7 +483,7 @@ func _partial_publication(
 				PackedInt64Array([Types.Code.NETWORK_BACKPRESSURE, 1, 1]),
 				PackedInt64Array([Types.Code.OK, 1, 2]),
 			],
-			"notifications preserve the refused and resumed frontiers"
+			"notifications preserve the refused and resumed frontiers",
 		)
 	)
 
@@ -504,7 +501,7 @@ func _partial_publication_control(context: RefCounted) -> void:
 	context.equal(
 		labels,
 		["same complete callbacks and canonical states", "same continuing canonical state", "expert retry matches independent input history"],
-		"only intended partial-publication comparisons fail"
+		"only intended partial-publication comparisons fail",
 	)
 
 
@@ -550,7 +547,7 @@ func _runtime_delay(context: RefCounted, fixture: RefCounted, driven: Dictionary
 		var row: Array[Dictionary] = []
 		for player: int in range(3):
 			var sample_frame: int = frame if player != 0 or frame < 2 else frame - 1
-			row.append({"player": player, "bytes": _sample(player, sample_frame).hex_encode(), "status": "confirmed"})
+			row.append({ "player": player, "bytes": _sample(player, sample_frame).hex_encode(), "status": "confirmed" })
 		context.equal(original.advance(row), "", "independent raised-delay original history")
 		if frame < 2:
 			continue
@@ -561,7 +558,7 @@ func _runtime_delay(context: RefCounted, fixture: RefCounted, driven: Dictionary
 			context.equal(
 				_manual(expert.peers[index], expert.games[index], expert.now, _inputs(expert, index), true, false, skip_advance and frame == 2).code,
 				Types.Code.OK,
-				"expert continues after accepted raise"
+				"expert continues after accepted raise",
 			)
 		for round: int in range(3):
 			_collect(context, fixture, driven, expert, pending)

@@ -11,12 +11,13 @@ var _control: bool = false
 
 class ObservedGame extends Simulation:
 	var at_target: PackedByteArray
-	var wrong_rows: Dictionary = {}
+	var wrong_rows: Dictionary = { }
 	var abort_driver: WeakRef
 	var expired_inside_save: bool = false
 	var aborted_save_frame: int = -1
 	var aborted_save_state: PackedByteArray
 	var aborted_save_calls: int = 0
+
 
 	func save_state(saved_frame: int, writer: Writer) -> Driver.SaveResult:
 		if abort_driver == null:
@@ -28,6 +29,7 @@ class ObservedGame extends Simulation:
 		owner.terminate(Types.Code.PREDICTION_STALL)
 		expired_inside_save = writer.write_bytes(PackedByteArray([4])) == Writer.Code.EXPIRED_VIEW
 		return Driver.SaveResult.new(false)
+
 
 	func simulate_frame(input_frame: int, inputs: Types.FrameInputs) -> bool:
 		if not super(input_frame, inputs):
@@ -43,6 +45,7 @@ class ObservedGame extends Simulation:
 		if frame == TARGET_FRAME:
 			at_target = canonical_bytes()
 		return true
+
 
 	static func sample(slot: int, frame: int) -> PackedByteArray:
 		var bytes: PackedByteArray = PackedByteArray([0, 0, 0, 0])
@@ -138,8 +141,10 @@ func _qualify(addresses: PackedInt32Array, abort_on_correction: bool = false) ->
 				for slot: int in local_slots:
 					var retained: Types.InputResult = driver.scheduled_local_input(slot)
 					if retained.code != Types.Code.OK or retained.status != Types.Queue.Status.CONFIRMED:
-						return _failed(addresses, "retained local sample code=%d status=%d expected=%d frame=%d" % [
-							retained.code, retained.status, Types.Queue.Status.CONFIRMED, retained.frame])
+						return _failed(
+							addresses,
+							"retained local sample code=%d status=%d expected=%d frame=%d" % [retained.code, retained.status, Types.Queue.Status.CONFIRMED, retained.frame],
+						)
 				row[0] = ObservedGame.sample(local_slots[0], frame + 1)
 				var conflict: Driver.StepResult = driver.step_local(tick, row)
 				if conflict.code != Types.Code.INPUT_ALREADY_SUBMITTED or conflict.frame_after != frame:
@@ -152,7 +157,7 @@ func _qualify(addresses: PackedInt32Array, abort_on_correction: bool = false) ->
 				if to < 0 or to == endpoint:
 					return _failed(addresses, "invalid destination %d from endpoint %d" % [destination, sender])
 				if holding and (to == drivers.size() - 1 or endpoint == drivers.size() - 1):
-					held.append({"to": to, "from": sender, "bytes": packet.bytes})
+					held.append({ "to": to, "from": sender, "bytes": packet.bytes })
 				elif not drivers[to].receive_native(sender, packet.bytes):
 					return _failed(addresses, "could not route native packet")
 		if _all_confirmed(drivers, TARGET_FRAME - 1):
@@ -172,8 +177,10 @@ func _qualify(addresses: PackedInt32Array, abort_on_correction: bool = false) ->
 					return _failed(addresses, "canonical state differs at frame %d (endpoint %d)" % [TARGET_FRAME, endpoints[endpoint]])
 			if restores == 0 or stalls == 0 or not conflict_checked:
 				return _failed(addresses, "missing restore, stall or conflicting-input control")
-			print("Native driver slots=%s confirmed=%d restores=%d stalls=%d conflicting_sample=rejected sha256=%s" % [
-				addresses, TARGET_FRAME - 1, restores, stalls, _sha256(expected)])
+			print(
+				"Native driver slots=%s confirmed=%d restores=%d stalls=%d conflicting_sample=rejected sha256=%s"
+				% [addresses, TARGET_FRAME - 1, restores, stalls, _sha256(expected)]
+			)
 			return true
 	return _failed(addresses, "confirmation deadline")
 
@@ -185,7 +192,10 @@ func _qualify_termination(driver: Driver, game: ObservedGame, now_us: int) -> bo
 	var row: Array[PackedByteArray] = [PackedByteArray() if retained.code == Types.Code.OK else ObservedGame.sample(0, frontier)]
 	game.abort_driver = weakref(driver)
 	var notices: Array[Vector3i] = []
-	driver.step_completed.connect(func(code: int, before_frame: int, after_frame: int) -> void: notices.append(Vector3i(code, before_frame, after_frame)))
+	driver.step_completed.connect(
+		func(code: int, before_frame: int, after_frame: int) -> void:
+			notices.append(Vector3i(code, before_frame, after_frame)),
+	)
 	var terminal_notice: Vector3i = Vector3i(Types.Code.TERMINATED, frontier, frontier)
 	var ended: Driver.StepResult = driver.step_local(now_us, row)
 	if notices != [terminal_notice]:
@@ -197,12 +207,18 @@ func _qualify_termination(driver: Driver, game: ObservedGame, now_us: int) -> bo
 		return false
 	var after: Types.Status = driver.status()
 	var saved: int = game.aborted_save_frame
-	if saved < 0 or saved >= frontier or game.aborted_save_calls != 1 or not game.expired_inside_save \
-			or game.frame != saved or game.canonical_bytes() != game.aborted_save_state:
+	if (
+		saved < 0 or saved >= frontier or game.aborted_save_calls != 1 or not game.expired_inside_save \
+				or game.frame != saved
+		or game.canonical_bytes() != game.aborted_save_state
+	):
 		return false
 	for result: Driver.StepResult in [ended, later]:
-		if result.code != Types.Code.TERMINATED or result.reason != Types.Code.PREDICTION_STALL or result.failure_kind != Types.Kind.SAVE \
-				or result.failure_frame != saved or result.frame_before != frontier or result.frame_after != frontier:
+		if (
+			result.code != Types.Code.TERMINATED or result.reason != Types.Code.PREDICTION_STALL or result.failure_kind != Types.Kind.SAVE \
+					or result.failure_frame != saved
+			or result.frame_before != frontier or result.frame_after != frontier
+		):
 			return false
 	if after.lifecycle != Types.Lifecycle.TERMINATED or after.current_frame != frontier or after.confirmed_frame != before.confirmed_frame:
 		return false

@@ -1,14 +1,7 @@
 extends "res://tests/unit/test_peer_drop_barrier.gd"
 
 const Inventory = preload("res://addons/fortress_rollback/core/peer_drop_inventory.gd")
-const INVALID: Dictionary = {
-	"unknown_version": 1,
-	"empty_inventory": 1,
-	"wrong_cardinality": 1,
-	"wrong_target": 1,
-	"unbounded_interval": 1,
-	"changed_certificate": 2,
-}
+const INVALID: Dictionary = { "unknown_version": 1, "empty_inventory": 1, "wrong_cardinality": 1, "wrong_target": 1, "unbounded_interval": 1, "changed_certificate": 2 }
 
 var _legacy_startup: bool = false
 var _legacy_features: int = 0
@@ -36,7 +29,7 @@ func cases() -> PackedStringArray:
 			"changed_certificate",
 			"unchanged_short_certificate",
 			"extended_short_certificate",
-			"candidate_below_receipts"
+			"candidate_below_receipts",
 		]
 	)
 
@@ -63,7 +56,9 @@ func run_case(name: String, context: RefCounted) -> void:
 			context.equal(features, T.FEATURE_HISTORY_DROP, "graceful peers negotiate retained-history semantics before play")
 		for peer: Peer in mesh.peers:
 			context.equal(
-				peer.status().lifecycle, Types.Lifecycle.TERMINATED if _legacy_startup else Types.Lifecycle.RUNNING, "legacy graceful semantics are refused before gameplay"
+				peer.status().lifecycle,
+				Types.Lifecycle.TERMINATED if _legacy_startup else Types.Lifecycle.RUNNING,
+				"legacy graceful semantics are refused before gameplay",
 			)
 	elif name == "independent_inventory_golden":
 		_golden(context)
@@ -75,7 +70,7 @@ func run_case(name: String, context: RefCounted) -> void:
 # Value: protects=per-target retained coverage is preserved exactly; fails_when=width/order/version silently changes; why_new=barrier carried only scalar receipt; seam=none
 func _golden(context: RefCounted) -> void:
 	var slots: PackedInt32Array = PackedInt32Array([1, 4])
-	var receipts: Dictionary = {1: Vector2i(3, 9), 4: Vector2i(2, 8)}
+	var receipts: Dictionary = { 1: Vector2i(3, 9), 4: Vector2i(2, 8) }
 	var bytes: PackedByteArray = PackedByteArray([1, 2, 1, 3, 0, 0, 0, 9, 0, 0, 0, 4, 2, 0, 0, 0, 8, 0, 0, 0])
 	context.equal(Inventory.encode(receipts, slots), bytes, "independent little-endian interval golden")
 	context.equal(Inventory.decode(bytes, slots, 128), receipts, "independent golden retains every target interval")
@@ -103,7 +98,7 @@ func _invalid(context: RefCounted, name: String) -> void:
 	var mesh: Dictionary = _build(context, L.Disconnect.CONTINUE)
 	_play(context, mesh, 6, true)
 	_leave(context, mesh, 2)
-	_detect(context, mesh, [0, 1], 800000, true, [{"phase": 2, "stage": INVALID[name], "fields": {"bytes": bytes}, "replace": true}], [], true)
+	_detect(context, mesh, [0, 1], 800000, true, [{ "phase": 2, "stage": INVALID[name], "fields": { "bytes": bytes }, "replace": true }], [], true)
 	context.equal(mesh.cuts.is_empty(), true, "invalid inventory cannot authorize a cut")
 	for survivor: int in [0, 1]:
 		context.equal(mesh.peers[survivor].status().lifecycle, Types.Lifecycle.TERMINATED, "invalid coverage fails closed")
@@ -121,8 +116,8 @@ func _short_certificate(context: RefCounted, extended: bool) -> void:
 	_play(context, mesh, 6, true)
 	_leave(context, mesh, 2)
 	var alterations: Array[Dictionary] = [
-		{"phase": 2, "stage": 1, "fields": {"bytes": inventory}, "replace": true},
-		{"phase": 2, "stage": 2, "fields": {"bytes": ready}, "replace": true},
+		{ "phase": 2, "stage": 1, "fields": { "bytes": inventory }, "replace": true },
+		{ "phase": 2, "stage": 2, "fields": { "bytes": ready }, "replace": true },
 	]
 	_detect(context, mesh, [0, 1], 800000, true, alterations, [], true)
 	context.equal(_short_ready_count > 0, true, "a real READY message reached the incomplete-history classification")
@@ -151,7 +146,7 @@ func _deliver(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary],
 				decoded.message.cut_digest = mesh.peers[0]._drops._digest(value)
 				var altered: T.Result = Codec.encode(decoded.message, _limits(mesh.count))
 				context.equal(altered.code, T.Code.OK, "the undercut remains a valid coordinator packet with matching retained value")
-				delivered.append({"from": packet.from, "to": packet.to, "bytes": altered.bytes})
+				delivered.append({ "from": packet.from, "to": packet.to, "bytes": altered.bytes })
 				continue
 			if decoded.message.phase == 2 and decoded.message.stage == 2:
 				_ready_cuts.append(decoded.message.cut)
@@ -161,7 +156,7 @@ func _deliver(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary],
 				decoded.message.features = _legacy_features
 				var encoded: T.Result = Codec.encode(decoded.message, _limits(mesh.count))
 				context.equal(encoded.code, T.Code.OK, "encode a well-formed legacy feature offer")
-				delivered.append({"from": packet.from, "to": packet.to, "bytes": encoded.bytes})
+				delivered.append({ "from": packet.from, "to": packet.to, "bytes": encoded.bytes })
 				continue
 		delivered.append(packet)
 	super._deliver(context, mesh, delivered, terminated or _legacy_startup)
@@ -203,7 +198,7 @@ func _packet_budget(context: RefCounted) -> void:
 		context.equal(
 			peer.configure(config, local, Game.new(8), options, I.Options.new(), controls),
 			I.Code.OK if limit == required else I.Code.INVALID_ARGUMENT,
-			"full-roster inventory budget accepts exact bound and refuses one byte less"
+			"full-roster inventory budget accepts exact bound and refuses one byte less",
 		)
 	context.equal(local.features, 0, "automatic negotiation never mutates the caller's profile")
 

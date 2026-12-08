@@ -1,16 +1,15 @@
 class_name FortressSession
 extends RefCounted
 
-# gdlint: disable=constant-name,max-returns
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Config = preload("res://addons/fortress_rollback/core/config.gd")
 const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 const History = preload("res://addons/fortress_rollback/core/snapshot_history.gd")
 const Trace = preload("res://addons/fortress_rollback/core/diagnostic_trace.gd")
 const Replay = preload("res://addons/fortress_rollback/core/replay.gd")
-const Code = Types.Code
-const Kind = Types.Kind
-const Lifecycle = Types.Lifecycle
+const Code = Types.Code # gdlint-ignore constant-name
+const Kind = Types.Kind # gdlint-ignore constant-name
+const Lifecycle = Types.Lifecycle # gdlint-ignore constant-name
 
 var _config: Config
 var _queues: Array[Queue] = []
@@ -36,7 +35,7 @@ var _reader: RefCounted
 var _inputs: Types.FrameInputs
 var _target: int = 0
 var _outcome: int = Code.OK
-var _originals: Dictionary = {}
+var _originals: Dictionary = { }
 var _is_driver_callback: bool = false
 var _is_driver_notification: bool = false
 var _has_confirmation_limit: bool = false
@@ -58,7 +57,12 @@ func configure(config: Config) -> int:
 	var history: History = History.new()
 	if (
 		history.configure(
-			config.history_slots, config.max_snapshot_bytes, config.max_prediction_frames, config.check_distance, config.storage_budget_bytes, config.checksums_enabled
+			config.history_slots,
+			config.max_snapshot_bytes,
+			config.max_prediction_frames,
+			config.check_distance,
+			config.storage_budget_bytes,
+			config.checksums_enabled,
 		)
 		!= History.Code.OK
 	):
@@ -742,7 +746,7 @@ func _record_replay() -> void:
 	if _replay == null:
 		return
 	var last: int = mini(mini(_receipt_minimum(), _current - 1), _config.replay_max_frames - 1)
-	var saved: Dictionary = {}
+	var saved: Dictionary = { }
 	if _config.checksums_enabled:
 		for entry: Dictionary in _history.retained_checksums():
 			var frame: int = entry.frame

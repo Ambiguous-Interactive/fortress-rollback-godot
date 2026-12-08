@@ -1,19 +1,18 @@
 class_name FortressPeerChecksums
 extends RefCounted
 
-# gdlint: disable=max-returns
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const FRAME_MAX: int = 2147483647
 var interval: int = 60
 var capacity: int = 128
 var max_ahead: int = 128
-var failure: Dictionary = {}
+var failure: Dictionary = { }
 var _next: int = 60
-var _local: Dictionary = {}
-var _remote: Dictionary = {}
-var _sent: Dictionary = {}
-var _verified: Dictionary = {}
-var _abandoned: Dictionary = {}
+var _local: Dictionary = { }
+var _remote: Dictionary = { }
+var _sent: Dictionary = { }
+var _verified: Dictionary = { }
+var _abandoned: Dictionary = { }
 
 
 func configure(ids: Array[PackedByteArray], checksum_interval: int, limit: int, ahead: int) -> void:
@@ -22,7 +21,7 @@ func configure(ids: Array[PackedByteArray], checksum_interval: int, limit: int, 
 	max_ahead = ahead
 	_next = interval
 	for peer: PackedByteArray in ids:
-		_remote[peer.hex_encode()] = {}
+		_remote[peer.hex_encode()] = { }
 		_sent[peer.hex_encode()] = -1
 		_verified[peer.hex_encode()] = 0
 
@@ -51,10 +50,10 @@ func receive(peer: PackedByteArray, frame: int, checksum: PackedByteArray, curre
 ## Schedule only retained snapshots completed by the existing game driver.
 func scheduled(core: RefCounted, confirmation_ceiling: int) -> Dictionary:
 	if interval == 0 or _next > FRAME_MAX:
-		return {}
+		return { }
 	var status: RefCounted = core.status()
 	if _next > mini(status.confirmed_frame, confirmation_ceiling) or _next > status.current_frame:
-		return {}
+		return { }
 	for saved: Dictionary in core.confirmed_checksums(true):
 		if saved.frame != _next:
 			continue
@@ -64,16 +63,16 @@ func scheduled(core: RefCounted, confirmation_ceiling: int) -> Dictionary:
 				oldest.sort()
 				_local.erase(oldest[0])
 			_local[_next] = saved.checksum.duplicate()
-		return {"frame": _next, "checksum": _local[_next].duplicate()}
+		return { "frame": _next, "checksum": _local[_next].duplicate() }
 	if _next < status.current_frame:
 		# A pending repair withholds the snapshots above the earliest incorrect
 		# frame, because those states are not trustworthy until the next advance
 		# resimulates them. The checksum is late, not lost: the match keeps
 		# running and the next boundary is scheduled after the repair.
 		if status.pending_rollback_frame != -1 and _next > status.pending_rollback_frame:
-			return {}
+			return { }
 		_fail(Types.Code.HISTORY_UNAVAILABLE, "checksum_history_unavailable", PackedByteArray(), _next)
-	return {}
+	return { }
 
 
 func needs_send(peer: PackedByteArray, frame: int) -> bool:
@@ -106,7 +105,7 @@ func abandon(peer: PackedByteArray) -> void:
 func compare(core: RefCounted, ids: Array[PackedByteArray], confirmation_ceiling: int) -> int:
 	if interval == 0:
 		return Types.Code.OK
-	var eligible: Dictionary = {}
+	var eligible: Dictionary = { }
 	# Only previously scheduled owned checksums enter this comparison domain.
 	for frame: int in _local:
 		if frame < mini(core.status().confirmed_frame, confirmation_ceiling):
@@ -127,7 +126,7 @@ func compare(core: RefCounted, ids: Array[PackedByteArray], confirmation_ceiling
 					"peer": peer.duplicate(),
 					"frame": frame,
 					"local_checksum": eligible[frame].duplicate(),
-					"remote_checksum": reports[frame].duplicate()
+					"remote_checksum": reports[frame].duplicate(),
 				}
 				return Types.Code.DESYNC
 			reports.erase(frame)
@@ -136,10 +135,10 @@ func compare(core: RefCounted, ids: Array[PackedByteArray], confirmation_ceiling
 
 
 func status() -> Dictionary:
-	var remote: Dictionary = {}
+	var remote: Dictionary = { }
 	for key: String in _remote:
 		remote[key] = _remote[key].size()
-	return {"next_frame": _next, "local_frames": _local.size(), "remote_frames": remote, "verified_reports": _verified.duplicate()}
+	return { "next_frame": _next, "local_frames": _local.size(), "remote_frames": remote, "verified_reports": _verified.duplicate() }
 
 
 func _floor() -> int:
@@ -147,5 +146,5 @@ func _floor() -> int:
 
 
 func _fail(code: int, kind: String, peer: PackedByteArray, frame: int) -> int:
-	failure = {"kind": kind, "peer": peer.duplicate(), "frame": frame}
+	failure = { "kind": kind, "peer": peer.duplicate(), "frame": frame }
 	return code

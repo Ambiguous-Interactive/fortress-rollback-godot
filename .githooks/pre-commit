@@ -1,5 +1,7 @@
 #!/bin/sh
-# Dependency-free pre-commit guard for the .llm harness.
+# Pre-commit guard for the .llm harness and staged GDScript. It never uses the network: the
+# formatter and lint checks run once the devcontainer setup or `make lint-gd` has downloaded the
+# pinned formatter, and the `await (` check always runs. The Gate runs every check.
 # Install with: make hooks
 set -e
 
@@ -13,5 +15,6 @@ python3 scripts/llm/check_llm_file_lengths.py --staged .
 python3 scripts/llm/generate_llm_index.py --check
 python3 scripts/llm/generate_skill_stubs.py --check
 python3 scripts/llm/lint_llm_instructions.py
+python3 scripts/gdscript_format.py check --staged --if-cached
 
-echo "[pre-commit] llm harness OK"
+echo "[pre-commit] llm harness and GDScript OK"

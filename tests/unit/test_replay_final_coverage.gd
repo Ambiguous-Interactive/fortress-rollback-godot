@@ -18,6 +18,7 @@ class ObservedGame:
 	var completion_observations: Array[bool] = []
 	var selected_observations: Array[bool] = []
 
+
 	func save_state(frame: int, writer: RefCounted) -> Driver.SaveResult:
 		observations.append(owner.get_ref().is_final_state_validated())
 		selected_observations.append(owner.get_ref().is_current_state_validated())
@@ -242,8 +243,10 @@ func _terminal_checkpoints(context: RefCounted) -> void:
 				var replay: Replay = _recording(frames, coverage != "historical", coverage == "mismatch")
 				var player: Player = Player.new()
 				var game: Simulation = Simulation.new()
-				var configured: int = player.configure_expert(replay, Simulation.SNAPSHOT_BYTES, null, 3, 2) if expert else player.configure(
-					replay, game, Simulation.SNAPSHOT_BYTES, 3, 2
+				var configured: int = (
+					player.configure_expert(replay, Simulation.SNAPSHOT_BYTES, null, 3, 2)
+					if expert
+					else player.configure(replay, game, Simulation.SNAPSHOT_BYTES, 3, 2)
 				)
 				context.equal(configured, Types.Code.OK, "configure bounded terminal navigation")
 				for frame: int in frames:

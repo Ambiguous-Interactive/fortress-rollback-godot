@@ -42,7 +42,7 @@ func current_frame() -> int:
 ## Snapshot support: the driver's own state is two integers. Any state your
 ## simulation adds must be captured the same way.
 func save_state() -> Dictionary:
-	return {"frame": _frame, "accumulator_ns": _accumulator_ns}
+	return { "frame": _frame, "accumulator_ns": _accumulator_ns }
 
 
 func load_state(state: Dictionary) -> void:

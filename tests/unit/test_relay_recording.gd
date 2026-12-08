@@ -26,6 +26,7 @@ class Client:
 	var blocked_head: PackedByteArray = PackedByteArray()
 	var changed_head: bool = false
 
+
 	func send_game_data_binary(bytes: PackedByteArray) -> Error:
 		if not blocked_head.is_empty() and bytes != blocked_head:
 			changed_head = true
@@ -59,7 +60,7 @@ func run_case(name: String, context: RefCounted) -> void:
 	var stalls: PackedInt32Array = PackedInt32Array([0, 0, 0])
 	var loads: PackedInt32Array = PackedInt32Array([0, 0, 0])
 	var pressured_comparisons: PackedInt32Array = PackedInt32Array([0, 0, 0])
-	var saved: Array[Dictionary] = [{}, {}, {}]
+	var saved: Array[Dictionary] = [{ }, { }, { }]
 	var now: int = 20
 	for turn: int in 1000:
 		now += 1000
@@ -193,7 +194,7 @@ func _prefixes(context: RefCounted, neutral: bool) -> Array[PackedByteArray]:
 	for frame: int in FRAMES:
 		var inputs: Array[Dictionary] = []
 		for slot: int in 3:
-			inputs.append({"player": slot, "bytes": _sample(slot, frame, neutral).hex_encode(), "status": "confirmed"})
+			inputs.append({ "player": slot, "bytes": _sample(slot, frame, neutral).hex_encode(), "status": "confirmed" })
 		context.equal(game.advance(inputs), "", "independent original canonical history")
 		prefixes.append(game.bytes())
 	return prefixes

@@ -97,10 +97,8 @@ func _physics_process(_delta: float) -> void:
 	var buttons: int = 0
 	if not focused is LineEdit:
 		buttons = (
-			_pressed(KEY_A, KEY_LEFT) * Simulation.LEFT
-			+ _pressed(KEY_D, KEY_RIGHT) * Simulation.RIGHT
-			+ _pressed(KEY_W, KEY_UP) * Simulation.UP
-			+ _pressed(KEY_S, KEY_DOWN) * Simulation.DOWN
+			_pressed(KEY_A, KEY_LEFT) * Simulation.LEFT + _pressed(KEY_D, KEY_RIGHT) * Simulation.RIGHT
+			+ _pressed(KEY_W, KEY_UP) * Simulation.UP + _pressed(KEY_S, KEY_DOWN) * Simulation.DOWN
 		)
 	controller.tick(Time.get_ticks_usec(), buttons)
 	_update_status()
@@ -133,7 +131,8 @@ func _apply_suggested_delay() -> void:
 	_release_gameplay_focus()
 	var code: int = controller.game_match.apply_suggested_delay()
 	controller.message = (
-		"Suggested input delay applied." if code == Lobby.Match.Types.Code.OK
+		"Suggested input delay applied."
+		if code == Lobby.Match.Types.Code.OK
 		else "Input delay unchanged: %s (code %d)." % [Lobby.Match.Types.reason_text(code), code]
 	)
 	_update_status()
@@ -147,14 +146,8 @@ func _release_gameplay_focus() -> void:
 func _can_change_delay() -> bool:
 	var game: Lobby.Match = controller.game_match
 	return (
-		controller.state == "playing"
-		and game.has_started
-		and game.failure.is_empty()
-		and not game.replay_finishing
-		and game.local_slot >= 0
-		and not game.driver.uses_native_backend()
-		and game.peer.network_status().state == "running"
-		and game.peer.status().lifecycle == Lobby.Match.Types.Lifecycle.RUNNING
+		controller.state == "playing" and game.has_started and game.failure.is_empty() and not game.replay_finishing and game.local_slot >= 0
+		and not game.driver.uses_native_backend() and game.peer.network_status().state == "running" and game.peer.status().lifecycle == Lobby.Match.Types.Lifecycle.RUNNING
 	)
 
 
@@ -288,7 +281,7 @@ func _update_status() -> void:
 				0 if native else game.peer.input_delay(game.local_slot),
 				" (= raises)" if _can_change_delay() else "",
 				game.stalls,
-				game.latest_event
+				game.latest_event,
 			]
 		)
 		if game.suggested_delay >= 0:
@@ -315,8 +308,7 @@ func _update_status() -> void:
 			elif game.replay_capture_code in [Lobby.Match.Types.Code.PREDICTION_STALL, Lobby.Match.Types.Code.NETWORK_BACKPRESSURE]:
 				_status.text += "\nFinishing replay: waiting for confirmed inputs and correction."
 			else:
-				_status.text += "\nFinal-state evidence unavailable: %s (code %d)." % [
-					Lobby.Match.Types.reason_text(game.replay_capture_code), game.replay_capture_code]
+				_status.text += "\nFinal-state evidence unavailable: %s (code %d)." % [Lobby.Match.Types.reason_text(game.replay_capture_code), game.replay_capture_code]
 		var counts: Lobby.Match.Types.Statistics = game.driver.statistics() if native else game.peer.statistics()
 		_status.text += (
 			"\nRollbacks: %d | max depth: %d | replayed frames: %d | relay links: %d"
@@ -332,11 +324,16 @@ func diagnostic_report() -> Dictionary:
 	var report: Dictionary = game.peer.diagnostics()
 	if game.driver.uses_native_backend():
 		var state: Lobby.Match.Types.Status = game.status()
-		report = {"backend": "native", "frame": state.current_frame, "confirmed_frame": state.confirmed_frame,
-			"reason": Lobby.Match.Types.reason_text(state.reason), "terminal_detail": game.driver.native_terminal_detail()}
+		report = {
+			"backend": "native",
+			"frame": state.current_frame,
+			"confirmed_frame": state.confirmed_frame,
+			"reason": Lobby.Match.Types.reason_text(state.reason),
+			"terminal_detail": game.driver.native_terminal_detail(),
+		}
 	report["engine"] = Engine.get_version_info().string
 	var transport: Dictionary = game.fallback.status()
-	report["transport"] = {"relay_links": transport.relay_peers.size(), "pending_packets": transport.pending_packets, "pending_bytes": transport.pending_bytes}
+	report["transport"] = { "relay_links": transport.relay_peers.size(), "pending_packets": transport.pending_packets, "pending_bytes": transport.pending_bytes }
 	return report
 
 
@@ -357,7 +354,8 @@ func _export_diagnostics() -> void:
 func _finish_replay() -> void:
 	var code: int = controller.game_match.finish_replay()
 	_replay_notice = (
-		"Gameplay stopped while final replay inputs settle." if code == Lobby.Match.Types.Code.OK
+		"Gameplay stopped while final replay inputs settle."
+		if code == Lobby.Match.Types.Code.OK
 		else "Could not finish replay: %s (code %d)." % [Lobby.Match.Types.reason_text(code), code]
 	)
 	_update_status()

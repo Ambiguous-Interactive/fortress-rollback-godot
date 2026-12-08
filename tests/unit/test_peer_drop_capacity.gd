@@ -3,22 +3,24 @@ extends "res://tests/unit/test_peer_drop_backfill.gd"
 # Value: protects=donor progress at minimum publication capacity; fails_when=retried plans occupy the only slot before retained chunks;
 # why_new=ordinary tests poll faster than the retry period with default outboxes; seam=none
 
-
-var _chunk_indices: Dictionary = {}
+var _chunk_indices: Dictionary = { }
 var _lose_plan: bool = false
 var _lost_plan: bool = false
 var _pressure_actor: int = -1
-var _pressure_input: Dictionary = {}
+var _pressure_input: Dictionary = { }
 var _hold_ready: bool = false
-var _ready: Dictionary = {}
+var _ready: Dictionary = { }
 
 
 func _deliver(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary], terminated: bool = false) -> void:
 	var accepted: Array[Dictionary] = []
 	for packet: Dictionary in packets:
 		var decoded: T.Result = Codec.decode(packet.bytes, _limits(mesh.count))
-		if _pressure_actor >= 0 and packet.to == _pressure_actor and packet.from == 1 - _pressure_actor \
-			and decoded.code == T.Code.OK and decoded.message.kind == T.Kind.INPUT:
+		if (
+			_pressure_actor >= 0 and packet.to == _pressure_actor and packet.from == 1 - _pressure_actor \
+					and decoded.code == T.Code.OK
+			and decoded.message.kind == T.Kind.INPUT
+		):
 			_pressure_input = packet.duplicate(true)
 		if decoded.code == T.Code.OK and decoded.message.kind == T.Kind.DROP_BARRIER:
 			if _hold_ready and packet.to == 0 and decoded.message.phase == Drop.Phase.REPORT and decoded.message.stage == Drop.Stage.READY:
@@ -34,11 +36,20 @@ func _deliver(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary],
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray([
-		"fast_capacity_control", "slow_complete_control", "slow_minimum_capacity", "slow_remote_donor", "slow_lost_plan",
-		"refused_prepare_retries_after_drain", "refused_inventory_retries_after_drain",
-		"refused_commit_retries_after_drain", "partial_prepare_retries_only_refused_link", "staggered_prepare_retry",
-	])
+	return PackedStringArray(
+		[
+			"fast_capacity_control",
+			"slow_complete_control",
+			"slow_minimum_capacity",
+			"slow_remote_donor",
+			"slow_lost_plan",
+			"refused_prepare_retries_after_drain",
+			"refused_inventory_retries_after_drain",
+			"refused_commit_retries_after_drain",
+			"partial_prepare_retries_only_refused_link",
+			"staggered_prepare_retry",
+		]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -296,7 +307,7 @@ func _wide_mesh(context: RefCounted, count: int = 3) -> Dictionary:
 		for remote: PackedByteArray in peers[player].peer_ids():
 			tokens.append(_id(remote[0] + player * 8, 16))
 		context.equal(peers[player].begin(0, tokens), I.Code.OK, "begin wide-input handshake")
-	var mesh: Dictionary = {"peers": peers, "games": games, "now": 0, "cuts": {}, "unconfirmed": 0, "reasons": [], "count": count * _slots}
+	var mesh: Dictionary = { "peers": peers, "games": games, "now": 0, "cuts": { }, "unconfirmed": 0, "reasons": [], "count": count * _slots }
 	for iteration: int in range(6):
 		_deliver(context, mesh, _drain(mesh))
 	return mesh

@@ -1,8 +1,6 @@
 class_name FortressInputQueue
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 ## Bounded raw queue matching the pinned Rust queue's ordinary input path.
 ## Samples are sequential; duplicate idempotence belongs to the session boundary.
 ## Discard moves the logical tail; confirmed_input can read old tags until overwritten.
@@ -21,7 +19,12 @@ enum Code {
 	DELAY_DECREASE_UNSUPPORTED,
 	CONFLICTING_INPUT,
 }
-enum Status { NONE, CONFIRMED, PREDICTED, DISCONNECTED }
+enum Status {
+	NONE,
+	CONFIRMED,
+	PREDICTED,
+	DISCONNECTED,
+}
 
 const FRAME_MAX: int = 2147483647
 const MAX_CAPACITY: int = 65536
@@ -35,6 +38,7 @@ class Result:
 	var frame: int
 	var bytes: PackedByteArray
 	var status: int
+
 
 	func _init(result_code: int, result_frame: int = -1, result_bytes: PackedByteArray = PackedByteArray(), result_status: int = Status.NONE) -> void:
 		code = result_code

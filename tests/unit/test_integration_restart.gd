@@ -13,6 +13,7 @@ class RecordedEffects:
 	extends Effects
 	var ids: PackedInt64Array = PackedInt64Array()
 
+
 	func play(id: int) -> void:
 		ids.append(id)
 
@@ -20,6 +21,7 @@ class RecordedEffects:
 class CallbackGame:
 	extends Game
 	var on_save: Callable
+
 
 	func save_state(frame: int, writer: Game.Writer) -> Driver.SaveResult:
 		if on_save.is_valid():
@@ -64,7 +66,9 @@ func _restart_lifetime(context: RefCounted) -> void:
 	context.equal(loop.tick(0, Game.LEFT), Types.Code.OK, "restart accepts fresh frame-zero buttons and clock")
 	var reference: Game = Game.new()
 	context.equal(
-		reference.simulate_frame(0, Types.FrameInputs.new([PackedByteArray([Game.LEFT]), PackedByteArray([0])], PackedInt32Array([0, 0]))), true, "independent fresh game advances"
+		reference.simulate_frame(0, Types.FrameInputs.new([PackedByteArray([Game.LEFT]), PackedByteArray([0])], PackedInt32Array([0, 0]))),
+		true,
+		"independent fresh game advances",
 	)
 	context.bytes_equal(loop.game.canonical_bytes(), reference.canonical_bytes(), 1, "restart does not reuse old sample or game")
 
@@ -100,7 +104,11 @@ func _restart_rejections(context: RefCounted) -> void:
 	context.equal(loop.start(), Types.Code.OK, "restart is available after cancellation")
 	var outcomes: PackedInt32Array = PackedInt32Array()
 	var owner: WeakRef = weakref(loop)
-	loop.driver.step_completed.connect(func(_code: int, _before: int, _after: int) -> void: outcomes.append(owner.get_ref().start()), CONNECT_ONE_SHOT)
+	loop.driver.step_completed.connect(
+		func(_code: int, _before: int, _after: int) -> void:
+			outcomes.append(owner.get_ref().start()),
+		CONNECT_ONE_SHOT,
+	)
 	context.equal(loop.tick(0, Game.RIGHT), Types.Code.OK, "completion invokes restart attempt")
 	context.equal(outcomes, PackedInt32Array([Types.Code.BUSY]), "completion ownership rejects restart")
 	context.equal(loop.start(), Types.Code.OK, "restart works after completion ownership releases")

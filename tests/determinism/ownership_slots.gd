@@ -13,6 +13,7 @@ class Slot:
 	var checksum: PackedByteArray
 	var is_protected: bool = false
 
+
 	func _init(capacity: int) -> void:
 		bytes.resize(capacity)
 		staging.resize(capacity)
@@ -29,6 +30,7 @@ class View:
 	var is_writer: bool
 	var scratch: PackedByteArray
 
+
 	func _init(target: Slot, requested_frame: int, writing: bool) -> void:
 		slot = target
 		generation = slot.generation
@@ -37,8 +39,10 @@ class View:
 		if writing:
 			scratch = slot.staging
 
+
 	func is_valid() -> bool:
 		return is_live and generation == slot.generation and (is_writer or frame == slot.frame)
+
 
 	func write(data: PackedByteArray) -> String:
 		if not is_valid():
@@ -51,6 +55,7 @@ class View:
 		cursor += data.size()
 		return "OK"
 
+
 	func read(count: int) -> PackedByteArray:
 		if not is_valid():
 			return PackedByteArray()
@@ -60,6 +65,7 @@ class View:
 		var result: PackedByteArray = slot.bytes.slice(cursor, cursor + count)
 		cursor += count
 		return result
+
 
 	func status() -> String:
 		return "OK" if is_valid() else "EXPIRED_VIEW"

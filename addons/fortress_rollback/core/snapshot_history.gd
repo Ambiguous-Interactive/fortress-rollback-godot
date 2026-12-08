@@ -5,9 +5,7 @@ const Status = preload("res://addons/fortress_rollback/core/snapshot_status.gd")
 const Writer = preload("res://addons/fortress_rollback/core/snapshot_writer.gd")
 const Reader = preload("res://addons/fortress_rollback/core/snapshot_reader.gd")
 # Shared enum alias keeps error codes identical across history and views.
-# gdlint: disable=constant-name
-const Code = Status.Code
-# gdlint: enable=constant-name
+const Code = Status.Code # gdlint-ignore constant-name
 const FRAME_MAX: int = 2147483647
 const MAX_SLOTS: int = 65536
 const MAX_BYTES: int = 16777216
@@ -21,6 +19,7 @@ class SaveRequest:
 	var generation: int = -1
 	var writer: Writer
 
+
 	func _init(result_code: int) -> void:
 		code = result_code
 
@@ -33,6 +32,7 @@ class LoadRequest:
 	var checksum: PackedByteArray = PackedByteArray()
 	var reader: Reader
 
+
 	func _init(result_code: int) -> void:
 		code = result_code
 
@@ -43,6 +43,7 @@ class Inspection:
 	var generation: int = -1
 	var bytes: PackedByteArray = PackedByteArray()
 	var checksum: PackedByteArray = PackedByteArray()
+
 
 	func _init(result_code: int) -> void:
 		code = result_code
@@ -177,8 +178,11 @@ func retained_checksums() -> Array[Dictionary]:
 		return result
 	for slot: Slot in _slots:
 		if slot.frame >= 0 and slot.checksum.size() == 16:
-			result.append({"frame": slot.frame, "generation": slot.generation, "checksum": slot.checksum.duplicate()})
-	result.sort_custom(func(left: Dictionary, right: Dictionary) -> bool: return left.frame < right.frame)
+			result.append({ "frame": slot.frame, "generation": slot.generation, "checksum": slot.checksum.duplicate() })
+	result.sort_custom(
+		func(left: Dictionary, right: Dictionary) -> bool:
+			return left.frame < right.frame,
+	)
 	return result
 
 

@@ -89,7 +89,10 @@ func _exchange(already_retired: int = 0) -> void:
 			return
 		# The host observes departure through GOODBYE. No new packets go to closed peers.
 		if already_retired != 0:
-			packets = packets.filter(func(packet: Dictionary) -> bool: return packet.to < already_retired)
+			packets = packets.filter(
+				func(packet: Dictionary) -> bool:
+					return packet.to < already_retired,
+			)
 		_fixture._deliver(_context, _mesh, packets)
 	_context.equal(_fixture._drain(_mesh).is_empty(), true, "exchange drains within twelve rounds")
 
@@ -131,5 +134,5 @@ func _observe(kind: String, target: int = 0) -> Dictionary:
 		"aggregate": network.frames_ahead,
 		"diagnostic_aggregate": diagnostics.frames_ahead,
 		"advice": advice,
-		"dropped": dropped
+		"dropped": dropped,
 	}

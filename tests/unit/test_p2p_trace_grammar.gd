@@ -13,8 +13,8 @@ func cases() -> PackedStringArray:
 func _scenario(count: int) -> Dictionary:
 	var operations: Array = []
 	for index: int in range(1, count + 1):
-		operations.append({"kind": "poll", "peer": 0, "now_us": index})
-	return {"format": 1, "players": 2, "input_delay": 0, "max_prediction": 4, "operations": operations}
+		operations.append({ "kind": "poll", "peer": 0, "now_us": index })
+	return { "format": 1, "players": 2, "input_delay": 0, "max_prediction": 4, "operations": operations }
 
 
 func run_case(_name: String, context: RefCounted) -> void:

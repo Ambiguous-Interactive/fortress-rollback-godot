@@ -31,8 +31,15 @@ enum Code {
 	UNSUPPORTED,
 	INCOMPATIBLE_RECORDING,
 }
-enum Kind { SAVE, LOAD, ADVANCE }
-enum Lifecycle { RUNNING, TERMINATED }
+enum Kind {
+	SAVE,
+	LOAD,
+	ADVANCE,
+}
+enum Lifecycle {
+	RUNNING,
+	TERMINATED,
+}
 
 
 ## Plain-language cause for a session status or failure code, for user-facing
@@ -102,6 +109,7 @@ class Result:
 	var batch: RefCounted
 	var value: int = 0
 
+
 	func _init(result_code: int, result_batch: RefCounted = null) -> void:
 		code = result_code
 		batch = result_batch
@@ -153,10 +161,12 @@ class FrameInputs:
 	var _statuses: PackedInt32Array = PackedInt32Array()
 	var _live: bool = true
 
+
 	func _init(input_bytes: Array[PackedByteArray] = [], input_statuses: PackedInt32Array = PackedInt32Array()) -> void:
 		for bytes: PackedByteArray in input_bytes:
 			_bytes.append(bytes.duplicate())
 		_statuses = input_statuses.duplicate()
+
 
 	func read(player: int) -> InputResult:
 		var result: InputResult = InputResult.new()
@@ -166,14 +176,17 @@ class FrameInputs:
 			result.status = _statuses[player]
 		return result
 
+
 	## Live slot count; -1 means the callback view has expired.
 	func player_count() -> int:
 		return _bytes.size() if _live else -1
+
 
 	## Applied input status without copying sample bytes or allocating a result wrapper.
 	## Returns -1 for an expired view, invalid player or invalid status row.
 	func input_status(player: int) -> int:
 		return _statuses[player] if _read_code(player) == Code.OK else -1
+
 
 	## Copy one fixed-width sample into caller-owned storage, without allocating a result wrapper.
 	## Rejection preserves destination. Use input_status() for the applied status.
@@ -188,6 +201,7 @@ class FrameInputs:
 			destination[index] = sample[index]
 		return Code.OK
 
+
 	func _read_code(player: int) -> int:
 		if not _live:
 			return Code.EXPIRED_VIEW
@@ -200,10 +214,12 @@ class FrameInputs:
 				return Code.INVALID_CONFIGURATION
 		return Code.OK
 
+
 	func size() -> Result:
 		var result: Result = Result.new(Code.OK if _live else Code.EXPIRED_VIEW)
 		result.value = _bytes.size() if _live else 0
 		return result
+
 
 	func _expire() -> void:
 		_live = false
@@ -227,9 +243,11 @@ class Batch:
 	var _session: WeakRef
 	var _id: int
 
+
 	func _init(session: RefCounted, identity: int) -> void:
 		_session = weakref(session)
 		_id = identity
+
 
 	func next_request() -> Request:
 		var session: RefCounted = _session.get_ref()

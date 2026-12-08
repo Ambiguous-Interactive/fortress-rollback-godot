@@ -97,10 +97,13 @@ func _deliver(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary],
 		var decoded: T.Result = Codec.decode(packet.bytes, _limits(mesh.count))
 		if decoded.code == T.Code.OK:
 			if packet.from == 3 and packet.to in [0, 2] and decoded.message.kind == T.Kind.INPUT \
-				and decoded.message.start_frame + decoded.message.frame_count - 1 > 7:
+					and decoded.message.start_frame + decoded.message.frame_count - 1 > 7:
 				continue
-			if _hold_chunks and packet.from == 1 and packet.to == 2 and decoded.message.kind == T.Kind.DROP_BARRIER \
-				and decoded.message.phase == Drop.Phase.BACKFILL and decoded.message.stage == Drop.Stage.HISTORY:
+			if (
+				_hold_chunks and packet.from == 1 and packet.to == 2 and decoded.message.kind == T.Kind.DROP_BARRIER \
+						and decoded.message.phase == Drop.Phase.BACKFILL
+				and decoded.message.stage == Drop.Stage.HISTORY
+			):
 				_omitted_chunks += 1
 				continue
 		accepted.append(packet)

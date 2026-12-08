@@ -16,6 +16,7 @@ class LastInputDiverges:
 	extends Game
 	var last: int = 0
 
+
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		var ok: bool = super.simulate_frame(frame, inputs)
 		if frame == last:
@@ -30,6 +31,7 @@ class CaptureGame:
 	var driver_ref: WeakRef
 	var retained_writer: RefCounted
 	var observations: PackedInt32Array = PackedInt32Array()
+
 
 	func save_state(frame: int, writer: RefCounted) -> Driver.SaveResult:
 		retained_writer = writer
@@ -92,7 +94,7 @@ func _record(context: RefCounted, count: int, config: Config = null) -> Dictiona
 		if config == null or config.sync_test:
 			samples.append(Driver.LocalInput.new(1, frame, PackedByteArray([0])))
 		context.equal(driver.step(frame, samples).code, Types.Code.OK, "records input")
-	return {"session": session, "driver": driver, "game": game}
+	return { "session": session, "driver": driver, "game": game }
 
 
 func _available(context: RefCounted, row: Dictionary) -> bool:

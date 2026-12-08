@@ -202,10 +202,9 @@ func _wrapped_load(context: RefCounted) -> void:
 				context.equal(status.current_frame, 6, "failed batch cannot publish frame 7")
 				context.equal(session.begin_advance().code, Types.Code.TERMINATED, "no retry after partial LOAD")
 			else:
-				expected_requests.append_array([
-					Vector2i(Types.Kind.ADVANCE, 4), Vector2i(Types.Kind.SAVE, 5), Vector2i(Types.Kind.ADVANCE, 5),
-					Vector2i(Types.Kind.SAVE, 6), Vector2i(Types.Kind.ADVANCE, 6),
-				])
+				expected_requests.append_array(
+					[Vector2i(Types.Kind.ADVANCE, 4), Vector2i(Types.Kind.SAVE, 5), Vector2i(Types.Kind.ADVANCE, 5), Vector2i(Types.Kind.SAVE, 6), Vector2i(Types.Kind.ADVANCE, 6)]
+				)
 				context.equal(session.status().current_frame, 7, "complete batch publishes frame 7")
 				context.bytes_equal(state, PackedByteArray([1, 2, 3, 4, 5, 6, 7]), 7, "canonical continuation")
 			context.equal(requests, expected_requests, "exact callbacks at reused snapshot slot")

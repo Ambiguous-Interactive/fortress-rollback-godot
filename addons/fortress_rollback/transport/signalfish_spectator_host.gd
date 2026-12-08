@@ -1,7 +1,6 @@
 class_name FortressSignalFishSpectatorHost
 extends RefCounted
 
-# gdlint: disable=constant-name,max-returns
 const Publisher = preload("res://addons/fortress_rollback/core/spectator_publisher.gd")
 const Stream = preload("res://addons/fortress_rollback/core/spectator_stream.gd")
 const Session = preload("res://addons/fortress_rollback/core/session.gd")
@@ -9,7 +8,7 @@ const S = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Types = preload("res://addons/fortress_rollback/transport/signalfish_relay_types.gd")
 const ViewerRelay = preload("res://addons/fortress_rollback/transport/signalfish_spectator_relay.gd")
 const Membership = preload("res://addons/fortress_rollback/transport/signalfish_membership.gd")
-const Code = Types.Code
+const Code = Types.Code # gdlint-ignore constant-name
 const FINALIZED: int = 5
 
 
@@ -31,7 +30,7 @@ var _player: String
 var _room: String
 var _viewer: String
 var _options: Options
-var _callbacks: Dictionary = {}
+var _callbacks: Dictionary = { }
 var _failure: int = Code.OK
 var _web_socket_budget: int = Types.stock_web_socket_budget()
 var _busy: bool = false
@@ -53,7 +52,7 @@ func configure(
 	identity: PackedByteArray,
 	key: PackedByteArray,
 	digest: PackedByteArray,
-	options: Options = null
+	options: Options = null,
 ) -> int:
 	if _client != null or _busy or _checking:
 		return Code.WRONG_STATE
@@ -95,7 +94,7 @@ func _configure(
 	identity: PackedByteArray,
 	key: PackedByteArray,
 	digest: PackedByteArray,
-	options: Options
+	options: Options,
 ) -> int:
 	var revision: int = _revision
 	var controls: Options = Options.new()
@@ -267,7 +266,11 @@ func finish_host() -> Types.Result:
 
 
 func status() -> Dictionary:
-	return {"code": _gate().code, "next_frame": _publisher.next_frame() if _publisher != null else 0, "agreed_version": _publisher.agreement_version() if _publisher != null else 0}
+	return {
+		"code": _gate().code,
+		"next_frame": _publisher.next_frame() if _publisher != null else 0,
+		"agreed_version": _publisher.agreement_version() if _publisher != null else 0,
+	}
 
 
 ## Detach publication only; player gameplay and confirmation remain owned by the caller.
@@ -333,9 +336,9 @@ func _send(packet: PackedByteArray) -> int:
 
 func _gate() -> Dictionary:
 	if _client == null or _checking:
-		return {"code": Code.WRONG_STATE}
+		return { "code": Code.WRONG_STATE }
 	if _failure != Code.OK:
-		return {"code": _failure}
+		return { "code": _failure }
 	_checking = true
 	var revision: int = _revision
 	var client: Object = _client.get_ref()
@@ -351,18 +354,15 @@ func _gate() -> Dictionary:
 	elif not _send_limits_fit(snapshot, _options):
 		failure = Code.TOO_LARGE
 	elif (
-		snapshot.client.get_connection_state != ViewerRelay.CONNECTED
-		or snapshot.client.get_session_state != FINALIZED
-		or snapshot.client.get_room_id != _room
-		or snapshot.client.get_player_id != _player
-		or host._config != source_config
+		snapshot.client.get_connection_state != ViewerRelay.CONNECTED or snapshot.client.get_session_state != FINALIZED
+		or snapshot.client.get_room_id != _room or snapshot.client.get_player_id != _player or host._config != source_config
 	):
 		failure = Code.WRONG_STATE
 	elif host._mutation_code() not in [S.Code.OK, S.Code.BUSY]:
 		failure = Code.PEER_FAILURE
 	_checking = false
 	if revision != _revision:
-		return {"code": Code.WRONG_STATE}
+		return { "code": Code.WRONG_STATE }
 	if _failure == Code.OK:
 		_failure = failure
 	snapshot["code"] = _failure
@@ -371,51 +371,40 @@ func _gate() -> Dictionary:
 
 func _read_observation(client: Object, config: Object, revision: int) -> Dictionary:
 	if revision != _revision or _failure != Code.OK or not is_instance_valid(client) or not is_instance_valid(config):
-		return {}
+		return { }
 	# Read the negotiated broadcast carrier before the identity and limits its getter can change.
 	var carrier: Variant = client.call("has_addressed_binary_game_data") if client.has_method("has_addressed_binary_game_data") else false
 	if not carrier is bool:
-		return {}
-	var sdk: Dictionary = {}
+		return { }
+	var sdk: Dictionary = { }
 	for field: String in ["game_data_format", "decode_msgpack_payloads", "max_outbound_frame_bytes", "max_buffered_bytes"]:
 		if revision != _revision or _failure != Code.OK or not is_instance_valid(config):
-			return {}
+			return { }
 		sdk[field] = config.get(field)
-	var observed: Dictionary = {}
+	var observed: Dictionary = { }
 	for method: String in ["get_connection_state", "get_session_state", "get_player_id", "get_room_id"]:
 		if revision != _revision or _failure != Code.OK or not is_instance_valid(client):
-			return {}
+			return { }
 		observed[method] = client.call(method)
 	if revision != _revision or _failure != Code.OK or not is_instance_valid(client) or not is_instance_valid(config):
-		return {}
-	return {"config": sdk, "client": observed, "wire_overhead": int(carrier)}
+		return { }
+	return { "config": sdk, "client": observed, "wire_overhead": int(carrier) }
 
 
 func _send_limits_fit(snapshot: Dictionary, controls: Options) -> bool:
 	var sdk: Dictionary = snapshot.config
 	var size: int = controls.max_packet_bytes + snapshot.wire_overhead
 	return (
-		sdk.max_outbound_frame_bytes is int
-		and sdk.max_outbound_frame_bytes >= size
-		and sdk.max_buffered_bytes is int
-		and sdk.max_buffered_bytes >= size
-		and controls.max_socket_buffered_bytes >= size
-		and (_web_socket_budget <= 0 or _web_socket_budget >= size)
+		sdk.max_outbound_frame_bytes is int and sdk.max_outbound_frame_bytes >= size and sdk.max_buffered_bytes is int
+		and sdk.max_buffered_bytes >= size and controls.max_socket_buffered_bytes >= size and (_web_socket_budget <= 0 or _web_socket_budget >= size)
 	)
 
 
 static func _valid_options(options: Options) -> bool:
 	return (
-		options.max_packet_bytes >= Stream.NEGOTIATION_BYTES
-		and options.max_packet_bytes <= 65479
-		and options.max_sends_per_poll >= 1
-		and options.max_sends_per_poll <= 4096
-		and options.max_socket_buffered_bytes >= options.max_packet_bytes
-		and options.max_socket_buffered_bytes <= 16777216
-		and options.offer_retry_us >= 1
-		and options.offer_retry_us <= 60000000
-		and options.keepalive_interval_us >= 1
-		and options.keepalive_interval_us <= 60000000
+		options.max_packet_bytes >= Stream.NEGOTIATION_BYTES and options.max_packet_bytes <= 65479 and options.max_sends_per_poll >= 1 and options.max_sends_per_poll <= 4096
+		and options.max_socket_buffered_bytes >= options.max_packet_bytes and options.max_socket_buffered_bytes <= 16777216 and options.offer_retry_us >= 1
+		and options.offer_retry_us <= 60000000 and options.keepalive_interval_us >= 1 and options.keepalive_interval_us <= 60000000
 	)
 
 

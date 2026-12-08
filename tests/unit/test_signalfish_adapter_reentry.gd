@@ -19,22 +19,27 @@ class GetterClient:
 	var boundary: String
 	var armed: bool = true
 
+
 	func attempt(stage: String) -> void:
 		if armed and stage == boundary:
 			armed = false
 			callback.call()
 
+
 	func get_player_id() -> String:
 		attempt("player")
 		return super.get_player_id()
+
 
 	func get_room_id() -> String:
 		attempt("room")
 		return super.get_room_id()
 
+
 	func is_connected_to_server() -> bool:
 		attempt("connected")
 		return super.is_connected_to_server()
+
 
 	func is_authenticated() -> bool:
 		attempt("authenticated")
@@ -47,11 +52,13 @@ class CallbackMesh:
 	var on_detach: Callable
 	var detaches: int = 0
 
+
 	func attach(value: Fixture.Client) -> Error:
 		var code: Error = super.attach(value)
 		if on_attach.is_valid():
 			on_attach.call()
 		return code
+
 
 	func detach() -> void:
 		detaches += 1
@@ -65,12 +72,14 @@ class CallbackMesh:
 class PlanMesh:
 	extends CallbackMesh
 	var consumed: Array[Dictionary] = []
-	var peers: Dictionary = {}
+	var peers: Dictionary = { }
+
 
 	func attach(value: Fixture.Client) -> Error:
 		var code: Error = super.attach(value)
 		value.session_plan.connect(_consume_plan)
 		return code
+
 
 	func detach() -> void:
 		if client != null and client.session_plan.is_connected(_consume_plan):
@@ -78,10 +87,12 @@ class PlanMesh:
 		peers.clear()
 		super.detach()
 
+
 	func _open(uuid: String, initiate: bool) -> void:
 		if client != null and not peers.has(uuid):
 			peers[uuid] = initiate
 			super._open(uuid, initiate)
+
 
 	func _consume_plan(plan: Object) -> void:
 		# The pinned SDK independently consumes session_plan and opens its listed peers.
@@ -96,6 +107,7 @@ class PlanMesh:
 class CallbackPlan:
 	extends Fixture.Plan
 	var callback: Callable
+
 
 	func to_dict() -> Dictionary:
 		callback.call()
@@ -115,7 +127,7 @@ func cases() -> PackedStringArray:
 			"lifetime_getters",
 			"getter_plans",
 			"getter_plan_refusal",
-			"plan_conversion"
+			"plan_conversion",
 		]
 	)
 
@@ -216,7 +228,9 @@ func _attach_getters(context: RefCounted) -> void:
 			var incarnation: PackedByteArray = PackedByteArray()
 			incarnation.resize(8)
 			context.equal(
-				membership.configure(Fixture.LOCAL, PackedStringArray([Fixture.LOCAL, Fixture.REMOTE]), session, incarnation, Protocol.Config.new()), OK, "getter frozen roster"
+				membership.configure(Fixture.LOCAL, PackedStringArray([Fixture.LOCAL, Fixture.REMOTE]), session, incarnation, Protocol.Config.new()),
+				OK,
+				"getter frozen roster",
 			)
 			var client: GetterClient = GetterClient.new()
 			var mesh: CallbackMesh = CallbackMesh.new()
@@ -267,7 +281,9 @@ func _lifetime_getters(context: RefCounted) -> void:
 			var incarnation: PackedByteArray = PackedByteArray()
 			incarnation.resize(8)
 			context.equal(
-				membership.configure(Fixture.LOCAL, PackedStringArray([Fixture.LOCAL, Fixture.REMOTE]), session, incarnation, Protocol.Config.new()), OK, "live getter roster"
+				membership.configure(Fixture.LOCAL, PackedStringArray([Fixture.LOCAL, Fixture.REMOTE]), session, incarnation, Protocol.Config.new()),
+				OK,
+				"live getter roster",
 			)
 			var client: GetterClient = GetterClient.new()
 			var mesh: CallbackMesh = CallbackMesh.new()
@@ -315,7 +331,8 @@ func _getter_plans(context: RefCounted) -> void:
 					var emitted: CallbackPlan = CallbackPlan.new()
 					emitted.data.generation = Fixture.REMOTE
 					var conversions: Array[int] = []
-					emitted.callback = func() -> void: conversions.append(1)
+					emitted.callback = func() -> void:
+						conversions.append(1)
 					client.boundary = boundary
 					client.callback = func() -> void:
 						if outcome != "control":
@@ -388,7 +405,8 @@ func _getter_plan_refusal(context: RefCounted) -> void:
 		client.callback = func() -> void:
 			for index: int in range(16):
 				var plan: CallbackPlan = CallbackPlan.new()
-				plan.callback = func() -> void: conversions.append(index)
+				plan.callback = func() -> void:
+					conversions.append(index)
 				retained.append(weakref(plan))
 				client.session_plan.emit(plan)
 			if operation == "repeat":

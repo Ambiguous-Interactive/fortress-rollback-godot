@@ -26,7 +26,7 @@ var mesh: Dictionary
 var limits: T.Limits = T.Limits.new()
 var delays: Array[int] = []
 var links: Array[Vector2i] = []
-var slots_by_identity: Dictionary = {}
+var slots_by_identity: Dictionary = { }
 var peers: Array[Peer] = []
 var network: Array[Dictionary] = []
 var receipts: Array[Array] = []
@@ -37,12 +37,12 @@ var reference_rows: Array[PackedByteArray] = []
 var reference_states: Array[PackedByteArray] = []
 var stalled: PackedInt32Array = PackedInt32Array()
 var speculative: PackedInt32Array = PackedInt32Array()
-var interruptions: Dictionary = {}
-var resumes: Dictionary = {}
-var drops: Dictionary = {}
-var duplicated: Dictionary = {}
-var last_delivery: Dictionary = {}
-var reordered: Dictionary = {}
+var interruptions: Dictionary = { }
+var resumes: Dictionary = { }
+var drops: Dictionary = { }
+var duplicated: Dictionary = { }
+var last_delivery: Dictionary = { }
+var reordered: Dictionary = { }
 var cut_stalls: int = 0
 var cut_prefix: int = 0
 var rollback_count: int = 0
@@ -73,7 +73,7 @@ func run_case(name: String, context: RefCounted) -> void:
 		checked.append(0)
 		stalled.append(0)
 		speculative.append(0)
-		pending.append({})
+		pending.append({ })
 	_build_reference(count)
 	var lifecycle: L.Options = L.Options.new()
 	lifecycle.disconnect_notify_us = 100 * 1000
@@ -127,7 +127,7 @@ func _build_reference(count: int) -> void:
 		for slot: int in count:
 			var bytes: PackedByteArray = _sample(frame - delays[slot], slot)
 			row.append_array(bytes)
-			inputs.append({"player": slot, "bytes": bytes.hex_encode(), "status": "confirmed"})
+			inputs.append({ "player": slot, "bytes": bytes.hex_encode(), "status": "confirmed" })
 		reference.advance(inputs)
 		reference_rows.append(row)
 		reference_states.append(reference.bytes())
@@ -192,7 +192,7 @@ func _queue(context: RefCounted, cut: Vector2i, healing: Vector2i) -> bool:
 		var copies: int = 1
 		if message.kind == T.Kind.INPUT and link == links[tick % links.size()]:
 			copies = 4
-		network.append({"link": link, "sent": tick, "due": tick + lag, "copies": copies, "bytes": packet.bytes, "message": message})
+		network.append({ "link": link, "sent": tick, "due": tick + lag, "copies": copies, "bytes": packet.bytes, "message": message })
 	var network_bound: int = 8 * links.size() * (MAX_LAG + 1)
 	context.equal(network.size() <= network_bound, true, _label(0, "bounded transport queue"))
 	return network.size() <= network_bound

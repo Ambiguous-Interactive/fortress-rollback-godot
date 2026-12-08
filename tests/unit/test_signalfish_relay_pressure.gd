@@ -1,7 +1,6 @@
 extends RefCounted
 
 # Value: protects=receive retry ownership; fails_when=temporary ACK pressure drops inputs; seam=real peer endpoint publication capacity
-# gdlint: disable=constant-name
 const F = preload("res://tests/unit/test_signalfish_relay.gd")
 const M = preload("res://tests/unit/test_signalfish_membership.gd")
 const C = preload("res://addons/fortress_rollback/core/config.gd")
@@ -132,6 +131,7 @@ class TokenFactory:
 	var calls: int = 0
 	var token: PackedByteArray = PackedByteArray()
 
+
 	func next(_sender: String) -> PackedByteArray:
 		calls += 1
 		token = PackedByteArray()
@@ -187,8 +187,10 @@ class InvalidTokenFactory:
 	var size: int
 	var on_call: Callable = Callable()
 
+
 	func _init(value: int) -> void:
 		size = value
+
 
 	# Variant deliberately exercises malformed public callback returns.
 	func next(_uuid: String) -> Variant:

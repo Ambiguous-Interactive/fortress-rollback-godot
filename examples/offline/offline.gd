@@ -93,8 +93,7 @@ func _physics_process(_delta: float) -> void:
 
 
 func _can_service() -> bool:
-	return (_session._mutation_code() == Types.Code.OK
-		and _code in [Types.Code.OK, Types.Code.BUSY])
+	return (_session._mutation_code() == Types.Code.OK and _code in [Types.Code.OK, Types.Code.BUSY])
 
 
 func _toggle_pause() -> void:
@@ -147,10 +146,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 func _buttons(left: Key, right: Key, up: Key, down: Key) -> int:
 	return (
-		int(Input.is_physical_key_pressed(left)) * Simulation.LEFT
-		+ int(Input.is_physical_key_pressed(right)) * Simulation.RIGHT
-		+ int(Input.is_physical_key_pressed(up)) * Simulation.UP
-		+ int(Input.is_physical_key_pressed(down)) * Simulation.DOWN
+		int(Input.is_physical_key_pressed(left)) * Simulation.LEFT + int(Input.is_physical_key_pressed(right)) * Simulation.RIGHT
+		+ int(Input.is_physical_key_pressed(up)) * Simulation.UP + int(Input.is_physical_key_pressed(down)) * Simulation.DOWN
 	)
 
 
@@ -185,8 +182,11 @@ func _board_top() -> float:
 func _draw() -> void:
 	draw_rect(Rect2(24, _board_top(), 480, 300), Color(0.08, 0.10, 0.15))
 	for player: int in range(2):
-		var interpolated: Vector2 = _current_positions[player] if _is_paused else _previous_positions[player].lerp(
-			_current_positions[player], Engine.get_physics_interpolation_fraction())
+		var interpolated: Vector2 = (
+			_current_positions[player]
+			if _is_paused
+			else _previous_positions[player].lerp(_current_positions[player], Engine.get_physics_interpolation_fraction())
+		)
 		var position: Vector2 = Vector2(24, _board_top()) + interpolated
 		var tint: Color = COLORS[_simulation.color[player]]
 		draw_circle(position, 12, tint)

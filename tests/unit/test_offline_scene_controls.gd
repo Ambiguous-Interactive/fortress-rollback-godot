@@ -85,7 +85,7 @@ func _reject(scene: Node, context: RefCounted) -> void:
 		var button: Button = scene.get_node("OfflineControls/" + action)
 		context.equal(button.disabled, true, "owned work disables " + action)
 		button.pressed.emit()
-		_key(scene, {"Pause": KEY_P, "Step": KEY_N, "Restart": KEY_R}[action])
+		_key(scene, { "Pause": KEY_P, "Step": KEY_N, "Restart": KEY_R }[action])
 		context.equal(scene._session == session, true, "owned work retains original session")
 		context.equal(scene._is_paused, paused, "owned work retains pause policy")
 		context.bytes_equal(scene._simulation.canonical_bytes(), bytes, session.status().current_frame, "owned controls preserve game state")
@@ -109,8 +109,11 @@ func _ownership(scene: Node, context: RefCounted) -> void:
 	scene._session.complete_request(request.batch_id, request.request_id, scene._simulation.simulate_frame(request.frame, request.inputs))
 	context.equal(opened.batch.next_request() == null, true, "expert releases original work")
 	var scene_ref: WeakRef = weakref(scene)
-	scene._driver.step_completed.connect(func(_code: int, _before: int, _after: int) -> void:
-		_reject(scene_ref.get_ref(), context), CONNECT_ONE_SHOT)
+	scene._driver.step_completed.connect(
+		func(_code: int, _before: int, _after: int) -> void:
+			_reject(scene_ref.get_ref(), context),
+		CONNECT_ONE_SHOT,
+	)
 	scene._step_match()
 	context.equal(scene._simulation.frame, 2, "step retries after expert ownership releases")
 	scene._session.terminate(Types.Code.CALLBACK_FAILED)
@@ -141,8 +144,11 @@ func _focus_pause(scene: Node, context: RefCounted) -> void:
 	context.equal(scene._is_paused, false, "ordinary pause control resumes after focus returns")
 	context.equal(scene._simulation.frame, 2, "resumed simulation continues exactly one frame")
 	var scene_ref: WeakRef = weakref(scene)
-	scene._driver.step_completed.connect(func(_code: int, _before: int, _after: int) -> void:
-		scene_ref.get_ref().notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT), CONNECT_ONE_SHOT)
+	scene._driver.step_completed.connect(
+		func(_code: int, _before: int, _after: int) -> void:
+			scene_ref.get_ref().notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT),
+		CONNECT_ONE_SHOT,
+	)
 	scene._physics_process(0.0)
 	context.equal(scene._simulation.frame, 3, "focus loss during completion preserves accepted step")
 	bytes = scene._simulation.canonical_bytes()

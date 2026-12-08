@@ -171,8 +171,11 @@ func _activation_before_advance(context: RefCounted) -> void:
 		context.equal(session.status().current_frame, 0, "no simulation advance at activation boundary")
 		context.equal(session.status().confirmed_frame, delay, "actual receipt minimum already published")
 		for lower: int in range(-1, delay):
-			context.equal(session.set_confirmation_limit(lower).code, Session.Code.INVALID_FRAME,
-				"initial activation cannot revoke published confirmation delay=%d limit=%d" % [delay, lower])
+			context.equal(
+				session.set_confirmation_limit(lower).code,
+				Session.Code.INVALID_FRAME,
+				"initial activation cannot revoke published confirmation delay=%d limit=%d" % [delay, lower],
+			)
 			context.equal(session.status().confirmed_frame, delay, "rejected initial activation preserves published confirmation")
 			context.equal(session.received_frames(), PackedInt64Array([delay, delay]), "rejected initial activation preserves retained actuals")
 			context.equal(session.scheduled_local_input(0).bytes, PackedByteArray([7]), "rejected initial activation preserves scheduled sample")

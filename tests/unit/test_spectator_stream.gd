@@ -18,6 +18,7 @@ class ReentrantGame:
 	var stream_codes: PackedInt32Array = PackedInt32Array()
 	var accept_size: int = -1
 
+
 	func _reenter() -> void:
 		super._reenter()
 		var stream: RefCounted = stream_ref.get_ref()
@@ -34,17 +35,34 @@ class ReentrantGame:
 
 func cases() -> PackedStringArray:
 	return PackedStringArray(
-		["wire_golden", "byte_delivery", "malformed", "authentication", "negotiation", "lifetime_and_timeout", "clean_tail", "bounds", "busy", "keepalive",
-			"viewer_lifetime", "viewer_lifetime_control", "policy_preserved", "replaced_viewer", "wide_shapes", "offer_lifecycle", "closed_input_duplicates",
-			"initial_state_agreement", "obsolete_rows", "host_observation"]
+		[
+			"wire_golden",
+			"byte_delivery",
+			"malformed",
+			"authentication",
+			"negotiation",
+			"lifetime_and_timeout",
+			"clean_tail",
+			"bounds",
+			"busy",
+			"keepalive",
+			"viewer_lifetime",
+			"viewer_lifetime_control",
+			"policy_preserved",
+			"replaced_viewer",
+			"wide_shapes",
+			"offer_lifecycle",
+			"closed_input_duplicates",
+			"initial_state_agreement",
+			"obsolete_rows",
+			"host_observation",
+		]
 	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
 	call("_" + name, context)
 	context.finish()
-
-
 
 
 func _key() -> PackedByteArray:
@@ -58,6 +76,7 @@ func _key() -> PackedByteArray:
 func _digest(config: Variant = null) -> PackedByteArray:
 	var agreed: Variant = config if config != null else Fixture.new()._config()
 	return Stream.configuration_digest(agreed, "seed-1", "rules-1")
+
 
 func _identity() -> PackedByteArray:
 	var bytes: PackedByteArray = PackedByteArray()
@@ -171,7 +190,7 @@ func _wire_golden(context: RefCounted) -> void:
 	context.equal(
 		stream.encode_row(16909060, _row(0)).hex_encode(),
 		"465247530301020001000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fd2deccf9f3deb3d06e7cc546fabec43b040302015b1f1214e81754c82b0e314af242ac7c00010101",
-		"independent little-endian frame, dimensions, identity, configuration and tag golden"
+		"independent little-endian frame, dimensions, identity, configuration and tag golden",
 	)
 	context.equal(stream.encode_end(0).size(), 80, "empty stream has fixed header only")
 	var identity: PackedByteArray = _identity()
@@ -519,7 +538,7 @@ func _keepalive(context: RefCounted) -> void:
 	context.equal(
 		keepalive.hex_encode(),
 		"465247530303020001000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fd2deccf9f3deb3d06e7cc546fabec43b00000000b2682cf93ac18d671c4dfca695dfb7a2",
-		"keepalive kind, reserved frame, configuration and tag independent golden"
+		"keepalive kind, reserved frame, configuration and tag independent golden",
 	)
 	context.equal(stream.receive_packet(stream.encode_row(0, _row(0)), 1), CODE.OK, "ordinary host packet control")
 	for now_us: int in [100, 199, 298, 397]:
@@ -738,7 +757,17 @@ func _accept_lifecycle(context: RefCounted) -> void:
 # why_new=clean-tail case sends no trailing packets; seam=none
 func _closed_input_duplicates(context: RefCounted) -> void:
 	for kind: String in [
-		"row", "end", "keepalive", "offer", "conflicting_row", "conflicting_status", "conflicting_future", "conflicting_end", "conflicting_offer", "forged", "foreign"
+		"row",
+		"end",
+		"keepalive",
+		"offer",
+		"conflicting_row",
+		"conflicting_status",
+		"conflicting_future",
+		"conflicting_end",
+		"conflicting_offer",
+		"forged",
+		"foreign",
 	]:
 		var stream: RefCounted = _stream(context)
 		var viewer: RefCounted = stream.playback_session()

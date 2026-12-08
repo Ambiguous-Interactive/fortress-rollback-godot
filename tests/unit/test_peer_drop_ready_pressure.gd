@@ -2,7 +2,7 @@ extends "res://tests/unit/test_peer_drop_capacity.gd"
 
 # Value: protects=certificate retries retain per-survivor acceptance; fails_when=one refused READY floods healthy links;
 # why_new=existing partial-publication cases cover proposals and donor plans only; seam=none
-var _certificate: Dictionary = {}
+var _certificate: Dictionary = { }
 
 
 func cases() -> PackedStringArray:
@@ -93,8 +93,11 @@ func _ready_destinations(context: RefCounted, packets: Array[Peer.Packet]) -> Pa
 	for packet: Peer.Packet in packets:
 		var decoded: T.Result = Codec.decode(packet.bytes, _limits(4))
 		context.equal(decoded.code, T.Code.OK, "certificate publication retains valid framing")
-		if decoded.code == T.Code.OK and decoded.message.kind == T.Kind.DROP_BARRIER \
-			and decoded.message.phase == Drop.Phase.REPORT and decoded.message.stage == Drop.Stage.READY:
+		if (
+			decoded.code == T.Code.OK and decoded.message.kind == T.Kind.DROP_BARRIER \
+					and decoded.message.phase == Drop.Phase.REPORT
+			and decoded.message.stage == Drop.Stage.READY
+		):
 			destinations.append(packet.to[0] - 1)
 	return destinations
 
@@ -102,7 +105,10 @@ func _ready_destinations(context: RefCounted, packets: Array[Peer.Packet]) -> Pa
 func _deliver(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary], terminated: bool = false) -> void:
 	for packet: Dictionary in packets:
 		var decoded: T.Result = Codec.decode(packet.bytes, _limits(mesh.count))
-		if packet.from == 1 and packet.to == 0 and decoded.code == T.Code.OK and decoded.message.kind == T.Kind.DROP_BARRIER \
-			and decoded.message.phase == Drop.Phase.REPORT and decoded.message.stage == Drop.Stage.READY:
+		if (
+			packet.from == 1 and packet.to == 0 and decoded.code == T.Code.OK and decoded.message.kind == T.Kind.DROP_BARRIER \
+					and decoded.message.phase == Drop.Phase.REPORT
+			and decoded.message.stage == Drop.Stage.READY
+		):
 			_certificate = packet.duplicate(true)
 	super._deliver(context, mesh, packets, terminated)

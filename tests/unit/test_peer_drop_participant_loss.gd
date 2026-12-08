@@ -12,7 +12,7 @@ func cases() -> PackedStringArray:
 			"reported_participant_loss",
 			"buffered_commit_after_loss",
 			"buffered_commit_after_coordinator_loss",
-			"follower_lost_after_commit"
+			"follower_lost_after_commit",
 		]
 	)
 
@@ -29,7 +29,7 @@ func run_case(name: String, context: RefCounted) -> void:
 # Value: protects=pending drop cannot change its participant set; fails_when=lost participant is silently omitted; why_new=sequential tests lose peers after commit; seam=none
 func _participant_loss(context: RefCounted, pending: bool, departed: int, reported: bool) -> void:
 	var mesh: Dictionary = _build(context, L.Disconnect.CONTINUE, 8, 4)
-	mesh.drop_events = {}
+	mesh.drop_events = { }
 	mesh.active = [0, 1, 2, 3]
 	mesh.hold_ready = pending
 	mesh.held_ready = 0
@@ -69,7 +69,7 @@ func _participant_loss(context: RefCounted, pending: bool, departed: int, report
 	for tick: int in range(100):
 		_service_survivors(context, mesh)
 	context.equal(mesh.unconfirmed, 0, "postcommit loss does not revoke the committed agreement")
-	var cuts: Dictionary = {}
+	var cuts: Dictionary = { }
 	for target: int in [2, 3]:
 		for survivor: int in mesh.active:
 			var barrier: Drop.Barrier = mesh.peers[survivor]._drops.barrier(_id(target).hex_encode())
@@ -95,16 +95,16 @@ func _participant_loss(context: RefCounted, pending: bool, departed: int, report
 	var shared: int = mini(mesh.peers[0].status().confirmed_frame, mesh.peers[1].status().confirmed_frame)
 	context.equal(shared > before, true, "both survivors confirm new gameplay")
 	var reference: RefCounted = Reference.new(4, 2)
-	var expected: Dictionary = {}
+	var expected: Dictionary = { }
 	for frame: int in range(shared):
 		var row: Array[Dictionary] = []
 		for slot: int in range(4):
 			var frozen: bool = cuts.has(slot) and frame > int(cuts[slot])
-			row.append({"player": slot, "bytes": _sample(slot, int(cuts[slot]) if frozen else frame).hex_encode(), "status": "disconnected" if frozen else "confirmed"})
+			row.append({ "player": slot, "bytes": _sample(slot, int(cuts[slot]) if frozen else frame).hex_encode(), "status": "disconnected" if frozen else "confirmed" })
 		context.equal(reference.advance(row), "", "the independent surviving history advances")
 		expected[frame] = reference.bytes().hex_encode()
 	for survivor: int in mesh.active:
-		var states: Dictionary = {}
+		var states: Dictionary = { }
 		for request: Dictionary in mesh.games[survivor].requests:
 			if request.kind == "advance":
 				states[request.frame] = request.state_bytes
@@ -115,7 +115,7 @@ func _participant_loss(context: RefCounted, pending: bool, departed: int, report
 # Value: protects=buffered commit cannot overtake observed participant loss; fails_when=receive checks only at next service; why_new=facade usually services immediately; seam=none
 func _buffered_commit_after_loss(context: RefCounted, departed: int) -> void:
 	var mesh: Dictionary = _build(context, L.Disconnect.CONTINUE, 8, 4)
-	mesh.drop_events = {}
+	mesh.drop_events = { }
 	mesh.active = [0, 1, 2, 3]
 	mesh.hold_ready = false
 	mesh.held_ready = 0
@@ -138,7 +138,7 @@ func _buffered_commit_after_loss(context: RefCounted, departed: int) -> void:
 	context.equal(survivor._drops.observed(survivor, survivor.peer_ids().find(_id(departed))), true, "observe the second departure before dispatching buffered control")
 	var decoded: T.Result = Codec.decode(mesh.held_commit[0], _limits(4))
 	context.equal(decoded.code, T.Code.OK, "decode the original buffered COMMIT")
-	var event: Dictionary = {"slots": decoded.message.data}
+	var event: Dictionary = { "slots": decoded.message.data }
 	for field: String in ["phase", "stage", "operation", "coordinator", "coordinator_generation", "target_set_digest", "cut", "cut_digest"]:
 		event[field] = decoded.message.get(field)
 	survivor._drops.received(survivor, survivor.peer_ids().find(_id(0)), event)
@@ -190,11 +190,11 @@ func _deliver(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary],
 
 func _drain(mesh: Dictionary) -> Array[Dictionary]:
 	if not mesh.has("reasons_by_peer"):
-		mesh.reasons_by_peer = {}
+		mesh.reasons_by_peer = { }
 	var result: Array[Dictionary] = []
 	for source: int in range(mesh.peers.size()):
 		for packet: Peer.Packet in mesh.peers[source].drain_outbox():
-			result.append({"from": source, "to": packet.to[0] - 1, "bytes": packet.bytes})
+			result.append({ "from": source, "to": packet.to[0] - 1, "bytes": packet.bytes })
 		mesh.peers[source].drain_transitions()
 		for event: Dictionary in mesh.peers[source].drain_events():
 			if event.kind == "peer_dropped":

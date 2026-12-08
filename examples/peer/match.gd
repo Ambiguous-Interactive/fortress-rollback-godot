@@ -21,12 +21,14 @@ class Game:
 	var restores: int = 0
 	var is_divergent: bool = false
 
+
 	func simulate_frame(input_frame: int, inputs: Types.FrameInputs) -> bool:
 		if not super.simulate_frame(input_frame, inputs):
 			return false
 		if is_divergent:
 			x[0] = 20 + (x[0] - 20 + 1) % 441
 		return true
+
 
 	func load_state(saved_frame: int, reader: Reader) -> bool:
 		var accepted: bool = super.load_state(saved_frame, reader)
@@ -53,8 +55,8 @@ var sent: int = 0
 var dropped: int = 0
 var delivered: int = 0
 var failure: int = I.Code.OK
-var event_counts: Array[Dictionary] = [{}, {}]
-var latest_events: Array[Dictionary] = [{}, {}]
+var event_counts: Array[Dictionary] = [{ }, { }]
+var latest_events: Array[Dictionary] = [{ }, { }]
 ## Each peer's latest input_delay_recommendation event; callers may clear it.
 var recommendations: Array[Array] = [[], []]
 var _suggested_frames: PackedInt64Array = PackedInt64Array([0, 0])
@@ -121,8 +123,8 @@ func reset() -> int:
 	delivered = 0
 	_tokens = sessions.size()
 	failure = I.Code.OK
-	event_counts = [{}, {}]
-	latest_events = [{}, {}]
+	event_counts = [{ }, { }]
+	latest_events = [{ }, { }]
 	recommendations = [[], []]
 	_suggested_frames = PackedInt64Array([0, 0])
 	is_partitioned = false
@@ -289,7 +291,7 @@ func _collect() -> void:
 				dropped += 1
 				continue
 			var extra: int = 2 if reorder and sent % 2 == 0 else 0
-			_packets.append({"sender": sender, "due": now_us + (latency_ticks + extra) * TICK_US, "bytes": packet.bytes.duplicate()})
+			_packets.append({ "sender": sender, "due": now_us + (latency_ticks + extra) * TICK_US, "bytes": packet.bytes.duplicate() })
 
 
 func _deliver() -> void:

@@ -18,8 +18,10 @@ class LiveMemory:
 	var maximum_bytes: int = 0
 	var first_frame: int
 
+
 	func _init(start: int) -> void:
 		first_frame = start
+
 
 	func sample(frame: int) -> void:
 		if frame < first_frame and count == 0:
@@ -35,15 +37,9 @@ class LiveMemory:
 		minimum_bytes = mini(minimum_bytes, last_bytes)
 		maximum_bytes = maxi(maximum_bytes, last_bytes)
 
+
 	func report() -> Dictionary:
-		return {
-			"samples": count,
-			"first_frame": first_frame,
-			"first_bytes": first_bytes,
-			"last_bytes": last_bytes,
-			"min_bytes": minimum_bytes,
-			"max_bytes": maximum_bytes,
-		}
+		return { "samples": count, "first_frame": first_frame, "first_bytes": first_bytes, "last_bytes": last_bytes, "min_bytes": minimum_bytes, "max_bytes": maximum_bytes }
 
 
 func _initialize() -> void:
@@ -62,7 +58,7 @@ func _advance(session: RefCounted, state: PackedByteArray, checksum: int) -> int
 func _report_memory() -> bool:
 	var rows: Array[Dictionary] = []
 	var peak_before: int = OS.get_static_memory_peak_usage()
-	var profiles: Dictionary = SESSION_PROFILES if "--all-profiles" in OS.get_cmdline_user_args() else {"standard": SESSION_PROFILES["standard"]}
+	var profiles: Dictionary = SESSION_PROFILES if "--all-profiles" in OS.get_cmdline_user_args() else { "standard": SESSION_PROFILES["standard"] }
 	for profile: String in profiles:
 		if not _append_profile(profile, rows):
 			return false
@@ -89,7 +85,7 @@ func _report_memory() -> bool:
 		"storage_budget_bytes": STORAGE_BUDGET_BYTES,
 		"process_peak_before_bytes": peak_before,
 		"process_peak_after_bytes": peak_after,
-		"control": {"buffer_bytes": MEMORY_CONTROL_BYTES, "growth_bytes": held - before, "release_bytes": held - released},
+		"control": { "buffer_bytes": MEMORY_CONTROL_BYTES, "growth_bytes": held - before, "release_bytes": held - released },
 		"reports": rows,
 	}
 	print(JSON.stringify(report))
@@ -115,8 +111,15 @@ func _append_profile(profile: String, rows: Array[Dictionary]) -> bool:
 				if _peak_plan_requests != expected_requests:
 					push_error("memory workload %s/%d/%d plan high-water was %d, expected %d" % [workload, players, repetition + 1, _peak_plan_requests, expected_requests])
 					return false
-				rows.append({
-					"profile": profile, "players": players, "workload": workload, "run": repetition + 1,
-					"live": _live.report(), "checksum": str(run.checksum), "peak_plan_requests": _peak_plan_requests,
-				})
+				rows.append(
+					{
+						"profile": profile,
+						"players": players,
+						"workload": workload,
+						"run": repetition + 1,
+						"live": _live.report(),
+						"checksum": str(run.checksum),
+						"peak_plan_requests": _peak_plan_requests,
+					}
+				)
 	return true

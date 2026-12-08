@@ -10,8 +10,6 @@ const GameFixture = preload("res://tests/unit/test_driver.gd")
 const CODE = Types.Code
 
 
-
-
 func _key() -> PackedByteArray:
 	var key: PackedByteArray = PackedByteArray()
 	key.resize(32)
@@ -23,6 +21,7 @@ func _key() -> PackedByteArray:
 func _digest(config: Variant = null) -> PackedByteArray:
 	var agreed: Variant = config if config != null else Fixture.new()._config()
 	return Stream.configuration_digest(agreed, "seed-1", "rules-1")
+
 
 func cases() -> PackedStringArray:
 	return PackedStringArray(["retained_publication", "clean_end", "lifetime_and_busy"])

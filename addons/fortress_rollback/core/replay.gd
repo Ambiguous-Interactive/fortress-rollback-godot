@@ -1,8 +1,6 @@
 class_name FortressReplay
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 ## Confirmed inputs for frames 0..frame_count() - 1, with optional 16-byte state checksums.
 ## Frame F's checksum covers the state before input F; optional v6 terminal evidence covers boundary frame_count().
 ## Sessions record; FortressReplayPlayer plays back.
@@ -10,7 +8,12 @@ extends RefCounted
 ## and player statuses independently of the state checksums.
 ## Load a file with FortressReplay.new().decode(bytes). The layout is in docs/integration.md.
 
-enum DecodeCode { OK, MALFORMED, UNSUPPORTED_VERSION, TOO_LARGE }
+enum DecodeCode {
+	OK,
+	MALFORMED,
+	UNSUPPORTED_VERSION,
+	TOO_LARGE,
+}
 
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
@@ -74,11 +77,8 @@ func is_valid() -> bool:
 		if not valid_text(text):
 			return false
 	if (
-		_inputs.size() != _frames * _players * _width
-		or _statuses.size() != _frames * _players
-		or _flags.size() != _frames
-		or _checksums.size() != _frames * CHECKSUM_BYTES
-		or _digests.size() > _frames * DIGEST_BYTES
+		_inputs.size() != _frames * _players * _width or _statuses.size() != _frames * _players or _flags.size() != _frames
+		or _checksums.size() != _frames * CHECKSUM_BYTES or _digests.size() > _frames * DIGEST_BYTES
 	):
 		return false
 	if _format_version == TERMINAL_VERSION:
@@ -271,11 +271,8 @@ func matches_config(config: RefCounted) -> bool:
 	if config == null or not is_instance_of(config, load("res://addons/fortress_rollback/core/config.gd")) or _text.size() != TEXT_FIELDS:
 		return false
 	return (
-		_players == config.player_count
-		and _width == config.input_width
-		and _neutral == config.neutral_input
-		and _text[3] == config.diagnostic_seed
-		and _text[4] == config.diagnostic_version
+		_players == config.player_count and _width == config.input_width and _neutral == config.neutral_input
+		and _text[3] == config.diagnostic_seed and _text[4] == config.diagnostic_version
 	)
 
 

@@ -9,7 +9,7 @@ func _ready() -> void:
 	var engine: Dictionary = Engine.get_version_info()
 	var profile: String = Driver.Native.installed_profile()
 	var passed: bool = OS.has_feature("web") and not profile.is_empty() and scenarios.run(PackedInt32Array([2, 8]))
-	print("FORTRESS_NATIVE_SYNC " + JSON.stringify({
-		"passed": passed, "engine": engine["string"], "commit": engine["hash"], "profile": profile,
-		"runs": scenarios.runs, "controls": scenarios.controls,
-	}))
+	print(
+		"FORTRESS_NATIVE_SYNC "
+		+ JSON.stringify({ "passed": passed, "engine": engine["string"], "commit": engine["hash"], "profile": profile, "runs": scenarios.runs, "controls": scenarios.controls })
+	)

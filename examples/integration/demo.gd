@@ -33,6 +33,7 @@ class DemoEffects:
 	var recent_ids: PackedInt64Array = PackedInt64Array()
 	var total_count: int = 0
 
+
 	func play(id: int) -> void:
 		total_count += 1
 		recent_ids.append(id)
@@ -43,6 +44,7 @@ class DemoEffects:
 class DemoGame:
 	extends Game
 	var loads: int = 0
+
 
 	func load_state(saved_frame: int, reader: Reader) -> bool:
 		var loaded: bool = super.load_state(saved_frame, reader)
@@ -56,6 +58,7 @@ class RemoteInput:
 	var frame: int
 	var due_tick: int
 	var buttons: int
+
 
 	func _init(input_frame: int, delivery_tick: int, input_buttons: int) -> void:
 		frame = input_frame

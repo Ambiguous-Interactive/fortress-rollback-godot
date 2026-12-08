@@ -18,10 +18,12 @@ class RecoveryGame:
 	var reentry_codes: PackedInt32Array = PackedInt32Array()
 	var fail_simulation: bool = false
 
+
 	func _record(kind: String, frame: int, inputs: Array[Dictionary]) -> void:
 		super._record(kind, frame, inputs)
 		if peer_ref != null:
 			reentry_codes.append(peer_ref.get_ref().recover(4000).code)
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		return false if fail_simulation else super.simulate_frame(frame, inputs)
@@ -52,7 +54,7 @@ func _final_mesh(context: RefCounted) -> void:
 		for frame: int in range(3):
 			var rows: Array[Dictionary] = []
 			for player: int in range(count):
-				rows.append({"player": player, "bytes": fixture._sample(player, frame).hex_encode(), "status": "confirmed"})
+				rows.append({ "player": player, "bytes": fixture._sample(player, frame).hex_encode(), "status": "confirmed" })
 			context.equal(expected.advance(rows), "", "independent final actual history")
 		for index: int in range(count):
 			mesh.games[index].requests.clear()
@@ -105,7 +107,10 @@ func _terminal_limits(context: RefCounted) -> void:
 			var receipts: PackedInt64Array = peer._core.received_frames()
 			var endpoints: Dictionary = peer.network_status().peers
 			var notices: Array[int] = []
-			peer.step_completed.connect(func(code: int, _before: int, _after: int) -> void: notices.append(code))
+			peer.step_completed.connect(
+				func(code: int, _before: int, _after: int) -> void:
+					notices.append(code),
+			)
 			var empty: Array[Driver.LocalInput] = []
 			var result: Driver.StepResult = peer.recover(1) if operation == "recover" else peer.step(1, fixture._inputs(mesh, 0) if operation == "complete" else empty)
 			context.equal(result.code, Types.Code.FRAME_EXHAUSTED, "peer terminal limit precedes " + operation)
@@ -156,7 +161,10 @@ func _callbacks(context: RefCounted) -> void:
 		game.fail_simulation = failure
 		var notices: Array[int] = []
 		var owner_ref: WeakRef = weakref(peer)
-		peer.step_completed.connect(func(code: int, before: int, after: int) -> void: notices.append_array([code, before, after, owner_ref.get_ref().recover(4000).code]))
+		peer.step_completed.connect(
+			func(code: int, before: int, after: int) -> void:
+				notices.append_array([code, before, after, owner_ref.get_ref().recover(4000).code]),
+		)
 		var expected: int = Types.Code.CALLBACK_FAILED if failure else Types.Code.OK
 		context.equal(peer.recover(4000).code, expected, "network recovery reports callback outcome")
 		context.equal(notices, [expected, 3, 3, Types.Code.BUSY], "one final guarded network notification")

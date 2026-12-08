@@ -134,7 +134,7 @@ func _pending_drop_holds_gossip_confirmation(context: RefCounted) -> void:
 			context.equal(pending_row.read(player).status, before.read(player).status, "the pending barrier preserves each confirmed status")
 	for turn: int in range(8):
 		_deliver(context, mesh, _without_peer(_drain(mesh), 2))
-	context.equal(mesh.cuts, {0: 8, 1: 8}, "the real certificate raises the cut through every retained target input")
+	context.equal(mesh.cuts, { 0: 8, 1: 8 }, "the real certificate raises the cut through every retained target input")
 	context.equal(proposer.status().confirmed_frame, 6, "the same receipts advance confirmation after the certificate commits")
 
 
@@ -162,14 +162,18 @@ func _last_survivor_receipts(context: RefCounted) -> void:
 			var row: Array[Dictionary] = []
 			for player: int in range(2):
 				var actual_frame: int = mini(frame, cut) if player == 1 else frame
-				row.append({"player": player, "bytes": _sample(player, actual_frame).hex_encode(), "status": "disconnected" if player == 1 and frame > cut else "confirmed"})
+				row.append({ "player": player, "bytes": _sample(player, actual_frame).hex_encode(), "status": "disconnected" if player == 1 and frame > cut else "confirmed" })
 			context.equal(expected.game.advance(row).is_empty(), true, "independently apply original samples and the last actual frozen value")
 			context.equal(_state_at(mesh.games[0], frame), expected.game.bytes().hex_encode(), "every continuing canonical state preserves the accepted original prefix")
 			var recorded: Types.FrameInputs = mesh.peers[0].replay().inputs(frame)
 			context.equal(recorded != null, true, "the corrected confirmed prefix remains replayable")
 			if recorded != null:
 				context.equal(recorded.read(1).bytes, _sample(1, mini(frame, cut)), "replay retains target actual bytes through the final receipt")
-				context.equal(recorded.read(1).status, Queue.Status.DISCONNECTED if frame > cut else Queue.Status.CONFIRMED, "replay disconnect begins strictly after the last actual receipt")
+				context.equal(
+					recorded.read(1).status,
+					Queue.Status.DISCONNECTED if frame > cut else Queue.Status.CONFIRMED,
+					"replay disconnect begins strictly after the last actual receipt",
+				)
 
 
 # Value: protects=certificates match retained cut bytes; fails_when=coordinator backfill replaces the local value before certification;
@@ -317,11 +321,11 @@ func _deliver(context: RefCounted, mesh: Dictionary, packets: Array[Dictionary],
 				backfill.message.bytes = value
 				var encoded: T.Result = Codec.encode(backfill.message, _limits(mesh.count))
 				context.equal(encoded.code, T.Code.OK, "the coordinator's backfill is a valid bounded packet")
-				accepted.append({"from": 0, "to": 1, "bytes": encoded.bytes})
+				accepted.append({ "from": 0, "to": 1, "bytes": encoded.bytes })
 				decoded.message.cut_digest = mesh.peers[0]._drops._digest(value)
 				encoded = Codec.encode(decoded.message, _limits(mesh.count))
 				context.equal(encoded.code, T.Code.OK, "the final candidate names the injected value's actual digest")
-				accepted.append({"from": 0, "to": 1, "bytes": encoded.bytes})
+				accepted.append({ "from": 0, "to": 1, "bytes": encoded.bytes })
 				_backfill_injected += 1
 				continue
 		if _drop_target_after >= 0 and packet.from == 2 and packet.to == 1 and decoded.code == T.Code.OK and decoded.message.kind == T.Kind.INPUT:

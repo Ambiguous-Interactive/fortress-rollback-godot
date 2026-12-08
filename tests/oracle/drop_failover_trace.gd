@@ -2,6 +2,7 @@ extends SceneTree
 
 const Context = preload("res://tests/runner/test_context.gd")
 
+
 class Fixture:
 	extends "res://tests/unit/test_peer_drop_barrier.gd"
 
@@ -9,11 +10,13 @@ class Fixture:
 	const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 	var schedule: Dictionary
 
+
 	func _sample(player: int, frame: int) -> PackedByteArray:
 		var sample: PackedByteArray = PackedByteArray()
 		for index: int in range(4):
 			sample.append((frame * 11 + player * 7 + index) % 251)
 		return sample
+
 
 	func run(context: RefCounted, shared_schedule: Dictionary) -> Dictionary:
 		schedule = shared_schedule
@@ -32,16 +35,16 @@ class Fixture:
 		var starting: Array[Dictionary] = []
 		for peer_index: int in range(5):
 			starting.append(_snapshot(context, mesh, peer_index, expectation))
-		var bank: Dictionary = {}
+		var bank: Dictionary = { }
 		var emissions: Array[Dictionary] = []
 		var receipts: Array[Dictionary] = []
 		var withheld_ready: Array[int] = []
 		var barriers: Array[Dictionary] = []
-		var terminal: Dictionary = {}
+		var terminal: Dictionary = { }
 		var drops: Array[Dictionary] = []
 		var failures: Array[Dictionary] = []
 		var before_cut: Array[Dictionary] = []
-		var transport: Dictionary = {"scheduled": 0, "delivered": 0, "discard_emit": 0, "discard_delivery": 0}
+		var transport: Dictionary = { "scheduled": 0, "delivered": 0, "discard_emit": 0, "discard_delivery": 0 }
 		for tick: int in range(0, int(schedule.through_us) + int(schedule.tick_us), int(schedule.tick_us)):
 			mesh.now = base_us + tick
 			if tick == int(schedule.coordinator_silence_us):
@@ -67,18 +70,18 @@ class Fixture:
 					var result: int = peer.poll(mesh.now)
 					context.equal(result in [I.Code.OK, I.Code.TERMINATED], true, "poll surviving peer")
 					if result == I.Code.TERMINATED:
-						terminal[peer_index] = {"at_us": tick, "reason": peer.status().reason}
+						terminal[peer_index] = { "at_us": tick, "reason": peer.status().reason }
 			for peer_index: int in range(4):
 				var peer: Peer = mesh.peers[peer_index]
 				for event: Dictionary in peer.drain_events():
 					if event.kind == "peer_dropped":
-						drops.append({"at_us": tick, "peer": peer_index, "target": event.peer[0] - 1, "cut": event.frame})
+						drops.append({ "at_us": tick, "peer": peer_index, "target": event.peer[0] - 1, "cut": event.frame })
 					elif event.kind == "peer_drop_unconfirmed":
-						failures.append({"at_us": tick, "peer": peer_index, "target": event.peer[0] - 1, "reason": event.reason})
+						failures.append({ "at_us": tick, "peer": peer_index, "target": event.peer[0] - 1, "reason": event.reason })
 				peer.drain_transitions()
 				for packet: Peer.Packet in peer.drain_outbox():
 					var target: int = packet.to[0] - 1
-					var transit: Dictionary = {"from": peer_index, "to": target, "bytes": packet.bytes}
+					var transit: Dictionary = { "from": peer_index, "to": target, "bytes": packet.bytes }
 					var decoded: T.Result = Codec.decode(packet.bytes, _limits(5))
 					if decoded.code == T.Code.OK and decoded.message.kind == T.Kind.DROP_BARRIER:
 						var control: Dictionary = _control(decoded.message, peer_index, target, tick, emissions.size(), packet.bytes)
@@ -97,7 +100,7 @@ class Fixture:
 					transport.scheduled += 1
 			var latest: Array[Dictionary] = _barriers(mesh, base_us)
 			if not latest.is_empty() and (barriers.is_empty() or barriers[-1].barriers != latest):
-				barriers.append({"at_us": tick, "barriers": latest})
+				barriers.append({ "at_us": tick, "barriers": latest })
 		var ending: Array[Dictionary] = []
 		for peer_index: int in range(1, 4):
 			var snapshot: Dictionary = _snapshot(context, mesh, peer_index, expectation)
@@ -107,28 +110,56 @@ class Fixture:
 
 		return {
 			"schedule": schedule,
-			"starting": starting, "ending": ending, "before_cut": before_cut, "barriers": barriers, "emissions": emissions,
-			"receipts": receipts, "withheld_ready": withheld_ready, "transport": transport, "terminal": terminal, "drops": drops, "failures": failures,
+			"starting": starting,
+			"ending": ending,
+			"before_cut": before_cut,
+			"barriers": barriers,
+			"emissions": emissions,
+			"receipts": receipts,
+			"withheld_ready": withheld_ready,
+			"transport": transport,
+			"terminal": terminal,
+			"drops": drops,
+			"failures": failures,
 		}
+
 
 	func _live(peer: int, now: int) -> bool:
 		return (peer != int(schedule.target) or now < int(schedule.target_silence_us)) \
-			and (peer != int(schedule.coordinator) or now < int(schedule.coordinator_silence_us))
+				and (peer != int(schedule.coordinator) or now < int(schedule.coordinator_silence_us))
+
 
 	func _route_open(sender: int, recipient: int, now: int) -> bool:
 		return _live(sender, now) and _live(recipient, now)
 
+
 	func _hold_ready(control: Dictionary, now: int) -> bool:
-		return now < int(schedule.coordinator_silence_us) and control.to == int(schedule.coordinator) and control.from in [1, 2, 3] \
-			and control.phase == Backfill.Drop.Phase.REPORT and control.stage == Backfill.Drop.Stage.READY
+		return (
+			now < int(schedule.coordinator_silence_us) and control.to == int(schedule.coordinator) and control.from in [1, 2, 3] \
+					and control.phase == Backfill.Drop.Phase.REPORT
+			and control.stage == Backfill.Drop.Stage.READY
+		)
+
 
 	func _control(message: T.Message, sender: int, recipient: int, now: int, ordinal: int, bytes: PackedByteArray) -> Dictionary:
 		return {
-			"ordinal": ordinal, "emitted_at_us": now, "from": sender, "to": recipient, "phase": message.phase, "stage": message.stage,
-			"operation": str(message.operation), "coordinator": message.coordinator, "coordinator_generation": message.coordinator_generation,
-			"sender_id": _id(sender).hex_encode(), "recipient_id": _id(recipient).hex_encode(),
-			"target_set_digest": str(message.target_set_digest), "cut": message.cut, "cut_digest": str(message.cut_digest), "bytes": bytes.hex_encode(),
+			"ordinal": ordinal,
+			"emitted_at_us": now,
+			"from": sender,
+			"to": recipient,
+			"phase": message.phase,
+			"stage": message.stage,
+			"operation": str(message.operation),
+			"coordinator": message.coordinator,
+			"coordinator_generation": message.coordinator_generation,
+			"sender_id": _id(sender).hex_encode(),
+			"recipient_id": _id(recipient).hex_encode(),
+			"target_set_digest": str(message.target_set_digest),
+			"cut": message.cut,
+			"cut_digest": str(message.cut_digest),
+			"bytes": bytes.hex_encode(),
 		}
+
 
 	func _barriers(mesh: Dictionary, base_us: int) -> Array[Dictionary]:
 		var result: Array[Dictionary] = []
@@ -136,13 +167,25 @@ class Fixture:
 			var peer: Peer = mesh.peers[peer_index]
 			var barrier: Backfill.Drop.Barrier = peer._drops.barrier(_id(4).hex_encode())
 			if barrier != null:
-				result.append({"peer": peer_index, "state": barrier.state, "cut": barrier.cut, "started_at_us": barrier.started_us - base_us,
-					"operation": str(barrier.operation), "coordinator": barrier.coordinator, "coordinator_generation": barrier.coordinator_generation, "receipts": barrier.receipts.size(),
-					"certificates": barrier.certificates.size(), "adopted": barrier.adopted})
+				result.append(
+					{
+						"peer": peer_index,
+						"state": barrier.state,
+						"cut": barrier.cut,
+						"started_at_us": barrier.started_us - base_us,
+						"operation": str(barrier.operation),
+						"coordinator": barrier.coordinator,
+						"coordinator_generation": barrier.coordinator_generation,
+						"receipts": barrier.receipts.size(),
+						"certificates": barrier.certificates.size(),
+						"adopted": barrier.adopted,
+					}
+				)
 		return result
 
+
 	func _expected_prefix() -> Dictionary:
-		var result: Dictionary = {}
+		var result: Dictionary = { }
 		var sums: PackedInt64Array = PackedInt64Array([0, 0, 0, 0, 0])
 		for frame: int in range(5):
 			var inputs: Array[String] = []
@@ -155,8 +198,9 @@ class Fixture:
 				for value: int in sample:
 					sums[slot] += value
 				bytes.encode_s64(8 * (slot + 1), sums[slot])
-			result[frame] = {"inputs": inputs, "bytes": bytes.hex_encode()}
+			result[frame] = { "inputs": inputs, "bytes": bytes.hex_encode() }
 		return result
+
 
 	func _snapshot(context: RefCounted, mesh: Dictionary, peer_index: int, expectation: Dictionary) -> Dictionary:
 		var peer: Peer = mesh.peers[peer_index]
@@ -175,10 +219,16 @@ class Fixture:
 			context.equal(original, expectation[frame].inputs, "original five-slot sample row")
 			var state: PackedByteArray = game.states.get(frame, PackedByteArray())
 			context.equal(state.hex_encode(), expectation[frame].bytes, "independent canonical bytes")
-			rows.append({"frame": frame, "inputs": original, "bytes": state.hex_encode()})
+			rows.append({ "frame": frame, "inputs": original, "bytes": state.hex_encode() })
 		var game_bytes: String = game.bytes().hex_encode()
-		return {"peer": peer_index, "rows": rows, "game_bytes": game_bytes, "frame": peer.status().current_frame,
-			"confirmed": peer.status().confirmed_frame, "frozen_frame": peer._core.frozen_frame(4)}
+		return {
+			"peer": peer_index,
+			"rows": rows,
+			"game_bytes": game_bytes,
+			"frame": peer.status().current_frame,
+			"confirmed": peer.status().confirmed_frame,
+			"frozen_frame": peer._core.frozen_frame(4),
+		}
 
 
 func _initialize() -> void:
@@ -193,7 +243,7 @@ func _initialize() -> void:
 		push_error("expected a JSON schedule object")
 		quit(2)
 		return
-	var schedule: Dictionary = {}
+	var schedule: Dictionary = { }
 	for key: String in parsed:
 		var value: Variant = parsed[key]
 		if not (value is int or value is float) or value != int(value):

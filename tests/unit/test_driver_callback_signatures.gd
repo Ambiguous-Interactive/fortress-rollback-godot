@@ -14,8 +14,10 @@ class ShortSave:
 	func save_state(_frame: int) -> Driver.SaveResult:
 		return Driver.SaveResult.new(false)
 
+
 	func load_state(_frame: int, _reader: RefCounted) -> bool:
 		return false
+
 
 	func simulate_frame(_frame: int, _inputs: RefCounted) -> bool:
 		return false
@@ -27,8 +29,10 @@ class LongLoad:
 	func save_state(_frame: int, _writer: RefCounted) -> Driver.SaveResult:
 		return Driver.SaveResult.new(false)
 
+
 	func load_state(_frame: int, _reader: RefCounted, _required: int) -> bool:
 		return false
+
 
 	func simulate_frame(_frame: int, _inputs: RefCounted) -> bool:
 		return false
@@ -40,8 +44,10 @@ class ShortSimulation:
 	func save_state(_frame: int, _writer: RefCounted) -> Driver.SaveResult:
 		return Driver.SaveResult.new(false)
 
+
 	func load_state(_frame: int, _reader: RefCounted) -> bool:
 		return false
+
 
 	func simulate_frame() -> bool:
 		return false
@@ -51,11 +57,14 @@ class OptionalArguments:
 	extends RefCounted
 	var game: RefCounted = Fixture.Game.new()
 
+
 	func save_state(frame: int, writer: RefCounted, _optional: int = 0) -> Driver.SaveResult:
 		return game.save_state(frame, writer)
 
+
 	func load_state(frame: int = 0, reader: RefCounted = null) -> bool:
 		return game.load_state(frame, reader)
+
 
 	func simulate_frame(frame: int, inputs: RefCounted, _optional: bool = false) -> bool:
 		return game.simulate_frame(frame, inputs)
@@ -65,11 +74,14 @@ class BroadArguments:
 	extends RefCounted
 	var game: RefCounted = Fixture.Game.new()
 
+
 	func save_state(frame: float, writer: Object) -> Driver.SaveResult:
 		return game.save_state(int(frame), writer)
 
+
 	func load_state(frame: float, reader: Object) -> bool:
 		return game.load_state(int(frame), reader)
+
 
 	# Variant deliberately covers untyped application arguments accepted by the driver.
 	func simulate_frame(frame: Variant, inputs: Variant) -> bool:
@@ -82,8 +94,10 @@ class WrongFrame:
 	func save_state(_frame: String, _writer: RefCounted) -> Driver.SaveResult:
 		return Driver.SaveResult.new(false)
 
+
 	func load_state(_frame: int, _reader: RefCounted) -> bool:
 		return false
+
 
 	func simulate_frame(_frame: int, _inputs: RefCounted) -> bool:
 		return false
@@ -95,8 +109,10 @@ class WrongWriter:
 	func save_state(_frame: int, _writer: int) -> Driver.SaveResult:
 		return Driver.SaveResult.new(false)
 
+
 	func load_state(_frame: int, _reader: RefCounted) -> bool:
 		return false
+
 
 	func simulate_frame(_frame: int, _inputs: RefCounted) -> bool:
 		return false
@@ -108,8 +124,10 @@ class WrongReader:
 	func save_state(_frame: int, _writer: RefCounted) -> Driver.SaveResult:
 		return Driver.SaveResult.new(false)
 
+
 	func load_state(_frame: int, _reader: Node) -> bool:
 		return false
+
 
 	func simulate_frame(_frame: int, _inputs: RefCounted) -> bool:
 		return false
@@ -121,8 +139,10 @@ class WrongInputs:
 	func save_state(_frame: int, _writer: RefCounted) -> Driver.SaveResult:
 		return Driver.SaveResult.new(false)
 
+
 	func load_state(_frame: int, _reader: RefCounted) -> bool:
 		return false
+
 
 	func simulate_frame(_frame: int, _inputs: PackedByteArray) -> bool:
 		return false

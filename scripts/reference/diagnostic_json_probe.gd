@@ -47,7 +47,7 @@ func _initialize() -> void:
 		var node: Node2D = Scene.new()
 		node.controller.game_match.peer._core = session
 		node.controller.game_match.peer._config = config
-		node.controller.game_match.peer._diagnostic_failure = {"reason": metadata[index], "nested": [{metadata[index]: metadata[index]}]}
+		node.controller.game_match.peer._diagnostic_failure = { "reason": metadata[index], "nested": [{ metadata[index]: metadata[index] }] }
 		var bytes: PackedByteArray = node.diagnostic_report_bytes()
 		var compact: PackedByteArray = Trace.to_json(node.diagnostic_report(), false).to_utf8_buffer()
 		node.free()

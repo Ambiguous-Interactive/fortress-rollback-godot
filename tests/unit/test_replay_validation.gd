@@ -16,6 +16,7 @@ class CallbackGame:
 	var owner: WeakRef
 	var reentry_codes: Array[int] = []
 
+
 	func save_state(frame: int, writer: Writer) -> Driver.SaveResult:
 		reentry_codes.append(owner.get_ref().begin_validate_current_frame().code)
 		return super.save_state(frame, writer)

@@ -18,6 +18,7 @@ class WideGame:
 	var players: int
 	var width: int
 
+
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		if inputs.size().value != players:
 			return false
@@ -33,6 +34,7 @@ class WideGame:
 class FailureGame:
 	extends Fixture.Game
 	var retained_writer: RefCounted
+
 
 	func save_state(frame: int, writer: RefCounted) -> Driver.SaveResult:
 		retained_writer = writer
@@ -56,7 +58,7 @@ func cases() -> PackedStringArray:
 			"shapes",
 			"retained_row",
 			"delay_bounds",
-			"mesh_mutators"
+			"mesh_mutators",
 		]
 	)
 
@@ -386,9 +388,7 @@ func _shapes(context: RefCounted) -> void:
 
 # Value: protects=advice-driven clean end; fails_when=final empty advice hides lifecycle completion; why_new=direct step end bypasses advice; seam=none
 func _clean_end_advice(context: RefCounted) -> void:
-	for scenario: Dictionary in [
-		{"rows": [], "delay": 0, "frames": 0}, {"rows": [0], "delay": 0, "frames": 1}, {"rows": [0, 1, 2], "delay": 2, "frames": 3}
-	]:
+	for scenario: Dictionary in [{ "rows": [], "delay": 0, "frames": 0 }, { "rows": [0], "delay": 0, "frames": 1 }, { "rows": [0, 1, 2], "delay": 2, "frames": 3 }]:
 		var session: RefCounted = _spectator(context)
 		var game: RefCounted = Fixture.Game.new()
 		var driver: RefCounted = Driver.new(session, game)
@@ -533,11 +533,13 @@ func _failure_observation(context: RefCounted, expert: bool, kind: int) -> Dicti
 	context.equal(events.size(), 4, "startup, synchronization, host ending and one terminal notification")
 	if events.size() == 4:
 		context.equal(
-			events[3], [Spectator.EventKind.TERMINATED, prefix, Types.Code.TERMINATED if kind < 0 else Types.Code.CALLBACK_FAILED], "terminal event matches committed lifecycle"
+			events[3],
+			[Spectator.EventKind.TERMINATED, prefix, Types.Code.TERMINATED if kind < 0 else Types.Code.CALLBACK_FAILED],
+			"terminal event matches committed lifecycle",
 		)
 	context.equal(viewer.drain_events().is_empty(), true, "terminal notification is delivered once")
 	context.equal(viewer.replay().to_bytes(), replay, "terminal retries preserve exact portable prefix")
-	return {"value": game.value, "trace": game.trace, "events": events, "replay": replay, "frame": prefix}
+	return { "value": game.value, "trace": game.trace, "events": events, "replay": replay, "frame": prefix }
 
 
 func _failure_step(viewer: RefCounted, driver: Driver, game: FailureGame, expert: bool, now: int, events: Array) -> int:

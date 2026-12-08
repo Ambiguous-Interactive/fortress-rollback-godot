@@ -66,7 +66,9 @@ def sources():
 
 
 def source_dictionary(contents, name):
-    match = re.search(rb'^const ' + re.escape(name.encode()) + rb': Dictionary = (\{\n.*?^\})$', contents, re.MULTILINE | re.DOTALL)
+    # The formatter keeps a dictionary on one line when it fits and gives each entry a line when it does not.
+    literal = rb'(\{[^\n]*\}|\{\n.*?^\})$'
+    match = re.search(rb'^const ' + re.escape(name.encode()) + rb': Dictionary = ' + literal, contents, re.MULTILINE | re.DOTALL)
     if not match:
         raise ValueError(f'expected a literal native {name} dictionary')
     return literal_eval(match[1].decode('utf-8'))

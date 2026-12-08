@@ -13,7 +13,7 @@ const PREFIX: String = "FORTRESS_ORACLE_SESSION_RESULT "
 
 var _session: RefCounted
 var _game: RefCounted
-var _trace: Dictionary = {}
+var _trace: Dictionary = { }
 var _error: String = ""
 
 
@@ -64,7 +64,7 @@ func _initialize() -> void:
 		"upstream_revision": source["upstream_revision"],
 		"scenario": scenario,
 		"operations": operations,
-		"final_state": {"frame": _game.frame, "bytes": _game.bytes().hex_encode(), "checksum": _game.checksum()},
+		"final_state": { "frame": _game.frame, "bytes": _game.bytes().hex_encode(), "checksum": _game.checksum() },
 	}
 	_finish("")
 
@@ -72,15 +72,12 @@ func _initialize() -> void:
 # Both engines parse JSON numbers as floats, but stringify their integral values
 # differently. Rebuild validated scenario fields in the format's integer domain.
 func _canonical_scenario(source: Dictionary) -> Dictionary:
-	var scenario: Dictionary = {
-		"upstream_revision": source["upstream_revision"],
-		"operations": [],
-	}
+	var scenario: Dictionary = { "upstream_revision": source["upstream_revision"], "operations": [] }
 	for field: String in ["format", "players", "input_width", "check_distance", "input_delay"]:
 		scenario[field] = int(source[field])
 	var operations: Array[Dictionary] = []
 	for source_operation: Dictionary in source["operations"]:
-		var operation: Dictionary = {"kind": source_operation["kind"]}
+		var operation: Dictionary = { "kind": source_operation["kind"] }
 		if source_operation["kind"] == "input":
 			operation["player"] = int(source_operation["player"])
 			operation["bytes"] = source_operation["bytes"]
@@ -159,7 +156,7 @@ func _consume(batch: RefCounted, requests: Array[Dictionary]) -> int:
 						if input.code != Types.Code.OK or input.status not in [Queue.Status.CONFIRMED, Queue.Status.PREDICTED]:
 							error = "invalid input view or status"
 							break
-						inputs.append({"player": player, "bytes": input.bytes.hex_encode(), "status": "confirmed" if input.status == Queue.Status.CONFIRMED else "predicted"})
+						inputs.append({ "player": player, "bytes": input.bytes.hex_encode(), "status": "confirmed" if input.status == Queue.Status.CONFIRMED else "predicted" })
 					if error.is_empty():
 						error = _game.advance(inputs)
 			_:
@@ -168,7 +165,7 @@ func _consume(batch: RefCounted, requests: Array[Dictionary]) -> int:
 		if not error.is_empty() or completion.code != Types.Code.OK:
 			_error = "request %d: %s (completion %s)" % [requests.size(), error, Types.Code.find_key(completion.code)]
 			return completion.code
-		requests.append({"kind": kind, "frame": frame, "state_bytes": _game.bytes().hex_encode(), "checksum": _game.checksum(), "inputs": inputs})
+		requests.append({ "kind": kind, "frame": frame, "state_bytes": _game.bytes().hex_encode(), "checksum": _game.checksum(), "inputs": inputs })
 		request = batch.next_request()
 	return Types.Code.OK
 

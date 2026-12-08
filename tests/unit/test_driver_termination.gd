@@ -17,6 +17,7 @@ class StoppingGame:
 	var retained_view: RefCounted
 	var codes: PackedInt32Array = PackedInt32Array()
 
+
 	func _stop(kind: int, frame: int, view: RefCounted) -> bool:
 		if kind != stop_kind:
 			return false
@@ -31,17 +32,20 @@ class StoppingGame:
 		codes.append(target.set_input_delay(0, 1).code)
 		return true
 
+
 	func save_state(frame: int, writer: RefCounted) -> Driver.SaveResult:
 		if _stop(Types.Kind.SAVE, frame, writer):
 			trace.append("stop_save:%d" % frame)
 			return Driver.SaveResult.new(true, _checksum_bytes())
 		return super.save_state(frame, writer)
 
+
 	func load_state(frame: int, reader: RefCounted) -> bool:
 		if _stop(Types.Kind.LOAD, frame, reader):
 			trace.append("stop_load:%d" % frame)
 			return true
 		return super.load_state(frame, reader)
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		if _stop(Types.Kind.ADVANCE, frame, inputs):
@@ -68,7 +72,10 @@ func _preconfiguration(context: RefCounted) -> void:
 	var driver: Driver = Driver.new()
 	var game: Fixture.Game = Fixture.Game.new()
 	var notices: Array[Vector3i] = []
-	driver.step_completed.connect(func(code: int, before: int, after: int) -> void: notices.append(Vector3i(code, before, after)))
+	driver.step_completed.connect(
+		func(code: int, before: int, after: int) -> void:
+			notices.append(Vector3i(code, before, after)),
+	)
 	context.equal(driver.configure(session, game), Types.Code.OK, "driver may attach before session configuration")
 	context.equal(session.status().confirmed_frame, -1, "no confirmed input before session configuration")
 	context.equal(driver.status().confirmed_frame, -1, "attached driver reports no confirmed input")
@@ -168,7 +175,7 @@ func _completion_handler(context: RefCounted) -> void:
 			notices.append(code)
 			var target: RefCounted = owner.get_ref()
 			target.terminate()
-			codes.append(target.set_input_delay(0, 1).code)
+			codes.append(target.set_input_delay(0, 1).code),
 	)
 	var completed: RefCounted = driver.step(0, Fixture.new()._samples(0))
 	context.equal(completed.code, Types.Code.OK, "cancellation after completion keeps successful step outcome")
@@ -201,9 +208,12 @@ func _shared_session_handlers(context: RefCounted) -> void:
 					config.max_snapshot_bytes = 8
 					config.storage_budget_bytes = config.required_storage_bytes()
 					codes.append(session.configure(config))
-				frames.append(after)
+				frames.append(after),
 		)
-		driver.step_completed.connect(func(_code: int, _before: int, _after: int) -> void: frames.append(session.status().current_frame))
+		driver.step_completed.connect(
+			func(_code: int, _before: int, _after: int) -> void:
+				frames.append(session.status().current_frame),
+		)
 		var completed: RefCounted = driver.step(0, Fixture.new()._samples(0))
 		context.equal(codes, [Types.Code.BUSY], "shared session rejects completion-handler mutation: " + attempt)
 		context.equal(frames, [1, 1], "later handler sees the same committed game frame: " + attempt)
@@ -238,7 +248,7 @@ func _expert_handler_mutations(context: RefCounted) -> void:
 					session.freeze_player_with_value(1, 0, PackedByteArray([1])),
 				]
 				for code: int in codes:
-					context.equal(code, Types.Code.BUSY, "expert mutation remains guarded through notification and cancellation")
+					context.equal(code, Types.Code.BUSY, "expert mutation remains guarded through notification and cancellation"),
 	)
 	var completed: RefCounted = driver.step(0, Fixture.new()._samples(0))
 	context.equal(completed.reason, Types.Code.DESYNC, "expert cancellation keeps first terminal cause")
@@ -260,7 +270,7 @@ func _shared_driver_configuration(context: RefCounted) -> void:
 				codes.append(alternate_ref.get_ref().configure(target, game))
 				if not source_is_shared:
 					var unattached: RefCounted = Driver.new()
-					context.equal(unattached.configure(session, game), Types.Code.BUSY, "new facade cannot attach during notification")
+					context.equal(unattached.configure(session, game), Types.Code.BUSY, "new facade cannot attach during notification"),
 		)
 		context.equal(driver.step(0, Fixture.new()._samples(0)).code, Types.Code.OK, "configuration guard control advances")
 		context.equal(codes, [Types.Code.BUSY], "source and target session notification guards protect facade configuration")
@@ -272,7 +282,10 @@ func _notification_checksums(context: RefCounted) -> void:
 	var session: RefCounted = Fixture.new()._session()
 	var driver: RefCounted = Driver.new(session, Fixture.Game.new())
 	var published: Array[Dictionary] = []
-	driver.step_completed.connect(func(_code: int, _before: int, _after: int) -> void: published.assign(session.confirmed_checksums(true)))
+	driver.step_completed.connect(
+		func(_code: int, _before: int, _after: int) -> void:
+			published.assign(session.confirmed_checksums(true)),
+	)
 	context.equal(driver.step(0, Fixture.new()._samples(0)).code, Types.Code.OK, "checksum notification control advances")
 	context.equal(published.size(), 1, "completed checksum remains readable during notification")
 	context.equal(published, session.confirmed_checksums(true), "notification checksum export equals post-notification export")

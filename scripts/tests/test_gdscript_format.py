@@ -76,17 +76,36 @@ class GDScriptFormatTest(unittest.TestCase):
         self.assertEqual(gdscript_format.selected(self.root, staged=True), ["a.gd", "nested/b.gd", "new.gd"])
         requested = [str(self.root / "a.gd"), str(self.root / sorted(gdscript_format.EXCLUDED)[0])]
         self.assertEqual(gdscript_format.selected(self.root, requested=requested), ["a.gd"])
+        git(self.root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "staged")
+        (self.root / "link.gd").symlink_to("a.gd")
+        git(self.root, "add", "link.gd")
+        git(self.root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "link")
+        (self.root / "link.gd").unlink()
+        self.write("link.gd", "extends Node\n")
+        git(self.root, "add", "link.gd")
+        self.assertEqual(gdscript_format.selected(self.root, staged=True), ["link.gd"])
+        self.write(".editorconfig", "root = true\n")
+        git(self.root, "add", ".editorconfig")
+        self.assertEqual(gdscript_format.selected(self.root, staged=True), ["-v.gd", "a.gd", "link.gd", "nested/b.gd", "new.gd"])
 
-    def run_main(self, *arguments: str, **fake_environment: str) -> tuple[int, list[list[str]], str]:
+    def run_main(self, *arguments: str, downloaded: bool = True, **fake_environment: str) -> tuple[int, list[list[str]], str]:
         fake = self.root / "fake-formatter"
         fake.write_text(FAKE, encoding="utf-8")
         fake.chmod(0o755)
         log = self.root / "fake.log"
         log.write_text("", encoding="utf-8")
         stderr = io.StringIO()
-        with mock.patch.object(gdscript_format, "binary", return_value=fake), mock.patch.object(gdscript_format, "ROOT", self.root), \
+
+        def build(offline: bool = False) -> Path:
+            # reference.fetch raises FileNotFoundError on an offline cache miss.
+            if offline and not downloaded:
+                raise FileNotFoundError("offline cache miss")
+            return fake
+        with mock.patch.object(gdscript_format, "binary", side_effect=build) as binary, mock.patch.object(gdscript_format, "ROOT", self.root), \
                 mock.patch.dict(os.environ, {"FAKE_LOG": str(log), **fake_environment}), contextlib.redirect_stderr(stderr):
             status = gdscript_format.main(list(arguments))
+        self.fetched = binary.called
+        self.offline = [call.kwargs.get("offline", False) for call in binary.call_args_list]
         return status, [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()], stderr.getvalue()
 
     # Value: protects=check exit status and formatter arguments; fails_when=findings or stale exclusions pass, or rules leak; why_new=new tool; seam=fake formatter
@@ -110,6 +129,9 @@ class GDScriptFormatTest(unittest.TestCase):
 
     # Value: protects=the pre-commit check judges what will be committed; fails_when=staged mode reads the working tree; why_new=partial staging is common; seam=fake formatter
     def test_staged_check_reads_the_index_not_the_working_tree(self):
+        self.write("notes.txt", "changed\n")
+        git(self.root, "add", "notes.txt", "gone.gd")
+        self.assertEqual((*self.run_main("check", "--staged")[:2], self.fetched), (0, [], False))
         self.write("a.gd", "BAD\n")
         git(self.root, "add", "a.gd")
         self.write("a.gd", "extends Node2D\n")
@@ -118,6 +140,49 @@ class GDScriptFormatTest(unittest.TestCase):
         self.write("a.gd", "BAD\n")
         status, calls, _ = self.run_main("check", "--staged")
         self.assertEqual((status, calls[0]), (0, ["--check", "--", "a.gd"]))
+
+    # Value: protects=no condition is awaited whole; fails_when=`await (` passes in the tree or the index, or strings and comments
+    # trip it; why_new=the formatter wrapped an `or` inside an await; seam=fake formatter
+    def test_check_rejects_an_awaited_group(self):
+        self.write("a.gd", 'func f() -> void:\n\tif not await (\n\t\tg()\n\t\tor h()\n\t):\n\t\treturn\n')
+        status, _, stderr = self.run_main("check")
+        self.assertEqual(status, 1)
+        self.assertIn("a.gd:2: `await (` awaits the whole group", stderr)
+        self.write("a.gd", 'func f() -> void:\n\tvar done: bool = await g()  # await (x)\n\tprint("await (x)", """\nawait (\n""")\n')
+        self.assertEqual(self.run_main("check")[0], 0)
+        # Godot reads a backslash before a newline inside a string as part of the string.
+        continued = 'func f() -> void:\n\tprint("one \\\n\tawait (two)")\n\tprint(\'one \\\n\tawait (two)\')\n\tawait (g())\n'
+        self.assertEqual(gdscript_format.awaited_groups(continued), [6])
+        git(self.root, "add", "a.gd")
+        self.write("a.gd", "func f() -> void:\n\tawait (g())\n")
+        self.assertEqual(self.run_main("check", "--staged")[0], 0)
+        git(self.root, "add", "a.gd")
+        self.write("a.gd", "extends Node\n")
+        status, _, stderr = self.run_main("check", "--staged")
+        self.assertEqual(status, 1)
+        self.assertIn("a.gd:2: `await (`", stderr)
+
+    # Value: protects=a commit never needs the network; fails_when=the hook fetches, skips the `await (` scan, or the hooks drop the
+    # flag; why_new=an uncached formatter stalled offline commits; seam=fake formatter
+    def test_if_cached_skips_only_the_formatter_when_it_was_never_downloaded(self):
+        self.write("a.gd", "extends Node2D\n")
+        git(self.root, "add", "a.gd")
+        status, calls, stderr = self.run_main("check", "--staged", "--if-cached", downloaded=False)
+        self.assertEqual((status, calls, self.offline), (0, [], [True]))
+        self.assertIn("the pinned formatter is not downloaded", stderr)
+        self.assertEqual(self.run_main("check", "--if-cached", downloaded=False)[:2], (0, []))
+        status, calls, _ = self.run_main("check", "--staged", "--if-cached")
+        self.assertEqual((status, calls[0], self.offline), (0, ["--check", "--", "a.gd"], [True]))
+        self.run_main("check", "--staged")
+        self.assertEqual(self.offline, [False])
+        self.write("a.gd", "func f() -> void:\n\tawait (g())\n")
+        git(self.root, "add", "a.gd")
+        status, _, stderr = self.run_main("check", "--staged", "--if-cached", downloaded=False)
+        self.assertEqual(status, 1)
+        self.assertIn("a.gd:2: `await (`", stderr)
+        root = SCRIPTS.parent
+        self.assertIn("gdscript_format.py check --staged --if-cached\n", (root / ".githooks/pre-commit").read_text(encoding="utf-8"))
+        self.assertIn("entry: python3 scripts/gdscript_format.py check --if-cached\n", (root / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
 
     # Value: protects=format checks structure and settles; fails_when=--verify-structure is dropped or one pass is trusted; why_new=31 files need two passes; seam=fake formatter
     def test_format_verifies_structure_and_repeats_until_check_passes(self):

@@ -35,39 +35,34 @@ static func encoded(trace: Dictionary) -> PackedByteArray:
 func _imports(context: RefCounted) -> void:
 	var viewer: Viewer = Viewer.new()
 	var trace: Dictionary = capture()
-	trace.first_divergence = {"frame": 4, "source": "peer_checksum", "snapshot_available": true}
-	context.equal(viewer.open_bytes(encoded({"trace": trace})), true, "opens real canonical download report")
+	trace.first_divergence = { "frame": 4, "source": "peer_checksum", "snapshot_available": true }
+	context.equal(viewer.open_bytes(encoded({ "trace": trace })), true, "opens real canonical download report")
 	context.equal(viewer.status().seed, "9223372036854775808", "preserves wide seed as descriptive text")
 	context.equal(viewer.status().application_version, Viewer.GAME_VERSION, "identifies application build")
 	context.equal(viewer.status().capture_failure, JSON.parse_string(JSON.stringify(trace.first_divergence)), "shows captured failure independently of reproduction")
-	context.equal(viewer.status().session_failure, {}, "historical reports remain readable without callback metadata")
+	context.equal(viewer.status().session_failure, { }, "historical reports remain readable without callback metadata")
 	for kind: int in [Types.Kind.SAVE, Types.Kind.LOAD, Types.Kind.ADVANCE]:
-		var report: Dictionary = {"trace": trace, "failure_kind": kind, "failure_frame": 4}
+		var report: Dictionary = { "trace": trace, "failure_kind": kind, "failure_frame": 4 }
 		context.equal(viewer.open_bytes(encoded(report)), true, "opens callback-failure report")
-		var expected_failure: Dictionary = {"callback": ["save_state", "load_state", "simulate_frame"][kind], "frame": 4}
+		var expected_failure: Dictionary = { "callback": ["save_state", "load_state", "simulate_frame"][kind], "frame": 4 }
 		context.equal(viewer.status().session_failure, expected_failure, "shows session callback separately from trace divergence")
 		var owned: Dictionary = viewer.status().session_failure
 		owned.callback = "edited"
 		context.equal(viewer.status().session_failure, expected_failure, "session callback summary is owned")
 	for invalid: Dictionary in [
-		{"failure_kind": true, "failure_frame": 4},
-		{"failure_kind": 3, "failure_frame": 4},
-		{"failure_kind": 0.5, "failure_frame": 4},
-		{"failure_kind": Types.Kind.SAVE, "failure_frame": {}},
-		{"failure_kind": Types.Kind.SAVE, "failure_frame": 4.5},
+		{ "failure_kind": true, "failure_frame": 4 },
+		{ "failure_kind": 3, "failure_frame": 4 },
+		{ "failure_kind": 0.5, "failure_frame": 4 },
+		{ "failure_kind": Types.Kind.SAVE, "failure_frame": { } },
+		{ "failure_kind": Types.Kind.SAVE, "failure_frame": 4.5 },
 	]:
 		invalid["trace"] = trace
 		context.equal(viewer.open_bytes(encoded(invalid)), true, "invalid descriptive callback metadata does not reject valid playback")
-		context.equal(viewer.status().session_failure, {}, "invalid callback metadata is omitted")
+		context.equal(viewer.status().session_failure, { }, "invalid callback metadata is omitted")
 	viewer.step()
 	viewer.toggle_play()
 	var expected: PackedByteArray = viewer.game.canonical_bytes()
-	var mutations: Array[Dictionary] = [
-		{},
-		{"trace": []},
-		{"trace": null},
-		{"application_version": "other-game"},
-	]
+	var mutations: Array[Dictionary] = [{ }, { "trace": [] }, { "trace": null }, { "application_version": "other-game" }]
 	var input_only: Dictionary = trace.duplicate(true)
 	input_only.frames[0].state_available = false
 	input_only.frames[0].state = ""
@@ -88,8 +83,8 @@ func _imports(context: RefCounted) -> void:
 	var oversized: PackedByteArray = PackedByteArray()
 	oversized.resize(Viewer.MAX_BYTES + 1)
 	context.equal(viewer.open_bytes(oversized), false, "bounds import before JSON decoding")
-	trace.seed = {"untrusted": "object"}
-	trace.first_divergence = {"source": "x".repeat(1000), "frame": {"nested": "object"}}
+	trace.seed = { "untrusted": "object" }
+	trace.first_divergence = { "source": "x".repeat(1000), "frame": { "nested": "object" } }
 	context.equal(viewer.open_bytes(encoded(trace)), true, "descriptive metadata cannot invalidate a canonical window")
 	context.equal(viewer.status().seed, "(not recorded as text)", "does not coerce a seed object")
 	context.equal(viewer.status().capture_failure.source.length(), 128, "bounds failure text in presentation")
@@ -140,7 +135,7 @@ func _divergence(context: RefCounted) -> void:
 	for index: int in range(20):
 		viewer.tick()
 	context.equal(viewer.status().code, Types.Code.DESYNC, "stops at canonical mismatch")
-	context.equal(viewer.status().failure, {"frame": 5, "kind": "state", "byte": 24, "expected_bytes": 136, "actual_bytes": 136}, "shows first differing state byte")
+	context.equal(viewer.status().failure, { "frame": 5, "kind": "state", "byte": 24, "expected_bytes": 136, "actual_bytes": 136 }, "shows first differing state byte")
 	context.equal([viewer.status().rows_consumed, viewer.status().advanced_frames], [3, 3], "does not apply mismatching row's inputs")
 	context.equal(viewer.message.contains("boundary 5"), true, "failure boundary visible")
 	context.equal([viewer.can_step(), viewer.is_playing], [false, false], "failure disables automatic and manual playback")
@@ -171,7 +166,7 @@ func _scene_controls(context: RefCounted) -> void:
 	var node: Node2D = Scene.instantiate()
 	node._ready()
 	context.equal(button(node, "Play").disabled, true, "scene initially disables playback")
-	var bytes: PackedByteArray = encoded({"trace": capture()})
+	var bytes: PackedByteArray = encoded({ "trace": capture() })
 	node._web_file([Marshalls.raw_to_base64(bytes), ""])
 	context.equal(button(node, "Play").disabled, false, "browser import callback enables playback")
 	button(node, "Play").pressed.emit()
@@ -248,11 +243,11 @@ func _scene_controls(context: RefCounted) -> void:
 	# Value: protects=imported metadata cannot inject diagnostic status lines; fails_when=seed text is interpolated without escaping;
 	# why_new=metadata tests only check controller values and ordinary scene text; seam=none
 	var metadata: Array[Dictionary] = [
-		{"seed": "9223372036854775808", "display": '"9223372036854775808"'},
-		{"seed": "x".repeat(300), "display": '"' + "x".repeat(256) + '"'},
-		{"seed": '"\\', "display": '"\\"\\\\"'},
+		{ "seed": "9223372036854775808", "display": '"9223372036854775808"' },
+		{ "seed": "x".repeat(300), "display": '"' + "x".repeat(256) + '"' },
+		{ "seed": '"\\', "display": '"\\"\\\\"' },
 	]
-	var named: Dictionary = {8: "\\b", 9: "\\t", 10: "\\n", 11: "\\v", 12: "\\f", 13: "\\r"}
+	var named: Dictionary = { 8: "\\b", 9: "\\t", 10: "\\n", 11: "\\v", 12: "\\f", 13: "\\r" }
 	var controls: Array[int] = []
 	for code: int in range(1, 32):
 		controls.append(code)
@@ -260,18 +255,21 @@ func _scene_controls(context: RefCounted) -> void:
 		controls.append(code)
 	controls.append_array([0x2028, 0x2029])
 	for code: int in controls:
-		metadata.append({"seed": "x" + String.chr(code) + "y", "display": '"x' + str(named.get(code, "\\u%04x" % code)) + 'y"'})
+		metadata.append({ "seed": "x" + String.chr(code) + "y", "display": '"x' + str(named.get(code, "\\u%04x" % code)) + 'y"' })
 	for item: Dictionary in metadata:
 		var trace: Dictionary = capture()
 		trace.seed = item.seed
-		trace.first_divergence = {"source": item.seed}
+		trace.first_divergence = { "source": item.seed }
 		var payload: PackedByteArray = encoded(trace)
 		if str(item.seed).contains(String.chr(11)):
 			payload = payload.get_string_from_utf8().replace("\\v", "\\u000b").to_utf8_buffer()
 		context.equal(node.viewer.open_bytes(payload), true, "untrusted descriptive seed preserves valid diagnostic playback")
 		node._refresh()
-		context.equal(node._status.text.contains("captured seed: " + item.display + "\nRetained boundaries:"), true,
-			"status uses explicit escaped control representation: " + str(item.seed.to_utf8_buffer().hex_encode()))
+		context.equal(
+			node._status.text.contains("captured seed: " + item.display + "\nRetained boundaries:"),
+			true,
+			"status uses explicit escaped control representation: " + str(item.seed.to_utf8_buffer().hex_encode()),
+		)
 		var failure_display: String = item.display if str(item.seed).length() <= 128 else '"' + "x".repeat(128) + '"'
 		context.equal(node._status.text.contains('"source":' + failure_display), true, "captured failure strings use the same control escaping")
 		context.equal(node.viewer.status().seed, str(item.seed).substr(0, 256), "display escaping preserves the owned recorded metadata value")

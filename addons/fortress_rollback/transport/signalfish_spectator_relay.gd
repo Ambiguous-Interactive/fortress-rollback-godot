@@ -1,18 +1,25 @@
 class_name FortressSignalFishSpectatorRelay
 extends RefCounted
 
-# gdlint: disable=constant-name,max-returns
 const Stream = preload("res://addons/fortress_rollback/core/spectator_stream.gd")
 const Membership = preload("res://addons/fortress_rollback/transport/signalfish_membership.gd")
 const Types = preload("res://addons/fortress_rollback/transport/signalfish_relay_types.gd")
 const SessionTypes = preload("res://addons/fortress_rollback/core/session_types.gd")
-const Code = Types.Code
+const Code = Types.Code # gdlint-ignore constant-name
 # Public SignalFishClient.SessionState.SPECTATING on the reviewed and qualified SDKs.
 const SPECTATING: int = 6
 const CONNECTED: int = 2
 const HOST_SIGNALS: Array[String] = ["player_left", "player_reconnected"]
 const LIFETIME_SIGNALS: Array[String] = [
-	"room_left", "room_joined", "spectator_joined", "spectator_left", "disconnected", "connection_failed", "reconnected", "authentication_error", "reconnection_failed"
+	"room_left",
+	"room_joined",
+	"spectator_joined",
+	"spectator_left",
+	"disconnected",
+	"connection_failed",
+	"reconnected",
+	"authentication_error",
+	"reconnection_failed",
 ]
 
 
@@ -32,13 +39,13 @@ var _source_config: RefCounted
 var _identity: PackedByteArray
 var _player: String
 var _revision: int = 0
-var _callbacks: Dictionary = {}
+var _callbacks: Dictionary = { }
 var _room: String
 var _host: String
 var _host_departed: bool = false
 var _options: Options
 var _received: Array[PackedByteArray] = []
-var _queued_packets: Dictionary = {}
+var _queued_packets: Dictionary = { }
 var _received_bytes: int = 0
 var _receive_cursor: int = 0
 var _can_prioritize_keepalive: bool = true
@@ -65,7 +72,7 @@ func configure(client: Object, sdk_config: Object, protocol_info: Object, stream
 		var target: RefCounted = owner.get_ref()
 		if target != null and target._revision == revision:
 			target._revision += 1
-	var pending_signals: Dictionary = {}
+	var pending_signals: Dictionary = { }
 	if _client == null and is_instance_valid(client):
 		for signal_name: String in LIFETIME_SIGNALS:
 			if client.has_signal(signal_name):
@@ -259,10 +266,10 @@ func status() -> Dictionary:
 	var code: int = _gate()
 	if code != Code.OK and not _checking and revision == _revision:
 		_stop_owned_viewer()
-	var host: Dictionary = {}
+	var host: Dictionary = { }
 	if (
-		revision == _revision and stream != null and stream == _stream and session == _session and source_config == _source_config
-		and stream.playback_session() == session and session._config == source_config
+		revision == _revision and stream != null and stream == _stream and session == _session
+		and source_config == _source_config and stream.playback_session() == session and session._config == source_config
 	):
 		host = stream.host_status()
 	return {
@@ -272,7 +279,7 @@ func status() -> Dictionary:
 		"accept_pending": not _accept.is_empty(),
 		"rejected": _rejected,
 		"last_receive_code": _last_receive,
-		"host": host
+		"host": host,
 	}
 
 
@@ -374,10 +381,8 @@ func _gate() -> int:
 		if not _raw_snapshot(sdk) or not sdk.get("max_inbound_packets_per_poll") is int or sdk.max_inbound_packets_per_poll < 1 or sdk.max_inbound_packets_per_poll > 4096:
 			failure = Code.INCOMPATIBLE_MODE
 		elif (
-			not sdk.max_inbound_frame_bytes is int
-			or sdk.max_inbound_frame_bytes < _options.max_packet_bytes + 128
-			or not sdk.max_buffered_bytes is int
-			or sdk.max_buffered_bytes < _options.max_packet_bytes
+			not sdk.max_inbound_frame_bytes is int or sdk.max_inbound_frame_bytes < _options.max_packet_bytes + 128
+			or not sdk.max_buffered_bytes is int or sdk.max_buffered_bytes < _options.max_packet_bytes
 		):
 			failure = Code.TOO_LARGE
 		elif snapshot != _read_observation(client, config, revision):
@@ -397,25 +402,25 @@ func _gate() -> int:
 func _read_observation(client: Object, config: Object, revision: int) -> Dictionary:
 	var sdk: Dictionary = _read_config(config, revision)
 	var observed: Dictionary = _read_client(client, revision)
-	return {} if sdk.is_empty() or observed.is_empty() else {"config": sdk, "client": observed}
+	return { } if sdk.is_empty() or observed.is_empty() else { "config": sdk, "client": observed }
 
 
 func _read_client(client: Object, revision: int) -> Dictionary:
-	var observed: Dictionary = {}
+	var observed: Dictionary = { }
 	for method: String in ["get_connection_state", "get_session_state", "get_player_id", "get_room_id"]:
 		if revision != _revision or not is_instance_valid(client):
-			return {}
+			return { }
 		observed[method] = client.call(method)
-	return observed if revision == _revision else {}
+	return observed if revision == _revision else { }
 
 
 func _read_config(config: Object, revision: int) -> Dictionary:
-	var observed: Dictionary = {}
+	var observed: Dictionary = { }
 	for field: String in ["game_data_format", "decode_msgpack_payloads", "max_inbound_frame_bytes", "max_buffered_bytes", "max_inbound_packets_per_poll"]:
 		if revision != _revision or not is_instance_valid(config):
-			return {}
+			return { }
 		observed[field] = config.get(field)
-	return observed if revision == _revision else {}
+	return observed if revision == _revision else { }
 
 
 func _on_host_departed() -> void:
@@ -436,11 +441,8 @@ func _on_lifetime_ended() -> void:
 func _completed_cleanly() -> bool:
 	var state: SessionTypes.Status = _session.status()
 	return (
-		_stream._is_finished
-		and _session.is_complete()
-		and state.lifecycle == SessionTypes.Lifecycle.TERMINATED
-		and state.reason == SessionTypes.Code.TERMINATED
-		and state.current_frame == _stream._end_frame
+		_stream._is_finished and _session.is_complete() and state.lifecycle == SessionTypes.Lifecycle.TERMINATED
+		and state.reason == SessionTypes.Code.TERMINATED and state.current_frame == _stream._end_frame
 	)
 
 
@@ -501,12 +503,7 @@ static func _raw_snapshot(config: Dictionary) -> bool:
 
 static func _valid_options(options: Options) -> bool:
 	return (
-		options.max_packet_bytes >= Stream.NEGOTIATION_BYTES
-		and options.max_packet_bytes <= 65479
-		and options.max_received_packets >= 1
-		and options.max_received_packets <= 4096
-		and options.max_received_bytes >= options.max_packet_bytes
-		and options.max_received_bytes <= 16777216
-		and options.max_receives_per_poll >= 1
-		and options.max_receives_per_poll <= options.max_received_packets
+		options.max_packet_bytes >= Stream.NEGOTIATION_BYTES and options.max_packet_bytes <= 65479 and options.max_received_packets >= 1
+		and options.max_received_packets <= 4096 and options.max_received_bytes >= options.max_packet_bytes and options.max_received_bytes <= 16777216
+		and options.max_receives_per_poll >= 1 and options.max_receives_per_poll <= options.max_received_packets
 	)

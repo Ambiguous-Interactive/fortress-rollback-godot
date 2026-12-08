@@ -1,7 +1,5 @@
 extends RefCounted
 
-# gdlint: disable=max-returns
-
 const Relay = preload("res://addons/fortress_rollback/transport/signalfish_relay.gd")
 const Envelope = preload("res://addons/fortress_rollback/transport/signalfish_relay_envelope.gd")
 const Peer = preload("res://addons/fortress_rollback/core/peer_session.gd")
@@ -52,8 +50,9 @@ func check(fixture: RefCounted) -> bool:
 			changed[0] ^= 255
 		var envelope: PackedByteArray = Envelope.encode(changed, local if defect == "claim" else remote, remote if defect == "recipient" else local, PackedByteArray([7]))
 		var sender: String = unknown if defect == "source" else remote
-		var encoded: Dictionary = Msgpack.encode({"from_player": sender.replace("-", "").hex_decode(), "encoding": "rkyv" if defect == "encoding" else "message_pack",
-			"payload": envelope, "seq": 1, "epoch": 7})
+		var encoded: Dictionary = Msgpack.encode(
+			{ "from_player": sender.replace("-", "").hex_decode(), "encoding": "rkyv" if defect == "encoding" else "message_pack", "payload": envelope, "seq": 1, "epoch": 7 }
+		)
 		fixture.wires[0].packet_received.emit(encoded.bytes, false)
 		var status: Dictionary = fixture.relays[0].status()
 		var expected: int = Relay.Code.NOT_RECIPIENT

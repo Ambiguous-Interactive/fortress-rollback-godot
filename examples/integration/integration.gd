@@ -114,18 +114,16 @@ func _physics_process(_delta: float) -> void:
 
 func _can_service_match() -> bool:
 	return (
-		_demo.loop != null
-		and _demo.replay_player == null
-		and not _is_finished
-		and _demo._mutation_code() != Types.Code.BUSY
-		and _demo.loop.session.status().lifecycle != Types.Lifecycle.TERMINATED
-		and _code in [Types.Code.OK, Types.Code.PREDICTION_STALL, Types.Code.BUSY]
+		_demo.loop != null and _demo.replay_player == null and not _is_finished and _demo._mutation_code() != Types.Code.BUSY
+		and _demo.loop.session.status().lifecycle != Types.Lifecycle.TERMINATED and _code in [Types.Code.OK, Types.Code.PREDICTION_STALL, Types.Code.BUSY]
 	)
 
 
 func _can_service_replay() -> bool:
-	return (_demo.replay_player != null and _demo._mutation_code() == Types.Code.OK
-		and _demo.replay_player.failure_code() == Types.Code.OK and _replay_code in [Types.Code.OK, Types.Code.BUSY])
+	return (
+		_demo.replay_player != null and _demo._mutation_code() == Types.Code.OK
+		and _demo.replay_player.failure_code() == Types.Code.OK and _replay_code in [Types.Code.OK, Types.Code.BUSY]
+	)
 
 
 func _toggle_pause() -> void:
@@ -286,15 +284,12 @@ func _update_label() -> void:
 		elif _replay_code != Types.Code.OK:
 			state = "REPLAY STOPPED: %s at frame %d (code %d)" % [Types.reason_text(_replay_code), _demo.replay_player.failure_frame(), _replay_code]
 	_label.text = (
-		"Rollback-safe shots | %s\n" % state
-		+ "A/D or arrows: move | Space: fire | P: watch replay | R: restart\n"
-		+ "Remote delay: 1 = 0 ticks | 2 = 3 ticks | 3 = 12 ticks\n"
-		+ "O: pause match or replay | N: step tick or replay frame | E: finish match\n\n"
+		"Rollback-safe shots | %s\n" % state + "A/D or arrows: move | Space: fire | P: watch replay | R: restart\n"
+		+ "Remote delay: 1 = 0 ticks | 2 = 3 ticks | 3 = 12 ticks\n" + "O: pause match or replay | N: step tick or replay frame | E: finish match\n\n"
 		+ "Frame %d | Confirmed %d | Delay %d | Queued %d\n" % [status.current_frame, status.confirmed_frame, _demo.lag_ticks, _demo.pending_input_count()]
 		+ "Rollback loads %d | Stalled ticks %d | Confirmed effects %d\n\n" % [_demo.load_count(), _demo.stall_count, _demo.effects.total_count]
 		+ "Hollow flashes: recent shots in corrected state; prediction can remove them.\n"
-		+ "Filled pulses below: confirmed effects, played once after correction.\n"
-		+ "Blue player is scripted. Delivery runs in this process."
+		+ "Filled pulses below: confirmed effects, played once after correction.\n" + "Blue player is scripted. Delivery runs in this process."
 	)
 	_controls.position = Vector2(24, _label.position.y + _label.get_minimum_size().y + 8)
 	_inspection_controls.position = _controls.position + Vector2(0, _controls.get_minimum_size().y + 8)

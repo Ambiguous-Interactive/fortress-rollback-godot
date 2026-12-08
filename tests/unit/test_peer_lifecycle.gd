@@ -31,7 +31,7 @@ func cases() -> PackedStringArray:
 			"pacing_aggregate",
 			"lockstep_checksums",
 			"later_peer_expiry",
-			"minimum_mesh_checksums"
+			"minimum_mesh_checksums",
 		]
 	)
 
@@ -126,8 +126,14 @@ func _later_peer_expiry(context: RefCounted) -> void:
 	context.equal(peer.poll(2000001), I.Code.BACKPRESSURE, "earlier refusal remains visible while all clocks are polled")
 	context.equal(peer.status().lifecycle, Types.Lifecycle.TERMINATED, "later overdue peer terminates whole session")
 	var events: Array[Dictionary] = peer.drain_events()
-	context.equal(events.any(func(event: Dictionary) -> bool: return event.kind == "disconnected" and event.peer == fixture._id(2)), true,
-		"later timeout preserves actual peer attribution")
+	context.equal(
+		events.any(
+			func(event: Dictionary) -> bool:
+				return event.kind == "disconnected" and event.peer == fixture._id(2),
+		),
+		true,
+		"later timeout preserves actual peer attribution",
+	)
 	control.kind = T.Kind.KEEP_ALIVE
 	control.sender_id = fixture._id(2)
 	control.connection_id = fixture._id(22)
@@ -151,7 +157,14 @@ func _mesh_case(name: String, context: RefCounted) -> void:
 		_poll_pressure(context)
 		context.equal(mesh.peers[0].poll(500001), I.Code.OK, "partition interruption boundary")
 		var events: Array[Dictionary] = mesh.peers[0].drain_events()
-		context.equal(events.any(func(event: Dictionary) -> bool: return event.kind == "network_interrupted"), true, "visible interruption")
+		context.equal(
+			events.any(
+				func(event: Dictionary) -> bool:
+					return event.kind == "network_interrupted",
+			),
+			true,
+			"visible interruption",
+		)
 		context.equal(mesh.peers[0].status().lifecycle, Types.Lifecycle.RUNNING, "interruption alone remains recoverable")
 		mesh.peers[0].poll(2000001)
 		context.equal(mesh.peers[0].status().lifecycle, Types.Lifecycle.TERMINATED, "fixed membership timeout terminal")
@@ -171,7 +184,7 @@ func _mesh_case(name: String, context: RefCounted) -> void:
 		context.equal(mesh.peers[1].status().reason, Types.Code.PROTOCOL_FAILED, "remote goodbye remains a fixed membership fault")
 		_disconnect_during_rollback(context)
 		return
-	var detected: Dictionary = {}
+	var detected: Dictionary = { }
 	for frame: int in range(210):
 		mesh.now += 1000
 		for index: int in range(2):
@@ -247,8 +260,16 @@ func _close_pressure(context: RefCounted) -> void:
 			mesh.peers[0].drain_outbox()
 			context.equal(mesh.peers[0].poll(500002), I.Code.OK, "one actual interruption fills peer event publication")
 		var before: PackedByteArray = mesh.games[0].game.bytes().duplicate()
-		context.equal(mesh.peers[0].close(500003 if event_overflow else 2, 7), I.Code.OK if event_overflow else I.Code.BACKPRESSURE, "close reports only real outgoing packet pressure")
-		context.equal(mesh.peers[0].status().reason, Types.Code.PROTOCOL_FAILED if event_overflow else Types.Code.TERMINATED, "close distinguishes event overflow from packet pressure")
+		context.equal(
+			mesh.peers[0].close(500003 if event_overflow else 2, 7),
+			I.Code.OK if event_overflow else I.Code.BACKPRESSURE,
+			"close reports only real outgoing packet pressure",
+		)
+		context.equal(
+			mesh.peers[0].status().reason,
+			Types.Code.PROTOCOL_FAILED if event_overflow else Types.Code.TERMINATED,
+			"close distinguishes event overflow from packet pressure",
+		)
 		context.equal(mesh.games[0].game.bytes(), before, "close under pressure freezes exact game state")
 		context.equal(mesh.peers[0].network_status().last_now_us, 500003 if event_overflow else 2, "best effort close accepts the caller clock")
 		if not event_overflow:
@@ -258,10 +279,31 @@ func _close_pressure(context: RefCounted) -> void:
 			context.equal(mesh.peers[0].status().reason, Types.Code.TERMINATED, "rejected repeated close cannot replace local intent")
 		var events: Array[Dictionary] = mesh.peers[0].drain_events()
 		if event_overflow:
-			context.equal(events.any(func(event: Dictionary) -> bool: return event.kind == "event_capacity_exceeded"), true, "real publication overflow stays fatal")
+			context.equal(
+				events.any(
+					func(event: Dictionary) -> bool:
+						return event.kind == "event_capacity_exceeded",
+				),
+				true,
+				"real publication overflow stays fatal",
+			)
 		else:
-			context.equal(events.any(func(event: Dictionary) -> bool: return event.kind == "disconnected" and event.reason == 7), true, "best effort close preserves owned byte reason")
-			context.equal(events.any(func(event: Dictionary) -> bool: return event.kind == "event_capacity_exceeded"), false, "transmission pressure cannot invent publication overflow")
+			context.equal(
+				events.any(
+					func(event: Dictionary) -> bool:
+						return event.kind == "disconnected" and event.reason == 7,
+				),
+				true,
+				"best effort close preserves owned byte reason",
+			)
+			context.equal(
+				events.any(
+					func(event: Dictionary) -> bool:
+						return event.kind == "event_capacity_exceeded",
+				),
+				false,
+				"transmission pressure cannot invent publication overflow",
+			)
 
 
 # Value: protects=terminal poll reason and recoverable pressure; fails_when=poll maps a committed halt to pressure; why_new=timeout coverage drains outboxes; seam=none
@@ -285,14 +327,32 @@ func _poll_pressure(context: RefCounted) -> void:
 		var before: PackedByteArray = mesh.games[0].game.bytes()
 		var now: int = 2000002 if terminal else (2 if mode == "recoverable_submit" else 200002)
 		var result: RefCounted = mesh.peers[0].step(now, fixture._inputs(mesh, 0))
-		context.equal(result.code, Types.Code.PROTOCOL_FAILED if terminal else Types.Code.NETWORK_BACKPRESSURE, "step distinguishes committed terminal failure from recoverable pressure")
+		context.equal(
+			result.code,
+			Types.Code.PROTOCOL_FAILED if terminal else Types.Code.NETWORK_BACKPRESSURE,
+			"step distinguishes committed terminal failure from recoverable pressure",
+		)
 		context.equal(mesh.peers[0].status().lifecycle, Types.Lifecycle.TERMINATED if terminal else Types.Lifecycle.RUNNING, "pressure terminalizes only the timeout plan")
 		context.equal(mesh.games[0].game.bytes(), before, "rejected poll performs no game callbacks")
 		if terminal:
 			context.equal(result.code, mesh.peers[0].status().reason, "first fatal step returns the committed core reason")
 			var events: Array[Dictionary] = mesh.peers[0].drain_events()
-			context.equal(events.any(func(event: Dictionary) -> bool: return event.kind == "disconnected" and event.reason == "timeout"), true, "terminal plan preserves timeout cause")
-			context.equal(events.any(func(event: Dictionary) -> bool: return event.kind == "event_capacity_exceeded"), false, "packet pressure cannot invent event overflow")
+			context.equal(
+				events.any(
+					func(event: Dictionary) -> bool:
+						return event.kind == "disconnected" and event.reason == "timeout",
+				),
+				true,
+				"terminal plan preserves timeout cause",
+			)
+			context.equal(
+				events.any(
+					func(event: Dictionary) -> bool:
+						return event.kind == "event_capacity_exceeded",
+				),
+				false,
+				"packet pressure cannot invent event overflow",
+			)
 		else:
 			mesh.peers[0].drain_outbox()
 			context.equal(mesh.peers[0].step(now, fixture._inputs(mesh, 0)).code, Types.Code.OK, "draining recoverable pressure permits the same input to advance")
@@ -321,7 +381,7 @@ func _minimum_checksum_case(context: RefCounted, players: int, window: int, dela
 	var held: Array[Dictionary] = []
 	var comparisons_at_release: Array[Dictionary] = []
 	var reports: int = 0
-	var detected: Dictionary = {}
+	var detected: Dictionary = { }
 	var last_sender: String = fixture._id(players - 1).hex_encode()
 	var first_sender: String = fixture._id(1).hex_encode()
 	for tick: int in range(30):
@@ -427,11 +487,15 @@ func _mismatch_with_backpressure(context: RefCounted) -> void:
 	var result: RefCounted = mesh.peers[0].step(mesh.now, fixture._inputs(mesh, 0))
 	context.equal(result.code, Types.Code.DESYNC, "known divergence wins over outgoing report pressure")
 	var events: Array[Dictionary] = mesh.peers[0].drain_events()
-	var mismatches: Array = events.filter(func(event: Dictionary) -> bool: return event.kind == "desync_detected")
+	var mismatches: Array = events.filter(
+		func(event: Dictionary) -> bool:
+			return event.kind == "desync_detected",
+	)
 	context.equal(mismatches.size(), 1, "primary checksum diagnostic survives failed report and goodbye sends")
 	if not mismatches.is_empty():
 		context.equal(mismatches[0].frame, 1, "pressure retains precise mismatching boundary")
 		context.equal(mismatches[0].local_checksum != mismatches[0].remote_checksum, true, "pressure retains both owned differing checksums")
+
 
 func _report_case(name: String, context: RefCounted) -> void:
 	var fixture: RefCounted = Fixture.new()
@@ -448,8 +512,8 @@ func _report_case(name: String, context: RefCounted) -> void:
 		if name != "event_capacity":
 			context.equal(
 				mesh.peers[0].drain_events(),
-				[{"kind": "network_interrupted", "peer": remote_id, "disconnect_timeout_ms": 1525}],
-				"public interruption keeps remote identity and warning margin"
+				[{ "kind": "network_interrupted", "peer": remote_id, "disconnect_timeout_ms": 1525 }],
+				"public interruption keeps remote identity and warning margin",
 			)
 		context.equal(mesh.peers[1].poll(500001), I.Code.OK, "peer sends genuine keepalive and quality")
 		mesh.now = 500001
@@ -461,9 +525,12 @@ func _report_case(name: String, context: RefCounted) -> void:
 			mesh.peers[0].poll(1000003)
 			var overflow: Array[Dictionary] = mesh.peers[0].drain_events()
 			context.equal(
-				overflow.map(func(event: Dictionary) -> String: return event.kind),
+				overflow.map(
+					func(event: Dictionary) -> String:
+						return event.kind,
+				),
 				["network_interrupted", "network_resumed", "event_capacity_exceeded"],
-				"the drain keeps publication order and appends the reserved overflow diagnostic"
+				"the drain keeps publication order and appends the reserved overflow diagnostic",
 			)
 			context.equal(mesh.peers[0].drain_events().size(), 0, "the next drain has no previously published events")
 			context.equal(mesh.peers[0].status().reason, Types.Code.PROTOCOL_FAILED, "event overflow cannot hide correctness")
@@ -471,7 +538,7 @@ func _report_case(name: String, context: RefCounted) -> void:
 				_overflow_timeout(context, count)
 				_overflow_timeout(context, count, true)
 			return
-		context.equal(mesh.peers[0].drain_events(), [{"kind": "network_resumed", "peer": remote_id}], "public resume identifies the remote exactly once")
+		context.equal(mesh.peers[0].drain_events(), [{ "kind": "network_resumed", "peer": remote_id }], "public resume identifies the remote exactly once")
 		context.equal(mesh.peers[0].drain_events(), [], "public drain consumes the resume notification")
 		context.equal(mesh.peers[0].status().lifecycle, Types.Lifecycle.RUNNING, "healthy contact remains live")
 		context.equal(mesh.peers[1].poll(2500000), I.Code.OK, "peer produces contact just before renewed timeout")
@@ -516,7 +583,14 @@ func _report_case(name: String, context: RefCounted) -> void:
 			context.equal(mesh.peers[0].receive(future.bytes, fixture._id(1), mesh.now), I.Code.OK, "retain attributed report before cap")
 		context.equal(mesh.peers[0].status().reason, Types.Code.PROTOCOL_FAILED, "remote checksum cap is terminal")
 		var overflow: Array[Dictionary] = mesh.peers[0].drain_events()
-		context.equal(overflow.any(func(event: Dictionary) -> bool: return event.kind == "checksum_capacity_exceeded"), true, "report overflow diagnosis survives")
+		context.equal(
+			overflow.any(
+				func(event: Dictionary) -> bool:
+					return event.kind == "checksum_capacity_exceeded",
+			),
+			true,
+			"report overflow diagnosis survives",
+		)
 		return
 	if name == "checksum_conflict":
 		report.frame = mesh.peers[0].status().current_frame + 1
@@ -537,7 +611,14 @@ func _report_case(name: String, context: RefCounted) -> void:
 		context.equal(mesh.peers[0].status().reason, Types.Code.PROTOCOL_FAILED, "conflicting or far-future report terminates safely")
 		var events: Array[Dictionary] = mesh.peers[0].drain_events()
 		var expected: String = "conflicting_checksum_report" if name == "checksum_conflict" else "future_checksum_report"
-		context.equal(events.any(func(event: Dictionary) -> bool: return event.kind == expected), true, "precise report failure evidence survives drain")
+		context.equal(
+			events.any(
+				func(event: Dictionary) -> bool:
+					return event.kind == expected,
+			),
+			true,
+			"precise report failure evidence survives drain",
+		)
 
 
 # Value: protects=terminal causes after recoverable overflow; fails_when=reserved fatal slot hides timeout; why_new=event cap checks only first overflow; seam=none
@@ -563,7 +644,8 @@ func _overflow_timeout(context: RefCounted, count: int, local_close: bool = fals
 	context.equal(fatal.kind, "event_capacity_exceeded", "first overflow reason retained")
 	context.equal(fatal.terminal_cause[0].kind, "disconnected" if local_close else "network_interrupted", "first dropped publication remains diagnostic")
 	var causes: Array = fatal.terminal_cause.filter(
-		func(event: Dictionary) -> bool: return event.kind == "disconnected" and event.get("reason") == (7 if local_close else "timeout")
+		func(event: Dictionary) -> bool:
+			return event.kind == "disconnected" and event.get("reason") == (7 if local_close else "timeout"),
 	)
 	context.equal(causes.size(), count - 1, "actual terminal reason survives for every remote peer")
 	context.equal(fatal.terminal_cause.size() <= count, true, "reserved causes bounded by membership plus first overflow")
@@ -575,7 +657,8 @@ func _overflow_timeout(context: RefCounted, count: int, local_close: bool = fals
 	var report: Dictionary = mesh.peers[0].diagnostics()
 	context.equal(report.failure.kind, "event_capacity_exceeded", "publication overflow survives every event drain")
 	var reported: Array = report.failure.terminal_cause.filter(
-		func(event: Dictionary) -> bool: return event.kind == "disconnected" and event.get("reason") == (7 if local_close else "timeout")
+		func(event: Dictionary) -> bool:
+			return event.kind == "disconnected" and event.get("reason") == (7 if local_close else "timeout"),
 	)
 	context.equal(reported.size(), count - 1, "diagnostic retains every terminal peer cause")
 	for cause: Dictionary in reported:
@@ -583,6 +666,7 @@ func _overflow_timeout(context: RefCounted, count: int, local_close: bool = fals
 	context.equal(JSON.stringify(report).length() < 8192, true, "terminal report stays bounded independently of game history")
 	report.failure.terminal_cause.clear()
 	context.equal(mesh.peers[0].diagnostics().failure.terminal_cause.is_empty(), false, "nested diagnostic arrays are owned")
+
 
 func _statistics(context: RefCounted) -> void:
 	var fixture: RefCounted = Fixture.new()
@@ -633,7 +717,12 @@ func _statistics(context: RefCounted) -> void:
 		mesh.peers[0].drain_outbox()
 	var events: Array[Dictionary] = mesh.peers[0].drain_events()
 	context.equal(
-		events.any(func(event: Dictionary) -> bool: return event.kind == "wait_recommendation" and event.skip_frames >= 3), true, "bounded pacing recommendation published"
+		events.any(
+			func(event: Dictionary) -> bool:
+				return event.kind == "wait_recommendation" and event.skip_frames >= 3,
+		),
+		true,
+		"bounded pacing recommendation published",
 	)
 	context.equal(mesh.peers[0].network_status().frames_ahead >= 3, true, "session exposes actual sampled skew")
 
@@ -711,7 +800,7 @@ func _lockstep_desync(context: RefCounted) -> void:
 	var fixture: RefCounted = Fixture.new()
 	var mesh: Dictionary = fixture._build(context, 2, 0, false, 128, true, false, 0, L.Options.new(), 1)
 	mesh.games[1].game.accumulators[0] += 1
-	var detected: Dictionary = {}
+	var detected: Dictionary = { }
 	for tick: int in range(20):
 		mesh.now += 1000
 		for index: int in range(2):

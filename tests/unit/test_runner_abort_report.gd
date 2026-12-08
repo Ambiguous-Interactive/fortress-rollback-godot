@@ -31,9 +31,10 @@ class Observer extends RefCounted:
 	var records: Array = []
 	var report_at: Array[int] = []
 
+
 	func read(_suite: String, _case: String, repetition: int) -> Array:
 		if report_at.has(repetition):
-			records.append({"file": "res://tests/fixtures/runner/abort_suite.gd", "line": 12, "message": "boom"})
+			records.append({ "file": "res://tests/fixtures/runner/abort_suite.gd", "line": 12, "message": "boom" })
 		return records
 
 
@@ -84,7 +85,7 @@ func _one_repetition_dies(context: RefCounted) -> void:
 # being prepared. The engine result must not report that case as passed.
 func _constructor_error_fails(context: RefCounted) -> void:
 	var observer: Observer = Observer.new()
-	observer.records.append({"file": SUITE_PATH, "line": 3, "message": "boom"})
+	observer.records.append({ "file": SUITE_PATH, "line": 3, "message": "boom" })
 	var result: Dictionary = _run(observer)
 	context.equal(result["passed"], false, "the case fails")
 	context.equal(result["errors"].size(), 2, "the run names the abort and the divergence")

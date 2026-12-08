@@ -36,7 +36,7 @@ func cases() -> PackedStringArray:
 			"raised_frontier",
 			"confirmed_input_lookup",
 			"synchronization_events",
-			"synchronization_timeout"
+			"synchronization_timeout",
 		]
 	)
 
@@ -109,7 +109,7 @@ func _build(
 	replay_frames: int = 0,
 	expert: bool = false,
 	delays: Variant = null,
-	handshake: H.Options = null
+	handshake: H.Options = null,
 ) -> Dictionary:
 	# Existing P3 fixtures isolate input/ACK traffic; lifecycle fixtures opt in.
 	if lifecycle_options == null:
@@ -184,7 +184,7 @@ func _build(
 			tokens.append(_id(remote[0] + player * 8, 16))
 		if start:
 			context.equal(peer.begin(0, tokens), I.Code.OK, "begin mesh")
-	var mesh: Dictionary = {"peers": peers, "games": games, "owners": owners, "now": 0}
+	var mesh: Dictionary = { "peers": peers, "games": games, "owners": owners, "now": 0 }
 	if not start:
 		return mesh
 	for iteration: int in range(6):
@@ -214,7 +214,7 @@ func _drain(mesh: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for source: int in range(mesh.peers.size()):
 		for packet: Peer.Packet in mesh.peers[source].drain_outbox():
-			result.append({"from": source, "to": packet.to[0] - 1, "bytes": packet.bytes})
+			result.append({ "from": source, "to": packet.to[0] - 1, "bytes": packet.bytes })
 	return result
 
 
@@ -251,17 +251,15 @@ func _synchronization_events(context: RefCounted) -> void:
 			var peer: Peer = mesh.peers[index]
 			context.equal(peer.network_status().state, "running" if roundtrip == 3 else "synchronizing", "state after roundtrip %d" % (roundtrip + 1))
 			if roundtrip == 0:
-				var first_progress: Array[Dictionary] = [
-					{"kind": "synchronizing", "peer": _id(1 - index), "total": 4, "count": 1, "total_requests_sent": 2, "elapsed_ms": 225},
-				]
+				var first_progress: Array[Dictionary] = [{ "kind": "synchronizing", "peer": _id(1 - index), "total": 4, "count": 1, "total_requests_sent": 2, "elapsed_ms": 225 }]
 				context.equal(peer.drain_events(), first_progress, "public progress before completion for peer %d" % index)
 	for index: int in range(2):
 		var peer: Peer = mesh.peers[index]
 		var remote: PackedByteArray = _id(1 - index)
 		var expected: Array[Dictionary] = [
-			{"kind": "synchronizing", "peer": remote, "total": 4, "count": 2, "total_requests_sent": 3, "elapsed_ms": 250},
-			{"kind": "synchronizing", "peer": remote, "total": 4, "count": 3, "total_requests_sent": 4, "elapsed_ms": 275},
-			{"kind": "synchronized", "peer": remote},
+			{ "kind": "synchronizing", "peer": remote, "total": 4, "count": 2, "total_requests_sent": 3, "elapsed_ms": 250 },
+			{ "kind": "synchronizing", "peer": remote, "total": 4, "count": 3, "total_requests_sent": 4, "elapsed_ms": 275 },
+			{ "kind": "synchronized", "peer": remote },
 		]
 		context.equal(peer.drain_events(), expected, "public synchronization payload and order for peer %d" % index)
 		context.equal(peer.drain_events(), [], "synchronization drain consumes events")
@@ -286,7 +284,7 @@ func _timeout_exchange(context: RefCounted, timeout_us: int, elapsed_ms: int) ->
 	context.equal(local.poll(START_US + timeout_us), I.Code.OK, "poll at the exact deadline")
 	context.equal(local.drain_events(), [], "exact deadline emits no timeout")
 	context.equal(local.poll(START_US + timeout_us + 1), I.Code.OK, "poll one microsecond past the deadline")
-	var timeout: Array[Dictionary] = [{"kind": "sync_timeout", "peer": _id(1), "elapsed_ms": elapsed_ms}]
+	var timeout: Array[Dictionary] = [{ "kind": "sync_timeout", "peer": _id(1), "elapsed_ms": elapsed_ms }]
 	context.equal(local.drain_events(), timeout, "public timeout includes remote ID and whole elapsed milliseconds")
 	context.equal(local.network_status().state, "synchronizing", "timeout leaves the peer synchronizing")
 	context.equal(local.poll(150000), I.Code.OK, "poll again while the remote is silent")
@@ -304,7 +302,7 @@ func _timeout_exchange(context: RefCounted, timeout_us: int, elapsed_ms: int) ->
 	_deliver(context, mesh, replies)
 	context.equal(local.network_status().state, "running", "timed-out peer completes on the real reply")
 	context.equal(remote.network_status().state, "running", "remote completes the handshake")
-	var completion: Array[Dictionary] = [{"kind": "synchronized", "peer": _id(1)}]
+	var completion: Array[Dictionary] = [{ "kind": "synchronized", "peer": _id(1) }]
 	context.equal(local.drain_events(), completion, "public completion follows the timeout")
 
 
@@ -345,7 +343,7 @@ func _run_mesh(context: RefCounted, count: int, delay: int, loss: bool) -> void:
 		var inputs: Array[Dictionary] = []
 		for slot: int in range(count):
 			var bytes: PackedByteArray = _sample(slot, frame - delay) if frame >= delay else PackedByteArray([0, 0, 0, 0])
-			inputs.append({"player": slot, "bytes": bytes.hex_encode(), "status": "confirmed"})
+			inputs.append({ "player": slot, "bytes": bytes.hex_encode(), "status": "confirmed" })
 		context.equal(expected.advance(inputs), "", "independent confirmed execution")
 	for game: RefCounted in mesh.games:
 		context.equal(game.game.bytes(), expected.bytes(), "recovered canonical bytes match confirmed execution")
@@ -373,7 +371,7 @@ func _delayed_peers(context: RefCounted) -> void:
 		for slot: int in range(2):
 			var start: int = 2 if slot == 0 else 0
 			var bytes: PackedByteArray = _sample(slot, frame - start) if frame >= start else PackedByteArray([0, 0, 0, 0])
-			rows.append({"player": slot, "bytes": bytes.hex_encode(), "status": "confirmed"})
+			rows.append({ "player": slot, "bytes": bytes.hex_encode(), "status": "confirmed" })
 		context.equal(expected.advance(rows), "", "independent confirmed execution")
 	for game: RefCounted in mesh.games:
 		context.equal(game.game.bytes(), expected.bytes(), "heterogeneous starts converge on confirmed bytes")
@@ -426,7 +424,7 @@ func _backpressure(context: RefCounted) -> void:
 func _ingress(context: RefCounted) -> void:
 	var setup: Dictionary = _build(context, 2)
 	for field: int in range(3):
-		for malformed: Variant in [null, false, {}, [], RefCounted.new()]:
+		for malformed: Variant in [null, false, { }, [], RefCounted.new()]:
 			if field == 2 and malformed == null:
 				continue
 			var handshake: Variant = malformed if field == 0 else H.Options.new()
@@ -436,13 +434,13 @@ func _ingress(context: RefCounted) -> void:
 			context.equal(
 				peer.configure(setup.peers[0]._config, setup.peers[0]._endpoint(0)._local, Game.new(2), handshake, inputs, lifecycle),
 				I.Code.INVALID_ARGUMENT,
-				"malformed options fail at the public variant boundary"
+				"malformed options fail at the public variant boundary",
 			)
 			context.equal(peer.network_status().state, "unconfigured", "invalid options preserve fresh configuration")
 			context.equal(
 				peer.configure(setup.peers[0]._config, setup.peers[0]._endpoint(0)._local, Game.new(2), H.Options.new(), I.Options.new()),
 				I.Code.OK,
-				"valid retry succeeds after rejected options"
+				"valid retry succeeds after rejected options",
 			)
 	# A configured peer refuses reconfiguration, so the identity tables can
 	# never carry a previous session's members into a roster digest.
@@ -451,12 +449,12 @@ func _ingress(context: RefCounted) -> void:
 	context.equal(
 		reused.configure(setup.peers[0]._config, setup.peers[0]._endpoint(0)._local, Game.new(2), reused_options[0], reused_options[1], reused_options[2]),
 		I.Code.OK,
-		"the fresh peer configures once"
+		"the fresh peer configures once",
 	)
 	context.equal(
 		reused.configure(setup.peers[0]._config, setup.peers[0]._endpoint(0)._local, Game.new(2), H.Options.new(), I.Options.new(), L.Options.new()),
 		I.Code.WRONG_STATE,
-		"a configured peer refuses a second session"
+		"a configured peer refuses a second session",
 	)
 	context.equal(reused._ids.size(), 1, "the remote table keeps exactly one session's members")
 	context.equal(reused._roster.size(), 2, "the roster keeps exactly one session's members")
@@ -542,8 +540,10 @@ class ReentryGame:
 	var context: RefCounted
 	var probed: bool = false
 
+
 	func _init(players: int) -> void:
 		super(players)
+
 
 	func save_state(frame: int, writer: RefCounted) -> Driver.SaveResult:
 		probed = true
@@ -635,10 +635,10 @@ func _confirmed_input_lookup(context: RefCounted) -> void:
 
 func _request_mismatch(context: RefCounted) -> void:
 	var reasons: Array[Dictionary] = [
-		{"field": "fps", "ours": 60, "theirs": 61},
-		{"field": "queue_capacity", "ours": 128, "theirs": 256},
-		{"field": "roster", "ours": [_id(0).hex_encode(), _id(1).hex_encode()], "theirs": [_id(1).hex_encode(), _id(0).hex_encode()]},
-		{"field": "neutral_input", "ours": "00000000", "theirs": "01010101"},
+		{ "field": "fps", "ours": 60, "theirs": 61 },
+		{ "field": "queue_capacity", "ours": 128, "theirs": 256 },
+		{ "field": "roster", "ours": [_id(0).hex_encode(), _id(1).hex_encode()], "theirs": [_id(1).hex_encode(), _id(0).hex_encode()] },
+		{ "field": "neutral_input", "ours": "00000000", "theirs": "01010101" },
 	]
 	for reason: Dictionary in reasons:
 		_request_mismatch_field(context, reason)
@@ -649,7 +649,7 @@ func _request_mismatch(context: RefCounted) -> void:
 	context.equal(
 		Peer.new().configure(config, setup.peers[0]._endpoint(0)._local, Game.new(2), H.Options.new(), I.Options.new()),
 		I.Code.INVALID_ARGUMENT,
-		"advertised queue capacity must match the session"
+		"advertised queue capacity must match the session",
 	)
 
 
@@ -703,7 +703,7 @@ func _request_mismatch_field(context: RefCounted, reason: Dictionary) -> void:
 		context.equal(local.receive(request.bytes, _id(1), 2), I.Code.TERMINATED, "a compatible request cannot reopen the session")
 	context.equal(local.drain_events().is_empty(), true, "terminal peer does not publish another event")
 	report = local.diagnostics()
-	context.equal(report.failure, {"kind": "incompatible", "field": field, "peer_index": 0}, "retained mismatch contains only sanitized diagnostics")
+	context.equal(report.failure, { "kind": "incompatible", "field": field, "peer_index": 0 }, "retained mismatch contains only sanitized diagnostics")
 	report.failure["field"] = "changed"
 	context.equal(local.diagnostics().failure.get("field"), field, "returned mismatch cannot change retained evidence")
 	context.equal(JSON.stringify(local.diagnostics()).length() < 8192, true, "mismatch report stays bounded")
@@ -750,13 +750,13 @@ func _reply_mismatch(context: RefCounted) -> void:
 		context.equal(unknown.code, T.Code.OK, "encode incompatible reply with unmatched echo")
 		context.equal(local.receive(unknown.bytes, remote_id, 2), I.Code.OK, "ignore reply with unmatched echo")
 		context.equal(local.network_status().state, "synchronizing", "unmatched echo leaves synchronization pending")
-		context.equal(local.diagnostics().failure, {}, "unmatched echo records no failure")
+		context.equal(local.diagnostics().failure, { }, "unmatched echo records no failure")
 		context.equal(local.drain_events(), [], "unmatched echo publishes no event")
 
 		if compatible:
 			context.equal(local.receive(replies[0].bytes, remote_id, 3), I.Code.OK, "receive original compatible reply")
 			context.equal(local.network_status().state, "running", "compatible reply completes synchronization")
-			context.equal(local.drain_events(), [{"kind": "synchronized", "peer": remote_id}], "compatible reply publishes completion")
+			context.equal(local.drain_events(), [{ "kind": "synchronized", "peer": remote_id }], "compatible reply publishes completion")
 		else:
 			reply.token = echo
 			var matched: T.Result = Codec.encode(reply, limits)
@@ -764,10 +764,10 @@ func _reply_mismatch(context: RefCounted) -> void:
 			context.equal(local.receive(matched.bytes, remote_id, 3), I.Code.OK, "receive incompatible reply with matching echo")
 			context.equal(local.network_status().state, "terminated", "matched mismatch terminates gameplay")
 			context.equal(local.status().reason, Types.Code.PROTOCOL_FAILED, "matched mismatch reports protocol failure")
-			var reason: Dictionary = {"field": "fps", "ours": 60, "theirs": 120}
-			var failure: Dictionary = {"kind": "incompatible", "field": "fps", "peer_index": 0}
+			var reason: Dictionary = { "field": "fps", "ours": 60, "theirs": 120 }
+			var failure: Dictionary = { "kind": "incompatible", "field": "fps", "peer_index": 0 }
 			context.equal(local.diagnostics().failure, failure, "matched mismatch retains only sanitized diagnostics")
-			context.equal(local.drain_events(), [{"kind": "incompatible", "peer": remote_id, "reason": reason}], "matched mismatch publishes first reason")
+			context.equal(local.drain_events(), [{ "kind": "incompatible", "peer": remote_id, "reason": reason }], "matched mismatch publishes first reason")
 			context.equal(local.drain_events(), [], "public drain consumes incompatibility")
 			context.equal(local.receive(replies[0].bytes, remote_id, 4), I.Code.TERMINATED, "compatible reply cannot reopen terminal peer")
 			context.equal(local.drain_events(), [], "terminal peer emits no further event")
@@ -805,7 +805,7 @@ func _low_windows(context: RefCounted) -> void:
 				context.equal(
 					peer.configure(config, local, Game.new(count), H.Options.new(), I.Options.new()),
 					expected,
-					"reject nonprogressing mesh count=%d window=%d delay=%d" % [count, window, delay]
+					"reject nonprogressing mesh count=%d window=%d delay=%d" % [count, window, delay],
 				)
 
 	for profile: Array in [[2, 0, 0], [2, 1, 0], [3, 1, 2]]:

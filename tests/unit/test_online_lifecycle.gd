@@ -16,10 +16,14 @@ class ClosingClient:
 	var polls: int = 0
 	var ready_calls: int = 0
 	var is_closed: bool = false
+
+
 	func close(_code: int, _reason: String) -> Error:
 		closes += 1
 		protocol_error.emit("reentrant close")
 		return OK
+
+
 	func poll() -> void:
 		polls += 1
 		if closes > 0:
@@ -27,13 +31,19 @@ class ClosingClient:
 			disconnected.emit(1000, "closed")
 		elif failure_stage == "client_poll":
 			protocol_error.emit("original failure")
+
+
 	func get_players() -> Array[RefCounted]:
 		return [Player.new(), Player.new()]
+
+
 	func set_ready() -> Error:
 		ready_calls += 1
 		if failure_stage == "ready":
 			protocol_error.emit("original failure")
 		return OK
+
+
 	func start_game() -> Error:
 		protocol_error.emit("original failure")
 		return OK
@@ -49,10 +59,14 @@ class ClosingMesh:
 	var callback: Callable
 	var polls: int = 0
 	var transport: ClosingTransport = ClosingTransport.new()
+
+
 	func poll() -> void:
 		polls += 1
 		if callback.is_valid():
 			callback.call("original failure")
+
+
 	func get_multiplayer_peer() -> Object:
 		return transport
 
@@ -60,30 +74,40 @@ class ClosingMesh:
 class ClosingTransport:
 	extends RefCounted
 	var callback: Callable
+
+
 	func poll() -> void:
 		if callback.is_valid():
 			callback.call("original failure")
+
+
 	func get_peers() -> Dictionary:
-		return {2: {"connected": true}}
+		return { 2: { "connected": true } }
 
 
 class ClosingAdapter:
 	extends Fixture.Match.Adapter
 	var checks: int = 0
+
+
 	func status() -> Dictionary:
 		checks += 1
-		return {"route": "mesh"}
+		return { "route": "mesh" }
 
 
 class ClosingMatch:
 	extends Fixture.Match
 	var callback: Callable
 	var freezes: int = 0
+
+
 	func freeze(_client: Object, _mesh: Object, _roster: PackedStringArray, _incarnation: PackedByteArray) -> Error:
 		freezes += 1
 		if callback.is_valid():
 			callback.call("original failure")
 		return OK
+
+
 	func start_transport(_client: Object, _mesh: Object, _config: Object, _info: Object, _now_us: int) -> Error:
 		callback.call("original failure")
 		return OK
@@ -92,8 +116,12 @@ class ClosingMatch:
 class PressuredTransport:
 	extends Fixture.RefusedCoordinator
 	var delegate: Fixture.Fallback
+
+
 	func poll(now_us: int, factory: Callable = Callable()) -> Result:
 		return delegate.poll(now_us, factory)
+
+
 	func detach() -> void:
 		delegate.detach()
 
@@ -108,8 +136,18 @@ class BoundedPeer:
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["pressured_handshake_expiry", "saturated_handshake_expiry", "pressured_running_expiry", "short_suspend", "diagnostic_pressure",
-		"failure_close", "ready_failure", "startup_failure"])
+	return PackedStringArray(
+		[
+			"pressured_handshake_expiry",
+			"saturated_handshake_expiry",
+			"pressured_running_expiry",
+			"short_suspend",
+			"diagnostic_pressure",
+			"failure_close",
+			"ready_failure",
+			"startup_failure",
+		]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -271,11 +309,14 @@ func _diagnostic_pressure(context: RefCounted, helper: RefCounted) -> void:
 	var packets: Array[Fixture.Peer.Packet] = remote.drain_outbox()
 	var request: PackedByteArray = packets[0].bytes
 	for _copy: int in 2:
-		context.equal(fixture.driver.peer.receive(request, fixture.driver.peer.peer_ids()[0], 30000000), Fixture.Match.Inputs.Code.OK,
-			"actual duplicate requests fill accepted diagnostic bank before expiry")
+		context.equal(
+			fixture.driver.peer.receive(request, fixture.driver.peer.peer_ids()[0], 30000000),
+			Fixture.Match.Inputs.Code.OK,
+			"actual duplicate requests fill accepted diagnostic bank before expiry",
+		)
 	for packet: Fixture.Peer.Packet in packets:
 		if Fixture.Match.Protocol.Kind.SYNC_REPLY == int(packet.bytes[6]):
-			fixture.transport.incoming.append({"source": Fixture.Match.Membership.uuid_to_peer_id(Fixture.V), "channel": 0, "mode": 0, "bytes": packet.bytes})
+			fixture.transport.incoming.append({ "source": Fixture.Match.Membership.uuid_to_peer_id(Fixture.V), "channel": 0, "mode": 0, "bytes": packet.bytes })
 	context.equal(fixture.transport.incoming.is_empty(), false, "actual completion reply waits in transport")
 	fixture.driver.tick(30000001, 0)
 	context.equal(fixture.driver.failure.is_empty(), false, "draining deadline pressure must precede buffered completion")

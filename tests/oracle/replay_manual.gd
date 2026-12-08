@@ -60,5 +60,5 @@ func consume(session: Session, game: RefCounted, opened: Types.Result) -> int:
 
 
 func _finished(session: Session, operation: String, before: int, code: int) -> int:
-	calls.append({"operation": operation, "before": before, "after": session.status().current_frame, "code": code})
+	calls.append({ "operation": operation, "before": before, "after": session.status().current_frame, "code": code })
 	return code

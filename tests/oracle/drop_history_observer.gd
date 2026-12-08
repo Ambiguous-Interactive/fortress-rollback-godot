@@ -4,7 +4,7 @@ const Drop = preload("res://addons/fortress_rollback/core/peer_drop_barrier.gd")
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
 
 var order: int = 0
-var publications: Dictionary = {}
+var publications: Dictionary = { }
 var history_publications: Array[Dictionary] = []
 var track_history: bool = false
 
@@ -23,6 +23,7 @@ class ObservedDrop:
 	extends Drop
 	var observer: WeakRef
 	var source: int
+
 
 	func _publish(host: Variant, index: int, payload: Dictionary) -> int:
 		# The same shape set as `tracked`; an inner class cannot call the outer
@@ -63,7 +64,7 @@ func published(source: int, recipient: int, bytes: PackedByteArray, history_at: 
 	var accepted_order: int = next_order()
 	publications[key].append(accepted_order)
 	if history_at >= 0:
-		history_publications.append({"from": source, "to": recipient, "packet": bytes.hex_encode(), "order": accepted_order, "at_us": history_at})
+		history_publications.append({ "from": source, "to": recipient, "packet": bytes.hex_encode(), "order": accepted_order, "at_us": history_at })
 
 
 func take(source: int, recipient: int, bytes: PackedByteArray) -> int:

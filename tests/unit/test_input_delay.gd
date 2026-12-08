@@ -16,8 +16,7 @@ const FRAMES: int = 90
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["validates_changes", "repeats_latest_input", "peers_agree_after_changes", "raise_sends_one_packet",
-		"refused_raise_keeps_the_match"])
+	return PackedStringArray(["validates_changes", "repeats_latest_input", "peers_agree_after_changes", "raise_sends_one_packet", "refused_raise_keeps_the_match"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -68,16 +67,16 @@ func _validates_changes(context: RefCounted) -> void:
 	var largest: int = 128 - 8 - 2
 	# Rows run in order on one session; "step" submits the frame's sample and advances.
 	var rows: Array[Dictionary] = [
-		{"label": "raises before the first sample", "delay": 5, "code": Types.Code.OK, "now": 5},
-		{"label": "lowers before the first sample", "delay": 1, "code": Types.Code.OK, "now": 1},
-		{"label": "refuses a remote slot", "player": 1, "delay": 2, "code": Types.Code.INVALID_PLAYER, "now": 1},
-		{"label": "refuses a missing slot", "player": 2, "delay": 2, "code": Types.Code.INVALID_PLAYER, "now": 1},
-		{"label": "refuses a negative delay", "delay": -1, "code": Types.Code.INVALID_CONFIGURATION, "now": 1},
-		{"label": "refuses a delay the queue cannot hold", "delay": largest + 1, "code": Types.Code.INVALID_CONFIGURATION, "now": 1},
-		{"step": true},
-		{"label": "refuses a decrease after a sample", "delay": 0, "code": Types.Code.UNSUPPORTED, "now": 1},
-		{"label": "accepts the current delay", "delay": 1, "code": Types.Code.OK, "now": 1},
-		{"label": "accepts the largest supported delay", "delay": largest, "code": Types.Code.OK, "now": largest},
+		{ "label": "raises before the first sample", "delay": 5, "code": Types.Code.OK, "now": 5 },
+		{ "label": "lowers before the first sample", "delay": 1, "code": Types.Code.OK, "now": 1 },
+		{ "label": "refuses a remote slot", "player": 1, "delay": 2, "code": Types.Code.INVALID_PLAYER, "now": 1 },
+		{ "label": "refuses a missing slot", "player": 2, "delay": 2, "code": Types.Code.INVALID_PLAYER, "now": 1 },
+		{ "label": "refuses a negative delay", "delay": -1, "code": Types.Code.INVALID_CONFIGURATION, "now": 1 },
+		{ "label": "refuses a delay the queue cannot hold", "delay": largest + 1, "code": Types.Code.INVALID_CONFIGURATION, "now": 1 },
+		{ "step": true },
+		{ "label": "refuses a decrease after a sample", "delay": 0, "code": Types.Code.UNSUPPORTED, "now": 1 },
+		{ "label": "accepts the current delay", "delay": 1, "code": Types.Code.OK, "now": 1 },
+		{ "label": "accepts the largest supported delay", "delay": largest, "code": Types.Code.OK, "now": largest },
 	]
 	for row: Dictionary in rows:
 		if row.get("step", false):
@@ -93,16 +92,18 @@ func _validates_changes(context: RefCounted) -> void:
 ## The model below folds samples and changes in call order, independently of the queue.
 func _repeats_latest_input(context: RefCounted) -> void:
 	var rows: Array[Dictionary] = [
-		{"label": "raise at frame zero before input", "lag": 0, "changes": [{"frame": 0, "delay": 3}]},
-		{"label": "raise mid-match", "lag": 2, "delay": 1, "changes": [{"frame": 20, "delay": 4}]},
-		{"label": "raise while stalled", "lag": 12, "changes": [{"frame": 5, "delay": 3, "when": "stalled"}]},
-		{"label": "raise while a correction is pending", "lag": 3, "changes": [{"frame": 25, "delay": 2, "when": "rollback"}]},
+		{ "label": "raise at frame zero before input", "lag": 0, "changes": [{ "frame": 0, "delay": 3 }] },
+		{ "label": "raise mid-match", "lag": 2, "delay": 1, "changes": [{ "frame": 20, "delay": 4 }] },
+		{ "label": "raise while stalled", "lag": 12, "changes": [{ "frame": 5, "delay": 3, "when": "stalled" }] },
+		{ "label": "raise while a correction is pending", "lag": 3, "changes": [{ "frame": 25, "delay": 2, "when": "rollback" }] },
 		{
-			"label": "rapid raises in a small wrapping queue", "lag": 3, "capacity": 14,
-			"changes": [{"frame": 10, "delay": 1}, {"frame": 11, "delay": 2}, {"frame": 12, "delay": 3}, {"frame": 40, "delay": 4}],
+			"label": "rapid raises in a small wrapping queue",
+			"lag": 3,
+			"capacity": 14,
+			"changes": [{ "frame": 10, "delay": 1 }, { "frame": 11, "delay": 2 }, { "frame": 12, "delay": 3 }, { "frame": 40, "delay": 4 }],
 		},
-		{"label": "raise to the largest supported delay", "lag": 3, "capacity": 24, "changes": [{"frame": 15, "delay": 14}]},
-		{"label": "sync-test players change separately", "sync_test": true, "changes": [{"frame": 5, "player": 1, "delay": 2}, {"frame": 50, "delay": 3}]},
+		{ "label": "raise to the largest supported delay", "lag": 3, "capacity": 24, "changes": [{ "frame": 15, "delay": 14 }] },
+		{ "label": "sync-test players change separately", "sync_test": true, "changes": [{ "frame": 5, "player": 1, "delay": 2 }, { "frame": 50, "delay": 3 }] },
 	]
 	for row: Dictionary in rows:
 		_check_match(context, row)
@@ -205,9 +206,9 @@ func _check_replay(context: RefCounted, label: String, session: Session, applied
 func _peers_agree_after_changes(context: RefCounted) -> void:
 	var largest: int = PeerMatch.Peer.max_input_delay(Config.new())
 	var rows: Array[Dictionary] = [
-		{"label": "repeated raises", "raises": {40: [0, 3], 41: [0, 4], 60: [1, 5], 90: [0, 16], 91: [1, 16]}, "final": [16, 16]},
-		{"label": "both peers at the largest delay", "raises": {40: [0, largest], 41: [1, largest]}, "final": [largest, largest]},
-		{"label": "raise after a backpressured step", "pending": 6, "block": [40, 60], "hold": [60, 160], "raises": {61: [0, 3]}, "by": 160, "final": [3, 2]},
+		{ "label": "repeated raises", "raises": { 40: [0, 3], 41: [0, 4], 60: [1, 5], 90: [0, 16], 91: [1, 16] }, "final": [16, 16] },
+		{ "label": "both peers at the largest delay", "raises": { 40: [0, largest], 41: [1, largest] }, "final": [largest, largest] },
+		{ "label": "raise after a backpressured step", "pending": 6, "block": [40, 60], "hold": [60, 160], "raises": { 61: [0, 3] }, "by": 160, "final": [3, 2] },
 	]
 	for row: Dictionary in rows:
 		var label: String = row.label
@@ -259,13 +260,12 @@ func _peers_agree_after_changes(context: RefCounted) -> void:
 ## "raise" adds frames through the session; "inputs" submits straight to the endpoint and must be refused whole.
 func _raise_sends_one_packet(context: RefCounted) -> void:
 	var rows: Array[Dictionary] = [
-		{"label": "raise by one", "raise": 1},
-		{"label": "raise by three", "raise": 3},
-		{"label": "wrong-width frame mid-batch", "inputs": [PackedByteArray([1]), PackedByteArray([1, 2]), PackedByteArray([1])]},
-		{"label": "empty frame mid-batch", "inputs": [PackedByteArray([1]), PackedByteArray()]},
+		{ "label": "raise by one", "raise": 1 },
+		{ "label": "raise by three", "raise": 3 },
+		{ "label": "wrong-width frame mid-batch", "inputs": [PackedByteArray([1]), PackedByteArray([1, 2]), PackedByteArray([1])] },
+		{ "label": "empty frame mid-batch", "inputs": [PackedByteArray([1]), PackedByteArray()] },
 	]
-	var timing: PackedStringArray = PackedStringArray(["local_advantages", "remote_advantages", "local_advantage_sum", "remote_advantage_sum",
-		"average_frame_advantage"])
+	var timing: PackedStringArray = PackedStringArray(["local_advantages", "remote_advantages", "local_advantage_sum", "remote_advantage_sum", "average_frame_advantage"])
 	for row: Dictionary in rows:
 		var label: String = row.label
 		var peers: PeerMatch = PeerMatch.new()
@@ -311,9 +311,9 @@ func _raise_sends_one_packet(context: RefCounted) -> void:
 ## reasons a raise can be refused: neither may end the match.
 func _refused_raise_keeps_the_match(context: RefCounted) -> void:
 	var rows: Array[Dictionary] = [
-		{"label": "a full endpoint", "control": "transitions"},
-		{"label": "a released catch-up row", "control": "lagging"},
-		{"label": "an endpoint ahead of the core", "control": "ahead"},
+		{ "label": "a full endpoint", "control": "transitions" },
+		{ "label": "a released catch-up row", "control": "lagging" },
+		{ "label": "an endpoint ahead of the core", "control": "ahead" },
 	]
 	for row: Dictionary in rows:
 		var label: String = row.label
@@ -331,7 +331,7 @@ func _refused_raise_keeps_the_match(context: RefCounted) -> void:
 			# The endpoint's observation queue is bounded, and a caller that leaves it
 			# full cannot hand the endpoint another batch.
 			for index: int in range(endpoint._options.max_transitions):
-				endpoint._transitions.append({"action": "control", "disposition": "full"})
+				endpoint._transitions.append({ "action": "control", "disposition": "full" })
 		elif row.control == "lagging":
 			# The catch-up frames are the local queue's retained rows, so an endpoint that
 			# lags behind the core asks for a row that was already released.

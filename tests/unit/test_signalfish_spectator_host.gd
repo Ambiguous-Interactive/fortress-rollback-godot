@@ -48,14 +48,17 @@ class Client:
 	var sent: Array[PackedByteArray] = []
 	var attempted: Array[PackedByteArray] = []
 
+
 	func _init() -> void:
 		state = HostRelay.FINALIZED
 		player = HOST
+
 
 	func get_buffered_amount() -> int:
 		if on_buffered.is_valid():
 			on_buffered.call()
 		return buffered
+
 
 	func send_game_data_binary(packet: PackedByteArray) -> Variant:
 		attempted.append(packet.duplicate())
@@ -70,6 +73,7 @@ class CarrierClient:
 	extends Client
 	var on_carrier: Callable
 
+
 	func has_addressed_binary_game_data() -> bool:
 		if on_carrier.is_valid():
 			var callback: Callable = on_carrier
@@ -81,6 +85,7 @@ class CarrierClient:
 class CallbackConfig:
 	extends Viewer.CallbackConfig
 	var on_cap_read: Callable
+
 
 	func _get(field: StringName) -> Variant:
 		if field == "max_outbound_frame_bytes":
@@ -109,7 +114,7 @@ func cases() -> PackedStringArray:
 			"finish_retry",
 			"callback_lifetimes",
 			"setup_callbacks",
-			"viewer_departures"
+			"viewer_departures",
 		]
 	)
 
@@ -120,7 +125,13 @@ func run_case(name: String, context: RefCounted) -> void:
 
 
 func _fixture(
-	context: RefCounted, negotiate: bool = true, sends: int = 2, predicting: bool = false, history: bool = false, carrier: bool = false, sdk_config: RefCounted = null
+	context: RefCounted,
+	negotiate: bool = true,
+	sends: int = 2,
+	predicting: bool = false,
+	history: bool = false,
+	carrier: bool = false,
+	sdk_config: RefCounted = null,
 ) -> Dictionary:
 	var helper: RefCounted = Helper.new()
 	var host: RefCounted = Session.new()
@@ -146,7 +157,9 @@ func _fixture(
 	options.keepalive_interval_us = 10
 	var relay: HostRelay = HostRelay.new()
 	context.equal(
-		relay.configure(client, config, info, host, VIEWER, helper._identity(), helper._key(), helper._digest(), options), HostRelay.Code.OK, "host publication configured"
+		relay.configure(client, config, info, host, VIEWER, helper._identity(), helper._key(), helper._digest(), options),
+		HostRelay.Code.OK,
+		"host publication configured",
 	)
 	var viewer: Dictionary = Viewer.new()._fixture(context, false, 2, 8, HISTORY_CAPACITY if history else 5, HISTORY_FRAMES if history else 0)
 	var fixture: Dictionary = {
@@ -158,12 +171,13 @@ func _fixture(
 		"relay": relay,
 		"viewer": viewer,
 		"driver": Driver.new(host, GameFixture.Game.new()),
-		"helper": helper
+		"helper": helper,
 	}
 	if negotiate:
 		context.equal(relay.poll(0).sent, 1, "SDK sends original offer")
 		_deliver(fixture)
-		var accept: Callable = func(packet: PackedByteArray) -> int: return OK if relay.receive_accept(VIEWER, packet).code == HostRelay.Code.OK else FAILED
+		var accept: Callable = func(packet: PackedByteArray) -> int:
+			return OK if relay.receive_accept(VIEWER, packet).code == HostRelay.Code.OK else FAILED
 		context.equal(viewer.relay.poll(1, accept).code, HostRelay.Code.OK, "separate authenticated acceptance reaches original publisher")
 	return fixture
 
@@ -485,7 +499,8 @@ func _pressure(context: RefCounted) -> void:
 	fixture.client.outcome = ERR_OUT_OF_MEMORY
 	context.equal(fixture.relay.poll(12).code, HostRelay.Code.BACKPRESSURE, "recoverable allocation pressure retains exact row")
 	context.equal(fixture.client.attempted[-1][5], Stream.KEEPALIVE, "blocked rows leave independent liveness opportunity")
-	fixture.client.on_send = func(packet: PackedByteArray) -> void: fixture.client.outcome = OK if packet[5] == Stream.KEEPALIVE else ERR_BUSY
+	fixture.client.on_send = func(packet: PackedByteArray) -> void:
+		fixture.client.outcome = OK if packet[5] == Stream.KEEPALIVE else ERR_BUSY
 	var live: RefCounted = fixture.relay.poll(12)
 	context.equal(live.code, HostRelay.Code.BACKPRESSURE, "row refusal remains visible alongside heartbeat success")
 	context.equal(live.sent, 1, "independent heartbeat reaches SDK despite row refusal")
@@ -510,7 +525,8 @@ func _socket_budget(context: RefCounted, kind: int, carrier: bool) -> void:
 	var sdk_budget: int = fixture.options.max_packet_bytes + int(carrier)
 	var attempts: int = fixture.client.attempted.size()
 	fixture.client.outcome = OK
-	fixture.client.on_buffered = func() -> void: fixture.config.max_buffered_bytes = sdk_budget
+	fixture.client.on_buffered = func() -> void:
+		fixture.config.max_buffered_bytes = sdk_budget
 	fixture.client.buffered = sdk_budget - original.size() - int(carrier) + 1
 	var blocked: RefCounted = fixture.relay.poll(1)
 	context.equal(blocked.code, HostRelay.Code.BACKPRESSURE, "a packet exceeding the live SDK budget by one byte is refused")
@@ -580,7 +596,15 @@ func _sdk_numbers(context: RefCounted) -> void:
 			info.set(field, value)
 			var allowed: bool = value is int and value >= (3 if field == "protocol_version" else 256)
 			var code: int = fixture.relay.configure(
-				fixture.client, fixture.config, info, fixture.host, VIEWER, fixture.helper._identity(), fixture.helper._key(), fixture.helper._digest(), fixture.options
+				fixture.client,
+				fixture.config,
+				info,
+				fixture.host,
+				VIEWER,
+				fixture.helper._identity(),
+				fixture.helper._key(),
+				fixture.helper._digest(),
+				fixture.options,
 			)
 			var rejected: int = HostRelay.Code.INCOMPATIBLE_MODE if field == "protocol_version" else HostRelay.Code.TOO_LARGE
 			context.equal(code, HostRelay.Code.OK if allowed else rejected, "typed SDK property controls publication: " + field)
@@ -606,13 +630,13 @@ func _configuration(context: RefCounted) -> void:
 				viewer = HOST
 		context.equal(
 			(
-				fixture.relay.configure(
-					fixture.client, fixture.config, fixture.info, fixture.host, viewer, identity, fixture.helper._key(), fixture.helper._digest(), fixture.options
-				)
+				fixture
+				.relay
+				.configure(fixture.client, fixture.config, fixture.info, fixture.host, viewer, identity, fixture.helper._key(), fixture.helper._digest(), fixture.options)
 				!= HostRelay.Code.OK
 			),
 			true,
-			"invalid host configuration refused: " + field
+			"invalid host configuration refused: " + field,
 		)
 		context.equal(fixture.relay.poll(0).sent, 0, "rejected configuration sends nothing")
 		_stop(fixture)
@@ -635,9 +659,12 @@ func _reentry(context: RefCounted) -> void:
 					fixture.client.outcome = true
 			packet.fill(0)
 		if action == "getter":
-			fixture.client.on_buffered = func() -> void: fixture.relay.detach()
+			fixture.client.on_buffered = func() -> void:
+				fixture.relay.detach()
 		elif action == "carrier":
-			fixture.client.on_buffered = func() -> void: fixture.client.on_carrier = func() -> void: fixture.relay.detach()
+			fixture.client.on_buffered = func() -> void:
+				fixture.client.on_carrier = func() -> void:
+					fixture.relay.detach()
 		var attempts: int = fixture.client.attempted.size()
 		var result: RefCounted = fixture.relay.poll(1)
 		if action in ["getter", "carrier"]:
@@ -645,7 +672,7 @@ func _reentry(context: RefCounted) -> void:
 		context.equal(
 			result.code,
 			HostRelay.Code.OK if action == "reenter" else (HostRelay.Code.SDK_FAILURE if action == "malformed" else HostRelay.Code.WRONG_STATE),
-			"recheck SDK callback result and lifetime"
+			"recheck SDK callback result and lifetime",
 		)
 		context.equal(fixture.host.status().lifecycle, S.Lifecycle.RUNNING, "callback invalidation leaves player host running")
 		if action == "reenter":
@@ -918,7 +945,15 @@ func _callback_lifetimes(context: RefCounted) -> void:
 
 func _configure_again(fixture: Dictionary) -> int:
 	return fixture.relay.configure(
-		fixture.client, fixture.config, fixture.info, fixture.host, VIEWER, fixture.helper._identity(), fixture.helper._key(), fixture.helper._digest(), fixture.options
+		fixture.client,
+		fixture.config,
+		fixture.info,
+		fixture.host,
+		VIEWER,
+		fixture.helper._identity(),
+		fixture.helper._key(),
+		fixture.helper._digest(),
+		fixture.options,
 	)
 
 
@@ -964,7 +999,8 @@ func _viewer_departures(context: RefCounted) -> void:
 		for selected: bool in [false, true]:
 			var fixture: Dictionary = _fixture(context, false)
 			var departing: String = VIEWER if selected else HOST
-			var callback: Callable = func() -> void: fixture.client.spectator_disconnected.emit(departing, 0, [])
+			var callback: Callable = func() -> void:
+				fixture.client.spectator_disconnected.emit(departing, 0, [])
 			var setup: bool = boundary.ends_with("setup")
 			if setup:
 				fixture.relay.detach()
@@ -976,7 +1012,8 @@ func _viewer_departures(context: RefCounted) -> void:
 			elif boundary == "idle":
 				callback.call()
 			elif boundary == "send":
-				fixture.client.on_send = func(_packet: PackedByteArray) -> void: callback.call()
+				fixture.client.on_send = func(_packet: PackedByteArray) -> void:
+					callback.call()
 			else:
 				fixture.client.on_room = callback
 			var expected: int = HostRelay.Code.WRONG_STATE if selected else HostRelay.Code.OK

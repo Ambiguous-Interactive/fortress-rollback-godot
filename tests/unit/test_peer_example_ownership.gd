@@ -15,6 +15,7 @@ class GuardedGame:
 	var hook: Callable
 	var hook_kind: int = -1
 
+
 	func _attempt(kind: int) -> void:
 		if kind != hook_kind or not hook.is_valid():
 			return
@@ -22,13 +23,16 @@ class GuardedGame:
 		hook = Callable()
 		callback.call()
 
+
 	func save_state(frame: int, writer: Match.Simulation.Writer) -> Driver.SaveResult:
 		_attempt(Types.Kind.SAVE)
 		return super.save_state(frame, writer)
 
+
 	func load_state(frame: int, reader: Match.Reader) -> bool:
 		_attempt(Types.Kind.LOAD)
 		return super.load_state(frame, reader)
+
 
 	func simulate_frame(frame: int, inputs: Types.FrameInputs) -> bool:
 		_attempt(Types.Kind.ADVANCE)
@@ -104,7 +108,7 @@ func _completion_controls(context: RefCounted) -> void:
 					else:
 						game.inject_desync()
 					context.equal(_controls(game), state, "nested " + action + " preserves clock, packets, counters and game rules"),
-				CONNECT_ONE_SHOT
+				CONNECT_ONE_SHOT,
 			)
 			var frame: int = previous[active].status().current_frame
 			var samples: Array[Driver.LocalInput] = [Driver.LocalInput.new(active, frame, PackedByteArray([2 if active == 0 else 8]))]
@@ -185,7 +189,7 @@ func _callback_controls(context: RefCounted) -> void:
 					game.games[player].canonical_bytes(),
 					control.games[player].canonical_bytes(),
 					game.games[player].frame,
-					"rejected callback controls preserve original canonical continuation"
+					"rejected callback controls preserve original canonical continuation",
 				)
 
 
@@ -201,7 +205,7 @@ func _controls(game: Match) -> PackedInt64Array:
 			game._tokens,
 			int(game.games.size() == 2 and game.games[0].is_divergent),
 			game.sessions[0].input_delay(0) if game.sessions.size() == 2 else -1,
-			game.sessions[1].input_delay(1) if game.sessions.size() == 2 else -1
+			game.sessions[1].input_delay(1) if game.sessions.size() == 2 else -1,
 		]
 	)
 
@@ -214,13 +218,9 @@ func _input_preflight(context: RefCounted) -> void:
 		startup.reorder = false
 		startup.latency_ticks = 0
 		context.equal(startup.reset(), I.Code.OK, "fresh peers begin synchronization")
-		context.equal(
-			startup.sessions[active]._core.submit_local_input(active, 0, PackedByteArray([2])).code,
-			Types.Code.OK, "expert stages input before handshake")
+		context.equal(startup.sessions[active]._core.submit_local_input(active, 0, PackedByteArray([2])).code, Types.Code.OK, "expert stages input before handshake")
 		var before_start: PackedInt64Array = _controls(startup)
-		context.equal(
-			startup.tick(PackedInt32Array([1, 1])), Types.Code.INPUT_ALREADY_SUBMITTED,
-			"synchronizing peer rejects conflict before delivery starts gameplay")
+		context.equal(startup.tick(PackedInt32Array([1, 1])), Types.Code.INPUT_ALREADY_SUBMITTED, "synchronizing peer rejects conflict before delivery starts gameplay")
 		context.equal(_controls(startup), before_start, "startup rejection preserves handshakes, clocks and queues")
 		for tick: int in 40:
 			startup.tick(PackedInt32Array([2, 2]))
@@ -258,8 +258,11 @@ func _input_preflight(context: RefCounted) -> void:
 			context.equal(game.now_us, expected.now_us, "rejected attempt does not consume a service tick")
 			for player: int in 2:
 				context.bytes_equal(
-					game.games[player].canonical_bytes(), expected.games[player].canonical_bytes(),
-					game.games[player].frame, "corrected retry keeps original canonical continuation")
+					game.games[player].canonical_bytes(),
+					expected.games[player].canonical_bytes(),
+					game.games[player].frame,
+					"corrected retry keeps original canonical continuation",
+				)
 
 	var stalled: Match = Fixture.new()._healthy(context)
 	stalled.is_partitioned = true

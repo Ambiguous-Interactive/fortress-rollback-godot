@@ -39,7 +39,7 @@ func run_case(name: String, context: RefCounted) -> void:
 
 
 func _queue(fixture: Dictionary, bytes: PackedByteArray) -> void:
-	fixture.mesh.transport.incoming.append({"source": fixture.membership.uuid_to_peer_id(F.V), "channel": 0, "mode": 0, "bytes": bytes})
+	fixture.mesh.transport.incoming.append({ "source": fixture.membership.uuid_to_peer_id(F.V), "channel": 0, "mode": 0, "bytes": bytes })
 
 
 func _input(fixture: Dictionary, real: Dictionary, frame: int) -> void:

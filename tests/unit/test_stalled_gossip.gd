@@ -8,8 +8,10 @@ const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
 
+
 func cases() -> PackedStringArray:
 	return PackedStringArray(["drained", "dropped_reordered", "missing_receipt", "step_recovery", "grouped_locals"])
+
 
 func run_case(name: String, context: RefCounted) -> void:
 	if name == "grouped_locals":
@@ -18,6 +20,7 @@ func run_case(name: String, context: RefCounted) -> void:
 		for count: int in [3, 8]:
 			_run(context, count, name)
 	context.finish()
+
 
 func _run(context: RefCounted, count: int, mode: String, multiple: bool = false) -> void:
 	var fixture: RefCounted = Fixture.new()
@@ -103,7 +106,7 @@ func _run(context: RefCounted, count: int, mode: String, multiple: bool = false)
 	for frame: int in 9:
 		var inputs: Array[Dictionary] = []
 		for slot: int in count:
-			inputs.append({"player": slot, "bytes": fixture._sample(slot, frame).hex_encode(), "status": "confirmed"})
+			inputs.append({ "player": slot, "bytes": fixture._sample(slot, frame).hex_encode(), "status": "confirmed" })
 		context.equal(expected.advance(inputs), "", "independent confirmed replay")
 	for index: int in identities:
 		var peer: RefCounted = mesh.peers[index]
@@ -115,6 +118,7 @@ func _run(context: RefCounted, count: int, mode: String, multiple: bool = false)
 	fixture._drain(mesh)
 	_poll(context, mesh, mesh.now + 200001)
 	context.equal(fixture._drain(mesh).size(), 0, "healthy room stops nudges without new input")
+
 
 func _poll(context: RefCounted, mesh: Dictionary, now: int) -> void:
 	mesh.now = now
