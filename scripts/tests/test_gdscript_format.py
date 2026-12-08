@@ -84,9 +84,10 @@ class GDScriptFormatTest(unittest.TestCase):
         log = self.root / "fake.log"
         log.write_text("", encoding="utf-8")
         stderr = io.StringIO()
-        with mock.patch.object(gdscript_format, "binary", return_value=fake), mock.patch.object(gdscript_format, "ROOT", self.root), \
+        with mock.patch.object(gdscript_format, "binary", return_value=fake) as binary, mock.patch.object(gdscript_format, "ROOT", self.root), \
                 mock.patch.dict(os.environ, {"FAKE_LOG": str(log), **fake_environment}), contextlib.redirect_stderr(stderr):
             status = gdscript_format.main(list(arguments))
+        self.fetched = binary.called
         return status, [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()], stderr.getvalue()
 
     # Value: protects=check exit status and formatter arguments; fails_when=findings or stale exclusions pass, or rules leak; why_new=new tool; seam=fake formatter
@@ -110,6 +111,9 @@ class GDScriptFormatTest(unittest.TestCase):
 
     # Value: protects=the pre-commit check judges what will be committed; fails_when=staged mode reads the working tree; why_new=partial staging is common; seam=fake formatter
     def test_staged_check_reads_the_index_not_the_working_tree(self):
+        self.write("notes.txt", "changed\n")
+        git(self.root, "add", "notes.txt", "gone.gd")
+        self.assertEqual((*self.run_main("check", "--staged")[:2], self.fetched), (0, [], False))
         self.write("a.gd", "BAD\n")
         git(self.root, "add", "a.gd")
         self.write("a.gd", "extends Node2D\n")

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Dependency-free pre-commit guard for the .llm harness.
+# Pre-commit guard for the .llm harness and staged GDScript. The GDScript check fetches the
+# pinned formatter on first use, and skips the fetch when no GDScript file is staged.
 # Install with: make hooks
 set -e
 
@@ -13,5 +14,6 @@ python3 scripts/llm/check_llm_file_lengths.py --staged .
 python3 scripts/llm/generate_llm_index.py --check
 python3 scripts/llm/generate_skill_stubs.py --check
 python3 scripts/llm/lint_llm_instructions.py
+python3 scripts/gdscript_format.py check --staged
 
-echo "[pre-commit] llm harness OK"
+echo "[pre-commit] llm harness and GDScript OK"

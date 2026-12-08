@@ -24,7 +24,7 @@ lint-gd:
 ## Install git hooks (sets core.hooksPath to .githooks/)
 hooks:
 	git config core.hooksPath .githooks
-	@echo "Installed hooks: commits now run the .llm harness checks."
+	@echo "Installed hooks: commits now run the .llm harness and staged GDScript checks."
 
 ## Report reclaimable machine-local caches and scratch; delete nothing
 prune:
@@ -135,7 +135,7 @@ llm-index-prune:
 	$(PY) scripts/llm/generate_skill_stubs.py --write --prune
 
 ## Everything the pre-commit hook runs
-pre-commit: lint-source lint-llm test-llm
+pre-commit: lint-source lint-gd lint-llm test-llm
 
 ## Fast pre-push loop: the harness checks plus only suites affected by changes
 ## since BASE (default origin/main). The minimum bar before every push; the

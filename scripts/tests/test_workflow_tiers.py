@@ -325,7 +325,7 @@ xvfb-run() {
         harness = '\n'.join(blocks['harness'])
         for check in ('check_llm_file_lengths.py', 'generate_llm_index.py --check',
                       'generate_skill_stubs.py --check', 'lint_llm_instructions.py',
-                      'make lint-source', 'make test-llm'):
+                      'make lint-source', 'make lint-gd', 'make test-llm'):
             with self.subTest(check=check):
                 self.assertIn(check, harness)
         detect = '\n'.join(blocks['detect'])

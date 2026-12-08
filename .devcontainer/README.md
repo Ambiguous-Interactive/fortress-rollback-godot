@@ -163,7 +163,8 @@ Formatter note: format-on-save, `make format-gd` and `make lint-gd` run the same
 digest-pinned GDQuest `gdscript-formatter`. The Godot Format extension skips its
 bundled binary and runs the `~/.local/bin` link that `post-create.sh` makes, with
 structure verification on and the `private-access` lint rule off, like the CLI.
-The CLI reads the 180-column limit and tab indentation from `.editorconfig`.
+The CLI reads the 180-column limit and tab indentation from `.editorconfig`. The git hook
+checks staged GDScript with it, and the Gate's harness job runs `make lint-gd`.
 
 ## Secrets (`.devcontainer/devcontainer.env`)
 

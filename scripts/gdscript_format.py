@@ -135,17 +135,22 @@ def main(argv: list[str] | None = None) -> int:
     if missing:
         parser.error(f"no such file: {', '.join(missing)}")
 
-    tool = binary()
     if arguments.command == "install":
+        tool = binary()
         print(f"gdscript-formatter {VERSION}: {install(tool, arguments.link)} -> {tool}")
         return 0
     files = selected(ROOT, staged, arguments.files)
+    whole_tree = not (staged or arguments.files)
+    # A commit without GDScript never needs the formatter, so it never fetches it.
+    if not files and not whole_tree:
+        return 0
+    tool = binary()
     if arguments.command == "format":
         return format_until_stable(tool, files, ROOT) if files else 0
     failed = (failed_staged_checks(tool, ROOT, files) if staged else failed_checks(tool, files, ROOT)) if files else 0
     if failed:
-        print("gdscript: run `make format-gd` for formatting; fix lint findings or add `# gdlint-ignore-next-line <rule>`", file=sys.stderr)
-    stale = [] if staged or arguments.files else stale_exclusions(tool, ROOT)
+        print("gdscript: run `make format-gd` for formatting; fix lint findings or add `# gdlint-ignore <rule>` to the line", file=sys.stderr)
+    stale = stale_exclusions(tool, ROOT) if whole_tree else []
     for name in stale:
         print(f"gdscript: remove {name} from EXCLUDED; it was excluded because {EXCLUDED[name]}", file=sys.stderr)
     return 1 if failed or stale else 0

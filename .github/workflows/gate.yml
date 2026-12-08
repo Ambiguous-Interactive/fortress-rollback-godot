@@ -41,6 +41,9 @@ jobs:
       - name: Source line widths
         run: make lint-source
 
+      - name: GDScript format and lint
+        run: make lint-gd
+
       - name: File length caps
         run: python3 scripts/llm/check_llm_file_lengths.py --verbose
 

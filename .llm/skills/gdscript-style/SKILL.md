@@ -124,17 +124,23 @@ For bounded native file reads, pass the captured checked length to `get_buffer`;
 ## Formatting / Linting
 
 ```sh
-make format-gd FILES="a.gd b.gd"  # rewrite; refuses rewrites that change code structure
-make lint-gd FILES="a.gd b.gd"    # fail on unformatted files or lint findings
+make format-gd  # rewrite; refuses rewrites that change code structure
+make lint-gd    # fail on unformatted files or lint findings
 ```
 
-Without `FILES`, both targets cover every tracked GDScript file. Most files predate
-the formatter, so pass the files you change until the tree is reformatted.
+Both targets cover every tracked GDScript file; `FILES="a.gd b.gd"` limits them.
+The git hook checks staged GDScript, and the Gate runs `make lint-gd`.
 Format-on-save runs the same pinned build with the same settings. The
 `private-access` rule is off: session helpers read their host's state through
 the host argument.
-Suppress one finding with `# gdlint-ignore-next-line <rule>` and a reason.
-gdtoolkit's `# gdlint: disable=` comments have no effect.
+
+The formatter can join a wrapped call into a line over 180 columns, and a hand
+re-wrap does not survive the next format. Store part of the expression in a
+typed local instead.
+
+Suppress a finding with `# gdlint-ignore <rule>` at the end of its line, or
+`# gdlint-ignore-next-line <rule>` above it; separate rules with commas. Keep
+the reason in a comment nearby. gdtoolkit's `# gdlint: disable=` has no effect.
 
 Related: [determinism](../determinism/SKILL.md),
 [rollback-fundamentals](../rollback-fundamentals/SKILL.md).

@@ -11,6 +11,12 @@ repos:
         pass_filenames: false
         always_run: true
 
+      - id: gdscript-format
+        name: GDScript formatting and lint (pinned gdscript-formatter)
+        entry: python3 scripts/gdscript_format.py check
+        language: system
+        files: '\.gd$'
+
       - id: llm-file-lengths
         name: llm file lengths (300-line cap)
         entry: python3 scripts/llm/check_llm_file_lengths.py
