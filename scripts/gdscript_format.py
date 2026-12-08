@@ -22,7 +22,8 @@ DISABLED_RULES = ("private-access",)
 # One pass can leave continuation lines that the next pass reindents; two passes settle today's tree.
 FORMAT_PASSES = 3
 # The formatter wraps a long `await f() or g()` as `await (f() or g())`: its parser binds `await` more loosely than Godot
-# does, so the parentheses make Godot await the whole condition. An awaited value never needs parentheses of its own.
+# does, so the parentheses make Godot await the whole condition. The scan rejects every `await (`, including a ternary
+# that needs the group, as `await (a if c else b)` does: store such a value in a typed local and await the local.
 AWAITED_GROUP = re.compile(r'''#[^\n]*|[&^r]?(?:"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*')|\bawait\s*\(''')
 EXCLUDED = {
     "tests/runner-controls/parse_error.gd": "the runner's parse-error fixture must stay unparseable",

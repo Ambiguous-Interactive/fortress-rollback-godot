@@ -150,7 +150,8 @@ see [gdscript-formatter](../../knowledge/gdscript-formatter.md).
 Do not combine `await` with `and`/`or` in one expression. When such a line is
 too long, the formatter writes `await (f() or g())`, which awaits the whole
 condition. Store the awaited value in a typed local, then test the local;
-`make lint-gd` rejects `await (`.
+`make lint-gd` rejects every `await (`. A group Godot needs, as in
+`await (a if c else b)`, goes in a typed local too; await the local.
 
 Suppress a finding with `# gdlint-ignore <rule>` at the end of its line, or
 `# gdlint-ignore-next-line <rule>` above it; separate rules with commas. Give
