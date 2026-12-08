@@ -26,7 +26,8 @@ func run(host: Node, frame: int) -> bool:
 	var peer: Peer = host.peers[0]
 	var receiver: bool = host.local_index == (0 if frame == FIRST_FRAME else 1)
 	var end: int = frame + (PREDICTION_BOUND - 1 if frame == FIRST_FRAME else 3)
-	if not await host._wait(func() -> bool: return peer.status().confirmed_frame == frame - 1, true) or not _recover(host, frame):
+	var previous_confirmed: Callable = func() -> bool: return peer.status().confirmed_frame == frame - 1
+	if not await host._wait(previous_confirmed, true) or not _recover(host, frame):
 		return false
 	JavaScriptBridge.eval("document.body.dataset.fortressAsymmetricReady = '%d'" % frame)
 	if not await host._wait(func() -> bool: return JavaScriptBridge.eval("window.fortressAsymmetricStart === %d" % frame), true):
@@ -49,7 +50,8 @@ func run(host: Node, frame: int) -> bool:
 
 func _hold(host: Node, frame: int, end: int, receiver: bool, attempts: Array[Dictionary]) -> Dictionary:
 	var peer: Peer = host.peers[0]
-	if not receiver and not await host._wait(func() -> bool: return _received(peer) == end - 1, true):
+	var delivered: Callable = func() -> bool: return _received(peer) == end - 1
+	if not receiver and not await host._wait(delivered, true):
 		return {}
 	var callback_start: int = host.games[0].callbacks.size()
 	for input_frame: int in range(frame, end):
@@ -83,7 +85,8 @@ func _finish(host: Node, frame: int, end: int, receiver: bool, held: Dictionary)
 			return {}
 		return unchanged
 	var peer: Peer = host.peers[0]
-	if (receiver and not await host._wait(func() -> bool: return _received(peer) == end - 1, true)) or not _recover(host, end):
+	var delivered: Callable = func() -> bool: return _received(peer) == end - 1
+	if (receiver and not await host._wait(delivered, true)) or not _recover(host, end):
 		return {}
 	var after: Dictionary = _state(host)
 	after["callbacks"] = [held.callbacks[1], host.games[0].callbacks.size()]

@@ -833,7 +833,8 @@ func _addressed_reentry(context: RefCounted) -> void:
 		var replacement: Transport = Transport.new()
 		replacement.buffered = 262144
 		var swap: Callable = func() -> void: client.transport = replacement
-		client.transport.on_buffered = (func() -> void: client.on_identity = swap) if during_gate else swap
+		var gated_swap: Callable = func() -> void: client.on_identity = swap
+		client.transport.on_buffered = gated_swap if during_gate else swap
 		var replaced: Relay.Result = fixture.relay.poll(0)
 		context.equal(replaced.code, Relay.Code.SDK_FAILURE, "transport replaced during %s" % ("identity gate" if during_gate else "buffer read"))
 		context.equal(client.attempts.size(), 0, "a different physical socket cannot use the old socket budget")

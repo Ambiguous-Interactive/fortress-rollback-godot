@@ -110,7 +110,8 @@ func _setup(count: int) -> bool:
 	params.player_name = "player0"
 	params.max_players = count
 	params.supports_authority = false
-	if clients[0].join_room(params) != OK or not await _wait(func() -> bool: return not clients[0].get_room_code().is_empty()):
+	var room_code_known: Callable = func() -> bool: return not clients[0].get_room_code().is_empty()
+	if clients[0].join_room(params) != OK or not await _wait(room_code_known):
 		return false
 	stage = "room_join"
 	for index: int in range(1, count):

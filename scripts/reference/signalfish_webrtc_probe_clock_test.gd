@@ -536,7 +536,8 @@ func _final_receipt_waits(fixture: Fixture) -> bool:
 		var expects_confirmation: bool = boundary in ["recording_capture", "overlap_release"]
 		if not _check((waiting.status().confirmed_frame == final_frame) == expects_confirmation,
 			boundary + " releases the slower endpoint final receipt only with recovery"): return false
-		if overlap != null and not _check(overlap._ready_to_start(probe, func() -> bool: return true), "overlap starts on controller release"): return false
+		var always_ready: Callable = func() -> bool: return true
+		if overlap != null and not _check(overlap._ready_to_start(probe, always_ready), "overlap starts on controller release"): return false
 		for peer: Peer in routes.peers:
 			if not _check(peer.status().current_frame == frame_count, "receipt service adds no forward frame"): return false
 			for endpoint: Dictionary in peer.network_status().peers.values():

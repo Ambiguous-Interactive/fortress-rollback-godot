@@ -52,7 +52,8 @@ static func decode(trace: Dictionary, players: int, width: int, snapshot_bytes: 
 	if not rows[0].state_available:
 		return []
 	# One restored boundary alone cannot establish a reproduced transition.
-	if rows.size() < 2 or not rows.any(func(row: Dictionary) -> bool: return row.frame > rows[0].frame and row.state_available):
+	var later_state: Callable = func(row: Dictionary) -> bool: return row.frame > rows[0].frame and row.state_available
+	if rows.size() < 2 or not rows.any(later_state):
 		return []
 	return rows
 

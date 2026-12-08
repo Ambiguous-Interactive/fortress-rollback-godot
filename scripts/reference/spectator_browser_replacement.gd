@@ -41,7 +41,8 @@ func _run() -> void:
 		"window.fortressReplacementJoin=" + JSON.stringify({"uuid": joined_id, "room": client.get_room_id(), "code": client.get_room_code(), "seated": replacing_host})
 	)
 	print("FORTRESS_SPECTATOR_STAGE replacement_joined")
-	if replacing_host and not await _wait(func() -> bool: return JavaScriptBridge.eval("window.fortressSendReplacementRow === true"), "replacement row release"):
+	var row_released: Callable = func() -> bool: return JavaScriptBridge.eval("window.fortressSendReplacementRow === true")
+	if replacing_host and not await _wait(row_released, "replacement row release"):
 		return
 	if replacing_host and client.send_game_data_binary(original_row) != OK:
 		_fail("replacement host SDK row send")
