@@ -23,7 +23,7 @@ DISABLED_RULES = ("private-access",)
 FORMAT_PASSES = 3
 # The formatter wraps a long `await f() or g()` as `await (f() or g())`: its parser binds `await` more loosely than Godot
 # does, so the parentheses make Godot await the whole condition. An awaited value never needs parentheses of its own.
-AWAITED_GROUP = re.compile(r'''#[^\n]*|[&^r]?(?:"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|\bawait\s*\(''')
+AWAITED_GROUP = re.compile(r'''#[^\n]*|[&^r]?(?:"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*')|\bawait\s*\(''')
 EXCLUDED = {
     "tests/runner-controls/parse_error.gd": "the runner's parse-error fixture must stay unparseable",
     "scripts/reference/signalfish_spectator_live.gd": "--verify-structure rejects the formatter's output for this file",

@@ -150,6 +150,9 @@ class GDScriptFormatTest(unittest.TestCase):
         self.assertIn("a.gd:2: `await (` awaits the whole group", stderr)
         self.write("a.gd", 'func f() -> void:\n\tvar done: bool = await g()  # await (x)\n\tprint("await (x)", """\nawait (\n""")\n')
         self.assertEqual(self.run_main("check")[0], 0)
+        # Godot reads a backslash before a newline inside a string as part of the string.
+        continued = 'func f() -> void:\n\tprint("one \\\n\tawait (two)")\n\tprint(\'one \\\n\tawait (two)\')\n\tawait (g())\n'
+        self.assertEqual(gdscript_format.awaited_groups(continued), [6])
         git(self.root, "add", "a.gd")
         self.write("a.gd", "func f() -> void:\n\tawait (g())\n")
         self.assertEqual(self.run_main("check", "--staged")[0], 0)
