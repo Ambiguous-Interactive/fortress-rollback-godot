@@ -37,8 +37,19 @@ That baseline rule is deliberately strict. The cumulative list also records
 `plan_revision` activations: when an accepted plan changes the lifetime revision,
 the local fallback moves every remote peer that is not already on relay to it. A
 room that took such a transition during warmup and restored to direct keeps it
-in `relay_peers_seen`, so the baseline check rejects it. No room that either
-rule accepts shows this shape.
+in `relay_peers_seen`, so the baseline check rejects it.
+
+[#727](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/727)
+decided that exclusion: a room which needs a `plan_revision` during the fault-free
+window is not accepted as fault-free, even though no channel failed. The trigger
+is captured only by the eight-seat mixed-browser route trace; the generic receipt
+cannot distinguish a plan revision from a fault. Qualifying the transition would
+therefore need a new receipt field and a narrower rule, while the release claim
+is stronger without it: a supported fault-free room needs no relay transition at
+all. The archive replay recorded in
+[#727](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/727)
+found no accepted room with this shape; the rooms that recorded one already
+failed the baseline.
 
 The capture belongs to one room. A new room connection resets
 `relay_peers_seen` and the sampled queue peaks, so a page reused for a second

@@ -977,6 +977,16 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         else:
             self.fail('a room with a warmup relay history passed as fault-free')
 
+    # Value: protects=the #727 decision; fails_when=a plan_revision warmup transition is accepted as fault-free; seam=shipped receipt verifier
+    def test_a_plan_revision_warmup_transition_is_excluded_from_the_fault_free_claim(self):
+        for trigger in ('receive_silence', 'plan_revision'):
+            warmup = receipt(warmup_relay=(0, 3), warmup_trigger=trigger)
+            self.assertEqual(warmup['before'][0]['route_trace']['first_activations'][0]['trigger'], trigger)
+            with self.subTest(trigger=trigger), self.assertRaisesRegex(
+                    ValueError, r'before slot 0: relay_peers_seen=\[3\] expected=\[\]'):
+                validate_wide_mesh(warmup, 4, role='healthy')
+        self.assertEqual(validate_wide_mesh(receipt(), 4, role='healthy'), 172)
+
     # Value: protects=the second-room baseline; fails_when=a reused page inherits the previous room's relay capture; seam=shipped receipt verifier
     def test_a_reused_page_must_start_the_next_room_with_an_empty_capture(self):
         def peaks(value=0):
