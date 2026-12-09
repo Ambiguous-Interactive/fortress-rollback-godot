@@ -1073,6 +1073,10 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         invalid_direct['reuse']['playing'][0]['direct_channels'] = {'0': None, '1': 2, '2': 3}
         with self.assertRaisesRegex(ValueError, 'direct mesh room'):
             validate_wide_mesh_reuse(invalid_direct, 4)
+        unhashable_direct = copy.deepcopy(reused())
+        unhashable_direct['reuse']['playing'][0]['direct_channels'] = [{}, 1, 2]
+        with self.assertRaisesRegex(ValueError, 'direct mesh room'):
+            validate_wide_mesh_reuse(unhashable_direct, 4)
         zero_direct = copy.deepcopy(reused())
         zero_direct['reuse']['playing'][0]['direct_channels'] = {'1': 0, '2': 1, '3': 2}
         self.assertIsNone(validate_wide_mesh_reuse(zero_direct, 4))

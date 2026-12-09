@@ -1159,9 +1159,10 @@ def validate_wide_mesh_reuse(result, count):
             direct_values = direct
         else:
             raise ValueError('wide mesh reuse control did not reach a direct mesh room')
-        if (len(direct_values) != count - 1 or len(set(direct_values)) != count - 1
+        if (len(direct_values) != count - 1
                 or any(type(value) is not int or value < 0 for value in direct_values)
-                or (direct_slots is not None and direct_slots != expected_slots)):
+                or (direct_slots is not None and direct_slots != expected_slots)
+                or len(set(direct_values)) != count - 1):
             raise ValueError('wide mesh reuse control did not reach a direct mesh room')
         if observed.get('relay_peers') != []:
             raise ValueError('wide mesh reuse control left the second room on relay')
