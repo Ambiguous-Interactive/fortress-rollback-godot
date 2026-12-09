@@ -554,6 +554,8 @@ controls in separate Chromium contexts. The witness closes one unreliable
 channel and holds replacement signaling while the affected pair sends inputs
 over private SignalFish relay. It checks confirmed state against original player inputs through
 direct restoration and requires physical teardown of all channels and sockets.
+The four-player silent room leaves and joins a second room on the same pages;
+the second room's baseline relay capture must be empty.
 
 Use `--online-turn-mesh` with Coturn (`turnserver`) on PATH to exercise physical
 UDP TURN loss in a playable four-seat room. The witness verifies the selected

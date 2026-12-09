@@ -1055,7 +1055,8 @@ def wide_mesh_route_checks(stage, *, start, restored, fallback, role, expected_r
     """The route acceptance checks for one stage of a wide-mesh receipt.
 
     `relay_peers` samples one instant. `relay_peers_seen` accumulates every peer
-    that reached relay up to that sample, and the producer never clears it.
+    that reached relay up to that sample within one room; a new room connection
+    starts a new capture.
     """
     active_relay = expected_relay if fallback else []
     allowed_carriers = [] if start else expected_relay
@@ -1073,7 +1074,52 @@ def wide_mesh_route_checks(stage, *, start, restored, fallback, role, expected_r
     return checks
 
 
-def validate_wide_mesh(result, count, *, silent=False, role=None):
+def validate_wide_mesh_reuse(result, count):
+    """A page reused for a second room must start the new room with an empty capture."""
+    reuse = result.get('reuse')
+    if not isinstance(reuse, dict):
+        raise ValueError('wide mesh reuse control is missing')
+    room_id = reuse.get('room_id')
+    if not isinstance(room_id, str) or not room_id:
+        raise ValueError('wide mesh reuse control is missing')
+    baseline, playing, teardown = reuse.get('baseline'), reuse.get('playing'), reuse.get('teardown')
+    if not all(isinstance(rows, list) and len(rows) == count for rows in (baseline, playing, teardown)):
+        raise ValueError('wide mesh reuse control is incomplete')
+    if any(not isinstance(peer, dict) for peer in (*baseline, *playing)):
+        raise ValueError('wide mesh reuse control is incomplete')
+    after = result.get('after')
+    if not isinstance(after, list) or len(after) != count or any(not isinstance(peer, dict) for peer in after):
+        raise ValueError('wide mesh reuse control is incomplete')
+    if room_id in {peer.get('room_id') for peer in after}:
+        raise ValueError('wide mesh reuse control did not join a fresh room')
+    if any(peer.get('room_id') != room_id for peer in (*baseline, *playing)):
+        raise ValueError('wide mesh reuse control pages disagree on the second room')
+
+    def route(peer):
+        value = peer.get('mesh_observation')
+        return value if isinstance(value, dict) else { }
+
+    if not any(route(peer).get('relay_peers_seen') for peer in after):
+        raise ValueError('wide mesh reuse control has no relay history to clear')
+    # The pre-start sample is before the second room can produce its own transition.
+    # A later route change is real gameplay, not evidence that the capture was reused.
+    if any(route(peer).get('relay_peers') != [] or route(peer).get('relay_peers_seen') != [] for peer in baseline):
+        raise ValueError('wide mesh reuse control inherited relay history')
+    for peer in playing:
+        observed = route(peer)
+        if (peer.get('state') != 'playing' or observed.get('route') != 'mesh'
+                or not isinstance(observed.get('generation'), str) or not observed['generation']):
+            raise ValueError('wide mesh reuse control did not reach a mesh room')
+    for closed in teardown:
+        if (not isinstance(closed, dict) or closed.get('channels', 0) < 3 * (count - 1)
+                or closed.get('channels_closed') != closed.get('channels')
+                or closed.get('connections', 0) < count - 1 or closed.get('connections_closed') != closed.get('connections')
+                or closed.get('ice_closed') != closed.get('connections') or closed.get('websockets', 0) < 1
+                or closed.get('websockets_closed') != closed.get('websockets')):
+            raise ValueError('wide mesh reuse control retained a physical resource')
+
+
+def validate_wide_mesh(result, count, *, silent=False, role=None, require_reuse=False):
     receiver = {'healthy': None, 'firefox': 1}.get(role, 0)
     phases = ('before', 'after') if receiver is None else ('before', 'during', 'after')
     if result.get('passed') is not True or any(len(result[key]) != count for key in (*phases, 'teardown')):
@@ -1253,15 +1299,19 @@ def validate_wide_mesh(result, count, *, silent=False, role=None):
                 or closed['connections'] < count - 1 or closed['connections_closed'] != closed['connections']
                 or closed['ice_closed'] != closed['connections'] or closed['websockets'] != 1 or closed['websockets_closed'] != 1):
             raise ValueError('wide mesh retained a physical resource')
+    if require_reuse and not isinstance(result.get('reuse'), dict):
+        raise ValueError('wide mesh reuse control is missing')
+    if result.get('reuse') is not None:
+        validate_wide_mesh_reuse(result, count)
     return comparisons
 
 
-def validate_online_mesh(result, count, *, silent=False, mixed_identity=None, role=None):
+def validate_online_mesh(result, count, *, silent=False, mixed_identity=None, role=None, require_reuse=False):
     if role in MESH_SUSPENSION_ROLES:
         from browser.online_mesh_suspension import validate_suspended_mesh
         comparisons = validate_suspended_mesh(result, silent=role == 'suspended-silent')
     else:
-        comparisons = validate_wide_mesh(result, count, silent=silent, role=role)
+        comparisons = validate_wide_mesh(result, count, silent=silent, role=role, require_reuse=require_reuse)
     if mixed_identity:
         identity = result.get('browser_identity')
         if not isinstance(identity, dict):
@@ -1364,6 +1414,15 @@ def verify_wide_mesh_controls(result, count, *, silent=False, mixed_identity=Non
             ('later_relay_carrier', 'relay packet omits the predicted input',
              lambda sample: sample['during'][0].update(repair_relay=sample['during'][0]['later_relay'])),
         )
+    if result.get('reuse') is not None:
+        controls += (
+            ('missing_reuse_control', 'reuse control is missing', lambda sample: sample.pop('reuse')),
+            ('reused_page_relay_history', 'inherited relay history',
+             lambda sample: sample['reuse']['baseline'][0]['mesh_observation'].update(
+                 relay_peers=[sample['after'][0]['uuid']], relay_peers_seen=[sample['after'][0]['uuid']])),
+            ('reused_page_not_mesh', 'did not reach a mesh room',
+             lambda sample: sample['reuse']['playing'][0]['mesh_observation'].update(route='relay')),
+        )
     if mixed_identity:
         controls += (
             ('wrong_browser_seat', 'peer browser allocation differs', lambda sample: sample['after'][1].update(browser='chromium')),
@@ -1374,7 +1433,8 @@ def verify_wide_mesh_controls(result, count, *, silent=False, mixed_identity=Non
         sample = deepcopy(result)
         mutate(sample)
         try:
-            validate_online_mesh(sample, count, silent=silent, mixed_identity=mixed_identity, role=role)
+            validate_online_mesh(sample, count, silent=silent, mixed_identity=mixed_identity, role=role,
+                                 require_reuse=result.get('reuse') is not None)
         except ValueError as error:
             if message not in str(error):
                 raise ValueError(f'wide mesh control failed at the wrong boundary: {name}') from error
@@ -1400,7 +1460,7 @@ def run_mesh_room(browser, environment, output, version, timings, count, *, sile
         launch.append(role)
     with timings.measure(f'browser_{label.removeprefix("online-").replace("mesh-", "mesh_", 1)}'):
         result = json.loads(run_browser(launch, environment, output / f'{stem}.log', rooms=1))
-        comparisons = validate_online_mesh(result, count, silent=silent, mixed_identity=mixed_identity, role=role)
+        comparisons = validate_online_mesh(result, count, silent=silent, mixed_identity=mixed_identity, role=role, require_reuse=silent)
         if role in MESH_SUSPENSION_ROLES:
             from browser.online_mesh_suspension import check_suspension_controls
             controls = check_suspension_controls(result, silent=role == 'suspended-silent')

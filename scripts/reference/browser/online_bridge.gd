@@ -275,6 +275,22 @@ class ObservedLobby:
 		return _observe_connection(super.connect_relay_room(endpoint, player_name, room, now_us, slots))
 
 
+	func _reset_room_summary() -> void:
+		scheduling.reset()
+		mesh_relay_peers.clear()
+		for key: String in mesh_queue_samples:
+			mesh_queue_samples[key] = 0
+		for key: String in turn_queue_bytes:
+			turn_queue_bytes[key] = 0
+
+
+	## A new room starts a new summary; every publish and tick calls this first.
+	func reset_if_new_room() -> void:
+		if game_match != _observed_match:
+			_observed_match = game_match
+			_reset_room_summary()
+
+
 	func _observe_connection(code: Error) -> Error:
 		if code == OK and OS.has_feature("web"):
 			# Read the underlying pinned SDK socket before the first poll.
@@ -302,9 +318,7 @@ class ObservedLobby:
 					"configured_poll_packets": _config.get("max_inbound_packets_per_poll"),
 					"socket_poll_packets": transport.get("max_packets_per_poll"),
 				}
-		if game_match != _observed_match:
-			_observed_match = game_match
-			scheduling.reset()
+		reset_if_new_room()
 		return code
 
 
@@ -414,10 +428,7 @@ class ObservedLobby:
 
 
 	func tick(now_us: int, buttons: int) -> void:
-		# A new room starts a new summary, so the counters describe one room.
-		if game_match != _observed_match:
-			_observed_match = game_match
-			scheduling.reset()
+		reset_if_new_room()
 		var armed: String = str(JavaScriptBridge.eval("window.fortressOnlineResumeLabel || ''"))
 		if armed != label:
 			label = armed
@@ -550,6 +561,7 @@ func _process(_delta: float) -> void:
 			command_id = int(value.id)
 			_command(value)
 	var lobby: ObservedLobby = scene.controller as ObservedLobby
+	lobby.reset_if_new_room()
 	if is_instance_valid(reconnected_client):
 		reconnected_client.call("poll")
 	if not lobby.has_readied and not lobby.game_match.game is ObservedGame:

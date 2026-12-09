@@ -1287,6 +1287,7 @@ def run_probe(leases):
         report['limits'] = ('Four- and eight-seat Chromium rooms use the shipped GDScript WebRTC scene. A physical unreliable channel closes. '
                             'The selected pair uses binary relay while its replacement signaling waits, then returns to direct play. '
                             'A separate four-seat room drops one direction at the open channel listener before replacing the channel. '
+                            'That room then leaves and joins a second room on the same pages; the second baseline relay capture must be empty. '
                             'Healthy links carry fresh input directly through the cut. Queue samples cover SDK poll and scene tick boundaries.')
     if args.online_mixed_browser:
         report['limits'] = ('Headless Chromium and headed Firefox use the shipped GDScript scene in a two-seat room. '

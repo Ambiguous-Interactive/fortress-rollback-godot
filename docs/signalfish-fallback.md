@@ -38,17 +38,19 @@ That baseline rule is deliberately strict. The cumulative list also records
 the local fallback moves every remote peer that is not already on relay to it. A
 room that took such a transition during warmup and restored to direct keeps it
 in `relay_peers_seen`, so the baseline check rejects it. No room that either
-rule accepts shows this shape, and the one-room-per-launch flow does not reuse a
-capture across rooms.
+rule accepts shows this shape.
+
+The capture belongs to one room. A new room connection resets
+`relay_peers_seen` and the sampled queue peaks, so a page reused for a second
+room starts with an empty baseline. The browser witness plays a relay room,
+leaves, joins a second room on the same page and checks its pre-start baseline.
 
 A baseline rejection names the phase, roster slot and peer slots only; it does
 not name the activation trigger. The ordered trace that carries the trigger is
 recorded only for eight-seat mixed-browser rooms, so a non-mixed or four-seat
 run cannot show it. When the trigger was not captured, re-run the room on the
 instrumented eight-seat mixed profile before deciding, or record the room as
-unqualified. Start a fresh browser page for a second room: the capture has no
-reset operation, and publishing a cleared snapshot does not clear the source
-dictionary that feeds it.
+unqualified.
 
 ## Setup and service
 
