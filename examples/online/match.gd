@@ -32,12 +32,11 @@ const SERVICE_ROUNDS: int = 8
 const DIRECT_SILENCE_US: int = 600000
 const WIDE_MESH_SILENCE_US: int = 1200000
 const WIDE_MESH_DISCONNECT_US: int = 4000000
-## The 2026-12-09 hosted eight-page room confirmed at 1.5-1.7 frames/s (about
-## 0.6 s per routine interval), so the 1.2 s four-seat watch covered only two
-## intervals. Rooms above four seats double both values together: the watch then
-## spans four routine intervals and the paired expiry keeps the relay handoff
-## budget the same in windows.
-const LARGE_MESH_SILENCE_US: int = 2400000
+## The 2026-12-09 hosted eight-page room confirmed at 1.5-1.7 frames/s and its
+## longest direct gap was 1.35 s. Rooms above four seats use a 2.8 s watch so
+## the reciprocal half stays at 1.4 s, above that measured gap, and an 8 s
+## expiry leaves 2.4 s for relay handoff after two windows.
+const LARGE_MESH_SILENCE_US: int = 2800000
 const LARGE_MESH_DISCONNECT_US: int = 8000000
 
 var game: Simulation = Simulation.new()

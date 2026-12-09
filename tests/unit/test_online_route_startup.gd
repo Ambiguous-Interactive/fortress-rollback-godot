@@ -178,16 +178,16 @@ func _wide_relay(context: RefCounted) -> void:
 
 
 func _wide_mesh_service_budget(context: RefCounted) -> void:
-	# Rooms above four seats double both budgets; the non-following relay room
+	# Rooms above four seats use the large budget; the non-following relay room
 	# keeps the default expiry and disables the watch.
 	var samples: Array = [
 		[2, true, 2000000, 600000],
 		[3, true, 4000000, 1200000],
 		[4, true, 4000000, 1200000],
-		[5, true, 8000000, 2400000],
-		[6, true, 8000000, 2400000],
-		[7, true, 8000000, 2400000],
-		[8, true, 8000000, 2400000],
+		[5, true, 8000000, 2800000],
+		[6, true, 8000000, 2800000],
+		[7, true, 8000000, 2800000],
+		[8, true, 8000000, 2800000],
 		[8, false, 2000000, 0],
 	]
 	for sample: Array in samples:

@@ -5,6 +5,7 @@ const U = preload("res://tests/unit/test_signalfish_fallback.gd")
 const F = U.F
 const M = U.M
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
+const Match = preload("res://examples/online/match.gd")
 
 
 func cases() -> PackedStringArray:
@@ -19,11 +20,16 @@ func cases() -> PackedStringArray:
 			"opaque_overlap",
 			"opaque_lifetime",
 			"reciprocal_silence",
+			"large_window_boundary",
 		]
 	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
+	if name == "large_window_boundary":
+		_large_window_boundary(context)
+		context.finish()
+		return
 	if name == "reciprocal_silence":
 		for mode: String in ["accepted", "boundary_relay", "new_direct", "rejected", "pressured", "recovered_pressure", "startup_relay", "odd_window"]:
 			_reciprocal_silence(context, mode)
@@ -231,6 +237,50 @@ func _reciprocal_silence(context: RefCounted, mode: String) -> void:
 	else:
 		context.equal(fixture.client.sent.size(), 0, "active direct link keeps the relay empty")
 		context.equal(fixture.mesh.transport.sent, [PackedByteArray([10]), PackedByteArray([11])], "direct channel carries both packets")
+	U.new().destroy(fixture)
+
+
+# Value: protects=the large-room reciprocal half above the 1.35 s hosted gap; fails_when=a 2.4 s watch's 1.2 s half fires at 1.35 s; seam=production fallback
+func _large_window_boundary(context: RefCounted) -> void:
+	var fixture: Dictionary = U.new().build(context)
+	var receive: Callable = func(_sender: String, _bytes: PackedByteArray) -> int:
+		return I.Code.OK
+	fixture.fallback.detach()
+	fixture.direct.detach()
+	fixture.relay.detach()
+	context.equal(fixture.direct.configure_packet_receiver(fixture.mesh, fixture.membership, fixture.adapter, receive), F.Code.OK, "bind opaque direct")
+	var relay_options: U.Relay.Options = U.Relay.Options.new()
+	relay_options.max_packet_bytes = 512
+	context.equal(
+		fixture.relay.configure_packet_receiver(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, receive, relay_options),
+		F.Code.OK,
+		"bind opaque relay",
+	)
+	var options: F.Options = F.Options.new()
+	options.direct_silence_us = Match.wide_mesh_budget(8)[0]
+	var fallback: F = fixture.fallback
+	context.equal(
+		fallback.configure_packet_receiver(fixture.direct, fixture.relay, fixture.membership, fixture.adapter, receive, options),
+		F.Code.OK,
+		"configure the large-room watch",
+	)
+	var source: int = M.M.uuid_to_peer_id(M.V)
+	var direct: Dictionary = { "source": source, "channel": 0, "mode": 0, "bytes": PackedByteArray([1]) }
+	fixture.mesh.transport.incoming.append(direct)
+	fallback.enqueue_batch([U.new().packet(fixture, 10)])
+	context.equal(fallback.poll(0).sent, 1, "first direct send starts the watch")
+	var session: PackedByteArray = fixture.membership.handshake_message().session_id
+	# A direct receipt at 1 us and a newer relay receipt at 2 us arm the reciprocal half.
+	fixture.mesh.transport.incoming.append(direct)
+	fallback.poll(1)
+	context.equal(fixture.direct.last_received_us(M.V), 1, "direct receipt sets the routine clock")
+	fixture.client.game_data_binary_received.emit(M.V, 1, U.E.encode(session, M.V, M.U, PackedByteArray([1])))
+	fallback.poll(2)
+	context.equal(fallback.status().relay_peers, [], "newer relay traffic alone does not select relay")
+	fallback.poll(1_350_000)
+	context.equal(fallback.status().relay_peers, [], "the reciprocal half stays above the measured 1.35 s gap")
+	fallback.poll(1_400_001)
+	context.equal(fallback.status().relay_peers, [M.V], "the reciprocal half fires at its exact boundary")
 	U.new().destroy(fixture)
 
 
