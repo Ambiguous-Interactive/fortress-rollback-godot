@@ -5,7 +5,6 @@ const U = preload("res://tests/unit/test_signalfish_fallback.gd")
 const F = U.F
 const M = U.M
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
-const Match = preload("res://examples/online/match.gd")
 
 
 func cases() -> PackedStringArray:
@@ -257,7 +256,7 @@ func _large_window_boundary(context: RefCounted) -> void:
 		"bind opaque relay",
 	)
 	var options: F.Options = F.Options.new()
-	options.direct_silence_us = Match.wide_mesh_budget(8)[0]
+	options.direct_silence_us = 2_800_000
 	var fallback: F = fixture.fallback
 	context.equal(
 		fallback.configure_packet_receiver(fixture.direct, fixture.relay, fixture.membership, fixture.adapter, receive, options),
