@@ -53,10 +53,12 @@ resolved. Its remaining control findings were fixed in follow-up
 [PR #732](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/pull/732):
 
 - The reuse baseline now requires a lobby sample, not just empty relay lists.
-- Every baseline `sampled_queue_peaks` value must be zero.
-- The playing sample requires a confirmed frontier, direct channel evidence,
-  no live relay route, and bounded queue peaks.
-- Malformed `room_id` and teardown fields raise named verdicts, not
+- Every baseline `sampled_queue_peaks` value and the direct-channel map must be
+  empty, and the first room must record a nonzero queue peak.
+- The playing sample requires a confirmed frontier, direct channel identifiers
+  for every remote slot, no live relay route, and bounded queue peaks.
+- Per-page tokens prove the second room used the same browser pages.
+- Malformed `room_id`, page-token and teardown fields raise named verdicts, not
   `TypeError`.
 - The browser guard rejects a silent run with a suspension room, and the
   validator rejects `require_reuse` for suspension roles.
