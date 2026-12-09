@@ -1,0 +1,68 @@
+# Retrospective: 2026-12-08 wide-mesh baseline acceptance
+
+## Work Under Review
+
+- Scope: PR #723 (`Check the wide-room baseline against cumulative relay`).
+  Five files, +164/−1: a five-line baseline check in
+  `scripts/reference/online_example_probe.py`, a 122-line synthetic receipt
+  fixture, one regression test, the fallback guide's route-evidence paragraph,
+  and one knowledge entry.
+- Trigger: the launch queue head (#685) is blocked on a hosted x64 Nightly, so
+  the session replayed the newest Nightly artifacts, which had never been
+  analyzed.
+- Evidence base: Nightly `47985619933` (checkout `6f977d55`) and `47978536570`
+  artifacts replayed through the shipped verifier; 43 archived eight-seat
+  receipts replayed under both rules; `make gate`, `make test-reference`,
+  `make lint-source`, `make lint-llm`; PR-tier Gate and Qualification summary
+  on the PR head.
+
+## Findings
+
+| # | Finding | Type | Evidence |
+| --- | --- | --- | --- |
+| 1 | The newest Nightly contains no new production defect. Its 4.3 healthy failure is the mechanism #719 fixed: all seven activations on slot 2 share one `direct_since_us` (`3,360,259`) while each peer's `last_direct_us` differs (`4.8`, `6.4`, `11.6`, `15.6`, `25.3` s). One stopped receive loop, not seven silent peers. The checkout predates #719. | fact | `git merge-base --is-ancestor a395e3c6 6f977d55` fails; the replay above. |
+| 2 | Its 4.7.2 healthy room passed with **zero** relay activations on all eight pages and 403 canonical comparisons. That is the first clean eight-seat healthy receipt in the archive. | fact | `validate_wide_mesh` on `4.7.2-online-mesh-8-mixed-browser-healthy.log` from `47985619933`. |
+| 3 | The receipt verifier accepted a room whose links fell back during warmup and restored before the baseline sample. `relay_peers` samples one instant; `relay_peers_seen` is cumulative, and only the restored sample compared against it. | technique | A four-seat fixture with `warmup_relay` returned `172` (accepted) before the change; `relay_peers_seen=[3] expected=[]` after. |
+| 4 | The gap is long-standing, not a regression: the pre-#695 verifier also checked `relay_peers_seen` only on the restored stage. Blaming #695 would have sent the fix to the wrong commit. | fact | `git show 4b85bf88^:scripts/reference/online_example_probe.py` line ~1119 and the same accepted mutation. |
+| 5 | A verifier change needs a whole-archive sweep, not one red case. Fifty archived rooms replayed under both rules kept **every** verdict; only the intended warmup shape changed. | technique | Old-vs-new verdict diff: `unchanged verdicts: 43, changed verdicts: 0` on receipts carrying a `passed` field. |
+| 6 | The `before` sample is a pre-play sample in role rooms (`confirmed: -1` on every page), so "baseline" there means "before the injected fault", not "after gameplay settled". A rule that assumed otherwise rejected four legitimate role rooms. | fact | First broad fix rejected `4.3:chromium` with `before slot 4: relay_peers_seen=[] expected=[2]`; the role path derives `expected_relay` from the fault target and is not empty at the start stage. |
+| 7 | A 120 KB browser receipt is the wrong unit for an acceptance test. Deriving the fields the validator reads from the same integer game keeps the regression small and lets a case state the route observation directly. | technique | `scripts/reference/wide_mesh_fixture.py`; clean room `172` comparisons, warmup room rejected. |
+
+## Actions Taken
+
+| # | Action | Where it landed | Verified by |
+| --- | --- | --- | --- |
+| 1 | Compare the baseline sample against the cumulative relay list. | `scripts/reference/online_example_probe.py` | Mutation returns `relay_peers_seen=[3] expected=[]`; clean room still `172`. |
+| 2 | Add a synthetic wide-mesh receipt fixture. | `scripts/reference/wide_mesh_fixture.py` | `validate_wide_mesh(receipt(), 4, role='healthy') == 172`. |
+| 3 | Pin the warmup-relay shape with a regression. | `scripts/reference/test_online_example_probe.py` | Test fails twice without the fix; suite passes 38/38 with it. |
+| 4 | State the two route lists in the fallback guide. | `docs/signalfish-fallback.md` | `make lint-llm` |
+| 5 | Record the acceptance rule and its evidence. | `.llm/knowledge/transport-tooling.md` | `make lint-llm` |
+| 6 | Sweep every archived room for verdict changes. | session log | `unchanged verdicts: 43, changed verdicts: 0` |
+
+## Prune Ledger
+
+- Fixed at source: the verifier now reads the cumulative list where the
+  contract always said it should, so the gap cannot recur in a new role path.
+- Retired: the scratch probes that tested a receive-budget starvation theory.
+  Both showed the peer's receipt clock still advanced, so the theory is
+  disproved and left no code.
+- Considered, kept: the existing `relay_peers` and `relay` carrier checks. They
+  catch a live route change and a captured carrier; the cumulative list adds
+  the only evidence of a transition that restored before the sample.
+- Budget: knowledge stays at nine topic files; `transport-tooling.md` gained one
+  row.
+- Verify-on-touch: replayed the two newest Nightlies and the local archive
+  under the new rule, then ran the full reference and gate suites.
+
+## Outcome
+
+- State: `findings-acted`
+- The verifier change is merged and locally synchronized.
+- Remaining: #685 keeps its acceptance. The next scheduled Nightly after
+  `7abb2489` is the qualifier, and this change makes a warmup fallback in that
+  run visible instead of silent.
+- Next hypothesis if the healthy arm still fails: the direct adapter's receive
+  budget was the recorded follow-up. A deterministic probe did not reproduce
+  starvation within the budget (the queued sender's receipt kept advancing), so
+  the next investigation should start from the receipt's own activation trace
+  rather than that budget.
