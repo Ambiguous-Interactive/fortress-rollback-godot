@@ -1095,17 +1095,36 @@ def validate_wide_mesh_reuse(result, count):
     after_room_ids = [peer.get('room_id') for peer in after]
     if any(not isinstance(value, str) or not value for value in after_room_ids):
         raise ValueError('wide mesh reuse control has a malformed room id')
+    after_tokens = [peer.get('page_token') for peer in after]
+    if any(not isinstance(token, str) or not token for token in after_tokens):
+        raise ValueError('wide mesh reuse control has a malformed page token')
+    if len(set(after_tokens)) != count:
+        raise ValueError('wide mesh reuse control has duplicate first-room pages')
+    if len(set(after_room_ids)) != 1:
+        raise ValueError('wide mesh reuse control first room ids disagree')
     if room_id in after_room_ids:
         raise ValueError('wide mesh reuse control did not join a fresh room')
     if any(peer.get('room_id') != room_id for peer in (*baseline, *playing)):
         raise ValueError('wide mesh reuse control pages disagree on the second room')
+    reuse_tokens = [peer.get('page_token') for peer in (*baseline, *playing)]
+    if any(not isinstance(token, str) or not token for token in reuse_tokens):
+        raise ValueError('wide mesh reuse control has a malformed page token')
+    if (set(peer.get('page_token') for peer in baseline) != set(after_tokens)
+            or set(peer.get('page_token') for peer in playing) != set(after_tokens)):
+        raise ValueError('wide mesh reuse control did not reuse the same pages')
 
     def route(peer):
         value = peer.get('mesh_observation')
         return value if isinstance(value, dict) else { }
 
+    def peak(peer, field):
+        peaks = route(peer).get('sampled_queue_peaks')
+        return peaks.get(field) if isinstance(peaks, dict) else None
+
     if not any(route(peer).get('relay_peers_seen') for peer in after):
         raise ValueError('wide mesh reuse control has no relay history to clear')
+    if not any(type(peak(peer, 'relay_received')) is int and peak(peer, 'relay_received') > 0 for peer in after):
+        raise ValueError('wide mesh reuse control has no queue peak to clear')
     # The pre-start sample is before the second room can produce its own transition.
     # A later route change is real gameplay, not evidence that the capture was reused.
     for peer in baseline:
@@ -1114,24 +1133,35 @@ def validate_wide_mesh_reuse(result, count):
             raise ValueError('wide mesh reuse control did not sample the pre-start baseline')
         if observed.get('relay_peers') != [] or observed.get('relay_peers_seen') != []:
             raise ValueError('wide mesh reuse control inherited relay history')
+        direct = peer.get('direct_channels')
+        if not isinstance(direct, (dict, list)) or len(direct) != 0:
+            raise ValueError('wide mesh reuse control inherited direct channels')
         peaks = observed.get('sampled_queue_peaks')
         if (not isinstance(peaks, dict)
                 or any(type(peaks.get(field)) is not int or peaks[field] != 0 for field in WIDE_MESH_QUEUE_FIELDS)):
             raise ValueError('wide mesh reuse control inherited queue peaks')
     for peer in playing:
         observed = route(peer)
+        slot = peer.get('slot')
+        if type(slot) is not int or not 0 <= slot < count:
+            raise ValueError('wide mesh reuse control has a malformed page slot')
         if peer.get('state') != 'playing' or type(peer.get('confirmed')) is not int or peer['confirmed'] < 4:
             raise ValueError('wide mesh reuse control did not reach gameplay')
         if observed.get('route') != 'mesh' or not isinstance(observed.get('generation'), str) or not observed['generation']:
             raise ValueError('wide mesh reuse control did not reach a mesh room')
         direct = peer.get('direct_channels')
+        expected_slots = {str(index) for index in range(count) if index != slot}
         if isinstance(direct, dict):
+            direct_slots = set(direct)
             direct_values = list(direct.values())
         elif isinstance(direct, list):
+            direct_slots = None
             direct_values = direct
         else:
             raise ValueError('wide mesh reuse control did not reach a direct mesh room')
-        if len(direct_values) != count - 1 or any(type(value) is not int or value < 0 for value in direct_values):
+        if (len(direct_values) != count - 1 or len(set(direct_values)) != count - 1
+                or any(type(value) is not int or value < 0 for value in direct_values)
+                or (direct_slots is not None and direct_slots != expected_slots)):
             raise ValueError('wide mesh reuse control did not reach a direct mesh room')
         if observed.get('relay_peers') != []:
             raise ValueError('wide mesh reuse control left the second room on relay')
@@ -1381,6 +1411,21 @@ def verify_wide_mesh_controls(result, count, *, silent=False, mixed_identity=Non
         delivery = sample['during'][receiver]['relay'][sender]
         delivery['carrier'] = delivery['carrier'][2:]
 
+    def fresh_pages(sample):
+        for rows, prefix in ((sample['reuse']['baseline'], 'fresh-baseline-'),
+                             (sample['reuse']['playing'], 'fresh-playing-')):
+            for index, peer in enumerate(rows):
+                peer['page_token'] = prefix + str(index)
+
+    def zero_first_peak(sample):
+        for peer in sample['after']:
+            peer['mesh_observation']['sampled_queue_peaks']['relay_received'] = 0
+
+    def first_room_ids_disagree(sample):
+        for stage in ('before', 'during', 'after'):
+            if stage in sample:
+                sample[stage][1]['room_id'] = 'other-id'
+
     misplaced_seat_count = 4 if count == 2 else 2
     wrong_poll_budget = 256 if count == 2 else 64
     controls = (
@@ -1460,17 +1505,24 @@ def verify_wide_mesh_controls(result, count, *, silent=False, mixed_identity=Non
             ('missing_reuse_control', 'reuse control is missing', lambda sample: sample.pop('reuse')),
             ('baseline_after_start', 'did not sample the pre-start baseline',
              lambda sample: sample['reuse']['baseline'][0].update(state='playing')),
+            ('inherited_direct_channel', 'inherited direct channels',
+             lambda sample: sample['reuse']['baseline'][0]['direct_channels'].update({'0': 41})),
             ('reused_page_relay_history', 'inherited relay history',
              lambda sample: sample['reuse']['baseline'][0]['mesh_observation'].update(
                  relay_peers=[sample['after'][0]['uuid']], relay_peers_seen=[sample['after'][0]['uuid']])),
             ('inherited_queue_peak', 'inherited queue peaks',
              lambda sample: sample['reuse']['baseline'][0]['mesh_observation']['sampled_queue_peaks'].update(relay_received=9)),
+            ('first_room_without_peak', 'no queue peak to clear', zero_first_peak),
+            ('first_room_ids_disagree', 'first room ids disagree', first_room_ids_disagree),
+            ('fresh_pages', 'did not reuse the same pages', fresh_pages),
             ('reused_page_not_mesh', 'did not reach a mesh room',
              lambda sample: sample['reuse']['playing'][0]['mesh_observation'].update(route='relay')),
             ('missing_direct_link', 'did not reach a direct mesh room',
              lambda sample: sample['reuse']['playing'][0].update(direct_channels={})),
             ('invalid_direct_channel', 'did not reach a direct mesh room',
              lambda sample: sample['reuse']['playing'][0]['direct_channels'].update({'0': None})),
+            ('wrong_direct_slot', 'did not reach a direct mesh room',
+             lambda sample: sample['reuse']['playing'][0].update(direct_channels={'99': 1, '98': 2, '97': 3})),
             ('missing_gameplay_frontier', 'did not reach gameplay',
              lambda sample: sample['reuse']['playing'][0].update(confirmed=-1)),
             ('unbounded_queue_peak', 'exceeded its packet bound',

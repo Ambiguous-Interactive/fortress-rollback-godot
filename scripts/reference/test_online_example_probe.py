@@ -982,24 +982,31 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         def peaks(value=0):
             return {'relay_received': value, 'relay_pending': 0, 'direct_pending': 0, 'coordinator_pending': 0}
 
+        def second_room():
+            return {
+                'room': 'second-room',
+                'room_id': 'second-id',
+                'baseline': [{'state': 'lobby', 'room_id': 'second-id', 'page_token': f'first-{slot}',
+                              'direct_channels': {},
+                              'mesh_observation': {'relay_peers': [], 'relay_peers_seen': [],
+                                                   'sampled_queue_peaks': peaks()}} for slot in range(4)],
+                'playing': [{'state': 'playing', 'room_id': 'second-id', 'page_token': f'first-{slot}',
+                             'slot': slot, 'confirmed': 8,
+                             'direct_channels': {str(remote): slot * 10 + remote + 1
+                                                 for remote in range(4) if remote != slot},
+                             'mesh_observation': {'route': 'mesh', 'generation': 'generation', 'relay_peers': [],
+                                                  'relay_peers_seen': [], 'sampled_queue_peaks': peaks()}}
+                            for slot in range(4)],
+                'teardown': [{'channels': 21, 'channels_closed': 21, 'connections': 14, 'connections_closed': 14,
+                              'ice_closed': 14, 'websockets': 2, 'websockets_closed': 2} for _ in range(4)],
+            }
+
         def reused(history=True):
             return {
-                'after': [{'room_id': 'first-id', 'mesh_observation': {'relay_peers_seen': [uuid(1)] if history else []}}
-                          for _ in range(4)],
-                'reuse': {
-                    'room': 'second-room',
-                    'room_id': 'second-id',
-                    'baseline': [{'state': 'lobby', 'room_id': 'second-id',
-                                  'mesh_observation': {'relay_peers': [], 'relay_peers_seen': [],
-                                                       'sampled_queue_peaks': peaks()}} for _ in range(4)],
-                    'playing': [{'state': 'playing', 'room_id': 'second-id', 'confirmed': 8,
-                                 'direct_channels': {'0': 1, '1': 2, '2': 3},
-                                 'mesh_observation': {'route': 'mesh', 'generation': 'generation', 'relay_peers': [],
-                                                      'relay_peers_seen': [], 'sampled_queue_peaks': peaks()}}
-                                for _ in range(4)],
-                    'teardown': [{'channels': 21, 'channels_closed': 21, 'connections': 14, 'connections_closed': 14,
-                                  'ice_closed': 14, 'websockets': 2, 'websockets_closed': 2} for _ in range(4)],
-                },
+                'after': [{'room_id': 'first-id', 'page_token': f'first-{slot}',
+                           'mesh_observation': {'relay_peers_seen': [uuid(1)] if history else [],
+                                                'sampled_queue_peaks': peaks(1)}} for slot in range(4)],
+                'reuse': second_room(),
             }
 
         self.assertIsNone(validate_wide_mesh_reuse(reused(), 4))
@@ -1014,10 +1021,29 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         inherited_peaks['reuse']['baseline'][0]['mesh_observation']['sampled_queue_peaks']['relay_received'] = 9
         with self.assertRaisesRegex(ValueError, 'inherited queue peaks'):
             validate_wide_mesh_reuse(inherited_peaks, 4)
+        inherited_direct = copy.deepcopy(reused())
+        inherited_direct['reuse']['baseline'][0]['direct_channels'] = {'0': 41}
+        with self.assertRaisesRegex(ValueError, 'inherited direct channels'):
+            validate_wide_mesh_reuse(inherited_direct, 4)
         after_start = copy.deepcopy(reused())
         after_start['reuse']['baseline'][0]['state'] = 'playing'
         with self.assertRaisesRegex(ValueError, 'pre-start baseline'):
             validate_wide_mesh_reuse(after_start, 4)
+        no_first_peak = copy.deepcopy(reused())
+        for peer in no_first_peak['after']:
+            peer['mesh_observation']['sampled_queue_peaks']['relay_received'] = 0
+        with self.assertRaisesRegex(ValueError, 'no queue peak'):
+            validate_wide_mesh_reuse(no_first_peak, 4)
+        ids_disagree = copy.deepcopy(reused())
+        ids_disagree['after'][1]['room_id'] = 'other-id'
+        with self.assertRaisesRegex(ValueError, 'first room ids disagree'):
+            validate_wide_mesh_reuse(ids_disagree, 4)
+        fresh_pages = copy.deepcopy(reused())
+        for rows, prefix in ((fresh_pages['reuse']['baseline'], 'fresh-'), (fresh_pages['reuse']['playing'], 'fresh-')):
+            for index, peer in enumerate(rows):
+                peer['page_token'] = prefix + str(index)
+        with self.assertRaisesRegex(ValueError, 'did not reuse the same pages'):
+            validate_wide_mesh_reuse(fresh_pages, 4)
         same_room = copy.deepcopy(reused())
         same_room['reuse']['room_id'] = 'first-id'
         with self.assertRaisesRegex(ValueError, 'fresh room'):
@@ -1048,8 +1074,12 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'direct mesh room'):
             validate_wide_mesh_reuse(invalid_direct, 4)
         zero_direct = copy.deepcopy(reused())
-        zero_direct['reuse']['playing'][0]['direct_channels'] = {'0': 0, '1': 1, '2': 2}
+        zero_direct['reuse']['playing'][0]['direct_channels'] = {'1': 0, '2': 1, '3': 2}
         self.assertIsNone(validate_wide_mesh_reuse(zero_direct, 4))
+        wrong_direct = copy.deepcopy(reused())
+        wrong_direct['reuse']['playing'][0]['direct_channels'] = {'99': 1, '98': 2, '97': 3}
+        with self.assertRaisesRegex(ValueError, 'direct mesh room'):
+            validate_wide_mesh_reuse(wrong_direct, 4)
         missing_frontier = copy.deepcopy(reused())
         missing_frontier['reuse']['playing'][0]['confirmed'] = -1
         with self.assertRaisesRegex(ValueError, 'did not reach gameplay'):
@@ -1079,6 +1109,9 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
             validate_wide_mesh(receipt(), 4, role='healthy', require_reuse=True)
         result = receipt()
         result['reuse'] = reused()['reuse']
+        for index, peer in enumerate(result['after']):
+            peer['page_token'] = f'first-{index}'
+            peer['mesh_observation']['sampled_queue_peaks']['relay_received'] = 1
         with self.assertRaisesRegex(ValueError, 'no relay history'):
             validate_wide_mesh(result, 4, role='healthy', require_reuse=True)
         malformed_main = receipt()

@@ -3,6 +3,7 @@ const { boundedRoom } = require('./webrtc_watchdog.cjs');
 
 function instrumentWideMesh(players, observeRepair, exactRepair, observeRoutes = false) {
   const probe = { direct: {}, channels: {}, holdSignals: false, heldSignals: [], silentDrops: 0 };
+  probe.pageToken = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}:${Math.random()}`;
   window.fortressWideMesh = probe;
   const channelIds = new WeakMap();
   let channelCount = 0;
@@ -95,6 +96,7 @@ function instrumentWideMesh(players, observeRepair, exactRepair, observeRoutes =
   probe.sample = (evidence = probe.suspension?.after(), includeTrace = true) => ({
     ...window.fortressOnline,
     ...(evidence ?? { direct: probe.direct, relay: window.fortressRelayReconnect.bySender }),
+    page_token: probe.pageToken,
     direct_channels: window.fortressWideMesh.channelIds(),
     direct_fence: window.fortressWideMesh.directFence,
     repair_relay: window.fortressRelayReconnect.repairRelay,
@@ -187,7 +189,9 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
       state: window.fortressOnline.state,
       room: window.fortressOnline.room,
       room_id: window.fortressOnline.room_id,
+      slot: window.fortressOnline.slot,
       confirmed: window.fortressOnline.confirmed,
+      page_token: window.fortressWideMesh.pageToken,
       direct_channels: window.fortressWideMesh.channelIds(),
       mesh_observation: window.fortressOnline.mesh_observation,
     })));
