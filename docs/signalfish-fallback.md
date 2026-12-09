@@ -32,6 +32,17 @@ sample is compared against the cumulative list, so a role room whose fault
 target fell back during warmup and restored before the sample cannot be reported
 as fault-free. A fault-free room records no relay transition at all.
 
+That baseline rule is deliberately strict. The cumulative list also records
+`plan_revision` activations, which the coordinator raises for every peer when an
+accepted plan changes the lifetime revision. A room that took such a transition
+during warmup and restored to direct keeps it in `relay_peers_seen`, so the
+baseline check rejects it. No archived passing room shows this shape, and the
+one-room-per-launch flow does not reuse a capture across rooms. Treat a
+rejection that names a `plan_revision` peer as a route review, not an automatic
+defect: either record the room as excluded from the fault-free claim or qualify
+the transition. Clear the capture before reusing a browser page for a second
+room.
+
 ## Setup and service
 
 Configure direct and relay adapters with the same membership, plan adapter and

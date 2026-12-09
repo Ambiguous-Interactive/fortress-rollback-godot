@@ -105,3 +105,24 @@ Corrected in the follow-up PR:
 Lesson: an acceptance test for an accumulating field must reproduce the
 producer's accumulation. A fixture that resets a monotonic counter proves
 nothing about the check under test.
+
+## Remaining advisories (accepted, not fixed)
+
+The same review raised two further risks. Both were reproduced in the source
+below; neither is reachable in the archived evidence, and both are accepted as
+advisories with a trigger to revisit them.
+
+| # | Advisory | Evidence | Why it is advisory, not a blocker |
+| --- | --- | --- | --- |
+| 1 | The stricter baseline can reject a correct room that self-healed. `mesh_relay_peers` also records `plan_revision` activations, and `_sync_plan` moves every peer to relay on a lifetime revision change (`signalfish_fallback.gd:381`). A correct room that took a plan revision during warmup and restored to direct would carry that history into `before` and now fail the baseline check. The live list is empty by then, so the harness wait at `online_wide_mesh.cjs:156-158` does not catch it either. | Replay of 154 archived rooms and 11 nightly room logs under both rules: 0 verdict changes, and **no passing room had a non-empty baseline list**. The case is therefore unobserved, never reproduced. | The check is what the release evidence should assert: a supported room should not need a relay transition to stay healthy. If a real run trips it, the receipt names the phase, slot and peers, so the remediation is a recorded exclusion or a narrower rule, not a silent pass. |
+| 2 | `mesh_relay_peers` is never reset per room. `_observe_connection` resets only `scheduling` (`online_bridge.gd:307`), so a page reused for a second room inherits the first room's relay history and the new rule would reject the correct second room. | `mesh_relay_peers` is declared once at `online_bridge.gd:262`, only inserted into at line 444, and published at line 657. No clear exists on this path. | The wide-mesh flow launches one room per browser page, so no archived flow reuses a page. The one-room-per-launch contract keeps it unreachable today. |
+
+Revisit both when a wide-mesh flow reuses a page across rooms, or when a hosted
+run first reports a baseline relay history on a room the operator believes was
+healthy. At that point the fix is to clear `mesh_relay_peers` in
+`_observe_connection` beside `scheduling.reset()` and to decide whether
+`plan_revision` belongs in the cumulative history at all.
+
+The self-healing shape is stated in
+[docs/signalfish-fallback.md](../../docs/signalfish-fallback.md) so an operator
+reading a rejected baseline has the cause and the remedy.
