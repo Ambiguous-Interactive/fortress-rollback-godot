@@ -256,7 +256,7 @@ func _large_window_boundary(context: RefCounted) -> void:
 		"bind opaque relay",
 	)
 	var options: F.Options = F.Options.new()
-	options.direct_silence_us = 2_800_000
+	options.direct_silence_us = 3_200_000
 	var fallback: F = fixture.fallback
 	context.equal(
 		fallback.configure_packet_receiver(fixture.direct, fixture.relay, fixture.membership, fixture.adapter, receive, options),
@@ -278,8 +278,8 @@ func _large_window_boundary(context: RefCounted) -> void:
 	context.equal(fallback.status().relay_peers, [], "newer relay traffic alone does not select relay")
 	fallback.poll(1_350_000)
 	context.equal(fallback.status().relay_peers, [], "the reciprocal half stays above the measured 1.35 s gap")
-	fallback.poll(1_400_001)
-	context.equal(fallback.status().relay_peers, [M.V], "the reciprocal half fires at its exact boundary")
+	fallback.poll(1_600_001)
+	context.equal(fallback.status().relay_peers, [M.V], "the reciprocal half fires at its exact large-room boundary")
 	U.new().destroy(fixture)
 
 

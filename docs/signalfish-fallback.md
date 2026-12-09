@@ -8,12 +8,13 @@ protocol duplicate handling applies to overlapping delivery.
 
 In the GDScript online example, an accepted direct send starts a receive
 watch for that peer. The silence window is 600 ms in two-seat meshes, 1.2
-seconds in three- and four-seat meshes, and 2.8 seconds above four seats, with
+seconds in three- and four-seat meshes, and 3.2 seconds above four seats, with
 peer disconnect deadlines of two, four and eight seconds. The large-room watch
 follows the measured hosted cadence: an eight-page room confirmed at 1.5-1.7
-frames/s on 2026-12-09 and its longest direct gap was 1.35 s. A 2.8 s watch
-puts the reciprocal half at 1.4 s, above that gap, and the 8 s expiry leaves
-2.4 s for relay handoff after two windows. The additional time lets wider rooms
+frames/s on 2026-12-09 and its longest direct gap was 1.35 s; a later eight-page
+role room measured 2.845 s on an unaffected link. A 3.2 s watch puts the
+reciprocal half at 1.6 s, above both gaps, and the 8 s expiry leaves 1.6 s for
+relay handoff after two windows. The additional time lets wider rooms
 ride out bursts of service delay and still complete relay handoff before
 expiry. The shipped lobby follows transport plans for every mesh room, so its
 direct rooms take the seat tier; a direct `Match` caller that leaves

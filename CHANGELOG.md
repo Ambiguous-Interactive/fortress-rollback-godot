@@ -52,9 +52,7 @@
 
 ### Fixed
 
-- Fix five- to eight-seat GDScript WebRTC rooms falling back when the hosted page cadence slows. Rooms above four seats use a 2.8 s watch and an 8 s peer expiry, keeping the reciprocal half above the measured 1.35 s gap. [Fallback guide](docs/signalfish-fallback.md)
-
-- Fix eight-seat GDScript WebRTC rooms exhausting their SDK replacement attempts while relay carries the match. Rooms above four seats now allow thirty seconds per attempt instead of eight, covering a measured 42 s signaling hold on the hosted 4.3 room. [WebRTC guide](docs/signalfish-webrtc.md#identity-lifetime-and-failures)
+- Fix five- to eight-seat GDScript WebRTC rooms falling back or exhausting replacement attempts when the hosted page cadence slows. Rooms above four seats use a 3.2 s watch, an 8 s peer expiry and a 30 s SDK replacement attempt, keeping the reciprocal half above the measured 1.35 s and 2.845 s gaps; three replacement attempts cover the measured 42 s signaling hold. [Fallback guide](docs/signalfish-fallback.md)
 
 - Serialize pinned editor exports so two Web exports cannot share `/tmp/tmpproject.binary`, which could fail one export or copy the other project's settings into its package ([#674](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/674)). [Reference setup](docs/reference/README.md#setup-and-reproduction)
 

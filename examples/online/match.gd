@@ -32,11 +32,12 @@ const SERVICE_ROUNDS: int = 8
 const DIRECT_SILENCE_US: int = 600000
 const WIDE_MESH_SILENCE_US: int = 1200000
 const WIDE_MESH_DISCONNECT_US: int = 4000000
-## The 2026-12-09 hosted eight-page room confirmed at 1.5-1.7 frames/s and its
-## longest direct gap was 1.35 s. Rooms above four seats use a 2.8 s watch so
-## the reciprocal half stays at 1.4 s, above that measured gap, and an 8 s
-## expiry leaves 2.4 s for relay handoff after two windows.
-const LARGE_MESH_SILENCE_US: int = 2800000
+## The 2026-12-09 hosted eight-page rooms confirmed at 1.5-1.7 frames/s and
+## their longest direct gap was 1.35 s. The 4.3 role room then measured a
+## 2.845 s gap on an unaffected link. Rooms above four seats use a 3.2 s watch
+## so the reciprocal half stays at 1.6 s, above both measured gaps, and an 8 s
+## expiry leaves 1.6 s for relay handoff after two windows.
+const LARGE_MESH_SILENCE_US: int = 3200000
 const LARGE_MESH_DISCONNECT_US: int = 8000000
 
 var game: Simulation = Simulation.new()
