@@ -43,7 +43,9 @@ rule accepts shows this shape.
 The capture belongs to one room. A new room connection resets
 `relay_peers_seen` and the sampled queue peaks, so a page reused for a second
 room starts with an empty baseline. The browser witness plays a relay room,
-leaves, joins a second room on the same page and checks its pre-start baseline.
+leaves, joins a second room on the same page, and checks its lobby baseline:
+both relay lists and all queue peaks must be empty. A later playing sample must
+show the mesh route, direct links and a confirmed frontier.
 
 A baseline rejection names the phase, roster slot and peer slots only; it does
 not name the activation trigger. The ordered trace that carries the trigger is

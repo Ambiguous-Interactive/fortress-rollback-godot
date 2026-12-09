@@ -30,6 +30,8 @@ WIDE_MIXED_ROLES = ('healthy', 'chromium', 'firefox')
 MESH_SUSPENSION_ROLES = ('suspended', 'suspended-silent')
 WIDE_MIXED_SUSPENSION_CASES = ((4, 'healthy'), *((4, role) for role in MESH_SUSPENSION_ROLES))
 WIDE_MIXED_CASES = (*((count, role) for count in (4, 8) for role in WIDE_MIXED_ROLES), *WIDE_MIXED_SUSPENSION_CASES[1:])
+WIDE_MESH_QUEUE_FIELDS = ('relay_received', 'relay_pending', 'direct_pending', 'coordinator_pending')
+WIDE_MESH_TEARDOWN_FIELDS = ('channels', 'channels_closed', 'connections', 'connections_closed', 'ice_closed', 'websockets', 'websockets_closed')
 
 
 class StepTimings:
@@ -1090,7 +1092,10 @@ def validate_wide_mesh_reuse(result, count):
     after = result.get('after')
     if not isinstance(after, list) or len(after) != count or any(not isinstance(peer, dict) for peer in after):
         raise ValueError('wide mesh reuse control is incomplete')
-    if room_id in {peer.get('room_id') for peer in after}:
+    after_room_ids = [peer.get('room_id') for peer in after]
+    if any(not isinstance(value, str) or not value for value in after_room_ids):
+        raise ValueError('wide mesh reuse control has a malformed room id')
+    if room_id in after_room_ids:
         raise ValueError('wide mesh reuse control did not join a fresh room')
     if any(peer.get('room_id') != room_id for peer in (*baseline, *playing)):
         raise ValueError('wide mesh reuse control pages disagree on the second room')
@@ -1103,19 +1108,39 @@ def validate_wide_mesh_reuse(result, count):
         raise ValueError('wide mesh reuse control has no relay history to clear')
     # The pre-start sample is before the second room can produce its own transition.
     # A later route change is real gameplay, not evidence that the capture was reused.
-    if any(route(peer).get('relay_peers') != [] or route(peer).get('relay_peers_seen') != [] for peer in baseline):
-        raise ValueError('wide mesh reuse control inherited relay history')
+    for peer in baseline:
+        observed = route(peer)
+        if peer.get('state') != 'lobby':
+            raise ValueError('wide mesh reuse control did not sample the pre-start baseline')
+        if observed.get('relay_peers') != [] or observed.get('relay_peers_seen') != []:
+            raise ValueError('wide mesh reuse control inherited relay history')
+        peaks = observed.get('sampled_queue_peaks')
+        if (not isinstance(peaks, dict)
+                or any(type(peaks.get(field)) is not int or peaks[field] != 0 for field in WIDE_MESH_QUEUE_FIELDS)):
+            raise ValueError('wide mesh reuse control inherited queue peaks')
     for peer in playing:
         observed = route(peer)
-        if (peer.get('state') != 'playing' or observed.get('route') != 'mesh'
-                or not isinstance(observed.get('generation'), str) or not observed['generation']):
+        if peer.get('state') != 'playing' or type(peer.get('confirmed')) is not int or peer['confirmed'] < 4:
+            raise ValueError('wide mesh reuse control did not reach gameplay')
+        if observed.get('route') != 'mesh' or not isinstance(observed.get('generation'), str) or not observed['generation']:
             raise ValueError('wide mesh reuse control did not reach a mesh room')
+        direct = peer.get('direct_channels')
+        if not isinstance(direct, dict) or len(direct) != count - 1:
+            raise ValueError('wide mesh reuse control did not reach a direct mesh room')
+        if observed.get('relay_peers') != []:
+            raise ValueError('wide mesh reuse control left the second room on relay')
+        peaks = observed.get('sampled_queue_peaks')
+        if (not isinstance(peaks, dict)
+                or any(type(peaks.get(field)) is not int or not 0 <= peaks[field] <= 128 for field in WIDE_MESH_QUEUE_FIELDS)):
+            raise ValueError('wide mesh reuse control exceeded its packet bound')
     for closed in teardown:
-        if (not isinstance(closed, dict) or closed.get('channels', 0) < 3 * (count - 1)
-                or closed.get('channels_closed') != closed.get('channels')
-                or closed.get('connections', 0) < count - 1 or closed.get('connections_closed') != closed.get('connections')
-                or closed.get('ice_closed') != closed.get('connections') or closed.get('websockets', 0) < 1
-                or closed.get('websockets_closed') != closed.get('websockets')):
+        if (not isinstance(closed, dict)
+                or any(type(closed.get(field)) is not int or closed[field] < 0 for field in WIDE_MESH_TEARDOWN_FIELDS)):
+            raise ValueError('wide mesh reuse control has malformed teardown fields')
+        if (closed['channels'] < 3 * (count - 1) or closed['channels_closed'] != closed['channels']
+                or closed['connections'] < count - 1 or closed['connections_closed'] != closed['connections']
+                or closed['ice_closed'] != closed['connections'] or closed['websockets'] < 1
+                or closed['websockets_closed'] != closed['websockets']):
             raise ValueError('wide mesh reuse control retained a physical resource')
 
 
@@ -1135,8 +1160,13 @@ def validate_wide_mesh(result, count, *, silent=False, role=None, require_reuse=
     slots = {peer['slot']: peer for peer in after}
     if set(slots) != set(range(count)) or len({peer['uuid'] for peer in after}) != count or len({peer['session_id'] for peer in after}) != 1:
         raise ValueError('wide mesh peers disagree on the original roster')
-    if role and any(len({peer[key] for peer in after}) != 1 for key in ('room', 'room_id')):
-        raise ValueError('wide mesh peers disagree on the original room')
+    if role:
+        for key in ('room', 'room_id'):
+            values = [peer.get(key) for peer in after]
+            if any(not isinstance(value, str) or not value for value in values):
+                raise ValueError('wide mesh peers have a malformed room identity')
+            if len(set(values)) != 1:
+                raise ValueError('wide mesh peers disagree on the original room')
     histories = [slots[slot]['inputs'] for slot in range(count)]
     common = min(map(len, histories))
     expected = expected_states(histories, common)
@@ -1295,6 +1325,9 @@ def validate_wide_mesh(result, count, *, silent=False, role=None, require_reuse=
                 raise ValueError('wide mesh canonical state diverged from original inputs')
             comparisons += len(snapshots)
             previous = stage['confirmed']
+        if (not isinstance(closed, dict)
+                or any(type(closed.get(field)) is not int or closed[field] < 0 for field in WIDE_MESH_TEARDOWN_FIELDS)):
+            raise ValueError('wide mesh teardown fields are malformed')
         if (closed['channels'] < 3 * (count - 1) or closed['channels_closed'] != closed['channels']
                 or closed['connections'] < count - 1 or closed['connections_closed'] != closed['connections']
                 or closed['ice_closed'] != closed['connections'] or closed['websockets'] != 1 or closed['websockets_closed'] != 1):
@@ -1307,6 +1340,8 @@ def validate_wide_mesh(result, count, *, silent=False, role=None, require_reuse=
 
 
 def validate_online_mesh(result, count, *, silent=False, mixed_identity=None, role=None, require_reuse=False):
+    if require_reuse and role in MESH_SUSPENSION_ROLES:
+        raise ValueError('wide mesh reuse control is not supported for suspension roles')
     if role in MESH_SUSPENSION_ROLES:
         from browser.online_mesh_suspension import validate_suspended_mesh
         comparisons = validate_suspended_mesh(result, silent=role == 'suspended-silent')
@@ -1417,11 +1452,25 @@ def verify_wide_mesh_controls(result, count, *, silent=False, mixed_identity=Non
     if result.get('reuse') is not None:
         controls += (
             ('missing_reuse_control', 'reuse control is missing', lambda sample: sample.pop('reuse')),
+            ('baseline_after_start', 'did not sample the pre-start baseline',
+             lambda sample: sample['reuse']['baseline'][0].update(state='playing')),
             ('reused_page_relay_history', 'inherited relay history',
              lambda sample: sample['reuse']['baseline'][0]['mesh_observation'].update(
                  relay_peers=[sample['after'][0]['uuid']], relay_peers_seen=[sample['after'][0]['uuid']])),
+            ('inherited_queue_peak', 'inherited queue peaks',
+             lambda sample: sample['reuse']['baseline'][0]['mesh_observation']['sampled_queue_peaks'].update(relay_received=9)),
             ('reused_page_not_mesh', 'did not reach a mesh room',
              lambda sample: sample['reuse']['playing'][0]['mesh_observation'].update(route='relay')),
+            ('missing_direct_link', 'did not reach a direct mesh room',
+             lambda sample: sample['reuse']['playing'][0].update(direct_channels={})),
+            ('missing_gameplay_frontier', 'did not reach gameplay',
+             lambda sample: sample['reuse']['playing'][0].update(confirmed=-1)),
+            ('unbounded_queue_peak', 'exceeded its packet bound',
+             lambda sample: sample['reuse']['playing'][0]['mesh_observation']['sampled_queue_peaks'].update(relay_received=999)),
+            ('left_on_relay', 'left the second room on relay',
+             lambda sample: sample['reuse']['playing'][0]['mesh_observation'].update(relay_peers=[sample['after'][0]['uuid']])),
+            ('malformed_teardown', 'malformed teardown fields',
+             lambda sample: sample['reuse']['teardown'][0].update(channels='nine')),
         )
     if mixed_identity:
         controls += (

@@ -133,7 +133,7 @@ function instrumentWideMesh(players, observeRepair, exactRepair, observeRoutes =
 
 async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCounts, silent, inputBoundary = 0, receiver = 0, exactRepair = false, suspensionRole, suspend }) {
   const all = action => Promise.all(pages.map(action));
-  if (silent && receiver === null) throw new Error('silent wide mesh requires a fault receiver');
+  if (silent && (receiver === null || suspensionRole)) throw new Error('silent wide mesh requires a fault receiver');
   const verifyRepairCarrier = silent || pages.length === 2 || exactRepair;
   const donor = receiver === null ? null : 1 - receiver;
   const keys = receiver === 1 ? ['KeyW', 'KeyD', 'KeyA', 'KeyS'] : ['KeyD', 'KeyW', 'KeyA', 'KeyS'];
@@ -177,11 +177,18 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
   const reuseRoom = async () => {
     // finish() pauses the lobby so its last sample is stable; resume it for the next room.
     await all(page => command(page, 'resume_lobby'));
+    // The first room's direct packets and channel ids describe that room only.
+    await all(page => page.evaluate(() => {
+      window.fortressWideMesh.direct = {};
+      window.fortressWideMesh.channels = {};
+    }));
     const start = index => ({ endpoint: socketEndpoint, name: 'Reuse ' + (index + 1), seats: pages.length });
     const observe = () => all(page => page.evaluate(() => ({
       state: window.fortressOnline.state,
       room: window.fortressOnline.room,
       room_id: window.fortressOnline.room_id,
+      confirmed: window.fortressOnline.confirmed,
+      direct_channels: window.fortressWideMesh.channelIds(),
       mesh_observation: window.fortressOnline.mesh_observation,
     })));
     await command(pages[0], 'create', start(0));
@@ -194,9 +201,12 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
     await all(page => command(page, 'ready'));
     await wait(pages[0], () => window.fortressOnline.start_enabled);
     await command(pages[0], 'start');
-    await all(page => wait(page, () => window.fortressOnline.state === 'playing'
+    await all((page, index) => wait(page, expected => window.fortressOnline.state === 'playing'
+      && window.fortressOnline.confirmed >= 4
+      && Object.keys(window.fortressWideMesh.direct).length === expected - 1
       && window.fortressOnline.mesh_observation.route === 'mesh'
-      && window.fortressOnline.mesh_observation.generation));
+      && window.fortressOnline.mesh_observation.generation
+      && window.fortressOnline.mesh_observation.relay_peers.length === 0, 30000, pages.length));
     await all(page => command(page, 'pause_lobby'));
     const playing = await observe();
     await all(page => command(page, 'leave'));
