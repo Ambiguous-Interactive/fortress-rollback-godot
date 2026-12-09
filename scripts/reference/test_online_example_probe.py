@@ -981,12 +981,16 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
     def test_a_reused_page_must_start_the_next_room_with_an_empty_capture(self):
         def reused(history=True):
             return {
-                'after': [{'room': 'first-room', 'mesh_observation': {'relay_peers_seen': [uuid(1)] if history else []}}
+                'after': [{'room_id': 'first-id', 'mesh_observation': {'relay_peers_seen': [uuid(1)] if history else []}}
                           for _ in range(4)],
                 'reuse': {
                     'room': 'second-room',
-                    'baseline': [{'state': 'playing', 'confirmed': 8, 'room': 'second-room',
-                                  'mesh_observation': {'relay_peers': [], 'relay_peers_seen': []}} for _ in range(4)],
+                    'room_id': 'second-id',
+                    'baseline': [{'room_id': 'second-id', 'mesh_observation': {'relay_peers': [], 'relay_peers_seen': []}}
+                                 for _ in range(4)],
+                    'playing': [{'state': 'playing', 'room_id': 'second-id',
+                                 'mesh_observation': {'route': 'mesh', 'generation': 'generation',
+                                                      'relay_peers': [], 'relay_peers_seen': []}} for _ in range(4)],
                     'teardown': [{'channels': 21, 'channels_closed': 21, 'connections': 14, 'connections_closed': 14,
                                   'ice_closed': 14, 'websockets': 2, 'websockets_closed': 2} for _ in range(4)],
                 },
@@ -998,21 +1002,30 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'inherited relay history'):
             validate_wide_mesh_reuse(inherited, 4)
         same_room = copy.deepcopy(reused())
-        same_room['reuse']['room'] = 'first-room'
+        same_room['reuse']['room_id'] = 'first-id'
         with self.assertRaisesRegex(ValueError, 'fresh room'):
             validate_wide_mesh_reuse(same_room, 4)
+        recycled_code = copy.deepcopy(reused())
+        recycled_code['reuse']['room'] = 'first-room'
+        self.assertIsNone(validate_wide_mesh_reuse(recycled_code, 4))
         with self.assertRaisesRegex(ValueError, 'no relay history'):
             validate_wide_mesh_reuse(reused(history=False), 4)
+        not_mesh = copy.deepcopy(reused())
+        not_mesh['reuse']['playing'][0]['mesh_observation']['route'] = 'relay'
+        with self.assertRaisesRegex(ValueError, 'did not reach a mesh room'):
+            validate_wide_mesh_reuse(not_mesh, 4)
         retained = copy.deepcopy(reused())
         retained['reuse']['teardown'][0]['channels_closed'] -= 1
         with self.assertRaisesRegex(ValueError, 'retained a physical resource'):
             validate_wide_mesh_reuse(retained, 4)
 
-        # The shipped verifier must reach the reuse rule from a full receipt.
+        # The shipped verifier must require the control and reach its rule from a full receipt.
+        with self.assertRaisesRegex(ValueError, 'reuse control is missing'):
+            validate_wide_mesh(receipt(), 4, role='healthy', require_reuse=True)
         result = receipt()
         result['reuse'] = reused()['reuse']
         with self.assertRaisesRegex(ValueError, 'no relay history'):
-            validate_wide_mesh(result, 4, role='healthy')
+            validate_wide_mesh(result, 4, role='healthy', require_reuse=True)
 
 
 class OnlineProbeStepTimingTests(unittest.TestCase):

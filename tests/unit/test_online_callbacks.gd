@@ -227,20 +227,24 @@ func _terminal_input_capture(context: RefCounted) -> void:
 	bridge.free()
 
 
-# Value: protects=one room's captured relay and queue summary; fails_when=a reused page publishes the previous room's history; seam=actual connection observer.
+# Value: protects=one room's captured relay and queue summary; fails_when=a publish after a new match reports the previous room; seam=actual publish guard.
 func _fresh_room_capture(context: RefCounted) -> void:
 	var lobby: Bridge.ObservedLobby = Bridge.ObservedLobby.new()
 	lobby._observed_match = lobby.game_match
 	lobby.mesh_relay_peers = { "first-room-peer": true }
 	lobby.mesh_queue_samples = { "relay_received": 9, "relay_pending": 8, "direct_pending": 7, "coordinator_pending": 6 }
 	lobby.turn_queue_bytes = { "relay_received": 5, "relay_pending": 4, "direct_pending": 3, "coordinator_pending": 2 }
-	lobby._observe_connection(OK)
-	context.equal(lobby.mesh_relay_peers, { "first-room-peer": true }, "a repeated connection keeps the current room's relay history")
-	context.equal(lobby.mesh_queue_samples.relay_received, 9, "a repeated connection keeps the current room's queue peaks")
-	lobby.game_match = Match.new()
-	lobby._observe_connection(OK)
-	context.equal(lobby._observed_match, lobby.game_match, "the observer adopts the new match")
-	context.equal(lobby.mesh_relay_peers.is_empty(), true, "a new room clears the previous room's relay history")
-	for key: String in ["relay_received", "relay_pending", "direct_pending", "coordinator_pending"]:
-		context.equal(lobby.mesh_queue_samples[key], 0, "a new room clears the sampled queue peak %s" % key)
-		context.equal(lobby.turn_queue_bytes[key], 0, "a new room clears the turn queue peak %s" % key)
+	lobby.reset_if_new_room()
+	context.equal(lobby.mesh_relay_peers, { "first-room-peer": true }, "a publish in the same room keeps its relay history")
+	context.equal(lobby.mesh_queue_samples.relay_received, 9, "a publish in the same room keeps its queue peaks")
+	for room: int in 2:
+		lobby.game_match = Match.new()
+		lobby.reset_if_new_room()
+		context.equal(lobby._observed_match, lobby.game_match, "the observer adopts new match %d" % room)
+		context.equal(lobby.mesh_relay_peers.is_empty(), true, "new match %d clears the previous room's relay history" % room)
+		for key: String in ["relay_received", "relay_pending", "direct_pending", "coordinator_pending"]:
+			context.equal(lobby.mesh_queue_samples[key], 0, "new match %d clears the sampled queue peak %s" % [room, key])
+			context.equal(lobby.turn_queue_bytes[key], 0, "new match %d clears the turn queue peak %s" % [room, key])
+		lobby.mesh_relay_peers = { "next-room-peer": true }
+		lobby.mesh_queue_samples.relay_received = 9
+		lobby.turn_queue_bytes.relay_received = 5

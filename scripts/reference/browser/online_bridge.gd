@@ -284,6 +284,13 @@ class ObservedLobby:
 			turn_queue_bytes[key] = 0
 
 
+	## A new room starts a new summary; every publish and tick calls this first.
+	func reset_if_new_room() -> void:
+		if game_match != _observed_match:
+			_observed_match = game_match
+			_reset_room_summary()
+
+
 	func _observe_connection(code: Error) -> Error:
 		if code == OK and OS.has_feature("web"):
 			# Read the underlying pinned SDK socket before the first poll.
@@ -311,9 +318,7 @@ class ObservedLobby:
 					"configured_poll_packets": _config.get("max_inbound_packets_per_poll"),
 					"socket_poll_packets": transport.get("max_packets_per_poll"),
 				}
-		if game_match != _observed_match:
-			_observed_match = game_match
-			_reset_room_summary()
+		reset_if_new_room()
 		return code
 
 
@@ -423,9 +428,7 @@ class ObservedLobby:
 
 
 	func tick(now_us: int, buttons: int) -> void:
-		if game_match != _observed_match:
-			_observed_match = game_match
-			_reset_room_summary()
+		reset_if_new_room()
 		var armed: String = str(JavaScriptBridge.eval("window.fortressOnlineResumeLabel || ''"))
 		if armed != label:
 			label = armed
@@ -558,6 +561,7 @@ func _process(_delta: float) -> void:
 			command_id = int(value.id)
 			_command(value)
 	var lobby: ObservedLobby = scene.controller as ObservedLobby
+	lobby.reset_if_new_room()
 	if is_instance_valid(reconnected_client):
 		reconnected_client.call("poll")
 	if not lobby.has_readied and not lobby.game_match.game is ObservedGame:
