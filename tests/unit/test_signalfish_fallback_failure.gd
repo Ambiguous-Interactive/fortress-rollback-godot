@@ -239,7 +239,7 @@ func _reciprocal_silence(context: RefCounted, mode: String) -> void:
 	U.new().destroy(fixture)
 
 
-# Value: protects=the large-room reciprocal half above the 1.35 s hosted gap; fails_when=a 2.4 s watch's 1.2 s half fires at 1.35 s; seam=production fallback
+# Value: protects=the large-room reciprocal half above the 2.845 s hosted gap; fails_when=the 6 s watch's 3 s half fires at 2.845 s; seam=production fallback
 func _large_window_boundary(context: RefCounted) -> void:
 	var fixture: Dictionary = U.new().build(context)
 	var receive: Callable = func(_sender: String, _bytes: PackedByteArray) -> int:
@@ -256,7 +256,7 @@ func _large_window_boundary(context: RefCounted) -> void:
 		"bind opaque relay",
 	)
 	var options: F.Options = F.Options.new()
-	options.direct_silence_us = 2_800_000
+	options.direct_silence_us = 6_000_000
 	var fallback: F = fixture.fallback
 	context.equal(
 		fallback.configure_packet_receiver(fixture.direct, fixture.relay, fixture.membership, fixture.adapter, receive, options),
@@ -278,8 +278,10 @@ func _large_window_boundary(context: RefCounted) -> void:
 	context.equal(fallback.status().relay_peers, [], "newer relay traffic alone does not select relay")
 	fallback.poll(1_350_000)
 	context.equal(fallback.status().relay_peers, [], "the reciprocal half stays above the measured 1.35 s gap")
-	fallback.poll(1_400_001)
-	context.equal(fallback.status().relay_peers, [M.V], "the reciprocal half fires at its exact boundary")
+	fallback.poll(2_845_000)
+	context.equal(fallback.status().relay_peers, [], "the reciprocal half stays above the measured 2.845 s gap")
+	fallback.poll(3_000_001)
+	context.equal(fallback.status().relay_peers, [M.V], "the reciprocal half fires at its exact large-room boundary")
 	U.new().destroy(fixture)
 
 

@@ -8,12 +8,14 @@ protocol duplicate handling applies to overlapping delivery.
 
 In the GDScript online example, an accepted direct send starts a receive
 watch for that peer. The silence window is 600 ms in two-seat meshes, 1.2
-seconds in three- and four-seat meshes, and 2.8 seconds above four seats, with
-peer disconnect deadlines of two, four and eight seconds. The large-room watch
-follows the measured hosted cadence: an eight-page room confirmed at 1.5-1.7
-frames/s on 2026-12-09 and its longest direct gap was 1.35 s. A 2.8 s watch
-puts the reciprocal half at 1.4 s, above that gap, and the 8 s expiry leaves
-2.4 s for relay handoff after two windows. The additional time lets wider rooms
+seconds in three- and four-seat meshes, and 6 seconds above four seats, with
+peer disconnect deadlines of two, four and sixteen seconds. The large-room
+watch follows the measured hosted cadence: an eight-page room confirmed at
+1.5-1.7 frames/s on 2026-12-09 and its longest direct gap was 1.35 s; a later
+eight-page role room measured 2.845 s on an unaffected link. The reciprocal
+half is half the full window, so the 6 s watch puts the half at 3 s, above both
+gaps, and the 16 s expiry leaves 4 s for relay handoff after two windows. The
+additional time lets wider rooms
 ride out bursts of service delay and still complete relay handoff before
 expiry. The shipped lobby follows transport plans for every mesh room, so its
 direct rooms take the seat tier; a direct `Match` caller that leaves
@@ -300,6 +302,10 @@ They then exchange original game inputs on a new reciprocal direct channel
 with fresh ICE credentials. Healthy links keep their original direct channels.
 The generation, frozen roster, rollback identity and confirmed history persist
 through the switch. Run the two cases with `--label mixed-close --label mixed-restore`.
+The GDScript example gives a three- or four-seat replacement attempt eight
+seconds and a room above four seats thirty seconds; three large-room attempts
+cover the 42 s replacement-signaling hold measured in the 2026-12-09 hosted
+4.3 eight-page role room while relay keeps the pair playing.
 
 The playable Chromium mesh also drops one direction at the receive callback
 while the original channel stays open. A private relay carrier supplies the
