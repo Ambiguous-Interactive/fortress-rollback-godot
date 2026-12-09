@@ -1126,12 +1126,12 @@ def validate_wide_mesh_reuse(result, count):
             raise ValueError('wide mesh reuse control did not reach a mesh room')
         direct = peer.get('direct_channels')
         if isinstance(direct, dict):
-            direct_count = len(direct)
+            direct_values = list(direct.values())
         elif isinstance(direct, list):
-            direct_count = len(direct)
+            direct_values = direct
         else:
             raise ValueError('wide mesh reuse control did not reach a direct mesh room')
-        if direct_count != count - 1:
+        if len(direct_values) != count - 1 or any(type(value) is not int or value < 1 for value in direct_values):
             raise ValueError('wide mesh reuse control did not reach a direct mesh room')
         if observed.get('relay_peers') != []:
             raise ValueError('wide mesh reuse control left the second room on relay')
@@ -1469,6 +1469,8 @@ def verify_wide_mesh_controls(result, count, *, silent=False, mixed_identity=Non
              lambda sample: sample['reuse']['playing'][0]['mesh_observation'].update(route='relay')),
             ('missing_direct_link', 'did not reach a direct mesh room',
              lambda sample: sample['reuse']['playing'][0].update(direct_channels={})),
+            ('invalid_direct_channel', 'did not reach a direct mesh room',
+             lambda sample: sample['reuse']['playing'][0]['direct_channels'].update({'0': None})),
             ('missing_gameplay_frontier', 'did not reach gameplay',
              lambda sample: sample['reuse']['playing'][0].update(confirmed=-1)),
             ('unbounded_queue_peak', 'exceeded its packet bound',
