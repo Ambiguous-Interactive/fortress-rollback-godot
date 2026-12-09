@@ -1012,7 +1012,8 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         self.assertIsNone(validate_wide_mesh_reuse(reused(), 4))
         list_direct = copy.deepcopy(reused())
         list_direct['reuse']['playing'][0]['direct_channels'] = [1, 2, 3]
-        self.assertIsNone(validate_wide_mesh_reuse(list_direct, 4))
+        with self.assertRaisesRegex(ValueError, 'direct mesh room'):
+            validate_wide_mesh_reuse(list_direct, 4)
         inherited = copy.deepcopy(reused())
         inherited['reuse']['baseline'][0]['mesh_observation']['relay_peers_seen'] = [uuid(2)]
         with self.assertRaisesRegex(ValueError, 'inherited relay history'):

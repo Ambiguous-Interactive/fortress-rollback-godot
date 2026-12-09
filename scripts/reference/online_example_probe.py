@@ -1151,17 +1151,13 @@ def validate_wide_mesh_reuse(result, count):
             raise ValueError('wide mesh reuse control did not reach a mesh room')
         direct = peer.get('direct_channels')
         expected_slots = {str(index) for index in range(count) if index != slot}
-        if isinstance(direct, dict):
-            direct_slots = set(direct)
-            direct_values = list(direct.values())
-        elif isinstance(direct, list):
-            direct_slots = None
-            direct_values = direct
-        else:
+        if not isinstance(direct, dict):
             raise ValueError('wide mesh reuse control did not reach a direct mesh room')
+        direct_slots = set(direct)
+        direct_values = list(direct.values())
         if (len(direct_values) != count - 1
                 or any(type(value) is not int or value < 0 for value in direct_values)
-                or (direct_slots is not None and direct_slots != expected_slots)
+                or direct_slots != expected_slots
                 or len(set(direct_values)) != count - 1):
             raise ValueError('wide mesh reuse control did not reach a direct mesh room')
         if observed.get('relay_peers') != []:
