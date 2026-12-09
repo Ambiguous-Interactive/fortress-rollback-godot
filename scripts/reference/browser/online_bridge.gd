@@ -275,6 +275,15 @@ class ObservedLobby:
 		return _observe_connection(super.connect_relay_room(endpoint, player_name, room, now_us, slots))
 
 
+	func _reset_room_summary() -> void:
+		scheduling.reset()
+		mesh_relay_peers.clear()
+		for key: String in mesh_queue_samples:
+			mesh_queue_samples[key] = 0
+		for key: String in turn_queue_bytes:
+			turn_queue_bytes[key] = 0
+
+
 	func _observe_connection(code: Error) -> Error:
 		if code == OK and OS.has_feature("web"):
 			# Read the underlying pinned SDK socket before the first poll.
@@ -304,7 +313,7 @@ class ObservedLobby:
 				}
 		if game_match != _observed_match:
 			_observed_match = game_match
-			scheduling.reset()
+			_reset_room_summary()
 		return code
 
 
@@ -414,10 +423,9 @@ class ObservedLobby:
 
 
 	func tick(now_us: int, buttons: int) -> void:
-		# A new room starts a new summary, so the counters describe one room.
 		if game_match != _observed_match:
 			_observed_match = game_match
-			scheduling.reset()
+			_reset_room_summary()
 		var armed: String = str(JavaScriptBridge.eval("window.fortressOnlineResumeLabel || ''"))
 		if armed != label:
 			label = armed

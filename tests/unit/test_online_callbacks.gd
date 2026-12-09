@@ -4,6 +4,7 @@ extends RefCounted
 const Lobby = preload("res://examples/online/lobby.gd")
 const Bridge = preload("res://scripts/reference/browser/online_bridge.gd")
 const Callbacks = preload("res://examples/online/callbacks.gd")
+const Match = preload("res://examples/online/match.gd")
 
 
 class Client:
@@ -64,10 +65,14 @@ class JoiningMesh:
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["stale_callbacks", "current_failure_payloads", "released_owner", "captured_target", "terminal_input_capture", "join_deadline"])
+	return PackedStringArray(["stale_callbacks", "current_failure_payloads", "released_owner", "captured_target", "terminal_input_capture", "join_deadline", "fresh_room_capture"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
+	if name == "fresh_room_capture":
+		_fresh_room_capture(context)
+		context.finish()
+		return
 	if name == "join_deadline":
 		_join_deadline(context)
 		context.finish()
@@ -220,3 +225,22 @@ func _terminal_input_capture(context: RefCounted) -> void:
 	bridge._capture_inputs(lobby)
 	context.equal(bridge.inputs, [1, 2], "shutdown before next render retains the final actual input")
 	bridge.free()
+
+
+# Value: protects=one room's captured relay and queue summary; fails_when=a reused page publishes the previous room's history; seam=actual connection observer.
+func _fresh_room_capture(context: RefCounted) -> void:
+	var lobby: Bridge.ObservedLobby = Bridge.ObservedLobby.new()
+	lobby._observed_match = lobby.game_match
+	lobby.mesh_relay_peers = { "first-room-peer": true }
+	lobby.mesh_queue_samples = { "relay_received": 9, "relay_pending": 8, "direct_pending": 7, "coordinator_pending": 6 }
+	lobby.turn_queue_bytes = { "relay_received": 5, "relay_pending": 4, "direct_pending": 3, "coordinator_pending": 2 }
+	lobby._observe_connection(OK)
+	context.equal(lobby.mesh_relay_peers, { "first-room-peer": true }, "a repeated connection keeps the current room's relay history")
+	context.equal(lobby.mesh_queue_samples.relay_received, 9, "a repeated connection keeps the current room's queue peaks")
+	lobby.game_match = Match.new()
+	lobby._observe_connection(OK)
+	context.equal(lobby._observed_match, lobby.game_match, "the observer adopts the new match")
+	context.equal(lobby.mesh_relay_peers.is_empty(), true, "a new room clears the previous room's relay history")
+	for key: String in ["relay_received", "relay_pending", "direct_pending", "coordinator_pending"]:
+		context.equal(lobby.mesh_queue_samples[key], 0, "a new room clears the sampled queue peak %s" % key)
+		context.equal(lobby.turn_queue_bytes[key], 0, "a new room clears the turn queue peak %s" % key)

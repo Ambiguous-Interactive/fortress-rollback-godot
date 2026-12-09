@@ -172,6 +172,34 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
     const teardown = await all(page => page.evaluate(resourceCounts));
     return { passed: true, before, after, teardown };
   };
+  // Value: a page that just played a relay room must start the next room with an empty relay capture.
+  const reuseRoom = async () => {
+    // finish() pauses the lobby so its last sample is stable; resume it for the next room.
+    await all(page => command(page, 'resume_lobby'));
+    const start = index => ({ endpoint: socketEndpoint, name: 'Reuse ' + (index + 1), seats: pages.length });
+    await command(pages[0], 'create', start(0));
+    await wait(pages[0], () => window.fortressOnline.state === 'lobby' && window.fortressOnline.room);
+    const room = await pages[0].evaluate(() => window.fortressOnline.room);
+    await Promise.all(pages.slice(1).map((page, index) => command(page, 'join', { ...start(index + 1), room })));
+    await all(page => wait(page, () => window.fortressOnline.ready_enabled));
+    await all(page => command(page, 'ready'));
+    await wait(pages[0], () => window.fortressOnline.start_enabled);
+    await command(pages[0], 'start');
+    await all(page => wait(page, () => window.fortressOnline.state === 'playing' && window.fortressOnline.confirmed >= 4));
+    const baseline = await all(page => page.evaluate(() => ({
+      state: window.fortressOnline.state,
+      confirmed: window.fortressOnline.confirmed,
+      room: window.fortressOnline.room,
+      room_id: window.fortressOnline.room_id,
+      mesh_observation: window.fortressOnline.mesh_observation,
+    })));
+    await all(page => command(page, 'leave'));
+    await all(page => wait(page, () => window.fortressOnline.state === 'offline'
+      && window.fortressResources.websockets.every(socket => socket.readyState === WebSocket.CLOSED)
+      && window.fortressResources.channels.every(channel => channel.readyState === 'closed')
+      && window.fortressResources.connections.every(connection => connection.connectionState === 'closed' && connection.iceConnectionState === 'closed')));
+    return { room, baseline, teardown: await all(page => page.evaluate(resourceCounts)) };
+  };
   if (suspensionRole) {
     const evidence = await observeMeshSuspension({ pages, before, wait, suspend, inputBoundary, silent: suspensionRole === 'suspended-silent' });
     return { ...await finish(), ...evidence };
@@ -258,7 +286,9 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
       && window.fortressWideMesh.channels[window.fortressWideMesh.targetSlot] !== window.fortressWideMesh.original))
     && window.fortressOnline.mesh_observation.relay_peers.length === 0, 30000,
   { replacement: exactRepair && (index === receiver || index === donor), count: pages.length, confirmed: Math.max(inputBoundary + 1, during[index].confirmed + 12) }));
-  return { ...await finish(), correction, during };
+  const result = { ...await finish(), correction, during };
+  if (silent) result.reuse = await reuseRoom();
+  return result;
 }
 
 module.exports = { instrumentWideMesh, runWideMesh: options => boundedRoom(() => runWideMesh(options), 120000, 'online wide mesh') };
