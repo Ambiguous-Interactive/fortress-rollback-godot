@@ -27,6 +27,7 @@ func cases() -> PackedStringArray:
 			"connection_deadline",
 			"wide_relay",
 			"wide_mesh_service_budget",
+			"mesh_pair_recovery_budget",
 			"live_replan",
 			"explicit_fallback_replan",
 		]
@@ -42,6 +43,8 @@ func run_case(name: String, context: RefCounted) -> void:
 		_wide_relay(context)
 	elif name == "wide_mesh_service_budget":
 		_wide_mesh_service_budget(context)
+	elif name == "mesh_pair_recovery_budget":
+		_mesh_pair_recovery_budget(context)
 	elif name in ["live_replan", "explicit_fallback_replan"]:
 		_live_replan(context, "relay_plan" if name == "live_replan" else "explicit_relay_fallback")
 	else:
@@ -218,6 +221,15 @@ func _wide_mesh_service_budget(context: RefCounted) -> void:
 		var fallback_budget: int = 0 if game.fallback._options == null else game.fallback._options.direct_silence_us
 		context.equal(fallback_budget, sample[3], "the fallback silence window follows the same seat tier")
 		game.detach()
+
+
+func _mesh_pair_recovery_budget(context: RefCounted) -> void:
+	# Two-seat rooms keep the SDK default. Three and four seats use the wide
+	# attempt; larger rooms use the measured large-room attempt.
+	var samples: Array = [[2, 0], [3, 8000], [4, 8000], [5, 30000], [6, 30000], [7, 30000], [8, 30000]]
+	for sample: Array in samples:
+		context.equal(Lobby.pair_recovery_timeout_ms(sample[0]), sample[1], "the seat count selects the pair recovery attempt budget")
+	context.equal(Lobby.LARGE_MESH_PAIR_RECOVERY_MS * 3 * 1000 > 42000000, true, "three large-room attempts cover the measured 42 s signaling hold")
 
 
 func _check_handshakes(context: RefCounted, game: Match, packets: Array[Match.Peer.Packet]) -> void:

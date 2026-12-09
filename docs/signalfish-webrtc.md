@@ -147,8 +147,12 @@ Chromium verifies mixed delivery under single-link send pressure and across
 physical channel loss and replacement within the accepted plan. With the pinned
 SDK, set `SFWebRTCMesh.pair_recovery_enabled` before attachment to enable same-plan
 replacement. The GDScript online example gives each replacement attempt eight
-seconds in mesh rooms with more than two seats so offers, answers and ICE can
-finish while the affected pair continues over relay. Retain the existing peer session and its confirmed history as
+seconds in three- and four-seat meshes and thirty seconds above four seats, so
+offers, answers and ICE can finish while the affected pair continues over relay.
+The large-room budget covers the 2026-12-09 hosted 4.3 eight-page role room,
+which held replacement signaling for roughly 42 s while confirming the relay
+correction at 0.5-1.5 frames/s. Retain the existing peer session and its
+confirmed history as
 the link goes through relay and returns to direct service. A different room,
 plan lifetime or SDK connection still requires explicit recovery as described
 in [S4](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38).

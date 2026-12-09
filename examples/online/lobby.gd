@@ -14,11 +14,29 @@ const MESH_PATH: String = "res://addons/signal_fish/webrtc/sf_webrtc_mesh.gd"
 const JOIN_TIMEOUT_US: int = 30_000_000
 const START_TIMEOUT_US: int = 30_000_000
 const MESH_START_GRACE_US: int = 3_000_000
+## SDK replacement-attempt budget for three- and four-seat meshes.
 const WIDE_MESH_PAIR_RECOVERY_MS: int = 8000
+## Rooms above four seats confirm the relay correction one frame per 0.5-1.5 s
+## on the hosted x64 eight-page room, so a 24-frame correction window can hold
+## replacement signaling longer than three eight-second attempts. The larger
+## budget keeps an attempt in flight for the measured hold; relay continues play.
+const LARGE_MESH_PAIR_RECOVERY_MS: int = 30000
 const MESH_LEAVE_WAIT_US: int = 2_000_000
 # Keep an additional second for signaling delivery after the initiator's full wait.
 const MESH_SURVIVOR_WAIT_US: int = MESH_LEAVE_WAIT_US + 1_000_000
 const MESH_DEPARTURE_SIGNAL: String = "fortress_mesh_departure_v1"
+
+
+## Replacement-attempt budget in milliseconds for rooms that enable SDK pair
+## recovery. Two-seat rooms keep the SDK default; three and four seats use the
+## wide-room attempt; larger rooms use the measured large-room attempt.
+static func pair_recovery_timeout_ms(players: int) -> int:
+	if players > 4:
+		return LARGE_MESH_PAIR_RECOVERY_MS
+	if players > 2:
+		return WIDE_MESH_PAIR_RECOVERY_MS
+	return 0
+
 
 var game_match: Match = Match.new()
 var client: Node
@@ -115,8 +133,9 @@ func _connect_room(endpoint: String, player_name: String, room: String, now_us: 
 	mesh = mesh_script.new()
 	if route == "mesh" and "pair_recovery_enabled" in mesh:
 		mesh.set("pair_recovery_enabled", true)
-		if backend_choice == "legacy" and slots > 2 and "pair_recovery_timeout_msec" in mesh:
-			mesh.set("pair_recovery_timeout_msec", WIDE_MESH_PAIR_RECOVERY_MS)
+		var recovery_ms: int = pair_recovery_timeout_ms(slots)
+		if backend_choice == "legacy" and recovery_ms > 0 and "pair_recovery_timeout_msec" in mesh:
+			mesh.set("pair_recovery_timeout_msec", recovery_ms)
 	_config = config_script.new()
 	_config.set("app_id", "fortress-live-webrtc")
 	_config.set("endpoint_url", endpoint)

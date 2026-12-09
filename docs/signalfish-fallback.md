@@ -300,6 +300,10 @@ They then exchange original game inputs on a new reciprocal direct channel
 with fresh ICE credentials. Healthy links keep their original direct channels.
 The generation, frozen roster, rollback identity and confirmed history persist
 through the switch. Run the two cases with `--label mixed-close --label mixed-restore`.
+The GDScript example gives a three- or four-seat replacement attempt eight
+seconds and a room above four seats thirty seconds; three large-room attempts
+cover the 42 s replacement-signaling hold measured in the 2026-12-09 hosted
+4.3 eight-page role room while relay keeps the pair playing.
 
 The playable Chromium mesh also drops one direction at the receive callback
 while the original channel stays open. A private relay carrier supplies the
