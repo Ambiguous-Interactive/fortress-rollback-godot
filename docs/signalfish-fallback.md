@@ -27,9 +27,10 @@ routes are delivering.
 
 For acceptance evidence, the shipped wide-mesh verifier reads two route lists.
 `relay_peers` is the peers on relay at that instant; `relay_peers_seen` is every
-peer that reached relay up to that sample. The baseline sample is compared
-against the cumulative list, so a room whose link fell back during warmup and
-restored itself before the sample cannot be reported as fault-free.
+peer that reached relay up to that sample, and it only grows. The baseline
+sample is compared against the cumulative list, so a role room whose fault
+target fell back during warmup and restored before the sample cannot be reported
+as fault-free. A fault-free room records no relay transition at all.
 
 ## Setup and service
 

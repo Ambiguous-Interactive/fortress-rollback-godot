@@ -97,29 +97,39 @@ def _stage(slot, *, confirmed, sampled, direct, channels, relay_peers=(), relay_
     }
 
 
-def receipt(*, warmup_relay=()):
+def receipt(*, warmup_relay=None):
     """A passing healthy room, optionally recording a warmup relay transition.
 
-    `warmup_relay` names the remote slots that reached relay before the
-    baseline sample was taken; the live list is empty again by then.
+    `warmup_relay` is `(watcher_slot, remote_slot)`: that page saw the remote
+    reach relay and restore to direct before the baseline sample. The producer's
+    `relay_peers_seen` only grows, so the transition stays in every later
+    sample, exactly as `online_bridge.gd` accumulates it.
     """
     histories = [_history(slot, AFTER_CONFIRMED + 2) for slot in range(COUNT)]
     states = expected_states(histories, AFTER_CONFIRMED)
-    activations = [_activation(0, remote, order) for order, remote in enumerate(warmup_relay, start=1)]
-    seen = [uuid(remote) for remote in warmup_relay]
-    before_direct = {str(remote): _held_input(remote, histories[remote], 0, 12) for remote in range(COUNT)}
-    after_direct = {str(remote): _held_input(remote, histories[remote], AFTER_CONFIRMED - 12, 12)
-                    for remote in range(COUNT)}
+    watcher, remote = warmup_relay if warmup_relay is not None else (None, None)
+    if watcher is not None:
+        if not 0 <= watcher < COUNT or not 0 <= remote < COUNT or watcher == remote:
+            raise ValueError('a warmup relay transition names two distinct seats')
+    before_direct = {str(peer): _held_input(peer, histories[peer], 0, 12) for peer in range(COUNT)}
+    after_direct = {str(peer): _held_input(peer, histories[peer], AFTER_CONFIRMED - 12, 12) for peer in range(COUNT)}
     # One physical channel per peer, stable across every stage of the room.
-    channels = {str(remote): remote + 1 for remote in range(COUNT)}
+    channels = {str(peer): peer + 1 for peer in range(COUNT)}
+
+    def seen_for(slot):
+        return [uuid(remote)] if watcher == slot else []
+
+    def activations_for(slot):
+        return [_activation(slot, remote, 1)] if watcher == slot else []
+
     before = [
         _stage(slot, confirmed=BEFORE_CONFIRMED, sampled={}, direct=before_direct, channels=channels,
-               relay_peers_seen=seen, activations=activations if slot == 0 else ())
+               relay_peers_seen=seen_for(slot), activations=activations_for(slot))
         for slot in range(COUNT)
     ]
     after = [
         _stage(slot, confirmed=AFTER_CONFIRMED, sampled=_sampled(states, AFTER_CONFIRMED),
-               direct=after_direct, channels=channels)
+               direct=after_direct, channels=channels, relay_peers_seen=seen_for(slot))
         for slot in range(COUNT)
     ]
     return {

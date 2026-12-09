@@ -16,8 +16,8 @@ from browser.online_mesh_suspension import WIDE_MESH_SILENCE_US, _round_trip
 from online_example_probe import (StepTimings, browser_step_durations, expected_states, run_online, run_clean_install,
                                   validate_result as observe_result,
                                   validate_replay_download as observe_replay, validate_viewer, validate_diagnostic_playback, validate_diagnostic_viewer,
-                                  validate_wide_mesh)
-from wide_mesh_fixture import receipt
+                                  validate_wide_mesh, wide_mesh_route_checks)
+from wide_mesh_fixture import receipt, uuid
 from online_diagnostics import game_checksum, validate_trace_history
 from test_online_diagnostics import diagnostic_download, trace_evidence
 from online_install import ROOT, create_project, install_sdk, server_config
@@ -945,19 +945,37 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
             with self.subTest(position=position), self.assertRaisesRegex(ValueError, 'delayed'):
                 validate_result(changed)
 
-    # Value: protects=the wide room baseline sample; fails_when=a link reached relay before it and restored before the sample; seam=shipped receipt verifier
-    def test_a_room_must_never_reach_relay_before_its_baseline_sample(self):
-        # The clean healthy room passes.
-        validate_wide_mesh(receipt(), 4, role='healthy')
-        for remotes in ((0,), (1, 2, 3)):
-            with self.subTest(remotes=remotes):
-                try:
-                    validate_wide_mesh(receipt(warmup_relay=remotes), 4, role='healthy')
-                except ValueError as error:
-                    self.assertIn('relay_peers_seen=', str(error))
-                    self.assertIn('expected=[]', str(error))
-                else:
-                    self.fail('a healthy room accepted a warmup relay transition')
+    # Value: protects=the role room baseline; fails_when=the fault target warmed up over relay and the restored sample accepts it; seam=shipped route checks
+    def test_the_baseline_catches_the_relay_history_a_restored_sample_accepts(self):
+        target = uuid(3)
+
+        def checks(**stage):
+            route = {'mesh_observation': {'relay_peers': [], 'relay_peers_seen': [target]}, 'relay': {}}
+            return dict((name, (actual, wanted))
+                        for name, actual, wanted in wide_mesh_route_checks(route, expected_relay=[target], **stage))
+
+        # A role room whose recorded warmup is exactly its expected fault target:
+        # the live list is empty and the restored sample accepts the cumulative
+        # list, so only the baseline check can see the transition.
+        role_restored = checks(start=False, restored=True, fallback=False, role='chromium')
+        self.assertEqual(role_restored.get('relay_peers_seen'), ([target], [target]))
+        role_start = checks(start=True, restored=False, fallback=False, role='chromium')
+        self.assertEqual(role_start.get('relay_peers_seen'), ([target], []))
+
+    # Value: protects=the producer-faithful warmup shape; fails_when=a cumulative relay list is dropped before the later sample; seam=shipped receipt verifier
+    def test_a_cumulative_relay_list_survives_into_the_restored_sample(self):
+        warmup = receipt(warmup_relay=(0, 3))
+        # `mesh_relay_peers` only grows, so the late sample repeats the history.
+        self.assertEqual(warmup['after'][0]['mesh_observation']['relay_peers_seen'],
+                         warmup['before'][0]['mesh_observation']['relay_peers_seen'])
+        self.assertEqual(warmup['after'][1]['mesh_observation']['relay_peers_seen'], [])
+        self.assertEqual(validate_wide_mesh(receipt(), 4, role='healthy'), 172)
+        try:
+            validate_wide_mesh(warmup, 4, role='healthy')
+        except ValueError as error:
+            self.assertIn('relay_peers_seen=', str(error))
+        else:
+            self.fail('a room with a warmup relay history passed as fault-free')
 
 
 class OnlineProbeStepTimingTests(unittest.TestCase):
