@@ -49,7 +49,8 @@
 ## Follow-up hardening
 
 The fix-diff re-review confirmed the reset ordering and unit reachability
-resolved. Its remaining control findings were fixed in a follow-up PR:
+resolved. Its remaining control findings were fixed in follow-up
+[PR #732](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/pull/732):
 
 - The reuse baseline now requires a lobby sample, not just empty relay lists.
 - Every baseline `sampled_queue_peaks` value must be zero.
