@@ -34,11 +34,12 @@ const WIDE_MESH_SILENCE_US: int = 1200000
 const WIDE_MESH_DISCONNECT_US: int = 4000000
 ## The 2026-12-09 hosted eight-page rooms confirmed at 1.5-1.7 frames/s and
 ## their longest direct gap was 1.35 s. The 4.3 role room then measured a
-## 2.845 s gap on an unaffected link. Rooms above four seats use a 3.2 s watch
-## so the reciprocal half stays at 1.6 s, above both measured gaps, and an 8 s
-## expiry leaves 1.6 s for relay handoff after two windows.
-const LARGE_MESH_SILENCE_US: int = 3200000
-const LARGE_MESH_DISCONNECT_US: int = 8000000
+## 2.845 s gap on an unaffected link. The reciprocal half is half the full
+## watch, so the full window must exceed 5.69 s for the half to cover that gap.
+## Rooms above four seats use a 6 s watch (3 s half) and a 16 s expiry, leaving
+## 4 s for relay handoff after two windows.
+const LARGE_MESH_SILENCE_US: int = 6000000
+const LARGE_MESH_DISCONNECT_US: int = 16000000
 
 var game: Simulation = Simulation.new()
 var peer: Peer = Peer.new()

@@ -187,10 +187,10 @@ func _wide_mesh_service_budget(context: RefCounted) -> void:
 		[2, true, 2000000, 600000],
 		[3, true, 4000000, 1200000],
 		[4, true, 4000000, 1200000],
-		[5, true, 8000000, 3200000],
-		[6, true, 8000000, 3200000],
-		[7, true, 8000000, 3200000],
-		[8, true, 8000000, 3200000],
+		[5, true, 16000000, 6000000],
+		[6, true, 16000000, 6000000],
+		[7, true, 16000000, 6000000],
+		[8, true, 16000000, 6000000],
 		[8, false, 2000000, 0],
 	]
 	for sample: Array in samples:
@@ -231,6 +231,7 @@ func _large_room_recovery_budgets(context: RefCounted) -> void:
 		context.equal(Lobby.pair_recovery_timeout_ms(sample[0]), sample[1], "the seat count selects the pair recovery attempt budget")
 	context.equal(Lobby.LARGE_MESH_PAIR_RECOVERY_MS * 3 * 1000 > 42000000, true, "three large-room attempts cover the measured 42 s signaling hold")
 	context.equal(Match.LARGE_MESH_SILENCE_US > 2845000, true, "the large-room watch covers the measured 2.845 s direct gap")
+	context.equal(Match.LARGE_MESH_SILENCE_US / 2 > 2845000, true, "the reciprocal half covers the measured 2.845 s direct gap")
 
 
 func _check_handshakes(context: RefCounted, game: Match, packets: Array[Match.Peer.Packet]) -> void:
