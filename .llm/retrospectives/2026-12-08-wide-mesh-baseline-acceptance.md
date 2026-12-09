@@ -66,3 +66,42 @@
   starvation within the budget (the queued sender's receipt kept advancing), so
   the next investigation should start from the receipt's own activation trace
   rather than that budget.
+
+## Review correction (2026-12-09)
+
+The fresh-context adversarial review found that the committed regression was
+theater, and it was right.
+
+`mesh_relay_peers` in `online_bridge.gd` is declared once, only ever inserted
+into, and never cleared. `relay_peers_seen` is therefore monotonic. The first
+fixture wrote the warmup history into `before` and left `after` empty, a receipt
+the producer cannot emit. With a producer-faithful list, the restored-sample
+check already rejects a healthy room:
+
+```text
+PRE-CHANGE validator on producer-faithful warmup room:
+  wide mesh fallback changed an unaffected route: after slot 0: relay_peers_seen=[1, 2, 3] expected=[]
+```
+
+So the healthy case was never the gap. The non-redundant case is a role room:
+its expected relay target is authorized at the restored sample, so a
+target-only warmup history passes there and only the baseline comparison sees
+it. Reproduced on an archived passing 4.3 chromium room: the pre-change
+verifier accepted the mutated receipt (610 comparisons); the new one rejects it.
+
+Corrected in the follow-up PR:
+
+- The fixture now writes the cumulative list into both samples and names a
+  distinct watcher and remote, so it cannot model self-relay.
+- The regression is a table test over `wide_mesh_route_checks`: the restored
+  sample accepts the target-only history while the baseline rejects it.
+  Removing the baseline branch fails the test with
+  `None != (['...'], [])`.
+- The honest end-to-end test keeps the producer-faithful shape as a regression
+  guard; it does not claim the fix is what catches it.
+- The claims in the guide and knowledge note were narrowed to the role-room
+  case, and the measured replay is 93 archived receipts with 0 verdict changes.
+
+Lesson: an acceptance test for an accumulating field must reproduce the
+producer's accumulation. A fixture that resets a monotonic counter proves
+nothing about the check under test.

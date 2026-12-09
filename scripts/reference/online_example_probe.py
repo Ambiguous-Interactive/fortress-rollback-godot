@@ -1051,6 +1051,28 @@ def validate_online_replan_controls(result):
     return rejected
 
 
+def wide_mesh_route_checks(stage, *, start, restored, fallback, role, expected_relay):
+    """The route acceptance checks for one stage of a wide-mesh receipt.
+
+    `relay_peers` samples one instant. `relay_peers_seen` accumulates every peer
+    that reached relay up to that sample, and the producer never clears it.
+    """
+    active_relay = expected_relay if fallback else []
+    allowed_carriers = [] if start else expected_relay
+    carrier_ids = {uuid.replace('-', '') for uuid in allowed_carriers}
+    checks = [('relay_peers', stage['mesh_observation']['relay_peers'], active_relay)]
+    if restored:
+        checks.append(('relay_peers_seen', stage['mesh_observation']['relay_peers_seen'], expected_relay))
+    elif start:
+        # The baseline sample has no legitimate relay history. Because the
+        # producer's list only grows, a warmup transition that restored before
+        # the sample is still visible here; the live list cannot show it.
+        checks.append(('relay_peers_seen', stage['mesh_observation']['relay_peers_seen'], []))
+    if not start or role:
+        checks.append(('relay', set(stage['relay']), carrier_ids))
+    return checks
+
+
 def validate_wide_mesh(result, count, *, silent=False, role=None):
     receiver = {'healthy': None, 'firefox': 1}.get(role, 0)
     phases = ('before', 'after') if receiver is None else ('before', 'during', 'after')
@@ -1114,19 +1136,8 @@ def validate_wide_mesh(result, count, *, silent=False, role=None):
             if previous is not None and stage['confirmed'] <= previous['confirmed']:
                 raise ValueError('wide mesh did not extend the confirmed prefix through each route')
             relay_routes = stage['mesh_observation']
-            active_relay = expected_relay if is_fallback else []
-            allowed_carriers = [] if stage is start else expected_relay
-            carrier_ids = {uuid.replace('-', '') for uuid in allowed_carriers}
-            checks = [('relay_peers', relay_routes['relay_peers'], active_relay)]
-            if stage is restored:
-                checks.append(('relay_peers_seen', relay_routes['relay_peers_seen'], expected_relay))
-            elif stage is start:
-                # The baseline sample has no legitimate relay history in any
-                # role: a link that fell back and restored before the sample is
-                # a defect the live list cannot show.
-                checks.append(('relay_peers_seen', relay_routes['relay_peers_seen'], []))
-            if stage is not start or role:
-                checks.append(('relay', set(stage['relay']), carrier_ids))
+            checks = wide_mesh_route_checks(stage, start=stage is start, restored=stage is restored,
+                                            fallback=is_fallback, role=role, expected_relay=expected_relay)
             mismatches = [(name, actual, wanted) for name, actual, wanted in checks if actual != wanted]
             if mismatches:
                 slot_by_uuid = {peer['uuid'].replace('-', ''): peer_slot for peer_slot, peer in slots.items()}
