@@ -49,11 +49,11 @@ def _sampled(states, confirmed):
     return rows
 
 
-def _activation(local_slot, remote_slot, order):
+def _activation(local_slot, remote_slot, order, trigger):
     return {
         'local_slot': local_slot,
         'remote_slot': remote_slot,
-        'trigger': 'receive_silence',
+        'trigger': trigger,
         'order': order,
         'transport_us': 1000 + order,
         'direct_since_us': 10,
@@ -97,14 +97,18 @@ def _stage(slot, *, confirmed, sampled, direct, channels, relay_peers=(), relay_
     }
 
 
-def receipt(*, warmup_relay=None):
+def receipt(*, warmup_relay=None, warmup_trigger='receive_silence'):
     """A passing healthy room, optionally recording a warmup relay transition.
 
     `warmup_relay` is `(watcher_slot, remote_slot)`: that page saw the remote
     reach relay and restore to direct before the baseline sample. The producer's
     `relay_peers_seen` only grows, so the transition stays in every later
-    sample, exactly as `online_bridge.gd` accumulates it.
+    sample, exactly as `online_bridge.gd` accumulates it. `warmup_trigger`
+    labels the activation with the coordinator trigger that caused it; a
+    `plan_revision` transition has the same cumulative shape.
     """
+    if warmup_trigger not in ('receive_silence', 'plan_revision'):
+        raise ValueError('a warmup relay trigger is receive_silence or plan_revision')
     histories = [_history(slot, AFTER_CONFIRMED + 2) for slot in range(COUNT)]
     states = expected_states(histories, AFTER_CONFIRMED)
     watcher, remote = warmup_relay if warmup_relay is not None else (None, None)
@@ -120,7 +124,7 @@ def receipt(*, warmup_relay=None):
         return [uuid(remote)] if watcher == slot else []
 
     def activations_for(slot):
-        return [_activation(slot, remote, 1)] if watcher == slot else []
+        return [_activation(slot, remote, 1, warmup_trigger)] if watcher == slot else []
 
     before = [
         _stage(slot, confirmed=BEFORE_CONFIRMED, sampled={}, direct=before_direct, channels=channels,
