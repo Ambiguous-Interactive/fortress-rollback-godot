@@ -7,10 +7,16 @@ by that session. Incoming packets from both paths reach its existing decoder;
 protocol duplicate handling applies to overlapping delivery.
 
 In the GDScript online example, an accepted direct send starts a receive
-watch for that peer. The silence window is 600 ms in two-seat meshes and
-1.2 seconds in wider meshes, with respective peer disconnect deadlines of
-two and four seconds. The additional time lets wider rooms ride out bursts
-of service delay and still complete relay handoff before expiry. The affected
+watch for that peer. The silence window is 600 ms in two-seat meshes, 1.2
+seconds in three- and four-seat meshes, and 2.4 seconds above four seats, with
+peer disconnect deadlines of two, four and eight seconds. The larger budget
+above four seats follows the measured hosted cadence: an eight-page room
+confirmed at 1.5-1.7 frames/s on 2026-12-09, about 0.6 s per routine input
+interval, so the four-seat window covered only two intervals there. Doubling
+the watch and the expiry together spans four intervals and keeps the same relay
+handoff budget in windows. The additional time lets wider rooms ride out
+bursts of service delay and still complete relay handoff before expiry. The
+affected
 pair can continue over relay even if the browser reports open channels. A new
 channel or accepted plan can restore direct service after the readiness grace
 and relay drain. Other links remain direct.
