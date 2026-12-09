@@ -239,7 +239,7 @@ func _reciprocal_silence(context: RefCounted, mode: String) -> void:
 	U.new().destroy(fixture)
 
 
-# Value: protects=the large-room reciprocal half above the 1.35 s hosted gap; fails_when=a 2.4 s watch's 1.2 s half fires at 1.35 s; seam=production fallback
+# Value: protects=the large-room reciprocal half above the 2.845 s hosted gap; fails_when=the 6 s watch's 3 s half fires at 2.845 s; seam=production fallback
 func _large_window_boundary(context: RefCounted) -> void:
 	var fixture: Dictionary = U.new().build(context)
 	var receive: Callable = func(_sender: String, _bytes: PackedByteArray) -> int:
