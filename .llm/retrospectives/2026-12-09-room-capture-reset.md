@@ -46,26 +46,24 @@
 - Budget: no new skill. The rule is enforced by the unit case and the browser
   control, so prose does not carry the check.
 
-## Advisories accepted after re-review
+## Follow-up hardening
 
 The fix-diff re-review confirmed the reset ordering and unit reachability
-resolved. It raised these remaining items. They are recorded as advisories, not
-defects in this slice:
+resolved. Its remaining control findings were fixed in follow-up
+[PR #732](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/pull/732):
 
-- The suspension return still exits before the reuse control, but `silent` and
-  `suspensionRole` are mutually exclusive in the only caller; a future mode
-  that combines them must extend the guard.
-- The second-room `playing` sample proves the mesh plan, not direct links or
-  bounded queue peaks. The decisive reset evidence is the pre-start baseline;
-  the unit case pins the queue clear. Requiring direct links there would turn a
-  legitimate second-room warmup into a false failure.
-- `validate_wide_mesh` still assumes the main receipt shape and can raise
-  `TypeError` on a malformed synthetic reuse block. The browser producer and
-  the fixture emit the shape; this is harness input validation, not production
-  packet handling.
-- The second room shares the first room's 120 s bound. The measured silent step
-  is 34.0 s total for both rooms, leaving 86 s of headroom; the next step is a
-  separate deadline only if CI shows a slow second handshake.
+- The reuse baseline now requires a lobby sample, not just empty relay lists.
+- Every baseline `sampled_queue_peaks` value must be zero.
+- The playing sample requires a confirmed frontier, direct channel evidence,
+  no live relay route, and bounded queue peaks.
+- Malformed `room_id` and teardown fields raise named verdicts, not
+  `TypeError`.
+- The browser guard rejects a silent run with a suspension room, and the
+  validator rejects `require_reuse` for suspension roles.
+
+One advisory remains: the second room shares the first room's 120 s bound. The
+measured silent step is 34.0 s total for both rooms, leaving 86 s of headroom;
+the next step is a separate deadline only if CI shows a slow second handshake.
 
 ## Outcome
 
