@@ -99,15 +99,13 @@ static func session_identity(room_id: String, roster: PackedStringArray, native_
 	return (profile + "|" + room_id + "|" + "|".join(sorted)).sha256_buffer().slice(0, NATIVE_TAG_BYTES)
 
 
-## Receive-watch and peer-expiry microseconds for a room of this size. The
-## expiry is the peer session's default below three seats; the shipped lobby
-## only follows transport plans for mesh rooms, which use the higher tiers.
-static func silence_budget(players: int) -> PackedInt32Array:
+## Receive-watch and peer-expiry microseconds for a wide mesh of this size.
+## The expiry is the peer session's default below three seats, so callers use
+## this budget only for rooms that follow transport plans.
+static func wide_mesh_budget(players: int) -> PackedInt32Array:
 	if players > 4:
 		return PackedInt32Array([LARGE_MESH_SILENCE_US, LARGE_MESH_DISCONNECT_US])
-	if players > 2:
-		return PackedInt32Array([WIDE_MESH_SILENCE_US, WIDE_MESH_DISCONNECT_US])
-	return PackedInt32Array([DIRECT_SILENCE_US, 2000000])
+	return PackedInt32Array([WIDE_MESH_SILENCE_US, WIDE_MESH_DISCONNECT_US])
 
 
 func freeze(client: Object, mesh: Object, roster: PackedStringArray, incarnation: PackedByteArray) -> Error:
@@ -185,7 +183,7 @@ func _freeze(client: Object, mesh: Object, roster: PackedStringArray, incarnatio
 	var lifecycle: Lifecycle.Options = Lifecycle.Options.new()
 	if follow_replans and membership.roster().size() > 2:
 		# Allow for bursts of service delay across several links before declaring a route lost.
-		lifecycle.disconnect_timeout_us = silence_budget(membership.roster().size())[1]
+		lifecycle.disconnect_timeout_us = wide_mesh_budget(membership.roster().size())[1]
 	if membership.configure_peer(peer, config, game, handshake, Inputs.Options.new(), lifecycle) != Inputs.Code.OK:
 		return ERR_INVALID_DATA
 	return adapter.attach(client, mesh, membership, follow_replans)
@@ -227,7 +225,7 @@ func _start_transport(client: Object, mesh: Object, sdk_config: Object, info: Ob
 	if not _relay_only:
 		var fallback_options: Fallback.Options = Fallback.Options.new()
 		var wide_mesh: bool = _follow_replans and membership.roster().size() > 2
-		fallback_options.direct_silence_us = silence_budget(membership.roster().size())[0] if wide_mesh else DIRECT_SILENCE_US
+		fallback_options.direct_silence_us = wide_mesh_budget(membership.roster().size())[0] if wide_mesh else DIRECT_SILENCE_US
 		fallback_options.probe_silent_channels = true
 		var code: int = fallback.configure_replanning_with_options(direct, relay, membership, adapter, peer, mesh, options, fallback_options) if _follow_replans \
 				else fallback.configure(direct, relay, membership, adapter, peer, fallback_options)

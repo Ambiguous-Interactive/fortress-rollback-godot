@@ -178,8 +178,8 @@ func _wide_relay(context: RefCounted) -> void:
 
 
 func _wide_mesh_service_budget(context: RefCounted) -> void:
-	# Rooms above four seats double both budgets with the hosted page count; the
-	# non-following relay room keeps the default expiry and disables the watch.
+	# Rooms above four seats double both budgets; the non-following relay room
+	# keeps the default expiry and disables the watch.
 	var samples: Array = [
 		[2, true, 2000000, 600000],
 		[3, true, 4000000, 1200000],

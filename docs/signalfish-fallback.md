@@ -16,10 +16,9 @@ interval, so the four-seat window covered only two intervals there. Doubling
 the watch and the expiry together spans four intervals and keeps the same relay
 handoff budget in windows. The additional time lets wider rooms ride out
 bursts of service delay and still complete relay handoff before expiry. The
-affected
-pair can continue over relay even if the browser reports open channels. A new
-channel or accepted plan can restore direct service after the readiness grace
-and relay drain. Other links remain direct.
+affected pair can continue over relay even if the browser reports open
+channels. A new channel or accepted plan can restore direct service after the
+readiness grace and relay drain. Other links remain direct.
 Once a link has delivered direct packets, newer accepted relay traffic reduces
 the wait for reciprocal fallback to half a silence window. A due input retry
 waits while the coordinator checks for newly arrived direct traffic.
@@ -201,6 +200,7 @@ keeps the affected pair on relay.
 | --- | --- | --- |
 | `fallback_after_us` | 1,000,000 | 0–60,000,000 |
 | `restore_after_us` | 1,000,000 | 0–60,000,000 |
+| `direct_silence_us` | 0 (disabled) | 0–60,000,000 |
 | `probe_silent_channels` | `false` | Legacy peer sessions only |
 | `max_pending_packets` | 128 | 1–4096 |
 | `max_pending_bytes` | 1,048,576 | At least the accepted packet limit; at most 16 MiB |
