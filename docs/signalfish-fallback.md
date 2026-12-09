@@ -37,11 +37,16 @@ That baseline rule is deliberately strict. The cumulative list also records
 accepted plan changes the lifetime revision. A room that took such a transition
 during warmup and restored to direct keeps it in `relay_peers_seen`, so the
 baseline check rejects it. No archived passing room shows this shape, and the
-one-room-per-launch flow does not reuse a capture across rooms. Treat a
-rejection that names a `plan_revision` peer as a route review, not an automatic
-defect: either record the room as excluded from the fault-free claim or qualify
-the transition. Clear the capture before reusing a browser page for a second
-room.
+one-room-per-launch flow does not reuse a capture across rooms.
+
+A baseline rejection names the phase, roster slot and peer slots only; it does
+not name the activation trigger. The ordered trace that carries the trigger is
+recorded only for eight-seat mixed-browser rooms, so a non-mixed or four-seat
+run cannot show it. When the trigger was not captured, re-run the room on the
+instrumented eight-seat mixed profile before deciding, or record the room as
+unqualified. Start a fresh browser page for a second room: the capture has no
+reset operation, and publishing a cleared snapshot does not clear the source
+dictionary that feeds it.
 
 ## Setup and service
 
