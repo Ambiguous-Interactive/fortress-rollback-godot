@@ -1125,7 +1125,13 @@ def validate_wide_mesh_reuse(result, count):
         if observed.get('route') != 'mesh' or not isinstance(observed.get('generation'), str) or not observed['generation']:
             raise ValueError('wide mesh reuse control did not reach a mesh room')
         direct = peer.get('direct_channels')
-        if not isinstance(direct, dict) or len(direct) != count - 1:
+        if isinstance(direct, dict):
+            direct_count = len(direct)
+        elif isinstance(direct, list):
+            direct_count = len(direct)
+        else:
+            raise ValueError('wide mesh reuse control did not reach a direct mesh room')
+        if direct_count != count - 1:
             raise ValueError('wide mesh reuse control did not reach a direct mesh room')
         if observed.get('relay_peers') != []:
             raise ValueError('wide mesh reuse control left the second room on relay')
