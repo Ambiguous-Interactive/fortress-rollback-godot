@@ -30,14 +30,16 @@ For acceptance evidence, the shipped wide-mesh verifier reads two route lists.
 peer that reached relay up to that sample, and it only grows. The baseline
 sample is compared against the cumulative list, so a role room whose fault
 target fell back during warmup and restored before the sample cannot be reported
-as fault-free. A fault-free room records no relay transition at all.
+as fault-free. A room accepted as fault-free by this rule records no relay
+transition at all.
 
 That baseline rule is deliberately strict. The cumulative list also records
-`plan_revision` activations, which the coordinator raises for every peer when an
-accepted plan changes the lifetime revision. A room that took such a transition
-during warmup and restored to direct keeps it in `relay_peers_seen`, so the
-baseline check rejects it. No archived passing room shows this shape, and the
-one-room-per-launch flow does not reuse a capture across rooms.
+`plan_revision` activations: when an accepted plan changes the lifetime revision,
+the local fallback moves every remote peer that is not already on relay to it. A
+room that took such a transition during warmup and restored to direct keeps it
+in `relay_peers_seen`, so the baseline check rejects it. No room that either
+rule accepts shows this shape, and the one-room-per-launch flow does not reuse a
+capture across rooms.
 
 A baseline rejection names the phase, roster slot and peer slots only; it does
 not name the activation trigger. The ordered trace that carries the trigger is

@@ -11,7 +11,8 @@
   the session replayed the newest Nightly artifacts, which had never been
   analyzed.
 - Evidence base: Nightly `47985619933` (checkout `6f977d55`) and `47978536570`
-  artifacts replayed through the shipped verifier; 43 archived eight-seat
+  artifacts replayed through the shipped verifier; 43 eight-seat receipts of the
+  93-receipt archive replay (see Review correction for the full scope)
   receipts replayed under both rules; `make gate`, `make test-reference`,
   `make lint-source`, `make lint-llm`; PR-tier Gate and Qualification summary
   on the PR head.
@@ -100,7 +101,8 @@ Corrected in the follow-up PR:
 - The honest end-to-end test keeps the producer-faithful shape as a regression
   guard; it does not claim the fix is what catches it.
 - The claims in the guide and knowledge note were narrowed to the role-room
-  case, and the measured replay is 93 archived receipts with 0 verdict changes.
+  case, and the measured replay is 93 archived receipts (50 at four seats, 43 at
+  eight seats) with 0 verdict changes.
 
 Lesson: an acceptance test for an accumulating field must reproduce the
 producer's accumulation. A fixture that resets a monotonic counter proves
@@ -114,7 +116,7 @@ advisories with a trigger to revisit them.
 
 | # | Advisory | Evidence | Why it is advisory, not a blocker |
 | --- | --- | --- | --- |
-| 1 | The stricter baseline can reject a correct room that self-healed. `mesh_relay_peers` also records `plan_revision` activations, and `_sync_plan` moves every peer to relay on a lifetime revision change (`signalfish_fallback.gd:381`). A correct room that took a plan revision during warmup and restored to direct would carry that history into `before` and now fail the baseline check. The live list is empty by then, so the harness wait at `online_wide_mesh.cjs:156-158` does not catch it either. | Replay of 154 archived rooms and 11 nightly room logs under both rules: 0 verdict changes, and **no passing room had a non-empty baseline list**. The case is therefore unobserved, never reproduced. | The check is what the release evidence should assert: a supported room should not need a relay transition to stay healthy. If a real run trips it, the receipt names the phase, slot and peers, so the remediation is a recorded exclusion or a narrower rule, not a silent pass. |
+| 1 | The stricter baseline can reject a correct room that self-healed. `mesh_relay_peers` also records `plan_revision` activations, and `_sync_plan` moves every remote peer not already on relay to it on a lifetime revision change (`signalfish_fallback.gd:381`). A correct room that took a plan revision during warmup and restored to direct would carry that history into `before` and now fail the baseline check. The live list is empty by then, so the harness wait at `online_wide_mesh.cjs:156-158` does not catch it either. | Replay of 93 archived receipts (50 at four seats, 43 at eight seats) under both rules: 0 verdict changes, and **no room either rule accepts has a non-empty baseline list**. Four room logs that claim `passed: true` do carry one, and both rules already reject every one of them. The case is therefore never accepted, never reproduced. | The check is what the release evidence should assert: a supported room should not need a relay transition to stay healthy. If a real run trips it, the receipt names the phase, slot and peers, so the remediation is a recorded exclusion or a narrower rule, not a silent pass. |
 | 2 | `mesh_relay_peers` is never reset per room. `_observe_connection` resets only `scheduling` (`online_bridge.gd:307`), so a page reused for a second room inherits the first room's relay history and the new rule would reject the correct second room. | `mesh_relay_peers` is declared once at `online_bridge.gd:262`, only inserted into at line 444, and published at line 657. No clear exists on this path. | The wide-mesh flow launches one room per browser page, so no archived flow reuses a page. The one-room-per-launch contract keeps it unreachable today. |
 
 Revisit both when a wide-mesh flow reuses a page across rooms, or when a hosted
@@ -126,3 +128,13 @@ healthy. At that point the fix is to clear `mesh_relay_peers` in
 The self-healing shape is stated in
 [docs/signalfish-fallback.md](../../docs/signalfish-fallback.md) so an operator
 reading a rejected baseline has the cause and the remedy.
+
+### Integration coverage gap (advisory)
+
+The table test proves the baseline branch catches the role-room history, but no
+test proves the shipped validator passes the start stage to it. Mutating the
+call site to `start=False` leaves the full probe suite green (39 tests). A
+role-room receipt test would close this, but it needs the whole repair-evidence
+block (relay carrier, correction, repair acceptance) that the four-seat fixture
+does not model. Recorded here so the next change to the call site re-checks it
+by mutation rather than trusting the suite.

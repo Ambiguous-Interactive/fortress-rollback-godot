@@ -1135,7 +1135,6 @@ def validate_wide_mesh(result, count, *, silent=False, role=None):
             is_fallback = stage is fallback
             if previous is not None and stage['confirmed'] <= previous['confirmed']:
                 raise ValueError('wide mesh did not extend the confirmed prefix through each route')
-            relay_routes = stage['mesh_observation']
             checks = wide_mesh_route_checks(stage, start=stage is start, restored=stage is restored,
                                             fallback=is_fallback, role=role, expected_relay=expected_relay)
             mismatches = [(name, actual, wanted) for name, actual, wanted in checks if actual != wanted]
