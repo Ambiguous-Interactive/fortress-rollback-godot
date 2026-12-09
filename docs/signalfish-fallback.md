@@ -7,13 +7,20 @@ by that session. Incoming packets from both paths reach its existing decoder;
 protocol duplicate handling applies to overlapping delivery.
 
 In the GDScript online example, an accepted direct send starts a receive
-watch for that peer. The silence window is 600 ms in two-seat meshes and
-1.2 seconds in wider meshes, with respective peer disconnect deadlines of
-two and four seconds. The additional time lets wider rooms ride out bursts
-of service delay and still complete relay handoff before expiry. The affected
-pair can continue over relay even if the browser reports open channels. A new
-channel or accepted plan can restore direct service after the readiness grace
-and relay drain. Other links remain direct.
+watch for that peer. The silence window is 600 ms in two-seat meshes, 1.2
+seconds in three- and four-seat meshes, and 2.8 seconds above four seats, with
+peer disconnect deadlines of two, four and eight seconds. The large-room watch
+follows the measured hosted cadence: an eight-page room confirmed at 1.5-1.7
+frames/s on 2026-12-09 and its longest direct gap was 1.35 s. A 2.8 s watch
+puts the reciprocal half at 1.4 s, above that gap, and the 8 s expiry leaves
+2.4 s for relay handoff after two windows. The additional time lets wider rooms
+ride out bursts of service delay and still complete relay handoff before
+expiry. The shipped lobby follows transport plans for every mesh room, so its
+direct rooms take the seat tier; a direct `Match` caller that leaves
+`follow_transport_plans` false keeps the base watch. The affected pair can
+continue over relay even if the browser reports open channels. A new channel or
+accepted plan can restore direct service after the readiness grace and relay
+drain. Other links remain direct.
 Once a link has delivered direct packets, newer accepted relay traffic reduces
 the wait for reciprocal fallback to half a silence window. A due input retry
 waits while the coordinator checks for newly arrived direct traffic.
@@ -195,6 +202,7 @@ keeps the affected pair on relay.
 | --- | --- | --- |
 | `fallback_after_us` | 1,000,000 | 0–60,000,000 |
 | `restore_after_us` | 1,000,000 | 0–60,000,000 |
+| `direct_silence_us` | 0 (disabled) | 0–60,000,000 |
 | `probe_silent_channels` | `false` | Legacy peer sessions only |
 | `max_pending_packets` | 128 | 1–4096 |
 | `max_pending_bytes` | 1,048,576 | At least the accepted packet limit; at most 16 MiB |

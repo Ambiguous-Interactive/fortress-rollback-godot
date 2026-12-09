@@ -178,7 +178,19 @@ func _wide_relay(context: RefCounted) -> void:
 
 
 func _wide_mesh_service_budget(context: RefCounted) -> void:
-	for sample: Array in [[2, true, 2000000, 600000], [4, true, 4000000, 1200000], [8, false, 2000000, 0]]:
+	# Rooms above four seats use the large budget; the non-following relay room
+	# keeps the default expiry and disables the watch.
+	var samples: Array = [
+		[2, true, 2000000, 600000],
+		[3, true, 4000000, 1200000],
+		[4, true, 4000000, 1200000],
+		[5, true, 8000000, 2800000],
+		[6, true, 8000000, 2800000],
+		[7, true, 8000000, 2800000],
+		[8, true, 8000000, 2800000],
+		[8, false, 2000000, 0],
+	]
+	for sample: Array in samples:
 		var count: int = sample[0]
 		var roster: PackedStringArray = []
 		for seat: int in count:
@@ -192,7 +204,7 @@ func _wide_mesh_service_budget(context: RefCounted) -> void:
 		context.equal(game.freeze(client, mesh, roster, PackedByteArray([1, 2, 3, 4, 5, 6, 7, 8])), OK, "freeze the selected room profile")
 		game.follow_transport_plans = not game.follow_transport_plans
 		context.equal(game.freeze(client, mesh, roster, PackedByteArray([2, 3, 4, 5, 6, 7, 8, 9])), ERR_ALREADY_IN_USE, "refuse a second freeze")
-		context.equal(game.peer._lifecycle.disconnect_timeout_us, sample[2], "only wider mesh rooms extend the peer expiry budget")
+		context.equal(game.peer._lifecycle.disconnect_timeout_us, sample[2], "the seat count selects the peer expiry budget")
 		var plan: Fixture.MembershipFixture.Plan = Fixture.MembershipFixture.Plan.new()
 		plan.data.topology = "relay"
 		plan.data.transport = "relay"
@@ -204,7 +216,7 @@ func _wide_mesh_service_budget(context: RefCounted) -> void:
 		context.equal(game.start_transport(client, mesh, config, Fixture.RelayFixture.Info.new(), 0), OK, "start the authorized relay route")
 		context.equal(game.fallback._options != null, sample[1], "the frozen mesh policy decides whether fallback is configured")
 		var fallback_budget: int = 0 if game.fallback._options == null else game.fallback._options.direct_silence_us
-		context.equal(fallback_budget, sample[3], "the fallback silence window matches the room's expiry budget")
+		context.equal(fallback_budget, sample[3], "the fallback silence window follows the same seat tier")
 		game.detach()
 
 

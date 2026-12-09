@@ -32,6 +32,12 @@ const SERVICE_ROUNDS: int = 8
 const DIRECT_SILENCE_US: int = 600000
 const WIDE_MESH_SILENCE_US: int = 1200000
 const WIDE_MESH_DISCONNECT_US: int = 4000000
+## The 2026-12-09 hosted eight-page room confirmed at 1.5-1.7 frames/s and its
+## longest direct gap was 1.35 s. Rooms above four seats use a 2.8 s watch so
+## the reciprocal half stays at 1.4 s, above that measured gap, and an 8 s
+## expiry leaves 2.4 s for relay handoff after two windows.
+const LARGE_MESH_SILENCE_US: int = 2800000
+const LARGE_MESH_DISCONNECT_US: int = 8000000
 
 var game: Simulation = Simulation.new()
 var peer: Peer = Peer.new()
@@ -90,6 +96,15 @@ static func session_identity(room_id: String, roster: PackedStringArray, native_
 			return PackedByteArray()
 	var profile: String = "fortress-online-integer-v1|delay2|width1|players%d" % sorted.size() if native_name.is_empty() else native_name
 	return (profile + "|" + room_id + "|" + "|".join(sorted)).sha256_buffer().slice(0, NATIVE_TAG_BYTES)
+
+
+## Receive-watch and peer-expiry microseconds for a wide mesh of this size.
+## The expiry is the peer session's default below three seats, so callers use
+## this budget only for rooms that follow transport plans.
+static func wide_mesh_budget(players: int) -> PackedInt32Array:
+	if players > 4:
+		return PackedInt32Array([LARGE_MESH_SILENCE_US, LARGE_MESH_DISCONNECT_US])
+	return PackedInt32Array([WIDE_MESH_SILENCE_US, WIDE_MESH_DISCONNECT_US])
 
 
 func freeze(client: Object, mesh: Object, roster: PackedStringArray, incarnation: PackedByteArray) -> Error:
@@ -167,7 +182,7 @@ func _freeze(client: Object, mesh: Object, roster: PackedStringArray, incarnatio
 	var lifecycle: Lifecycle.Options = Lifecycle.Options.new()
 	if follow_replans and membership.roster().size() > 2:
 		# Allow for bursts of service delay across several links before declaring a route lost.
-		lifecycle.disconnect_timeout_us = WIDE_MESH_DISCONNECT_US
+		lifecycle.disconnect_timeout_us = wide_mesh_budget(membership.roster().size())[1]
 	if membership.configure_peer(peer, config, game, handshake, Inputs.Options.new(), lifecycle) != Inputs.Code.OK:
 		return ERR_INVALID_DATA
 	return adapter.attach(client, mesh, membership, follow_replans)
@@ -209,7 +224,7 @@ func _start_transport(client: Object, mesh: Object, sdk_config: Object, info: Ob
 	if not _relay_only:
 		var fallback_options: Fallback.Options = Fallback.Options.new()
 		var wide_mesh: bool = _follow_replans and membership.roster().size() > 2
-		fallback_options.direct_silence_us = WIDE_MESH_SILENCE_US if wide_mesh else DIRECT_SILENCE_US
+		fallback_options.direct_silence_us = wide_mesh_budget(membership.roster().size())[0] if wide_mesh else DIRECT_SILENCE_US
 		fallback_options.probe_silent_channels = true
 		var code: int = fallback.configure_replanning_with_options(direct, relay, membership, adapter, peer, mesh, options, fallback_options) if _follow_replans \
 				else fallback.configure(direct, relay, membership, adapter, peer, fallback_options)
