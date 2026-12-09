@@ -1047,6 +1047,9 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         invalid_direct['reuse']['playing'][0]['direct_channels'] = {'0': None, '1': 2, '2': 3}
         with self.assertRaisesRegex(ValueError, 'direct mesh room'):
             validate_wide_mesh_reuse(invalid_direct, 4)
+        zero_direct = copy.deepcopy(reused())
+        zero_direct['reuse']['playing'][0]['direct_channels'] = {'0': 0, '1': 1, '2': 2}
+        self.assertIsNone(validate_wide_mesh_reuse(zero_direct, 4))
         missing_frontier = copy.deepcopy(reused())
         missing_frontier['reuse']['playing'][0]['confirmed'] = -1
         with self.assertRaisesRegex(ValueError, 'did not reach gameplay'):
