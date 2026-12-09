@@ -1023,6 +1023,10 @@ class OnlineExampleEvidenceTests(unittest.TestCase):
         malformed_room['after'][0]['room_id'] = []
         with self.assertRaisesRegex(ValueError, 'malformed room id'):
             validate_wide_mesh_reuse(malformed_room, 4)
+        malformed_reuse_id = copy.deepcopy(reused())
+        malformed_reuse_id['reuse']['room_id'] = []
+        with self.assertRaisesRegex(ValueError, 'reuse control is missing'):
+            validate_wide_mesh_reuse(malformed_reuse_id, 4)
         recycled_code = copy.deepcopy(reused())
         recycled_code['reuse']['room'] = 'first-room'
         self.assertIsNone(validate_wide_mesh_reuse(recycled_code, 4))
