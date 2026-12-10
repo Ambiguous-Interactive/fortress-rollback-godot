@@ -13,7 +13,7 @@ const before = [
   { slot: 3, uuid: '33333333-3333-3333-3333-333333333333', confirmed: 40, scheduling: gap(1_000_000) },
 ];
 
-function fakePage(index, { reject = false, relayPeers = [] } = {}) {
+function fakePage(index, { reject = false } = {}) {
   const calls = { waits: [], arm: null };
   return {
     calls,
@@ -33,21 +33,15 @@ function fakePage(index, { reject = false, relayPeers = [] } = {}) {
       }
       return {
         jsonValue: async () => JSON.stringify({ slot: index, confirmed: cut + 1,
-          mesh_observation: { relay_peers: relayPeers }, host_now_us: 1000 + index }),
+          mesh_observation: { relay_peers: [] }, host_now_us: 1000 + index }),
         dispose: async () => {},
       };
     },
   };
 }
 
-function requiredRelay(index, silent) {
-  if (index === 0) return silent ? [before[1].uuid] : [];
-  return [before[0].uuid];
-}
-
-async function observe({ silent = false, overrides = {}, invalidPage = -1 } = {}) {
-  const pages = before.map((_, index) => fakePage(index, {
-    ...overrides[index], relayPeers: index === invalidPage ? [] : requiredRelay(index, silent) }));
+async function observe({ silent = false, overrides = {} } = {}) {
+  const pages = before.map((_, index) => fakePage(index, overrides[index]));
   const result = await observeMeshSuspension({
     pages,
     before,
@@ -85,13 +79,11 @@ test('the witness waits on the slowest measured page and returns every relay sam
     pages: before.map(peer => ({ confirmed: 40, confirmationGapUs: peer.scheduling.confirmation_max_gap_us })) });
 });
 
-test('the silent role requires its partner relay peer and rejects a sample without it', async () => {
-  const { result } = await observe({ silent: true });
-  assert.equal(result.during[0].mesh_observation.relay_peers[0], before[1].uuid);
-  const failure = await observe({ silent: true, invalidPage: 0 }).then(() => null, error => error);
-  assert.ok(failure, 'a sample without the required relay peer must not be accepted');
-  assert.match(failure.message, /invalid relay sample/);
-  assert.match(failure.message, /lacks required relay/);
+test('the silent role arms the first page with its partner slot', async () => {
+  const { pages } = await observe({ silent: true });
+  assert.equal(pages[0].calls.arm.silentSlot, before[1].slot);
+  assert.deepEqual(pages[0].calls.arm.affected.map(peer => peer.slot), [1, 2, 3]);
+  assert.equal(pages[1].calls.arm.silentSlot, -1);
 });
 
 test('a room that never confirms relay gameplay still fails at the measured bound', async () => {

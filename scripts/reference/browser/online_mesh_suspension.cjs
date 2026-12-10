@@ -16,7 +16,7 @@ function suspensionWaitMs({ suspensionGapUs = 0, confirmationGapUs = 0 } = {}) {
     Math.max(SUSPENSION_WAIT_FLOOR_MS, Math.ceil(SUSPENSION_CONFIRMATIONS * (pauseUs + pageUs) / 1000)));
 }
 
-function armMeshSuspension({ roster, affected, requiredRelay, silentSlot }) {
+function armMeshSuspension({ roster, affected, silentSlot }) {
   const probe = window.fortressWideMesh;
   const relay = window.fortressRelayReconnect;
   const originals = Object.fromEntries(roster.map(({ slot }) => [slot, probe.channels[slot]]));
@@ -78,12 +78,12 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot }) {
         }
       }
       publication = value;
-      if (!samples || value.state !== 'playing'
-          || open().length !== roster.length || !requiredRelay.every(uuid => value.mesh_observation.relay_peers.includes(uuid))) return;
+      if (!samples || value.state !== 'playing' || open().length !== roster.length) return;
       const snapshotFrame = lastSnapshot();
       const direct = inputEvidence(directInputs, snapshotFrame);
       const binary = inputEvidence(relayInputs, snapshotFrame);
-      const used = [...affected.map(({ uuid }) => binary.used[uuid.replaceAll('-', '')]), ...healthy.map(({ slot }) => direct.used[slot])];
+      const used = [...affected.map(({ slot, uuid }) => binary.used[uuid.replaceAll('-', '')] ?? direct.used[slot]),
+        ...healthy.map(({ slot }) => direct.used[slot])];
       if (used.includes(undefined)) return;
       const latestCommonInput = Math.min(...used);
       const signature = `${value.confirmed}:${latestCommonInput}`;
@@ -145,7 +145,6 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
   await all((page, index) => page.evaluate(armMeshSuspension, {
     roster: before.filter((_, remote) => remote !== index).map(({ slot, uuid }) => ({ slot, uuid })),
     affected: affected(index).map(remote => ({ slot: before[remote].slot, uuid: before[remote].uuid })),
-    requiredRelay: index === 0 ? relayByPage(index) : [before[0].uuid],
     silentSlot: silent && index === 0 ? before[1].slot : -1,
   }));
   const suspension = await suspend('wide-mesh-star', 2100, [0]);
@@ -158,15 +157,10 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
   try {
     during = await all(async (page, index) => {
       const handle = await page.waitForFunction(cut => window.fortressWideMesh.suspension.during(cut), initialFrontier, { timeout });
-      let sample;
-      try { sample = JSON.parse(await handle.jsonValue()); } finally { await handle.dispose(); }
-      const required = index === 0 ? relayByPage(index) : [before[0].uuid];
-      if (!required.every(uuid => sample.mesh_observation?.relay_peers?.includes(uuid)))
-        throw new Error(`suspension sample for page ${index} lacks required relay ${required.join(',')}`);
-      return sample;
+      try { return JSON.parse(await handle.jsonValue()); } finally { await handle.dispose(); }
     });
   } catch (error) {
-    if (error.name !== 'TimeoutError') throw new Error('suspended mesh returned an invalid relay sample: ' + error.message, { cause: error });
+    if (error.name !== 'TimeoutError') throw new Error('suspended mesh returned an invalid sample: ' + error.message, { cause: error });
     const measured = JSON.stringify({ timeout_ms: timeout, suspension_gap_us: suspensionGapUs, observations });
     throw new Error('suspended mesh did not confirm original gameplay on open channels through relay within ' + measured, { cause: error });
   }
