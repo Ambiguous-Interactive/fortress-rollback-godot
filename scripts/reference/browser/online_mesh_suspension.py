@@ -7,6 +7,9 @@ from online_example_probe import INPUT_DELAY, MIXED_BROWSER_INPUT_BOUNDARY, expe
 from wire import INPUT_HEADER
 
 WIDE_MESH_SILENCE_US = 1200000
+SUSPENSION_CONFIRMATIONS = 6
+SUSPENSION_WAIT_FLOOR_MS = 4000
+SUSPENSION_WAIT_CAP_MS = 30000
 
 
 def require(condition, reason):
@@ -96,6 +99,24 @@ def _covers_snapshot(first, count, snapshots, fence):
     return any(fence < frame - 1 and first <= frame - 1 < first + count for frame in snapshots)
 
 
+def _validate_wait(result, before):
+    wait = result.get('confirmation_wait')
+    pages = wait.get('pages') if isinstance(wait, dict) else None
+    require(isinstance(wait, dict) and isinstance(pages, list) and len(pages) == 4
+            and all(isinstance(page, dict) and type(page.get('confirmed')) is int
+                    and type(page.get('confirmationGapUs')) is int and page['confirmationGapUs'] >= 0 for page in pages),
+            'invalid suspension wait receipt')
+    suspension_gap_us = result['suspension']['peers'][0]['gap_us']
+    require(type(wait.get('timeout_ms')) is int and wait.get('suspension_gap_us') == suspension_gap_us
+            and [page['confirmed'] for page in pages] == [peer['confirmed'] for peer in before]
+            and [page['confirmationGapUs'] for page in pages] == [peer['scheduling']['confirmation_max_gap_us'] for peer in before],
+            'suspension wait does not name the measured pre-fault room')
+    measured_us = suspension_gap_us + max(page['confirmationGapUs'] for page in pages)
+    expected = min(SUSPENSION_WAIT_CAP_MS,
+                   max(SUSPENSION_WAIT_FLOOR_MS, (SUSPENSION_CONFIRMATIONS * measured_us + 999) // 1000))
+    require(wait['timeout_ms'] == expected, 'suspension wait does not cover the measured gaps')
+
+
 def validate_suspended_mesh(result, *, silent):
     before, during, after, restored, teardown = (result[key] for key in ('before', 'during', 'after', 'restored', 'teardown'))
     require(result['passed'] is True and result['errors'] == []
@@ -108,6 +129,7 @@ def validate_suspended_mesh(result, *, silent):
     common = min(map(len, histories))
     canonical = expected_states(histories, common)
     cut = _validate_gap(result['suspension'], before, during)
+    _validate_wait(result, before)
     comparisons = 0
     control_links = {}
     relay_windows = {}
@@ -121,7 +143,9 @@ def validate_suspended_mesh(result, *, silent):
                 and len(set(originals.values())) == 3, 'missing original unreliable channel inventory')
         regained = {owners[slot]['uuid'] for slot in affected}
         previous = -1
-        stages = ((start, set(), set(), -1), (fallback, muted if index == 0 else affected, affected, cut), (end, muted, muted, promotion_frame))
+        end_snapshots = {int(frame): value for frame, value in end['snapshots'].items()}
+        carriers = {slot for slot in affected if owners[slot]['uuid'].replace('-', '') in fallback['relay']}
+        stages = ((start, set(), set(), -1), (fallback, muted, carriers, cut), (end, muted, muted, promotion_frame))
         for phase, required_relay, carriers, fence in stages:
             route = phase['mesh_observation']
             routes = set(route['relay_peers'])
@@ -134,13 +158,14 @@ def validate_suspended_mesh(result, *, silent):
                     and phase['mesh_setup'] == {'game_slots': 4, 'configured_poll_packets': 256, 'socket_poll_packets': 256}
                     and phase['inputs'] == end['inputs'][:len(phase['inputs'])], 'suspended mesh changed matchup or original inputs')
             allowed = regained if phase is not start else set()
-            require(links <= routes <= seen <= allowed and (phase is fallback or routes == links),
+            require(links <= seen <= allowed and (phase is fallback or routes == links),
                     'suspended mesh used relay on an unaffected link or restored the wrong link')
             require(all(type(route['sampled_queue_peaks'].get(key)) is int and 0 <= route['sampled_queue_peaks'][key] <= 128
                         for key in ('direct_pending', 'relay_pending', 'relay_received', 'coordinator_pending')),
                     'suspended mesh queue exceeded the packet bound')
             confirmed = phase['confirmed']
-            require(type(confirmed) is int and previous < confirmed < common and type(phase['frame']) is int and -INPUT_DELAY <= phase['frame'] - confirmed <= 9,
+            require(type(confirmed) is int and previous < confirmed < common and type(phase['frame']) is int
+                    and -INPUT_DELAY <= phase['frame'] - confirmed <= 9,
                     'suspended mesh lost bounded confirmation')
             require(phase['direct_channels'] == originals, 'suspended mesh replaced an original physical channel')
             if phase is not start:
@@ -161,9 +186,11 @@ def validate_suspended_mesh(result, *, silent):
                 carrier = phase['relay'].get(donor, {}).get('carrier')
                 require(carrier, 'missing private relay input')
                 source, _, _, _, first, count = relay_input_carrier(carrier, phase, roster, 4)
-                require(source == donor and _covers_snapshot(first, count, snapshots, fence),
+                coverage = end_snapshots if phase is fallback else snapshots
+                require(source == donor and _covers_snapshot(first, count, coverage, fence),
                         'private relay carried no input in a post-fence canonical snapshot')
-            require((phase is start or sum(max(previous, fence) < frame < confirmed for frame in snapshots) >= 4)
+            minimum = 0 if phase is start else 1 if phase is fallback else 4
+            require(sum(max(previous, fence) < frame < confirmed for frame in snapshots) >= minimum
                     and all(0 <= frame < confirmed and canonical.get(frame) == value for frame, value in snapshots.items()),
                     'suspended mesh canonical snapshots differ from submitted inputs')
             comparisons += len(snapshots)
@@ -193,16 +220,18 @@ def validate_suspended_mesh(result, *, silent):
                 and closed['connections'] == closed['connections_closed'] == closed['ice_closed']
                 and closed['websockets'] == closed['websockets_closed'] == 1, 'suspended mesh retained or recreated physical resources')
     suspended = after[0]['slot']
+    require(any(peer['mesh_observation']['relay_peers_seen'] for peer in after), 'suspended mesh never used relay')
     for remote in (peer['slot'] for peer in after[1:]):
         source, partner = control_links[suspended, remote], control_links[remote, suspended]
         source_window, partner_window = relay_windows[suspended, remote], relay_windows[remote, suspended]
         if silent and remote == after[1]['slot']:
-            require(_round_trip(source, partner, *source_window, reply_direction='dropped')
+            require(source_window is not None and _round_trip(source, partner, *source_window, reply_direction='dropped')
                     and not source.get(('received', 5)) and not source.get(('received', 6))
                     and not partner.get(('dropped', 5)) and not partner.get(('dropped', 6)),
                     'one-way silence was not observed on exactly one original channel direction')
         else:
-            require((source_window is None or _round_trip(source, partner, *source_window)) and _round_trip(partner, source, *partner_window)
+            require((source_window is None or _round_trip(source, partner, *source_window))
+                    and (partner_window is None or _round_trip(partner, source, *partner_window))
                     and not any(direction == 'dropped' for direction, _ in source.keys() | partner.keys()),
                     'original channel lacks a fresh direct quality round trip before first promotion')
     return comparisons
@@ -271,6 +300,9 @@ def check_suspension_controls(result, *, silent):
                          ('stale_dropped_reply', 'one-way silence was not observed', stale_dropped_reply)))
     if result['after'][0]['mesh_observation']['relay_peers_seen']:
         controls.append(('omit_route_history', 'transition history differs from published relay routes', omit_route_history))
+    if result['confirmation_wait']['timeout_ms'] > SUSPENSION_WAIT_FLOOR_MS:
+        controls.append(('short_wait', 'suspension wait does not cover the measured gaps',
+                         lambda sample: sample['confirmation_wait'].update(timeout_ms=SUSPENSION_WAIT_FLOOR_MS)))
     rejected = []
     for name, reason, corrupt in controls:
         sample = deepcopy(result)

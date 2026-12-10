@@ -12,7 +12,7 @@ from unittest.mock import patch
 import unittest
 
 from browser import webrtc_runner
-from browser.online_mesh_suspension import WIDE_MESH_SILENCE_US, _round_trip
+from browser.online_mesh_suspension import WIDE_MESH_SILENCE_US, _round_trip, _validate_wait
 from online_example_probe import (StepTimings, browser_step_durations, expected_states, run_online, run_clean_install,
                                   validate_result as observe_result,
                                   validate_replay_download as observe_replay, validate_viewer, validate_diagnostic_playback, validate_diagnostic_viewer,
@@ -252,6 +252,21 @@ def corrupt_snapshot(changed, page_index, frame='3'):
 
 
 class OnlineExampleEvidenceTests(unittest.TestCase):
+    def test_suspension_wait_must_cover_every_measured_gap(self):
+        # Value: protects=the recorded suspension wait; fails_when=the bound shrinks to 4 s or names another room; seam=wait receipt
+        before = [{'confirmed': 22, 'scheduling': {'confirmation_max_gap_us': 1_000_000}} for _ in range(4)]
+        wait = {'timeout_ms': 18_000, 'suspension_gap_us': 2_000_000,
+                'pages': [{'confirmed': 22, 'confirmationGapUs': 1_000_000} for _ in range(4)]}
+        result = {'suspension': {'peers': [{'gap_us': 2_000_000}]}, 'confirmation_wait': wait}
+        self.assertIsNone(_validate_wait(result, before))
+        wait['timeout_ms'] = 4_000
+        with self.assertRaisesRegex(ValueError, 'does not cover the measured gaps'):
+            _validate_wait(result, before)
+        wait['timeout_ms'] = 18_000
+        wait['pages'][0]['confirmed'] = 21
+        with self.assertRaisesRegex(ValueError, 'does not name the measured pre-fault room'):
+            _validate_wait(result, before)
+
     def test_suspension_round_trip_ages_have_independent_strict_limits(self):
         limit = WIDE_MESH_SILENCE_US
         remote = {('received', 5): [('report', b'token', 20, 5)], ('sent', 6): [('reply', b'token', 21, 6)]}
