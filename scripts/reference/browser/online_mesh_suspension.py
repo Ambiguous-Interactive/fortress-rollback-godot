@@ -164,8 +164,7 @@ def validate_suspended_mesh(result, *, silent):
                         for key in ('direct_pending', 'relay_pending', 'relay_received', 'coordinator_pending')),
                     'suspended mesh queue exceeded the packet bound')
             confirmed = phase['confirmed']
-            minimum = previous if phase is fallback else previous + 1
-            require(type(confirmed) is int and minimum <= confirmed < common and type(phase['frame']) is int
+            require(type(confirmed) is int and previous < confirmed < common and type(phase['frame']) is int
                     and -INPUT_DELAY <= phase['frame'] - confirmed <= 9,
                     'suspended mesh lost bounded confirmation')
             require(phase['direct_channels'] == originals, 'suspended mesh replaced an original physical channel')
@@ -190,7 +189,7 @@ def validate_suspended_mesh(result, *, silent):
                 coverage = end_snapshots if phase is fallback else snapshots
                 require(source == donor and _covers_snapshot(first, count, coverage, fence),
                         'private relay carried no input in a post-fence canonical snapshot')
-            minimum = 0 if phase is start or phase is fallback else 4
+            minimum = 0 if phase is start else 1 if phase is fallback else 4
             require(sum(max(previous, fence) < frame < confirmed for frame in snapshots) >= minimum
                     and all(0 <= frame < confirmed and canonical.get(frame) == value for frame, value in snapshots.items()),
                     'suspended mesh canonical snapshots differ from submitted inputs')
@@ -221,6 +220,7 @@ def validate_suspended_mesh(result, *, silent):
                 and closed['connections'] == closed['connections_closed'] == closed['ice_closed']
                 and closed['websockets'] == closed['websockets_closed'] == 1, 'suspended mesh retained or recreated physical resources')
     suspended = after[0]['slot']
+    require(any(peer['mesh_observation']['relay_peers_seen'] for peer in after), 'suspended mesh never used relay')
     for remote in (peer['slot'] for peer in after[1:]):
         source, partner = control_links[suspended, remote], control_links[remote, suspended]
         source_window, partner_window = relay_windows[suspended, remote], relay_windows[remote, suspended]
