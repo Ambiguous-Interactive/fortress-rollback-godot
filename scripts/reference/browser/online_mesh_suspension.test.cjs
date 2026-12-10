@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const {
-  SUSPENSION_CONFIRMATIONS, SUSPENSION_WAIT_CAP_MS, observeMeshSuspension, suspensionWaitMs,
+  SUSPENSION_WAIT_CAP_MS, observeMeshSuspension, suspensionWaitMs,
 } = require('./online_mesh_suspension.cjs');
 
 const gap = value => ({ confirmation_max_gap_us: value });
@@ -76,10 +76,7 @@ test('the bound covers every required confirmation at the measured pause and pag
 test('the witness waits on the slowest measured page and returns every relay sample', async () => {
   const { pages, result } = await observe();
   const expected = 28_338;
-  for (const page of pages) {
-    assert.deepEqual(page.calls.waits.map(wait => wait.options.timeout), [expected]);
-    assert.equal(page.calls.arm.confirmations, 1);
-  }
+  for (const page of pages) assert.deepEqual(page.calls.waits.map(wait => wait.options.timeout), [expected]);
   assert.equal(pages[0].calls.waits[0].cut, 44);
   assert.equal(result.during.length, 4);
   assert.deepEqual(result.during.map(peer => peer.slot), [0, 1, 2, 3]);
@@ -89,8 +86,7 @@ test('the witness waits on the slowest measured page and returns every relay sam
 });
 
 test('the silent role requires its partner relay peer and rejects a sample without it', async () => {
-  const { pages, result } = await observe({ silent: true });
-  assert.equal(pages[0].calls.arm.confirmations, SUSPENSION_CONFIRMATIONS);
+  const { result } = await observe({ silent: true });
   assert.equal(result.during[0].mesh_observation.relay_peers[0], before[1].uuid);
   const failure = await observe({ silent: true, invalidPage: 0 }).then(() => null, error => error);
   assert.ok(failure, 'a sample without the required relay peer must not be accepted');

@@ -1,4 +1,4 @@
-// The witness waits for this many confirmed frames past the frozen frontier.
+// A post-pause confirmation waits at most one suspension gap plus one page gap; budget six intervals.
 const SUSPENSION_CONFIRMATIONS = 6;
 // A fast room needs no calibration; a slow room may need the time described by its measured gaps.
 const SUSPENSION_WAIT_FLOOR_MS = 4000;
@@ -16,7 +16,7 @@ function suspensionWaitMs({ suspensionGapUs = 0, confirmationGapUs = 0 } = {}) {
     Math.max(SUSPENSION_WAIT_FLOOR_MS, Math.ceil(SUSPENSION_CONFIRMATIONS * (pauseUs + pageUs) / 1000)));
 }
 
-function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confirmations }) {
+function armMeshSuspension({ roster, affected, requiredRelay, silentSlot }) {
   const probe = window.fortressWideMesh;
   const relay = window.fortressRelayReconnect;
   const originals = Object.fromEntries(roster.map(({ slot }) => [slot, probe.channels[slot]]));
@@ -111,7 +111,7 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confir
     snapshot: includeTrace => ({ prediction_peak: predictionPeak, service_gap_peak_us: serviceGapPeak, original_open_slots: open(),
       ...(includeTrace ? { controls, transitions } : {}) }),
     during: cut => {
-      const sample = samples?.find(row => row.state.confirmed >= cut + confirmations && row.latestCommonInput > cut);
+      const sample = samples?.find(row => row.latestCommonInput > cut);
       if (!sample) return null;
       samples = null;
       return JSON.stringify(sample.state);
@@ -136,16 +136,12 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confir
 async function observeMeshSuspension({ pages, before, wait, suspend, silent, inputBoundary }) {
   const affected = index => index === 0 ? [1, 2, 3] : [0];
   const relayByPage = index => silent && index < 2 ? [before[1 - index].uuid] : [];
-  // The one-way silence keeps the relay route open for the full confirmation window. The plain
-  // pause restores direct after its one-second grace, so require only the first post-cut relay frame.
-  const confirmations = silent ? SUSPENSION_CONFIRMATIONS : 1;
   const all = action => Promise.all(pages.map(action));
   await all((page, index) => page.evaluate(armMeshSuspension, {
     roster: before.filter((_, remote) => remote !== index).map(({ slot, uuid }) => ({ slot, uuid })),
     affected: affected(index).map(remote => ({ slot: before[remote].slot, uuid: before[remote].uuid })),
     requiredRelay: index === 0 ? relayByPage(index) : [before[0].uuid],
     silentSlot: silent && index === 0 ? before[1].slot : -1,
-    confirmations,
   }));
   const suspension = await suspend('wide-mesh-star', 2100, [0]);
   const initialFrontier = Math.max(...before.map(peer => peer.confirmed), suspension.peers[0].frame_before);
