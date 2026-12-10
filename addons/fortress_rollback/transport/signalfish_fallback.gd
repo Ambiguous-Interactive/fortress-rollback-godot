@@ -544,9 +544,16 @@ func _observe_direct_silence(now_us: int, unobserved: bool = false) -> void:
 			var last_direct: int = _direct.last_received_us(uuid)
 			var relay_last: int = _relay.last_received_us(uuid)
 			var channel: int = _direct.channel_instance_id(uuid)
-			if (relay_last > last_direct and channel != 0 and channel == watch.get("channel") and now_us - relay_last >= ((_options.direct_silence_us + 1) >> 1)):
-				relay_due.append(uuid)
+			# Continuous relay traffic keeps the latest receipt fresh, so measure the return
+			# route from the first receipt after the watch lost the direct socket.
+			if (relay_last > last_direct and channel != 0 and channel == watch.get("channel") and now_us - relay_last <= _options.direct_silence_us):
+				var relay_since: int = int(watch.get("relay_since", now_us))
+				if now_us - relay_since >= ((_options.direct_silence_us + 1) >> 1):
+					relay_due.append(uuid)
+				else:
+					watch["relay_since"] = relay_since
 			else:
+				watch.erase("relay_since")
 				watch["since"] = now_us
 		for uuid: String in relay_due:
 			var watch: Dictionary = _direct_since.get(uuid, { })

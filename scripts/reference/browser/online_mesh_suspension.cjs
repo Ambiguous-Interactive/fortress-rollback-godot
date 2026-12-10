@@ -37,6 +37,7 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confir
   const stamp = () => ({ order: ++order, at_us: Math.floor(performance.now() * 1000) });
   let samples = [];
   let lastSample = null;
+  let why = { };
   let fence = -1;
   let frozenAfter = null;
   const relayInputs = new Map();
@@ -78,12 +79,18 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confir
         }
       }
       publication = value;
-      if (!samples || value.state !== 'playing'
-          || open().length !== roster.length || !requiredRelay.every(uuid => value.mesh_observation.relay_peers.includes(uuid))) return;
       const snapshotFrame = lastSnapshot();
       const direct = inputEvidence(directInputs, snapshotFrame);
       const binary = inputEvidence(relayInputs, snapshotFrame);
       const used = [...affected.map(({ uuid }) => binary.used[uuid.replaceAll('-', '')]), ...healthy.map(({ slot }) => direct.used[slot])];
+      why = { state: value.state, roster: roster.map(({ slot }) => slot),
+        originalStates: Object.fromEntries(Object.entries(originals).map(([slot, channel]) => [slot, channel?.readyState])),
+        open: open(), required: requiredRelay, relayPeers: value.mesh_observation.relay_peers,
+        missingAffected: affected.map(({ uuid }) => uuid.replaceAll('-', '')).filter(uuid => !(uuid in binary.used)),
+        missingHealthy: healthy.map(({ slot }) => slot).filter(slot => !(slot in direct.used)),
+        snapshotFrame, directKeys: [...directInputs.keys()], relayKeys: [...relayInputs.keys()], samples: samples?.length ?? -1 };
+      if (!samples || value.state !== 'playing'
+          || open().length !== roster.length || !requiredRelay.every(uuid => value.mesh_observation.relay_peers.includes(uuid))) return;
       if (used.includes(undefined)) return;
       const latestCommonInput = Math.min(...used);
       const signature = `${value.confirmed}:${latestCommonInput}`;
@@ -122,6 +129,7 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confir
       return JSON.stringify(sample.state);
     },
     after: () => frozenAfter ?? { direct: inputEvidence(directInputs, lastSnapshot()).receipts, relay: inputEvidence(relayInputs, lastSnapshot()).receipts },
+    why: () => why,
     // Bind the direct and relay receipts to the state that passed the final wait; the later pause
     // sample can retain only newer packets that no longer cover the same snapshot.
     freezeAfter: () => {
@@ -163,7 +171,8 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
     });
   } catch (error) {
     if (error.name !== 'TimeoutError') throw new Error('suspended mesh returned an invalid sample: ' + error.message, { cause: error });
-    const measured = JSON.stringify({ timeout_ms: timeout, suspension_gap_us: suspensionGapUs, observations });
+    const why = await all(page => page.evaluate(() => window.fortressWideMesh.suspension.why?.() ?? null));
+    const measured = JSON.stringify({ timeout_ms: timeout, suspension_gap_us: suspensionGapUs, observations, why });
     throw new Error('suspended mesh did not confirm original gameplay on open channels through relay within ' + measured, { cause: error });
   }
   const duringFrontier = Math.max(...during.map(peer => peer.confirmed));
@@ -196,7 +205,8 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
   }, 3000, { frontier: Math.max(inputBoundary + 1, restored[index] + 12), relay: relayByPage(index),
     hostTime: silent && index < 2 ? during[index].host_now_us + 1250000 : 0,
     direct: before.filter((peer, remote) => remote !== index && !relayByPage(index).includes(peer.uuid)).map(peer => peer.slot) }));
-  return { during, restored, suspension, confirmation_wait: { timeout_ms: timeout, suspension_gap_us: suspensionGapUs, pages: observations } };
+  const why = await all(page => page.evaluate(() => window.fortressWideMesh.suspension.why?.() ?? null));
+  return { during, restored, suspension, why, confirmation_wait: { timeout_ms: timeout, suspension_gap_us: suspensionGapUs, pages: observations } };
 }
 
 module.exports = { observeMeshSuspension, suspensionWaitMs, SUSPENSION_CONFIRMATIONS, SUSPENSION_WAIT_CAP_MS };

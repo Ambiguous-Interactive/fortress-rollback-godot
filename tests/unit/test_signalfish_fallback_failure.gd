@@ -243,11 +243,13 @@ func _blocked_relay_return(context: RefCounted) -> void:
 	fallback.poll(0)
 	context.equal(fixture.direct.receive_blocked(), true, "direct head stays retained")
 	var session: PackedByteArray = fixture.membership.handshake_message().session_id
+	for at_us: int in [1, 5, 9]:
+		fixture.client.game_data_binary_received.emit(M.V, 1, U.E.encode(session, M.V, M.U, PackedByteArray([9])))
+		fallback.poll(at_us)
+		context.equal(fallback.status().relay_peers, [], "return route waits for the reciprocal half")
 	fixture.client.game_data_binary_received.emit(M.V, 1, U.E.encode(session, M.V, M.U, PackedByteArray([9])))
-	fallback.poll(1)
-	context.equal(fallback.status().relay_peers, [], "return route waits for the reciprocal half")
 	fallback.poll(11)
-	context.equal(fallback.status().relay_peers, [M.V], "relay receipt arms the return route")
+	context.equal(fallback.status().relay_peers, [M.V], "first relay receipt arms the return route despite later traffic")
 	U.new().destroy(fixture)
 
 

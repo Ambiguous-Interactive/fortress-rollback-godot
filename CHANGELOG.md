@@ -52,7 +52,7 @@
 
 ### Fixed
 
-- Fix four-seat GDScript WebRTC rooms not falling back on peers that had no pending send when another page paused. Every fixed-roster peer now starts its receive-silence clock at route setup, so all pages use relay during the pause. [Fallback guide](docs/signalfish-fallback.md#routing-and-limits)
+- Fix four-seat GDScript WebRTC rooms not falling back on peers that had no pending send when another page paused. Every fixed-roster peer now starts its receive-silence clock at route setup, so all pages use relay during the pause. A paused page whose direct receive head is retained now measures the return route from the first relay receipt after the watch lost the direct socket, so continuous relay traffic cannot keep the return clock fresh and leave the page direct. [Fallback guide](docs/signalfish-fallback.md#routing-and-limits)
 
 - Fix five- to eight-seat GDScript WebRTC rooms falling back or exhausting replacement attempts when the hosted page cadence slows. Rooms above four seats use a 6 s watch, a 16 s peer expiry and a 30 s SDK replacement attempt; the reciprocal half is 3 s, above the measured 1.35 s and 2.845 s gaps, and three replacement attempts cover the measured 42 s signaling hold. [Fallback guide](docs/signalfish-fallback.md)
 
