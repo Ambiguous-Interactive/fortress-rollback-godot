@@ -14,11 +14,14 @@ const before = [
 ];
 
 function fakePage(index, { reject = false, relayPeers = [] } = {}) {
-  const calls = { waits: [] };
+  const calls = { waits: [], arm: null };
   return {
     calls,
-    async evaluate(run) {
-      if (run.name === 'armMeshSuspension') return undefined;
+    async evaluate(run, argument) {
+      if (run.name === 'armMeshSuspension') {
+        calls.arm = argument;
+        return undefined;
+      }
       return index;
     },
     async waitForFunction(_run, cut, options) {
@@ -29,7 +32,7 @@ function fakePage(index, { reject = false, relayPeers = [] } = {}) {
         throw error;
       }
       return {
-        jsonValue: async () => JSON.stringify({ slot: index, confirmed: cut + SUSPENSION_CONFIRMATIONS,
+        jsonValue: async () => JSON.stringify({ slot: index, confirmed: cut + 1,
           mesh_observation: { relay_peers: relayPeers }, host_now_us: 1000 + index }),
         dispose: async () => {},
       };
@@ -73,7 +76,10 @@ test('the bound covers every required confirmation at the measured pause and pag
 test('the witness waits on the slowest measured page and returns every relay sample', async () => {
   const { pages, result } = await observe();
   const expected = 28_338;
-  for (const page of pages) assert.deepEqual(page.calls.waits.map(wait => wait.options.timeout), [expected]);
+  for (const page of pages) {
+    assert.deepEqual(page.calls.waits.map(wait => wait.options.timeout), [expected]);
+    assert.equal(page.calls.arm.confirmations, 2);
+  }
   assert.equal(pages[0].calls.waits[0].cut, 44);
   assert.equal(result.during.length, 4);
   assert.deepEqual(result.during.map(peer => peer.slot), [0, 1, 2, 3]);
@@ -83,7 +89,8 @@ test('the witness waits on the slowest measured page and returns every relay sam
 });
 
 test('the silent role requires its partner relay peer and rejects a sample without it', async () => {
-  const { result } = await observe({ silent: true });
+  const { pages, result } = await observe({ silent: true });
+  assert.equal(pages[0].calls.arm.confirmations, SUSPENSION_CONFIRMATIONS);
   assert.equal(result.during[0].mesh_observation.relay_peers[0], before[1].uuid);
   const failure = await observe({ silent: true, invalidPage: 0 }).then(() => null, error => error);
   assert.ok(failure, 'a sample without the required relay peer must not be accepted');

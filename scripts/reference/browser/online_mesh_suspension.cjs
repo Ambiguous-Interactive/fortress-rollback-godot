@@ -136,13 +136,16 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confir
 async function observeMeshSuspension({ pages, before, wait, suspend, silent, inputBoundary }) {
   const affected = index => index === 0 ? [1, 2, 3] : [0];
   const relayByPage = index => silent && index < 2 ? [before[1 - index].uuid] : [];
+  // The one-way silence keeps the relay route open for the full confirmation window. The plain
+  // pause restores direct after its one-second grace, so require the first post-cut relay frame.
+  const confirmations = silent ? SUSPENSION_CONFIRMATIONS : 2;
   const all = action => Promise.all(pages.map(action));
   await all((page, index) => page.evaluate(armMeshSuspension, {
     roster: before.filter((_, remote) => remote !== index).map(({ slot, uuid }) => ({ slot, uuid })),
     affected: affected(index).map(remote => ({ slot: before[remote].slot, uuid: before[remote].uuid })),
     requiredRelay: index === 0 ? relayByPage(index) : [before[0].uuid],
     silentSlot: silent && index === 0 ? before[1].slot : -1,
-    confirmations: SUSPENSION_CONFIRMATIONS,
+    confirmations,
   }));
   const suspension = await suspend('wide-mesh-star', 2100, [0]);
   const initialFrontier = Math.max(...before.map(peer => peer.confirmed), suspension.peers[0].frame_before);

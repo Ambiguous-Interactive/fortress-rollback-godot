@@ -185,7 +185,8 @@ def validate_suspended_mesh(result, *, silent):
                 source, _, _, _, first, count = relay_input_carrier(carrier, phase, roster, 4)
                 require(source == donor and _covers_snapshot(first, count, snapshots, fence),
                         'private relay carried no input in a post-fence canonical snapshot')
-            require((phase is start or sum(max(previous, fence) < frame < confirmed for frame in snapshots) >= 4)
+            require((phase is start or sum(max(previous, fence) < frame < confirmed for frame in snapshots)
+                     >= (1 if phase is fallback and not silent else 4))
                     and all(0 <= frame < confirmed and canonical.get(frame) == value for frame, value in snapshots.items()),
                     'suspended mesh canonical snapshots differ from submitted inputs')
             comparisons += len(snapshots)
