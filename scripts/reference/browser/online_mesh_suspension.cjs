@@ -2,18 +2,18 @@
 const SUSPENSION_CONFIRMATIONS = 6;
 // A fast room needs no calibration; a slow room may need the time described by its measured gaps.
 const SUSPENSION_WAIT_FLOOR_MS = 4000;
-// Four measured gaps leave room for the pause plus the relay confirmation at the observed cadence.
-const SUSPENSION_WAIT_GAPS = 4;
 // Keep the wait inside the enclosing room watchdog while still covering the measured gaps.
 const SUSPENSION_WAIT_CAP_MS = 30000;
 
 // Value: protects the relay-confirmation wait from a fixed wall-clock assumption; fails_when
 // the bound ignores the page's measured confirmation gap or the suspension's own gap.
+// A confirmation after the pause waits at most the pause plus the page's pre-pause gap; one
+// such interval per required confirmation is the measured upper bound for the wait.
 function suspensionWaitMs({ suspensionGapUs = 0, confirmationGapUs = 0 } = {}) {
-  const measuredGapUs = Math.max(
-    Number.isSafeInteger(suspensionGapUs) && suspensionGapUs > 0 ? suspensionGapUs : 0,
-    Number.isSafeInteger(confirmationGapUs) && confirmationGapUs > 0 ? confirmationGapUs : 0);
-  return Math.min(SUSPENSION_WAIT_CAP_MS, Math.max(SUSPENSION_WAIT_FLOOR_MS, Math.ceil(SUSPENSION_WAIT_GAPS * measuredGapUs / 1000)));
+  const pauseUs = Number.isSafeInteger(suspensionGapUs) && suspensionGapUs > 0 ? suspensionGapUs : 0;
+  const pageUs = Number.isSafeInteger(confirmationGapUs) && confirmationGapUs > 0 ? confirmationGapUs : 0;
+  return Math.min(SUSPENSION_WAIT_CAP_MS,
+    Math.max(SUSPENSION_WAIT_FLOOR_MS, Math.ceil(SUSPENSION_CONFIRMATIONS * (pauseUs + pageUs) / 1000)));
 }
 
 function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confirmations }) {
@@ -152,11 +152,17 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
   const timeout = Math.max(...observations.map(observation => suspensionWaitMs({ ...observation, suspensionGapUs })));
   let during;
   try {
-    during = await all(async page => {
+    during = await all(async (page, index) => {
       const handle = await page.waitForFunction(cut => window.fortressWideMesh.suspension.during(cut), initialFrontier, { timeout });
-      try { return JSON.parse(await handle.jsonValue()); } finally { await handle.dispose(); }
+      let sample;
+      try { sample = JSON.parse(await handle.jsonValue()); } finally { await handle.dispose(); }
+      const required = index === 0 ? relayByPage(index) : [before[0].uuid];
+      if (!required.every(uuid => sample.mesh_observation?.relay_peers?.includes(uuid)))
+        throw new Error(`suspension sample for page ${index} lacks required relay ${required.join(',')}`);
+      return sample;
     });
   } catch (error) {
+    if (error.name !== 'TimeoutError') throw new Error('suspended mesh returned an invalid relay sample: ' + error.message, { cause: error });
     const measured = JSON.stringify({ timeout_ms: timeout, suspension_gap_us: suspensionGapUs, observations });
     throw new Error('suspended mesh did not confirm original gameplay on open channels through relay within ' + measured, { cause: error });
   }
