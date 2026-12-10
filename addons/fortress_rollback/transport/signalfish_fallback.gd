@@ -535,10 +535,29 @@ func _observe_direct_silence(now_us: int, unobserved: bool = false) -> void:
 		return
 	# An unobserved interval proves nothing about any peer: a retained inbound packet stopped
 	# the adapter reading the socket, and the poll that clears it is just as blind. Restart
-	# every watch instead of counting that time as silence.
+	# every watch instead of counting that time as silence. A peer already sending on relay is
+	# still evidence for the return route; activate it once the relay half-window elapses.
 	if unobserved:
+		var relay_due: Array[String] = []
 		for uuid: String in _direct_since.keys():
-			_direct_since[uuid]["since"] = now_us
+			var watch: Dictionary = _direct_since[uuid]
+			var last_direct: int = _direct.last_received_us(uuid)
+			var relay_last: int = _relay.last_received_us(uuid)
+			var channel: int = _direct.channel_instance_id(uuid)
+			if (relay_last > last_direct and channel != 0 and channel == watch.get("channel") and now_us - relay_last >= ((_options.direct_silence_us + 1) >> 1)):
+				relay_due.append(uuid)
+			else:
+				watch["since"] = now_us
+		for uuid: String in relay_due:
+			var watch: Dictionary = _direct_since.get(uuid, { })
+			var channel: int = _direct.channel_instance_id(uuid)
+			if channel == 0 or _failure != Code.OK or channel != watch.get("channel"):
+				_direct_since.erase(uuid)
+				continue
+			_activate_relay(uuid, "receive_silence")
+			_silent_channels[uuid] = SilentRoute.new(channel)
+			_unavailable_since.erase(uuid)
+			_direct_since.erase(uuid)
 		return
 	for uuid: String in _direct_since.keys():
 		var watch: Dictionary = _direct_since[uuid]
