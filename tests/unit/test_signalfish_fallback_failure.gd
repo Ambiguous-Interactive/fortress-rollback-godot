@@ -20,6 +20,7 @@ func cases() -> PackedStringArray:
 			"opaque_lifetime",
 			"reciprocal_silence",
 			"large_window_boundary",
+			"all_peer_watch",
 		]
 	)
 
@@ -27,6 +28,10 @@ func cases() -> PackedStringArray:
 func run_case(name: String, context: RefCounted) -> void:
 	if name == "large_window_boundary":
 		_large_window_boundary(context)
+		context.finish()
+		return
+	if name == "all_peer_watch":
+		_all_peer_watch(context)
 		context.finish()
 		return
 	if name == "reciprocal_silence":
@@ -167,6 +172,38 @@ func _opaque(context: RefCounted, stop_on: String) -> void:
 		context.equal(seen, [[M.V, direct], [M.V, relay], [M.V, direct], [M.V, relay]], "callbacks use attributed UUID and exact payloads")
 	context.equal(fixture.direct.status().rejected, 1, "unknown direct sender never dispatched")
 	context.equal(fixture.relay.status().rejected, 1, "spoofed envelope sender never dispatched")
+	U.new().destroy(fixture)
+
+
+# Value: protects=the all-peer receive watch; fails_when=a peer without a pending send never starts its
+# silence clock; why_new=the room must fall back on every fixed peer during a 2.1 s pause; seam=production fallback
+func _all_peer_watch(context: RefCounted) -> void:
+	var fixture: Dictionary = U.new().build(context, true, 0, 2)
+	var receive: Callable = func(_sender: String, _bytes: PackedByteArray) -> int:
+		return I.Code.OK
+	fixture.fallback.detach()
+	fixture.direct.detach()
+	fixture.relay.detach()
+	context.equal(fixture.direct.configure_packet_receiver(fixture.mesh, fixture.membership, fixture.adapter, receive), F.Code.OK, "bind opaque direct")
+	var relay_options: U.Relay.Options = U.Relay.Options.new()
+	relay_options.max_packet_bytes = 512
+	context.equal(
+		fixture.relay.configure_packet_receiver(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, receive, relay_options),
+		F.Code.OK,
+		"bind opaque relay",
+	)
+	var options: F.Options = F.Options.new()
+	options.direct_silence_us = 20
+	var fallback: F = fixture.fallback
+	context.equal(
+		fallback.configure_packet_receiver(fixture.direct, fixture.relay, fixture.membership, fixture.adapter, receive, options),
+		F.Code.OK,
+		"opt in to direct receive watch",
+	)
+	context.equal(fallback.poll(0).code, F.Code.OK, "arm the room without a pending send")
+	context.equal(fallback.status().relay_peers, [], "no peer is due before the window")
+	fallback.poll(20)
+	context.equal(fallback.status().relay_peers, [M.V, M.W], "every fixed-roster peer watch fires")
 	U.new().destroy(fixture)
 
 

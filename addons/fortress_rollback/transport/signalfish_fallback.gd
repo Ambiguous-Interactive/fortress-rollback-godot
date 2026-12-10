@@ -215,6 +215,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 			detach()
 		return failed
 	_observe_readiness(now_us)
+	_arm_direct_watches(now_us)
 	var result: Relay.Result = Result.new()
 	var blocked: Dictionary = { }
 	var remaining: Array[Peer.Packet] = []
@@ -509,6 +510,24 @@ func _observe_probes(now_us: int, probes: Array[Peer.Packet], sent: int) -> void
 		if not report.is_empty() and _direct.sent_channel_instance_id(uuid) == silent.channel:
 			silent.token = report
 			silent.sent_at = now_us
+
+
+## Every fixed-roster peer needs a silence clock, not only the peers that happen to have a queued
+## send. A pause can start while the local page has nothing to send, and the later send would
+## restart the clock at resume instead of measuring the silence.
+func _arm_direct_watches(now_us: int) -> void:
+	if not _direct_active or _options.direct_silence_us <= 0 or _adapter.status().route != "mesh":
+		return
+	for uuid: String in _membership.roster():
+		if uuid == _membership.local_uuid() or _relay_peers.has(uuid):
+			continue
+		var channel: int = _direct.channel_instance_id(uuid)
+		if channel == 0:
+			continue
+		var watch: Dictionary = _direct_since.get(uuid, { })
+		if watch.get("channel") == channel:
+			continue
+		_direct_since[uuid] = { "since": now_us, "channel": channel }
 
 
 func _observe_direct_silence(now_us: int, unobserved: bool = false) -> void:

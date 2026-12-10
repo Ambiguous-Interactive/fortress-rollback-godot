@@ -143,9 +143,7 @@ def validate_suspended_mesh(result, *, silent):
                 and len(set(originals.values())) == 3, 'missing original unreliable channel inventory')
         regained = {owners[slot]['uuid'] for slot in affected}
         previous = -1
-        end_snapshots = {int(frame): value for frame, value in end['snapshots'].items()}
-        carriers = {slot for slot in affected if owners[slot]['uuid'].replace('-', '') in fallback['relay']}
-        stages = ((start, set(), set(), -1), (fallback, muted, carriers, cut), (end, muted, muted, promotion_frame))
+        stages = ((start, set(), set(), -1), (fallback, muted if index == 0 else affected, affected, cut), (end, muted, muted, promotion_frame))
         for phase, required_relay, carriers, fence in stages:
             route = phase['mesh_observation']
             routes = set(route['relay_peers'])
@@ -158,14 +156,13 @@ def validate_suspended_mesh(result, *, silent):
                     and phase['mesh_setup'] == {'game_slots': 4, 'configured_poll_packets': 256, 'socket_poll_packets': 256}
                     and phase['inputs'] == end['inputs'][:len(phase['inputs'])], 'suspended mesh changed matchup or original inputs')
             allowed = regained if phase is not start else set()
-            require(links <= seen <= allowed and (phase is fallback or routes == links),
+            require(links <= routes <= seen <= allowed and (phase is fallback or routes == links),
                     'suspended mesh used relay on an unaffected link or restored the wrong link')
             require(all(type(route['sampled_queue_peaks'].get(key)) is int and 0 <= route['sampled_queue_peaks'][key] <= 128
                         for key in ('direct_pending', 'relay_pending', 'relay_received', 'coordinator_pending')),
                     'suspended mesh queue exceeded the packet bound')
             confirmed = phase['confirmed']
-            require(type(confirmed) is int and previous < confirmed < common and type(phase['frame']) is int
-                    and -INPUT_DELAY <= phase['frame'] - confirmed <= 9,
+            require(type(confirmed) is int and previous < confirmed < common and type(phase['frame']) is int and -INPUT_DELAY <= phase['frame'] - confirmed <= 9,
                     'suspended mesh lost bounded confirmation')
             require(phase['direct_channels'] == originals, 'suspended mesh replaced an original physical channel')
             if phase is not start:
@@ -186,11 +183,9 @@ def validate_suspended_mesh(result, *, silent):
                 carrier = phase['relay'].get(donor, {}).get('carrier')
                 require(carrier, 'missing private relay input')
                 source, _, _, _, first, count = relay_input_carrier(carrier, phase, roster, 4)
-                coverage = end_snapshots if phase is fallback else snapshots
-                require(source == donor and _covers_snapshot(first, count, coverage, fence),
+                require(source == donor and _covers_snapshot(first, count, snapshots, fence),
                         'private relay carried no input in a post-fence canonical snapshot')
-            minimum = 0 if phase is start else 1 if phase is fallback else 4
-            require(sum(max(previous, fence) < frame < confirmed for frame in snapshots) >= minimum
+            require((phase is start or sum(max(previous, fence) < frame < confirmed for frame in snapshots) >= 4)
                     and all(0 <= frame < confirmed and canonical.get(frame) == value for frame, value in snapshots.items()),
                     'suspended mesh canonical snapshots differ from submitted inputs')
             comparisons += len(snapshots)
@@ -220,18 +215,16 @@ def validate_suspended_mesh(result, *, silent):
                 and closed['connections'] == closed['connections_closed'] == closed['ice_closed']
                 and closed['websockets'] == closed['websockets_closed'] == 1, 'suspended mesh retained or recreated physical resources')
     suspended = after[0]['slot']
-    require(any(peer['mesh_observation']['relay_peers_seen'] for peer in after), 'suspended mesh never used relay')
     for remote in (peer['slot'] for peer in after[1:]):
         source, partner = control_links[suspended, remote], control_links[remote, suspended]
         source_window, partner_window = relay_windows[suspended, remote], relay_windows[remote, suspended]
         if silent and remote == after[1]['slot']:
-            require(source_window is not None and _round_trip(source, partner, *source_window, reply_direction='dropped')
+            require(_round_trip(source, partner, *source_window, reply_direction='dropped')
                     and not source.get(('received', 5)) and not source.get(('received', 6))
                     and not partner.get(('dropped', 5)) and not partner.get(('dropped', 6)),
                     'one-way silence was not observed on exactly one original channel direction')
         else:
-            require((source_window is None or _round_trip(source, partner, *source_window))
-                    and (partner_window is None or _round_trip(partner, source, *partner_window))
+            require((source_window is None or _round_trip(source, partner, *source_window)) and _round_trip(partner, source, *partner_window)
                     and not any(direction == 'dropped' for direction, _ in source.keys() | partner.keys()),
                     'original channel lacks a fresh direct quality round trip before first promotion')
     return comparisons

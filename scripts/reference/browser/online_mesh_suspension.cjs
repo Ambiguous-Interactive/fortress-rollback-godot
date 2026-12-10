@@ -16,7 +16,7 @@ function suspensionWaitMs({ suspensionGapUs = 0, confirmationGapUs = 0 } = {}) {
     Math.max(SUSPENSION_WAIT_FLOOR_MS, Math.ceil(SUSPENSION_CONFIRMATIONS * (pauseUs + pageUs) / 1000)));
 }
 
-function armMeshSuspension({ roster, affected, silentSlot }) {
+function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confirmations }) {
   const probe = window.fortressWideMesh;
   const relay = window.fortressRelayReconnect;
   const originals = Object.fromEntries(roster.map(({ slot }) => [slot, probe.channels[slot]]));
@@ -78,12 +78,12 @@ function armMeshSuspension({ roster, affected, silentSlot }) {
         }
       }
       publication = value;
-      if (!samples || value.state !== 'playing' || open().length !== roster.length) return;
+      if (!samples || value.state !== 'playing'
+          || open().length !== roster.length || !requiredRelay.every(uuid => value.mesh_observation.relay_peers.includes(uuid))) return;
       const snapshotFrame = lastSnapshot();
       const direct = inputEvidence(directInputs, snapshotFrame);
       const binary = inputEvidence(relayInputs, snapshotFrame);
-      const used = [...affected.map(({ slot, uuid }) => binary.used[uuid.replaceAll('-', '')] ?? direct.used[slot]),
-        ...healthy.map(({ slot }) => direct.used[slot])];
+      const used = [...affected.map(({ uuid }) => binary.used[uuid.replaceAll('-', '')]), ...healthy.map(({ slot }) => direct.used[slot])];
       if (used.includes(undefined)) return;
       const latestCommonInput = Math.min(...used);
       const signature = `${value.confirmed}:${latestCommonInput}`;
@@ -116,7 +116,7 @@ function armMeshSuspension({ roster, affected, silentSlot }) {
     snapshot: includeTrace => ({ prediction_peak: predictionPeak, service_gap_peak_us: serviceGapPeak, original_open_slots: open(),
       ...(includeTrace ? { controls, transitions } : {}) }),
     during: cut => {
-      const sample = samples?.find(row => row.latestCommonInput > cut);
+      const sample = samples?.find(row => row.state.confirmed >= cut + confirmations && row.latestCommonInput > cut);
       if (!sample) return null;
       samples = null;
       return JSON.stringify(sample.state);
@@ -145,7 +145,9 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
   await all((page, index) => page.evaluate(armMeshSuspension, {
     roster: before.filter((_, remote) => remote !== index).map(({ slot, uuid }) => ({ slot, uuid })),
     affected: affected(index).map(remote => ({ slot: before[remote].slot, uuid: before[remote].uuid })),
+    requiredRelay: index === 0 ? relayByPage(index) : [before[0].uuid],
     silentSlot: silent && index === 0 ? before[1].slot : -1,
+    confirmations: SUSPENSION_CONFIRMATIONS,
   }));
   const suspension = await suspend('wide-mesh-star', 2100, [0]);
   const initialFrontier = Math.max(...before.map(peer => peer.confirmed), suspension.peers[0].frame_before);

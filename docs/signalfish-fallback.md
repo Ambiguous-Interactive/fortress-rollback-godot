@@ -183,6 +183,9 @@ Relay socket pressure retains its accepted FIFO and does not drop packets.
 Successful direct publication resets that peer's failure timer, including when
 the send-work limit retains a healthy tail. A refused send arms only its actual
 destination; inbound pressure and untried send-budget tails do not arm timers.
+Every fixed-roster peer also starts a receive-silence clock when the direct
+route is configured, not only when it has queued output, so a page with no
+pending send still detects a paused peer and falls back on the same window.
 
 The direct channel must have buffer space for the coordinator's largest
 accepted packet at every poll during `restore_after_us`, including polls with
