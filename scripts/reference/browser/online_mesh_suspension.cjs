@@ -1,18 +1,19 @@
 // The witness waits for this many confirmed frames past the frozen frontier.
 const SUSPENSION_CONFIRMATIONS = 6;
-// A fast room needs no calibration; a slow room may need the wait described by its measured gaps.
+// A fast room needs no calibration; a slow room may need the time described by its measured gaps.
 const SUSPENSION_WAIT_FLOOR_MS = 4000;
-// Keep the wait inside the enclosing room watchdog while still covering six slow confirmations.
+// Four measured gaps leave room for the pause plus the relay confirmation at the observed cadence.
+const SUSPENSION_WAIT_GAPS = 4;
+// Keep the wait inside the enclosing room watchdog while still covering the measured gaps.
 const SUSPENSION_WAIT_CAP_MS = 30000;
 
 // Value: protects the relay-confirmation wait from a fixed wall-clock assumption; fails_when
 // the bound ignores the page's measured confirmation gap or the suspension's own gap.
-function suspensionWaitMs({ confirmed, target, suspensionGapUs = 0, confirmationGapUs = 0 }) {
-  const remaining = Number.isSafeInteger(confirmed) && Number.isSafeInteger(target) ? Math.max(1, target - confirmed) : 1;
+function suspensionWaitMs({ suspensionGapUs = 0, confirmationGapUs = 0 } = {}) {
   const measuredGapUs = Math.max(
     Number.isSafeInteger(suspensionGapUs) && suspensionGapUs > 0 ? suspensionGapUs : 0,
     Number.isSafeInteger(confirmationGapUs) && confirmationGapUs > 0 ? confirmationGapUs : 0);
-  return Math.min(SUSPENSION_WAIT_CAP_MS, Math.max(SUSPENSION_WAIT_FLOOR_MS, Math.ceil(remaining * measuredGapUs / 1000)));
+  return Math.min(SUSPENSION_WAIT_CAP_MS, Math.max(SUSPENSION_WAIT_FLOOR_MS, Math.ceil(SUSPENSION_WAIT_GAPS * measuredGapUs / 1000)));
 }
 
 function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confirmations }) {
@@ -36,6 +37,7 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confir
   const stamp = () => ({ order: ++order, at_us: Math.floor(performance.now() * 1000) });
   let samples = [];
   let fence = -1;
+  let frozenAfter = null;
   const relayInputs = new Map();
   const directInputs = new Map();
   const retain = (inventory, key, row, first, last) => {
@@ -114,12 +116,16 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confir
       samples = null;
       return JSON.stringify(sample.state);
     },
-    after: () => {
-      const snapshotFrame = lastSnapshot();
-      return { direct: inputEvidence(directInputs, snapshotFrame).receipts, relay: inputEvidence(relayInputs, snapshotFrame).receipts };
+    after: () => frozenAfter ?? { direct: inputEvidence(directInputs, lastSnapshot()).receipts, relay: inputEvidence(relayInputs, lastSnapshot()).receipts },
+    // Bind the direct and relay receipts to the state that passed the final wait; the later pause
+    // sample can retain only newer packets that no longer cover the same snapshot.
+    freezeAfter: () => {
+      frozenAfter ??= { direct: inputEvidence(directInputs, lastSnapshot()).receipts, relay: inputEvidence(relayInputs, lastSnapshot()).receipts };
+      return frozenAfter;
     },
     markPromotion: () => {
       fence = publication.confirmed;
+      frozenAfter = null;
       relayInputs.clear();
       directInputs.clear();
       return fence;
@@ -141,11 +147,8 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
   const suspension = await suspend('wide-mesh-star', 2100, [0]);
   const initialFrontier = Math.max(...before.map(peer => peer.confirmed), suspension.peers[0].frame_before);
   const suspensionGapUs = suspension.peers[0].gap_us;
-  const observations = await all(page => page.evaluate(({ frontier, confirmations }) => ({
-    confirmed: window.fortressOnline.confirmed,
-    confirmationGapUs: window.fortressOnline.scheduling?.confirmation_max_gap_us,
-    target: frontier + confirmations,
-  }), { frontier: initialFrontier, confirmations: SUSPENSION_CONFIRMATIONS }));
+  const observations = before.map(peer => ({ confirmed: peer.confirmed,
+    confirmationGapUs: peer.scheduling?.confirmation_max_gap_us }));
   const timeout = Math.max(...observations.map(observation => suspensionWaitMs({ ...observation, suspensionGapUs })));
   let during;
   try {
@@ -178,10 +181,12 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
     const state = window.fortressOnline;
     const active = state.mesh_observation.relay_peers;
     const { direct, relay } = window.fortressWideMesh.suspension.after();
-    return state.state === 'playing' && state.confirmed >= expected.frontier && state.host_now_us >= expected.hostTime
+    const ready = state.state === 'playing' && state.confirmed >= expected.frontier && state.host_now_us >= expected.hostTime
       && active.length === expected.relay.length && expected.relay.every(uuid => active.includes(uuid))
       && expected.direct.every(slot => slot in direct)
       && expected.relay.every(uuid => relay[uuid.replaceAll('-', '')]);
+    if (ready) window.fortressWideMesh.suspension.freezeAfter();
+    return ready;
   }, 3000, { frontier: Math.max(inputBoundary + 1, restored[index] + 12), relay: relayByPage(index),
     hostTime: silent && index < 2 ? during[index].host_now_us + 1250000 : 0,
     direct: before.filter((peer, remote) => remote !== index && !relayByPage(index).includes(peer.uuid)).map(peer => peer.slot) }));
