@@ -22,6 +22,7 @@ func cases() -> PackedStringArray:
 			"large_window_boundary",
 			"all_peer_watch",
 			"blocked_relay_return",
+			"relay_return_direct_receipts",
 		]
 	)
 
@@ -37,6 +38,10 @@ func run_case(name: String, context: RefCounted) -> void:
 		return
 	if name == "blocked_relay_return":
 		_blocked_relay_return(context)
+		context.finish()
+		return
+	if name == "relay_return_direct_receipts":
+		_relay_return_direct_receipts(context)
 		context.finish()
 		return
 	if name == "reciprocal_silence":
@@ -250,6 +255,50 @@ func _blocked_relay_return(context: RefCounted) -> void:
 	fixture.client.game_data_binary_received.emit(M.V, 1, U.E.encode(session, M.V, M.U, PackedByteArray([9])))
 	fallback.poll(11)
 	context.equal(fallback.status().relay_peers, [M.V], "first relay receipt arms the return route despite later traffic")
+	U.new().destroy(fixture)
+
+
+# Value: protects=the return relay when a peer keeps sending direct while also using relay; fails_when=the
+# fresh direct receipt suppresses the return route and the paused page never relays back; why_new=hosted
+# 4.3 plain armed the return route for only one of three peers; seam=production fallback
+func _relay_return_direct_receipts(context: RefCounted) -> void:
+	var fixture: Dictionary = U.new().build(context)
+	var receive: Callable = func(_sender: String, _bytes: PackedByteArray) -> int:
+		return I.Code.OK
+	fixture.fallback.detach()
+	fixture.direct.detach()
+	fixture.relay.detach()
+	context.equal(fixture.direct.configure_packet_receiver(fixture.mesh, fixture.membership, fixture.adapter, receive), F.Code.OK, "bind opaque direct")
+	var relay_options: U.Relay.Options = U.Relay.Options.new()
+	relay_options.max_packet_bytes = 512
+	context.equal(
+		fixture.relay.configure_packet_receiver(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, receive, relay_options),
+		F.Code.OK,
+		"bind opaque relay",
+	)
+	var options: F.Options = F.Options.new()
+	options.direct_silence_us = 20
+	var fallback: F = fixture.fallback
+	context.equal(
+		fallback.configure_packet_receiver(fixture.direct, fixture.relay, fixture.membership, fixture.adapter, receive, options),
+		F.Code.OK,
+		"opt in to direct receive watch",
+	)
+	var source: int = M.M.uuid_to_peer_id(M.V)
+	var direct: Dictionary = { "source": source, "channel": 0, "mode": 0, "bytes": PackedByteArray([1]) }
+	fallback.poll(0)
+	var session: PackedByteArray = fixture.membership.handshake_message().session_id
+	fixture.client.game_data_binary_received.emit(M.V, 1, U.E.encode(session, M.V, M.U, PackedByteArray([9])))
+	fallback.poll(1)
+	fixture.mesh.transport.incoming.append(direct)
+	fallback.poll(10)
+	context.equal(fallback.status().relay_peers, [], "fresh direct receipts wait for the relay half")
+	fixture.mesh.transport.incoming.append(direct)
+	fallback.poll(11)
+	context.equal(fallback.status().relay_peers, [M.V], "relay gameplay arms the return route despite fresh direct receipts")
+	fallback._direct_proof_us[M.V] = 11
+	context.equal(fallback._relay_return_open(M.V, 70), false, "a fresh promotion holds reciprocal re-activation")
+	context.equal(fallback._relay_return_open(M.V, 71), true, "the reciprocal hold expires")
 	U.new().destroy(fixture)
 
 
