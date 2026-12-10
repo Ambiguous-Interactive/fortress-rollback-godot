@@ -36,6 +36,7 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot }) {
   let order = 0;
   const stamp = () => ({ order: ++order, at_us: Math.floor(performance.now() * 1000) });
   let samples = [];
+  let lastSample = null;
   let fence = -1;
   let frozenAfter = null;
   const relayInputs = new Map();
@@ -77,16 +78,20 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot }) {
         }
       }
       publication = value;
-      if (!samples || value.state !== 'playing' || value.confirmed <= (samples.at(-1)?.state.confirmed ?? -1)
+      if (!samples || value.state !== 'playing'
           || open().length !== roster.length || !requiredRelay.every(uuid => value.mesh_observation.relay_peers.includes(uuid))) return;
       const snapshotFrame = lastSnapshot();
       const direct = inputEvidence(directInputs, snapshotFrame);
       const binary = inputEvidence(relayInputs, snapshotFrame);
       const used = [...affected.map(({ uuid }) => binary.used[uuid.replaceAll('-', '')]), ...healthy.map(({ slot }) => direct.used[slot])];
       if (used.includes(undefined)) return;
+      const latestCommonInput = Math.min(...used);
+      const signature = `${value.confirmed}:${latestCommonInput}`;
+      if (signature === lastSample) return;
+      lastSample = signature;
       if (samples.length === 192) throw new Error('suspension confirmation history exhausted');
       const state = probe.sample({ direct: direct.receipts, relay: binary.receipts }, false);
-      samples.push({ state, latestCommonInput: Math.min(...used) });
+      samples.push({ state, latestCommonInput });
     },
   });
   const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');

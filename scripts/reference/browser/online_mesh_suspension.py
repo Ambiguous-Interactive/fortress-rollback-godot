@@ -163,7 +163,9 @@ def validate_suspended_mesh(result, *, silent):
                         for key in ('direct_pending', 'relay_pending', 'relay_received', 'coordinator_pending')),
                     'suspended mesh queue exceeded the packet bound')
             confirmed = phase['confirmed']
-            require(type(confirmed) is int and previous < confirmed < common and type(phase['frame']) is int and -INPUT_DELAY <= phase['frame'] - confirmed <= 9,
+            minimum = previous if phase is fallback else previous + 1
+            require(type(confirmed) is int and minimum <= confirmed < common and type(phase['frame']) is int
+                    and -INPUT_DELAY <= phase['frame'] - confirmed <= 9,
                     'suspended mesh lost bounded confirmation')
             require(phase['direct_channels'] == originals, 'suspended mesh replaced an original physical channel')
             if phase is not start:
