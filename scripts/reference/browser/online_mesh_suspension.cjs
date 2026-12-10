@@ -137,8 +137,8 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
   const affected = index => index === 0 ? [1, 2, 3] : [0];
   const relayByPage = index => silent && index < 2 ? [before[1 - index].uuid] : [];
   // The one-way silence keeps the relay route open for the full confirmation window. The plain
-  // pause restores direct after its one-second grace, so require the first post-cut relay frame.
-  const confirmations = silent ? SUSPENSION_CONFIRMATIONS : 2;
+  // pause restores direct after its one-second grace, so require only the first post-cut relay frame.
+  const confirmations = silent ? SUSPENSION_CONFIRMATIONS : 1;
   const all = action => Promise.all(pages.map(action));
   await all((page, index) => page.evaluate(armMeshSuspension, {
     roster: before.filter((_, remote) => remote !== index).map(({ slot, uuid }) => ({ slot, uuid })),

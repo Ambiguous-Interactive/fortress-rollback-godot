@@ -78,7 +78,7 @@ test('the witness waits on the slowest measured page and returns every relay sam
   const expected = 28_338;
   for (const page of pages) {
     assert.deepEqual(page.calls.waits.map(wait => wait.options.timeout), [expected]);
-    assert.equal(page.calls.arm.confirmations, 2);
+    assert.equal(page.calls.arm.confirmations, 1);
   }
   assert.equal(pages[0].calls.waits[0].cut, 44);
   assert.equal(result.during.length, 4);

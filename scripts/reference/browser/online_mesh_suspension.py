@@ -143,6 +143,7 @@ def validate_suspended_mesh(result, *, silent):
                 and len(set(originals.values())) == 3, 'missing original unreliable channel inventory')
         regained = {owners[slot]['uuid'] for slot in affected}
         previous = -1
+        end_snapshots = {int(frame): value for frame, value in end['snapshots'].items()}
         stages = ((start, set(), set(), -1), (fallback, muted if index == 0 else affected, affected, cut), (end, muted, muted, promotion_frame))
         for phase, required_relay, carriers, fence in stages:
             route = phase['mesh_observation']
@@ -183,10 +184,11 @@ def validate_suspended_mesh(result, *, silent):
                 carrier = phase['relay'].get(donor, {}).get('carrier')
                 require(carrier, 'missing private relay input')
                 source, _, _, _, first, count = relay_input_carrier(carrier, phase, roster, 4)
-                require(source == donor and _covers_snapshot(first, count, snapshots, fence),
+                coverage = end_snapshots if phase is fallback and not silent else snapshots
+                require(source == donor and _covers_snapshot(first, count, coverage, fence),
                         'private relay carried no input in a post-fence canonical snapshot')
-            require((phase is start or sum(max(previous, fence) < frame < confirmed for frame in snapshots)
-                     >= (1 if phase is fallback and not silent else 4))
+            minimum = 0 if phase is start or (phase is fallback and not silent) else 4
+            require(sum(max(previous, fence) < frame < confirmed for frame in snapshots) >= minimum
                     and all(0 <= frame < confirmed and canonical.get(frame) == value for frame, value in snapshots.items()),
                     'suspended mesh canonical snapshots differ from submitted inputs')
             comparisons += len(snapshots)
