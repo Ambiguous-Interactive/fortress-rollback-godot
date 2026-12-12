@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const {
-  SUSPENSION_WAIT_CAP_MS, observeMeshSuspension, suspensionWaitMs,
+  SUSPENSION_WAIT_CAP_MS, observeMeshSuspension, suspensionWaitMs, waitForConfirmedRestoredRoute,
 } = require('./online_mesh_suspension.cjs');
 
 const gap = value => ({ confirmation_max_gap_us: value });
@@ -14,7 +14,7 @@ const before = [
 ];
 
 function fakePage(index, { reject = false } = {}) {
-  const calls = { waits: [], arm: null };
+  const calls = { index, waits: [], arm: null };
   return {
     calls,
     async evaluate(run, argument) {
@@ -40,12 +40,35 @@ function fakePage(index, { reject = false } = {}) {
   };
 }
 
+async function fakeWait(page, expression, _timeout, expected) {
+  const accepted = { slot: page.calls.index, mesh_observation: { relay_peers: [] } };
+  const later = { slot: page.calls.index, mesh_observation: { relay_peers: ['later'] } };
+  global.window = {
+    fortressOnline: { state: 'playing', confirmed: expected.frontier, host_now_us: expected.hostTime,
+      mesh_observation: { relay_peers: expected.relay } },
+    fortressWideMesh: {
+      sample: () => accepted,
+      suspension: {
+        open: () => [0, 1, 2],
+        after: () => ({
+          direct: Object.fromEntries(expected.direct.map(slot => [slot, {}])),
+          relay: Object.fromEntries(expected.relay.map(uuid => [uuid.replaceAll('-', ''), {}])),
+        }),
+        freezeAfter: () => {},
+      },
+    },
+  };
+  const sample = expression(expected);
+  global.window.fortressWideMesh.sample = () => later;
+  return { jsonValue: async () => sample, dispose: async () => {} };
+}
+
 async function observe({ silent = false, overrides = {} } = {}) {
   const pages = before.map((_, index) => fakePage(index, overrides[index]));
   const result = await observeMeshSuspension({
     pages,
     before,
-    wait: async () => {},
+    wait: fakeWait,
     suspend: async () => ({ label: 'wide-mesh-star', peers: [{ frame_before: 44, gap_us: 2_222_900 }] }),
     silent,
     inputBoundary: 40,
@@ -79,6 +102,37 @@ test('the witness waits on the slowest measured page and returns every relay sam
     pages: before.map(peer => ({ confirmed: 40, confirmationGapUs: peer.scheduling.confirmation_max_gap_us })) });
 });
 
+test('the accepting predicate returns the route it froze, not a later live route', () => {
+  const accepted = { slot: 0, mesh_observation: { relay_peers: [] } };
+  const later = { slot: 0, mesh_observation: { relay_peers: ['later'] } };
+  let live = accepted;
+  let freezeCalls = 0;
+  let sampleCalls = 0;
+  global.window = {
+    fortressOnline: { state: 'playing', confirmed: 50, host_now_us: 2000, mesh_observation: { relay_peers: [] } },
+    fortressWideMesh: {
+      sample: () => { sampleCalls += 1; return live; },
+      suspension: { after: () => ({ direct: { 1: {} }, relay: {} }), freezeAfter: () => { freezeCalls += 1; } },
+    },
+  };
+  const expected = { frontier: 50, relay: [], hostTime: 0, direct: [1] };
+  const result = waitForConfirmedRestoredRoute(expected);
+  assert.equal(result, accepted);
+  assert.equal(freezeCalls, 1, 'the accepting predicate freezes the input receipts');
+  assert.equal(sampleCalls, 1, 'the predicate samples the accepted route once');
+  live = later;
+  assert.equal(result, accepted, 'a later live route must not replace the accepted sample');
+  assert.equal(waitForConfirmedRestoredRoute({ ...expected, frontier: 51 }), null,
+    'a not-ready predicate must not return a route');
+  delete global.window;
+});
+
+test('the witness returns the accepted route after the live route changes', async () => {
+  const { result } = await observe();
+  assert.deepEqual(result.after.map(sample => sample.mesh_observation.relay_peers), [[], [], [], []],
+    'the witness must not read the later live route');
+});
+
 test('the silent role arms the first page with its partner slot', async () => {
   const { pages } = await observe({ silent: true });
   assert.equal(pages[0].calls.arm.silentSlot, before[1].slot);
@@ -91,7 +145,7 @@ test('a room that never confirms relay gameplay still fails at the measured boun
   const failure = await observeMeshSuspension({
     pages,
     before,
-    wait: async () => {},
+    wait: fakeWait,
     suspend: async () => ({ label: 'wide-mesh-star', peers: [{ frame_before: 44, gap_us: 2_222_900 }] }),
     silent: false,
     inputBoundary: 40,

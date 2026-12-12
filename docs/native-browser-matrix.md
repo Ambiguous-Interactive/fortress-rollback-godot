@@ -134,6 +134,47 @@ for cell in mesh-recovery:4 mesh-recovery-overlap:4; do
 done
 ```
 
+## Stock mixed-browser rooms
+
+### Four-seat Chromium/Firefox replacement and overlap
+
+Both dispatches used checkout `faf41f60fd5f944cf3db0175b60d8d7c8b93f610`,
+Chromium 156.0.8078.4, Firefox 157.0, Playwright 1.64.1, and stock SignalFish
+`fc75b0e0622a39d5b1536aae5729b969c18d53ce` on default timing. All four
+playable room steps concluded `success`.
+
+| Room | Godot | Web archive | Addon SHA-256 | Confirmed frames |
+| --- | --- | --- | --- | --- |
+| `mesh-recovery:4` | 4.3 | [16625374228](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/48995578797/artifacts/16625374228) | `eac0d4f5cb017c5f47ec4648ffcd0975552a84664128cd8dacd23c97914ff0f4` | 103 |
+| `mesh-recovery:4` | 4.7.2 | [16626615150](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/48995578797/artifacts/16626615150) | `ce6cab6eb56825c54107fa3c1f0f06de58f5ffe660f38594fb3b73cd0c0e1021` | 90 |
+| `mesh-recovery-overlap:4` | 4.3 | [16625474442](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/48995593347/artifacts/16625474442) | `69d8f6c53fbab21ab73b23ca7b57401059de4bda1d985b6fa846c5fd377f16db` | 220 |
+| `mesh-recovery-overlap:4` | 4.7.2 | [16626630132](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/48995593347/artifacts/16626630132) | `53a39630ea136cb5c0507e78c4b9d0deac638f1680399208221177b271050076` | 210 |
+
+The four ZIP digests matched GitHub. Each packaged Web module
+(`9ad27d354b1eb5dc72265acadc1b747a9256789d4cad9b1bd2465c83470db77a`)
+matched the staged and exported hashes in its receipt. Seats alternated
+Chromium and Firefox in slot order.
+
+During loss, each affected pair exchanged addressed relay inputs while the
+healthy links stayed direct. Each replacement channel carried direct inputs
+both ways, used fresh reciprocal ICE credentials, and the old channel and
+connection closed. In the overlap room, seats 0 and 1 recovered on attempt 2
+after the first Offer was dropped; seats 2 and 3 recovered on attempt 1.
+The archive replay matched the original inputs and equal canonical state
+through restoration. All seats issued a successful Leave with zero close
+errors. The replay rejected controls for a reused ICE credential,
+non-reciprocal credentials, an open old connection, a changed snapshot, a
+missing Leave, a close error, the wrong replacement pair and a restored or
+final peer left on relay.
+
+```bash
+for cell in mesh-recovery:4 mesh-recovery-overlap:4; do
+  gh workflow run gdextension-experiment.yml --ref "$candidate_ref" \
+    -f qualification=chromium-firefox -f cell="$cell" -f relay_trace=false \
+    -f relay_receive=none -f release_controls=false
+done
+```
+
 ## Historical room coverage through run 46774423880
 
 The table gives completed room results from the stock SignalFish server and
@@ -394,8 +435,8 @@ unzip -p "$zip" "native-online/$log" | node -e '
   const { readFileSync } = require("node:fs");
   const { compareHistory } = require("./scripts/reference/browser/native_online.cjs");
   const { assertRecoveredRoom } = require("./scripts/reference/browser/native_recovery.cjs");
-  const { direct, afterClose, restored, peers, recoveryEvidence, compared_frames, route, players } =
-    JSON.parse(readFileSync(0, "utf8"));
+  const { direct, afterClose, restored, peers, recoveryEvidence, compared_frames, route, players,
+    closeErrors, departureCommands } = JSON.parse(readFileSync(0, "utf8"));
   const cell = process.argv[1];
   assert.equal(route + ":" + players, cell);
   if (cell === "mesh-recovery:4" || cell === "mesh-recovery-overlap:4") {
@@ -413,6 +454,25 @@ unzip -p "$zip" "native-online/$log" | node -e '
       assert.equal(afterClose[offerer].wire.recovery.released, 0, "all pairs are on relay before Offer release");
     }
     assert.ok(Number.isInteger(compared_frames) && compared_frames >= Math.max(40, ...restored.map(peer => peer.frame + 2)));
+    for (const { slots, old: prior, replacement } of recoveryEvidence.pairs) {
+      for (const [offset, index] of slots.entries()) {
+        const link = replacement[offset];
+        assert.notEqual(link.local, prior[offset].local, "replacement uses a fresh local ICE credential");
+        assert.notEqual(link.remote, prior[offset].remote, "replacement uses a fresh remote ICE credential");
+        assert.ok(link.inputsSent > 0 && link.inputsReceived > 0, "direct input flows both ways on the replacement");
+        const retired = peers[index].wire.sctp.find(record => record.index === prior[offset].index);
+        assert.ok(retired?.closed && retired.connectionClosed, "the old channel and connection retire");
+      }
+      const [left, right] = replacement;
+      assert.equal(left.local, right.remote, "the replacement pair has reciprocal credentials");
+      assert.equal(left.remote, right.local, "the replacement pair has reciprocal credentials");
+    }
+    for (const peer of restored) assert.deepEqual(peer.relay_peers, [], "the restored room is fully direct");
+    for (const peer of peers) assert.deepEqual(peer.relay_peers, [], "the final room is fully direct");
+    assert.deepEqual(closeErrors, []);
+    assert.deepEqual(departureCommands.map(({ index }) => index).sort((a, b) => a - b), [0, 1, 2, 3], "one Leave per seat");
+    assert.ok(departureCommands.every(({ published }) => published.code === 0 && published.state === "offline"),
+      "every Leave succeeded");
     assertRecoveredRoom(direct, restored, peers, recoveryEvidence);
   }
   compareHistory(peers, compared_frames);
@@ -430,9 +490,10 @@ unzip -p "$zip" "native-online/$log" | node -e '
   missing four-seat replacement or overlap cell. The hosted close case
   checks actual link loss, relay continuation and terminal expiry. Replacement
   checks a new direct connection and overlap requires two replacements.
-  The [four Firefox rooms](#four-seat-direct-link-replacement) cover this
-  checkout. The Chromium/Firefox and other mixed profiles still have
-  historical replacement or overlap gaps.
+  The [four Firefox rooms](#four-seat-direct-link-replacement) and the
+  [four Chromium/Firefox rooms](#four-seat-chromiumfirefox-replacement-and-overlap)
+  cover their replacement and overlap cells. Chromium/WebKit and
+  Firefox/WebKit overlap remain open.
 - [#38](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38)
   owns suspension, server restart and room-incarnation outcomes outside those
   four room modes. The

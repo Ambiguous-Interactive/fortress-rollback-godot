@@ -410,8 +410,9 @@ async function main() {
     await page.waitForFunction(expected => window.fortressOnline?.command_id === expected, id, { timeout: 10000 });
   };
   const wait = async (page, expression, timeout = 30000, argument = null) => {
-    await page.waitForFunction(expression, argument, { timeout });
+    const handle = await page.waitForFunction(expression, argument, { timeout });
     if (errors.length) throw new Error(JSON.stringify(errors));
+    return handle;
   };
   // Value: a rejected wait names the observed peers, so a timing failure is diagnosable from the artifact.
   const observe = async () => Promise.all(pages.map((page, index) => page.evaluate(pageIndex => ({

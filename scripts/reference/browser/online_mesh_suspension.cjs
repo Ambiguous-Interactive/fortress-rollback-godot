@@ -16,6 +16,22 @@ function suspensionWaitMs({ suspensionGapUs = 0, confirmationGapUs = 0 } = {}) {
     Math.max(SUSPENSION_WAIT_FLOOR_MS, Math.ceil(SUSPENSION_CONFIRMATIONS * (pauseUs + pageUs) / 1000)));
 }
 
+// Value: binds the accepted route to the wait that accepts it; fails_when=a later
+// silence watch can replace the sample after the accepting predicate runs.
+function waitForConfirmedRestoredRoute(expected) {
+  const state = window.fortressOnline;
+  const active = state.mesh_observation.relay_peers;
+  const { direct, relay } = window.fortressWideMesh.suspension.after();
+  const ready = state.state === 'playing' && state.confirmed >= expected.frontier
+    && state.host_now_us >= expected.hostTime
+    && active.length === expected.relay.length && expected.relay.every(uuid => active.includes(uuid))
+    && expected.direct.every(slot => slot in direct)
+    && expected.relay.every(uuid => relay[uuid.replaceAll('-', '')]);
+  if (!ready) return null;
+  window.fortressWideMesh.suspension.freezeAfter();
+  return window.fortressWideMesh.sample();
+}
+
 function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confirmations }) {
   const probe = window.fortressWideMesh;
   const relay = window.fortressRelayReconnect;
@@ -192,25 +208,23 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
     const relay = during.map(peer => ({ slot: peer.slot, confirmed: peer.confirmed, relay: peer.mesh_observation.relay_peers }));
     throw new Error('suspended mesh did not restore the original direct routes after relay confirmation ' + JSON.stringify(relay), { cause: error });
   }
-  await all((page, index) => wait(page, expected => {
-    const state = window.fortressOnline;
-    const active = state.mesh_observation.relay_peers;
-    const { direct, relay } = window.fortressWideMesh.suspension.after();
-    const ready = state.state === 'playing' && state.confirmed >= expected.frontier && state.host_now_us >= expected.hostTime
-      && active.length === expected.relay.length && expected.relay.every(uuid => active.includes(uuid))
-      && expected.direct.every(slot => slot in direct)
-      && expected.relay.every(uuid => relay[uuid.replaceAll('-', '')]);
-    if (ready) window.fortressWideMesh.suspension.freezeAfter();
-    return ready;
-    // The receipt needs twelve confirmations after promotion; give it the measured wait, not a fixed 3 s.
-  }, Math.min(SUSPENSION_WAIT_CAP_MS, timeout * 2), { frontier: Math.max(inputBoundary + 1, restored[index] + 12), relay: relayByPage(index),
-    hostTime: silent && index < 2 ? during[index].host_now_us + 1250000 : 0,
-    direct: before.filter((peer, remote) => remote !== index && !relayByPage(index).includes(peer.uuid)).map(peer => peer.slot) }));
+  // Return the route from the accepting predicate. A later read can observe a new
+  // silence watch and report a relay route the accepted snapshot never had.
+  const after = await all(async (page, index) => {
+    const handle = await wait(page, waitForConfirmedRestoredRoute, Math.min(SUSPENSION_WAIT_CAP_MS, timeout * 2), {
+      frontier: Math.max(inputBoundary + 1, restored[index] + 12), relay: relayByPage(index),
+      hostTime: silent && index < 2 ? during[index].host_now_us + 1250000 : 0,
+      direct: before.filter((peer, remote) => remote !== index && !relayByPage(index).includes(peer.uuid)).map(peer => peer.slot),
+    });
+    try {
+      return await handle.jsonValue();
+    } finally {
+      await handle.dispose();
+    }
+  });
   const why = await all(page => page.evaluate(() => window.fortressWideMesh.suspension.why?.() ?? null));
-  // Sample the restored routes before the lobby pause, which can re-arm a silence watch.
-  const after = await all(page => page.evaluate(() => window.fortressWideMesh.sample()));
   return { during, restored, suspension, why, after,
     confirmation_wait: { timeout_ms: timeout, suspension_gap_us: suspensionGapUs, pages: observations } };
 }
 
-module.exports = { observeMeshSuspension, suspensionWaitMs, SUSPENSION_CONFIRMATIONS, SUSPENSION_WAIT_CAP_MS };
+module.exports = { observeMeshSuspension, suspensionWaitMs, waitForConfirmedRestoredRoute, SUSPENSION_CONFIRMATIONS, SUSPENSION_WAIT_CAP_MS };
