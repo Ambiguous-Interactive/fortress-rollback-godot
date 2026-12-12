@@ -19,6 +19,7 @@ function suspensionWaitMs({ suspensionGapUs = 0, confirmationGapUs = 0 } = {}) {
 function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confirmations }) {
   const probe = window.fortressWideMesh;
   const relay = window.fortressRelayReconnect;
+  probe.recordDebug = true;
   const originals = Object.fromEntries(roster.map(({ slot }) => [slot, probe.channels[slot]]));
   if (Object.values(originals).some(channel => channel?.readyState !== 'open' || channel.ordered || channel.maxPacketLifeTime !== 1))
     throw new Error('original unreliable channels must be open before suspension');
@@ -38,6 +39,7 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confir
   let samples = [];
   let lastSample = null;
   let why = { };
+  const routeHistory = [];
   let fence = -1;
   let frozenAfter = null;
   const relayInputs = new Map();
@@ -79,6 +81,11 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confir
         }
       }
       publication = value;
+      if (value.state === 'playing' && value.mesh_observation.fallback_debug) {
+        routeHistory.push({ confirmed: value.confirmed, peers: value.mesh_observation.relay_peers,
+          debug: value.mesh_observation.fallback_debug });
+        if (routeHistory.length > 48) routeHistory.shift();
+      }
       const snapshotFrame = lastSnapshot();
       const direct = inputEvidence(directInputs, snapshotFrame);
       const binary = inputEvidence(relayInputs, snapshotFrame);
@@ -88,7 +95,8 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confir
         open: open(), required: requiredRelay, relayPeers: value.mesh_observation.relay_peers,
         missingAffected: affected.map(({ uuid }) => uuid.replaceAll('-', '')).filter(uuid => !(uuid in binary.used)),
         missingHealthy: healthy.map(({ slot }) => slot).filter(slot => !(slot in direct.used)),
-        snapshotFrame, directKeys: [...directInputs.keys()], relayKeys: [...relayInputs.keys()], samples: samples?.length ?? -1 };
+        snapshotFrame, directKeys: [...directInputs.keys()], relayKeys: [...relayInputs.keys()], samples: samples?.length ?? -1,
+        history: routeHistory };
       if (!samples || value.state !== 'playing'
           || open().length !== roster.length || !requiredRelay.every(uuid => value.mesh_observation.relay_peers.includes(uuid))) return;
       if (used.includes(undefined)) return;
