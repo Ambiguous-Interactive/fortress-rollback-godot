@@ -40,15 +40,35 @@ function fakePage(index, { reject = false } = {}) {
   };
 }
 
+async function fakeWait(page, expression, _timeout, expected) {
+  const accepted = { slot: page.calls.index, mesh_observation: { relay_peers: [] } };
+  const later = { slot: page.calls.index, mesh_observation: { relay_peers: ['later'] } };
+  global.window = {
+    fortressOnline: { state: 'playing', confirmed: expected.frontier, host_now_us: expected.hostTime,
+      mesh_observation: { relay_peers: expected.relay } },
+    fortressWideMesh: {
+      sample: () => accepted,
+      suspension: {
+        open: () => [0, 1, 2],
+        after: () => ({
+          direct: Object.fromEntries(expected.direct.map(slot => [slot, {}])),
+          relay: Object.fromEntries(expected.relay.map(uuid => [uuid.replaceAll('-', ''), {}])),
+        }),
+        freezeAfter: () => {},
+      },
+    },
+  };
+  const sample = expression(expected);
+  global.window.fortressWideMesh.sample = () => later;
+  return { jsonValue: async () => sample, dispose: async () => {} };
+}
+
 async function observe({ silent = false, overrides = {} } = {}) {
   const pages = before.map((_, index) => fakePage(index, overrides[index]));
   const result = await observeMeshSuspension({
     pages,
     before,
-    wait: async page => ({
-      jsonValue: async () => ({ slot: page.calls.index, mesh_observation: { relay_peers: [] } }),
-      dispose: async () => {},
-    }),
+    wait: fakeWait,
     suspend: async () => ({ label: 'wide-mesh-star', peers: [{ frame_before: 44, gap_us: 2_222_900 }] }),
     silent,
     inputBoundary: 40,
@@ -107,6 +127,12 @@ test('the accepting predicate returns the route it froze, not a later live route
   delete global.window;
 });
 
+test('the witness returns the accepted route after the live route changes', async () => {
+  const { result } = await observe();
+  assert.deepEqual(result.after.map(sample => sample.mesh_observation.relay_peers), [[], [], [], []],
+    'the witness must not read the later live route');
+});
+
 test('the silent role arms the first page with its partner slot', async () => {
   const { pages } = await observe({ silent: true });
   assert.equal(pages[0].calls.arm.silentSlot, before[1].slot);
@@ -119,10 +145,7 @@ test('a room that never confirms relay gameplay still fails at the measured boun
   const failure = await observeMeshSuspension({
     pages,
     before,
-    wait: async page => ({
-      jsonValue: async () => ({ slot: page.calls.index, mesh_observation: { relay_peers: [] } }),
-      dispose: async () => {},
-    }),
+    wait: fakeWait,
     suspend: async () => ({ label: 'wide-mesh-star', peers: [{ frame_before: 44, gap_us: 2_222_900 }] }),
     silent: false,
     inputBoundary: 40,
