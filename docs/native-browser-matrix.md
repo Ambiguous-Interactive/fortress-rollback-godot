@@ -451,12 +451,14 @@ and are empty for the unaffected seats. All four seats must keep their
 original slots. The later forced outage in `mesh-close:4` must report native
 expiry at all four seats.
 
-The room records one successful Leave per seat in
-`departureCommands`. A browser send warning is accepted only when it belongs
-to the injected `physical channel close` phase and `closeProofs` joins it to
-the closed reciprocal channel; a departure or teardown error fails the room.
-Check the hosted room step's conclusion too. Its live teardown waits for every
-page to go offline and every observed WebSocket and WebRTC channel to close.
+A browser send warning is accepted only when it belongs to the injected
+`physical channel close` phase and `closeProofs` joins it to a `stream-close`
+proof on the closed reciprocal channel; a departure or teardown error fails
+the room. For a replacement room, the room records one successful Leave per
+seat in `departureCommands`, and the final `peers` snapshot must show the old
+channel and connection retired. Check the hosted room step's conclusion too.
+Its live teardown waits for every page to go offline and every observed
+WebSocket and WebRTC channel to close.
 
 For `mesh-recovery:4`, require one replacement for seats 0 and 1. For
 `mesh-recovery-overlap:4`, require replacements for seats 0 and 1 and seats
@@ -493,6 +495,17 @@ unzip -p "$zip" "native-online/$log" | node -e '
     closeErrors, closeProofs, departureCommands } = JSON.parse(readFileSync(0, "utf8"));
   const cell = process.argv[1];
   assert.equal(route + ":" + players, cell);
+  for (const error of closeErrors) {
+    assert.equal(error.phase, "physical channel close", "browser warnings belong to the injected close");
+    assert.equal(error.text, "Error sending binary data through RTCDataChannel.");
+    const proof = closeProofs.find(entry => entry.index === error.index
+      && entry.channel === error.channel && entry.attempt === error.attempt);
+    assert.equal(proof?.proof, "stream-close", "the WebKit warning maps to a stream-close proof");
+    assert.ok(proof.sender?.closed, "the warning sender channel closed");
+    assert.equal(proof.counterparts?.length, 1, "the warning maps to one reciprocal channel");
+    assert.ok(proof.counterparts.every(counterpart => counterpart.closed),
+      "the warning maps to one closed reciprocal channel");
+  }
   if (cell === "mesh-recovery:4" || cell === "mesh-recovery-overlap:4") {
     const pairs = cell === "mesh-recovery:4" ? [[0, 1]] : [[0, 1], [2, 3]];
     assert.deepEqual(recoveryEvidence.pairs.map(pair => pair.slots), pairs);
@@ -523,17 +536,6 @@ unzip -p "$zip" "native-online/$log" | node -e '
     }
     for (const peer of restored) assert.deepEqual(peer.relay_peers, [], "the restored room is fully direct");
     for (const peer of peers) assert.deepEqual(peer.relay_peers, [], "the final room is fully direct");
-    for (const error of closeErrors) {
-      assert.equal(error.phase, "physical channel close", "browser warnings belong to the injected close");
-      assert.equal(error.text, "Error sending binary data through RTCDataChannel.");
-      const proof = closeProofs.find(entry => entry.index === error.index
-        && entry.channel === error.channel && entry.attempt === error.attempt);
-      assert.ok(proof?.proof, "the WebKit warning maps to a completed close proof");
-      assert.ok(proof.sender?.closed && proof.sender?.connectionClosed, "the warning sender channel closed");
-      assert.equal(proof.counterparts?.length, 1, "the warning maps to one reciprocal channel");
-      assert.ok(proof.counterparts.every(counterpart => counterpart.closed && counterpart.connectionClosed),
-        "the warning maps to one closed reciprocal channel");
-    }
     assert.deepEqual(departureCommands.map(({ index }) => index).sort((a, b) => a - b), [0, 1, 2, 3], "one Leave per seat");
     assert.ok(departureCommands.every(({ published }) => published.code === 0 && published.state === "offline"),
       "every Leave succeeded");
