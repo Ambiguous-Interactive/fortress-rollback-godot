@@ -138,7 +138,10 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confir
       frozenSample ??= window.fortressWideMesh.sample();
       return frozenAfter;
     },
-    sampleAfter: () => frozenSample ?? window.fortressWideMesh.sample(),
+    sampleAfter: () => {
+      if (frozenSample === null) throw new Error('suspension route sample is missing');
+      return frozenSample;
+    },
     markPromotion: () => {
       fence = publication.confirmed;
       frozenAfter = null;

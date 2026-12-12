@@ -14,7 +14,7 @@ const before = [
 ];
 
 function fakePage(index, { reject = false } = {}) {
-  const calls = { waits: [], arm: null, evaluates: [] };
+  const calls = { waits: [], arm: null, evaluates: [], sample: null };
   return {
     calls,
     async evaluate(run, argument) {
@@ -22,6 +22,17 @@ function fakePage(index, { reject = false } = {}) {
       if (run.name === 'armMeshSuspension') {
         calls.arm = argument;
         return undefined;
+      }
+      if (run.name === 'sampleAfter') {
+        const frozen = { slot: index, mesh_observation: { relay_peers: [] } };
+        const live = { slot: index, mesh_observation: { relay_peers: ['later'] } };
+        global.window = { fortressWideMesh: { sample: () => live, suspension: { sampleAfter: () => frozen } } };
+        try {
+          calls.sample = run();
+          return calls.sample;
+        } finally {
+          delete global.window;
+        }
       }
       return index;
     },
@@ -81,9 +92,16 @@ test('the witness waits on the slowest measured page and returns every relay sam
 });
 
 test('the final route sample is captured with the wait that accepted it', async () => {
-  const { pages } = await observe();
+  const { pages, result } = await observe();
   assert.ok(pages.every(page => page.calls.evaluates.includes('sampleAfter')),
     'the after sample must come from the freeze captured in the final wait');
+  for (const [index, page] of pages.entries()) {
+    const captured = { slot: index, mesh_observation: { relay_peers: [] } };
+    assert.deepEqual(page.calls.sample, captured, 'the witness must read the captured route');
+    assert.deepEqual(result.after[index], captured);
+    assert.notDeepEqual(result.after[index], { slot: index, mesh_observation: { relay_peers: ['later'] } },
+      'a later live route must not replace the captured route');
+  }
 });
 
 test('the silent role arms the first page with its partner slot', async () => {
