@@ -202,7 +202,8 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
       && expected.relay.every(uuid => relay[uuid.replaceAll('-', '')]);
     if (ready) window.fortressWideMesh.suspension.freezeAfter();
     return ready;
-  }, 3000, { frontier: Math.max(inputBoundary + 1, restored[index] + 12), relay: relayByPage(index),
+    // The receipt needs twelve confirmations after promotion; give it the measured wait, not a fixed 3 s.
+  }, Math.min(SUSPENSION_WAIT_CAP_MS, timeout * 2), { frontier: Math.max(inputBoundary + 1, restored[index] + 12), relay: relayByPage(index),
     hostTime: silent && index < 2 ? during[index].host_now_us + 1250000 : 0,
     direct: before.filter((peer, remote) => remote !== index && !relayByPage(index).includes(peer.uuid)).map(peer => peer.slot) }));
   const why = await all(page => page.evaluate(() => window.fortressWideMesh.suspension.why?.() ?? null));
