@@ -58,8 +58,10 @@ var _activity: int = 0
 var _sent: int = 0
 var _unavailable_since: Dictionary = { }
 var _relay_peers: Dictionary = { }
+var _relay_since: Dictionary = { }
 var _ready_since: Dictionary = { }
 var _direct_since: Dictionary = { }
+var _direct_proof_us: Dictionary = { }
 var _silent_channels: Dictionary = { }
 var _failure: int = Code.OK
 var _busy: bool = false
@@ -215,6 +217,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 			detach()
 		return failed
 	_observe_readiness(now_us)
+	_arm_direct_watches(now_us)
 	var result: Relay.Result = Result.new()
 	var blocked: Dictionary = { }
 	var remaining: Array[Peer.Packet] = []
@@ -374,6 +377,7 @@ func _sync_plan() -> void:
 		_ready_since.clear()
 		_unavailable_since.clear()
 		_direct_since.clear()
+		_direct_proof_us.clear()
 		_silent_channels.clear()
 		if _revision >= 0:
 			for uuid: String in _membership.roster():
@@ -401,6 +405,8 @@ func _has_pending(uuid: String) -> bool:
 
 
 func _activate_relay(uuid: String, _trigger: String, _readiness: int = -1) -> void:
+	if not _relay_peers.has(uuid):
+		_relay_since[uuid] = _last_now
 	_relay_peers[uuid] = true
 
 
@@ -465,8 +471,12 @@ func _observe_readiness(now_us: int) -> void:
 			ready = { "since": now_us, "channel": channel }
 			_ready_since[uuid] = ready
 		var fresh: bool = not needs_proof or now_us - silent.confirmed_at < _options.direct_silence_us
-		if fresh and now_us - int(ready.since) >= _options.restore_after_us and not _relay.has_pending_for(uuid):
+		var relay_quiet: bool = now_us - _relay.last_received_us(uuid) >= _options.direct_silence_us
+		var relay_held: bool = now_us - int(_relay_since.get(uuid, now_us)) >= _options.direct_silence_us * 3
+		if fresh and now_us - int(ready.since) >= _options.restore_after_us and not _relay.has_pending_for(uuid) and (relay_quiet or relay_held):
+			_direct_proof_us[uuid] = now_us
 			_relay_peers.erase(uuid)
+			_relay_since.erase(uuid)
 			_unavailable_since.erase(uuid)
 			_ready_since.erase(uuid)
 			_silent_channels.erase(uuid)
@@ -511,15 +521,59 @@ func _observe_probes(now_us: int, probes: Array[Peer.Packet], sent: int) -> void
 			silent.sent_at = now_us
 
 
+## Every fixed-roster peer needs a silence clock, not only the peers that happen to have a queued
+## send. A pause can start while the local page has nothing to send, and the later send would
+## restart the clock at resume instead of measuring the silence.
+func _arm_direct_watches(now_us: int) -> void:
+	if not _direct_active or _options.direct_silence_us <= 0 or _adapter.status().route != "mesh":
+		return
+	for uuid: String in _membership.roster():
+		if uuid == _membership.local_uuid() or _relay_peers.has(uuid):
+			continue
+		var channel: int = _direct.channel_instance_id(uuid)
+		if channel == 0:
+			continue
+		var watch: Dictionary = _direct_since.get(uuid, { })
+		if watch.get("channel") == channel:
+			continue
+		_direct_since[uuid] = { "since": now_us, "channel": channel }
+
+
 func _observe_direct_silence(now_us: int, unobserved: bool = false) -> void:
 	if not _direct_active or _direct_since.is_empty():
 		return
 	# An unobserved interval proves nothing about any peer: a retained inbound packet stopped
 	# the adapter reading the socket, and the poll that clears it is just as blind. Restart
-	# every watch instead of counting that time as silence.
+	# every watch instead of counting that time as silence. A peer already sending on relay is
+	# still evidence for the return route; activate it once the relay half-window elapses.
 	if unobserved:
+		var relay_due: Array[String] = []
 		for uuid: String in _direct_since.keys():
-			_direct_since[uuid]["since"] = now_us
+			var watch: Dictionary = _direct_since[uuid]
+			var relay_last: int = _relay.last_received_us(uuid)
+			var channel: int = _direct.channel_instance_id(uuid)
+			# A peer already sending over relay needs the return route, even when it still
+			# reaches us directly. Continuous traffic keeps the latest receipt fresh, so
+			# measure from the first receipt after the watch lost the direct socket.
+			if (_relay_return_open(uuid, now_us) and relay_last >= 0 and channel != 0 and channel == watch.get("channel") and now_us - relay_last <= _options.direct_silence_us):
+				var relay_since: int = int(watch.get("relay_since", now_us))
+				if now_us - relay_since >= ((_options.direct_silence_us + 1) >> 1):
+					relay_due.append(uuid)
+				else:
+					watch["relay_since"] = relay_since
+			else:
+				watch.erase("relay_since")
+				watch["since"] = now_us
+		for uuid: String in relay_due:
+			var watch: Dictionary = _direct_since.get(uuid, { })
+			var channel: int = _direct.channel_instance_id(uuid)
+			if channel == 0 or _failure != Code.OK or channel != watch.get("channel"):
+				_direct_since.erase(uuid)
+				continue
+			_activate_relay(uuid, "receive_silence")
+			_silent_channels[uuid] = SilentRoute.new(channel)
+			_unavailable_since.erase(uuid)
+			_direct_since.erase(uuid)
 		return
 	for uuid: String in _direct_since.keys():
 		var watch: Dictionary = _direct_since[uuid]
@@ -532,7 +586,10 @@ func _observe_direct_silence(now_us: int, unobserved: bool = false) -> void:
 			# The SDK installed a new channel during the receive window.
 			_direct_since.erase(uuid)
 			continue
-		_activate_relay(uuid, "receive_silence")
+		if _relay_return_due(uuid, now_us):
+			_activate_relay(uuid, "relay_return")
+		else:
+			_activate_relay(uuid, "receive_silence")
 		_silent_channels[uuid] = SilentRoute.new(channel)
 		_unavailable_since.erase(uuid)
 		_direct_since.erase(uuid)
@@ -549,11 +606,30 @@ func _wait_for_receive(uuid: String, now_us: int) -> bool:
 	return true
 
 
+## A fresh promotion suppresses reciprocal re-activation while the peer drains its relay.
+func _relay_return_open(uuid: String, now_us: int) -> bool:
+	var proof: int = _direct_proof_us.get(uuid, -1)
+	return proof < 0 or now_us - proof >= _options.direct_silence_us * 4
+
+
+## True when a peer's recent relay traffic needs the return route before a second silence window.
+func _relay_return_due(uuid: String, now_us: int) -> bool:
+	if not _relay_return_open(uuid, now_us):
+		return false
+	var relay_last: int = _relay.last_received_us(uuid)
+	if relay_last < 0:
+		return false
+	var age_us: int = now_us - relay_last
+	return age_us >= ((_options.direct_silence_us + 1) >> 1) and age_us <= _options.direct_silence_us
+
+
 func _silence_due(uuid: String, since_us: int, now_us: int, wait_for_incoming: bool = false) -> bool:
 	var last_direct: int = _direct.last_received_us(uuid)
 	var elapsed_us: int = now_us - maxi(since_us, last_direct)
 	var silence_us: int = _options.direct_silence_us
 	if elapsed_us >= silence_us:
+		return true
+	if _relay_return_due(uuid, now_us):
 		return true
 	# A peer already sending on relay needs the return route before a second full silence window elapses.
 	return (

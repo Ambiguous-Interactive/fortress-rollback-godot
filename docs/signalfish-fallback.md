@@ -183,6 +183,9 @@ Relay socket pressure retains its accepted FIFO and does not drop packets.
 Successful direct publication resets that peer's failure timer, including when
 the send-work limit retains a healthy tail. A refused send arms only its actual
 destination; inbound pressure and untried send-budget tails do not arm timers.
+Every fixed-roster peer also starts a receive-silence clock when the direct
+route is configured, not only when it has queued output, so a page with no
+pending send still detects a paused peer and falls back on the same window.
 
 The direct channel must have buffer space for the coordinator's largest
 accepted packet at every poll during `restore_after_us`, including polls with
@@ -224,6 +227,18 @@ frozen recipients. Missing recipient authority uses broadcast. A relay bound
 to fixed addressed authority requires the fixed-plan coordinator.
 Changes to the room, membership or incarnation and SDK reconnect still require a
 fresh rollback lifetime.
+While the direct receive socket is blocked, relay receipts from a peer are
+measured from the first receipt after the watch lost the direct route, not from
+the latest receipt. Continuous relay traffic otherwise keeps the return clock
+fresh and the paused page never activates its own relay route.
+
+A page that receives relay gameplay for a peer also arms the return route for
+that peer while direct packets still arrive. Direct restoration waits for the
+peer's relay output to be quiet for one silence window, or for the route to
+have been active for three windows. The route then holds for four more windows
+after promotion, so a peer that is still draining relay cannot toggle it back
+on. Actual direct silence still overrides the hold.
+
 A receive overflow, peer failure or terminal direct SDK error is terminal.
 Configuration rejects an already failed direct adapter, even if its unsent queue was reclaimed.
 A refused direct send (`ERR_BUSY`) remains retryable; other direct socket errors preserve their original failure and fence relay publication. An invalid direct transport
