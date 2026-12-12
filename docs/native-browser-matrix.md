@@ -453,13 +453,13 @@ unzip -p "$zip" "native-online/$log" | node -e '
       assert.equal(afterClose[offerer].wire.recovery.released, 0, "all pairs are on relay before Offer release");
     }
     assert.ok(Number.isInteger(compared_frames) && compared_frames >= Math.max(40, ...restored.map(peer => peer.frame + 2)));
-    for (const { slots, old, replacement } of recoveryEvidence.pairs) {
+    for (const { slots, old: prior, replacement } of recoveryEvidence.pairs) {
       for (const [offset, index] of slots.entries()) {
         const link = replacement[offset];
-        assert.notEqual(link.local, old[offset].local, "replacement uses a fresh local ICE credential");
-        assert.notEqual(link.remote, old[offset].remote, "replacement uses a fresh remote ICE credential");
+        assert.notEqual(link.local, prior[offset].local, "replacement uses a fresh local ICE credential");
+        assert.notEqual(link.remote, prior[offset].remote, "replacement uses a fresh remote ICE credential");
         assert.ok(link.inputsSent > 0 && link.inputsReceived > 0, "direct input flows both ways on the replacement");
-        assert.ok(peers[index].wire.sctp.find(record => record.index === old[offset].index)?.connectionClosed,
+        assert.ok(peers[index].wire.sctp.find(record => record.index === prior[offset].index)?.connectionClosed,
           "the old channel and connection retire");
       }
     }
