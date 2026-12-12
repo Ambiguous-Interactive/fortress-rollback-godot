@@ -207,7 +207,10 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
     hostTime: silent && index < 2 ? during[index].host_now_us + 1250000 : 0,
     direct: before.filter((peer, remote) => remote !== index && !relayByPage(index).includes(peer.uuid)).map(peer => peer.slot) }));
   const why = await all(page => page.evaluate(() => window.fortressWideMesh.suspension.why?.() ?? null));
-  return { during, restored, suspension, why, confirmation_wait: { timeout_ms: timeout, suspension_gap_us: suspensionGapUs, pages: observations } };
+  // Sample the restored routes before the lobby pause, which can re-arm a silence watch.
+  const after = await all(page => page.evaluate(() => window.fortressWideMesh.sample()));
+  return { during, restored, suspension, why, after,
+    confirmation_wait: { timeout_ms: timeout, suspension_gap_us: suspensionGapUs, pages: observations } };
 }
 
 module.exports = { observeMeshSuspension, suspensionWaitMs, SUSPENSION_CONFIRMATIONS, SUSPENSION_WAIT_CAP_MS };
