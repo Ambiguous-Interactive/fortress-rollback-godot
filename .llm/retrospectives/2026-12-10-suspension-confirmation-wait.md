@@ -13,8 +13,8 @@
   amendment, and #739 was reopened.
 - Evidence base: hosted Nightly 48459919556 (per-page receipts), the red focused
   rooms, the all-peer fake-clock case, the focused 4.3 and 4.7.2 four-seat
-  plain and silent rooms, `make test-reference`, `make gate`, and the branch
-  Nightly.
+  plain and silent rooms, `make test-reference`, `make gate`, and the green
+  branch Nightly 48957148795 on `a869e10f`.
 
 ## Findings
 
@@ -28,6 +28,10 @@
 | 6 | The final wait could pass and the later lobby sample retain only newer packets, so the returned direct evidence no longer covered the passed snapshot. | fact | Local plain-pause room before `freezeAfter`: the wait passed and the verifier failed `missing original direct input`; the freeze binds the receipt. |
 | 7 | The Python verifier must read the wait receipt or a 4 s regression passes the end-to-end room. | fact | `_validate_wait` recomputes the bound from the recorded pause and page gaps; `short_wait` is rejected. |
 | 8 | The first amendment's per-page conclusion is stale. The all-page requirement is reachable with the production fix and must remain the judge. | decision | #739 reopened; #743 tracked; the all-peer watch passes both pins locally. |
+| 9 | A peer that still sends direct while also using relay needs a return relay route; the fresh direct receipt cannot suppress it. The route must still require the direct quality proof. | fact | Hosted Nightly 48474105685 4.3 plain: the paused page relayed to one of three peers while pages 1-3 relayed to it. The direct-receipt return case is red on the previous source and green now. |
+| 10 | A promoted route can re-arm from late relay receipts after the reciprocal hold expires. Four silence windows cover the hosted 4.3 drain; direct silence keeps its own 1.2 s watch, so a real fault is not suppressed beyond the 4 s expiry. | fact | Hosted debug history: promotion at 16.68 s, re-arm at 20.51 s; the three-window hold expired at 20.28 s. The four-window hold passes the focused rooms and the hosted 4.3/4.7.2 mixed rooms. |
+| 11 | The restored route sample must be captured before the lobby pause. The pause can re-arm a direct-silence watch and leave the post-pause sample on relay even when the final direct wait passed. | fact | Hosted 4.7.2 before the pre-pause capture: the final wait passed, then the pause sample showed the paused page back on relay. |
+| 12 | The non-muted route may re-arm once while the peer drains; bind the quality proof to the first relay window and keep the muted one-way pair exactly `[true]`. | decision | Hosted 4.3 route history was `[true,false,true,false]`; the verifier now accepts the single non-muted re-arm and still rejects `silent_route_flicker`. |
 
 ## Actions Taken
 
@@ -38,6 +42,8 @@
 | 3 | Restore the all-page witness: required relay route, relay-only affected inputs, six-confirmation gate and four fallback snapshots. | `online_mesh_suspension.cjs`, `.py` | Focused 4.3/4.7.2 plain and silent rooms pass with all-page relay keys. |
 | 4 | Keep the measured wait, the frozen final receipt and the Python wait check. | `.cjs`, `.py` | Node bound test; focused rooms; `short_wait` control. |
 | 5 | Correct the stale retrospective and knowledge row; add the fallback guide line and the changelog entry. | `.llm`, `docs/signalfish-fallback.md`, `CHANGELOG.md` | `make lint-llm`, `make lint-source`. |
+| 6 | Arm the return route from private relay gameplay receipts and hold reciprocal re-activation for four silence windows; keep direct silence at its normal watch. | `signalfish_fallback.gd` | The direct-receipt case, `make gate`, focused 4.3/4.7.2 plain and silent rooms. |
+| 7 | Capture the restored routes before the lobby pause; allow one non-muted re-arm bound to the first relay window. | `online_mesh_suspension.cjs`, `.py` | Hosted Nightly 48957148795; all suspension controls still reject their named mutations. |
 
 ## Prune Ledger
 
@@ -46,8 +52,8 @@
   original failure.
 - Fixed at source: the claim that the production cannot meet the all-page
   requirement; the watch arming was the cause.
-- Added: the all-peer fake-clock case, the wait boundary test and the
-  `short_wait` control. No new script.
+- Added: the all-peer fake-clock case, the sustained-relay return case, the
+  wait boundary test and the `short_wait` control. No new script.
 - Retired: the per-page route rule and the direct-input fallback in the witness.
 - Budget: one retrospective file, one corrected knowledge row and one guide
   paragraph.
@@ -63,7 +69,8 @@
 
 ## Outcome
 
-- Hosted Nightly <run> on <sha>: <result>.
-- #743 tracks the production fix; #739 closes only after the hosted 4.3 and
-  4.7.2 all-page receipts pass.
+- Hosted Nightly 48957148795 on `a869e10f`: all four chromium-firefox and
+  Firefox mixed rooms pass (4.3 and 4.7.2, plain and silent). Gate
+  48955604618 passes.
+- #739 closes with the all-page receipts; #743 tracks the fix.
 - Retro: findings-acted.
