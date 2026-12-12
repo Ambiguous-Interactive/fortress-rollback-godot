@@ -58,6 +58,7 @@ var _activity: int = 0
 var _sent: int = 0
 var _unavailable_since: Dictionary = { }
 var _relay_peers: Dictionary = { }
+var _relay_since: Dictionary = { }
 var _ready_since: Dictionary = { }
 var _direct_since: Dictionary = { }
 var _direct_proof_us: Dictionary = { }
@@ -404,6 +405,8 @@ func _has_pending(uuid: String) -> bool:
 
 
 func _activate_relay(uuid: String, _trigger: String, _readiness: int = -1) -> void:
+	if not _relay_peers.has(uuid):
+		_relay_since[uuid] = _last_now
 	_relay_peers[uuid] = true
 
 
@@ -468,9 +471,12 @@ func _observe_readiness(now_us: int) -> void:
 			ready = { "since": now_us, "channel": channel }
 			_ready_since[uuid] = ready
 		var fresh: bool = not needs_proof or now_us - silent.confirmed_at < _options.direct_silence_us
-		if fresh and now_us - int(ready.since) >= _options.restore_after_us and not _relay.has_pending_for(uuid):
+		var relay_quiet: bool = now_us - _relay.last_received_us(uuid) >= _options.direct_silence_us
+		var relay_held: bool = now_us - int(_relay_since.get(uuid, now_us)) >= _options.direct_silence_us * 3
+		if fresh and now_us - int(ready.since) >= _options.restore_after_us and not _relay.has_pending_for(uuid) and (relay_quiet or relay_held):
 			_direct_proof_us[uuid] = now_us
 			_relay_peers.erase(uuid)
+			_relay_since.erase(uuid)
 			_unavailable_since.erase(uuid)
 			_ready_since.erase(uuid)
 			_silent_channels.erase(uuid)

@@ -344,14 +344,16 @@ func _live_replan(context: RefCounted, initial_plan: String) -> void:
 	var helper: RefCounted = Example.new()
 	var rooms: Array[Dictionary] = [_room(context, 0, initial_plan), _room(context, 1, initial_plan)]
 	var phase_sends: Array[PackedInt32Array] = [PackedInt32Array([0, 0]), PackedInt32Array([0, 0])]
-	for turn: int in 235:
-		var phase: int = int(turn / 75.0)
+	var plan_phase: int = 0
+	for turn: int in 340:
+		if turn in [75, 220, 300]:
+			plan_phase += 1
 		for index: int in rooms.size():
 			var room: Dictionary = rooms[index]
 			var game: Match = room.driver
-			if turn in [75, 150, 225]:
-				context.equal(game.peer.status().confirmed_frame >= turn - 12, true, "original inputs confirm in phase %d" % (phase - 1))
-				_replan(room, index, phase, phase == 1)
+			if turn in [75, 220, 300]:
+				context.equal(game.peer.status().confirmed_frame >= turn - 12, true, "original inputs confirm in phase %d" % (plan_phase - 1))
+				_replan(room, index, plan_phase, plan_phase == 1)
 			if turn == 76 and room.lobby.state != "playing":
 				context.equal(room.lobby.state, "playing", "a valid mesh plan supersedes the initial relay fallback")
 				for entry: Dictionary in rooms:
@@ -363,8 +365,9 @@ func _live_replan(context: RefCounted, initial_plan: String) -> void:
 				room.client.busy = turn == 73
 			room.lobby.tick(turn * 16667, BUTTONS[index])
 			if turn < 150:
-				phase_sends[phase][index] += room.client.sent.size()
-			if turn == 150:
+				phase_sends[plan_phase][index] += room.client.sent.size()
+			# Direct restoration waits for a quiet relay window or the three-window hold.
+			if turn == 219:
 				context.equal(not room.transport.direct_sends.is_empty(), true, "fresh mesh carried live input after relay drained")
 				room.transport.direct_sends.clear()
 		helper._deliver(rooms)
@@ -395,7 +398,7 @@ func _live_replan(context: RefCounted, initial_plan: String) -> void:
 			context.equal(game.adapter.status().lifetime_revision, revision, "exact repeat uses no generation history")
 			_replan(room, index, 64, false)
 			context.equal(game.adapter.status().route, "restart_required", "the next generation cannot evict an older fence")
-		room.lobby.tick(235 * 16667, BUTTONS[index])
+		room.lobby.tick(340 * 16667, BUTTONS[index])
 		context.equal(room.lobby.state, "failed", "refused generations retire the old match")
 		context.equal(game.peer.status().current_frame, frontier, "a refused plan cannot advance gameplay")
 		room.lobby.disconnect_room()

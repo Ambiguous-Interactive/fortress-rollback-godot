@@ -233,9 +233,11 @@ the latest receipt. Continuous relay traffic otherwise keeps the return clock
 fresh and the paused page never activates its own relay route.
 
 A page that receives relay gameplay for a peer also arms the return route for
-that peer while direct packets still arrive. The route holds for three
-direct-silence windows after promotion, so a peer that is still draining relay
-cannot toggle it back on. Actual direct silence still overrides the hold.
+that peer while direct packets still arrive. Direct restoration waits for the
+peer's relay output to be quiet for one silence window, or for the route to
+have been active for three windows. The route then holds for three more windows
+after promotion, so a peer that is still draining relay cannot toggle it back
+on. Actual direct silence still overrides the hold.
 
 A receive overflow, peer failure or terminal direct SDK error is terminal.
 Configuration rejects an already failed direct adapter, even if its unsent queue was reclaimed.
