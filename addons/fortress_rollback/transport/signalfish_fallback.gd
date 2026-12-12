@@ -650,7 +650,7 @@ func _wait_for_receive(uuid: String, now_us: int) -> bool:
 ## A fresh promotion suppresses reciprocal re-activation while the peer drains its relay.
 func _relay_return_open(uuid: String, now_us: int) -> bool:
 	var proof: int = _direct_proof_us.get(uuid, -1)
-	return proof < 0 or now_us - proof >= _options.direct_silence_us * 3
+	return proof < 0 or now_us - proof >= _options.direct_silence_us * 4
 
 
 ## True when a peer's recent relay traffic needs the return route before a second silence window.
