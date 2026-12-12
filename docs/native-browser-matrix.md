@@ -202,10 +202,11 @@ Chromium and WebKit, or Firefox and WebKit, in slot order.
 During loss, each affected pair exchanged addressed relay inputs while the
 healthy links stayed direct. Each replacement channel carried direct inputs
 both ways, used fresh reciprocal ICE credentials, and the old channel and
-connection closed. In both overlap rooms, seats 0 and 1 recovered on attempt 2
-after the first Offer was dropped; seats 2 and 3 recovered on attempt 1. The
-archive replay matched the original inputs and equal canonical state through
-restoration. All seats issued a successful Leave with zero departure errors.
+connection closed. In all four overlap rooms, seats 0 and 1 recovered on
+attempt 2 after the first Offer was dropped; seats 2 and 3 recovered on
+attempt 1. The archive replay matched the original inputs and equal canonical
+state through restoration. All seats issued a successful Leave with zero
+departure errors.
 
 The WebKit overlap rooms reported send-during-close warnings on the injected
 old channels: three on Chromium/WebKit 4.3, four on Firefox/WebKit 4.3, two on
