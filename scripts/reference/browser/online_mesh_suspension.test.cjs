@@ -14,10 +14,11 @@ const before = [
 ];
 
 function fakePage(index, { reject = false } = {}) {
-  const calls = { waits: [], arm: null };
+  const calls = { waits: [], arm: null, evaluates: [] };
   return {
     calls,
     async evaluate(run, argument) {
+      calls.evaluates.push(run.name);
       if (run.name === 'armMeshSuspension') {
         calls.arm = argument;
         return undefined;
@@ -77,6 +78,12 @@ test('the witness waits on the slowest measured page and returns every relay sam
   assert.equal(result.restored[3], 3);
   assert.deepEqual(result.confirmation_wait, { timeout_ms: expected, suspension_gap_us: 2_222_900,
     pages: before.map(peer => ({ confirmed: 40, confirmationGapUs: peer.scheduling.confirmation_max_gap_us })) });
+});
+
+test('the final route sample is captured with the wait that accepted it', async () => {
+  const { pages } = await observe();
+  assert.ok(pages.every(page => page.calls.evaluates.includes('sampleAfter')),
+    'the after sample must come from the freeze captured in the final wait');
 });
 
 test('the silent role arms the first page with its partner slot', async () => {

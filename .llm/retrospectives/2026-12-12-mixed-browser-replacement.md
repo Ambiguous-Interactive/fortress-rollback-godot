@@ -5,16 +5,20 @@
 - Scope: issue #75 and the native browser matrix. The slice adds the
   Chromium/Firefox four-seat `mesh-recovery:4` and
   `mesh-recovery-overlap:4` receipts on both Godot pins, the replay checks
-  for the archived replacement records, and the updated remaining-acceptance
-  list. Files: `docs/native-browser-matrix.md`,
-  `.llm/knowledge/harness-tooling.md`, this artifact.
+  for the archived replacement records, the updated remaining-acceptance
+  list, and the four-seat suspension route-sample fix that the grouped
+  qualification exposed. Files: `docs/native-browser-matrix.md`,
+  `.llm/knowledge/harness-tooling.md`,
+  `scripts/reference/browser/online_mesh_suspension.cjs`,
+  `scripts/reference/browser/online_mesh_suspension.test.cjs`, this artifact.
 - Trigger: external-knowledge and qualification work: four hosted browser
-  rooms, an archive audit, and mutation controls.
+  rooms, an archive audit, mutation controls, and two grouped matrix
+  failures on the same four-seat room.
 - Evidence base: runs 48995578797 and 48995593347 at
   `faf41f60fd5f944cf3db0175b60d8d7c8b93f610`; four ZIP digest checks;
   `assertRecoveredRoom` and `compareHistory` replays at 103, 90, 220 and 210
-  confirmed frames; ten named mutation controls; `make lint-source` and
-  `make lint-llm`.
+  confirmed frames; ten named mutation controls; grouped candidates
+  c8da1eb4, a42ab4d2 and c96d43f7; `make lint-source` and `make lint-llm`.
 
 ## Findings
 
@@ -26,6 +30,7 @@
 | 4 | A mixed-profile receipt must have its alternating browser names and pinned versions checked; a matching profile string alone does not prove the seat composition. | technique | `native_online_probe.py` `validate_cell` checks `browser_pair[index % len]`; the receipts show Chromium 156.0.8078.4 and Firefox 157.0 alternating. |
 | 5 | The historical matrix table is frozen through run 46774423880. New receipts belong in profile sections and the remaining-acceptance list; changing a historical row would claim a receipt this run does not contain. | rule | The table header and the new [mixed section](../../docs/native-browser-matrix.md#four-seat-chromiumfirefox-replacement-and-overlap). |
 | 6 | The four seat pages, the local STUN fixture and the pinned server fit the 70-minute job; each dispatch finished in under ten minutes. A branch dispatch is a practical candidate-bound qualification, not only a Nightly step. | fact | `run_duration_ms` 524000 (8:44) and 581000 (9:41); both jobs and the room step `success`. |
+| 7 | The four-seat silent room sampled its restored route in a second read after the wait that accepted the room. A new direct-silence watch could re-arm relay between the accepted wait and the sample, so the verifier rejected a route the accepted snapshot never had. | technique | Grouped candidate c96d43f7 failed `SignalFish relay and Chromium WebRTC 4.3 online` with `after slot 2: relay_peers=[1] expected=[]`; the same job passed in c8da1eb4 and in main's merge group 48959262410. Candidate a42ab4d2 failed the job earlier with a before-sample warmup history, which is a separate timing failure. The route now comes from `freezeAfter`, captured inside the final wait. |
 
 ## Actions Taken
 
@@ -34,6 +39,7 @@
 | 1 | Record the four Chromium/Firefox cells with archive, addon and frame counts. | `docs/native-browser-matrix.md` | ZIP digest checks and receipt audit. |
 | 2 | Extend the replay snippet and the knowledge row with the archived replacement-record checks and mixed composition. | `docs/native-browser-matrix.md`, `.llm/knowledge/harness-tooling.md` | Ten mutation controls fail for their named reasons; clean replays pass. |
 | 3 | Replace the stale remaining-acceptance sentence with the remaining Chromium/WebKit and Firefox/WebKit gaps. | `docs/native-browser-matrix.md` | `make lint-source`; `make lint-llm`. |
+| 4 | Capture the restored route with the final wait and test the sample seam. | `scripts/reference/browser/online_mesh_suspension.cjs`, `online_mesh_suspension.test.cjs` | The new test fails on the previous sample path and passes now; the hosted room remains the qualifier. |
 
 ## Prune Ledger
 
