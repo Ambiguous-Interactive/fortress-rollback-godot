@@ -63,13 +63,15 @@ def _validate_clock(rows, events):
 
 def _relay_interval(events, muted, required):
     active_states = [event['active'] for event in events]
-    valid_states = ([True],) if muted else ([True, False],) if required else ([], [True, False])
+    # A non-muted pair may briefly re-arm while the peer drains its relay output; the final
+    # state must still be direct. The muted one-way pair must remain active through promotion.
+    valid_states = ([True],) if muted else ([True, False], [True, False, True, False]) if required else ([], [True, False], [True, False, True, False])
     require(all(type(event['order']) is int and type(event['active']) is bool for event in events)
-            and active_states in valid_states and (len(events) < 2 or events[0]['order'] < events[1]['order']),
+            and active_states in valid_states and all(events[index]['order'] < events[index + 1]['order'] for index in range(len(events) - 1)),
             'suspended link did not stay on its expected route after first fallback')
     if not events:
         return None
-    exit_ = events[1] if len(events) == 2 else None
+    exit_ = events[1] if len(events) >= 2 else None
     return events[0]['order'], exit_['order'] if exit_ else float('inf'), exit_['at_us'] if exit_ else None
 
 
@@ -255,8 +257,9 @@ def check_suspension_controls(result, *, silent):
 
     def stale_promotion(sample):
         rows, transitions = recovery_trace(sample)
-        promotion = transitions[-1]
-        promotion['at_us'] += WIDE_MESH_SILENCE_US
+        promotion = transitions[1]
+        for event in transitions[1:]:
+            event['at_us'] += WIDE_MESH_SILENCE_US
         for row in rows:
             if row['order'] > promotion['order']:
                 row['at_us'] += WIDE_MESH_SILENCE_US
