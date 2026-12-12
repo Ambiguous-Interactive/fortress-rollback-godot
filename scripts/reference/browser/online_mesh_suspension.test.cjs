@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const {
-  SUSPENSION_WAIT_CAP_MS, observeMeshSuspension, suspensionWaitMs,
+  installRouteCapture, SUSPENSION_WAIT_CAP_MS, observeMeshSuspension, suspensionWaitMs,
 } = require('./online_mesh_suspension.cjs');
 
 const gap = value => ({ confirmation_max_gap_us: value });
@@ -19,20 +19,25 @@ function fakePage(index, { reject = false } = {}) {
     calls,
     async evaluate(run, argument) {
       calls.evaluates.push(run.name);
+      if (run.name === 'installRouteCapture') {
+        global.window = {};
+        run();
+        calls.capture = global.window.fortressRouteCapture;
+        return undefined;
+      }
       if (run.name === 'armMeshSuspension') {
         calls.arm = argument;
         return undefined;
       }
       if (run.name === 'sampleAfter') {
+        global.window = { fortressRouteCapture: calls.capture };
+        const capture = calls.capture;
         const frozen = { slot: index, mesh_observation: { relay_peers: [] } };
+        capture.freeze(() => frozen);
         const live = { slot: index, mesh_observation: { relay_peers: ['later'] } };
-        global.window = { fortressWideMesh: { sample: () => live, suspension: { sampleAfter: () => frozen } } };
-        try {
-          calls.sample = run();
-          return calls.sample;
-        } finally {
-          delete global.window;
-        }
+        global.window.fortressWideMesh = { sample: () => live, suspension: { sampleAfter: () => capture.read() } };
+        calls.sample = run();
+        return calls.sample;
       }
       return index;
     },
@@ -89,6 +94,21 @@ test('the witness waits on the slowest measured page and returns every relay sam
   assert.equal(result.restored[3], 3);
   assert.deepEqual(result.confirmation_wait, { timeout_ms: expected, suspension_gap_us: 2_222_900,
     pages: before.map(peer => ({ confirmed: 40, confirmationGapUs: peer.scheduling.confirmation_max_gap_us })) });
+});
+
+test('the capture returns the accepted route after a later live change', () => {
+  global.window = {};
+  installRouteCapture();
+  const capture = global.window.fortressRouteCapture;
+  assert.throws(() => capture.read(), /suspension route sample is missing/);
+  const accepted = { route: 'direct' };
+  assert.deepEqual(capture.freeze(() => accepted), accepted);
+  const live = { route: 'relay' };
+  assert.deepEqual(capture.read(), accepted, 'a later live route must not replace the accepted one');
+  capture.reset();
+  assert.throws(() => capture.read(), /suspension route sample is missing/);
+  assert.deepEqual(capture.freeze(() => live), live, 'a reset capture takes the new accepted route');
+  delete global.window;
 });
 
 test('the final route sample is captured with the wait that accepted it', async () => {

@@ -16,6 +16,25 @@ function suspensionWaitMs({ suspensionGapUs = 0, confirmationGapUs = 0 } = {}) {
     Math.max(SUSPENSION_WAIT_FLOOR_MS, Math.ceil(SUSPENSION_CONFIRMATIONS * (pauseUs + pageUs) / 1000)));
 }
 
+// Value: protects the accepted route from a later silence watch; fails_when=the
+// sample is read live after the accepting wait or a missing capture is accepted.
+function installRouteCapture() {
+  let frozen = null;
+  window.fortressRouteCapture = {
+    freeze(sample) {
+      frozen ??= sample();
+      return frozen;
+    },
+    read() {
+      if (frozen === null) throw new Error('suspension route sample is missing');
+      return frozen;
+    },
+    reset() {
+      frozen = null;
+    },
+  };
+}
+
 function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confirmations }) {
   const probe = window.fortressWideMesh;
   const relay = window.fortressRelayReconnect;
@@ -40,7 +59,6 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confir
   let why = { };
   let fence = -1;
   let frozenAfter = null;
-  let frozenSample = null;
   const relayInputs = new Map();
   const directInputs = new Map();
   const retain = (inventory, key, row, first, last) => {
@@ -135,17 +153,14 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confir
     // sample can retain only newer packets that no longer cover the same snapshot.
     freezeAfter: () => {
       frozenAfter ??= { direct: inputEvidence(directInputs, lastSnapshot()).receipts, relay: inputEvidence(relayInputs, lastSnapshot()).receipts };
-      frozenSample ??= window.fortressWideMesh.sample();
+      window.fortressRouteCapture.freeze(() => window.fortressWideMesh.sample());
       return frozenAfter;
     },
-    sampleAfter: () => {
-      if (frozenSample === null) throw new Error('suspension route sample is missing');
-      return frozenSample;
-    },
+    sampleAfter: () => window.fortressRouteCapture.read(),
     markPromotion: () => {
       fence = publication.confirmed;
       frozenAfter = null;
-      frozenSample = null;
+      window.fortressRouteCapture.reset();
       relayInputs.clear();
       directInputs.clear();
       return fence;
@@ -157,6 +172,7 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
   const affected = index => index === 0 ? [1, 2, 3] : [0];
   const relayByPage = index => silent && index < 2 ? [before[1 - index].uuid] : [];
   const all = action => Promise.all(pages.map(action));
+  await all(page => page.evaluate(installRouteCapture));
   await all((page, index) => page.evaluate(armMeshSuspension, {
     roster: before.filter((_, remote) => remote !== index).map(({ slot, uuid }) => ({ slot, uuid })),
     affected: affected(index).map(remote => ({ slot: before[remote].slot, uuid: before[remote].uuid })),
@@ -223,4 +239,4 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
     confirmation_wait: { timeout_ms: timeout, suspension_gap_us: suspensionGapUs, pages: observations } };
 }
 
-module.exports = { observeMeshSuspension, suspensionWaitMs, SUSPENSION_CONFIRMATIONS, SUSPENSION_WAIT_CAP_MS };
+module.exports = { installRouteCapture, observeMeshSuspension, suspensionWaitMs, SUSPENSION_CONFIRMATIONS, SUSPENSION_WAIT_CAP_MS };
