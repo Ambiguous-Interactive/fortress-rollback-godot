@@ -106,7 +106,7 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confir
     const peer = peers.get(channel);
     if (!peer || packet[7] !== 0 || !((packet[6] === 5 && packet.length === 62) || (packet[6] === 6 && packet.length === 60))) return;
     const rows = controls[peer.slot];
-    if (rows.length >= 192) throw new Error('suspension control packet inventory exhausted');
+    if (rows.length >= 1024) throw new Error('suspension control packet inventory exhausted');
     rows.push({ ...stamp(), direction, wire: hex(packet) });
   };
   for (const { slot } of affected) {
