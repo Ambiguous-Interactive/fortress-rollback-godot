@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const {
-  installRouteCapture, SUSPENSION_WAIT_CAP_MS, observeMeshSuspension, suspensionWaitMs,
+  SUSPENSION_WAIT_CAP_MS, observeMeshSuspension, suspensionWaitMs, waitForConfirmedRestoredRoute,
 } = require('./online_mesh_suspension.cjs');
 
 const gap = value => ({ confirmation_max_gap_us: value });
@@ -14,30 +14,13 @@ const before = [
 ];
 
 function fakePage(index, { reject = false } = {}) {
-  const calls = { waits: [], arm: null, evaluates: [], sample: null };
+  const calls = { index, waits: [], arm: null };
   return {
     calls,
     async evaluate(run, argument) {
-      calls.evaluates.push(run.name);
-      if (run.name === 'installRouteCapture') {
-        global.window = {};
-        run();
-        calls.capture = global.window.fortressRouteCapture;
-        return undefined;
-      }
       if (run.name === 'armMeshSuspension') {
         calls.arm = argument;
         return undefined;
-      }
-      if (run.name === 'sampleAfter') {
-        global.window = { fortressRouteCapture: calls.capture };
-        const capture = calls.capture;
-        const frozen = { slot: index, mesh_observation: { relay_peers: [] } };
-        capture.freeze(() => frozen);
-        const live = { slot: index, mesh_observation: { relay_peers: ['later'] } };
-        global.window.fortressWideMesh = { sample: () => live, suspension: { sampleAfter: () => capture.read() } };
-        calls.sample = run();
-        return calls.sample;
       }
       return index;
     },
@@ -62,7 +45,10 @@ async function observe({ silent = false, overrides = {} } = {}) {
   const result = await observeMeshSuspension({
     pages,
     before,
-    wait: async () => {},
+    wait: async page => ({
+      jsonValue: async () => ({ slot: page.calls.index, mesh_observation: { relay_peers: [] } }),
+      dispose: async () => {},
+    }),
     suspend: async () => ({ label: 'wide-mesh-star', peers: [{ frame_before: 44, gap_us: 2_222_900 }] }),
     silent,
     inputBoundary: 40,
@@ -96,32 +82,29 @@ test('the witness waits on the slowest measured page and returns every relay sam
     pages: before.map(peer => ({ confirmed: 40, confirmationGapUs: peer.scheduling.confirmation_max_gap_us })) });
 });
 
-test('the capture returns the accepted route after a later live change', () => {
-  global.window = {};
-  installRouteCapture();
-  const capture = global.window.fortressRouteCapture;
-  assert.throws(() => capture.read(), /suspension route sample is missing/);
-  const accepted = { route: 'direct' };
-  assert.deepEqual(capture.freeze(() => accepted), accepted);
-  const live = { route: 'relay' };
-  assert.deepEqual(capture.read(), accepted, 'a later live route must not replace the accepted one');
-  capture.reset();
-  assert.throws(() => capture.read(), /suspension route sample is missing/);
-  assert.deepEqual(capture.freeze(() => live), live, 'a reset capture takes the new accepted route');
+test('the accepting predicate returns the route it froze, not a later live route', () => {
+  const accepted = { slot: 0, mesh_observation: { relay_peers: [] } };
+  const later = { slot: 0, mesh_observation: { relay_peers: ['later'] } };
+  let live = accepted;
+  let freezeCalls = 0;
+  let sampleCalls = 0;
+  global.window = {
+    fortressOnline: { state: 'playing', confirmed: 50, host_now_us: 2000, mesh_observation: { relay_peers: [] } },
+    fortressWideMesh: {
+      sample: () => { sampleCalls += 1; return live; },
+      suspension: { after: () => ({ direct: { 1: {} }, relay: {} }), freezeAfter: () => { freezeCalls += 1; } },
+    },
+  };
+  const expected = { frontier: 50, relay: [], hostTime: 0, direct: [1] };
+  const result = waitForConfirmedRestoredRoute(expected);
+  assert.equal(result, accepted);
+  assert.equal(freezeCalls, 1, 'the accepting predicate freezes the input receipts');
+  assert.equal(sampleCalls, 1, 'the predicate samples the accepted route once');
+  live = later;
+  assert.equal(result, accepted, 'a later live route must not replace the accepted sample');
+  assert.equal(waitForConfirmedRestoredRoute({ ...expected, frontier: 51 }), null,
+    'a not-ready predicate must not return a route');
   delete global.window;
-});
-
-test('the final route sample is captured with the wait that accepted it', async () => {
-  const { pages, result } = await observe();
-  assert.ok(pages.every(page => page.calls.evaluates.includes('sampleAfter')),
-    'the after sample must come from the freeze captured in the final wait');
-  for (const [index, page] of pages.entries()) {
-    const captured = { slot: index, mesh_observation: { relay_peers: [] } };
-    assert.deepEqual(page.calls.sample, captured, 'the witness must read the captured route');
-    assert.deepEqual(result.after[index], captured);
-    assert.notDeepEqual(result.after[index], { slot: index, mesh_observation: { relay_peers: ['later'] } },
-      'a later live route must not replace the captured route');
-  }
 });
 
 test('the silent role arms the first page with its partner slot', async () => {
@@ -136,7 +119,10 @@ test('a room that never confirms relay gameplay still fails at the measured boun
   const failure = await observeMeshSuspension({
     pages,
     before,
-    wait: async () => {},
+    wait: async page => ({
+      jsonValue: async () => ({ slot: page.calls.index, mesh_observation: { relay_peers: [] } }),
+      dispose: async () => {},
+    }),
     suspend: async () => ({ label: 'wide-mesh-star', peers: [{ frame_before: 44, gap_us: 2_222_900 }] }),
     silent: false,
     inputBoundary: 40,
