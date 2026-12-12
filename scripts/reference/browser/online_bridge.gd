@@ -670,8 +670,6 @@ func _process(_delta: float) -> void:
 			"sampled_queue_peaks": lobby.mesh_queue_samples,
 			"predicted_inputs": observed.predicted_inputs if observed != null else { },
 		}
-		if bool(JavaScriptBridge.eval("Boolean(window.fortressWideMesh?.recordDebug)")):
-			result["mesh_observation"]["fallback_debug"] = lobby.game_match.fallback.debug_state()
 	var observed_relay: ObservedRelay = lobby.game_match.relay as ObservedRelay
 	if observed_relay != null and not lobby.turn_mesh:
 		result["mesh_repair_acceptance"] = observed_relay.repair

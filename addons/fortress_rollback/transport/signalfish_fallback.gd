@@ -411,47 +411,6 @@ func _activate_relay(uuid: String, _trigger: String, _readiness: int = -1) -> vo
 
 
 ## Detach the coordinator before releasing its transport objects.
-## Reference-witness state: per-peer clocks, channels and send readiness.
-func debug_state() -> Dictionary:
-	var peers: Dictionary = { }
-	var now_us: int = _last_now
-	for uuid: String in _membership.roster():
-		if uuid == _membership.local_uuid():
-			continue
-		var silent: SilentRoute = _silent_channels.get(uuid)
-		var watch: Dictionary = _direct_since.get(uuid, { })
-		var ready: Dictionary = _ready_since.get(uuid, { })
-		var direct_last: int = _direct.last_received_us(uuid)
-		var relay_last: int = _relay.last_received_us(uuid)
-		peers[uuid] = {
-			"relay": _relay_peers.has(uuid),
-			"direct_last": direct_last,
-			"relay_last": relay_last,
-			"direct_channel": _direct.channel_instance_id(uuid),
-			"sent_channel": _direct.sent_channel_instance_id(uuid),
-			"send_readiness": _direct.send_readiness(_membership.identity(uuid), _packet_limit),
-			"watch_since": int(watch.get("since", -1)),
-			"watch_channel": int(watch.get("channel", 0)),
-			"ready_since": int(ready.get("since", -1)),
-			"ready_channel": int(ready.get("channel", 0)),
-			"silent_channel": silent.channel if silent != null else 0,
-			"silent_confirmed": silent.confirmed_at if silent != null else -1,
-			"proof": int(_direct_proof_us.get(uuid, -1)),
-			"unavailable_since": int(_unavailable_since.get(uuid, -1)),
-			"relay_pending": _relay.has_pending_for(uuid),
-			"direct_age": now_us - direct_last if direct_last >= 0 else -1,
-			"relay_age": now_us - relay_last if relay_last >= 0 else -1,
-		}
-	return {
-		"now": now_us,
-		"peers": peers,
-		"pending": _pending.size(),
-		"direct_pending": _direct.status().pending_packets if _direct != null else -1,
-		"relay_pending": _relay.status().pending_packets if _relay != null else -1,
-		"route": _adapter.status().route if _adapter != null else "",
-	}
-
-
 func detach() -> void:
 	if _busy:
 		_detach_requested = true
