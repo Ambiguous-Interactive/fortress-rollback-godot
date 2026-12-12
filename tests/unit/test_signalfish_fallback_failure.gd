@@ -297,8 +297,8 @@ func _relay_return_direct_receipts(context: RefCounted) -> void:
 	fallback.poll(11)
 	context.equal(fallback.status().relay_peers, [M.V], "relay gameplay arms the return route despite fresh direct receipts")
 	fallback._direct_proof_us[M.V] = 11
-	context.equal(fallback._relay_return_open(M.V, 90), false, "a fresh promotion holds reciprocal re-activation")
-	context.equal(fallback._relay_return_open(M.V, 91), true, "the reciprocal hold expires")
+	context.equal(fallback._relay_return_open(M.V, 70), false, "a fresh promotion holds reciprocal re-activation")
+	context.equal(fallback._relay_return_open(M.V, 71), true, "the reciprocal hold expires")
 	U.new().destroy(fixture)
 
 
