@@ -162,9 +162,10 @@ connection closed. In the overlap room, seats 0 and 1 recovered on attempt 2
 after the first Offer was dropped; seats 2 and 3 recovered on attempt 1.
 The archive replay matched the original inputs and equal canonical state
 through restoration. All seats issued a successful Leave with zero close
-errors. The replay rejected controls for a reused ICE credential, an open old
-connection, a changed snapshot, a missing Leave, the wrong replacement pair
-and a restored peer left on relay.
+errors. The replay rejected controls for a reused ICE credential,
+non-reciprocal credentials, an open old connection, a changed snapshot, a
+missing Leave, a close error, the wrong replacement pair and a restored or
+final peer left on relay.
 
 ```bash
 for cell in mesh-recovery:4 mesh-recovery-overlap:4; do
@@ -434,8 +435,8 @@ unzip -p "$zip" "native-online/$log" | node -e '
   const { readFileSync } = require("node:fs");
   const { compareHistory } = require("./scripts/reference/browser/native_online.cjs");
   const { assertRecoveredRoom } = require("./scripts/reference/browser/native_recovery.cjs");
-  const { direct, afterClose, restored, peers, recoveryEvidence, compared_frames, route, players } =
-    JSON.parse(readFileSync(0, "utf8"));
+  const { direct, afterClose, restored, peers, recoveryEvidence, compared_frames, route, players,
+    closeErrors, departureCommands } = JSON.parse(readFileSync(0, "utf8"));
   const cell = process.argv[1];
   assert.equal(route + ":" + players, cell);
   if (cell === "mesh-recovery:4" || cell === "mesh-recovery-overlap:4") {
@@ -459,11 +460,19 @@ unzip -p "$zip" "native-online/$log" | node -e '
         assert.notEqual(link.local, prior[offset].local, "replacement uses a fresh local ICE credential");
         assert.notEqual(link.remote, prior[offset].remote, "replacement uses a fresh remote ICE credential");
         assert.ok(link.inputsSent > 0 && link.inputsReceived > 0, "direct input flows both ways on the replacement");
-        assert.ok(peers[index].wire.sctp.find(record => record.index === prior[offset].index)?.connectionClosed,
-          "the old channel and connection retire");
+        const retired = peers[index].wire.sctp.find(record => record.index === prior[offset].index);
+        assert.ok(retired?.closed && retired.connectionClosed, "the old channel and connection retire");
       }
+      const [left, right] = replacement;
+      assert.equal(left.local, right.remote, "the replacement pair has reciprocal credentials");
+      assert.equal(left.remote, right.local, "the replacement pair has reciprocal credentials");
     }
     for (const peer of restored) assert.deepEqual(peer.relay_peers, [], "the restored room is fully direct");
+    for (const peer of peers) assert.deepEqual(peer.relay_peers, [], "the final room is fully direct");
+    assert.deepEqual(closeErrors, []);
+    assert.deepEqual(departureCommands.map(({ index }) => index).sort((a, b) => a - b), [0, 1, 2, 3], "one Leave per seat");
+    assert.ok(departureCommands.every(({ published }) => published.code === 0 && published.state === "offline"),
+      "every Leave succeeded");
     assertRecoveredRoom(direct, restored, peers, recoveryEvidence);
   }
   compareHistory(peers, compared_frames);
@@ -484,7 +493,7 @@ unzip -p "$zip" "native-online/$log" | node -e '
   The [four Firefox rooms](#four-seat-direct-link-replacement) and the
   [four Chromium/Firefox rooms](#four-seat-chromiumfirefox-replacement-and-overlap)
   cover their replacement and overlap cells. Chromium/WebKit and
-  Firefox/WebKit overlap, and other mixed rooms, remain open.
+  Firefox/WebKit overlap remain open.
 - [#38](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38)
   owns suspension, server restart and room-incarnation outcomes outside those
   four room modes. The
