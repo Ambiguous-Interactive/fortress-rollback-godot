@@ -175,6 +175,58 @@ for cell in mesh-recovery:4 mesh-recovery-overlap:4; do
 done
 ```
 
+### Four-seat Chromium/WebKit and Firefox/WebKit replacement and overlap
+
+Both profiles ran at checkout `02ea8f94249dea61a5a4a65999d495085237b45f` on
+Godot 4.3 and 4.7.2. The rooms used Chromium 156.0.8078.4, Firefox 157.0,
+Playwright WebKit 27.2, Playwright 1.64.1 and stock SignalFish
+`fc75b0e0622a39d5b1536aae5729b969c18d53ce` on default timing. All eight
+playable room steps concluded `success`.
+
+| Profile | Room | Godot | Web archive | Addon SHA-256 | Confirmed frames |
+| --- | --- | --- | --- | --- | ---: |
+| Chromium / WebKit | `mesh-recovery:4` | 4.3 | [16644255770](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49037236228/artifacts/16644255770) | `ba4dd899fba7925caf3f39c4c0e5c580698938001dcb6211fdaee14b912a4f1f` | 94 |
+| Chromium / WebKit | `mesh-recovery:4` | 4.7.2 | [16643379994](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49037236228/artifacts/16643379994) | `d48fb1351fb3ebebe1b27c57a92e77a96368d5c9c1d6e5f7f8c11f84a3c8e711` | 90 |
+| Chromium / WebKit | `mesh-recovery-overlap:4` | 4.3 | [16643294634](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49037238467/artifacts/16643294634) | `df880920844f6a5fe828fc22a1cad57421501b6eda2b73bd9840e09e2271308b` | 189 |
+| Chromium / WebKit | `mesh-recovery-overlap:4` | 4.7.2 | [16643901344](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49037238467/artifacts/16643901344) | `6300a410966fa637c4adfa2ae93507477b83986db59a4f39e888237bc2f1bb66` | 247 |
+| Firefox / WebKit | `mesh-recovery:4` | 4.3 | [16643309697](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49037240876/artifacts/16643309697) | `71f5e87061719ad11de51d318a9c0b50b8ca75a6f97924da1ed679da6c0f09b5` | 104 |
+| Firefox / WebKit | `mesh-recovery:4` | 4.7.2 | [16643138827](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49037240876/artifacts/16643138827) | `c60de1bcdad605f978e1288ff2c4dfd14c076ef84ebfbb9c4d26474b5f482b14` | 114 |
+| Firefox / WebKit | `mesh-recovery-overlap:4` | 4.3 | [16643507329](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49037243028/artifacts/16643507329) | `33315903b3af4740f7851aa8ce9717de21998581d85f8e8122d23459f36ec4af` | 230 |
+| Firefox / WebKit | `mesh-recovery-overlap:4` | 4.7.2 | [16644355082](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49037243028/artifacts/16644355082) | `c0b97e64040f1201694521601afa0797b994989b2f1dff4f3442dac2c01e0803` | 373 |
+
+The eight ZIP digests matched GitHub. Each packaged Web module
+(`9ad27d354b1eb5dc72265acadc1b747a9256789d4cad9b1bd2465c83470db77a`)
+matched the staged and exported hashes in its receipt. Seats alternated
+Chromium and WebKit, or Firefox and WebKit, in slot order.
+
+During loss, each affected pair exchanged addressed relay inputs while the
+healthy links stayed direct. Each replacement channel carried direct inputs
+both ways, used fresh reciprocal ICE credentials, and the old channel and
+connection closed. In all four overlap rooms, seats 0 and 1 recovered on
+attempt 2 after the first Offer was dropped; seats 2 and 3 recovered on
+attempt 1. The archive replay matched the original inputs and equal canonical
+state through restoration. All seats issued a successful Leave with zero
+departure errors.
+
+The WebKit overlap rooms reported send-during-close warnings on the injected
+old channels: three on Chromium/WebKit 4.3, four on Firefox/WebKit 4.3, two on
+Firefox/WebKit 4.7.2, and none on Chromium/WebKit 4.7.2. Every warning maps to
+a completed `stream-close` proof: the old channel and its single reciprocal
+counterpart report `closed` and `connectionClosed`. The archive audit accepts
+only warnings in the `physical channel close` phase with that proof, so a
+departure or teardown error still fails the room.
+
+```bash
+for profile in chromium-webkit firefox-webkit; do
+  for cell in mesh-recovery:4 mesh-recovery-overlap:4; do
+    gh workflow run gdextension-experiment.yml --ref "$candidate_ref" \
+      -f qualification="$profile" -f cell="$cell" -f relay_trace=false \
+      -f relay_receive=none -f release_controls=false
+  done
+done
+```
+
+
 ## Historical room coverage through run 46774423880
 
 The table gives completed room results from the stock SignalFish server and
@@ -498,14 +550,16 @@ unzip -p "$zip" "native-online/$log" | node -e '
   owns the same-candidate browser matrix. The release needs all configured
   profiles and room shapes on one candidate.
 - [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75)
-  owns native path restoration and mixed-path recovery, including every
-  missing four-seat replacement or overlap cell. The hosted close case
+  owns native path restoration and mixed-path recovery. The hosted close case
   checks actual link loss, relay continuation and terminal expiry. Replacement
   checks a new direct connection and overlap requires two replacements.
-  The [four Firefox rooms](#four-seat-direct-link-replacement) and the
-  [four Chromium/Firefox rooms](#four-seat-chromiumfirefox-replacement-and-overlap)
-  cover their replacement and overlap cells. Chromium/WebKit and
-  Firefox/WebKit overlap remain open.
+  The [four Firefox rooms](#four-seat-direct-link-replacement), the
+  [four Chromium/Firefox rooms](#four-seat-chromiumfirefox-replacement-and-overlap),
+  and the
+  [eight Chromium/WebKit and Firefox/WebKit rooms](#four-seat-chromiumwebkit-and-firefoxwebkit-replacement-and-overlap)
+  complete the four-seat replacement and overlap matrix. #75 continues to own
+  live relay congestion, asymmetric routes under sustained load, and terminal
+  SDK room/incarnation changes with #38.
 - [#38](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38)
   owns suspension, server restart and room-incarnation outcomes outside those
   four room modes. The
