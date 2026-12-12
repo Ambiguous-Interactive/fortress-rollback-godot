@@ -501,14 +501,6 @@ func _queue_relay_or_probe(uuid: String, packet: Peer.Packet, readiness: int, no
 			silent.report_on_relay = true
 		elif not Codec.quality_token(packet.bytes, Protocol.Kind.QUALITY_REPLY).is_empty():
 			probes.append(packet)
-		elif (
-			packet.bytes.size() > 6 and packet.bytes[6] == Protocol.Kind.INPUT \
-					and silent.confirmed_at >= 0
-			and now_us - silent.confirmed_at < _options.direct_silence_us
-		):
-			# Warm a proven original channel with a copy before promotion. The relay packet
-			# remains authoritative; the probe is expendable and cannot block it.
-			probes.append(packet)
 	return code
 
 
@@ -522,9 +514,7 @@ func _observe_probes(now_us: int, probes: Array[Peer.Packet], sent: int) -> void
 	for index: int in sent:
 		var probe: Peer.Packet = probes[index]
 		var uuid: String = _membership.uuid_for_remote_identity(probe.to)
-		var silent: SilentRoute = _silent_channels.get(uuid)
-		if silent == null:
-			continue
+		var silent: SilentRoute = _silent_channels[uuid]
 		var report: PackedByteArray = Codec.quality_token(probe.bytes, Protocol.Kind.QUALITY_REPORT)
 		if not report.is_empty() and _direct.sent_channel_instance_id(uuid) == silent.channel:
 			silent.token = report
