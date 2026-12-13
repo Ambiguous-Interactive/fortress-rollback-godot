@@ -117,19 +117,19 @@ Every archive log hash matched its receipt. The replays matched the original
 input rows and equal canonical snapshots across seats. Plain mesh and relay
 rooms replayed 40 frames. `mesh-startup:4` replayed 40 frames,
 `mesh-close:4` 40 and 40, `mesh-recovery:4` 102 and 105, and
-`mesh-recovery-overlap:4` 374 and 259 on Godot 4.3 and 4.7.2. Each direct room
-started on a complete mesh, carried direct traffic on every channel and listed
-no relay peer. Each forced-relay room carried relay traffic, no mesh traffic
-and no WebRTC channel. The startup rooms moved the blocked pair to relay on the
-first tick after the 3000 ms grace, and the healthy pair stayed direct. The
-close rooms opened as a full direct mesh, closed one gameplay channel on seat
-0, then carried the affected pair on relay. Every seat reported native expiry
-for a remote endpoint. The replacement rooms restored the expected pairs. In
-both overlap rooms, seats 0 and 1 recovered on attempt 2 after the first Offer
-was dropped; seats 2 and 3 recovered on attempt 1. Each new channel carried
-direct input both ways with fresh reciprocal ICE credentials, and the old
-channel and connection retired. No room reported a close warning, and every
-seat issued a successful Leave.
+`mesh-recovery-overlap:4` 374 and 259 on Godot 4.3 and 4.7.2. Each plain mesh
+room (`mesh:2`, `mesh:4`, `mesh:8`) started on a complete mesh, carried direct
+traffic on every channel and listed no relay peer. Each forced-relay room
+carried relay traffic, no mesh traffic and no WebRTC channel. The startup rooms
+moved the blocked pair to relay on the first tick after the 3000 ms grace, and
+the healthy pair stayed direct. The close rooms opened as a full direct mesh,
+closed one gameplay channel on seat 0, then carried the affected pair on relay.
+Every seat reported native expiry for a remote endpoint. The replacement rooms
+restored the expected pairs. In both overlap rooms, seats 0 and 1 recovered on
+attempt 2 after the first Offer was dropped; seats 2 and 3 recovered on attempt
+1. Each new channel carried direct input both ways with fresh reciprocal ICE
+credentials, and the old channel and connection retired. No room reported a
+close warning, and every seat issued a successful Leave.
 
 ### Four-seat mesh and two-seat relay
 
