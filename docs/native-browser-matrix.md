@@ -123,13 +123,13 @@ traffic on every channel and listed no relay peer. Each forced-relay room
 carried relay traffic, no mesh traffic and no WebRTC channel. The startup rooms
 moved the blocked pair to relay on the first tick after the 3000 ms grace, and
 the healthy pair stayed direct. The close rooms opened as a full direct mesh,
-closed one gameplay channel on seat 0, then carried the affected pair on relay.
-Every seat reported native expiry for a remote endpoint. The replacement rooms
-restored the expected pairs. In both overlap rooms, seats 0 and 1 recovered on
-attempt 2 after the first Offer was dropped; seats 2 and 3 recovered on attempt
-1. Each new channel carried direct input both ways with fresh reciprocal ICE
-credentials, and the old channel and connection retired. No room reported a
-close warning, and every seat issued a successful Leave.
+closed one gameplay channel on peer index 0, then carried the affected pair on
+relay. Every seat reported native expiry for a remote endpoint. The replacement
+rooms restored the expected pairs. In both overlap rooms, peer indices 0 and 1
+recovered on attempt 2 after the first Offer was dropped; peer indices 2 and 3
+recovered on attempt 1. Each new channel carried direct input both ways with
+fresh reciprocal ICE credentials, and the old channel and connection retired.
+No room reported a close warning, and every seat issued a successful Leave.
 
 ### Four-seat mesh and two-seat relay
 
@@ -559,6 +559,9 @@ the room log. For forced relay, require positive `wire.counts.relay`, zero
 the other frozen seats' UUIDs without hyphens. Stock rooms also collect `wire.relay_trace`
 counters in the browser. For stock qualification, verify that the dispatch
 disabled tracing and the receipt has no `inputs.relay_trace_build` hash.
+The `results[].peers` array is ordered by browser peer index; `peer.slot` is
+the frozen game slot and can differ. The close and replacement instructions
+below use peer indices.
 
 For `mesh-startup:4`, verify that the two affected seats started on relay
 after crossing the 3000 ms grace period. For `mesh-close:4`, compare `direct`,

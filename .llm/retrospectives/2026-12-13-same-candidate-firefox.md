@@ -26,6 +26,7 @@
 | 4 | The docs table can be checked independently of the archive audit script. | technique | `.cache/scratch/session-753/verify-doc-rows.py` printed `verified 20 Firefox profile rows against 2 receipts` from the two ZIPs. |
 | 5 | The fixed candidate ref lets evidence land on `main` while later profiles dispatch the same code checkout. | fact | `qualify/native-candidate-7d3cd367` resolves to `7d3cd367`; every run's `head_sha` matches. |
 | 6 | The Godot 4.3 compile skip is nondeterministic: `webrtc_physical.gd` can load three times without the expected crash. A docs-only PR failed Gate 49061219610 attempt 1 on it; attempt 2 passed with no code change. | harness | Gate run 49061219610 attempts 1 and 2; `.llm/knowledge/gdscript-formatter.md` records 8/8 main and 7/8 probe crashes; issue #755. |
+| 7 | The receipt `peers` array is ordered by browser peer index; `peer.slot` is the frozen game slot and can differ. A docs claim that says "seat" without qualification can attribute a close or recovery pair to the wrong game slot. | rule | The 4.7.2 close receipt closes peer index 0 with slot 2; the overlap pairs are peer indices [0,1] and [2,3] but game slots [1,3] and [0,2]. The docs now name peer indices and the audit section defines the distinction. |
 
 ## Actions Taken
 
@@ -57,8 +58,21 @@
   browser version per receipt, verifies each log hash, and replays every room
   through the checkout's comparator and shape assertions.
 - A fresh-context adversarial review checked every new docs claim against the
-  two receipts. Findings and dispositions are recorded below once available.
-- The CI Gate and grouped qualification run provide the delivery evidence.
+  two receipts. It verified the 20 rows, hashes, frame counts, route behavior,
+  close/recovery evidence and departures. It found that "seat" was ambiguous
+  between browser peer index and frozen game slot, and that the relay-free
+  sentence could be read to include the startup and close shapes. The docs now
+  name peer indices, limit that sentence to the plain mesh rooms, and define
+  the index/slot distinction in the archive-audit section.
+- OpenAI review found the same direct-room scope and an absolute issue link.
+  Both were fixed in 77946b3e and the threads were resolved. CodeRabbit found
+  the wrapper-guard nuance; the knowledge row now requires the empty-buffer,
+  non-local UUID and absent-peer guards, and its thread is resolved. Its
+  additional comment confirmed the historical Firefox table scope needs no
+  change.
+- Gate 49061219610 attempt 1 failed only on the nondeterministic 4.3 compile
+  skip; attempt 2 passed. #755 tracks that skip. The Gate on the final head and
+  the grouped qualification run are recorded on PR #754.
 
 ## Outcome
 
