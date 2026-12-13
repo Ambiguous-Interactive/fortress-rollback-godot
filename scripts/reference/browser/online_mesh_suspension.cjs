@@ -16,6 +16,14 @@ function suspensionWaitMs({ suspensionGapUs = 0, confirmationGapUs = 0 } = {}) {
     Math.max(SUSPENSION_WAIT_FLOOR_MS, Math.ceil(SUSPENSION_CONFIRMATIONS * (pauseUs + pageUs) / 1000)));
 }
 
+// Value: protects=the canonical input history from lagging an accepted route; fails_when=the
+// room pauses before every page retained the confirmation the route accepted. Returns the
+// retained history so the accepted sample can use it as the canonical source.
+function waitForInputFrontier(expected) {
+  const inputs = window.fortressOnline.inputs;
+  return inputs.length > expected.frontier ? inputs : null;
+}
+
 // Value: binds the accepted route to the wait that accepts it; fails_when=a later
 // silence watch can replace the sample after the accepting predicate runs.
 function waitForConfirmedRestoredRoute(expected) {
@@ -222,9 +230,19 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
       await handle.dispose();
     }
   });
+  // Each page's retained local inputs are the canonical source for the room's snapshots.
+  // A route can be accepted while another page's history still lags the accepted
+  // confirmation (the paused page resumes ahead of its peers); wait for the histories to
+  // cover the frontier and bind them to the accepted samples.
+  const frontier = Math.max(...after.map(sample => sample.confirmed));
+  const histories = await all(async page => {
+    const handle = await wait(page, waitForInputFrontier, Math.min(SUSPENSION_WAIT_CAP_MS, timeout * 2), { frontier });
+    try { return await handle.jsonValue(); } finally { await handle.dispose(); }
+  });
+  for (const [index, sample] of after.entries()) sample.inputs = histories[index];
   const why = await all(page => page.evaluate(() => window.fortressWideMesh.suspension.why?.() ?? null));
   return { during, restored, suspension, why, after,
     confirmation_wait: { timeout_ms: timeout, suspension_gap_us: suspensionGapUs, pages: observations } };
 }
 
-module.exports = { observeMeshSuspension, suspensionWaitMs, waitForConfirmedRestoredRoute, SUSPENSION_CONFIRMATIONS, SUSPENSION_WAIT_CAP_MS };
+module.exports = { observeMeshSuspension, suspensionWaitMs, waitForConfirmedRestoredRoute, waitForInputFrontier, SUSPENSION_CONFIRMATIONS, SUSPENSION_WAIT_CAP_MS };

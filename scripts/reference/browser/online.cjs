@@ -451,14 +451,19 @@ async function main() {
       headless: false, timeout: 30000, executablePath: process.env.FORTRESS_FIREFOX_EXECUTABLE, firefoxUserPrefs: FIREFOX_PREFS,
     });
     // Each wide seat owns a context and socket while sharing its engine's process.
+    // A suspension room pauses the first Chromium page through the debugger. A second
+    // Chromium page sharing that process would freeze with it and stop carrying its
+    // healthy direct link, so give every Chromium seat its own process for that room.
+    const isolateSuspension = mixedBrowser && suspensionRole;
     const shared = playerCount === 8 || wideMesh || turnMesh ? new Map() : null;
     for (let index = 0; index < playerCount; index++) {
       const name = mixedBrowser && index % 2 === 1 ? 'firefox' : 'chromium';
-      let browser = shared?.get(name);
+      const dedicated = name === 'chromium' && isolateSuspension;
+      let browser = dedicated ? undefined : shared?.get(name);
       if (!browser) {
         browser = await launch(name);
         browsers.push(browser);
-        shared?.set(name, browser);
+        if (!dedicated) shared?.set(name, browser);
       }
       const context = await browser.newContext({ ignoreHTTPSErrors: true });
       if (mixedBrowser) mixedContexts.push(context);
@@ -491,6 +496,8 @@ async function main() {
       await page.goto(`https://127.0.0.1:${server.address().port}/index.html`);
       await wait(page, () => window.fortressOnlineReady === true);
     }
+    if (isolateSuspension && browsers.filter(browser => browser.browserType().name() === 'chromium').length !== 2)
+      throw new Error('suspension room must give each Chromium seat its own process');
     const socketEndpoint = `wss://127.0.0.1:${server.address().port}/v3/ws`;
     const gameplayRounds = relayReconnect || onlineReplans || onlinePromotion || wideMesh || turnMesh || replayInterruption ? 0 : corrupt ? 1 : 5;
     for (let round = 0; round < gameplayRounds; round++) {
@@ -735,7 +742,12 @@ async function main() {
         suspensionRole, suspend });
       if (mixedBrowser) {
         result.browser_identity = {
-          browsers: browsers.map(browser => ({ name: browser.browserType().name(), version: browser.version() })),
+          // The paired identity names one process per engine; a suspension room may launch
+          // an extra Chromium process without changing that advertised pin identity.
+          browsers: [...new Map(browsers.map(browser => {
+            const name = browser.browserType().name();
+            return [name, { name, version: browser.version() }];
+          })).values()],
           ...(wideMixed ? { seat_versions: seatVersions } : {}),
           browser: 'chromium/firefox', version: browsers[0].version(), firefox_preferences: FIREFOX_PREFS,
         };

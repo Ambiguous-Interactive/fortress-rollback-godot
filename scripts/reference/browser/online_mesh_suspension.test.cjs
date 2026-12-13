@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const {
-  SUSPENSION_WAIT_CAP_MS, observeMeshSuspension, suspensionWaitMs, waitForConfirmedRestoredRoute,
+  SUSPENSION_WAIT_CAP_MS, observeMeshSuspension, suspensionWaitMs, waitForConfirmedRestoredRoute, waitForInputFrontier,
 } = require('./online_mesh_suspension.cjs');
 
 const gap = value => ({ confirmation_max_gap_us: value });
@@ -14,7 +14,7 @@ const before = [
 ];
 
 function fakePage(index, { reject = false } = {}) {
-  const calls = { index, waits: [], arm: null };
+  const calls = { index, waits: [], predicates: [], arm: null };
   return {
     calls,
     async evaluate(run, argument) {
@@ -41,11 +41,11 @@ function fakePage(index, { reject = false } = {}) {
 }
 
 async function fakeWait(page, expression, _timeout, expected) {
-  const accepted = { slot: page.calls.index, mesh_observation: { relay_peers: [] } };
+  const accepted = { slot: page.calls.index, confirmed: 50, mesh_observation: { relay_peers: [] } };
   const later = { slot: page.calls.index, mesh_observation: { relay_peers: ['later'] } };
   global.window = {
     fortressOnline: { state: 'playing', confirmed: expected.frontier, host_now_us: expected.hostTime,
-      mesh_observation: { relay_peers: expected.relay } },
+      inputs: Array.from({ length: 64 }, () => 0), mesh_observation: { relay_peers: expected.relay } },
     fortressWideMesh: {
       sample: () => accepted,
       suspension: {
@@ -58,6 +58,7 @@ async function fakeWait(page, expression, _timeout, expected) {
       },
     },
   };
+  page.calls.predicates.push({ expression: expression.name, expected });
   const sample = expression(expected);
   global.window.fortressWideMesh.sample = () => later;
   return { jsonValue: async () => sample, dispose: async () => {} };
@@ -131,6 +132,23 @@ test('the witness returns the accepted route after the live route changes', asyn
   const { result } = await observe();
   assert.deepEqual(result.after.map(sample => sample.mesh_observation.relay_peers), [[], [], [], []],
     'the witness must not read the later live route');
+});
+
+test('the room waits for every page input history to cover the accepted frontier', async () => {
+  const { pages, result } = await observe();
+  const frontier = Math.max(...result.after.map(sample => sample.confirmed));
+  for (const page of pages) {
+    const last = page.calls.predicates.at(-1);
+    assert.equal(last.expression, 'waitForInputFrontier');
+    assert.deepEqual(last.expected, { frontier });
+  }
+  for (const sample of result.after)
+    assert.ok(sample.inputs.length > sample.confirmed, 'the accepted sample binds the covering history');
+  global.window = { fortressOnline: { inputs: Array.from({ length: frontier }, () => 0) } };
+  assert.equal(waitForInputFrontier({ frontier }), null, 'a history at the accepted frontier cannot cover it');
+  global.window.fortressOnline.inputs.push(0);
+  assert.equal(waitForInputFrontier({ frontier }).length, frontier + 1, 'a history beyond the accepted frontier covers it');
+  delete global.window;
 });
 
 test('the silent role arms the first page with its partner slot', async () => {
