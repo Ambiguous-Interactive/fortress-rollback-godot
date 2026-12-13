@@ -62,7 +62,7 @@
 
 ## Outcome
 
-- State: pending-review
+- State: findings-acted
 - Follow-ups: #39 owns the Chromium/WebKit and Firefox/WebKit profiles on the
   same candidate branch. #75 keeps live relay congestion, asymmetric routes and
   terminal SDK/incarnation cases.
