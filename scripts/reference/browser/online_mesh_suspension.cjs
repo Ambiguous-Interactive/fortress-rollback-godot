@@ -1,5 +1,8 @@
 // A post-pause confirmation waits at most one suspension gap plus one page gap; budget six intervals.
 const SUSPENSION_CONFIRMATIONS = 6;
+// The Python validator requires four canonical snapshots after the pause fence. The
+// sample gate must not demand more confirmations than that proof can cover.
+const SUSPENSION_POST_FENCE_SNAPSHOTS = 4;
 // The browser bridge retains frames 0 through 255 for the canonical comparison.
 const INPUT_HISTORY_CAPACITY = 256;
 // A fast room needs no calibration; a slow room may need the time described by its measured gaps.
@@ -45,7 +48,7 @@ function waitForConfirmedRestoredRoute(expected) {
   return window.fortressWideMesh.sample();
 }
 
-function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confirmations }) {
+function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, postFenceSnapshots }) {
   const probe = window.fortressWideMesh;
   const relay = window.fortressRelayReconnect;
   const originals = Object.fromEntries(roster.map(({ slot }) => [slot, probe.channels[slot]]));
@@ -152,7 +155,7 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confir
     snapshot: includeTrace => ({ prediction_peak: predictionPeak, service_gap_peak_us: serviceGapPeak, original_open_slots: open(),
       ...(includeTrace ? { controls, transitions } : {}) }),
     during: cut => {
-      const sample = samples?.find(row => row.state.confirmed >= cut + confirmations && row.latestCommonInput > cut);
+      const sample = samples?.find(row => row.state.confirmed >= cut + postFenceSnapshots + 1 && row.latestCommonInput > cut);
       if (!sample) return null;
       samples = null;
       return JSON.stringify(sample.state);
@@ -184,7 +187,7 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
     affected: affected(index).map(remote => ({ slot: before[remote].slot, uuid: before[remote].uuid })),
     requiredRelay: index === 0 ? relayByPage(index) : [before[0].uuid],
     silentSlot: silent && index === 0 ? before[1].slot : -1,
-    confirmations: SUSPENSION_CONFIRMATIONS,
+    postFenceSnapshots: SUSPENSION_POST_FENCE_SNAPSHOTS,
   }));
   const suspension = await suspend('wide-mesh-star', 2100, [0]);
   const initialFrontier = Math.max(...before.map(peer => peer.confirmed), suspension.peers[0].frame_before);
@@ -266,4 +269,4 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
 }
 
 module.exports = { observeMeshSuspension, suspensionWaitMs, waitForConfirmedRestoredRoute, waitForInputFrontier,
-  INPUT_HISTORY_CAPACITY, SUSPENSION_CONFIRMATIONS, SUSPENSION_WAIT_CAP_MS };
+  INPUT_HISTORY_CAPACITY, SUSPENSION_CONFIRMATIONS, SUSPENSION_POST_FENCE_SNAPSHOTS, SUSPENSION_WAIT_CAP_MS };

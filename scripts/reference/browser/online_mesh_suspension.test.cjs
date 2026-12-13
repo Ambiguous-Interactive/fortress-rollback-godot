@@ -177,6 +177,7 @@ test('a frontier beyond the retained history is rejected before the wait', async
 
 test('the silent role arms the first page with its partner slot', async () => {
   const { pages } = await observe({ silent: true });
+  assert.equal(pages[0].calls.arm.postFenceSnapshots, 4);
   assert.equal(pages[0].calls.arm.silentSlot, before[1].slot);
   assert.deepEqual(pages[0].calls.arm.affected.map(peer => peer.slot), [1, 2, 3]);
   assert.equal(pages[1].calls.arm.silentSlot, -1);
