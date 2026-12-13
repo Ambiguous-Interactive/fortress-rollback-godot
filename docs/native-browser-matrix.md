@@ -321,6 +321,64 @@ Every seat issued a successful Leave.
 
 ## Stock mixed-browser rooms
 
+### Same-candidate Chromium/Firefox profile
+
+All rows used the fixed candidate checkout
+`7d3cd367bc27b81ced33c4aaf02ff8bf349ac7d5` on branch
+`qualify/native-candidate-7d3cd367`, Chromium 156.0.8078.4, Firefox 157.0,
+Playwright 1.64.1, and stock SignalFish `fc75b0e0622a39d5b1536aae5729b969c18d53ce` on default timing.
+[Run 49174044461](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461)
+dispatched the profile's full configured room set. Both the Godot 4.3 and 4.7.2
+Web jobs and their playable room steps concluded `success`.
+
+| Room | Godot | Web archive | Addon SHA-256 | Confirmed frames |
+| --- | --- | --- | --- | --- |
+| `mesh:2` | 4.3 | [16701112925](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701112925) | `00d00621ef0ba88bd71686de21af7416c9713d3e920729992a1318355bfd6cf4` | 40 |
+| `mesh:2` | 4.7.2 | [16701721975](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701721975) | `c41f33fe3400ba51a8939d87c5ac18f61f603b90a63854a8ae73ed16c8768d2d` | 40 |
+| `mesh:4` | 4.3 | [16701112925](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701112925) | `00d00621ef0ba88bd71686de21af7416c9713d3e920729992a1318355bfd6cf4` | 40 |
+| `mesh:4` | 4.7.2 | [16701721975](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701721975) | `c41f33fe3400ba51a8939d87c5ac18f61f603b90a63854a8ae73ed16c8768d2d` | 40 |
+| `mesh:8` | 4.3 | [16701112925](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701112925) | `00d00621ef0ba88bd71686de21af7416c9713d3e920729992a1318355bfd6cf4` | 40 |
+| `mesh:8` | 4.7.2 | [16701721975](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701721975) | `c41f33fe3400ba51a8939d87c5ac18f61f603b90a63854a8ae73ed16c8768d2d` | 40 |
+| `mesh-startup:4` | 4.3 | [16701112925](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701112925) | `00d00621ef0ba88bd71686de21af7416c9713d3e920729992a1318355bfd6cf4` | 40 |
+| `mesh-startup:4` | 4.7.2 | [16701721975](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701721975) | `c41f33fe3400ba51a8939d87c5ac18f61f603b90a63854a8ae73ed16c8768d2d` | 40 |
+| `mesh-close:4` | 4.3 | [16701112925](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701112925) | `00d00621ef0ba88bd71686de21af7416c9713d3e920729992a1318355bfd6cf4` | 40 |
+| `mesh-close:4` | 4.7.2 | [16701721975](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701721975) | `c41f33fe3400ba51a8939d87c5ac18f61f603b90a63854a8ae73ed16c8768d2d` | 47 |
+| `mesh-recovery:4` | 4.3 | [16701112925](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701112925) | `00d00621ef0ba88bd71686de21af7416c9713d3e920729992a1318355bfd6cf4` | 103 |
+| `mesh-recovery:4` | 4.7.2 | [16701721975](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701721975) | `c41f33fe3400ba51a8939d87c5ac18f61f603b90a63854a8ae73ed16c8768d2d` | 102 |
+| `mesh-recovery-overlap:4` | 4.3 | [16701112925](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701112925) | `00d00621ef0ba88bd71686de21af7416c9713d3e920729992a1318355bfd6cf4` | 300 |
+| `mesh-recovery-overlap:4` | 4.7.2 | [16701721975](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701721975) | `c41f33fe3400ba51a8939d87c5ac18f61f603b90a63854a8ae73ed16c8768d2d` | 204 |
+| `relay:2` | 4.3 | [16701112925](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701112925) | `00d00621ef0ba88bd71686de21af7416c9713d3e920729992a1318355bfd6cf4` | 40 |
+| `relay:2` | 4.7.2 | [16701721975](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701721975) | `c41f33fe3400ba51a8939d87c5ac18f61f603b90a63854a8ae73ed16c8768d2d` | 40 |
+| `relay:4` | 4.3 | [16701112925](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701112925) | `00d00621ef0ba88bd71686de21af7416c9713d3e920729992a1318355bfd6cf4` | 40 |
+| `relay:4` | 4.7.2 | [16701721975](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701721975) | `c41f33fe3400ba51a8939d87c5ac18f61f603b90a63854a8ae73ed16c8768d2d` | 40 |
+| `relay:8` | 4.3 | [16701112925](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701112925) | `00d00621ef0ba88bd71686de21af7416c9713d3e920729992a1318355bfd6cf4` | 40 |
+| `relay:8` | 4.7.2 | [16701721975](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49174044461/artifacts/16701721975) | `c41f33fe3400ba51a8939d87c5ac18f61f603b90a63854a8ae73ed16c8768d2d` | 40 |
+
+Both ZIP digests matched GitHub. Each addon matched `qualification.json` and
+its room receipt; each receipt matched the candidate pin hash and the packaged
+Web module (`9ad27d354b1eb5dc72265acadc1b747a9256789d4cad9b1bd2465c83470db77a`).
+Every receipt lists the ten configured cells. Browser peers alternated Chromium
+156.0.8078.4 and Firefox 157.0 by peer index; the frozen game slots can differ
+from those peer indices.
+
+Every archive log hash matched its receipt. The replays matched the original
+input rows and equal canonical snapshots across seats. Plain mesh and relay
+rooms replayed 40 frames. `mesh-startup:4` replayed 40 frames,
+`mesh-close:4` 40 and 47, `mesh-recovery:4` 103 and 102, and
+`mesh-recovery-overlap:4` 300 and 204 on Godot 4.3 and 4.7.2. Each plain mesh
+room (`mesh:2`, `mesh:4`, `mesh:8`) started on a complete mesh, carried direct
+traffic on every channel and listed no relay peer. Each forced-relay room
+carried relay traffic, no mesh traffic and no WebRTC channel. The startup rooms
+moved the blocked pair to relay on the first tick after the 3000 ms grace, and
+the healthy pair stayed direct. The close rooms opened as a full direct mesh,
+closed one gameplay channel on peer index 0, then carried the affected pair on
+relay. Every seat reported native expiry for a remote endpoint. The replacement
+rooms restored the expected pairs. In both overlap rooms, peer indices 0 and 1
+recovered on attempt 2 after the first Offer was dropped; peer indices 2 and 3
+recovered on attempt 1. Each new channel carried direct input both ways with
+fresh reciprocal ICE credentials, and the old channel and connection retired.
+No room reported a close warning, and every seat issued a successful Leave.
+
 ### Four-seat Chromium/Firefox replacement and overlap
 
 Both dispatches used checkout `faf41f60fd5f944cf3db0175b60d8d7c8b93f610`,
@@ -741,13 +799,14 @@ unzip -p "$zip" "native-online/$log" | node -e '
   `7d3cd367` in the
   [same-candidate Chromium profile](#same-candidate-chromium-profile), the
   Firefox profile at the same candidate in the
-  [same-candidate Firefox profile](#same-candidate-firefox-profile), and the
-  WebKit profile at the same candidate in the
-  [same-candidate WebKit profile](#same-candidate-webkit-profile). The
-  Chromium/Firefox, Chromium/WebKit and Firefox/WebKit profiles must each
-  record all ten configured room shapes on
-  `qualify/native-candidate-7d3cd367`; keep that branch fixed until every
-  profile is recorded.
+  [same-candidate Firefox profile](#same-candidate-firefox-profile), the WebKit
+  profile at the same candidate in the
+  [same-candidate WebKit profile](#same-candidate-webkit-profile), and the
+  Chromium/Firefox profile at the same candidate in the
+  [same-candidate Chromium/Firefox profile](#same-candidate-chromiumfirefox-profile).
+  The Chromium/WebKit and Firefox/WebKit profiles must each record all ten
+  configured room shapes on `qualify/native-candidate-7d3cd367`; keep that
+  branch fixed until every profile is recorded.
 - [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75)
   owns native path restoration and mixed-path recovery. The hosted close case
   checks actual link loss, relay continuation and terminal expiry. Replacement
