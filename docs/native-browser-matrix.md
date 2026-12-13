@@ -68,7 +68,8 @@ No room reported a close warning, and every seat issued a successful Leave.
 
 The candidate branch stays fixed for the other profiles. Use `cell=all` (the
 default) to record a complete profile; a batch that names individual cells is
-partial and does not close #39. Run each remaining profile with `cell=all` and
+partial and does not close #39. Run each remaining profile with
+`qualification=<profile>`, `cell=all` and
 `--ref qualify/native-candidate-7d3cd367`; do not move the branch.
 
 ## Stock Firefox rooms
