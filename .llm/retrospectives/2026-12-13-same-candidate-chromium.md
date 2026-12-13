@@ -12,8 +12,10 @@
 - Evidence base: run 49044149597 at
   `7d3cd367bc27b81ced33c4aaf02ff8bf349ac7d5`; artifacts 16646313452 and
   16646762364; 20 room replays; `make lint-source`, `make lint-llm` and
-  `make gate`; Gates 49045538139 and the head-2c85a619 Gate; OpenAI 0 findings;
-  CodeRabbit rate limited on the final head. Merge commit: #751 d9981dd6d2bb84edb42141eb9e0d685e844d64b5.
+  `make gate`; Gates 49045538139 (`a8bc146b`), 49046712516 (`2c85a619`) and
+  grouped 49047029673 (72 success, 2 skipped, `CONTROLS: success`,
+  `MATRIX: success`); OpenAI 0 findings; CodeRabbit rate limited on the final
+  head. Merge commit: #751 `d9981dd6d2bb84edb42141eb9e0d685e844d64b5`.
 
 ## Findings
 
