@@ -1,5 +1,10 @@
 // A post-pause confirmation waits at most one suspension gap plus one page gap; budget six intervals.
 const SUSPENSION_CONFIRMATIONS = 6;
+// The Python validator requires four canonical snapshots after the pause fence. The
+// sample gate must not demand more confirmations than that proof can cover.
+const SUSPENSION_POST_FENCE_SNAPSHOTS = 4;
+// The browser bridge retains frames 0 through 255 for the canonical comparison.
+const INPUT_HISTORY_CAPACITY = 256;
 // A fast room needs no calibration; a slow room may need the time described by its measured gaps.
 const SUSPENSION_WAIT_FLOOR_MS = 4000;
 // Keep the wait inside the enclosing room watchdog while still covering the measured gaps.
@@ -14,6 +19,17 @@ function suspensionWaitMs({ suspensionGapUs = 0, confirmationGapUs = 0 } = {}) {
   const pageUs = Number.isSafeInteger(confirmationGapUs) && confirmationGapUs > 0 ? confirmationGapUs : 0;
   return Math.min(SUSPENSION_WAIT_CAP_MS,
     Math.max(SUSPENSION_WAIT_FLOOR_MS, Math.ceil(SUSPENSION_CONFIRMATIONS * (pauseUs + pageUs) / 1000)));
+}
+
+// Value: protects=the canonical input history from lagging an accepted route; fails_when=the
+// room pauses before every page retained the confirmation the route accepted. Returns the
+// retained history so the accepted sample can use it as the canonical source.
+function waitForInputFrontier(expected) {
+  const state = window.fortressOnline;
+  const sameRoom = state.state === 'playing' && state.room === expected.room
+    && state.room_id === expected.room_id && state.game_lifetime === expected.game_lifetime
+    && state.session_id === expected.session_id;
+  return sameRoom && state.inputs.length > expected.frontier ? state.inputs : null;
 }
 
 // Value: binds the accepted route to the wait that accepts it; fails_when=a later
@@ -32,7 +48,7 @@ function waitForConfirmedRestoredRoute(expected) {
   return window.fortressWideMesh.sample();
 }
 
-function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confirmations }) {
+function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, postFenceSnapshots }) {
   const probe = window.fortressWideMesh;
   const relay = window.fortressRelayReconnect;
   const originals = Object.fromEntries(roster.map(({ slot }) => [slot, probe.channels[slot]]));
@@ -139,7 +155,7 @@ function armMeshSuspension({ roster, affected, requiredRelay, silentSlot, confir
     snapshot: includeTrace => ({ prediction_peak: predictionPeak, service_gap_peak_us: serviceGapPeak, original_open_slots: open(),
       ...(includeTrace ? { controls, transitions } : {}) }),
     during: cut => {
-      const sample = samples?.find(row => row.state.confirmed >= cut + confirmations && row.latestCommonInput > cut);
+      const sample = samples?.find(row => row.state.confirmed >= cut + postFenceSnapshots + 1 && row.latestCommonInput > cut);
       if (!sample) return null;
       samples = null;
       return JSON.stringify(sample.state);
@@ -171,7 +187,7 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
     affected: affected(index).map(remote => ({ slot: before[remote].slot, uuid: before[remote].uuid })),
     requiredRelay: index === 0 ? relayByPage(index) : [before[0].uuid],
     silentSlot: silent && index === 0 ? before[1].slot : -1,
-    confirmations: SUSPENSION_CONFIRMATIONS,
+    postFenceSnapshots: SUSPENSION_POST_FENCE_SNAPSHOTS,
   }));
   const suspension = await suspend('wide-mesh-star', 2100, [0]);
   const initialFrontier = Math.max(...before.map(peer => peer.confirmed), suspension.peers[0].frame_before);
@@ -222,9 +238,35 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
       await handle.dispose();
     }
   });
+  // Each page's retained local inputs are the canonical source for the room's snapshots.
+  // A route can be accepted while another page's history still lags the accepted
+  // confirmation (the paused page resumes ahead of its peers); wait for the histories to
+  // cover the frontier and bind them to the accepted samples.
+  const frontier = Math.max(...after.map(sample => sample.confirmed));
+  if (frontier >= INPUT_HISTORY_CAPACITY)
+    throw new Error('suspension accepted frontier exceeds the retained input history ' + JSON.stringify({ frontier, capacity: INPUT_HISTORY_CAPACITY }));
+  const histories = await all(async (page, index) => {
+    const sample = after[index];
+    const expected = { frontier, room: sample.room, room_id: sample.room_id,
+      game_lifetime: sample.game_lifetime, session_id: sample.session_id };
+    let handle;
+    try {
+      handle = await wait(page, waitForInputFrontier, Math.min(SUSPENSION_WAIT_CAP_MS, timeout * 2), expected);
+    } catch (error) {
+      const observed = await page.evaluate(() => ({
+        state: window.fortressOnline?.state, inputs: window.fortressOnline?.inputs?.length ?? -1,
+        room: window.fortressOnline?.room, room_id: window.fortressOnline?.room_id,
+        game_lifetime: window.fortressOnline?.game_lifetime, session_id: window.fortressOnline?.session_id,
+      })).catch(() => null);
+      throw new Error('suspended mesh input history did not cover the accepted frontier ' + JSON.stringify({ expected, observed }), { cause: error });
+    }
+    try { return await handle.jsonValue(); } finally { await handle.dispose(); }
+  });
+  for (const [index, sample] of after.entries()) sample.inputs = histories[index];
   const why = await all(page => page.evaluate(() => window.fortressWideMesh.suspension.why?.() ?? null));
   return { during, restored, suspension, why, after,
     confirmation_wait: { timeout_ms: timeout, suspension_gap_us: suspensionGapUs, pages: observations } };
 }
 
-module.exports = { observeMeshSuspension, suspensionWaitMs, waitForConfirmedRestoredRoute, SUSPENSION_CONFIRMATIONS, SUSPENSION_WAIT_CAP_MS };
+module.exports = { observeMeshSuspension, suspensionWaitMs, waitForConfirmedRestoredRoute, waitForInputFrontier,
+  INPUT_HISTORY_CAPACITY, SUSPENSION_CONFIRMATIONS, SUSPENSION_POST_FENCE_SNAPSHOTS, SUSPENSION_WAIT_CAP_MS };
