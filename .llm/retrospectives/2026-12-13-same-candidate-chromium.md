@@ -27,7 +27,7 @@
 | 4 | Expected cell lists must be sorted on both sides before comparison: lexical order puts `mesh-close` before `mesh-startup`. | technique | The first audit printed `false` for `cells` and `attempted_cells`; sorting both sides made all 20 rooms pass. |
 | 5 | The close room's `afterClose` snapshot precedes relay fallback, so relay counts can be absent there and must compare as zero. | technique | The first room audit failed the increase check on undefined; treating missing as 0 passes both pins and the historical Chromium receipt. |
 | 6 | The local audit did not require one terminal snapshot per slot, so a missing expiry could pass. | harness | Deleting one `terminal` entry from the 4.3 close log passed before the fix; it now fails with `every seat reports a terminal snapshot`. |
-| 7 | Three docs claims were broader than the receipts: addon-to-pins binding, browser slot order, and snapshot independence. | rule | A fresh-context review named each claim; the corrected wording is limited to `qualification.json`, the receipt, page order, and cross-seat equality. |
+| 7 | Three docs claims were broader than the receipts: addon-to-pins binding, browser slot order, and describing cross-seat snapshot equality as an independent canonical check. | rule | A fresh-context review named each claim; the corrected wording is limited to `qualification.json`, the receipt, page order, and cross-seat equality. |
 
 ## Actions Taken
 
@@ -56,10 +56,12 @@
   matches the addon and packaged Web module, verifies the ten cells per
   receipt, checks each log hash, and replays every room through the checkout's
   comparator and shape assertions.
-- A fresh-context adversarial review found five advisory items on the earlier
+- A fresh-context adversarial review found six advisory items on the earlier
   heads. The three docs wording defects and the `cell=all` default were fixed
-  in 2c85a619; the terminal-length gap was fixed in the local audit. A focused
-  re-review of that fix diff returned CLEAN.
+  in 2c85a619; the terminal-length gap was fixed in the local audit. The
+  comparator-path item needed no repo change because the working-tree client
+  and recovery scripts hash-match the candidate checkout. A focused re-review
+  of that fix diff returned CLEAN.
 - CodeRabbit's one finding on head a8bc146b was fixed in 04bd14ac and the
   thread is resolved. Its review on the current head was rate limited (check
   run `9a4dd54a`, Prepare review scope skipped), so the stale changes request
