@@ -43,15 +43,15 @@ Web jobs and their playable room steps concluded `success`.
 | `relay:8` | 4.7.2 | [16646762364](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/actions/runs/49044149597/artifacts/16646762364) | `09b760a353a13afc3c8daa6946d216907a9e6eb3bea211f1b1599acc28114b02` | 40 |
 
 The two ZIP digests matched GitHub. Both pins produced an addon archive with
-the same SHA-256, and each addon matched `qualification.json`, the candidate
-pin hash and its room receipt. Each packaged Web module
+the same SHA-256. Each addon matched `qualification.json` and its room receipt;
+each receipt matched the candidate pin hash. Each packaged Web module
 (`9ad27d354b1eb5dc72265acadc1b747a9256789d4cad9b1bd2465c83470db77a`) matched
 the staged and exported hashes. Every receipt lists the ten configured cells,
-and every seat reports Chromium 156.0.8078.4 in slot order.
+and every browser instance reports Chromium 156.0.8078.4.
 
-Every archive log hash matched its receipt. The replays compared the original
-input rows and the canonical snapshots. Plain mesh and relay rooms replayed 40
-frames. `mesh-startup:4` replayed 40 frames, `mesh-close:4` 42 and 40,
+Every archive log hash matched its receipt. The replays matched the original
+input rows and equal canonical snapshots across seats. Plain mesh and relay
+rooms replayed 40 frames. `mesh-startup:4` replayed 40 frames, `mesh-close:4` 42 and 40,
 `mesh-recovery:4` 103 and 109, and `mesh-recovery-overlap:4` 264 and 277 on
 Godot 4.3 and 4.7.2. Each direct room started on a complete mesh, carried
 direct traffic on every channel and listed no relay peer. Each forced-relay
@@ -66,8 +66,8 @@ recovered on attempt 1. Each new channel carried direct input both ways with
 fresh reciprocal ICE credentials, and the old channel and connection retired.
 No room reported a close warning, and every seat issued a successful Leave.
 
-The candidate branch stays fixed for the other profiles. Only a `cell=all`
-dispatch records a complete profile; a batch that names individual cells is
+The candidate branch stays fixed for the other profiles. Use `cell=all` (the
+default) to record a complete profile; a batch that names individual cells is
 partial and does not close #39. Run the next profile with
 `qualification=firefox`, `cell=all` and
 `--ref qualify/native-candidate-7d3cd367`; do not move the branch.
