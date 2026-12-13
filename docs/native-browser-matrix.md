@@ -66,8 +66,10 @@ recovered on attempt 1. Each new channel carried direct input both ways with
 fresh reciprocal ICE credentials, and the old channel and connection retired.
 No room reported a close warning, and every seat issued a successful Leave.
 
-The candidate branch stays fixed for the other profiles. Run the next profile
-with `qualification=firefox`, `cell=all` and
+The candidate branch stays fixed for the other profiles. Only a `cell=all`
+dispatch records a complete profile; a batch that names individual cells is
+partial and does not close #39. Run the next profile with
+`qualification=firefox`, `cell=all` and
 `--ref qualify/native-candidate-7d3cd367`; do not move the branch.
 
 ## Stock Firefox rooms
@@ -614,9 +616,10 @@ unzip -p "$zip" "native-online/$log" | node -e '
 - [#39](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/39)
   owns the same-candidate browser matrix. The Chromium profile is recorded at
   `7d3cd367` in the
-  [same-candidate Chromium profile](#same-candidate-chromium-profile). Run the
+  [same-candidate Chromium profile](#same-candidate-chromium-profile). The
   Firefox, WebKit, Chromium/Firefox, Chromium/WebKit and Firefox/WebKit profiles
-  on `qualify/native-candidate-7d3cd367`; keep that branch fixed until every
+  must each record all ten configured room shapes on
+  `qualify/native-candidate-7d3cd367`; keep that branch fixed until every
   profile is recorded.
 - [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75)
   owns native path restoration and mixed-path recovery. The hosted close case
