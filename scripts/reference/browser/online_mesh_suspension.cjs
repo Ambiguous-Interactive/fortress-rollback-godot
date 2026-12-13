@@ -1,5 +1,7 @@
 // A post-pause confirmation waits at most one suspension gap plus one page gap; budget six intervals.
 const SUSPENSION_CONFIRMATIONS = 6;
+// The browser bridge retains frames 0 through 255 for the canonical comparison.
+const INPUT_HISTORY_CAPACITY = 256;
 // A fast room needs no calibration; a slow room may need the time described by its measured gaps.
 const SUSPENSION_WAIT_FLOOR_MS = 4000;
 // Keep the wait inside the enclosing room watchdog while still covering the measured gaps.
@@ -238,6 +240,8 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
   // confirmation (the paused page resumes ahead of its peers); wait for the histories to
   // cover the frontier and bind them to the accepted samples.
   const frontier = Math.max(...after.map(sample => sample.confirmed));
+  if (frontier >= INPUT_HISTORY_CAPACITY)
+    throw new Error('suspension accepted frontier exceeds the retained input history ' + JSON.stringify({ frontier, capacity: INPUT_HISTORY_CAPACITY }));
   const histories = await all(async (page, index) => {
     const sample = after[index];
     const expected = { frontier, room: sample.room, room_id: sample.room_id,
@@ -261,4 +265,5 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
     confirmation_wait: { timeout_ms: timeout, suspension_gap_us: suspensionGapUs, pages: observations } };
 }
 
-module.exports = { observeMeshSuspension, suspensionWaitMs, waitForConfirmedRestoredRoute, waitForInputFrontier, SUSPENSION_CONFIRMATIONS, SUSPENSION_WAIT_CAP_MS };
+module.exports = { observeMeshSuspension, suspensionWaitMs, waitForConfirmedRestoredRoute, waitForInputFrontier,
+  INPUT_HISTORY_CAPACITY, SUSPENSION_CONFIRMATIONS, SUSPENSION_WAIT_CAP_MS };

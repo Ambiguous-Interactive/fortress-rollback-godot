@@ -158,6 +158,23 @@ test('the room waits for every page input history to cover the accepted frontier
   delete global.window;
 });
 
+test('a frontier beyond the retained history is rejected before the wait', async () => {
+  const identity = { room: 'room', room_id: 'room-id', game_lifetime: 1, session_id: 'session' };
+  const pages = before.map((_, index) => fakePage(index));
+  const wait = async page => ({
+    jsonValue: async () => ({ slot: page.calls.index, confirmed: 256, ...identity, mesh_observation: { relay_peers: [] } }),
+    dispose: async () => {},
+  });
+  const failure = await observeMeshSuspension({
+    pages, before, wait,
+    suspend: async () => ({ label: 'wide-mesh-star', peers: [{ frame_before: 44, gap_us: 2_222_900 }] }),
+    silent: false, inputBoundary: 40,
+  }).then(() => null, error => error);
+  assert.ok(failure, 'the witness must reject an uncovered frontier');
+  assert.match(failure.message, /accepted frontier exceeds the retained input history/);
+  assert.match(failure.message, /"frontier":256/);
+});
+
 test('the silent role arms the first page with its partner slot', async () => {
   const { pages } = await observe({ silent: true });
   assert.equal(pages[0].calls.arm.silentSlot, before[1].slot);
