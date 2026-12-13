@@ -358,7 +358,8 @@ Both ZIP digests matched GitHub. Each addon matched `qualification.json` and
 its room receipt; each receipt matched the candidate pin hash and the packaged
 Web module (`9ad27d354b1eb5dc72265acadc1b747a9256789d4cad9b1bd2465c83470db77a`).
 Every receipt lists the ten configured cells. Browser peers alternated Chromium
-156.0.8078.4 and Firefox 157.0 by peer index; the frozen game slots differed.
+156.0.8078.4 and Firefox 157.0 by peer index; the frozen game slots can differ
+from those peer indices.
 
 Every archive log hash matched its receipt. The replays matched the original
 input rows and equal canonical snapshots across seats. Plain mesh and relay
