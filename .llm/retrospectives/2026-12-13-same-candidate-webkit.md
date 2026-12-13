@@ -21,7 +21,7 @@
 | 1 | Both WebKit pins pass all ten configured rooms at one fixed candidate. | fact | Run 49141032473 completed both Web jobs and room steps `success`; 20 room replays; frames 40/40/40/40/40/110/292/40/40/40 on 4.3 and 40/40/40/40/45/118/251/40/40/40 on 4.7.2. |
 | 2 | The 4.3 replacement rooms can emit one send-during-close warning each. Both map to a completed `stream-close` proof on the closed reciprocal channel, and the final peers snapshot shows the old channel and connection retired. | fact | 4.3 `mesh-recovery:4` and `mesh-recovery-overlap:4` each report one `closeErrors` entry in `physical channel close`; the replay asserts its proof. The existing knowledge row already requires this check; no new row. |
 | 3 | Addon archive digests differ across the two pins, so each receipt must bind its own archive. | fact | 4.3 addon `6834deee...` and 4.7.2 addon `f434d98b...`; each matched its own `qualification.json`, receipt and staged/exported Web module `9ad27d35...`. |
-| 4 | The profile instruction named Firefox as the next run after the Firefox profile had landed. | harness | `docs/native-browser-matrix.md:69-73` named `qualification=firefox`; the Firefox section above it is already recorded. The wording now names no profile, so later profile sessions do not edit it again. |
+| 4 | The profile instruction named Firefox as the next run after the Firefox profile had landed. | harness | `docs/native-browser-matrix.md:69-73` named `qualification=firefox`; the already-recorded Firefox section is directly below it. The wording now names no profile, so later profile sessions do not edit it again. |
 | 5 | The docs table can be checked independently of the archive audit script. | technique | `progress/session-758-verify-rows.py` printed `verified 20 WebKit profile rows against 2 receipts` from the two ZIPs. |
 | 6 | Playwright 1.64.1 still resolves WebKit 27.2, matching the historical stock rows. | fact | Every receipt peer reports `webkit 27.2`; the pinned browser install step uses Playwright 1.64.1. |
 
@@ -57,8 +57,10 @@
   through the checkout's comparator and shape assertions, and checks route,
   teardown, leave and expiry behavior independently of the witness verdict.
 - A fresh-context adversarial review checked the new docs claims against the
-  two receipts and the replay output. Findings and dispositions are recorded in
-  the session log and PR.
+  two receipts and the replay output. Its blocker (the run instruction lost the
+  qualification selector on 617dbd8e) is already fixed in 0fbaecb7. Its
+  advisory finding (the Firefox section is below the instruction, not above)
+  is fixed in this artifact.
 - Hosted review and merge evidence belongs to the session PR and the merged
   commit record.
 
