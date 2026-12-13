@@ -496,7 +496,7 @@ async function main() {
       await page.goto(`https://127.0.0.1:${server.address().port}/index.html`);
       await wait(page, () => window.fortressOnlineReady === true);
     }
-    if (isolateSuspension && browsers.filter(browser => browser.browserType().name() === 'chromium').length !== 2)
+    if (isolateSuspension && browsers.filter(browser => browser.browserType().name() === 'chromium').length !== Math.ceil(playerCount / 2))
       throw new Error('suspension room must give each Chromium seat its own process');
     const socketEndpoint = `wss://127.0.0.1:${server.address().port}/v3/ws`;
     const gameplayRounds = relayReconnect || onlineReplans || onlinePromotion || wideMesh || turnMesh || replayInterruption ? 0 : corrupt ? 1 : 5;
