@@ -400,7 +400,7 @@ async function main() {
   const errors = [];
   const logs = [];
   const { server, proxyPairs, proxy } = await createHost(root, endpoint, process.env.FORTRESS_TLS_CERT, process.env.FORTRESS_TLS_KEY);
-  const browsers = [], pages = [], sessions = [], rounds = [], mixedContexts = [], displays = [], seatVersions = [];
+  const browsers = [], seatBrowsers = [], pages = [], sessions = [], rounds = [], mixedContexts = [], displays = [], seatVersions = [];
   const failures=[];
   const descriptions=new Map();
   let nextCommand = 0;
@@ -465,6 +465,7 @@ async function main() {
         browsers.push(browser);
         if (!dedicated) shared?.set(name, browser);
       }
+      seatBrowsers.push(browser);
       const context = await browser.newContext({ ignoreHTTPSErrors: true });
       if (mixedBrowser) mixedContexts.push(context);
       const page = await context.newPage();
@@ -496,7 +497,8 @@ async function main() {
       await page.goto(`https://127.0.0.1:${server.address().port}/index.html`);
       await wait(page, () => window.fortressOnlineReady === true);
     }
-    if (isolateSuspension && browsers.filter(browser => browser.browserType().name() === 'chromium').length !== Math.ceil(playerCount / 2))
+    const chromiumSeats = seatBrowsers.filter((_, index) => mixedBrowser && index % 2 === 0);
+    if (isolateSuspension && (chromiumSeats.length !== Math.ceil(playerCount / 2) || new Set(chromiumSeats).size !== chromiumSeats.length))
       throw new Error('suspension room must give each Chromium seat its own process');
     const socketEndpoint = `wss://127.0.0.1:${server.address().port}/v3/ws`;
     const gameplayRounds = relayReconnect || onlineReplans || onlinePromotion || wideMesh || turnMesh || replayInterruption ? 0 : corrupt ? 1 : 5;
@@ -748,6 +750,7 @@ async function main() {
             const name = browser.browserType().name();
             return [name, { name, version: browser.version() }];
           })).values()],
+          processes: browsers.map(browser => ({ name: browser.browserType().name(), version: browser.version() })),
           ...(wideMixed ? { seat_versions: seatVersions } : {}),
           browser: 'chromium/firefox', version: browsers[0].version(), firefox_preferences: FIREFOX_PREFS,
         };

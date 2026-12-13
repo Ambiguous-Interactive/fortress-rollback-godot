@@ -41,11 +41,13 @@ function fakePage(index, { reject = false } = {}) {
 }
 
 async function fakeWait(page, expression, _timeout, expected) {
-  const accepted = { slot: page.calls.index, confirmed: 50, mesh_observation: { relay_peers: [] } };
+  const identity = { room: 'room', room_id: 'room-id', game_lifetime: 1, session_id: 'session' };
+  const history = Array.from({ length: 64 + page.calls.index }, () => page.calls.index);
+  const accepted = { slot: page.calls.index, confirmed: 50, ...identity, mesh_observation: { relay_peers: [] } };
   const later = { slot: page.calls.index, mesh_observation: { relay_peers: ['later'] } };
   global.window = {
     fortressOnline: { state: 'playing', confirmed: expected.frontier, host_now_us: expected.hostTime,
-      inputs: Array.from({ length: 64 }, () => 0), mesh_observation: { relay_peers: expected.relay } },
+      ...identity, inputs: history, mesh_observation: { relay_peers: expected.relay } },
     fortressWideMesh: {
       sample: () => accepted,
       suspension: {
@@ -137,17 +139,22 @@ test('the witness returns the accepted route after the live route changes', asyn
 test('the room waits for every page input history to cover the accepted frontier', async () => {
   const { pages, result } = await observe();
   const frontier = Math.max(...result.after.map(sample => sample.confirmed));
+  const identity = { room: 'room', room_id: 'room-id', game_lifetime: 1, session_id: 'session' };
   for (const page of pages) {
     const last = page.calls.predicates.at(-1);
     assert.equal(last.expression, 'waitForInputFrontier');
-    assert.deepEqual(last.expected, { frontier });
+    assert.deepEqual(last.expected, { frontier, ...identity });
   }
-  for (const sample of result.after)
+  for (const [index, sample] of result.after.entries()) {
     assert.ok(sample.inputs.length > sample.confirmed, 'the accepted sample binds the covering history');
-  global.window = { fortressOnline: { inputs: Array.from({ length: frontier }, () => 0) } };
-  assert.equal(waitForInputFrontier({ frontier }), null, 'a history at the accepted frontier cannot cover it');
+    assert.equal(sample.inputs[0], index, 'each sample binds its own page history');
+  }
+  global.window = { fortressOnline: { state: 'playing', ...identity, inputs: Array.from({ length: frontier }, () => 0) } };
+  assert.equal(waitForInputFrontier({ frontier, ...identity }), null, 'a history at the accepted frontier cannot cover it');
   global.window.fortressOnline.inputs.push(0);
-  assert.equal(waitForInputFrontier({ frontier }).length, frontier + 1, 'a history beyond the accepted frontier covers it');
+  assert.equal(waitForInputFrontier({ frontier, ...identity }).length, frontier + 1, 'a history beyond the accepted frontier covers it');
+  global.window.fortressOnline.session_id = 'other';
+  assert.equal(waitForInputFrontier({ frontier, ...identity }), null, 'a new session is not the accepted room');
   delete global.window;
 });
 

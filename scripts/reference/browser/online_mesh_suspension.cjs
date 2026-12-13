@@ -20,8 +20,11 @@ function suspensionWaitMs({ suspensionGapUs = 0, confirmationGapUs = 0 } = {}) {
 // room pauses before every page retained the confirmation the route accepted. Returns the
 // retained history so the accepted sample can use it as the canonical source.
 function waitForInputFrontier(expected) {
-  const inputs = window.fortressOnline.inputs;
-  return inputs.length > expected.frontier ? inputs : null;
+  const state = window.fortressOnline;
+  const sameRoom = state.state === 'playing' && state.room === expected.room
+    && state.room_id === expected.room_id && state.game_lifetime === expected.game_lifetime
+    && state.session_id === expected.session_id;
+  return sameRoom && state.inputs.length > expected.frontier ? state.inputs : null;
 }
 
 // Value: binds the accepted route to the wait that accepts it; fails_when=a later
@@ -235,8 +238,21 @@ async function observeMeshSuspension({ pages, before, wait, suspend, silent, inp
   // confirmation (the paused page resumes ahead of its peers); wait for the histories to
   // cover the frontier and bind them to the accepted samples.
   const frontier = Math.max(...after.map(sample => sample.confirmed));
-  const histories = await all(async page => {
-    const handle = await wait(page, waitForInputFrontier, Math.min(SUSPENSION_WAIT_CAP_MS, timeout * 2), { frontier });
+  const histories = await all(async (page, index) => {
+    const sample = after[index];
+    const expected = { frontier, room: sample.room, room_id: sample.room_id,
+      game_lifetime: sample.game_lifetime, session_id: sample.session_id };
+    let handle;
+    try {
+      handle = await wait(page, waitForInputFrontier, Math.min(SUSPENSION_WAIT_CAP_MS, timeout * 2), expected);
+    } catch (error) {
+      const observed = await page.evaluate(() => ({
+        state: window.fortressOnline?.state, inputs: window.fortressOnline?.inputs?.length ?? -1,
+        room: window.fortressOnline?.room, room_id: window.fortressOnline?.room_id,
+        game_lifetime: window.fortressOnline?.game_lifetime, session_id: window.fortressOnline?.session_id,
+      })).catch(() => null);
+      throw new Error('suspended mesh input history did not cover the accepted frontier ' + JSON.stringify({ expected, observed }), { cause: error });
+    }
     try { return await handle.jsonValue(); } finally { await handle.dispose(); }
   });
   for (const [index, sample] of after.entries()) sample.inputs = histories[index];
