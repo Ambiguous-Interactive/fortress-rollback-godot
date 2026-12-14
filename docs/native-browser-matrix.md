@@ -503,9 +503,10 @@ recovered on attempt 2 after the first Offer was dropped; peer indices 2 and 3
 recovered on attempt 1. Each new channel carried direct input both ways with
 fresh reciprocal ICE credentials, and the old channel and connection retired.
 
-The close and replacement rooms reported send-during-close warnings: five in
-`mesh-recovery:4` and three in `mesh-recovery-overlap:4` on 4.3, and four in
-`mesh-close:4` and four in `mesh-recovery-overlap:4` on 4.7.2. Every warning
+Four of the six close and replacement rooms reported send-during-close
+warnings: five in `mesh-recovery:4` and three in `mesh-recovery-overlap:4` on
+4.3, and four in `mesh-close:4` and four in `mesh-recovery-overlap:4` on 4.7.2.
+Every warning
 belongs to the injected `physical channel close` and maps to a completed
 `stream-close` proof: the old channel and its single reciprocal counterpart
 report `closed` and `connectionClosed`. Every seat issued a successful Leave.
@@ -939,7 +940,7 @@ unzip -p "$zip" "native-online/$log" | node -e '
   [same-candidate Chromium/WebKit profile](#same-candidate-chromiumwebkit-profile),
   and the Firefox/WebKit profile at the same candidate in the
   [same-candidate Firefox/WebKit profile](#same-candidate-firefoxwebkit-profile).
-  Keep that branch fixed until every profile is recorded.
+  All six profiles are recorded at that candidate.
 - [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75)
   owns native path restoration and mixed-path recovery. The hosted close case
   checks actual link loss, relay continuation and terminal expiry. Replacement
