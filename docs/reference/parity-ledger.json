@@ -2416,6 +2416,27 @@
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
       "scopes": {
+        "accepted-sync-reply-accounting": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_handshake.gd::echoes",
+            "res://tests/unit/test_handshake.gd::roundtrips"
+          ],
+          "rationale": "A reply is admitted only while synchronizing and only when its echo matches a live request. The first accepted reply binds the remote connection. A live echo delivered after the zero boundary enters running is ignored before its configuration or the remaining count can change. Each accepted reply decrements the remaining roundtrips exactly once; a non-final reply publishes one progress event before sending one follow-up request, and the zero boundary enters running with one completion. Progress carries the configured total, the completed count, the sent request count before the follow-up, and whole elapsed milliseconds since begin. Unknown or duplicate echoes leave the live echo, counters, consumed history, outbox and events unchanged, and a consumed echo cannot be sent again. The port keeps the smaller of the local and peer-advertised packet limit as a GDScript wire extension; that limit is not a pinned obligation. The port injects deterministic caller-supplied tokens instead of Rust random request IDs; the admission, accounting and event obligations are the supported scope.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#raw-handshake-roundtrip-accounting",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            1538,
+            2349,
+            2699,
+            5305
+          ],
+          "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
+          "status": "covered"
+        },
         "idle-control-timers": {
           "applicability": "supported",
           "port_test_ids": [
