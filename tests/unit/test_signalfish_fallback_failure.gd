@@ -257,6 +257,8 @@ func _local_service_gap(context: RefCounted) -> void:
 	context.equal(fallback.status().relay_peers, [M.V, M.W], "a local service gap relays to every peer despite the buffered direct receipt")
 	context.equal(fallback.status().pending_packets, 1, "the resume hold retains the queued original")
 	context.equal(fallback.poll(40).code, F.Code.OK, "send the held original after the next full window")
+	context.equal(fixture.mesh.transport.sent, [], "the held original does not go direct")
+	context.equal(fixture.client.sent.size(), 1, "the held original leaves over relay")
 	context.equal(fallback.status().pending_packets, 0, "a repeated window does not starve the held original")
 	U.new().destroy(fixture)
 
