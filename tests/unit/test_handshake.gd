@@ -96,7 +96,7 @@ func _roundtrips(context: RefCounted) -> void:
 	var options: H.Options = H.Options.new()
 	options.roundtrips = 3
 	var endpoint: Endpoint = _endpoint(options)
-	context.equal(endpoint.begin(0, _id(1, 16)), H.Code.OK, "start")
+	context.equal(endpoint.begin(5000, _id(1, 16)), H.Code.OK, "start")
 	context.equal(endpoint.status().state, "synchronizing", "begin enters synchronization")
 	context.equal(endpoint.status().remaining, 3, "begin arms every roundtrip")
 	context.equal(endpoint.status().requests_sent, 1, "begin sends the first request")
@@ -105,12 +105,12 @@ func _roundtrips(context: RefCounted) -> void:
 	context.equal(endpoint.remote_packet_bytes(), 65536, "local packet limit before any reply")
 	# One retry before any reply leaves two live echoes and separates the sent
 	# request count from the completed roundtrip count in the progress event.
-	context.equal(endpoint.poll(201, _id(2, 16)), H.Code.OK, "retry after the interval")
+	context.equal(endpoint.poll(5201, _id(2, 16)), H.Code.OK, "retry after the interval")
 	context.equal(endpoint.status().requests_sent, 2, "retry is another sent request")
 	context.equal(endpoint.status().pending.size(), 2, "retry adds a second live echo")
 	context.equal(endpoint.drain_outbox().size(), 1, "one retried request")
 	var advertised: Array[int] = [9000, 4000, 70000]
-	var reply_us: Array[int] = [1000, 2500, 4000]
+	var reply_us: Array[int] = [6000, 7500, 9000]
 	for token: int in range(1, 4):
 		var reply: PackedByteArray = _packet(T.Kind.SYNC_REPLY, token, { "max_packet_bytes": advertised[token - 1] })
 		context.equal(endpoint.receive(reply, _id(2), reply_us[token - 1], _id(token + 2, 16)), H.Code.OK, "valid echo")
@@ -134,17 +134,34 @@ func _roundtrips(context: RefCounted) -> void:
 		else:
 			context.equal(events[0], { "kind": "synchronized" }, "completion payload")
 	context.equal(endpoint.status().state, "running", "running")
+	# Token 4 is still a live request at zero remaining. A running reply must be
+	# ignored before it can decrement the count or apply its configuration.
 	var running: Dictionary = endpoint.status()
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 5000, _id(9, 16)), H.Code.OK, "consumed echo after running")
+	context.equal(
+		endpoint.receive(_packet(T.Kind.SYNC_REPLY, 4, { "fps": 30, "input_delay": 9, "max_packet_bytes": 100 }), _id(2), 10000, _id(9, 16)),
+		H.Code.OK,
+		"live echo after running",
+	)
 	var after_stale: Dictionary = endpoint.status()
-	for field: String in ["state", "remaining", "requests_sent", "pending", "consumed", "remote_connection", "mismatch", "timeout_sent", "remote_packet_bytes"]:
+	for field: String in [
+		"state",
+		"remaining",
+		"requests_sent",
+		"pending",
+		"consumed",
+		"remote_connection",
+		"mismatch",
+		"timeout_sent",
+		"remote_packet_bytes",
+		"remote_input_delay",
+	]:
 		context.equal(after_stale[field], running[field], "running stale %s unchanged" % field)
 	context.equal(endpoint.drain_outbox().size(), 0, "stale echo sends nothing")
 	context.equal(endpoint.drain_events().size(), 0, "stale echo emits nothing")
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 90, { "fps": 30 }), _id(2), 5001), H.Code.OK, "running answers foreign config")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 90, { "fps": 30 }), _id(2), 10001), H.Code.OK, "running answers foreign config")
 	context.equal(endpoint.drain_outbox().size(), 1, "running reply")
 	context.equal(endpoint.drain_events().size(), 0, "no running config poison")
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 91, { "max_packet_bytes": 100 }), _id(2), 5002), H.Code.OK, "running answers a request")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 91, { "max_packet_bytes": 100 }), _id(2), 10002), H.Code.OK, "running answers a request")
 	endpoint.drain_outbox()
 	context.equal(endpoint.remote_packet_bytes(), 4000, "a remote request does not change the packet limit")
 	context.state(0, JSON.stringify(endpoint.drain_transitions()).to_utf8_buffer())
@@ -154,10 +171,14 @@ func _echoes(context: RefCounted) -> void:
 	var endpoint: Endpoint = _endpoint()
 	context.equal(endpoint.begin(0, _id(1, 16)), H.Code.OK, "start")
 	endpoint.drain_outbox()
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 99, { "fps": 30 }), _id(2), 1), H.Code.OK, "unknown before config")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 99, { "fps": 30 }, 21), _id(2), 1), H.Code.OK, "unknown before config")
 	context.equal(endpoint.status().mismatch, { }, "unknown cannot poison")
 	context.equal(endpoint.status().pending.size(), 1, "unknown leaves the live echo")
 	context.equal(endpoint.status().requests_sent, 1, "unknown sends nothing")
+	context.equal(endpoint.status().remote_connection, "", "unknown cannot bind a connection")
+	context.equal(endpoint.status().remote_packet_bytes, 65536, "unknown cannot bind a packet limit")
+	context.equal(endpoint.status().remote_input_delay, -1, "unknown cannot bind a delay")
+	context.equal(endpoint.status().consumed, { }, "unknown cannot consume a token")
 	context.equal(endpoint.drain_outbox().size(), 0, "unknown queue")
 	context.equal(endpoint.drain_events().size(), 0, "unknown event")
 	context.equal(endpoint.poll(201, _id(1, 16)), H.Code.OK, "live collision emits")
@@ -173,11 +194,13 @@ func _echoes(context: RefCounted) -> void:
 	var live_echo: String = _id(2, 16).hex_encode()
 	context.equal(endpoint.status().pending.has(live_echo), true, "accepted echo queues the next identity")
 	var pending_before: Dictionary = endpoint.status().pending.duplicate(true)
+	var consumed_before: Dictionary = endpoint.status().consumed.duplicate(true)
 	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1, { "fps": 30 }), _id(2), 203), H.Code.OK, "duplicate before config")
 	context.equal(endpoint.status().remaining, 4, "duplicate no decrement")
 	context.equal(endpoint.status().mismatch, { }, "duplicate no poison")
 	context.equal(endpoint.status().requests_sent, 3, "duplicate sends nothing")
 	context.equal(endpoint.status().pending, pending_before, "duplicate keeps the live echo")
+	context.equal(endpoint.status().consumed, consumed_before, "duplicate consumes nothing new")
 	context.equal(endpoint.drain_outbox().size(), 0, "duplicate queue")
 	context.equal(endpoint.drain_events().size(), 0, "duplicate event")
 	var before: Dictionary = endpoint.status()
