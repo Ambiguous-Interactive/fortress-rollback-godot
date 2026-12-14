@@ -24,6 +24,7 @@ func cases() -> PackedStringArray:
 			"blocked_relay_return",
 			"relay_return_direct_receipts",
 			"local_service_gap",
+			"resume_waiting_hold",
 		]
 	)
 
@@ -39,6 +40,10 @@ func run_case(name: String, context: RefCounted) -> void:
 		return
 	if name == "local_service_gap":
 		_local_service_gap(context)
+		context.finish()
+		return
+	if name == "resume_waiting_hold":
+		_resume_waiting_hold(context)
 		context.finish()
 		return
 	if name == "blocked_relay_return":
@@ -258,6 +263,21 @@ func _local_service_gap(context: RefCounted) -> void:
 	context.equal(fallback.status().pending_packets, 1, "the resume hold retains the queued original")
 	context.equal(fallback.poll(21).code, F.Code.OK, "send the held original on the next poll")
 	context.equal(fallback.status().pending_packets, 0, "the held original leaves instead of being dropped")
+	U.new().destroy(fixture)
+
+
+# Value: protects=the post-resume route for a peer whose channel was not open at activation;
+# fails_when=the retry sends the original directly instead of activating relay first; seam=production fallback
+func _resume_waiting_hold(context: RefCounted) -> void:
+	var fixture: Dictionary = U.new().build(context, true, 10, -1, 20)
+	var fallback: F = fixture.fallback
+	context.equal(fallback.poll(0).code, F.Code.OK, "arm the room before the resume")
+	fallback._resume_waiting[M.V] = true
+	var queued: U.P.Packet = U.P.Packet.new(fixture.membership.identity(M.V), PackedByteArray([10]))
+	context.equal(fallback.enqueue_batch([queued]), F.Code.OK, "own one original for the waiting peer")
+	context.equal(fallback.poll(1).code, F.Code.OK, "the retry activates relay before routing")
+	context.equal(fixture.mesh.transport.sent, [], "the waiting peer never receives a direct original")
+	context.equal(fixture.client.sent.size(), 1, "the original leaves over relay")
 	U.new().destroy(fixture)
 
 

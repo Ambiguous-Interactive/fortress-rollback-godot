@@ -51,6 +51,7 @@ var _direct_active: bool = true
 var _packet_limit: int = 0
 var _last_now: int = -1
 var _last_unobserved: bool = false
+var _resume_waiting: Dictionary = { }
 var _route_cursor: int = 0
 var _pending: Array[Peer.Packet] = []
 var _pending_bytes: int = 0
@@ -220,6 +221,8 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 		return failed
 	_observe_readiness(now_us)
 	_arm_direct_watches(now_us)
+	if not _resume_waiting.is_empty():
+		_activate_after_resume()
 	# A local service gap is a page suspension only when the previous poll actually observed the
 	# receive path. Hold the first post-resume output until the direct poll proves the gap was not
 	# an unread/blocked interval, then relay before any original packet leaves.
@@ -246,6 +249,10 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 			remaining.append(packet)
 			continue
 		work += 1
+		if _resume_waiting.has(uuid):
+			remaining.append(packet)
+			blocked[uuid] = true
+			continue
 		var use_direct: bool = _direct_active and _adapter.status().route == "mesh"
 		var readiness: int = _direct.send_readiness(packet.to, packet.bytes.size()) if use_direct else Code.WRONG_STATE
 		if readiness == Code.WRONG_STATE and use_direct:
@@ -458,6 +465,7 @@ func detach() -> void:
 	_packet_limit = 0
 	_last_now = -1
 	_last_unobserved = false
+	_resume_waiting.clear()
 	_route_cursor = 0
 	_failure = Code.OK
 	_detach_requested = false
@@ -548,15 +556,20 @@ func _activate_after_resume() -> void:
 	if not _direct_active or _adapter.status().route != "mesh":
 		return
 	for uuid: String in _membership.roster():
-		if uuid == _membership.local_uuid() or _relay_peers.has(uuid):
+		if uuid == _membership.local_uuid():
+			continue
+		if _relay_peers.has(uuid):
+			_resume_waiting.erase(uuid)
 			continue
 		var channel: int = _direct.channel_instance_id(uuid)
 		if channel == 0 or _failure != Code.OK:
+			_resume_waiting[uuid] = true
 			continue
 		_activate_relay(uuid, "local_service_gap")
 		_silent_channels[uuid] = SilentRoute.new(channel)
 		_unavailable_since.erase(uuid)
 		_direct_since.erase(uuid)
+		_resume_waiting.erase(uuid)
 
 
 ## Every fixed-roster peer needs a silence clock, not only the peers that happen to have a queued
