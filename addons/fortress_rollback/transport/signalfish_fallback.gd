@@ -51,6 +51,7 @@ var _direct_active: bool = true
 var _packet_limit: int = 0
 var _last_now: int = -1
 var _last_unobserved: bool = false
+var _resume_carried: Dictionary = { }
 var _route_cursor: int = 0
 var _pending: Array[Peer.Packet] = []
 var _pending_bytes: int = 0
@@ -462,6 +463,7 @@ func detach() -> void:
 	_packet_limit = 0
 	_last_now = -1
 	_last_unobserved = false
+	_resume_carried.clear()
 	_route_cursor = 0
 	_failure = Code.OK
 	_detach_requested = false
@@ -497,8 +499,14 @@ func _observe_readiness(now_us: int) -> void:
 		var fresh: bool = not needs_proof or now_us - silent.confirmed_at < _options.direct_silence_us
 		var relay_quiet: bool = now_us - _relay.last_received_us(uuid) >= _options.direct_silence_us
 		var relay_held: bool = now_us - int(_relay_since.get(uuid, now_us)) >= _options.direct_silence_us * 3
-		if fresh and now_us - int(ready.since) >= _options.restore_after_us and not _relay.has_pending_for(uuid) and (relay_quiet or relay_held):
+		var carried: bool = _resume_carried.has(uuid) and _has_pending(uuid)
+		if (
+			fresh and now_us - int(ready.since) >= _options.restore_after_us and not _relay.has_pending_for(uuid) \
+					and not carried
+			and (relay_quiet or relay_held)
+		):
 			_direct_proof_us[uuid] = now_us
+			_resume_carried.erase(uuid)
 			_relay_peers.erase(uuid)
 			_relay_since.erase(uuid)
 			_unavailable_since.erase(uuid)
@@ -567,6 +575,7 @@ func _activate_after_resume() -> void:
 			continue
 		var channel: int = _direct.channel_instance_id(uuid)
 		_activate_relay(uuid, "local_service_gap")
+		_resume_carried[uuid] = true
 		if channel != 0:
 			_silent_channels[uuid] = SilentRoute.new(channel)
 		_unavailable_since.erase(uuid)
