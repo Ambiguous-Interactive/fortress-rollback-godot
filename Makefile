@@ -141,10 +141,14 @@ llm-index-prune:
 ## Everything the pre-commit hook runs
 pre-commit: lint-source lint-gd lint-llm test-llm
 
+## Guard selected-suite case declarations against the ownership inventory
+suite-inventory:
+	$(PY) -m unittest discover -s scripts/reference -p test_ownership_probes.py -k test_selected_suite_declarations_match_inventory
+
 ## Fast pre-push loop: the harness checks plus only suites affected by changes
 ## since BASE (default origin/main). The minimum bar before every push; the
 ## Gate workflow runs the same selection in CI.
-gate: pre-commit compile-gd test-changed
+gate: pre-commit compile-gd suite-inventory test-changed
 
 ## Import the Godot project headless; it does not compile scripts, so a syntax error passes (see compile-gd)
 godot-check:

@@ -38,6 +38,9 @@ jobs:
       - name: Tooling self-tests
         run: make test-llm
 
+      - name: Selected-suite case inventory
+        run: make suite-inventory
+
       - name: Source line widths
         run: make lint-source
 
