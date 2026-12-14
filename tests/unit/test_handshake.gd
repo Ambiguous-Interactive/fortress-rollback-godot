@@ -253,6 +253,14 @@ func _requests(context: RefCounted) -> void:
 	context.equal(endpoint.drain_outbox().size(), 0, "refused requests answer nothing")
 	context.equal(endpoint.drain_events().size(), 0, "refused requests emit nothing")
 	context.equal(endpoint.drain_transitions().size(), 0, "refused requests trace nothing")
+	# Pinned keeps the bound connection id as a synchronization wildcard: any
+	# nonzero peer connection is admitted until an accepted reply binds it.
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 89, { }, 21), _id(2), 100), H.Code.OK, "unbound request wildcard connection admitted")
+	context.equal(endpoint.status().remote_connection, "", "wildcard request never binds")
+	var wildcard: Array[PackedByteArray] = endpoint.drain_outbox()
+	context.equal(wildcard.size(), 1, "wildcard request answered once")
+	context.equal(_decoded(wildcard[0]).token, _id(89, 16), "wildcard reply echoes the token")
+	context.equal(endpoint.drain_transitions()[0].disposition, "observed", "wildcard request observes")
 	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 90), _id(2), 101), H.Code.OK, "compatible request admitted")
 	context.equal(endpoint.status().remote_connection, "", "request never binds a connection")
 	context.equal(endpoint.status().remote_packet_bytes, 65536, "request never binds a packet limit")
