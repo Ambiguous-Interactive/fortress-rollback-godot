@@ -51,7 +51,6 @@ var _direct_active: bool = true
 var _packet_limit: int = 0
 var _last_now: int = -1
 var _last_unobserved: bool = false
-var _resume_waiting: Dictionary = { }
 var _route_cursor: int = 0
 var _pending: Array[Peer.Packet] = []
 var _pending_bytes: int = 0
@@ -221,15 +220,13 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 		return failed
 	_observe_readiness(now_us)
 	_arm_direct_watches(now_us)
-	if not _resume_waiting.is_empty():
-		_activate_after_resume()
 	# A local service gap is a page suspension only when the previous poll actually observed the
 	# receive path. Hold the first post-resume output until the direct poll proves the gap was not
 	# an unread/blocked interval, then relay before any original packet leaves.
 	var hold_for_resume: bool = (
 		previous_now >= 0 and _options.direct_silence_us > 0 \
 				and now_us - previous_now >= _options.direct_silence_us
-		and not _last_unobserved
+		and _direct_active and _adapter.status().route == "mesh" and not _last_unobserved and _has_direct_destination()
 	)
 	var result: Relay.Result = Result.new()
 	var blocked: Dictionary = { }
@@ -249,10 +246,6 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 			remaining.append(packet)
 			continue
 		work += 1
-		if _resume_waiting.has(uuid):
-			remaining.append(packet)
-			blocked[uuid] = true
-			continue
 		var use_direct: bool = _direct_active and _adapter.status().route == "mesh"
 		var readiness: int = _direct.send_readiness(packet.to, packet.bytes.size()) if use_direct else Code.WRONG_STATE
 		if readiness == Code.WRONG_STATE and use_direct:
@@ -334,7 +327,11 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 						or not _pending.is_empty()
 				else Code.OK
 			)
-			var unobserved: bool = direct_blocked or _direct.receive_blocked()
+			var unobserved: bool = (
+				not _direct_active or _adapter.status().route != "mesh" \
+						or direct_blocked
+				or _direct.receive_blocked()
+			)
 			if hold_for_resume and not unobserved:
 				_activate_after_resume()
 			else:
@@ -465,7 +462,6 @@ func detach() -> void:
 	_packet_limit = 0
 	_last_now = -1
 	_last_unobserved = false
-	_resume_waiting.clear()
 	_route_cursor = 0
 	_failure = Code.OK
 	_detach_requested = false
@@ -549,27 +545,32 @@ func _observe_probes(now_us: int, probes: Array[Peer.Packet], sent: int) -> void
 			silent.sent_at = now_us
 
 
+## True while any fixed peer can still receive a direct original.
+func _has_direct_destination() -> bool:
+	for uuid: String in _membership.roster():
+		if uuid == _membership.local_uuid() or _relay_peers.has(uuid):
+			continue
+		return true
+	return false
+
+
 ## A measured local service gap that the previous poll observed means this page was suspended;
 ## buffered direct receipts cannot vouch for the link. Enter relay for every fixed peer so the first
-## post-resume originals leave over relay. An unread/blocked interval is excluded by the caller.
+## post-resume originals leave over relay. A peer without a live direct channel has no direct route
+## to protect, so it enters relay without a silence watch. An unread/blocked interval is excluded by
+## the caller.
 func _activate_after_resume() -> void:
-	if not _direct_active or _adapter.status().route != "mesh":
+	if not _direct_active or _adapter.status().route != "mesh" or _failure != Code.OK:
 		return
 	for uuid: String in _membership.roster():
-		if uuid == _membership.local_uuid():
-			continue
-		if _relay_peers.has(uuid):
-			_resume_waiting.erase(uuid)
+		if uuid == _membership.local_uuid() or _relay_peers.has(uuid):
 			continue
 		var channel: int = _direct.channel_instance_id(uuid)
-		if channel == 0 or _failure != Code.OK:
-			_resume_waiting[uuid] = true
-			continue
 		_activate_relay(uuid, "local_service_gap")
-		_silent_channels[uuid] = SilentRoute.new(channel)
+		if channel != 0:
+			_silent_channels[uuid] = SilentRoute.new(channel)
 		_unavailable_since.erase(uuid)
 		_direct_since.erase(uuid)
-		_resume_waiting.erase(uuid)
 
 
 ## Every fixed-roster peer needs a silence clock, not only the peers that happen to have a queued
