@@ -223,6 +223,15 @@ func _echoes(context: RefCounted) -> void:
 	context.state(0, JSON.stringify(endpoint.drain_transitions()).to_utf8_buffer())
 
 
+func _matching_changes(local: T.Message) -> Dictionary:
+	return { "features": local.features, "config_digest": local.config_digest, "fps": local.config.fps, "max_prediction": local.config.max_prediction }
+
+
+func _assert_request_accounting(context: RefCounted, current: Dictionary, expected: Dictionary, label: String) -> void:
+	for field: String in ["state", "remaining", "requests_sent", "pending", "consumed", "remote_connection", "remote_packet_bytes", "remote_input_delay", "timeout_sent"]:
+		context.equal(current[field], expected[field], "%s %s unchanged" % [label, field])
+
+
 func _requests(context: RefCounted) -> void:
 	# Pinned handle_message filters a request by header identity and protocol
 	# state before on_sync_request answers with the local configuration. The
@@ -230,11 +239,21 @@ func _requests(context: RefCounted) -> void:
 	# after the first mismatch without suppressing later answers.
 	var options: H.Options = H.Options.new()
 	options.roundtrips = 2
-	var endpoint: Endpoint = _endpoint(options)
+	options.max_packet_bytes = 9000
+	options.timeout_us = 500
 	var local: T.Message = _message()
+	local.features = T.FEATURE_HISTORY_DROP
+	local.config_digest = _id(4)
+	local.config.fps = 45
+	local.config.max_prediction = 3
+	var endpoint: Endpoint = Endpoint.new()
+	context.equal(endpoint.configure(local, _id(2), options), H.Code.OK, "distinctive local configuration")
 	var initial: Dictionary = endpoint.status()
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 90), _id(2), 1), H.Code.WRONG_STATE, "initializing request refused")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 90, _matching_changes(local)), _id(2), 1), H.Code.WRONG_STATE, "initializing request refused")
 	context.equal(endpoint.status(), initial, "initializing refusal atomic")
+	context.equal(endpoint.drain_outbox().size(), 0, "initializing refusal answers nothing")
+	context.equal(endpoint.drain_events().size(), 0, "initializing refusal emits nothing")
+	context.equal(endpoint.drain_transitions().size(), 0, "initializing refusal traces nothing")
 	context.equal(endpoint.begin(0, _id(1, 16)), H.Code.OK, "start request admission")
 	endpoint.drain_outbox()
 	endpoint.drain_transitions()
@@ -255,15 +274,17 @@ func _requests(context: RefCounted) -> void:
 	context.equal(endpoint.drain_transitions().size(), 0, "refused requests trace nothing")
 	# Pinned keeps the bound connection id as a synchronization wildcard: any
 	# nonzero peer connection is admitted until an accepted reply binds it.
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 89, { }, 21), _id(2), 100), H.Code.OK, "unbound request wildcard connection admitted")
-	context.equal(endpoint.status().remote_connection, "", "wildcard request never binds")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 89, _matching_changes(local), 21), _id(2), 100), H.Code.OK, "unbound request wildcard connection admitted")
+	context.equal(_ignoring_timers(endpoint.status()), _ignoring_timers(before), "wildcard request changes no accounting")
 	var wildcard: Array[PackedByteArray] = endpoint.drain_outbox()
 	context.equal(wildcard.size(), 1, "wildcard request answered once")
 	context.equal(_decoded(wildcard[0]).token, _id(89, 16), "wildcard reply echoes the token")
 	context.equal(endpoint.drain_transitions()[0].disposition, "observed", "wildcard request observes")
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 90), _id(2), 101), H.Code.OK, "compatible request admitted")
+	var changes: Dictionary = _matching_changes(local)
+	changes["max_packet_bytes"] = 4000
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 90, changes), _id(2), 101), H.Code.OK, "compatible request admitted")
 	context.equal(endpoint.status().remote_connection, "", "request never binds a connection")
-	context.equal(endpoint.status().remote_packet_bytes, 65536, "request never binds a packet limit")
+	context.equal(endpoint.status().remote_packet_bytes, 9000, "request never binds a packet limit")
 	context.equal(endpoint.status().remote_input_delay, -1, "request never binds a delay")
 	context.equal(endpoint.status().remaining, 2, "request does not advance roundtrips")
 	context.equal(endpoint.status().pending.size(), 1, "request leaves our live echo")
@@ -278,6 +299,7 @@ func _requests(context: RefCounted) -> void:
 	context.equal(reply.min_compat_version, local.min_compat_version, "reply carries the local compatibility version")
 	context.equal(reply.features, local.features, "reply carries the local features")
 	context.equal(reply.config.fps, local.config.fps, "reply carries the local config")
+	context.equal(reply.config.max_prediction, local.config.max_prediction, "reply carries the local prediction window")
 	context.equal(reply.config.roster, local.config.roster, "reply carries the local roster")
 	context.equal(reply.config_digest, local.config_digest, "reply carries the local digest")
 	context.equal(reply.max_packet_bytes, options.max_packet_bytes, "reply advertises the local packet extension")
@@ -286,24 +308,34 @@ func _requests(context: RefCounted) -> void:
 	context.equal(trace.token, _id(90, 16).hex_encode(), "observed request token")
 	context.equal(trace.disposition, "observed", "synchronizing request observes")
 	context.equal(endpoint.drain_events().size(), 0, "compatible request emits nothing")
+	# Pinned answers every admitted request, even when the same token arrives again.
+	var after_request: Dictionary = endpoint.status()
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 90, changes), _id(2), 101), H.Code.OK, "duplicate request admitted")
+	context.equal(endpoint.status(), after_request, "duplicate request keeps exact state")
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "duplicate request answered once")
+	context.equal(_decoded(packets[0]).token, _id(90, 16), "duplicate reply echoes the request token")
+	context.equal(endpoint.drain_events().size(), 0, "duplicate request emits nothing")
+	context.equal(endpoint.drain_transitions()[0].disposition, "observed", "duplicate request observes")
 	# A peer request token that collides with a live outgoing echo stays an
 	# answered request; it must not consume, replace or bind that echo.
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 1), _id(2), 102), H.Code.OK, "request collides with the live echo")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 1, _matching_changes(local)), _id(2), 102), H.Code.OK, "request collides with the live echo")
+	context.equal(_ignoring_timers(endpoint.status()), _ignoring_timers(before), "request collision changes no accounting")
 	context.equal(endpoint.status().requests_sent, 1, "request collision sends nothing")
 	context.equal(endpoint.status().pending.has(_id(1, 16).hex_encode()), true, "request collision keeps the live echo")
 	context.equal(endpoint.status().consumed, { }, "request collision consumes nothing")
 	context.equal(_decoded(endpoint.drain_outbox()[0]).token, _id(1, 16), "collision request still answered")
 	context.equal(endpoint.drain_transitions()[0].disposition, "observed", "collision request observes")
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 103, _id(3, 16)), H.Code.OK, "live echo accepted after the collision")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1, _matching_changes(local)), _id(2), 103, _id(3, 16)), H.Code.OK, "live echo accepted after the collision")
 	context.equal(endpoint.status().remaining, 1, "request collision does not skip the reply decrement")
 	context.equal(endpoint.status().pending.has(_id(3, 16).hex_encode()), true, "accepted reply sends the follow-up")
 	context.equal(endpoint.status().consumed.has(_id(1, 16).hex_encode()), true, "reply token consumed")
 	context.equal(endpoint.drain_outbox().size(), 1, "one follow-up request")
 	context.equal(endpoint.drain_events().size(), 1, "one progress event")
 	endpoint.drain_transitions()
+	var before_failure: Dictionary = endpoint.status()
 	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 91, { "fps": 30 }), _id(2), 104), H.Code.OK, "incompatible request admitted")
 	context.equal(endpoint.status().mismatch.get("field", "missing"), "fps", "incompatible request reports the first mismatch")
-	context.equal(endpoint.status().remaining, 1, "incompatible request does not advance roundtrips")
 	var events: Array[Dictionary] = endpoint.drain_events()
 	context.equal(events.size(), 1, "incompatible request emits one event")
 	context.equal(events[0].get("kind", "missing"), "incompatible", "incompatible request event kind")
@@ -311,20 +343,35 @@ func _requests(context: RefCounted) -> void:
 	packets = endpoint.drain_outbox()
 	context.equal(packets.size(), 1, "incompatible request answered once")
 	reply = _decoded(packets[0])
-	context.equal(reply.config.fps, 60, "failure reply advertises the local config")
 	context.equal(reply.token, _id(91, 16), "failure reply echoes the request token")
+	context.equal(reply.sender_id, local.sender_id, "failure reply carries the local sender")
+	context.equal(reply.connection_id, local.connection_id, "failure reply carries the local connection")
+	context.equal(reply.min_compat_version, local.min_compat_version, "failure reply carries the local compatibility version")
+	context.equal(reply.features, local.features, "failure reply carries the local features")
+	context.equal(reply.config.fps, local.config.fps, "failure reply advertises the local config")
+	context.equal(reply.config.max_prediction, local.config.max_prediction, "failure reply advertises the local prediction window")
+	context.equal(reply.config.roster, local.config.roster, "failure reply carries the local roster")
+	context.equal(reply.config_digest, local.config_digest, "failure reply carries the local digest")
+	context.equal(reply.max_packet_bytes, options.max_packet_bytes, "failure reply advertises the local packet extension")
 	context.equal(endpoint.drain_transitions()[0].disposition, "incompatible", "incompatible request disposition")
+	_assert_request_accounting(context, endpoint.status(), before_failure, "incompatible request")
 	# Pinned on_sync_request answers every request, including after the local
 	# handshake has already failed, so the requester can diagnose its own side.
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 92), _id(2), 105), H.Code.OK, "request after failure admitted")
+	changes = _matching_changes(local)
+	changes["queue_capacity"] = 256
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 92, changes), _id(2), 105), H.Code.OK, "request after failure admitted")
 	context.equal(endpoint.status().mismatch.get("field", "missing"), "fps", "first mismatch stays sticky")
-	context.equal(endpoint.status().remaining, 1, "request after failure does not advance")
 	context.equal(endpoint.drain_events().size(), 0, "failure is not republished")
+	_assert_request_accounting(context, endpoint.status(), before_failure, "post-failure request")
 	packets = endpoint.drain_outbox()
 	context.equal(packets.size(), 1, "post-failure request answered once")
 	reply = _decoded(packets[0])
-	context.equal(reply.config.fps, 60, "post-failure reply advertises the local config")
 	context.equal(reply.token, _id(92, 16), "post-failure reply echoes the token")
+	context.equal(reply.features, local.features, "post-failure reply carries the local features")
+	context.equal(reply.config.fps, local.config.fps, "post-failure reply advertises the local config")
+	context.equal(reply.config.max_prediction, local.config.max_prediction, "post-failure reply advertises the local prediction window")
+	context.equal(reply.config.queue_capacity, local.config.queue_capacity, "post-failure reply advertises the local queue capacity")
+	context.equal(reply.config_digest, local.config_digest, "post-failure reply carries the local digest")
 	context.equal(endpoint.drain_transitions()[0].disposition, "already_incompatible", "already-incompatible request disposition")
 	var failed: Dictionary = endpoint.status()
 	context.equal(endpoint.poll(1000, _id(4, 16)), H.Code.OK, "failed handshake polls")
@@ -370,8 +417,10 @@ func _requests(context: RefCounted) -> void:
 	context.equal(running.receive(_packet(T.Kind.SYNC_REQUEST, 2), _id(2), 6), H.Code.OK, "consumed reply token reused by a request")
 	context.equal(running.status().consumed.has(_id(2, 16).hex_encode()), true, "request reuse keeps the consumed reply token")
 	context.equal(running.drain_outbox().size(), 1, "consumed-token request answered")
-	context.equal(running.drain_transitions()[0].disposition, "answered_only", "consumed-token request disposition")
-	context.state(0, JSON.stringify(running.drain_transitions()).to_utf8_buffer())
+	var final_transitions: Array[Dictionary] = running.drain_transitions()
+	context.equal(final_transitions.size(), 1, "final request transition count")
+	context.equal(final_transitions[0].disposition, "answered_only", "consumed-token request disposition")
+	context.state(0, JSON.stringify(final_transitions).to_utf8_buffer())
 
 
 func _mismatch(context: RefCounted) -> void:
