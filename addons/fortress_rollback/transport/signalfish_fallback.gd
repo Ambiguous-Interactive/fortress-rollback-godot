@@ -238,6 +238,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 	var work: int = 0
 	var pending: Array[Peer.Packet] = _fair_pending()
 	if hold_for_resume:
+		remaining.append_array(pending)
 		pending.clear()
 	for packet: Peer.Packet in pending:
 		var uuid: String = _membership.uuid_for_remote_identity(packet.to)

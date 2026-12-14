@@ -249,10 +249,15 @@ func _local_service_gap(context: RefCounted) -> void:
 		"opt in to direct receive watch",
 	)
 	context.equal(fallback.poll(0).code, F.Code.OK, "arm every peer watch before the pause")
+	var queued: U.P.Packet = U.P.Packet.new(fixture.membership.identity(M.V), PackedByteArray([10]))
+	context.equal(fallback.enqueue_batch([queued]), F.Code.OK, "own one original before the pause")
 	var source: int = M.M.uuid_to_peer_id(M.V)
 	fixture.mesh.transport.incoming.append({ "source": source, "channel": 0, "mode": 0, "bytes": PackedByteArray([1]) })
-	context.equal(fallback.poll(20).code, F.Code.OK, "service the first poll after a measured local gap")
+	context.equal(fallback.poll(20).code, F.Code.BACKPRESSURE, "the resume hold reports retryable pressure")
 	context.equal(fallback.status().relay_peers, [M.V, M.W], "a local service gap relays to every peer despite the buffered direct receipt")
+	context.equal(fallback.status().pending_packets, 1, "the resume hold retains the queued original")
+	context.equal(fallback.poll(21).code, F.Code.OK, "send the held original on the next poll")
+	context.equal(fallback.status().pending_packets, 0, "the held original leaves instead of being dropped")
 	U.new().destroy(fixture)
 
 
