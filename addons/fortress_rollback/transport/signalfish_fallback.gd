@@ -50,6 +50,7 @@ var _direct_options: Direct.Options
 var _direct_active: bool = true
 var _packet_limit: int = 0
 var _last_now: int = -1
+var _last_unobserved: bool = false
 var _route_cursor: int = 0
 var _pending: Array[Peer.Packet] = []
 var _pending_bytes: int = 0
@@ -207,6 +208,7 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 	if _busy or now_us < 0 or now_us < _last_now:
 		return Result.new(Code.INVALID_ARGUMENT)
 	_busy = true
+	var previous_now: int = _last_now
 	_last_now = now_us
 	if _replan_mesh != null:
 		_sync_plan()
@@ -218,6 +220,14 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 		return failed
 	_observe_readiness(now_us)
 	_arm_direct_watches(now_us)
+	# A local service gap is a page suspension only when the previous poll actually observed the
+	# receive path. Hold the first post-resume output until the direct poll proves the gap was not
+	# an unread/blocked interval, then relay before any original packet leaves.
+	var hold_for_resume: bool = (
+		previous_now >= 0 and _options.direct_silence_us > 0 \
+				and now_us - previous_now >= _options.direct_silence_us
+		and not _last_unobserved
+	)
 	var result: Relay.Result = Result.new()
 	var blocked: Dictionary = { }
 	var remaining: Array[Peer.Packet] = []
@@ -226,7 +236,10 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 	var direct_destinations: Dictionary = { }
 	var direct_blocked: bool = _direct_active and _direct.receive_blocked()
 	var work: int = 0
-	for packet: Peer.Packet in _fair_pending():
+	var pending: Array[Peer.Packet] = _fair_pending()
+	if hold_for_resume:
+		pending.clear()
+	for packet: Peer.Packet in pending:
 		var uuid: String = _membership.uuid_for_remote_identity(packet.to)
 		if _failure != Code.OK or work >= _options.max_routes_per_poll or blocked.has(uuid):
 			remaining.append(packet)
@@ -313,7 +326,12 @@ func poll(now_us: int, next_token_factory: Callable = Callable()) -> Relay.Resul
 						or not _pending.is_empty()
 				else Code.OK
 			)
-			_observe_direct_silence(now_us, direct_blocked or _direct.receive_blocked())
+			var unobserved: bool = direct_blocked or _direct.receive_blocked()
+			if hold_for_resume and not unobserved:
+				_activate_after_resume()
+			else:
+				_observe_direct_silence(now_us, unobserved)
+			_last_unobserved = unobserved
 	for uuid: String in _unavailable_since.keys():
 		if not _relay_peers.has(uuid) and not _has_pending(uuid):
 			_unavailable_since.erase(uuid)
@@ -438,6 +456,7 @@ func detach() -> void:
 	_direct_active = true
 	_packet_limit = 0
 	_last_now = -1
+	_last_unobserved = false
 	_route_cursor = 0
 	_failure = Code.OK
 	_detach_requested = false
@@ -519,6 +538,24 @@ func _observe_probes(now_us: int, probes: Array[Peer.Packet], sent: int) -> void
 		if not report.is_empty() and _direct.sent_channel_instance_id(uuid) == silent.channel:
 			silent.token = report
 			silent.sent_at = now_us
+
+
+## A measured local service gap that the previous poll observed means this page was suspended;
+## buffered direct receipts cannot vouch for the link. Enter relay for every fixed peer so the first
+## post-resume originals leave over relay. An unread/blocked interval is excluded by the caller.
+func _activate_after_resume() -> void:
+	if not _direct_active or _adapter.status().route != "mesh":
+		return
+	for uuid: String in _membership.roster():
+		if uuid == _membership.local_uuid() or _relay_peers.has(uuid):
+			continue
+		var channel: int = _direct.channel_instance_id(uuid)
+		if channel == 0 or _failure != Code.OK:
+			continue
+		_activate_relay(uuid, "local_service_gap")
+		_silent_channels[uuid] = SilentRoute.new(channel)
+		_unavailable_since.erase(uuid)
+		_direct_since.erase(uuid)
 
 
 ## Every fixed-roster peer needs a silence clock, not only the peers that happen to have a queued
