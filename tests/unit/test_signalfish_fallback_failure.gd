@@ -23,6 +23,7 @@ func cases() -> PackedStringArray:
 			"all_peer_watch",
 			"blocked_relay_return",
 			"relay_return_direct_receipts",
+			"local_service_gap",
 		]
 	)
 
@@ -34,6 +35,10 @@ func run_case(name: String, context: RefCounted) -> void:
 		return
 	if name == "all_peer_watch":
 		_all_peer_watch(context)
+		context.finish()
+		return
+	if name == "local_service_gap":
+		_local_service_gap(context)
 		context.finish()
 		return
 	if name == "blocked_relay_return":
@@ -214,6 +219,47 @@ func _all_peer_watch(context: RefCounted) -> void:
 	context.equal(fallback.status().relay_peers, [], "no peer is due before the window")
 	fallback.poll(20)
 	context.equal(fallback.status().relay_peers, [M.V, M.W], "every fixed-roster peer watch fires")
+	U.new().destroy(fixture)
+
+
+# Value: protects=the paused page's own post-resume route; fails_when=a buffered direct receipt makes the
+# resumed page trust the stale link and send its first original inputs direct; why_new=hosted 4.7.2 mixed
+# never delivered the paused page's relay rows before the peers restored direct; seam=production fallback
+func _local_service_gap(context: RefCounted) -> void:
+	var fixture: Dictionary = U.new().build(context, true, 0, 2)
+	var receive: Callable = func(_sender: String, _bytes: PackedByteArray) -> int:
+		return I.Code.OK
+	fixture.fallback.detach()
+	fixture.direct.detach()
+	fixture.relay.detach()
+	context.equal(fixture.direct.configure_packet_receiver(fixture.mesh, fixture.membership, fixture.adapter, receive), F.Code.OK, "bind opaque direct")
+	var relay_options: U.Relay.Options = U.Relay.Options.new()
+	relay_options.max_packet_bytes = 512
+	context.equal(
+		fixture.relay.configure_packet_receiver(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, receive, relay_options),
+		F.Code.OK,
+		"bind opaque relay",
+	)
+	var options: F.Options = F.Options.new()
+	options.direct_silence_us = 20
+	var fallback: F = fixture.fallback
+	context.equal(
+		fallback.configure_packet_receiver(fixture.direct, fixture.relay, fixture.membership, fixture.adapter, receive, options),
+		F.Code.OK,
+		"opt in to direct receive watch",
+	)
+	context.equal(fallback.poll(0).code, F.Code.OK, "arm every peer watch before the pause")
+	var queued: U.P.Packet = U.P.Packet.new(fixture.membership.identity(M.V), PackedByteArray([10]))
+	context.equal(fallback.enqueue_batch([queued]), F.Code.OK, "own one original before the pause")
+	var source: int = M.M.uuid_to_peer_id(M.V)
+	fixture.mesh.transport.incoming.append({ "source": source, "channel": 0, "mode": 0, "bytes": PackedByteArray([1]) })
+	context.equal(fallback.poll(20).code, F.Code.BACKPRESSURE, "the resume hold reports retryable pressure")
+	context.equal(fallback.status().relay_peers, [M.V, M.W], "a local service gap relays to every peer despite the buffered direct receipt")
+	context.equal(fallback.status().pending_packets, 1, "the resume hold retains the queued original")
+	context.equal(fallback.poll(40).code, F.Code.OK, "send the held original after the next full window")
+	context.equal(fixture.mesh.transport.sent, [], "the held original does not go direct")
+	context.equal(fixture.client.sent.size(), 1, "the held original leaves over relay")
+	context.equal(fallback.status().pending_packets, 0, "a repeated window does not starve the held original")
 	U.new().destroy(fixture)
 
 
