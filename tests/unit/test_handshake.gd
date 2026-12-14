@@ -239,6 +239,7 @@ func _requests(context: RefCounted) -> void:
 	# after the first mismatch without suppressing later answers.
 	var options: H.Options = H.Options.new()
 	options.roundtrips = 2
+	options.retry_interval_us = 200
 	options.max_packet_bytes = 9000
 	options.timeout_us = 500
 	var local: T.Message = _message()

@@ -1,6 +1,6 @@
 .PHONY: replay-probes p2p-probes drop-history-probes handshake-probes spectator-model formal-controls queue-probes oracle-probes test-oracle
 .PHONY: hot-path-probes representation-probes lint-source format-gd lint-gd compile-gd hooks lint-llm test-llm
-.PHONY: test-reference reference-baseline llm-index llm-index-prune pre-commit
+.PHONY: test-reference reference-baseline llm-index llm-index-prune pre-commit suite-inventory
 .PHONY: godot-check test-godot test-focus test-changed gate prune prune-apply disk scratch
 
 PY ?= python3
