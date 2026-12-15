@@ -838,6 +838,19 @@ channel and connection retired. Check the hosted room step's conclusion too.
 Its live teardown waits for every page to go offline and every observed
 WebSocket and WebRTC channel to close.
 
+Godot's `ERROR: Method/function failed. Returning: ERR_UNAVAILABLE` read is
+accepted only in `close_diagnostics` with `accepted: true`, `phase` equal to
+`physical channel close`, `initiator: true`, a `target_uuid` equal to the
+reciprocal peer, and `closed_channel_state: 1`. That page must be the one that
+issued `close_link` for the recovery room, and the room must pass its close,
+recovery and history checks. The production wrapper continued only after its
+empty-buffer, non-local source UUID and absent-peer guards held; a guard
+failure would have ended the session before this audit. That guard proof is
+indirect: the receipt records the room pass, not the guard values. A failed
+room keeps the diagnostic with `accepted: false` and without the target or
+channel fields. The line stays fatal in another phase, on another page or
+with another text.
+
 For `mesh-recovery:4`, require one replacement for seats 0 and 1. For
 `mesh-recovery-overlap:4`, require replacements for seats 0 and 1 and seats
 2 and 3. Read the expected pairs from the selected room shape before
@@ -870,7 +883,7 @@ unzip -p "$zip" "native-online/$log" | node -e '
   const { compareHistory } = require("./scripts/reference/browser/native_online.cjs");
   const { assertRecoveredRoom } = require("./scripts/reference/browser/native_recovery.cjs");
   const { direct, afterClose, restored, peers, recoveryEvidence, compared_frames, route, players,
-    closeErrors, closeProofs, departureCommands } = JSON.parse(readFileSync(0, "utf8"));
+    closeErrors, closeProofs, close_diagnostics = [], departureCommands } = JSON.parse(readFileSync(0, "utf8"));
   const cell = process.argv[1];
   assert.equal(route + ":" + players, cell);
   for (const error of closeErrors) {
@@ -883,6 +896,20 @@ unzip -p "$zip" "native-online/$log" | node -e '
     assert.equal(proof.counterparts?.length, 1, "the warning maps to one reciprocal channel");
     assert.ok(proof.counterparts.every(counterpart => counterpart.closed),
       "the warning maps to one closed reciprocal channel");
+  }
+  for (const diagnostic of close_diagnostics) {
+    assert.equal(diagnostic.accepted, true, "the engine read was accepted during recovery");
+    assert.equal(diagnostic.text, "ERROR: Method/function failed. Returning: ERR_UNAVAILABLE");
+    assert.equal(diagnostic.phase, "physical channel close", "the engine read belongs to the injected close");
+    assert.equal(diagnostic.initiator, true, "the diagnostic belongs to the closing page");
+    assert.equal(diagnostic.closed_channel_state, 1, "the target channel was open before the close");
+    assert.ok(recoveryEvidence, "accepted diagnostics belong to a recovery room");
+    assert.ok(recoveryEvidence.pairs.some(({ slots: [closer] }) => closer === diagnostic.index),
+      "the diagnostic page initiated an injected close");
+    assert.equal(diagnostic.target_index, recoveryEvidence.targets[diagnostic.index],
+      "the diagnostic names the planned reciprocal page");
+    assert.equal(diagnostic.target_uuid, direct[recoveryEvidence.targets[diagnostic.index]].uuid,
+      "the diagnostic names the reciprocal peer");
   }
   if (cell === "mesh-recovery:4" || cell === "mesh-recovery-overlap:4") {
     const pairs = cell === "mesh-recovery:4" ? [[0, 1]] : [[0, 1], [2, 3]];

@@ -33,6 +33,7 @@ const CLOSE_CLOCK_PRE_SAMPLES = 3;
 const CLOSE_CLOCK_POST_SAMPLES = 4;
 const CLOSE_HTTPS_SAMPLE_MS = 500;
 const WEBKIT_CLOSED_STREAM = 'Error sending binary data through RTCDataChannel.';
+const ENGINE_UNAVAILABLE = 'ERROR: Method/function failed. Returning: ERR_UNAVAILABLE';
 const CLOSE_CHECKPOINT = 'fortress native close ';
 const CLOSE_STAGES = ['channel_close_called', 'channel_close_event', 'connection_close_called'];
 const MESH_DEPARTURE_STAGES = ['sdk_player_left', 'mesh_remove_peer'];
@@ -2048,6 +2049,27 @@ async function leaveWithReceipt(page, trace) {
     `leave failed: command ${trace.id} returned code ${trace.published.code} in state ${trace.published.state}`);
 }
 
+function closeDiagnosticApplies({ text, phase, recovery, initiator }) {
+  return text === ENGINE_UNAVAILABLE && phase === 'physical channel close' && recovery === true && initiator === true;
+}
+
+function closeDiagnosticAccepted(observation, roomPassed) {
+  return roomPassed === true && closeDiagnosticApplies(observation);
+}
+
+function auditCloseDiagnostics(diagnostics, roomPassed) {
+  for (const diagnostic of diagnostics) diagnostic.accepted = closeDiagnosticAccepted(diagnostic, roomPassed);
+  return diagnostics;
+}
+
+function classifyConsoleText(observation) {
+  if (observation.text === ENGINE_UNAVAILABLE) {
+    return closeDiagnosticApplies(observation) ? { diagnostic: observation } : { error: observation };
+  }
+  return observation.text.includes('SCRIPT ERROR:') || observation.text.startsWith('ERROR:')
+    ? { error: observation } : null;
+}
+
 async function run(root, endpoint, mode, players, browserPair, control) {
   const failures = [];
   let physicalRelay;
@@ -2063,6 +2085,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
   const recovery = mode === 'mesh-recovery' || overlap;
   const physicalPairs = overlap ? PHYSICAL_PAIRS : liveClose || recovery ? PHYSICAL_PAIRS.slice(0, 1) : [];
   const physicalClosers = new Map(physicalPairs.map(([closer, sender]) => [sender, closer]));
+  const physicalTargets = new Map(physicalPairs.map(([closer, sender]) => [closer, sender]));
   const omitSecond = control === '--omit-second-replacement';
   const traceRetention = control === '--relay-retention-control';
   const traceSameLink = control === '--relay-same-link-control';
@@ -2109,6 +2132,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
   const bootstrap_ms = [];
   const contexts = [];
   const errors = [];
+  const closeDiagnostics = [];
   const physicalCloseErrors = [];
   const departureErrors = [];
   const departureCommands = [];
@@ -2162,6 +2186,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
   const closeObservations = webkitMesh ? Array.from({ length: players }, () => new Map()) : null;
   const traceMeshDeparture = webkitMesh && mode === 'mesh';
   let direct, peers;
+  let roomPassed = false;
   const closeReceipts = () => closeObservations ? {
     closeObservations: closeObservations.map(events => [...events.values()]),
     taggedCloseObservations: [
@@ -2238,7 +2263,12 @@ async function run(root, endpoint, mode, players, browserPair, control) {
           const controller = { controller_ms: performance.now(), controller_order: ++postReleaseOrder };
           postReleaseCheckpoint(postRelease[index], text, controller, roomIdentities?.roster, roomIdentities?.uuids[index], comparedFrames, wireVersion);
         }
-        if (text.includes('SCRIPT ERROR:') || text.startsWith('ERROR:')) errors.push({ index, phase, text });
+        const classified = classifyConsoleText({ text, phase, recovery, initiator: physicalTargets.has(index) });
+        if (classified?.diagnostic) {
+          closeDiagnostics.push({ index, ...classified.diagnostic, controller_ms: performance.now(), accepted: false });
+        } else if (classified?.error) {
+          errors.push({ index, ...classified.error });
+        }
       });
       page.on('requestfailed', request => {
         if (departureClock?.ownsRequest(page, origin, request)) return;
@@ -2456,6 +2486,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
       .map((peer, index) => ({ ...peer, rows: history[index].rows, snapshots: history[index].snapshots }));
     compareHistory(peers, comparedFrames);
     if (recovery) assertRecoveredRoom(direct, restored, peers, recoveryEvidence);
+    roomPassed = true;
     phase = 'route validation';
     const other = route === 'mesh' ? 'relay' : 'mesh';
     for (const peer of peers) {
@@ -2613,13 +2644,26 @@ async function run(root, endpoint, mode, players, browserPair, control) {
     }
     if (releaseDelay) assertReleaseDelay(releaseTiming, releaseDelay);
     if (physicalRelayFailure) throw physicalRelayFailure;
+    phase = 'close diagnostic audit';
+    for (const diagnostic of closeDiagnostics) {
+      const target = physicalTargets.get(diagnostic.index);
+      Object.assign(diagnostic, {
+        target_index: target ?? null,
+        target_uuid: direct?.[target]?.uuid ?? null,
+        closed_channel_state: atClose?.[diagnostic.index]?.closed_channel_state ?? null,
+      });
+    }
+    const rejectedDiagnostics = auditCloseDiagnostics(closeDiagnostics, roomPassed)
+      .filter(diagnostic => !diagnostic.accepted);
+    if (rejectedDiagnostics.length) throw new Error(`native close diagnostics were not proven: ${JSON.stringify(rejectedDiagnostics)}`);
     result = { route: mode, players, compared_frames: comparedFrames, browser_peers: browserPeers, bootstrap_ms, armed, stalled, releaseDelay,
       holdReadyReceived: mixed ? undefined : holdReadyReceived, postRelease, correctionDeadline, engineTurns, relayWire, relayControl,
       relayServer, relayJoined, relayReceive, relayRetention, sameLinkRetention, relayHold: relayHold && await relayHoldReceipt(),
       releaseEvidence: postRelease && relayReleaseEvidence(postRelease, roomIdentities?.uuids, false, { frames: comparedFrames, departureCommands }),
       departureCommands, roomIdentities, physicalRelay, physicalSocket: physical?.snapshot(),
       releaseTiming: releaseTiming?.map((receipt, index) => ({ ...receipt, ...releaseDeliveryTiming(receipt, postRelease?.[index].hold_cap) })),
-      direct, atClose, afterClose, restored, recoveryEvidence, peers, interruption, terminal, after, closeErrors: [...physicalCloseErrors, ...departureErrors], closeLinks,
+      direct, atClose, afterClose, restored, recoveryEvidence, peers, interruption, terminal, after, closeErrors: [...physicalCloseErrors, ...departureErrors],
+      close_diagnostics: closeDiagnostics, closeLinks,
       departureClocks: closeReport.clocks, departureClockSamples: closeReport.clockSamples, departureHttpsClockSamples: closeReport.httpsClockSamples, ...closeReceipts(),
       closeProofs: [...(physicalCloseReport.proofs ?? []), ...(closeReport.proofs ?? [])],
       warmup: warmupBarrier?.checkpoints, warmupCheckpointErrors: warmupBarrier?.errors,
@@ -2683,6 +2727,7 @@ async function run(root, endpoint, mode, players, browserPair, control) {
       historyEvidence: historyFailureEvidence(relayHistory, comparedFrames, roomIdentities),
       primary_error: error instanceof Error ? error.message : typeof error === 'string' ? error : undefined,
       browser_peers: browserPeers, chromiumClocks, bootstrap_ms, errors, releaseDelay, closeErrors: [...physicalCloseErrors, ...departureErrors],
+      close_diagnostics: closeDiagnostics,
       departureClocks: closeReport.clocks, departureCommands, roomIdentities, ...closeReceipts(),
       closeProofs: [...(physicalCloseReport.proofs ?? []), ...(closeReport.proofs ?? [])],
       lastCompleteCloseProofs: [...(physicalCloseReport.lastCompleteProofs ?? []), ...(closeReport.lastCompleteProofs ?? [])],
@@ -2814,7 +2859,8 @@ if (require.main === module) {
   });
 }
 
-module.exports = { armAndWaitForInput, assertReleaseDelay, bindDepartureCheckpoints, calibrateDepartureClocks, captureAndReleaseInput, closeEvidence, compareHistory,
+module.exports = { armAndWaitForInput, assertReleaseDelay, auditCloseDiagnostics, bindDepartureCheckpoints, calibrateDepartureClocks, captureAndReleaseInput,
+  classifyConsoleText, closeDiagnosticAccepted, closeEvidence, compareHistory,
   createReleaseSignal,
   createWarmupBarrier, instrumentNativeWire, instrumentPostRelease, leaveWithReceipt, missedCorrectionDeadline,
   frozenMeshSendRoutes, matchCloseObservations, postReleaseCheckpoint, readConfirmedHistory, recordCloseObservation, recordReleaseTiming,
