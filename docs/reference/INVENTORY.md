@@ -69,7 +69,7 @@ rationale, port test IDs and review evidence. Allowed statuses are `pending`,
 `covered`, `deferred`, `not-applicable` and `intentional-divergence`. Every generated
 decision is `pending` with `unknown` applicability and no mapped port test IDs.
 The ledger maps executable scopes for queues, configuration, saved state,
-sync-test, handshake wire and request admission, running peer liveness and spectator startup. Pending family
+sync-test, handshake wire/token representation and request admission, running peer liveness and spectator startup. Pending family
 decisions keep `unknown` applicability until their other obligations are audited.
 Owning tasks are conservative routing suggestions, explicitly provisional; unknown
 sources stay assigned to B2 instead of disappearing. Known-failure, legacy-wire,
