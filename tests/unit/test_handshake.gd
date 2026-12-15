@@ -14,6 +14,7 @@ const RETIRED_WIRE_PACKETS: Dictionary = {
 const PINNED_V6_WIRE_PACKETS: Dictionary = {
 	"Fortress v6 SyncRequest": "f55206003412000000000000403020100101000000030004003c0000000800780000000807060504030201",
 	"Fortress v6 SyncReply": "f55206003412000001000000807060500101000000030004003c0000000800780000001817161514131211",
+	"Fortress v6 Input": "f552060034120000020000000200000000000000000a00000001020114000000070064000000320000000400000000000000aabbccdd",
 }
 
 
@@ -504,9 +505,27 @@ func _wire_layout(context: RefCounted) -> void:
 	context.equal(packet.slice(115, 123), local.config_digest, "config digest offset")
 	context.equal(packet.decode_u32(123), 9000, "packet limit extension offset")
 	var decoded: T.Message = _decoded(packet)
-	context.equal(decoded.token, token, "full token roundtrip")
-	context.equal(decoded.config.input_delay, 2, "delay roundtrip")
-	context.equal(decoded.max_packet_bytes, 9000, "extension roundtrip")
+	context.equal(decoded.kind, T.Kind.SYNC_REQUEST, "decoded kind")
+	context.equal(decoded.session_id, local.session_id, "decoded session")
+	context.equal(decoded.sender_id, local.sender_id, "decoded sender")
+	context.equal(decoded.connection_id, local.connection_id, "decoded connection")
+	context.equal(decoded.min_compat_version, local.min_compat_version, "decoded compatibility")
+	context.equal(decoded.features, local.features, "decoded features")
+	context.equal(decoded.config_digest, local.config_digest, "decoded digest")
+	context.equal(decoded.token, token, "decoded full token")
+	context.equal(decoded.config.player_count, local.config.player_count, "decoded players")
+	context.equal(decoded.config.input_width, local.config.input_width, "decoded width")
+	context.equal(decoded.config.fps, local.config.fps, "decoded fps")
+	context.equal(decoded.config.max_prediction, local.config.max_prediction, "decoded prediction")
+	context.equal(decoded.config.input_delay, local.config.input_delay, "decoded delay")
+	context.equal(decoded.config.desync_interval, local.config.desync_interval, "decoded checksum interval")
+	context.equal(decoded.config.input_format, local.config.input_format, "decoded input format")
+	context.equal(decoded.config.snapshot_format, local.config.snapshot_format, "decoded snapshot format")
+	context.equal(decoded.config.checksum_algorithm, local.config.checksum_algorithm, "decoded checksum algorithm")
+	context.equal(decoded.config.queue_capacity, local.config.queue_capacity, "decoded queue capacity")
+	context.equal(decoded.config.neutral_input, local.config.neutral_input, "decoded neutral input")
+	context.equal(decoded.config.roster, local.config.roster, "decoded roster")
+	context.equal(decoded.max_packet_bytes, local.max_packet_bytes, "decoded packet limit")
 	var before: Dictionary = endpoint.status()
 	for specimen: String in PINNED_V6_WIRE_PACKETS:
 		var archived: PackedByteArray = PINNED_V6_WIRE_PACKETS[specimen].hex_decode()
@@ -570,6 +589,58 @@ func _tokens(context: RefCounted) -> void:
 	context.equal(second.status().state, "running", "both distinct tokens complete")
 	context.equal(second.status().consumed.has(low_only.hex_encode()), true, "low token consumed")
 	context.equal(second.status().consumed.has(high_tail.hex_encode()), true, "high token consumed")
+	var high_bits: PackedByteArray = PackedByteArray([0xFF, 0x80, 1, 0xFE, 0x7F, 0x80, 0, 0, 0, 0, 0, 0, 0, 0x80, 0xFF, 0x80])
+	var one_round: H.Options = H.Options.new()
+	one_round.roundtrips = 1
+	one_round.retry_interval_us = 200
+	var wide: Endpoint = _endpoint(one_round)
+	context.equal(wide.begin(0, high_bits), H.Code.OK, "high-bit token accepted")
+	var wide_request: PackedByteArray = wide.drain_outbox()[0]
+	context.equal(wide_request.slice(44, 60), high_bits, "high-bit token bytes exact")
+	context.equal(wide.status().pending.has(high_bits.hex_encode()), true, "high-bit token live key exact")
+	context.equal(wide.receive(_packet(T.Kind.SYNC_REPLY, high_bits), _id(2), 1), H.Code.OK, "high-bit echo accepted")
+	context.equal(wide.status().state, "running", "high-bit token completes")
+	context.equal(wide.status().consumed.has(high_bits.hex_encode()), true, "high-bit token consumed key exact")
+	context.equal(wide.receive(_packet(T.Kind.SYNC_REQUEST, high_bits), _id(2), 2), H.Code.OK, "running high-bit request admitted")
+	context.equal(_decoded(wide.drain_outbox()[0]).token, high_bits, "reply echoes high-bit token")
+	var capped_options: H.Options = H.Options.new()
+	capped_options.roundtrips = 2
+	capped_options.retry_interval_us = 200
+	capped_options.max_pending_tokens = 1
+	var capped: Endpoint = _endpoint(capped_options)
+	context.equal(capped.begin(0, low_only), H.Code.OK, "start capped collision control")
+	capped.drain_outbox()
+	context.equal(capped.poll(201, low_only), H.Code.OK, "collision accepted at live cap")
+	context.equal(capped.status().pending.size(), 1, "collision keeps one live slot")
+	context.equal(capped.status().requests_sent, 2, "collision retry is counted")
+	context.equal(capped.drain_outbox().size(), 1, "collision retry queues one request")
+	var three_options: H.Options = H.Options.new()
+	three_options.roundtrips = 3
+	three_options.retry_interval_us = 200
+	var callback: Endpoint = _endpoint(three_options)
+	context.equal(callback.begin(0, zero), H.Code.OK, "start callback token control")
+	callback.drain_outbox()
+	callback.drain_transitions()
+	context.equal(callback.receive(_packet(T.Kind.SYNC_REPLY, zero), _id(2), 1, low_only), H.Code.OK, "first callback reply accepted")
+	callback.drain_outbox()
+	callback.drain_events()
+	callback.drain_transitions()
+	before = callback.status()
+	for bad: Variant in [null, short_token, long_token, PackedByteArray(), 3]:
+		context.equal(callback.receive(_packet(T.Kind.SYNC_REPLY, low_only), _id(2), 2, bad), H.Code.INVALID_ARGUMENT, "invalid receive token refused")
+		context.equal(callback.status(), before, "invalid receive token atomic")
+	context.equal(callback.receive(_packet(T.Kind.SYNC_REPLY, low_only), _id(2), 2, zero), H.Code.TOKEN_REUSED, "receive consumed token refused")
+	context.equal(callback.status(), before, "receive consumed token atomic")
+	context.equal(callback.drain_outbox().size(), 0, "receive refusal queues nothing")
+	context.equal(callback.drain_events().size(), 0, "receive refusal emits nothing")
+	context.equal(callback.drain_transitions().size(), 0, "receive refusal traces nothing")
+	context.equal(callback.receive(_packet(T.Kind.SYNC_REPLY, low_only), _id(2), 2, high_bits), H.Code.OK, "next callback token accepted")
+	context.equal(callback.status().remaining, 1, "callback reply decrements once")
+	callback.drain_outbox()
+	callback.drain_events()
+	callback.drain_transitions()
+	context.equal(callback.receive(_packet(T.Kind.SYNC_REPLY, high_bits), _id(2), 3), H.Code.OK, "final callback reply accepted")
+	context.equal(callback.status().state, "running", "callback control completes")
 	var invalid: Endpoint = _endpoint(options)
 	var initial: Dictionary = invalid.status()
 	for bad: Variant in [short_token, long_token, "token", 7, null]:

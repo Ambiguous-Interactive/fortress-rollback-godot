@@ -110,10 +110,11 @@ Pinned upstream permits a random-token collision to emit another request while
 retaining one live set entry. This endpoint preserves that behavior and records
 `collision`. A later reply still advances once. Consumed token reuse is rejected
 with `TOKEN_REUSED`, providing an explicit stale-echo fence that upstream's
-unbounded random request set does not provide. Live and consumed sets have hard
-limits rather than silently evicting tokens; this is an intentional bounded
-Godot policy. Trace queue pressure also rejects the whole operation instead of
-silently dropping a transition.
+live-only id set does not provide. Upstream keeps up to 64 live 32-bit ids and
+evicts the lowest numeric id when full; this endpoint uses caller-supplied
+128-bit tokens and hard-bounds the live and consumed sets instead of evicting
+tokens. This is an intentional bounded Godot policy. Trace queue pressure also
+rejects the whole operation instead of silently dropping a transition.
 
 A due `sync_timeout` diagnostic is independent of a retry refused by token or
 outgoing-packet capacity. The endpoint commits that one diagnostic without

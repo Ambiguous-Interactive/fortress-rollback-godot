@@ -25,7 +25,8 @@
 | 2 | The exact pinned v6 handshake fixtures are 43 bytes, shorter than the 44-byte Godot header. Their refusal proves non-interoperability, while the Godot layout offsets and direct encode carry the wire-layout proof. | fact | Pinned `wire_golden_v6.rs` `SYNC_REQUEST` and `SYNC_REPLY` are 43 bytes; `docs/reference/INVENTORY.md#raw-handshake-wire-layout` states both facts; mutant `wire_layout_accept_foreign` fails both refusal assertions. |
 | 3 | The pinned handshake token domain is 32-bit random state with a 64-entry lowest-id-pruning `BTreeSet`; the Godot endpoint deliberately uses caller-supplied 128-bit opaque tokens with explicit consumed-token and capacity fences. | fact | Pinned `src/network/protocol/mod.rs:100-108,2349-2415`; ledger scope `handshake-request-id-representation`; `tokens` covers shared low-32-bit tokens, zero token, exact 16-byte placement, and malformed widths. |
 | 4 | A first parallel `make test-reference` run hit an unrelated timing failure in `test_owned_process.CancelHandleTests.test_an_interrupt_survives_a_sweep_anomaly_and_still_reaps`; standalone and full rerun passed. | harness | `progress/session-767-test-reference.log` failed one test; `PYTHONPATH=scripts/reference python3 -m unittest test_owned_process.CancelHandleTests.test_an_interrupt_survives_a_sweep_anomaly_and_still_reaps -v` passed; `progress/session-767-test-reference-2.log` passed 56/56 files. |
-| 5 | The new scopes are reviewed intentional divergences, not supported coverage, so coverage totals stay 79/79 supported identities while both pins still execute the new cases twice. | fact | Both coverage runs printed `coverage verified: 79/79 supported identities`; each native receipt records `wire_layout` and `tokens` at 44 assertions per repeat. |
+| 5 | The new scopes are reviewed intentional divergences, not supported coverage, so coverage totals stay 79/79 supported identities while both pins still execute the new cases twice. | fact | Both coverage runs printed `coverage verified: 79/79 supported identities`; each native receipt records `wire_layout` and `tokens` at 44 assertions per repeat on the earlier draft. |
+| 6 | Fresh adversarial review found the draft missed high-bit tokens, receive callback-token atomicity, collision at the live-token cap, full-size pinned v6 refusal, exact source links, stale public bounds wording, and full decoded-field roundtrip checks. | harness | `wire_layout` and `tokens` now pass 64 and 78 assertions per repeat on both pins; mutants `tokens_reject_high_bit`, `tokens_receive_commit`, `tokens_cap_before_collision`, and `wire_layout_decode_swap` fail their named assertions. |
 
 ## Actions Taken
 
@@ -36,6 +37,7 @@
 | 3 | Record wire layout and request-id representation as divergent scopes with source hashes, markers, and review evidence. | `docs/reference/parity-ledger.json`, `docs/reference/INVENTORY.md` | `python3 scripts/reference/inventory.py` verifies 741 files/401 families; coverage builder accepts both scopes. |
 | 4 | Register the new cases in the ownership declaration inventory. | `scripts/reference/ownership_probes.py` | `make suite-inventory` passed; 149 selected suites passed in `make gate`. |
 | 5 | Record the roundtrip-masking lesson and retire the stale ledger-scope summary wording. | `.llm/knowledge/harness-tooling.md`, `docs/reference/INVENTORY.md` | `make lint-llm`, `make test-llm` 25 files/0 failed. |
+| 6 | Address all seven adversarial review findings in one fix round. | `tests/unit/test_handshake.gd`, `docs/reference/INVENTORY.md`, `docs/handshake.md`, ledger rationale | Both pins `wire_layout` 64 assertions and `tokens` 78 assertions; 12 mutants killed. |
 
 ## Prune Ledger
 
@@ -52,8 +54,19 @@
 
 ## Review
 
-- Fresh-context adversarial review: pending.
-- OpenAI Review on `145664d0` found the ledger wire-layout rationale said `u8 sender`; corrected to `8-byte sender` (matching the 8-byte header field and the inventory prose). CodeRabbit approved `145664d0` with no actionable comments.
+- Fresh-context adversarial review on `3bf5fe94` found seven FIXABLE gaps:
+  no high-bit token byte, untested `receive` callback-token atomicity,
+  untested collision at the live-token cap, pinned v6 refusal only through
+  the 43-byte length check, imprecise INVENTORY source links, stale
+  `docs/handshake.md` "unbounded" wording, and part of the decoded roundtrip.
+  All seven are fixed in one round: high-bit token and live-cap/receive
+  controls, pinned 54-byte v6 Input fixture, exact source links, corrected
+  bounds text, and full decoded-field assertions.
+- Re-review of the new diff: pending.
+- OpenAI Review on `145664d0` found `u8 sender`; fixed in `3bf5fe94` and the
+  thread is resolved. CodeRabbit approved `145664d0` with no actionable
+  comments and was `NEUTRAL` on `3bf5fe94`; the later heads are unavailable
+  coverage under #307.
 
 ## Outcome
 
