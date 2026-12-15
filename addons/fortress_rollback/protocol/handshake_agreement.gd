@@ -2,6 +2,7 @@ class_name FortressHandshakeAgreement
 extends RefCounted
 
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
+const V = preload("res://addons/fortress_rollback/protocol/protocol_validation.gd")
 
 
 static func mismatch(ours: T.Message, theirs: T.Message) -> Dictionary:
@@ -19,6 +20,8 @@ static func mismatch(ours: T.Message, theirs: T.Message) -> Dictionary:
 	for field: String in ["input_format", "snapshot_format", "checksum_algorithm", "queue_capacity", "neutral_input", "roster"]:
 		if ours.config.get(field) != theirs.config.get(field):
 			return { "field": field, "ours": _owned(ours.config.get(field)), "theirs": _owned(theirs.config.get(field)) }
+	if theirs.config.input_delay > V.max_input_delay(theirs.config.queue_capacity, theirs.config.max_prediction):
+		return { "field": "input_delay", "ours": ours.config.input_delay, "theirs": theirs.config.input_delay }
 	if ours.config_digest != theirs.config_digest:
 		return { "field": "config_digest", "ours": ours.config_digest.hex_encode(), "theirs": theirs.config_digest.hex_encode() }
 	return { }

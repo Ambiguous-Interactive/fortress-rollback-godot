@@ -2481,6 +2481,25 @@
           "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
           "status": "covered"
         },
+        "handshake-configuration-agreement": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_handshake.gd::mismatch",
+            "res://tests/unit/test_handshake.gd::delay_profile"
+          ],
+          "rationale": "Pinned upstream compares min_compat_version, num_players, input_bytes_per_player, fps, max_prediction, desync_interval, features and config_digest in that order and reports the first difference with local ours and remote theirs values. The GDScript handshake uses the same order and orientation, then agrees on the Godot extension fields input_format, snapshot_format, checksum_algorithm, queue_capacity, neutral_input and roster before the digest. Byte fields render as lowercase canonical hex strings and roster identities as an ordered array of hex strings. Input delay equality is not compared; a declared delay above the shared symmetric queue budget (truncating (queue_capacity - 2 * max_prediction - 2) / 2, matching the peer session) is an input_delay mismatch after the other fields and before the digest, matching the peer session local delay ceiling, while an in-budget different delay is accepted and exposed after synchronization. The mismatch case uses non-default local values with hexadecimal identities, bytes and digest, drives requests and replies whose differences start at each precedence position through the byte endpoint, and checks the exact field and oriented values, three-slot roster reporting, equal-configuration completion, one incompatible event, unchanged progress, accounting, timeout flag and connection binding, no delay or packet-limit binding, and reply outbox behavior. The delay_profile case accepts delay-only requests and replies up to budget, rejects the next value above budget on both paths with no delay binding, and keeps the later queue_capacity mismatch after an ignored delay difference.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#raw-handshake-configuration-agreement",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            193,
+            4600
+          ],
+          "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
+          "status": "covered"
+        },
         "handshake-request-id-representation": {
           "applicability": "divergent",
           "port_test_ids": [

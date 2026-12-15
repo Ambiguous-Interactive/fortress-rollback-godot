@@ -69,14 +69,19 @@ satisfy attribution; these checks do not provide cryptographic authentication.
 Mismatch precedence is minimum compatibility version, player count, input width,
 FPS, prediction window, checksum interval and feature mask. These seven checks
 match pinned upstream `HandshakeConfig::first_mismatch`. Godot then checks input
-format, snapshot format, checksum algorithm, queue capacity, neutral input and roster
-before checking the opaque configuration digest. The extra fields belong to the
-Godot session agreement. Input delay is deliberately absent from the agreement:
-pinned upstream gives each endpoint its own construction schedule and never
-compares delay on the wire, so a peer that declares a different starting delay
-still binds. The bound peer delay is kept on the completed exchange and names
-where that peer's first input frame arrives. A mismatch event retains the field and locally oriented
-`ours`/`theirs` values; bytes and rosters use canonical hexadecimal strings.
+format, snapshot format, checksum algorithm, queue capacity, neutral input and
+roster before checking the opaque configuration digest. The extra fields belong
+to the Godot session agreement. Input delay equality is deliberately absent from
+the agreement: pinned upstream gives each endpoint its own construction schedule
+and never compares delay on the wire, so a peer that declares a different
+starting delay still binds. A declared delay above the shared symmetric queue
+budget `(queue_capacity - 2 * max_prediction - 2) / 2`, using the peer
+session's truncating integer division, is an `input_delay`
+mismatch after the other fields and before the digest; local configuration also
+refuses a delay above that budget. The bound peer delay is kept on the completed
+exchange and names where that peer's first input frame arrives. A mismatch event
+retains the field and locally oriented `ours`/`theirs` values; bytes and rosters
+use canonical hexadecimal strings.
 The digest remains an independently compared negotiated value; the endpoint does
 not replace the caller's digest with a checksum of the wire layout.
 
@@ -147,11 +152,12 @@ make test-focus SUITE=res://tests/unit/test_handshake.gd
 ```
 
 It covers successful roundtrips, live-token collisions, duplicates, unknown
-mismatch replies, every configuration field, explicit time boundaries, timeout
-recovery, wrong transport/header/session/era identities, queue bounds,
-live-token capacity, consumed-token configuration minima, queue preservation
-across refusals, and mutation of configuration, options, tokens and returned
-status.
+mismatch replies, every configuration field and precedence position, oriented
+mismatch values, delay independence and budget boundaries, explicit time
+boundaries, timeout recovery, wrong transport/header/session/era identities,
+queue bounds, live-token capacity, consumed-token configuration minima, queue
+preservation across refusals, and mutation of configuration, options, tokens and
+returned status.
 
 Pinned Rust sessions default to a 20-second synchronization timeout.
 Set `SyncConfig.sync_timeout` to `None` to disable the timeout. A poll strictly

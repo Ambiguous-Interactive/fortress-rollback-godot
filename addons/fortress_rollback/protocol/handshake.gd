@@ -325,6 +325,8 @@ func _valid_local(local: T.Message, remote_sender: PackedByteArray) -> bool:
 		return false
 	if local.min_compat_version != 1 or local.features & ~T.FEATURE_HISTORY_DROP != 0 or local.config == null:
 		return false
+	if local.config.input_delay > Validation.max_input_delay(local.config.queue_capacity, local.config.max_prediction):
+		return false
 	var identities: Dictionary = { }
 	for identity: PackedByteArray in local.config.roster:
 		if not _nonzero(identity, 8):

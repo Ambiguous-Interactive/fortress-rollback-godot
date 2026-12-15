@@ -88,6 +88,14 @@ func _endpoint(options: H.Options = null) -> Endpoint:
 	return endpoint
 
 
+func _delay_endpoint(delay: int, options: H.Options) -> Endpoint:
+	var local: T.Message = _message()
+	local.config.input_delay = delay
+	var endpoint: Endpoint = Endpoint.new()
+	endpoint.configure(local, _id(2), options)
+	return endpoint
+
+
 func _decoded(packet: PackedByteArray) -> T.Message:
 	return Codec.decode(packet, T.Limits.new()).message
 
@@ -685,24 +693,55 @@ func _tokens(context: RefCounted) -> void:
 	context.state(0, JSON.stringify(second.status()).to_utf8_buffer())
 
 
+func _roster_id(slot: int) -> PackedByteArray:
+	return PackedByteArray([0xa0 + slot, 0xb1, 0xc2, 0xd3, 0xe4, 0xf5, 0x06, 0x17])
+
+
+func _agreement_remote(message: T.Message, fields: Array[String], start: int) -> void:
+	for index: int in range(start, fields.size()):
+		match fields[index]:
+			"min_compat_version":
+				message.min_compat_version = 2
+			"player_count":
+				message.config.player_count = 3
+				message.config.roster = [_roster_id(0), _roster_id(1), _roster_id(2)]
+			"input_width":
+				message.config.input_width = 3
+				message.config.neutral_input = PackedByteArray([0x11, 0x22, 0x33])
+			"fps":
+				message.config.fps = 30
+			"max_prediction":
+				message.config.max_prediction = 4
+			"desync_interval":
+				message.config.desync_interval = 0
+			"features":
+				message.features = 1
+			"input_format":
+				message.config.input_format = 2
+			"snapshot_format":
+				message.config.snapshot_format = 2
+			"checksum_algorithm":
+				message.config.checksum_algorithm = 2
+			"queue_capacity":
+				message.config.queue_capacity = 256
+			"neutral_input":
+				var neutral: PackedByteArray = PackedByteArray([0x11, 0x22, 0x33])
+				neutral.resize(message.config.input_width)
+				message.config.neutral_input = neutral
+			"roster":
+				var roster: Array[PackedByteArray] = []
+				if message.config.player_count == 2:
+					roster = [_roster_id(1), _roster_id(0)]
+				else:
+					for slot: int in range(message.config.player_count):
+						roster.append(_roster_id(slot))
+				message.config.roster = roster
+			"config_digest":
+				message.config_digest = "0123456789abcdef".hex_decode()
+
+
 func _mismatch(context: RefCounted) -> void:
-	var changes: Array[Dictionary] = [
-		{ "min_compat_version": 2 },
-		{ "player_count": 3, "roster": [_id(1), _id(2), _id(3)] },
-		{ "input_width": 2, "neutral_input": PackedByteArray([0, 0]) },
-		{ "fps": 30 },
-		{ "max_prediction": 4 },
-		{ "desync_interval": 0 },
-		{ "features": 1 },
-		{ "input_format": 2 },
-		{ "snapshot_format": 2 },
-		{ "checksum_algorithm": 2 },
-		{ "queue_capacity": 256 },
-		{ "neutral_input": PackedByteArray([1]) },
-		{ "roster": [_id(2), _id(1)] },
-		{ "config_digest": _id(1) },
-	]
-	var expected: Array[String] = [
+	var fields: Array[String] = [
 		"min_compat_version",
 		"player_count",
 		"input_width",
@@ -718,27 +757,117 @@ func _mismatch(context: RefCounted) -> void:
 		"roster",
 		"config_digest",
 	]
-	for index: int in range(changes.size()):
-		var endpoint: Endpoint = _endpoint()
-		endpoint.begin(0, _id(1, 16))
-		endpoint.drain_outbox()
-		context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 90, changes[index]), _id(2), 1), H.Code.OK, "bounded mismatch delivered")
-		context.equal(endpoint.status().mismatch.get("field", "missing"), expected[index], "precise reason")
-		context.equal(endpoint.status().remaining, 5, "mismatch no progress")
-		context.equal(endpoint.status().remote_connection, "", "request never binds")
-		context.equal(endpoint.drain_events().size(), 1, "one terminal incompatibility")
-		context.equal(endpoint.drain_outbox().size(), 1, "mismatch answered")
-		context.equal(endpoint.poll(9223372036854775807), H.Code.OK, "terminal no retry token needed")
-		context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 91), _id(2), 9223372036854775807), H.Code.OK, "failed answers matching requests")
-		context.equal(endpoint.drain_outbox().size(), 1, "only reply after fail")
-		context.equal(endpoint.drain_events().size(), 0, "sticky failure once")
-		context.state(index, JSON.stringify(endpoint.status()).to_utf8_buffer())
-	var endpoint: Endpoint = _endpoint()
-	endpoint.begin(0, _id(1, 16))
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1, { "fps": 30, "features": 1 }), _id(2), 1), H.Code.OK, "known incompatible echo")
-	context.equal(endpoint.status().mismatch.field, "fps", "upstream precedence")
-	context.equal(endpoint.status().pending.size(), 0, "bad known echo consumed")
-	context.equal(endpoint.status().remote_connection, "", "bad echo never binds")
+	var local: T.Message = _message()
+	var local_sender: PackedByteArray = _roster_id(0)
+	var remote_sender: PackedByteArray = _roster_id(1)
+	local.sender_id = local_sender
+	local.config.input_width = 2
+	local.config.fps = 45
+	local.config.max_prediction = 6
+	local.config.input_delay = 5
+	local.config.desync_interval = 45
+	local.config.input_format = 9
+	local.config.snapshot_format = 8
+	local.config.checksum_algorithm = 7
+	local.config.neutral_input = PackedByteArray([0xab, 0xcd])
+	local.config.roster = [local_sender, remote_sender]
+	local.config_digest = "a1b2c3d4e5f60718".hex_decode()
+	var ours_roster: Array[String] = [_roster_id(0).hex_encode(), _roster_id(1).hex_encode()]
+	var theirs_roster: Array[String] = [_roster_id(1).hex_encode(), _roster_id(0).hex_encode()]
+	var expected: Array[Dictionary] = [
+		{ "field": "min_compat_version", "ours": local.min_compat_version, "theirs": 2 },
+		{ "field": "player_count", "ours": local.config.player_count, "theirs": 3 },
+		{ "field": "input_width", "ours": local.config.input_width, "theirs": 3 },
+		{ "field": "fps", "ours": local.config.fps, "theirs": 30 },
+		{ "field": "max_prediction", "ours": local.config.max_prediction, "theirs": 4 },
+		{ "field": "desync_interval", "ours": local.config.desync_interval, "theirs": 0 },
+		{ "field": "features", "ours": local.features, "theirs": 1 },
+		{ "field": "input_format", "ours": local.config.input_format, "theirs": 2 },
+		{ "field": "snapshot_format", "ours": local.config.snapshot_format, "theirs": 2 },
+		{ "field": "checksum_algorithm", "ours": local.config.checksum_algorithm, "theirs": 2 },
+		{ "field": "queue_capacity", "ours": local.config.queue_capacity, "theirs": 256 },
+		{ "field": "neutral_input", "ours": "abcd", "theirs": "1122" },
+		{ "field": "roster", "ours": ours_roster, "theirs": theirs_roster },
+		{ "field": "config_digest", "ours": "a1b2c3d4e5f60718", "theirs": "0123456789abcdef" },
+	]
+	for start: int in range(fields.size()):
+		for kind: int in [T.Kind.SYNC_REQUEST, T.Kind.SYNC_REPLY]:
+			var label: String = "%s %s" % [fields[start], "request" if kind == T.Kind.SYNC_REQUEST else "reply"]
+			var remote: T.Message = Codec.decode(Codec.encode(local, T.Limits.new()).bytes, T.Limits.new()).message
+			remote.kind = kind
+			remote.sender_id = remote_sender
+			remote.connection_id = _id(20)
+			remote.max_packet_bytes = 9000
+			remote.config.input_delay = 7
+			if kind == T.Kind.SYNC_REPLY:
+				remote.token = _id(1, 16)
+			_agreement_remote(remote, fields, start)
+			var endpoint: Endpoint = Endpoint.new()
+			context.equal(endpoint.configure(local, remote_sender, H.Options.new()), H.Code.OK, "agreement %s configure" % label)
+			context.equal(endpoint.begin(0, _id(1, 16)), H.Code.OK, "agreement %s start" % label)
+			endpoint.drain_outbox()
+			var before: Dictionary = endpoint.status()
+			var packet: PackedByteArray = Codec.encode(remote, T.Limits.new()).bytes
+			context.equal(endpoint.receive(packet, remote_sender, 1, _id(2, 16)), H.Code.OK, "agreement %s delivered" % label)
+			var after: Dictionary = endpoint.status()
+			var failure: Dictionary = after.mismatch
+			context.equal(failure.get("field", "missing"), expected[start].field, "agreement %s field" % label)
+			context.equal(failure.get("ours", "missing"), expected[start].ours, "agreement %s ours" % label)
+			context.equal(failure.get("theirs", "missing"), expected[start].theirs, "agreement %s theirs" % label)
+			context.equal(failure.size(), 3, "agreement %s reason shape" % label)
+			context.equal(after.state, "synchronizing", "agreement %s stays synchronizing" % label)
+			context.equal(after.remaining, before.remaining, "agreement %s no progress" % label)
+			context.equal(after.requests_sent, before.requests_sent, "agreement %s requests unchanged" % label)
+			context.equal(after.pending.size(), 1 if kind == T.Kind.SYNC_REQUEST else 0, "agreement %s pending" % label)
+			context.equal(after.consumed.size(), 0 if kind == T.Kind.SYNC_REQUEST else 1, "agreement %s consumed" % label)
+			context.equal(after.timeout_sent, false, "agreement %s timeout flag" % label)
+			context.equal(after.remote_connection, "", "agreement %s never binds" % label)
+			context.equal(after.remote_input_delay, -1, "agreement %s never binds delay" % label)
+			context.equal(after.remote_packet_bytes, before.remote_packet_bytes, "agreement %s never binds packet limit" % label)
+			var events: Array[Dictionary] = endpoint.drain_events()
+			context.equal(events.size(), 1, "agreement %s one event" % label)
+			context.equal(events[0].get("reason"), failure, "agreement %s event reason" % label)
+			context.equal(endpoint.drain_outbox().size(), 1 if kind == T.Kind.SYNC_REQUEST else 0, "agreement %s outbox" % label)
+	# A three-slot roster mismatch is the first field difference, so the whole ordered hex roster is reported.
+	var triple: T.Message = Codec.decode(Codec.encode(local, T.Limits.new()).bytes, T.Limits.new()).message
+	triple.config.player_count = 3
+	triple.config.roster = [_roster_id(0), _roster_id(1), _roster_id(2)]
+	var triple_remote: T.Message = Codec.decode(Codec.encode(triple, T.Limits.new()).bytes, T.Limits.new()).message
+	triple_remote.kind = T.Kind.SYNC_REPLY
+	triple_remote.sender_id = remote_sender
+	triple_remote.connection_id = _id(20)
+	triple_remote.token = _id(1, 16)
+	triple_remote.config.roster = [_roster_id(2), _roster_id(1), _roster_id(0)]
+	var triple_endpoint: Endpoint = Endpoint.new()
+	context.equal(triple_endpoint.configure(triple, remote_sender, H.Options.new()), H.Code.OK, "three-slot local configure")
+	triple_endpoint.begin(0, _id(1, 16))
+	triple_endpoint.drain_outbox()
+	context.equal(triple_endpoint.receive(Codec.encode(triple_remote, T.Limits.new()).bytes, remote_sender, 1, _id(2, 16)), H.Code.OK, "three-slot roster mismatch delivered")
+	var triple_expected: Dictionary = {
+		"field": "roster",
+		"ours": [_roster_id(0).hex_encode(), _roster_id(1).hex_encode(), _roster_id(2).hex_encode()],
+		"theirs": [_roster_id(2).hex_encode(), _roster_id(1).hex_encode(), _roster_id(0).hex_encode()],
+	}
+	context.equal(triple_endpoint.status().mismatch, triple_expected, "three-slot roster mismatch exact")
+	# Equal configuration agrees even when the peer declares its own valid delay and packet limit.
+	var matching: Endpoint = Endpoint.new()
+	var matching_options: H.Options = H.Options.new()
+	matching_options.roundtrips = 1
+	context.equal(matching.configure(local, remote_sender, matching_options), H.Code.OK, "matching config local")
+	context.equal(matching.begin(0, _id(1, 16)), H.Code.OK, "matching config start")
+	matching.drain_outbox()
+	var matching_remote: T.Message = Codec.decode(Codec.encode(local, T.Limits.new()).bytes, T.Limits.new()).message
+	matching_remote.kind = T.Kind.SYNC_REPLY
+	matching_remote.sender_id = remote_sender
+	matching_remote.connection_id = _id(20)
+	matching_remote.token = _id(1, 16)
+	matching_remote.max_packet_bytes = 9000
+	matching_remote.config.input_delay = 7
+	context.equal(matching.receive(Codec.encode(matching_remote, T.Limits.new()).bytes, remote_sender, 1, _id(2, 16)), H.Code.OK, "matching config reply accepted")
+	context.equal(matching.status().state, "running", "matching config completes")
+	context.equal(matching.status().mismatch, { }, "matching config agrees")
+	context.equal(matching.status().remote_input_delay, 7, "matching config exposes peer delay")
+	context.equal(matching.status().remote_packet_bytes, 9000, "matching config binds packet limit")
 
 
 func _delay_profile(context: RefCounted) -> void:
@@ -755,11 +884,79 @@ func _delay_profile(context: RefCounted) -> void:
 	context.equal(endpoint.status().remote_input_delay, 2, "declared peer delay exposed")
 	context.equal(endpoint.status().state, "running", "running with a foreign delay")
 	context.equal(endpoint.drain_events().size(), 1, "one synchronized event")
+	var accept_request: Endpoint = _endpoint(options)
+	context.equal(accept_request.begin(0, _id(1, 16)), H.Code.OK, "start foreign-delay request profile")
+	accept_request.drain_outbox()
+	context.equal(accept_request.receive(_packet(T.Kind.SYNC_REQUEST, 90, { "input_delay": 2 }), _id(2), 1), H.Code.OK, "foreign delay request admitted")
+	context.equal(accept_request.status().mismatch, { }, "request delay is not an agreement field")
+	context.equal(accept_request.status().remote_input_delay, -1, "request never binds a delay")
+	context.equal(accept_request.drain_outbox().size(), 1, "foreign delay request answered")
 	var endpoint2: Endpoint = _endpoint(options)
 	endpoint2.begin(0, _id(1, 16))
 	endpoint2.drain_outbox()
 	context.equal(endpoint2.receive(_packet(T.Kind.SYNC_REQUEST, 90, { "input_delay": 2, "queue_capacity": 256 }), _id(2), 1), H.Code.OK, "bounded mismatch delivered")
 	context.equal(endpoint2.status().mismatch.get("field", "missing"), "queue_capacity", "delay mismatch reports the next refusing field")
+	# Default queue 128 with prediction 8 leaves a symmetric peer budget of (128 - 16 - 2) / 2 = 55.
+	var at_limit: Endpoint = _delay_endpoint(5, options)
+	at_limit.begin(0, _id(1, 16))
+	at_limit.drain_outbox()
+	context.equal(at_limit.receive(_packet(T.Kind.SYNC_REPLY, 1, { "input_delay": 55 }), _id(2), 1), H.Code.OK, "delay at budget binds")
+	context.equal(at_limit.status().state, "running", "delay at budget completes")
+	context.equal(at_limit.status().remote_input_delay, 55, "delay at budget exposed")
+	context.equal(at_limit.status().mismatch, { }, "delay at budget agrees")
+	var at_limit_request: Endpoint = _delay_endpoint(5, options)
+	at_limit_request.begin(0, _id(1, 16))
+	at_limit_request.drain_outbox()
+	context.equal(at_limit_request.receive(_packet(T.Kind.SYNC_REQUEST, 90, { "input_delay": 55 }), _id(2), 1), H.Code.OK, "delay at budget request admitted")
+	context.equal(at_limit_request.status().mismatch, { }, "delay at budget request agrees")
+	context.equal(at_limit_request.status().remote_input_delay, -1, "delay at budget request never binds delay")
+	context.equal(at_limit_request.drain_outbox().size(), 1, "delay at budget request answered")
+	var over_reply: Endpoint = _delay_endpoint(5, options)
+	over_reply.begin(0, _id(1, 16))
+	over_reply.drain_outbox()
+	context.equal(over_reply.receive(_packet(T.Kind.SYNC_REPLY, 1, { "input_delay": 56 }), _id(2), 1), H.Code.OK, "over-budget reply diagnosed")
+	context.equal(over_reply.status().mismatch, { "field": "input_delay", "ours": 5, "theirs": 56 }, "over-budget reply reason")
+	context.equal(over_reply.status().state, "synchronizing", "over-budget reply stays synchronizing")
+	context.equal(over_reply.status().remaining, 1, "over-budget reply no progress")
+	context.equal(over_reply.status().remote_input_delay, -1, "over-budget reply never binds delay")
+	context.equal(over_reply.drain_outbox().size(), 0, "over-budget reply sends no follow-up")
+	var over_reply_events: Array[Dictionary] = over_reply.drain_events()
+	context.equal(over_reply_events.size(), 1, "over-budget reply one event")
+	if over_reply_events.size() == 1:
+		context.equal(over_reply_events[0].get("reason"), { "field": "input_delay", "ours": 5, "theirs": 56 }, "over-budget reply event")
+	var over_request: Endpoint = _delay_endpoint(5, options)
+	over_request.begin(0, _id(1, 16))
+	over_request.drain_outbox()
+	context.equal(over_request.receive(_packet(T.Kind.SYNC_REQUEST, 90, { "input_delay": 56 }), _id(2), 1), H.Code.OK, "over-budget request diagnosed")
+	context.equal(over_request.status().mismatch, { "field": "input_delay", "ours": 5, "theirs": 56 }, "over-budget request reason")
+	context.equal(over_request.status().remote_input_delay, -1, "over-budget request never binds delay")
+	context.equal(over_request.drain_outbox().size(), 1, "over-budget request answered")
+	var over_request_events: Array[Dictionary] = over_request.drain_events()
+	context.equal(over_request_events.size(), 1, "over-budget request one event")
+	if over_request_events.size() == 1:
+		context.equal(over_request_events[0].get("reason"), { "field": "input_delay", "ours": 5, "theirs": 56 }, "over-budget request event")
+	var precedence: Endpoint = _delay_endpoint(5, options)
+	precedence.begin(0, _id(1, 16))
+	precedence.drain_outbox()
+	context.equal(precedence.receive(_packet(T.Kind.SYNC_REQUEST, 90, { "fps": 30, "input_delay": 56 }), _id(2), 1), H.Code.OK, "early field precedence delivered")
+	context.equal(precedence.status().mismatch, { "field": "fps", "ours": 60, "theirs": 30 }, "early field precedes delay budget")
+	var digest: Endpoint = _delay_endpoint(5, options)
+	digest.begin(0, _id(1, 16))
+	digest.drain_outbox()
+	context.equal(digest.receive(_packet(T.Kind.SYNC_REQUEST, 90, { "config_digest": _id(1), "input_delay": 56 }), _id(2), 1), H.Code.OK, "delay digest precedence delivered")
+	context.equal(digest.status().mismatch, { "field": "input_delay", "ours": 5, "theirs": 56 }, "delay budget precedes digest")
+	var local_limit: T.Message = _message()
+	local_limit.config.input_delay = 55
+	context.equal(Endpoint.new().configure(local_limit, _id(2), H.Options.new()), H.Code.OK, "local delay at budget configures")
+	local_limit.config.input_delay = 56
+	context.equal(Endpoint.new().configure(local_limit, _id(2), H.Options.new()), H.Code.INVALID_ARGUMENT, "local delay above budget refused")
+	var truncated: T.Message = _message()
+	truncated.config.queue_capacity = 9
+	truncated.config.max_prediction = 4
+	truncated.config.input_delay = 0
+	context.equal(Endpoint.new().configure(truncated, _id(2), H.Options.new()), H.Code.OK, "truncating budget accepts zero delay")
+	truncated.config.input_delay = 1
+	context.equal(Endpoint.new().configure(truncated, _id(2), H.Options.new()), H.Code.INVALID_ARGUMENT, "truncating budget refuses positive delay")
 
 
 func _time(context: RefCounted) -> void:
