@@ -685,24 +685,49 @@ func _tokens(context: RefCounted) -> void:
 	context.state(0, JSON.stringify(second.status()).to_utf8_buffer())
 
 
+func _agreement_remote(message: T.Message, fields: Array[String], start: int) -> void:
+	for index: int in range(start, fields.size()):
+		match fields[index]:
+			"min_compat_version":
+				message.min_compat_version = 2
+			"player_count":
+				message.config.player_count = 3
+				message.config.roster = [_id(1), _id(2), _id(3)]
+			"input_width":
+				message.config.input_width = 2
+				message.config.neutral_input = PackedByteArray([0, 0])
+			"fps":
+				message.config.fps = 30
+			"max_prediction":
+				message.config.max_prediction = 4
+			"desync_interval":
+				message.config.desync_interval = 0
+			"features":
+				message.features = 1
+			"input_format":
+				message.config.input_format = 2
+			"snapshot_format":
+				message.config.snapshot_format = 2
+			"checksum_algorithm":
+				message.config.checksum_algorithm = 2
+			"queue_capacity":
+				message.config.queue_capacity = 256
+			"neutral_input":
+				var neutral: PackedByteArray = PackedByteArray()
+				neutral.resize(message.config.input_width)
+				neutral.fill(1)
+				message.config.neutral_input = neutral
+			"roster":
+				var roster: Array[PackedByteArray] = []
+				for slot: int in range(message.config.player_count, 0, -1):
+					roster.append(_id(slot))
+				message.config.roster = roster
+			"config_digest":
+				message.config_digest = _id(1)
+
+
 func _mismatch(context: RefCounted) -> void:
-	var changes: Array[Dictionary] = [
-		{ "min_compat_version": 2 },
-		{ "player_count": 3, "roster": [_id(1), _id(2), _id(3)] },
-		{ "input_width": 2, "neutral_input": PackedByteArray([0, 0]) },
-		{ "fps": 30 },
-		{ "max_prediction": 4 },
-		{ "desync_interval": 0 },
-		{ "features": 1 },
-		{ "input_format": 2 },
-		{ "snapshot_format": 2 },
-		{ "checksum_algorithm": 2 },
-		{ "queue_capacity": 256 },
-		{ "neutral_input": PackedByteArray([1]) },
-		{ "roster": [_id(2), _id(1)] },
-		{ "config_digest": _id(1) },
-	]
-	var expected: Array[String] = [
+	var fields: Array[String] = [
 		"min_compat_version",
 		"player_count",
 		"input_width",
@@ -718,27 +743,50 @@ func _mismatch(context: RefCounted) -> void:
 		"roster",
 		"config_digest",
 	]
-	for index: int in range(changes.size()):
-		var endpoint: Endpoint = _endpoint()
-		endpoint.begin(0, _id(1, 16))
-		endpoint.drain_outbox()
-		context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 90, changes[index]), _id(2), 1), H.Code.OK, "bounded mismatch delivered")
-		context.equal(endpoint.status().mismatch.get("field", "missing"), expected[index], "precise reason")
-		context.equal(endpoint.status().remaining, 5, "mismatch no progress")
-		context.equal(endpoint.status().remote_connection, "", "request never binds")
-		context.equal(endpoint.drain_events().size(), 1, "one terminal incompatibility")
-		context.equal(endpoint.drain_outbox().size(), 1, "mismatch answered")
-		context.equal(endpoint.poll(9223372036854775807), H.Code.OK, "terminal no retry token needed")
-		context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 91), _id(2), 9223372036854775807), H.Code.OK, "failed answers matching requests")
-		context.equal(endpoint.drain_outbox().size(), 1, "only reply after fail")
-		context.equal(endpoint.drain_events().size(), 0, "sticky failure once")
-		context.state(index, JSON.stringify(endpoint.status()).to_utf8_buffer())
-	var endpoint: Endpoint = _endpoint()
-	endpoint.begin(0, _id(1, 16))
-	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1, { "fps": 30, "features": 1 }), _id(2), 1), H.Code.OK, "known incompatible echo")
-	context.equal(endpoint.status().mismatch.field, "fps", "upstream precedence")
-	context.equal(endpoint.status().pending.size(), 0, "bad known echo consumed")
-	context.equal(endpoint.status().remote_connection, "", "bad echo never binds")
+	var local: T.Message = _message()
+	var ours_roster: Array[String] = [_id(1).hex_encode(), _id(2).hex_encode()]
+	var theirs_roster: Array[String] = [_id(2).hex_encode(), _id(1).hex_encode()]
+	var expected: Array[Dictionary] = [
+		{ "field": "min_compat_version", "ours": local.min_compat_version, "theirs": 2 },
+		{ "field": "player_count", "ours": local.config.player_count, "theirs": 3 },
+		{ "field": "input_width", "ours": local.config.input_width, "theirs": 2 },
+		{ "field": "fps", "ours": local.config.fps, "theirs": 30 },
+		{ "field": "max_prediction", "ours": local.config.max_prediction, "theirs": 4 },
+		{ "field": "desync_interval", "ours": local.config.desync_interval, "theirs": 0 },
+		{ "field": "features", "ours": local.features, "theirs": 1 },
+		{ "field": "input_format", "ours": local.config.input_format, "theirs": 2 },
+		{ "field": "snapshot_format", "ours": local.config.snapshot_format, "theirs": 2 },
+		{ "field": "checksum_algorithm", "ours": local.config.checksum_algorithm, "theirs": 2 },
+		{ "field": "queue_capacity", "ours": local.config.queue_capacity, "theirs": 256 },
+		{ "field": "neutral_input", "ours": local.config.neutral_input.hex_encode(), "theirs": "01" },
+		{ "field": "roster", "ours": ours_roster, "theirs": theirs_roster },
+		{ "field": "config_digest", "ours": local.config_digest.hex_encode(), "theirs": _id(1).hex_encode() },
+	]
+	for start: int in range(fields.size()):
+		for kind: int in [T.Kind.SYNC_REQUEST, T.Kind.SYNC_REPLY]:
+			var label: String = "%s %s" % [fields[start], "request" if kind == T.Kind.SYNC_REQUEST else "reply"]
+			var remote: T.Message = _message(2, 20)
+			remote.kind = kind
+			if kind == T.Kind.SYNC_REPLY:
+				remote.token = _id(1, 16)
+			_agreement_remote(remote, fields, start)
+			var endpoint: Endpoint = _endpoint()
+			context.equal(endpoint.begin(0, _id(1, 16)), H.Code.OK, "agreement %s start" % label)
+			endpoint.drain_outbox()
+			var packet: PackedByteArray = Codec.encode(remote, T.Limits.new()).bytes
+			context.equal(endpoint.receive(packet, _id(2), 1, _id(2, 16)), H.Code.OK, "agreement %s delivered" % label)
+			var failure: Dictionary = endpoint.status().mismatch
+			context.equal(failure.get("field", "missing"), expected[start].field, "agreement %s field" % label)
+			context.equal(failure.get("ours", "missing"), expected[start].ours, "agreement %s ours" % label)
+			context.equal(failure.get("theirs", "missing"), expected[start].theirs, "agreement %s theirs" % label)
+			context.equal(failure.size(), 3, "agreement %s reason shape" % label)
+			context.equal(endpoint.status().remaining, 5, "agreement %s no progress" % label)
+			context.equal(endpoint.status().pending.size(), 1 if kind == T.Kind.SYNC_REQUEST else 0, "agreement %s pending" % label)
+			context.equal(endpoint.status().remote_connection, "", "agreement %s never binds" % label)
+			var events: Array[Dictionary] = endpoint.drain_events()
+			context.equal(events.size(), 1, "agreement %s one event" % label)
+			context.equal(events[0].get("reason"), failure, "agreement %s event reason" % label)
+			context.equal(endpoint.drain_outbox().size(), 1 if kind == T.Kind.SYNC_REQUEST else 0, "agreement %s outbox" % label)
 
 
 func _delay_profile(context: RefCounted) -> void:
@@ -755,6 +803,13 @@ func _delay_profile(context: RefCounted) -> void:
 	context.equal(endpoint.status().remote_input_delay, 2, "declared peer delay exposed")
 	context.equal(endpoint.status().state, "running", "running with a foreign delay")
 	context.equal(endpoint.drain_events().size(), 1, "one synchronized event")
+	var accept_request: Endpoint = _endpoint(options)
+	context.equal(accept_request.begin(0, _id(1, 16)), H.Code.OK, "start foreign-delay request profile")
+	accept_request.drain_outbox()
+	context.equal(accept_request.receive(_packet(T.Kind.SYNC_REQUEST, 90, { "input_delay": 2 }), _id(2), 1), H.Code.OK, "foreign delay request admitted")
+	context.equal(accept_request.status().mismatch, { }, "request delay is not an agreement field")
+	context.equal(accept_request.status().remote_input_delay, -1, "request never binds a delay")
+	context.equal(accept_request.drain_outbox().size(), 1, "foreign delay request answered")
 	var endpoint2: Endpoint = _endpoint(options)
 	endpoint2.begin(0, _id(1, 16))
 	endpoint2.drain_outbox()

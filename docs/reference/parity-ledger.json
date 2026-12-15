@@ -2481,6 +2481,25 @@
           "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
           "status": "covered"
         },
+        "handshake-configuration-agreement": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_handshake.gd::mismatch",
+            "res://tests/unit/test_handshake.gd::delay_profile"
+          ],
+          "rationale": "Pinned upstream compares min_compat_version, num_players, input_bytes_per_player, fps, max_prediction, desync_interval, features and config_digest in that order and reports the first difference with local ours and remote theirs values. The GDScript handshake uses the same order and orientation, then agrees on the Godot extension fields input_format, snapshot_format, checksum_algorithm, queue_capacity, neutral_input and roster before the digest. Byte fields render as canonical hex strings and roster identities as an ordered array of hex strings. Input delay is each endpoint's own schedule and is not an agreement field; an accepted peer delay is exposed after synchronization. The mismatch case drives requests and replies whose differences start at each precedence position through the byte endpoint and checks the exact field and oriented values, one incompatible event, unchanged progress and connection binding, and reply outbox behavior. The delay_profile case accepts delay-only requests and replies, exposes the remote delay, and keeps the later queue_capacity mismatch after an ignored delay difference.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#raw-handshake-configuration-agreement",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            193,
+            4600
+          ],
+          "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
+          "status": "covered"
+        },
         "handshake-request-id-representation": {
           "applicability": "divergent",
           "port_test_ids": [

@@ -147,7 +147,8 @@ make test-focus SUITE=res://tests/unit/test_handshake.gd
 ```
 
 It covers successful roundtrips, live-token collisions, duplicates, unknown
-mismatch replies, every configuration field, explicit time boundaries, timeout
+mismatch replies, every configuration field and precedence position, oriented
+mismatch values, delay independence, explicit time boundaries, timeout
 recovery, wrong transport/header/session/era identities, queue bounds,
 live-token capacity, consumed-token configuration minima, queue preservation
 across refusals, and mutation of configuration, options, tokens and returned
