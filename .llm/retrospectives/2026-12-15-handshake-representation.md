@@ -25,7 +25,7 @@
 | 2 | The exact pinned v6 handshake fixtures are 43 bytes, shorter than the 44-byte Godot header. Their refusal proves non-interoperability, while the 54-byte pinned Input fixture crosses the header gate and the Godot layout offsets and direct encode carry the wire-layout proof. | fact | Pinned `wire_golden_v6.rs` `SYNC_REQUEST` and `SYNC_REPLY` are 43 bytes and `INPUT` is 54 bytes; `docs/reference/INVENTORY.md#raw-handshake-wire-layout` states both facts; mutant `wire_layout_accept_foreign` fails all three fixture refusal assertions. |
 | 3 | The pinned handshake token domain is 32-bit random state with a 64-entry lowest-id-pruning `BTreeSet`; the Godot endpoint deliberately uses caller-supplied 128-bit opaque tokens with explicit consumed-token and capacity fences. | fact | Pinned `src/network/protocol/mod.rs:100-108,2349-2415`; ledger scope `handshake-request-id-representation`; `tokens` covers shared low-32-bit tokens, zero and high-bit tokens, exact 16-byte placement, live-cap collision disposition, receive callback-token refusals, and malformed widths. |
 | 4 | A first parallel `make test-reference` run hit an unrelated timing failure in `test_owned_process.CancelHandleTests.test_an_interrupt_survives_a_sweep_anomaly_and_still_reaps`; standalone and full rerun passed. | harness | `progress/session-767-test-reference.log` failed one test; `PYTHONPATH=scripts/reference python3 -m unittest test_owned_process.CancelHandleTests.test_an_interrupt_survives_a_sweep_anomaly_and_still_reaps -v` passed; `progress/session-767-test-reference-2.log` passed 56/56 files. |
-| 5 | The new scopes are reviewed intentional divergences, not supported coverage, so coverage totals stay 79/79 supported identities while both pins still execute the new cases twice. | fact | Both coverage runs at `5545782f` printed `coverage verified: 79/79 supported identities`; each pinned native receipt records `wire_layout` 64 assertions and `tokens` 78 assertions on that head, and the later queue-preservation tests raise them to 71 and 91. |
+| 5 | The new scopes are reviewed intentional divergences, not supported coverage, so coverage totals stay 79/79 supported identities while both pins still execute the new cases twice. | fact | Both final coverage runs printed `coverage verified: 79/79 supported identities`; each pinned native receipt records `wire_layout` 71 assertions and `tokens` 91 assertions per fresh process repeat. |
 | 6 | Fresh adversarial review found the draft missed high-bit tokens, receive callback-token atomicity, collision at the live-token cap, full-size pinned v6 refusal, exact source links, stale public bounds wording, and full decoded-field roundtrip checks. | harness | `wire_layout` and `tokens` now pass 71 and 91 assertions per repeat on both pins; mutants `tokens_reject_high_bit`, `tokens_receive_commit`, `tokens_cap_before_collision`, and `wire_layout_decode_swap` fail their named assertions. |
 | 7 | Re-review found the ledger rationale stale after the new checks, refusal tests asserting only empty queues, the documented `collision` disposition unasserted, stale retrospective counts, and an unreachable consumed-capacity `BACKPRESSURE` claim. | harness | Queue-preservation mutants `wire_layout_clear_queues` and `tokens_clear_queues_on_receive_failure` fail their named assertions; `tokens_collision_disposition` fails `collision disposition recorded`; `docs/handshake.md` now narrows consumed capacity to its reserved minimum and live capacity to `BACKPRESSURE`. |
 
@@ -73,14 +73,18 @@
   disposition, retrospective counts match the 16-mutant log, and
   `docs/handshake.md` narrows consumed capacity to its reserved minimum and
   live capacity to `BACKPRESSURE`. No further sub-agent round was run.
-- OpenAI Review on `145664d0` found `u8 sender`; fixed in `3bf5fe94` and the
-  thread is resolved. On `3bf5fe94` it reported 0 findings. On `5545782f` it
-  claimed the Input literal was 52 bytes; the literal has 108 hex characters
-  (54 bytes) and matches pinned `wire_golden_v6.rs::INPUT` byte for byte, so
-  the thread was answered with that evidence and resolved.
+- OpenAI Review found `u8 sender` on `145664d0` (fixed in `3bf5fe94`),
+  reported 0 findings on `3bf5fe94`, claimed the Input literal was 52 bytes
+  on `5545782f` (the 108-hex-character literal is 54 bytes and matches pinned
+  `wire_golden_v6.rs::INPUT` byte for byte, so the thread was answered with
+  that evidence and resolved), and reported 0 findings on `2f1e1df5`.
 - CodeRabbit approved `145664d0` with no actionable comments and was `NEUTRAL`
-  on `3bf5fe94` and `5545782f`; Cursor Bugbot remains unavailable (on-demand
-  usage disabled). Later heads are unavailable CodeRabbit coverage under #307.
+  on later heads; Cursor Bugbot remains unavailable (on-demand usage
+  disabled). Later heads are unavailable CodeRabbit coverage under #307.
+- Hosted Gate run 49435464237 and Devcontainer Verify run 49435464132 passed
+  on final code head `2f1e1df5`; the complete feedback scan found no open
+  threads, unaddressed findings or check annotations beyond a workflow
+  deprecation warning.
 
 ## Outcome
 
