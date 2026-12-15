@@ -73,10 +73,12 @@ KNOWN_FAILURES = {
                                                    NO_TYPE.format("game"), NO_TYPE.format("session"), NO_TYPE.format("status")}),
     "tests/runner-controls/parse_error.gd": ("is the runner's parse-error fixture", {"Parse Error: Expected parameter name."}),
 }
-# Godot 4.3 crashes when it loads this script: every time in the main project and most times in the probe project. Both
-# sweeps skip it on 4.3, and the check fails once three loads of it alone in the main project all finish.
-SKIPPED = {"4.3": {"scripts/reference/browser/webrtc_physical.gd": "Godot 4.3 crashes when it loads it"}}
-SKIP_ATTEMPTS = 3
+# Godot 4.3 crashes intermittently while it reloads this script (#769): 8 of 10 direct load-and-reload runs crashed on
+# 2026-12-15, and 8 of 8 did on 2026-12-08. A load without the reload and a preload as another script's dependency never
+# crashed, and --check-only parsed it 50 of 50 times. Both 4.3 sweeps skip its direct load; the check parses it alone in the
+# main project, and scripts that preload it compile it in both projects.
+SKIPPED = {"4.3": {"scripts/reference/browser/webrtc_physical.gd": "Godot 4.3 crashes when it reloads it"}}
+ENGINE_CRASH = "handle_crash: Program crashed with signal 11"
 ERROR = re.compile(r"SCRIPT ERROR: ([^\n]*)\n\s*at: GDScript::reload \(res://([^:\n]+):\d+\)")
 LOADER = """extends SceneTree
 
@@ -219,18 +221,22 @@ def probe_skips(staged: dict[str, str], version: str) -> list[str]:
     return sorted(name for name, source in staged.items() if source in SKIPPED.get(version, {}))
 
 
+def check_only(editor: Path, project: Path, name: str) -> tuple[bool, str, list[str]]:
+    """Parse one script as the entry script; return whether it parsed, the output and its own errors."""
+    result = subprocess.run([str(editor), "--headless", "--path", str(project), "--check-only", "--script", f"res://{name}"],
+                            capture_output=True, text=True, errors="replace", timeout=900, check=False)
+    output = result.stdout + "\n" + result.stderr
+    return result.returncode == 0, output, [match[1] for match in ERROR.finditer(output) if match[2] == name]
+
+
 def skip_problems(editor: Path, project: Path, version: str) -> list[str]:
-    """Skipped scripts that no longer crash the engine when loaded alone, so they belong in the sweep again."""
+    """A skipped script still has to parse. The engine crash is the reason for the skip, so a crash here is accepted too."""
     found = []
     for name in sorted(SKIPPED.get(version, {})):
-        for _ in range(SKIP_ATTEMPTS):
-            try:
-                failed, errors = sweep(editor, project, [name], [])
-            except RuntimeError:
-                break
-        else:
-            outcome = f"fails: {first_errors(errors, name)}" if name in failed else "compiles"
-            found.append(f"Godot {version}: {name} loaded {SKIP_ATTEMPTS} times without a crash and {outcome}; remove it from SKIPPED")
+        parsed, output, errors = check_only(editor, project, name)
+        if parsed or (ENGINE_CRASH in output and not errors):
+            continue
+        found.append(f"Godot {version}: {name} no longer compiles: {'; '.join(errors[:3]) or 'no error reported'}")
     return found
 
 
