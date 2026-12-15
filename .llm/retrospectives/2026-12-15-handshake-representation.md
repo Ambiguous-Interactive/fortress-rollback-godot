@@ -53,7 +53,7 @@
 ## Review
 
 - Fresh-context adversarial review: pending.
-- PR review and CI feedback: pending.
+- OpenAI Review on `145664d0` found the ledger wire-layout rationale said `u8 sender`; corrected to `8-byte sender` (matching the 8-byte header field and the inventory prose). CodeRabbit approved `145664d0` with no actionable comments.
 
 ## Outcome
 
