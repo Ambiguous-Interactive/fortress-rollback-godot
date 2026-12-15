@@ -549,7 +549,7 @@ func input_delay(player: int) -> int:
 ## Largest delay any peer may use. Each peer's queue for a remote slot spans that remote's delay,
 ## its own delay and two prediction windows, so equal queue capacities on every peer always hold it.
 static func max_input_delay(config: Config) -> int:
-	return (config.queue_capacity - 2 * config.max_prediction_frames - 2) / 2
+	return V.max_input_delay(config.queue_capacity, config.max_prediction_frames)
 
 
 ## Raises one local player's delay mid-match, between steps or while stalled. Peers receive the

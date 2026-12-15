@@ -23,6 +23,11 @@ const MAX_PACKET_BYTES: int = 1048576
 const CONFIG_FIXED_BYTES: int = 33
 
 
+## Largest delay an endpoint may declare while both peers and two prediction windows fit the shared queue.
+static func max_input_delay(queue_capacity: int, max_prediction: int) -> int:
+	return (queue_capacity - 2 * max_prediction - 2) / 2
+
+
 static func config(value: T.Config) -> bool:
 	if value == null:
 		return false

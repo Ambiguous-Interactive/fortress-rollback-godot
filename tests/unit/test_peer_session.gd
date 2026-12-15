@@ -772,6 +772,34 @@ func _reply_mismatch(context: RefCounted) -> void:
 			context.equal(local.receive(replies[0].bytes, remote_id, 4), I.Code.TERMINATED, "compatible reply cannot reopen terminal peer")
 			context.equal(local.drain_events(), [], "terminal peer emits no further event")
 			context.equal(local.diagnostics().failure, failure, "diagnostics survive drain and later delivery")
+	# A declared peer delay outside the shared symmetric budget is diagnosed at the handshake
+	# instead of reaching running and terminating the core on the first remote input.
+	var over_mesh: Dictionary = _build(context, 2, 0, false, 128, false)
+	var over_local: Peer = over_mesh.peers[0]
+	var over_remote: Peer = over_mesh.peers[1]
+	context.equal(over_local.begin(0, [echo]), I.Code.OK, "begin before over-budget delay reply")
+	context.equal(over_remote.begin(0, [_id(12, 16)]), I.Code.OK, "begin remote before over-budget delay reply")
+	over_remote.drain_outbox()
+	var over_requests: Array[Peer.Packet] = over_local.drain_outbox()
+	context.equal(over_requests.size(), 1, "local sends one request for over-budget delay")
+	if over_requests.size() == 1:
+		context.equal(over_remote.receive(over_requests[0].bytes, _id(0), 1), I.Code.OK, "remote answers over-budget request")
+		var over_replies: Array[Peer.Packet] = over_remote.drain_outbox()
+		context.equal(over_replies.size(), 1, "remote sends one reply before over-budget delay")
+		if over_replies.size() == 1:
+			var over_decoded: T.Result = Codec.decode(over_replies[0].bytes, limits)
+			context.equal(over_decoded.code, T.Code.OK, "decode over-budget reply base")
+			if over_decoded.code == T.Code.OK:
+				var over_reply: T.Message = over_decoded.message
+				over_reply.config.input_delay = 56
+				var over_encoded: T.Result = Codec.encode(over_reply, limits)
+				context.equal(over_encoded.code, T.Code.OK, "encode over-budget reply")
+				context.equal(over_local.receive(over_encoded.bytes, remote_id, 2), I.Code.OK, "over-budget reply diagnosed")
+				context.equal(over_local.network_status().state, "terminated", "over-budget delay terminates at handshake")
+				context.equal(over_local.status().reason, Types.Code.PROTOCOL_FAILED, "over-budget delay protocol failure")
+				var expected_reason: Dictionary = { "field": "input_delay", "ours": 0, "theirs": 56 }
+				context.equal(over_local.drain_events(), [{ "kind": "incompatible", "peer": remote_id, "reason": expected_reason }], "over-budget delay publishes incompatibility")
+				context.equal(over_local.diagnostics().failure, { "kind": "incompatible", "field": "input_delay", "peer_index": 0 }, "over-budget delay diagnostics")
 
 
 func _low_windows(context: RefCounted) -> void:
