@@ -113,8 +113,13 @@ with `TOKEN_REUSED`, providing an explicit stale-echo fence that upstream's
 live-only id set does not provide. Upstream keeps up to 64 live 32-bit ids and
 evicts the lowest numeric id when full; this endpoint uses caller-supplied
 128-bit tokens and hard-bounds the live and consumed sets instead of evicting
-tokens. This is an intentional bounded Godot policy. Trace queue pressure also
-rejects the whole operation instead of silently dropping a transition.
+tokens. This is an intentional bounded Godot policy. Live-token capacity
+pressure returns `BACKPRESSURE` instead of evicting a token. Valid configuration
+requires the consumed-token set to hold at least the configured roundtrip
+count, and every accepted reply consumes one token while decrementing the
+remaining count, so the consumed bound cannot be reached before running. Trace
+queue pressure also rejects the whole operation instead of silently dropping a
+transition.
 
 A due `sync_timeout` diagnostic is independent of a retry refused by token or
 outgoing-packet capacity. The endpoint commits that one diagnostic without
@@ -143,8 +148,10 @@ make test-focus SUITE=res://tests/unit/test_handshake.gd
 
 It covers successful roundtrips, live-token collisions, duplicates, unknown
 mismatch replies, every configuration field, explicit time boundaries, timeout
-recovery, wrong transport/header/session/era identities, all queue/token limits,
-and mutation of configuration, options, tokens and returned status.
+recovery, wrong transport/header/session/era identities, queue bounds,
+live-token capacity, consumed-token configuration minima, queue preservation
+across refusals, and mutation of configuration, options, tokens and returned
+status.
 
 Pinned Rust sessions default to a 20-second synchronization timeout.
 Set `SyncConfig.sync_timeout` to `None` to disable the timeout. A poll strictly
