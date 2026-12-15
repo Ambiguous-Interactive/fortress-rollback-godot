@@ -5,11 +5,16 @@ const Endpoint = preload("res://addons/fortress_rollback/protocol/handshake.gd")
 const H = preload("res://addons/fortress_rollback/protocol/handshake_types.gd")
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
-# Exact bytes from the retired wire fixtures documented in docs/reference/INVENTORY.md.
+# Exact bytes from the retired and active wire fixtures documented in docs/reference/INVENTORY.md.
 const RETIRED_WIRE_PACKETS: Dictionary = {
 	"Rust v0.9.0 SyncRequest": "34120000000040302010",
 	"Rust v1 SyncReply": "f55201003412000001000000807060500101000000030004003c0000000800780000001817161514131211",
 	"Rust v5 DropPrepare": "f55205003412000012000000020007004030201008070605040302011817161514131211887766550200000000000000040009000500090004000000000000000000010002000300",
+}
+const PINNED_V6_WIRE_PACKETS: Dictionary = {
+	"Fortress v6 SyncRequest": "f55206003412000000000000403020100101000000030004003c0000000800780000000807060504030201",
+	"Fortress v6 SyncReply": "f55206003412000001000000807060500101000000030004003c0000000800780000001817161514131211",
+	"Fortress v6 Input": "f552060034120000020000000200000000000000000a00000001020114000000070064000000320000000400000000000000aabbccdd",
 }
 
 
@@ -24,7 +29,9 @@ class CountingEndpoint:
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["roundtrips", "echoes", "requests", "mismatch", "delay_profile", "time", "identity", "backpressure", "timeout_pressure", "ownership"])
+	return PackedStringArray(
+		["roundtrips", "echoes", "requests", "wire_layout", "tokens", "mismatch", "delay_profile", "time", "identity", "backpressure", "timeout_pressure", "ownership"]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -35,6 +42,10 @@ func run_case(name: String, context: RefCounted) -> void:
 			_echoes(context)
 		"requests":
 			_requests(context)
+		"wire_layout":
+			_wire_layout(context)
+		"tokens":
+			_tokens(context)
 		"mismatch":
 			_mismatch(context)
 		"delay_profile":
@@ -89,10 +100,20 @@ func _ignoring_timers(status: Dictionary) -> Dictionary:
 	return copy
 
 
-func _packet(kind: int, token: int, changes: Dictionary = { }, connection: int = 20) -> PackedByteArray:
+func _token_at(index: int, value: int = 1) -> PackedByteArray:
+	var bytes: PackedByteArray = PackedByteArray()
+	bytes.resize(16)
+	bytes[index] = value
+	return bytes
+
+
+func _packet(kind: int, token: Variant, changes: Dictionary = { }, connection: int = 20) -> PackedByteArray:
 	var message: T.Message = _message(2, connection)
 	message.kind = kind
-	message.token = _id(token, 16)
+	if token is PackedByteArray:
+		message.token = token.duplicate()
+	else:
+		message.token = _id(token, 16)
 	for field: String in changes:
 		if field in ["min_compat_version", "features", "config_digest", "session_id", "sender_id", "max_packet_bytes"]:
 			message.set(field, changes[field])
@@ -422,6 +443,246 @@ func _requests(context: RefCounted) -> void:
 	context.equal(final_transitions.size(), 1, "final request transition count")
 	context.equal(final_transitions[0].disposition, "answered_only", "consumed-token request disposition")
 	context.state(0, JSON.stringify(final_transitions).to_utf8_buffer())
+
+
+# Value: protects=handshake wire layout and pinned v6 refusal; fails_when=offsets drift or foreign packets mutate state; why_new=only retired specimens existed; seam=none
+func _wire_layout(context: RefCounted) -> void:
+	# Pinned Fortress protocol-v6 handshake fixtures from src/network/wire_golden_v6.rs.
+	var options: H.Options = H.Options.new()
+	options.roundtrips = 1
+	options.retry_interval_us = 200
+	options.max_packet_bytes = 9000
+	var local: T.Message = _message()
+	local.features = T.FEATURE_HISTORY_DROP
+	local.config_digest = PackedByteArray([8, 7, 6, 5, 4, 3, 2, 1])
+	local.config.fps = 45
+	local.config.max_prediction = 3
+	local.config.input_delay = 2
+	local.config.desync_interval = 70
+	local.config.input_format = 4
+	local.config.snapshot_format = 5
+	local.config.checksum_algorithm = 6
+	local.config.queue_capacity = 256
+	local.config.neutral_input = PackedByteArray([0x5A])
+	var endpoint: Endpoint = Endpoint.new()
+	context.equal(endpoint.configure(local, _id(2), options), H.Code.OK, "configure layout fixture")
+	var token: PackedByteArray = PackedByteArray([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+	local.token = token
+	local.max_packet_bytes = options.max_packet_bytes
+	var limits: T.Limits = T.Limits.new()
+	limits.max_packet_bytes = options.max_packet_bytes
+	var encoded: T.Result = Codec.encode(local, limits)
+	context.equal(encoded.code, T.Code.OK, "direct request encode")
+	var packet: PackedByteArray = encoded.bytes
+	context.equal(endpoint.begin(0, token), H.Code.OK, "begin layout fixture")
+	context.equal(endpoint.drain_outbox()[0], packet, "endpoint request matches direct layout")
+	endpoint.drain_transitions()
+	context.equal(packet.slice(0, 4), PackedByteArray([70, 82, 71, 80]), "header magic")
+	context.equal(packet.decode_u16(4), 3, "layout version")
+	context.equal(packet[6], T.Kind.SYNC_REQUEST, "request kind byte")
+	context.equal(packet[7], 0, "reserved flags")
+	context.equal(packet.slice(8, 24), local.session_id, "session identity bytes")
+	context.equal(packet.slice(24, 32), local.sender_id, "sender identity bytes")
+	context.equal(packet.slice(32, 40), local.connection_id, "connection identity bytes")
+	context.equal(packet.size(), 127, "exact request size")
+	context.equal(packet.decode_u32(40), 83, "payload length excludes the header")
+	context.equal(packet.slice(44, 60), token, "token all sixteen bytes")
+	context.equal(packet[60], 1, "compatibility version byte")
+	context.equal(packet.decode_u32(61), T.FEATURE_HISTORY_DROP, "features field offset")
+	context.equal(packet[65], 2, "player count offset")
+	context.equal(packet.decode_u32(66), 1, "input width offset")
+	context.equal(packet.decode_u32(70), 45, "fps offset")
+	context.equal(packet.decode_u16(74), 3, "prediction offset")
+	context.equal(packet.decode_u16(76), 2, "delay offset")
+	context.equal(packet.decode_u32(78), 70, "checksum interval offset")
+	context.equal(packet.decode_u32(82), 4, "input format offset")
+	context.equal(packet.decode_u32(86), 5, "snapshot format offset")
+	context.equal(packet.decode_u32(90), 6, "checksum algorithm offset")
+	context.equal(packet.decode_u32(94), 256, "queue capacity offset")
+	context.equal(packet[98], 0x5A, "neutral input offset")
+	context.equal(packet.slice(99, 107), _id(1), "first roster identity")
+	context.equal(packet.slice(107, 115), _id(2), "second roster identity")
+	context.equal(packet.slice(115, 123), local.config_digest, "config digest offset")
+	context.equal(packet.decode_u32(123), 9000, "packet limit extension offset")
+	var decoded: T.Message = _decoded(packet)
+	context.equal(decoded.kind, T.Kind.SYNC_REQUEST, "decoded kind")
+	context.equal(decoded.session_id, local.session_id, "decoded session")
+	context.equal(decoded.sender_id, local.sender_id, "decoded sender")
+	context.equal(decoded.connection_id, local.connection_id, "decoded connection")
+	context.equal(decoded.min_compat_version, local.min_compat_version, "decoded compatibility")
+	context.equal(decoded.features, local.features, "decoded features")
+	context.equal(decoded.config_digest, local.config_digest, "decoded digest")
+	context.equal(decoded.token, token, "decoded full token")
+	context.equal(decoded.config.player_count, local.config.player_count, "decoded players")
+	context.equal(decoded.config.input_width, local.config.input_width, "decoded width")
+	context.equal(decoded.config.fps, local.config.fps, "decoded fps")
+	context.equal(decoded.config.max_prediction, local.config.max_prediction, "decoded prediction")
+	context.equal(decoded.config.input_delay, local.config.input_delay, "decoded delay")
+	context.equal(decoded.config.desync_interval, local.config.desync_interval, "decoded checksum interval")
+	context.equal(decoded.config.input_format, local.config.input_format, "decoded input format")
+	context.equal(decoded.config.snapshot_format, local.config.snapshot_format, "decoded snapshot format")
+	context.equal(decoded.config.checksum_algorithm, local.config.checksum_algorithm, "decoded checksum algorithm")
+	context.equal(decoded.config.queue_capacity, local.config.queue_capacity, "decoded queue capacity")
+	context.equal(decoded.config.neutral_input, local.config.neutral_input, "decoded neutral input")
+	context.equal(decoded.config.roster, local.config.roster, "decoded roster")
+	context.equal(decoded.max_packet_bytes, local.max_packet_bytes, "decoded packet limit")
+	var mismatch_changes: Dictionary = _matching_changes(local)
+	mismatch_changes["fps"] = 30
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 90, mismatch_changes), _id(2), 1), H.Code.OK, "queue prepopulating mismatch request")
+	var before: Dictionary = endpoint.status()
+	for specimen: String in PINNED_V6_WIRE_PACKETS:
+		var archived: PackedByteArray = PINNED_V6_WIRE_PACKETS[specimen].hex_decode()
+		context.equal(endpoint.receive(archived, _id(2), 2), H.Code.INVALID_PACKET, specimen + " layout refused")
+		context.equal(endpoint.status(), before, specimen + " leaves state unchanged")
+	var queued_packets: Array[PackedByteArray] = endpoint.drain_outbox()
+	context.equal(queued_packets.size(), 1, "foreign v6 layout preserves queued reply")
+	var queued_reply: T.Message = _decoded(queued_packets[0])
+	context.equal(queued_reply.kind, T.Kind.SYNC_REPLY, "preserved reply kind")
+	context.equal(queued_reply.token, _id(90, 16), "preserved reply token")
+	var queued_events: Array[Dictionary] = endpoint.drain_events()
+	context.equal(queued_events.size(), 1, "foreign v6 layout preserves queued event")
+	context.equal(queued_events[0].get("kind", "missing"), "incompatible", "preserved event kind")
+	context.equal(queued_events[0].get("reason", { }).get("field", "missing"), "fps", "preserved event reason")
+	var queued_transitions: Array[Dictionary] = endpoint.drain_transitions()
+	context.equal(queued_transitions.size(), 1, "foreign v6 layout preserves queued transition")
+	context.equal(queued_transitions[0].get("action", "missing"), "handle_request", "preserved transition action")
+	context.equal(queued_transitions[0].get("disposition", "missing"), "incompatible", "preserved transition disposition")
+	var pair: Endpoint = _endpoint(options)
+	context.equal(pair.begin(0, _id(1, 16)), H.Code.OK, "start request and reply layout pair")
+	var request: PackedByteArray = pair.drain_outbox()[0]
+	context.equal(pair.receive(_packet(T.Kind.SYNC_REQUEST, 1), _id(2), 1), H.Code.OK, "peer request admitted")
+	var expected: PackedByteArray = request.duplicate()
+	expected[6] = T.Kind.SYNC_REPLY
+	context.equal(pair.drain_outbox()[0], expected, "reply changes only kind byte")
+
+
+# Value: protects=opaque sixteen-byte token identity and bounds; fails_when=tokens truncate or skip reuse fences; why_new=existing cases use single-byte tokens only; seam=none
+func _tokens(context: RefCounted) -> void:
+	var options: H.Options = H.Options.new()
+	options.roundtrips = 2
+	options.retry_interval_us = 200
+	var zero: PackedByteArray = PackedByteArray()
+	zero.resize(16)
+	var low_only: PackedByteArray = _token_at(0)
+	var high_tail: PackedByteArray = low_only.duplicate()
+	high_tail[15] = 1
+	var short_token: PackedByteArray = zero.slice(0, 15)
+	var long_token: PackedByteArray = zero.duplicate()
+	long_token.append(1)
+	context.equal(low_only.slice(0, 4), high_tail.slice(0, 4), "shared low thirty-two bits")
+	var first: Endpoint = _endpoint(options)
+	context.equal(first.begin(0, zero), H.Code.OK, "all-zero token accepted")
+	var started: PackedByteArray = first.drain_outbox()[0]
+	context.equal(started.slice(44, 60), zero, "zero token occupies all sixteen bytes")
+	context.equal(first.status().pending.has(zero.hex_encode()), true, "zero token keeps its full hex key")
+	context.equal(first.receive(_packet(T.Kind.SYNC_REPLY, zero), _id(2), 1, low_only), H.Code.OK, "zero token echo accepted")
+	context.equal(first.status().remaining, 1, "zero token echo decrements once")
+	context.equal(first.status().consumed.has(zero.hex_encode()), true, "zero token enters consumed history")
+	context.equal(first.status().pending.has(low_only.hex_encode()), true, "follow-up uses the supplied token")
+	var before: Dictionary = first.status()
+	context.equal(first.poll(202, zero), H.Code.TOKEN_REUSED, "consumed zero token cannot be reused")
+	context.equal(first.status(), before, "token reuse refusal atomic")
+	var preserved_outbox: Array[PackedByteArray] = first.drain_outbox()
+	context.equal(preserved_outbox.size(), 1, "token reuse refusal preserves queued request")
+	context.equal(preserved_outbox[0].slice(44, 60), low_only, "follow-up preserves token bytes")
+	var preserved_events: Array[Dictionary] = first.drain_events()
+	context.equal(preserved_events.size(), 1, "token reuse refusal preserves queued event")
+	context.equal(preserved_events[0].get("kind", "missing"), "synchronizing", "preserved progress event")
+	var preserved_transitions: Array[Dictionary] = first.drain_transitions()
+	context.equal(preserved_transitions.size(), 4, "token reuse refusal preserves queued transitions")
+	context.equal(preserved_transitions[2].get("action", "missing"), "handle_reply", "preserved reply transition")
+	context.equal(preserved_transitions[3].get("action", "missing"), "send_request", "preserved retry transition")
+	var second: Endpoint = _endpoint(options)
+	context.equal(second.begin(0, low_only), H.Code.OK, "start prefix collision control")
+	var initial_request: PackedByteArray = second.drain_outbox()[0]
+	context.equal(initial_request.slice(44, 60), low_only, "initial token exact bytes")
+	context.equal(second.poll(201, high_tail), H.Code.OK, "high tail token is a distinct identity")
+	context.equal(second.status().pending.size(), 2, "distinct tokens both stay live")
+	context.equal(second.status().requests_sent, 2, "retry counted once")
+	var retried: PackedByteArray = second.drain_outbox()[0]
+	context.equal(retried.slice(44, 60), high_tail, "later token bytes survive the retry")
+	context.equal(second.receive(_packet(T.Kind.SYNC_REPLY, low_only), _id(2), 202, zero), H.Code.OK, "low prefix echo accepted")
+	context.equal(second.status().remaining, 1, "low echo decrements once")
+	context.equal(second.status().pending.has(high_tail.hex_encode()), true, "high tail stays live after low echo")
+	var zero_request: PackedByteArray = second.drain_outbox()[0]
+	context.equal(zero_request.slice(44, 60), zero, "zero token becomes the next live request")
+	context.equal(second.receive(_packet(T.Kind.SYNC_REPLY, high_tail), _id(2), 203), H.Code.OK, "high tail echo completes")
+	context.equal(second.status().state, "running", "both distinct tokens complete")
+	context.equal(second.status().consumed.has(low_only.hex_encode()), true, "low token consumed")
+	context.equal(second.status().consumed.has(high_tail.hex_encode()), true, "high token consumed")
+	var high_bits: PackedByteArray = PackedByteArray([0xFF, 0x80, 1, 0xFE, 0x7F, 0x80, 0, 0, 0, 0, 0, 0, 0, 0x80, 0xFF, 0x80])
+	var one_round: H.Options = H.Options.new()
+	one_round.roundtrips = 1
+	one_round.retry_interval_us = 200
+	var wide: Endpoint = _endpoint(one_round)
+	context.equal(wide.begin(0, high_bits), H.Code.OK, "high-bit token accepted")
+	var wide_request: PackedByteArray = wide.drain_outbox()[0]
+	context.equal(wide_request.slice(44, 60), high_bits, "high-bit token bytes exact")
+	context.equal(wide.status().pending.has(high_bits.hex_encode()), true, "high-bit token live key exact")
+	context.equal(wide.receive(_packet(T.Kind.SYNC_REPLY, high_bits), _id(2), 1), H.Code.OK, "high-bit echo accepted")
+	context.equal(wide.status().state, "running", "high-bit token completes")
+	context.equal(wide.status().consumed.has(high_bits.hex_encode()), true, "high-bit token consumed key exact")
+	context.equal(wide.receive(_packet(T.Kind.SYNC_REQUEST, high_bits), _id(2), 2), H.Code.OK, "running high-bit request admitted")
+	context.equal(_decoded(wide.drain_outbox()[0]).token, high_bits, "reply echoes high-bit token")
+	var capped_options: H.Options = H.Options.new()
+	capped_options.roundtrips = 2
+	capped_options.retry_interval_us = 200
+	capped_options.max_pending_tokens = 1
+	var capped: Endpoint = _endpoint(capped_options)
+	context.equal(capped.begin(0, low_only), H.Code.OK, "start capped collision control")
+	capped.drain_outbox()
+	capped.drain_transitions()
+	context.equal(capped.poll(201, low_only), H.Code.OK, "collision accepted at live cap")
+	context.equal(capped.status().pending.size(), 1, "collision keeps one live slot")
+	context.equal(capped.status().requests_sent, 2, "collision retry is counted")
+	context.equal(capped.drain_outbox().size(), 1, "collision retry queues one request")
+	var collision_transitions: Array[Dictionary] = capped.drain_transitions()
+	context.equal(collision_transitions.size(), 1, "collision emits one transition")
+	context.equal(collision_transitions[0].get("action", "missing"), "send_request", "collision action")
+	context.equal(collision_transitions[0].get("disposition", "missing"), "collision", "collision disposition recorded")
+	var three_options: H.Options = H.Options.new()
+	three_options.roundtrips = 3
+	three_options.retry_interval_us = 200
+	var callback: Endpoint = _endpoint(three_options)
+	context.equal(callback.begin(0, zero), H.Code.OK, "start callback token control")
+	callback.drain_outbox()
+	callback.drain_transitions()
+	context.equal(callback.receive(_packet(T.Kind.SYNC_REPLY, zero), _id(2), 1, low_only), H.Code.OK, "first callback reply accepted")
+	before = callback.status()
+	for bad: Variant in [null, short_token, long_token, PackedByteArray(), 3]:
+		context.equal(callback.receive(_packet(T.Kind.SYNC_REPLY, low_only), _id(2), 2, bad), H.Code.INVALID_ARGUMENT, "invalid receive token refused")
+		context.equal(callback.status(), before, "invalid receive token atomic")
+	context.equal(callback.receive(_packet(T.Kind.SYNC_REPLY, low_only), _id(2), 2, zero), H.Code.TOKEN_REUSED, "receive consumed token refused")
+	context.equal(callback.status(), before, "receive consumed token atomic")
+	var callback_outbox: Array[PackedByteArray] = callback.drain_outbox()
+	context.equal(callback_outbox.size(), 1, "receive refusal preserves queued request")
+	context.equal(_decoded(callback_outbox[0]).token, low_only, "preserved callback request token")
+	var callback_events: Array[Dictionary] = callback.drain_events()
+	context.equal(callback_events.size(), 1, "receive refusal preserves queued event")
+	context.equal(callback_events[0].get("kind", "missing"), "synchronizing", "preserved callback event kind")
+	var callback_transitions: Array[Dictionary] = callback.drain_transitions()
+	context.equal(callback_transitions.size(), 2, "receive refusal preserves queued transitions")
+	context.equal(callback_transitions[0].get("action", "missing"), "handle_reply", "preserved handle_reply transition")
+	context.equal(callback_transitions[1].get("action", "missing"), "send_request", "preserved send_request transition")
+	context.equal(callback.receive(_packet(T.Kind.SYNC_REPLY, low_only), _id(2), 2, high_bits), H.Code.OK, "next callback token accepted")
+	context.equal(callback.status().remaining, 1, "callback reply decrements once")
+	callback.drain_outbox()
+	callback.drain_events()
+	callback.drain_transitions()
+	context.equal(callback.receive(_packet(T.Kind.SYNC_REPLY, high_bits), _id(2), 3), H.Code.OK, "final callback reply accepted")
+	context.equal(callback.status().state, "running", "callback control completes")
+	var invalid: Endpoint = _endpoint(options)
+	var initial: Dictionary = invalid.status()
+	for bad: Variant in [short_token, long_token, "token", 7, null]:
+		context.equal(invalid.begin(0, bad), H.Code.INVALID_ARGUMENT, "invalid begin token refused")
+		context.equal(invalid.status(), initial, "invalid begin token atomic")
+	context.equal(invalid.begin(0, low_only), H.Code.OK, "start invalid retry token control")
+	invalid.drain_outbox()
+	before = invalid.status()
+	for bad: Variant in [short_token, long_token, PackedByteArray(), 2]:
+		context.equal(invalid.poll(201, bad), H.Code.INVALID_ARGUMENT, "invalid retry token refused")
+		context.equal(invalid.status(), before, "invalid retry token atomic")
+	context.state(0, JSON.stringify(second.status()).to_utf8_buffer())
 
 
 func _mismatch(context: RefCounted) -> void:
