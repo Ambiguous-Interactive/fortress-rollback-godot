@@ -88,6 +88,14 @@ func _endpoint(options: H.Options = null) -> Endpoint:
 	return endpoint
 
 
+func _delay_endpoint(delay: int, options: H.Options) -> Endpoint:
+	var local: T.Message = _message()
+	local.config.input_delay = delay
+	var endpoint: Endpoint = Endpoint.new()
+	endpoint.configure(local, _id(2), options)
+	return endpoint
+
+
 func _decoded(packet: PackedByteArray) -> T.Message:
 	return Codec.decode(packet, T.Limits.new()).message
 
@@ -889,17 +897,25 @@ func _delay_profile(context: RefCounted) -> void:
 	context.equal(endpoint2.receive(_packet(T.Kind.SYNC_REQUEST, 90, { "input_delay": 2, "queue_capacity": 256 }), _id(2), 1), H.Code.OK, "bounded mismatch delivered")
 	context.equal(endpoint2.status().mismatch.get("field", "missing"), "queue_capacity", "delay mismatch reports the next refusing field")
 	# Default queue 128 with prediction 8 leaves a symmetric peer budget of (128 - 16 - 2) / 2 = 55.
-	var at_limit: Endpoint = _endpoint(options)
+	var at_limit: Endpoint = _delay_endpoint(5, options)
 	at_limit.begin(0, _id(1, 16))
 	at_limit.drain_outbox()
 	context.equal(at_limit.receive(_packet(T.Kind.SYNC_REPLY, 1, { "input_delay": 55 }), _id(2), 1), H.Code.OK, "delay at budget binds")
 	context.equal(at_limit.status().state, "running", "delay at budget completes")
 	context.equal(at_limit.status().remote_input_delay, 55, "delay at budget exposed")
-	var over_reply: Endpoint = _endpoint(options)
+	context.equal(at_limit.status().mismatch, { }, "delay at budget agrees")
+	var at_limit_request: Endpoint = _delay_endpoint(5, options)
+	at_limit_request.begin(0, _id(1, 16))
+	at_limit_request.drain_outbox()
+	context.equal(at_limit_request.receive(_packet(T.Kind.SYNC_REQUEST, 90, { "input_delay": 55 }), _id(2), 1), H.Code.OK, "delay at budget request admitted")
+	context.equal(at_limit_request.status().mismatch, { }, "delay at budget request agrees")
+	context.equal(at_limit_request.status().remote_input_delay, -1, "delay at budget request never binds delay")
+	context.equal(at_limit_request.drain_outbox().size(), 1, "delay at budget request answered")
+	var over_reply: Endpoint = _delay_endpoint(5, options)
 	over_reply.begin(0, _id(1, 16))
 	over_reply.drain_outbox()
 	context.equal(over_reply.receive(_packet(T.Kind.SYNC_REPLY, 1, { "input_delay": 56 }), _id(2), 1), H.Code.OK, "over-budget reply diagnosed")
-	context.equal(over_reply.status().mismatch, { "field": "input_delay", "ours": 0, "theirs": 56 }, "over-budget reply reason")
+	context.equal(over_reply.status().mismatch, { "field": "input_delay", "ours": 5, "theirs": 56 }, "over-budget reply reason")
 	context.equal(over_reply.status().state, "synchronizing", "over-budget reply stays synchronizing")
 	context.equal(over_reply.status().remaining, 1, "over-budget reply no progress")
 	context.equal(over_reply.status().remote_input_delay, -1, "over-budget reply never binds delay")
@@ -907,23 +923,40 @@ func _delay_profile(context: RefCounted) -> void:
 	var over_reply_events: Array[Dictionary] = over_reply.drain_events()
 	context.equal(over_reply_events.size(), 1, "over-budget reply one event")
 	if over_reply_events.size() == 1:
-		context.equal(over_reply_events[0].get("reason"), { "field": "input_delay", "ours": 0, "theirs": 56 }, "over-budget reply event")
-	var over_request: Endpoint = _endpoint(options)
+		context.equal(over_reply_events[0].get("reason"), { "field": "input_delay", "ours": 5, "theirs": 56 }, "over-budget reply event")
+	var over_request: Endpoint = _delay_endpoint(5, options)
 	over_request.begin(0, _id(1, 16))
 	over_request.drain_outbox()
 	context.equal(over_request.receive(_packet(T.Kind.SYNC_REQUEST, 90, { "input_delay": 56 }), _id(2), 1), H.Code.OK, "over-budget request diagnosed")
-	context.equal(over_request.status().mismatch, { "field": "input_delay", "ours": 0, "theirs": 56 }, "over-budget request reason")
+	context.equal(over_request.status().mismatch, { "field": "input_delay", "ours": 5, "theirs": 56 }, "over-budget request reason")
 	context.equal(over_request.status().remote_input_delay, -1, "over-budget request never binds delay")
 	context.equal(over_request.drain_outbox().size(), 1, "over-budget request answered")
 	var over_request_events: Array[Dictionary] = over_request.drain_events()
 	context.equal(over_request_events.size(), 1, "over-budget request one event")
 	if over_request_events.size() == 1:
-		context.equal(over_request_events[0].get("reason"), { "field": "input_delay", "ours": 0, "theirs": 56 }, "over-budget request event")
+		context.equal(over_request_events[0].get("reason"), { "field": "input_delay", "ours": 5, "theirs": 56 }, "over-budget request event")
+	var precedence: Endpoint = _delay_endpoint(5, options)
+	precedence.begin(0, _id(1, 16))
+	precedence.drain_outbox()
+	context.equal(precedence.receive(_packet(T.Kind.SYNC_REQUEST, 90, { "fps": 30, "input_delay": 56 }), _id(2), 1), H.Code.OK, "early field precedence delivered")
+	context.equal(precedence.status().mismatch, { "field": "fps", "ours": 60, "theirs": 30 }, "early field precedes delay budget")
+	var digest: Endpoint = _delay_endpoint(5, options)
+	digest.begin(0, _id(1, 16))
+	digest.drain_outbox()
+	context.equal(digest.receive(_packet(T.Kind.SYNC_REQUEST, 90, { "config_digest": _id(1), "input_delay": 56 }), _id(2), 1), H.Code.OK, "delay digest precedence delivered")
+	context.equal(digest.status().mismatch, { "field": "input_delay", "ours": 5, "theirs": 56 }, "delay budget precedes digest")
 	var local_limit: T.Message = _message()
 	local_limit.config.input_delay = 55
 	context.equal(Endpoint.new().configure(local_limit, _id(2), H.Options.new()), H.Code.OK, "local delay at budget configures")
 	local_limit.config.input_delay = 56
 	context.equal(Endpoint.new().configure(local_limit, _id(2), H.Options.new()), H.Code.INVALID_ARGUMENT, "local delay above budget refused")
+	var truncated: T.Message = _message()
+	truncated.config.queue_capacity = 9
+	truncated.config.max_prediction = 4
+	truncated.config.input_delay = 0
+	context.equal(Endpoint.new().configure(truncated, _id(2), H.Options.new()), H.Code.OK, "truncating budget accepts zero delay")
+	truncated.config.input_delay = 1
+	context.equal(Endpoint.new().configure(truncated, _id(2), H.Options.new()), H.Code.INVALID_ARGUMENT, "truncating budget refuses positive delay")
 
 
 func _time(context: RefCounted) -> void:

@@ -75,7 +75,8 @@ to the Godot session agreement. Input delay equality is deliberately absent from
 the agreement: pinned upstream gives each endpoint its own construction schedule
 and never compares delay on the wire, so a peer that declares a different
 starting delay still binds. A declared delay above the shared symmetric queue
-budget `(queue_capacity - 2 * max_prediction - 2) / 2` is an `input_delay`
+budget `(queue_capacity - 2 * max_prediction - 2) / 2`, using the peer
+session's truncating integer division, is an `input_delay`
 mismatch after the other fields and before the digest; local configuration also
 refuses a delay above that budget. The bound peer delay is kept on the completed
 exchange and names where that peer's first input frame arrives. A mismatch event
