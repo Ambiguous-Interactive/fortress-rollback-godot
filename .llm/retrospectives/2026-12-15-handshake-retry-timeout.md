@@ -25,9 +25,9 @@
 | --- | --- | --- | --- |
 | 1 | Pinned synchronization timers are gated by both the `Synchronizing` state and an unset handshake failure, and both deadlines are strict `>`. Timeout elapsed is measured from `synchronize`, while retry elapsed is measured from the last queued packet. | fact | Pinned `poll` lines 1665-1700, `queue_message` line 2482, and regressions 4489, 4757 and 7475; `timers` asserts disabled, zero, equality and one-microsecond boundaries plus running and mismatch suppression. |
 | 2 | The same poll reports a timeout before sending its retry, and a timeout is diagnostic-only. | fact | Pinned regression `handshake_trace_records_timeout_before_same_poll_retry`; the `retry_traced_before_timeout` mutant fails `timeout precedes retry`, `timeout observes pre-retry count` and `retry follows timeout`. |
-| 3 | A test helper can silently override the configuration under test. `_endpoint` forced `retry_interval_us` to 200, so the first `timers` draft ran with wrong deadlines and failed on default retry. | technique | The first focused run failed 15 assertions; `_timed_endpoint` preserves the configured intervals and the final case passes 138 assertions per repeat on both pins. |
+| 3 | A test helper can silently override the configuration under test. `_endpoint` forced `retry_interval_us` to 200, so the first `timers` draft ran with wrong deadlines and failed on default retry. | technique | The first focused run failed 15 assertions; `_timed_endpoint` preserves the configured intervals and the final case passes 162 assertions per repeat on both pins. |
 | 4 | Timer assertions are sensitive to leftover transitions: a poll that does nothing still needs the prior receive's transitions drained before asserting an empty transition trail. | technique | The initial draft failed `running poll traces nothing`; draining before the running poll fixed it while retaining the mutant kill for `running_keeps_sync_timers`. |
-| 5 | Queueing any request or reply refreshes the retry clock, but receiving an unknown or duplicate reply does not; a reply after the timeout deadline still completes because only `poll` reports timeouts. | fact | `timers` covers request-answer and follow-up refresh, unknown and duplicate non-refresh, and late completion; mutants `request_reply_does_not_refresh_send_clock`, `reply_received_refreshes_send_clock` and `running_keeps_sync_timers` fail named assertions. |
+| 5 | Queueing any request or reply refreshes the retry clock, but receiving an unknown, duplicate, stale or rejected reply does not; a reply after the timeout deadline still completes because only `poll` reports timeouts. | fact | `timers` covers request-answer and follow-up refresh, unknown, duplicate and stale non-refresh, and final and late completion; mutants `request_reply_does_not_refresh_send_clock`, `reply_received_refreshes_send_clock`, `stale_reply_refreshes_send_clock` and `running_keeps_sync_timers` fail named assertions. |
 | 6 | Seventeen targeted production mutants were all killed by the new case. | technique | `progress/session-772-mutants-green.log` records each mutant, exit code, failure count and named failing labels on Godot 4.3. |
 | 7 | The pinned default timeout is enabled at 20 seconds while the port's handshake default is disabled, and the port bounds timer inputs and keeps atomic callback refusal policies. | fact | `docs/reference/session-configuration.md`, `docs/handshake.md` bounds, and the ledger rationale distinguish supported timer obligations from local policy. |
 | 8 | The first review found missing send-clock non-refresh assertions on completion, stale replies and suppressed mismatch polls, stale wording gaps, and an inaccurate `why_new` comment. | technique | Three completion/stale mutants survive the first 138-assertion draft; the fixed 162-assertion case kills all seventeen mutants, including `completion_refreshes_send_clock` and `stale_reply_refreshes_send_clock`. |
@@ -71,6 +71,12 @@
   were corrected, and initializing/late-request checks were added. The
   fix-delta re-review of the new diff found no actionable defects; its two
   advisory wording items were also applied before commit.
+- Hosted OpenAI Review reported the stale 138-assertion row in this
+  retrospective; the row was corrected to 162 and the refresh finding was aligned
+  with the stale/rejected wording. CodeRabbit reported that the harness-tooling
+  evidence link named the git-ignored `progress/` file; the link now targets
+  this committed retrospective. Both findings were fixed in a follow-up commit,
+  with coverage rerun at the new head.
 
 ## Outcome
 
