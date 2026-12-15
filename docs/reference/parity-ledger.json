@@ -2356,6 +2356,28 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "handshake-wire-layout": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_handshake.gd::wire_layout"
+          ],
+          "rationale": "The pinned protocol-v6 handshake uses a 2-byte sentinel, u8 protocol version, zero flags, u32 connection id, u32 body variant, u32 random echo, u8 compatibility version, u32 features, a 14-byte SessionConfigBlock and u64 digest. The GDScript handshake intentionally uses its own 44-byte header (FRGP, u16 layout version 3, u8 kind, zero flags, 16-byte session, u8 sender, 8-byte connection, u32 payload length), a 16-byte token, u8 compatibility, u32 features, the canonical Godot configuration with delay/formats/queue/neutral/roster, an 8-byte digest and the u32 packet-limit extension. The native backend uses the pinned codec. The GDScript backend refuses both exact pinned v6 handshake fixtures without state, outbox, event or transition changes; its field offsets and request/reply kind-only difference are fixed by the wire_layout case.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#raw-handshake-wire-layout",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            88,
+            98,
+            107,
+            291
+          ],
+          "source_sha256": "f92d3a0c8f71066ae38d5e9bf07a00e47bd113d7ec5ccc195a3db4b120f16630",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/network/network_stats.rs": {
@@ -2458,6 +2480,26 @@
           ],
           "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
           "status": "covered"
+        },
+        "handshake-request-id-representation": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_handshake.gd::tokens"
+          ],
+          "rationale": "Pinned upstream draws a u32 random request id from a seeded Pcg32 or the thread-local RNG, keeps live ids in a BTreeSet<u32> capped at 64 by evicting the lowest numeric id, ignores duplicate inserts into the set while still sending and counting the request, and expects the exact u32 echo in a reply. The GDScript handshake intentionally accepts caller-supplied opaque 16-byte tokens (including all zero and arbitrary high bytes), compares exact byte identities in bounded live and consumed sets, retains one live entry on a collision while counting the send, refuses reused consumed tokens with TOKEN_REUSED, and returns BACKPRESSURE instead of evicting at capacity. The tokens case pins exact sixteen-byte placement, zero-token handling, full-width live and consumed keys, atomic reuse refusal, distinct identities sharing a low 32-bit prefix and malformed token widths; echoes and backpressure cover collisions and hard bounds.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#raw-handshake-request-id-representation",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            1538,
+            2349,
+            2699,
+            7563
+          ],
+          "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
+          "status": "intentional-divergence"
         },
         "idle-control-timers": {
           "applicability": "supported",
