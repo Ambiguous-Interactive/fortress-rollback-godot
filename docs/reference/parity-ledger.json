@@ -2520,6 +2520,28 @@
           "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
           "status": "intentional-divergence"
         },
+        "handshake-retry-timeout-boundaries": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_handshake.gd::timers"
+          ],
+          "rationale": "Pinned upstream checks synchronization timers only in the Synchronizing state and only while handshake_failed is unset. A configured sync_timeout is due strictly after the elapsed interval from synchronize and emits one SyncTimeout with whole elapsed milliseconds; a retry is due strictly after the last queued packet timestamp, queues one request and counts the attempt. A same-poll timeout is reported before the retry, remains diagnostic-only and does not stop synchronization. Queuing any request or reply refreshes the send clock; unknown, duplicate, rejected and stale replies do not. A sticky mismatch or Running state suppresses both retry and timeout, and receive alone does not emit a timeout. The timers case checks initializing silence, nonzero-clock start subtraction, strict equality and one-microsecond boundaries, floored timeout milliseconds, one-shot timeout, timeout-before-retry transition order in one poll, disabled and zero timeouts, retry send-clock refresh, follow-up-request and request-answer refresh, unknown, duplicate and stale non-refresh, final completion, running suppression, late reply and request receive behavior after the timeout deadline, and request and reply mismatch suppression. The default timeout being disabled, the integer microsecond domain, and bounded atomic refusal for invalid callback tokens and queue pressure are documented local configuration and endpoint policies; the evaluated timer boundary, ordering and event obligations are the supported scope.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#raw-handshake-retry-and-timeout-boundaries",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            1665,
+            2349,
+            2439,
+            4489,
+            4757,
+            7475
+          ],
+          "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
+          "status": "covered"
+        },
         "idle-control-timers": {
           "applicability": "supported",
           "port_test_ids": [

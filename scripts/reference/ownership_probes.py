@@ -88,7 +88,7 @@ EXPECTED = {
     'res://tests/unit/test_protocol_codec.gd': {'golden', 'barrier_golden', 'truncation', 'malformed', 'limits', 'types', 'ownership', 'semantics', 'hostile_bytes'},
     'res://tests/unit/test_protocol_handshake_fields.gd': {'compatibility', 'geometry', 'bounds'},
     'res://tests/unit/test_handshake.gd': {
-        'roundtrips', 'echoes', 'requests', 'wire_layout', 'tokens', 'mismatch', 'delay_profile', 'time', 'identity',
+        'roundtrips', 'echoes', 'requests', 'wire_layout', 'tokens', 'mismatch', 'delay_profile', 'time', 'timers', 'identity',
         'backpressure', 'timeout_pressure', 'ownership'},
     'res://tests/determinism/test_buffer_ownership.gd': {'engine_boundaries', 'owned_input', 'snapshot_wraps', 'snapshot_bounds'},
     'res://tests/determinism/test_integer_encoding.gd': {'arithmetic', 'binary', 'bounds', 'checksum'},
