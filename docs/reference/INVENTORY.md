@@ -69,7 +69,7 @@ rationale, port test IDs and review evidence. Allowed statuses are `pending`,
 `covered`, `deferred`, `not-applicable` and `intentional-divergence`. Every generated
 decision is `pending` with `unknown` applicability and no mapped port test IDs.
 The ledger maps executable scopes for queues, configuration, saved state,
-sync-test, handshake wire/token representation, request admission, configuration agreement, retry/timeout diagnostics, trace recorder bounds and trace event schema, protocol event variants, running peer liveness and spectator startup. Pending family
+sync-test, handshake wire/token representation, request admission, configuration agreement, retry/timeout diagnostics, trace recorder bounds and trace event schema, input frame byte shape, protocol event variants, running peer liveness and spectator startup. Pending family
 decisions keep `unknown` applicability until their other obligations are audited.
 Owning tasks are conservative routing suggestions, explicitly provisional; unknown
 sources stay assigned to B2 instead of disappearing. Known-failure, legacy-wire,
@@ -518,6 +518,102 @@ the adapter requires a new rollback lifetime after an accepted reconnect of a
 frozen member. The existing [lifecycle witnesses](../signalfish-membership.md#room-departure-and-process-death-end-the-session)
 track the observable restart fence. Transparent replacement remains S4 work.
 This source inspection covers the roster and binary-signal boundary.
+
+## Scoped input frame byte shape audit
+
+The pinned [input bytes module](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/input_bytes.rs)
+(SHA-256 `a0560e47e27f97cd6ccda1b54f662b36422eccab85fa4e58182c288a196ec1af`) owns the
+internal `InputBytes { frame: Frame, bytes: Vec<u8> }` staging type. `bytes`
+concatenates one serialized `Config::Input` per present player in ascending
+`PlayerHandle` order. The `InputSource` trait exposes lookup plus
+`serializable_len` for pre-reservation; `InputBytes` owns the ascending-handle
+walk. `try_from_inputs` measures the default serialized length once,
+rejects zero length, requires every present player's encoded length to match it
+(`InternalErrorKind::InputEncodeLengthMismatch`), records the first non-NULL input
+frame, and warns but continues when present players disagree on the frame. A
+failure produces no partial bytes. `try_to_player_inputs_exact` is all-or-nothing:
+zero players, a non-divisible length, out-of-range slices, trailing bytes and decode
+failure are distinct errors, and each slice gets one bounded decode that must
+consume it fully. The legacy test-only `to_player_inputs` logs and returns an empty
+vector on failure; the exact API returns `Err` and discards already decoded entries.
+It is not the contract. `zeroed` allocates `default_size * players` zero
+bytes with `Frame::NULL`, returns empty bytes for zero players, and reports overflow
+and allocation failures as structured errors.
+
+Inline upstream tests cover zeroed sizes and zero players, `from_inputs` single,
+multiple, empty, partial and first non-null frame, map/slot ordering equivalence and
+pre-reserve, variable-width per-player rejection, padded slices in both conversion
+APIs, allocating length-bomb rejection, byte-range arithmetic overflow, clone
+independence, null and maximum frames, large player count, maximum input, order
+preservation and a complex roundtrip. Kani proves frame and bytes preservation,
+clone independence, slice bounds, divisibility, zero players, non-divisible
+rejection, first non-null selection, null detection, empty input and extreme frames.
+These are harness proofs, not executed runtime receipts.
+
+The GDScript wire contract is fixed-width: one `limits.input_width` record per remote
+slot, concatenated for each frame. `protocol_codec.gd::_read_input` requires
+`byte_count == frame_count * players.size() * limits.input_width`, players
+1..`limits.player_count`, frame_count 1..`limits.max_input_frames`, and statuses count
+exactly `limits.player_count`. `protocol_validation.gd::body_size` for `INPUT`
+rechecks the aggregate data length, strictly increasing in-range players,
+`start_frame + frame_count - 1 <= 2147483647`, and a nullable ack frame.
+`input_endpoint.gd::_receive_frames` requires the exact remote roster, slices each
+frame at `remote_slots * input_width`, rejects whole-packet conflicts, stages only
+contiguous new frames and bounds retained history.
+
+The local representation is a reviewed divergence. The pinned `InputBytes`
+boundary stores equal-width serialized records: each present player's encoded
+length must match the default width, and packet-level delta/RLE compression is a
+later pinned protocol step. The local wire uses raw fixed-width records and omits
+that separate delta/RLE compression, replaces the per-player trailing-byte checks
+with an exact aggregate length check, derives frame metadata from
+`start_frame + index` instead of `InputBytes.frame`, and has no partial-result
+decode API. Both implementations reject a zero-player input: the pinned
+conversion returns `ZeroPlayers` for an explicit zero count, while the local
+decoder rejects a packet whose named-player list is empty (`_read_input` and
+`body_size`). The local minimum roster of two is a separate bound. Ascending
+per-player ordering, exact row partitioning, whole-batch rejection and bounded
+lengths are preserved. This scope does not claim the RLE decoded-byte budget or
+the `src/network/protocol/mod.rs` input admission path.
+
+[`input_batch_shape`](../../tests/unit/test_input_endpoint.gd) pins a canonical
+97-byte two-frame packet and named field offsets (header 44; body-length offset 40,
+start offset 44, ack offset 48, frame_count offset 52, players count offset 54,
+players 55..57, statuses count offset 58, statuses 59..86, byte_count offset 87,
+data 91..96). It checks the exact 28-byte status
+region with last_frame values -1, 7, 2147483647 and 0 plus their decoded count,
+last_frame, disconnected and epoch fields, exact three-byte sink rows and cumulative
+ACK 1, real caller mutation isolation (a mutable packet copy is zeroed after receipt
+and both sink rows and received history must retain their pre-mutation values),
+encoder rejection of an over-long row and a truncated row list, negative and
+overflowing start frames, and unsorted, duplicate and out-of-range players. Decoder
+rejection covers a structurally consistent 91-byte zero-frame packet, three frames
+with six data bytes, a structurally consistent 88-byte zero-player packet, three
+statuses, a short byte count, an appended packet whose header body length is 54, a
+96-byte truncated packet whose header body length is 52, an ack frame of -2, a
+status flag of 2, a first status last_frame of -2, `max_input_frames=1`, and
+`player_count=2` with three named players. `_read_input` and `body_size` duplicate
+the zero-frame and zero-player lower bounds; `_read_input` rejects first on the
+unmutated path, and a single-file lower-bound mutant is still rejected by the other
+layer. The structurally consistent packets exercise the intended guards without an
+incidental arithmetic mismatch. A wrong roster and a missing remote slot return
+`INVALID_PACKET` without
+a sink call or ACK; a duplicate batch is idempotent; a conflicting batch rejects the
+whole packet and leaves a pending local frame and its piggyback ACK untouched. The
+case passes 79 assertions per repeat in two fresh processes on both pins:
+
+```sh
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.3/Godot_v4.3-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_input_endpoint.gd --filter input_batch_shape --jobs 1
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.7.2/Godot_v4.7.2-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_input_endpoint.gd --filter input_batch_shape --jobs 1
+```
+
+Both pins printed `{"passed": true}`. Twenty-two targeted production mutants across
+`_read_input`, the writer, the `body_size` `INPUT` branch and `_receive_frames`
+each fail named assertions; the record is machine-local. The
+[coverage certification](README.md#coverage-certification) recipe already includes
+this suite on both pins.
 
 ## Pinned event surface
 

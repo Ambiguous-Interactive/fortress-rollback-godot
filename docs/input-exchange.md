@@ -94,6 +94,45 @@ argument enables [quality, liveness, checksum and goodbye controls](peer-lifecyc
 Omitting it preserves the standalone input-only API; the peer façade enables it
 by default.
 
+## Wire byte shape
+
+The input packet body concatenates fixed-width rows: one `limits.input_width`
+record per remote slot for each frame. The `INPUT` body declares the start frame,
+nullable ACK, frame count, ascending remote slot list, one status per roster slot,
+byte count and data. `protocol_codec.gd::_read_input` accepts only
+`byte_count == frame_count * players.size() * limits.input_width`,
+1..`limits.player_count` named players, 1..`limits.max_input_frames` frames and
+exactly `limits.player_count` statuses. `protocol_validation.gd::body_size` for
+`INPUT` rechecks the aggregate length, strictly increasing in-range players, the
+start-frame overflow bound and the nullable ACK. A malformed shape is
+`INVALID_MESSAGE` at encode and `INVALID_PACKET` at decode; neither path writes a
+packet or retains bytes.
+
+`input_endpoint.gd::_receive_frames` then requires `message.players` to equal the
+remote endpoint's exact roster, slices frame `i` from
+`data[i * remote_slots * input_width .. (i + 1) * remote_slots * input_width]`,
+checks every row for retained-history conflicts before calling the sink, and stages
+only contiguous new frames. Validation, roster, conflict and capacity refusals are
+all-or-nothing per packet and leave the prior rows and ACK floor unchanged. A sink
+callback refusal partway through a batch retains the already accepted prefix,
+publishes no ACK, consumes no piggyback ACK and terminates the endpoint, matching the
+`_retention` case and `input_endpoint.gd:533-548`.
+
+This maps to the pinned
+[`InputBytes`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/input_bytes.rs)
+type, whose `bytes` field concatenates one serialized `Config::Input` per present
+player in ascending `PlayerHandle` order and whose exact decode is all-or-nothing.
+The local fixed-width rows are a reviewed divergence from equal-width serialized
+records plus separate packet-level delta/RLE compression: the aggregate length
+must match exactly instead of
+checking each decoded slice for trailing bytes, frame metadata comes from
+`start_frame + index` instead of `InputBytes.frame`; both implementations reject a
+zero-player input (the pinned conversion returns `ZeroPlayers` for its explicit
+count, while the local decoder rejects an empty packet player list; the local
+minimum roster of two is a separate bound); and no partial-result API exists. See the
+[inventory scope](reference/INVENTORY.md#scoped-input-frame-byte-shape-audit) and
+the [`input_batch_shape` case](../tests/unit/test_input_endpoint.gd).
+
 ## Bounds and evidence
 
 Input options bound pending and received history (1–4096 frames each), packet
