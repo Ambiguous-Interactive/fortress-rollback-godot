@@ -168,6 +168,13 @@ Transition records use `action`, `token`, `disposition`, `state`, `remaining`,
 not synchronizing and already incompatible. Observations reflect the state after
 the named transition; intermediate accepted-reply observations precede the next
 send observation. They are diagnostic records, not a released replay format.
+Unlike the pinned schema, records omit complete local and remote configuration
+snapshots: local configuration is immutable after `configure`, and remote
+configuration remains visible only as the oriented first mismatch plus the bound
+connection, packet limit and input delay. Reply classification uses exact
+consumed-token history, so duplicate versus unknown is exhaustive and there is
+no `ambiguous_request_id_collision` equivalent; a live collision remains a send
+disposition and never makes a later reply ambiguous.
 
 ## Verification and source audit
 
@@ -185,8 +192,10 @@ field and precedence position, oriented mismatch values, delay independence and
 budget boundaries, explicit time boundaries, timeout recovery, wrong
 transport/header/session/era identities, queue bounds, live-token capacity,
 consumed-token configuration minima, transition recorder capacity with exact
-post-transition snapshots and atomic overflow, queue preservation across
-refusals, and mutation of configuration, options, tokens and returned status.
+post-transition snapshots and atomic overflow, the complete transition
+action/disposition schema with field types, domains and elapsed sentinels,
+queue preservation across refusals, and mutation of configuration, options,
+tokens and returned status.
 
 Pinned Rust sessions default to a 20-second synchronization timeout.
 Set `SyncConfig.sync_timeout` to `None` to disable the timeout. A poll strictly
