@@ -42,6 +42,7 @@
 | 3 | Record the pinned and local byte-shape mapping as a covered, supported scope with exact markers and review evidence. | `docs/reference/parity-ledger.json` | `python3 scripts/reference/inventory.py`; `make test-reference`. |
 | 4 | Document the fixed-width rows, exact aggregate check, all-or-nothing validation refusals, sink-refusal accepted prefix, roster equality, per-frame slicing and reviewed divergence. | `docs/input-exchange.md`, `docs/reference/INVENTORY.md` | `make lint-source`; `make gate`. |
 | 5 | Record the canonical-packet patch technique. | `.llm/knowledge/transport-tooling.md` | `make lint-llm`; `make test-llm` (parent Gate). |
+| 6 | Correct the pinned byte-boundary wording and zero-player bound distinction after CodeRabbit review. | `docs/input-exchange.md`, `docs/reference/INVENTORY.md`, `docs/reference/parity-ledger.json`, this retrospective | `make gate`; `make lint-source`; inventory verification `python3 scripts/reference/inventory.py`; both-pin coverage `51382dd` and `0ef2d14`. |
 
 ## Prune Ledger
 
@@ -83,6 +84,11 @@
   commit.
 - The zero-player rejection is asserted locally with valid four-player limits and
   recorded as a shared obligation, not an untestable difference.
+- OpenAI review on `e6b61257` reported 0 findings. CodeRabbit on `e6b61257`
+  raised two minor documentation findings (equal-width serialization versus
+  packet delta/RLE compression; zero-player input rejection versus the roster
+  minimum); both were fixed in `02640826` and the threads were resolved with
+  that fix commit.
 
 ## Outcome
 
@@ -92,17 +98,17 @@
 - Mutation result: 22 targeted production mutants across `_read_input`, the
   writer, the `body_size` `INPUT` branch and `_receive_frames`; all 22 fail named
   `input_batch_shape` assertions and none survives.
-- Coverage at seed 1701 on clean fix head `e13440cd`: 4.3 bundle SHA-256
-  `cb9eb86da148f97867deaf4726a612fe1d0697e777a1afa6bb0a9443eaf205ac`;
+- Coverage at seed 1701 on clean documentation-fix head `02640826`:
+  4.3 bundle SHA-256
+  `51382dd17cade7ae5eb4fffb2895f5c5d3b18cf22180b52112cd410d01868d00`;
   4.7.2 bundle SHA-256
-  `0b1e5dc2634ebd377745da1441b8b4a12d3230f6a506f261bb0e30b2c1d9145a`.
-  Both printed `coverage verified: 83/83 supported identities`; the scope
-  stays at 83/83 supported identities. Each native receipt records
-  `input_batch_shape` at 79 assertions in both fresh-process repeats.
-  `coverage.py --release` exited 1 on both pins with `incomplete semantic
-  audit blocks release coverage certification`. Documentation commits after the
-  coverage run change only `docs/reference/INVENTORY.md` and this retrospective;
-  the ledger and test are unchanged.
+  `0ef2d14cf73f9c630ba67c1be6a66ba5627d5ff5c4f2d1d2bfca12fe0a25ceca`.
+  Both printed `coverage verified: 83/83 supported identities`.
+  Each native receipt records `input_batch_shape` at 79 assertions in both
+  fresh-process repeats. `coverage.py --release` exited 1 on both pins with
+  `incomplete semantic audit blocks release coverage certification`. The
+  later documentation commit changes only this retrospective; the ledger and
+  test are unchanged.
 - Limits: the pinned RLE decoded-byte budget and the `mod.rs` input admission
   path remain pending. This scope covers the internal `InputBytes` byte shape
   and the local fixed-width wire only.
