@@ -30,7 +30,7 @@ class CountingEndpoint:
 
 func cases() -> PackedStringArray:
 	return PackedStringArray(
-		["roundtrips", "echoes", "requests", "wire_layout", "tokens", "mismatch", "delay_profile", "time", "identity", "backpressure", "timeout_pressure", "ownership"]
+		["roundtrips", "echoes", "requests", "wire_layout", "tokens", "mismatch", "delay_profile", "time", "timers", "identity", "backpressure", "timeout_pressure", "ownership"]
 	)
 
 
@@ -52,6 +52,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_delay_profile(context)
 		"time":
 			_time(context)
+		"timers":
+			_timers(context)
 		"identity":
 			_identity(context)
 		"backpressure":
@@ -93,6 +95,12 @@ func _delay_endpoint(delay: int, options: H.Options) -> Endpoint:
 	local.config.input_delay = delay
 	var endpoint: Endpoint = Endpoint.new()
 	endpoint.configure(local, _id(2), options)
+	return endpoint
+
+
+func _timed_endpoint(options: H.Options) -> Endpoint:
+	var endpoint: Endpoint = Endpoint.new()
+	endpoint.configure(_message(), _id(2), options)
 	return endpoint
 
 
@@ -1015,6 +1023,256 @@ func _time(context: RefCounted) -> void:
 	context.equal(endpoint.poll(390), H.Code.OK, "reply retry equality remains silent")
 	context.equal(endpoint.poll(391, _id(2, 16)), H.Code.OK, "retry strictly after reply interval")
 	context.equal(endpoint.drain_outbox().size(), 1, "retry resumes from reply enqueue time")
+
+
+# Value: protects=handshake timers; fails_when=deadline, refresh or suppression drift; why_new=time covers one run; timers adds zero/disabled, order, suppression; seam=none
+func _timers(context: RefCounted) -> void:
+	var options: H.Options = H.Options.new()
+	options.retry_interval_us = 0
+	options.timeout_us = 0
+	var endpoint: Endpoint = _timed_endpoint(options)
+	context.equal(endpoint.poll(1000, _id(1, 16)), H.Code.OK, "initializing poll returns ok")
+	context.equal(endpoint.status().state, "initializing", "initializing poll stays initializing")
+	context.equal(endpoint.status().requests_sent, 0, "initializing poll sends no retry")
+	context.equal(endpoint.status().timeout_sent, false, "initializing poll emits no timeout")
+	context.equal(endpoint.drain_outbox().size(), 0, "initializing poll queues nothing")
+	context.equal(endpoint.drain_events().size(), 0, "initializing poll events empty")
+	context.equal(endpoint.drain_transitions().size(), 0, "initializing poll traces nothing")
+	options = H.Options.new()
+	options.retry_interval_us = 1000
+	options.timeout_us = 550
+	endpoint = _timed_endpoint(options)
+	context.equal(endpoint.begin(1000, _id(1, 16)), H.Code.OK, "timer begin above zero")
+	context.equal(endpoint.status().start_us, 1000, "timer starts at begin")
+	context.equal(endpoint.status().last_send_us, 1000, "initial request sets send clock")
+	context.equal(endpoint.drain_outbox().size(), 1, "initial timer request")
+	context.equal(endpoint.drain_transitions().size(), 2, "begin traces")
+	context.equal(endpoint.poll(1549), H.Code.OK, "before timer boundaries")
+	context.equal(endpoint.drain_outbox().size(), 0, "no early retry")
+	context.equal(endpoint.drain_events().size(), 0, "no early timeout")
+	context.equal(endpoint.drain_transitions().size(), 0, "no early timer transition")
+	context.equal(endpoint.poll(1550), H.Code.OK, "at timer equality")
+	context.equal(endpoint.drain_outbox().size(), 0, "retry equality silent")
+	context.equal(endpoint.drain_events().size(), 0, "timeout equality silent")
+	context.equal(endpoint.status().timeout_sent, false, "timeout flag waits past equality")
+	context.equal(endpoint.poll(1551), H.Code.OK, "past timeout boundary")
+	context.equal(endpoint.drain_outbox().size(), 0, "timeout does not force a retry")
+	var events: Array[Dictionary] = endpoint.drain_events()
+	context.equal(events.size(), 1, "one timeout event")
+	if events.size() == 1:
+		context.equal(events[0], { "kind": "sync_timeout", "elapsed_ms": 0 }, "floored timeout payload")
+	var transitions: Array[Dictionary] = endpoint.drain_transitions()
+	context.equal(transitions.size(), 1, "one timeout transition")
+	if transitions.size() == 1:
+		context.equal(transitions[0].action, "report_timeout", "timeout action")
+		context.equal(transitions[0].elapsed_ms, 0, "timeout trace elapsed")
+		context.equal(transitions[0].timeout_sent, true, "timeout transition observes flag")
+	context.equal(endpoint.status().timeout_sent, true, "timeout flag latched")
+	context.equal(endpoint.status().last_send_us, 1000, "timeout does not refresh send clock")
+	context.equal(endpoint.poll(1999), H.Code.OK, "after timeout before retry")
+	context.equal(endpoint.drain_events().size(), 0, "timeout fires once")
+	context.equal(endpoint.drain_outbox().size(), 0, "retry not due before equality")
+	context.equal(endpoint.poll(2000), H.Code.OK, "retry equality")
+	context.equal(endpoint.drain_outbox().size(), 0, "retry equality silent after timeout")
+	context.equal(endpoint.poll(2001, _id(2, 16)), H.Code.OK, "retry past equality")
+	var packets: Array[PackedByteArray] = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "one retry request")
+	if packets.size() == 1:
+		context.equal(_decoded(packets[0]).token, _id(2, 16), "retry echoes supplied token")
+	context.equal(endpoint.status().requests_sent, 2, "retry increments sent requests")
+	context.equal(endpoint.status().last_send_us, 2001, "retry refreshes send clock")
+	context.equal(endpoint.status().pending.size(), 2, "retry adds one live token")
+	context.equal(endpoint.drain_events().size(), 0, "retry does not repeat timeout")
+	transitions = endpoint.drain_transitions()
+	context.equal(transitions.size(), 1, "one retry transition")
+	if transitions.size() == 1:
+		context.equal(transitions[0].action, "send_request", "retry action")
+		context.equal(transitions[0].token, _id(2, 16).hex_encode(), "retry trace token")
+	context.equal(endpoint.poll(3001), H.Code.OK, "second retry equality")
+	context.equal(endpoint.drain_outbox().size(), 0, "retry clock restarts at send")
+	context.equal(endpoint.poll(3002, _id(3, 16)), H.Code.OK, "second retry past equality")
+	context.equal(endpoint.drain_outbox().size(), 1, "second retry queued")
+	context.equal(endpoint.status().requests_sent, 3, "second retry counted")
+	# A same-poll timeout and retry report the timeout first, then send the retry.
+	options = H.Options.new()
+	options.retry_interval_us = 100
+	options.timeout_us = 50
+	endpoint = _timed_endpoint(options)
+	context.equal(endpoint.begin(100, _id(1, 16)), H.Code.OK, "combined timer begin")
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	context.equal(endpoint.poll(201, _id(2, 16)), H.Code.OK, "same-poll timeout and retry")
+	context.equal(endpoint.drain_outbox().size(), 1, "same-poll retry queued")
+	events = endpoint.drain_events()
+	context.equal(events.size(), 1, "same-poll timeout event count")
+	if events.size() == 1:
+		context.equal(events[0], { "kind": "sync_timeout", "elapsed_ms": 0 }, "same-poll timeout event")
+	transitions = endpoint.drain_transitions()
+	context.equal(transitions.size(), 2, "same-poll transition count")
+	if transitions.size() == 2:
+		context.equal(transitions[0].action, "report_timeout", "timeout precedes retry")
+		context.equal(transitions[0].outstanding_request_count, 1, "timeout observes pre-retry count")
+		context.equal(transitions[0].state, "synchronizing", "timeout stays synchronizing")
+		context.equal(transitions[1].action, "send_request", "retry follows timeout")
+		context.equal(transitions[1].outstanding_request_count, 2, "retry observes incremented count")
+		context.equal(transitions[1].timeout_sent, true, "retry observes timeout flag")
+	# A disabled timeout never fires; a zero timeout fires strictly after begin.
+	options = H.Options.new()
+	options.retry_interval_us = 1000000
+	options.timeout_us = -1
+	endpoint = _timed_endpoint(options)
+	context.equal(endpoint.begin(500, _id(1, 16)), H.Code.OK, "disabled timeout begin")
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	context.equal(endpoint.poll(1000501, _id(2, 16)), H.Code.OK, "disabled timeout large poll")
+	context.equal(endpoint.drain_events().size(), 0, "disabled timeout never emits")
+	context.equal(endpoint.status().timeout_sent, false, "disabled timeout flag stays clear")
+	context.equal(endpoint.drain_outbox().size(), 1, "disabled timeout still retries")
+	options = H.Options.new()
+	options.retry_interval_us = 100
+	options.timeout_us = 0
+	endpoint = _timed_endpoint(options)
+	context.equal(endpoint.begin(700, _id(1, 16)), H.Code.OK, "zero timeout begin")
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	context.equal(endpoint.poll(700), H.Code.OK, "zero timeout equality")
+	context.equal(endpoint.drain_events().size(), 0, "zero timeout silent at begin time")
+	context.equal(endpoint.poll(701), H.Code.OK, "zero timeout one microsecond later")
+	events = endpoint.drain_events()
+	context.equal(events.size(), 1, "zero timeout event count")
+	if events.size() == 1:
+		context.equal(events[0], { "kind": "sync_timeout", "elapsed_ms": 0 }, "zero timeout emits once")
+	context.equal(endpoint.poll(801, _id(2, 16)), H.Code.OK, "zero timeout later retry")
+	context.equal(endpoint.drain_events().size(), 0, "zero timeout does not repeat")
+	context.equal(endpoint.drain_outbox().size(), 1, "zero timeout retries")
+	# Only queued packets refresh the retry clock. A queued reply or follow-up
+	# request moves it; unknown and duplicate replies do not.
+	options = H.Options.new()
+	options.roundtrips = 2
+	options.retry_interval_us = 200
+	options.timeout_us = 1000
+	endpoint = _timed_endpoint(options)
+	context.equal(endpoint.begin(0, _id(1, 16)), H.Code.OK, "refresh begin")
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 99, { "fps": 30 }), _id(2), 1), H.Code.OK, "unknown reply before retry")
+	context.equal(endpoint.status().last_send_us, 0, "unknown reply keeps send clock")
+	context.equal(endpoint.poll(200), H.Code.OK, "unknown reply retry equality")
+	context.equal(endpoint.drain_outbox().size(), 0, "unknown reply does not postpone retry")
+	context.equal(endpoint.poll(201, _id(2, 16)), H.Code.OK, "unknown reply retry due")
+	context.equal(endpoint.status().last_send_us, 201, "retry sets send clock")
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 250, _id(3, 16)), H.Code.OK, "accepted reply")
+	context.equal(endpoint.status().last_send_us, 250, "follow-up request sets send clock")
+	context.equal(endpoint.status().remaining, 1, "accepted reply decrements")
+	context.equal(endpoint.drain_outbox().size(), 1, "follow-up request queued")
+	events = endpoint.drain_events()
+	context.equal(events.size(), 1, "accepted reply progress")
+	if events.size() == 1:
+		context.equal(events[0], { "kind": "synchronizing", "total": 2, "count": 1, "total_requests_sent": 2, "elapsed_ms": 0 }, "refresh progress payload")
+	endpoint.drain_transitions()
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 350), H.Code.OK, "duplicate reply before refresh deadline")
+	context.equal(endpoint.status().last_send_us, 250, "duplicate reply keeps send clock")
+	context.equal(endpoint.poll(449), H.Code.OK, "follow-up retry before boundary")
+	context.equal(endpoint.drain_outbox().size(), 0, "follow-up retry not early")
+	context.equal(endpoint.poll(450), H.Code.OK, "follow-up retry equality")
+	context.equal(endpoint.drain_outbox().size(), 0, "follow-up retry equality silent")
+	context.equal(endpoint.poll(451, _id(4, 16)), H.Code.OK, "follow-up retry past equality")
+	context.equal(endpoint.drain_outbox().size(), 1, "follow-up retry queued")
+	context.equal(endpoint.status().last_send_us, 451, "follow-up retry sets send clock")
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 2), _id(2), 460), H.Code.OK, "final reply")
+	context.equal(endpoint.status().state, "running", "final reply finishes")
+	context.equal(endpoint.status().last_send_us, 451, "final reply keeps send clock")
+	events = endpoint.drain_events()
+	context.equal(events.size(), 1, "completion event count")
+	if events.size() == 1:
+		context.equal(events[0], { "kind": "synchronized" }, "completion only before timeout")
+	endpoint.drain_transitions()
+	context.equal(endpoint.poll(100000, _id(5, 16)), H.Code.OK, "running poll")
+	context.equal(endpoint.drain_outbox().size(), 0, "running poll does not retry")
+	context.equal(endpoint.drain_events().size(), 0, "running poll does not time out")
+	context.equal(endpoint.drain_transitions().size(), 0, "running poll traces nothing")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 3), _id(2), 100001), H.Code.OK, "stale running reply")
+	context.equal(endpoint.status().last_send_us, 451, "stale running reply keeps send clock")
+	context.equal(endpoint.drain_outbox().size(), 0, "stale running reply sends nothing")
+	context.equal(endpoint.drain_events().size(), 0, "stale running reply emits nothing")
+	# A request answer also refreshes the retry clock.
+	options = H.Options.new()
+	options.retry_interval_us = 200
+	options.timeout_us = 1000
+	endpoint = _timed_endpoint(options)
+	context.equal(endpoint.begin(0, _id(1, 16)), H.Code.OK, "answer refresh begin")
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 90), _id(2), 190), H.Code.OK, "answer refresh request")
+	context.equal(endpoint.drain_outbox().size(), 1, "request answer queued")
+	context.equal(endpoint.status().last_send_us, 190, "request answer sets send clock")
+	context.equal(endpoint.poll(390), H.Code.OK, "answer refresh equality")
+	context.equal(endpoint.drain_outbox().size(), 0, "answer refresh equality silent")
+	context.equal(endpoint.poll(391, _id(2, 16)), H.Code.OK, "answer refresh past equality")
+	context.equal(endpoint.drain_outbox().size(), 1, "answer refresh retry queued")
+	# Timeout is checked only by poll: a reply after the deadline still completes.
+	options = H.Options.new()
+	options.roundtrips = 1
+	options.retry_interval_us = 1000
+	options.timeout_us = 10
+	endpoint = _timed_endpoint(options)
+	context.equal(endpoint.begin(0, _id(1, 16)), H.Code.OK, "late receive begin")
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 50), H.Code.OK, "late reply after timeout deadline")
+	context.equal(endpoint.status().state, "running", "late reply completes")
+	context.equal(endpoint.status().last_send_us, 0, "late reply keeps send clock")
+	context.equal(endpoint.status().timeout_sent, false, "receive does not report timeout")
+	events = endpoint.drain_events()
+	context.equal(events.size(), 1, "late reply event count")
+	if events.size() == 1:
+		context.equal(events[0], { "kind": "synchronized" }, "late reply emits no timeout")
+	context.equal(endpoint.poll(100000, _id(2, 16)), H.Code.OK, "late running poll")
+	context.equal(endpoint.drain_events().size(), 0, "running suppresses timeout deadline")
+	context.equal(endpoint.drain_outbox().size(), 0, "running suppresses retry after reply")
+	endpoint = _timed_endpoint(options)
+	context.equal(endpoint.begin(0, _id(1, 16)), H.Code.OK, "late request begin")
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 90), _id(2), 50), H.Code.OK, "late request after timeout deadline")
+	context.equal(endpoint.status().state, "synchronizing", "late request stays synchronizing")
+	context.equal(endpoint.status().last_send_us, 50, "late request answer sets send clock")
+	context.equal(endpoint.status().timeout_sent, false, "late request receive emits no timeout")
+	context.equal(endpoint.drain_events().size(), 0, "late request events empty")
+	context.equal(endpoint.drain_outbox().size(), 1, "late request answered")
+	# A sticky mismatch from either path suppresses both retry and timeout.
+	for path: String in ["request", "reply"]:
+		options = H.Options.new()
+		options.retry_interval_us = 100
+		options.timeout_us = 100
+		endpoint = _timed_endpoint(options)
+		context.equal(endpoint.begin(0, _id(1, 16)), H.Code.OK, "failed timer begin %s" % path)
+		endpoint.drain_outbox()
+		endpoint.drain_transitions()
+		var incoming: PackedByteArray = _packet(T.Kind.SYNC_REQUEST, 90, { "fps": 30 }) if path == "request" else _packet(T.Kind.SYNC_REPLY, 1, { "fps": 30 })
+		context.equal(endpoint.receive(incoming, _id(2), 50), H.Code.OK, "failed timer mismatch %s" % path)
+		context.equal(endpoint.status().mismatch.get("field", "missing"), "fps", "failed timer field %s" % path)
+		events = endpoint.drain_events()
+		context.equal(events.size(), 1, "failed timer event %s" % path)
+		if events.size() == 1:
+			context.equal(events[0].get("kind", "missing"), "incompatible", "failed timer event kind %s" % path)
+		endpoint.drain_outbox()
+		endpoint.drain_transitions()
+		var send_clock: int = 50 if path == "request" else 0
+		context.equal(endpoint.status().last_send_us, send_clock, "failed timer receive clock %s" % path)
+		var failed: Dictionary = _ignoring_timers(endpoint.status())
+		context.equal(endpoint.poll(1000, _id(2, 16)), H.Code.OK, "failed timer poll %s" % path)
+		context.equal(endpoint.drain_outbox().size(), 0, "failed timer no retry %s" % path)
+		context.equal(endpoint.drain_events().size(), 0, "failed timer no timeout %s" % path)
+		context.equal(endpoint.drain_transitions().size(), 0, "failed timer no transition %s" % path)
+		context.equal(_ignoring_timers(endpoint.status()), failed, "failed timer state unchanged %s" % path)
+		context.equal(endpoint.status().last_send_us, send_clock, "failed timer poll clock %s" % path)
+		context.equal(endpoint.status().timeout_sent, false, "failed timer timeout flag %s" % path)
+	context.state(0, JSON.stringify(endpoint.status()).to_utf8_buffer())
 
 
 func _identity(context: RefCounted) -> void:

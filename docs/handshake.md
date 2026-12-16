@@ -92,7 +92,7 @@ Timeout is different: it emits one `sync_timeout` event and synchronization
 continues. Retry and timeout checks use strictly `elapsed > interval`, including
 one-microsecond boundaries. Event `elapsed_ms` values use integer floor division.
 Every queued request or reply refreshes the retry timer. Merely receiving an
-unknown or duplicate reply does not postpone a retry.
+unknown, duplicate, stale or rejected reply does not postpone a retry.
 
 Intermediate accepted replies emit `synchronizing` with total/count,
 `total_requests_sent` and elapsed milliseconds, then immediately emit the next
@@ -152,12 +152,13 @@ make test-focus SUITE=res://tests/unit/test_handshake.gd
 ```
 
 It covers successful roundtrips, live-token collisions, duplicates, unknown
-mismatch replies, every configuration field and precedence position, oriented
-mismatch values, delay independence and budget boundaries, explicit time
-boundaries, timeout recovery, wrong transport/header/session/era identities,
-queue bounds, live-token capacity, consumed-token configuration minima, queue
-preservation across refusals, and mutation of configuration, options, tokens and
-returned status.
+mismatch replies, retry and timeout boundaries with same-poll ordering, disabled
+and zero timeouts, send-clock refresh and suppression, every configuration field
+and precedence position, oriented mismatch values, delay independence and budget
+boundaries, explicit time boundaries, timeout recovery, wrong
+transport/header/session/era identities, queue bounds, live-token capacity,
+consumed-token configuration minima, queue preservation across refusals, and
+mutation of configuration, options, tokens and returned status.
 
 Pinned Rust sessions default to a 20-second synchronization timeout.
 Set `SyncConfig.sync_timeout` to `None` to disable the timeout. A poll strictly
