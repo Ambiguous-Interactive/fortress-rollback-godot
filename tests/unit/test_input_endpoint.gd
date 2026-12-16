@@ -7,15 +7,19 @@ const H = preload("res://addons/fortress_rollback/protocol/handshake_types.gd")
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
 
+const INPUT_BODY_LENGTH_OFFSET: int = 40
 const INPUT_START_FRAME_OFFSET: int = 44
 const INPUT_ACK_FRAME_OFFSET: int = 48
 const INPUT_FRAME_COUNT_OFFSET: int = 52
 const INPUT_PLAYERS_COUNT_OFFSET: int = 54
 const INPUT_PLAYERS_OFFSET: int = 55
 const INPUT_STATUSES_COUNT_OFFSET: int = 58
+const INPUT_STATUSES_OFFSET: int = 59
+const INPUT_FIRST_STATUS_LAST_FRAME_OFFSET: int = 60
 const INPUT_BYTE_COUNT_OFFSET: int = 87
 const INPUT_DATA_OFFSET: int = 91
 const INPUT_BATCH_BYTES: int = 97
+const INPUT_ZERO_PLAYER_BYTE_COUNT_OFFSET: int = 84
 
 
 class Sink:
@@ -643,18 +647,35 @@ func _input_batch_shape(context: RefCounted) -> void:
 	var sink: Sink = Sink.new()
 	var endpoint: E = _ready(sink, null, roster)
 	var valid: T.Message = _input(0, PackedByteArray([10, 11, 12, 13, 14, 15]), -1, PackedByteArray([1, 2, 3]), 4)
+	valid.statuses[1].last_frame = 7
+	valid.statuses[2].last_frame = 2147483647
+	valid.statuses[3].last_frame = 0
 	var canonical: PackedByteArray = _encode(valid, 4)
+	var status_region: PackedByteArray = PackedByteArray([0, 255, 255, 255, 255, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 255, 255, 255, 127, 0, 0, 0, 0, 0, 0, 0, 0, 0])
 	context.equal(canonical.size(), INPUT_BATCH_BYTES, "canonical two-frame packet size")
+	context.equal(canonical.decode_u32(INPUT_BODY_LENGTH_OFFSET), 53, "canonical body length offset")
 	context.equal(canonical.decode_u32(INPUT_START_FRAME_OFFSET), 0, "canonical start frame offset")
 	context.equal(canonical.decode_u32(INPUT_ACK_FRAME_OFFSET), 4294967295, "canonical null ack offset")
 	context.equal(canonical.decode_u16(INPUT_FRAME_COUNT_OFFSET), 2, "canonical frame count offset")
 	context.equal(canonical[INPUT_PLAYERS_COUNT_OFFSET], 3, "canonical players count offset")
 	context.equal(canonical.slice(INPUT_PLAYERS_OFFSET, INPUT_STATUSES_COUNT_OFFSET), PackedByteArray([1, 2, 3]), "canonical players offset")
 	context.equal(canonical[INPUT_STATUSES_COUNT_OFFSET], 4, "canonical statuses count offset")
+	context.equal(canonical.slice(INPUT_STATUSES_OFFSET, INPUT_BYTE_COUNT_OFFSET), status_region, "canonical status region bytes")
 	context.equal(canonical.decode_u32(INPUT_BYTE_COUNT_OFFSET), 6, "canonical byte count offset")
 	context.equal(canonical.slice(INPUT_DATA_OFFSET, INPUT_BATCH_BYTES), PackedByteArray([10, 11, 12, 13, 14, 15]), "canonical data offset")
+	var canonical_result: T.Result = Codec.decode(canonical, _limits(4))
+	context.equal(canonical_result.code, T.Code.OK, "canonical packet decodes")
+	var decoded: T.Message = _decoded(canonical, 4) if canonical_result.code == T.Code.OK else T.Message.new()
+	context.equal(decoded.statuses.size(), 4, "canonical decoded status count")
+	var expected_last_frames: Array[int] = [-1, 7, 2147483647, 0]
+	if decoded.statuses.size() == 4:
+		for slot: int in range(4):
+			context.equal(decoded.statuses[slot].last_frame, expected_last_frames[slot], "canonical decoded status %d last_frame" % slot)
+			context.equal(decoded.statuses[slot].disconnected, false, "canonical decoded status %d disconnected" % slot)
+			context.equal(decoded.statuses[slot].epoch, 0, "canonical decoded status %d epoch" % slot)
 
-	context.equal(endpoint.receive(canonical, _id(2), 2), I.Code.OK, "two-frame three-slot batch accepted")
+	var mutable: PackedByteArray = canonical.duplicate()
+	context.equal(endpoint.receive(mutable, _id(2), 2), I.Code.OK, "two-frame three-slot batch accepted")
 	context.equal(endpoint.status().last_received_frame, 1, "batch frontier is its last frame")
 	context.equal(sink.frames, { 0: PackedByteArray([10, 11, 12]), 1: PackedByteArray([13, 14, 15]) }, "batch sink rows are exact three-byte slices")
 	context.equal(endpoint.drain_events(), [{ "kind": "inputs_received", "start_frame": 0, "frame_count": 2 }], "batch emits one cumulative input event")
@@ -667,10 +688,10 @@ func _input_batch_shape(context: RefCounted) -> void:
 	if transitions.size() == 1:
 		context.equal(transitions[0].disposition, "progress", "batch transition advances")
 	var retained: Dictionary = sink.frames.duplicate(true)
-	var packet: PackedByteArray = canonical.duplicate()
-	packet.fill(0)
+	var retained_received: Dictionary = endpoint.status().received.duplicate(true)
+	mutable.fill(0)
 	context.equal(sink.frames, retained, "caller packet mutation cannot rewrite retained rows")
-	context.equal(endpoint.status().received[0], PackedByteArray([10, 11, 12]), "endpoint received rows stay owned")
+	context.equal(endpoint.status().received, retained_received, "caller packet mutation cannot rewrite retained history")
 
 	context.equal(endpoint.receive(canonical, _id(2), 3), I.Code.OK, "duplicate batch accepted")
 	context.equal(sink.frames, retained, "duplicate batch never reapplies rows")
@@ -684,9 +705,17 @@ func _input_batch_shape(context: RefCounted) -> void:
 	if duplicate_transitions.size() == 1:
 		context.equal(duplicate_transitions[0].disposition, "duplicate", "duplicate disposition")
 
-	var conflicting: T.Message = _input(0, PackedByteArray([10, 11, 12, 13, 14, 99]), -1, PackedByteArray([1, 2, 3]), 4)
-	context.equal(endpoint.receive(_encode(conflicting, 4), _id(2), 4), I.Code.CONFLICT, "conflicting duplicate batch rejected")
+	context.equal(endpoint.submit(0, PackedByteArray([42]), _statuses(4), 5), I.Code.OK, "conflict fixture submits local frame")
+	endpoint.drain_outbox()
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	context.equal(endpoint.status().pending_frames, 1, "conflict fixture retains one local frame")
+	context.equal(endpoint.status().last_acked_frame, -1, "conflict fixture has no acknowledged local frame")
+	var conflicting: T.Message = _input(0, PackedByteArray([10, 11, 12, 13, 14, 99]), 0, PackedByteArray([1, 2, 3]), 4)
+	context.equal(endpoint.receive(_encode(conflicting, 4), _id(2), 6), I.Code.CONFLICT, "conflicting duplicate batch rejected")
 	context.equal(sink.frames, retained, "conflicting batch never rewrites retained rows")
+	context.equal(endpoint.status().pending_frames, 1, "conflicting batch preserves pending local frame")
+	context.equal(endpoint.status().last_acked_frame, -1, "conflicting batch never consumes piggyback ACK")
 	context.equal(endpoint.drain_outbox().size(), 0, "conflicting batch emits no ACK")
 
 	var five_bytes: T.Message = _input(0, PackedByteArray([1, 2, 3, 4, 5]), -1, PackedByteArray([1, 2, 3]), 4)
@@ -706,15 +735,21 @@ func _input_batch_shape(context: RefCounted) -> void:
 	context.equal(_encode_code(_input(0, six_bytes, -1, PackedByteArray([1, 1, 3]), 4)), T.Code.INVALID_MESSAGE, "duplicate players rejected")
 	context.equal(_encode_code(_input(0, six_bytes, -1, PackedByteArray([1, 2, 4]), 4)), T.Code.INVALID_MESSAGE, "out-of-range player rejected")
 
-	context.equal(Codec.decode(canonical, _limits(4)).code, T.Code.OK, "canonical packet decodes")
-	var zero_frames: PackedByteArray = canonical.duplicate()
+	var zero_frames: PackedByteArray = canonical.slice(0, INPUT_DATA_OFFSET)
 	zero_frames.encode_u16(INPUT_FRAME_COUNT_OFFSET, 0)
+	zero_frames.encode_u32(INPUT_BYTE_COUNT_OFFSET, 0)
+	zero_frames.encode_u32(INPUT_BODY_LENGTH_OFFSET, INPUT_DATA_OFFSET - INPUT_START_FRAME_OFFSET)
+	context.equal(zero_frames.size(), INPUT_DATA_OFFSET, "zero-frame packet keeps structural length")
 	context.equal(Codec.decode(zero_frames, _limits(4)).code, T.Code.INVALID_PACKET, "zero frame count rejected")
 	var three_frames: PackedByteArray = canonical.duplicate()
 	three_frames.encode_u16(INPUT_FRAME_COUNT_OFFSET, 3)
 	context.equal(Codec.decode(three_frames, _limits(4)).code, T.Code.INVALID_PACKET, "frame count beyond row data rejected")
-	var zero_players: PackedByteArray = canonical.duplicate()
+	var zero_players: PackedByteArray = canonical.slice(0, INPUT_PLAYERS_OFFSET)
 	zero_players[INPUT_PLAYERS_COUNT_OFFSET] = 0
+	zero_players.encode_u32(INPUT_BODY_LENGTH_OFFSET, 44)
+	zero_players.append_array(canonical.slice(INPUT_STATUSES_COUNT_OFFSET, INPUT_DATA_OFFSET))
+	zero_players.encode_u32(INPUT_ZERO_PLAYER_BYTE_COUNT_OFFSET, 0)
+	context.equal(zero_players.size(), 88, "zero-player packet keeps structural length")
 	context.equal(Codec.decode(zero_players, _limits(4)).code, T.Code.INVALID_PACKET, "zero players rejected")
 	var three_statuses: PackedByteArray = canonical.duplicate()
 	three_statuses[INPUT_STATUSES_COUNT_OFFSET] = 3
@@ -724,9 +759,20 @@ func _input_batch_shape(context: RefCounted) -> void:
 	context.equal(Codec.decode(short_bytes, _limits(4)).code, T.Code.INVALID_PACKET, "byte count must match row bytes")
 	var appended: PackedByteArray = canonical.duplicate()
 	appended.append(0)
+	appended.encode_u32(INPUT_BODY_LENGTH_OFFSET, 54)
 	context.equal(Codec.decode(appended, _limits(4)).code, T.Code.INVALID_PACKET, "trailing packet byte rejected")
 	var truncated_packet: PackedByteArray = canonical.slice(0, INPUT_BATCH_BYTES - 1)
+	truncated_packet.encode_u32(INPUT_BODY_LENGTH_OFFSET, 52)
 	context.equal(Codec.decode(truncated_packet, _limits(4)).code, T.Code.INVALID_PACKET, "truncated packet data rejected")
+	var malformed_ack: PackedByteArray = canonical.duplicate()
+	malformed_ack.encode_u32(INPUT_ACK_FRAME_OFFSET, 0xFFFFFFFE)
+	context.equal(Codec.decode(malformed_ack, _limits(4)).code, T.Code.INVALID_PACKET, "malformed ack rejected")
+	var malformed_status_flag: PackedByteArray = canonical.duplicate()
+	malformed_status_flag[INPUT_STATUSES_OFFSET] = 2
+	context.equal(Codec.decode(malformed_status_flag, _limits(4)).code, T.Code.INVALID_PACKET, "malformed status flag rejected")
+	var malformed_status_frame: PackedByteArray = canonical.duplicate()
+	malformed_status_frame.encode_u32(INPUT_FIRST_STATUS_LAST_FRAME_OFFSET, 0xFFFFFFFE)
+	context.equal(Codec.decode(malformed_status_frame, _limits(4)).code, T.Code.INVALID_PACKET, "malformed status frame rejected")
 	context.equal(Codec.decode(canonical, _limits(4, 1)).code, T.Code.INVALID_PACKET, "configured frame cap rejects two-frame packet")
 	context.equal(Codec.decode(canonical, _limits(2)).code, T.Code.INVALID_PACKET, "smaller player count rejects three named players")
 

@@ -112,8 +112,11 @@ packet or retains bytes.
 remote endpoint's exact roster, slices frame `i` from
 `data[i * remote_slots * input_width .. (i + 1) * remote_slots * input_width]`,
 checks every row for retained-history conflicts before calling the sink, and stages
-only contiguous new frames. Retention is all-or-nothing per packet: a conflict,
-roster mismatch or capacity refusal leaves the prior rows and ACK floor unchanged.
+only contiguous new frames. Validation, roster, conflict and capacity refusals are
+all-or-nothing per packet and leave the prior rows and ACK floor unchanged. A sink
+callback refusal partway through a batch retains the already accepted prefix,
+publishes no ACK, consumes no piggyback ACK and terminates the endpoint, matching the
+`_retention` case and `input_endpoint.gd:533-548`.
 
 This maps to the pinned
 [`InputBytes`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/input_bytes.rs)

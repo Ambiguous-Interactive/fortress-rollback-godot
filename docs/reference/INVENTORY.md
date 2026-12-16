@@ -525,16 +525,18 @@ The pinned [input bytes module](https://github.com/wallstop/fortress-rollback/bl
 (SHA-256 `a0560e47e27f97cd6ccda1b54f662b36422eccab85fa4e58182c288a196ec1af`) owns the
 internal `InputBytes { frame: Frame, bytes: Vec<u8> }` staging type. `bytes`
 concatenates one serialized `Config::Input` per present player in ascending
-`PlayerHandle` order. `InputSource` implementations expose lookup only; the type
-owns the walk. `try_from_inputs` measures the default serialized length once,
+`PlayerHandle` order. The `InputSource` trait exposes lookup plus
+`serializable_len` for pre-reservation; `InputBytes` owns the ascending-handle
+walk. `try_from_inputs` measures the default serialized length once,
 rejects zero length, requires every present player's encoded length to match it
 (`InternalErrorKind::InputEncodeLengthMismatch`), records the first non-NULL input
 frame, and warns but continues when present players disagree on the frame. A
 failure produces no partial bytes. `try_to_player_inputs_exact` is all-or-nothing:
 zero players, a non-divisible length, out-of-range slices, trailing bytes and decode
 failure are distinct errors, and each slice gets one bounded decode that must
-consume it fully. The legacy test-only `to_player_inputs` logs and returns a partial
-vector; it is not the contract. `zeroed` allocates `default_size * players` zero
+consume it fully. The legacy test-only `to_player_inputs` logs and returns an empty
+vector on failure; the exact API returns `Err` and discards already decoded entries.
+It is not the contract. `zeroed` allocates `default_size * players` zero
 bytes with `Frame::NULL`, returns empty bytes for zero players, and reports overflow
 and allocation failures as structured errors.
 
@@ -569,18 +571,27 @@ whole-batch rejection and bounded lengths are preserved. This scope does not cla
 the RLE decoded-byte budget or the `src/network/protocol/mod.rs` input admission path.
 
 [`input_batch_shape`](../../tests/unit/test_input_endpoint.gd) pins a canonical
-97-byte two-frame packet and named field offsets (header 44; start 44, ack 48,
-frame_count 52, players count 54, players 55..57, statuses count 58, statuses
-59..86, byte_count 87, data 91..96). It checks exact three-byte sink rows and
-cumulative ACK 1, caller mutation isolation, encoder rejection of an over-long row
-and a truncated row list, negative and overflowing start frames, and unsorted,
-duplicate and out-of-range players. Decoder rejection covers zero frame count, three
-frames with six data bytes, zero players, three statuses, a short byte count, one
-appended byte, one truncated data byte, `max_input_frames=1`, and `player_count=2`
-with three named players. A wrong roster and a missing remote slot return
-`INVALID_PACKET` without a sink call or ACK; a duplicate batch is idempotent; a
-conflicting batch rejects the whole packet. The case passes 54 assertions per repeat
-in two fresh processes on both pins:
+97-byte two-frame packet and named field offsets (header 44; body length 40, start
+44, ack 48, frame_count 52, players count 54, players 55..57, statuses count 58,
+statuses 59..86, byte_count 87, data 91..96). It checks the exact 28-byte status
+region with last_frame values -1, 7, 2147483647 and 0 plus their decoded count,
+last_frame, disconnected and epoch fields, exact three-byte sink rows and cumulative
+ACK 1, real caller mutation isolation (a mutable packet copy is zeroed after receipt
+and both sink rows and received history must retain their pre-mutation values),
+encoder rejection of an over-long row and a truncated row list, negative and
+overflowing start frames, and unsorted, duplicate and out-of-range players. Decoder
+rejection covers a structurally consistent 91-byte zero-frame packet, three frames
+with six data bytes, a structurally consistent 88-byte zero-player packet, three
+statuses, a short byte count, an appended packet whose header body length is 54, a
+96-byte truncated packet whose header body length is 52, an ack frame of -2, a
+status flag of 2, a first status last_frame of -2, `max_input_frames=1`, and
+`player_count=2` with three named players. `_read_input` and `body_size` duplicate
+the zero-frame and zero-player lower bounds, so a single-file lower-bound mutant is
+still rejected by the other layer; these structurally consistent packets exercise
+both layers. A wrong roster and a missing remote slot return `INVALID_PACKET` without
+a sink call or ACK; a duplicate batch is idempotent; a conflicting batch rejects the
+whole packet and leaves a pending local frame and its piggyback ACK untouched. The
+case passes 79 assertions per repeat in two fresh processes on both pins:
 
 ```sh
 python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.3/Godot_v4.3-stable_linux.arm64 --seed 1701 \
@@ -589,9 +600,9 @@ python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.7.2/Godot_
   --suite res://tests/unit/test_input_endpoint.gd --filter input_batch_shape --jobs 1
 ```
 
-Both pins printed `{"passed": true}`. Seventeen targeted production mutants across
-`_read_input`, the `body_size` `INPUT` branch and `_receive_frames` each fail named
-assertions; the record is machine-local. The
+Both pins printed `{"passed": true}`. Twenty-two targeted production mutants across
+`_read_input`, the writer, the `body_size` `INPUT` branch and `_receive_frames`
+each fail named assertions; the record is machine-local. The
 [coverage certification](README.md#coverage-certification) recipe already includes
 this suite on both pins.
 
