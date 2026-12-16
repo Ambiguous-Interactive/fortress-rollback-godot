@@ -158,12 +158,11 @@ func _assert_lifecycle_events(context: RefCounted) -> void:
 	report.checksum = checksum
 	var checksum_endpoint: Endpoint = _running_input(fixture, Fixture.Sink.new(), null, null)
 	context.equal(checksum_endpoint.receive(fixture._encode(report), fixture._id(2), 2), I.Code.OK, "checksum receive")
-	checksum.fill(0)
-	report.checksum.fill(0)
 	events = checksum_endpoint.drain_events()
 	context.equal(events.size(), 1, "checksum one event")
 	if events.size() == 1:
-		_assert_event(context, events[0], { "kind": "checksum_received", "frame": 123, "checksum": fixture._id(77, 16) }, "checksum_received")
+		_assert_event(context, events[0], { "kind": "checksum_received", "frame": 123, "checksum": checksum }, "checksum_received")
+	context.equal(checksum_endpoint.drain_events().is_empty(), true, "checksum drain consumes once")
 
 
 func _assert_input_events(context: RefCounted) -> void:
@@ -233,6 +232,7 @@ func _assert_extension_events(context: RefCounted) -> void:
 			context.equal(causes.size(), 1, "capacity terminal cause count")
 			if causes.size() == 1:
 				_assert_event(context, causes[0], { "kind": "checksum_received", "frame": 2, "checksum": second_checksum }, "capacity terminal cause")
+	context.equal(capacity.drain_events().is_empty(), true, "capacity drain consumes once")
 	context.equal(capacity.status().state, "terminated", "capacity fatal terminates")
 
 	var barrier: T.Message = fixture._local(2)
@@ -256,8 +256,6 @@ func _assert_extension_events(context: RefCounted) -> void:
 	barrier.bytes = PackedByteArray([1, 2, 3])
 	var barrier_endpoint: Endpoint = _running_input(fixture, Fixture.Sink.new(), null, null)
 	context.equal(barrier_endpoint.receive(fixture._encode(barrier), fixture._id(2), 2), I.Code.OK, "barrier receive")
-	barrier.data.fill(9)
-	barrier.bytes.fill(9)
 	events = barrier_endpoint.drain_events()
 	context.equal(events.size(), 1, "barrier one event")
 	if events.size() == 1:
@@ -286,6 +284,7 @@ func _assert_extension_events(context: RefCounted) -> void:
 			},
 			"drop_barrier",
 		)
+	context.equal(barrier_endpoint.drain_events().is_empty(), true, "barrier drain consumes once")
 
 	var gated: Endpoint = _running_input(fixture, Fixture.Sink.new(), null, null)
 	var stale: T.Message = fixture._local(2)

@@ -11,7 +11,7 @@
   knowledge row. This is an audit and test slice with no production change.
 - Trigger: the #44 queue named the pending protocol event family after #774.
 - Evidence base: 23 production mutants in
-  `progress/session-775-mutants.log`, focused runs at 249 assertions per
+  `progress/session-775-mutants.log`, focused runs at 252 assertions per
   repeat on both pins, `make gate`, `make test-reference`, both-pin coverage
   at seed 1701, and PR delivery.
 
@@ -26,7 +26,7 @@
 | 5 | Exact-key equality alone does not catch numeric type drift: GDScript compares `1` and `1.0` equal. The case checks `typeof` for every field before dictionary equality, which killed the float `sync_timeout` mutant. | technique | `progress/session-775-mutants.log` mutant `sync_timeout_float_elapsed`, failures `floored timeout type elapsed_ms` and `zero timeout type elapsed_ms`. |
 | 6 | A shallow `drain_events` mutant survived and is equivalent for this contract: `_observe` inserts a deep-copied mismatch reason, no live state references the event, and the queue clears on drain. A claimed ownership defect needs a mutation that changes a value a live consumer still holds. | technique | `progress/session-775-mutants.log` mutant `drain_events_shallow_copy`; `handshake.gd:238,173-178`. |
 | 7 | The first case version documented `event_capacity_exceeded` and `drop_barrier` but did not construct them. OpenAI Review found the gap, and the fresh adversarial review added that the public Events section also omitted the fatal capacity behavior and peer-session pacing/close diagnostics. The fixed case now pins the fatal capacity event and terminal cause, the complete barrier payload, stale-era event suppression and partial/duplicate-only input summaries. | technique | OpenAI review on `cf7c0cfc`; `test_protocol_events.gd` extension/input cases; `docs/protocol.md#events`. |
-| 8 | The first ownership assertions compared aliased dictionaries and local literals, which exercised GDScript rather than the endpoint. The fixed case mutates the caller checksum/barrier buffers after receive and the drained handshake reason after drain; only those mutations can distinguish owned event values from shared references. | technique | `test_protocol_events.gd` checksum, barrier and ownership sections. |
+| 8 | The first ownership assertions compared aliased dictionaries and local literals, which exercised GDScript rather than the endpoint. A second attempt mutated caller checksum/barrier buffers after encoding, but receive decodes a fresh message, so those mutations could not reach the event; the final case keeps only the load-bearing handshake status-detachment assertion, adds one-shot drain checks, and leaves checksum/barrier copies as code-inspected behavior instead of a false test claim. | technique | `test_protocol_events.gd` checksum/barrier/ownership sections; `input_endpoint.gd:170`; `endpoint_lifecycle.gd:98,121-122`. |
 | 9 | The pinned Kani proof is not an all-variant proof: `EVENT_VARIANT_COUNT` is dead and the proof compares only `Synchronizing` against six variants. The contract and ledger now record the narrower proof obligation instead of claiming the enum is covered. | fact | `event.rs:630,829-853`; `docs/reference/INVENTORY.md#protocol-event-variants`. |
 | 10 | The pinned `Input` event is explicitly not forwarded to users; the local port adds a user-visible high-rate `inputs_received` summary. The first wording implied per-frame upstream users, so the contract now states the visibility difference and the bounded-queue termination behavior. | fact | `event.rs:37`; `input_endpoint.gd:528`; `peer_session.gd:1106-1113`; `docs/protocol.md#events`. |
 
@@ -34,7 +34,7 @@
 
 | # | Action | Where it landed | Verified by |
 | --- | --- | --- | --- |
-| 1 | Add `event_surface` covering every raw endpoint event kind in scope, exact keys, types and values, zero/floored boundaries, partial and duplicate-only input summaries, failure frame, fatal capacity, drop barrier, stale-era suppression and owned values. | `tests/unit/test_protocol_events.gd` | 249 assertions per repeat on both pins; 26 named production mutants fail; one shallow-drain mutant is equivalent with a recorded argument. |
+| 1 | Add `event_surface` covering every raw endpoint event kind in scope, exact keys, types and values, zero/floored boundaries, partial and duplicate-only input summaries, failure frame, fatal capacity, drop barrier, stale-era suppression, one-shot drains and detached mismatch values. | `tests/unit/test_protocol_events.gd` | 252 assertions per repeat on both pins; 26 named production mutants fail; one shallow-drain mutant is equivalent with a recorded argument. |
 | 2 | Register the new suite in the ownership inventory and web host copy. | `scripts/reference/ownership_probes.py` | `make suite-inventory`; `test_ownership_probes.py` 30 tests pass. |
 | 3 | Document the local event dictionary contract, fatal capacity behavior and peer-session diagnostics. | `docs/protocol.md`, `docs/reference/INVENTORY.md` | `make lint-source`; inventory verification. |
 | 4 | Record the reviewed intentional divergence with pinned markers and hashes. | `docs/reference/parity-ledger.json` | `python3 scripts/reference/inventory.py` prints 741 files and 401 families. |

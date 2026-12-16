@@ -201,11 +201,16 @@ status gossip stays in endpoint state.
 A peer session adds `peer` to published endpoint events and consumes
 `checksum_received` and `drop_barrier` internally. It also publishes
 `wait_recommendation`, `input_delay_recommendation` and `goodbye_backpressure`
-diagnostics; a retained fatal event can gain `close_failures`. Event queues are
-bounded. Drain them every service turn: an endpoint or peer session that
-overflows publishes the reserved fatal `event_capacity_exceeded` diagnostic and
-terminates the fixed-membership session. Drained event values are owned copies,
-and a drain consumes them once.
+diagnostics; a retained fatal event can gain `close_failures`.
+
+Event queues are bounded. Drain them every service turn; a drain consumes each
+event once and returns owned values. A lifecycle-enabled endpoint that
+overflows publishes the reserved fatal `event_capacity_exceeded` diagnostic
+(`terminal_cause`) and terminates that endpoint. Without lifecycle options, the
+same overflow returns `BACKPRESSURE` without a fatal event, so the caller must
+drain and retry. A peer session terminates the fixed-membership match on
+overflow and publishes the fatal capacity diagnostic only when it has not
+already retained a different fatal cause.
 
 A remote Goodbye and a local close both map to `disconnected` with integer
 reasons; a timeout uses `"timeout"`. The [protocol event
