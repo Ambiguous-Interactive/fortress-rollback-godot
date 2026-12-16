@@ -89,7 +89,7 @@ EXPECTED = {
     'res://tests/unit/test_protocol_handshake_fields.gd': {'compatibility', 'geometry', 'bounds'},
     'res://tests/unit/test_handshake.gd': {
         'roundtrips', 'echoes', 'requests', 'wire_layout', 'tokens', 'mismatch', 'delay_profile', 'time', 'timers', 'warnings',
-        'trace_bounds', 'identity', 'backpressure', 'timeout_pressure', 'ownership'},
+        'trace_bounds', 'trace_schema', 'identity', 'backpressure', 'timeout_pressure', 'ownership'},
     'res://tests/determinism/test_buffer_ownership.gd': {'engine_boundaries', 'owned_input', 'snapshot_wraps', 'snapshot_bounds'},
     'res://tests/determinism/test_integer_encoding.gd': {'arithmetic', 'binary', 'bounds', 'checksum'},
 }

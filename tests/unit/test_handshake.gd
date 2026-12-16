@@ -42,6 +42,7 @@ func cases() -> PackedStringArray:
 			"timers",
 			"warnings",
 			"trace_bounds",
+			"trace_schema",
 			"identity",
 			"backpressure",
 			"timeout_pressure",
@@ -74,6 +75,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_warnings(context)
 		"trace_bounds":
 			_trace_bounds(context)
+		"trace_schema":
+			_trace_schema(context)
 		"identity":
 			_identity(context)
 		"backpressure":
@@ -1698,6 +1701,347 @@ func _trace_bounds(context: RefCounted) -> void:
 		context.equal(queued_record, queued_copy, "trace drain returns an owned mismatch copy")
 	context.equal(mismatched.status().mismatch, { "field": "fps", "ours": 2, "theirs": 30 }, "trace mismatch mutation leaves live status separate")
 	context.state(0, JSON.stringify(timeout_token.status()).to_utf8_buffer())
+
+
+# Value: protects=transition schema and dispositions; fails_when=classification or snapshot drifts; why_new=only accepted snapshots were pinned; seam=none
+func _trace_schema(context: RefCounted) -> void:
+	var options: H.Options = H.Options.new()
+	options.roundtrips = 1
+	var endpoint: Endpoint = _endpoint(options)
+	context.equal(endpoint.begin(0, _id(1, 16)), H.Code.OK, "schema begin")
+	endpoint.drain_outbox()
+	var records: Array[Dictionary] = endpoint.drain_transitions()
+	context.equal(records.size(), 2, "schema begin record count")
+	if records.size() == 2:
+		context.equal(records[0], _record("begin_synchronization", "", "", "synchronizing", 1, 0, "", false, { }, -1), "schema begin snapshot")
+		context.equal(records[1], _record("send_request", _id(1, 16).hex_encode(), "fresh", "synchronizing", 1, 1, "", false, { }, -1), "schema initial send snapshot")
+	_assert_transitions(context, records, "schema begin")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 9), _id(2), 1), H.Code.OK, "schema unknown reply")
+	records = endpoint.drain_transitions()
+	context.equal(records.size(), 1, "schema unknown reply record count")
+	if records.size() == 1:
+		context.equal(records[0], _record("handle_reply", _id(9, 16).hex_encode(), "unknown", "synchronizing", 1, 1, "", false, { }, -1), "schema unknown reply snapshot")
+	_assert_transitions(context, records, "schema unknown reply")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1, { "fps": 30 }), _id(2), 2), H.Code.OK, "schema incompatible reply")
+	records = endpoint.drain_transitions()
+	context.equal(records.size(), 1, "schema incompatible reply record count")
+	if records.size() == 1:
+		context.equal(
+			records[0],
+			_record("handle_reply", _id(1, 16).hex_encode(), "incompatible", "synchronizing", 1, 0, "", false, { "field": "fps", "ours": 60, "theirs": 30 }, -1),
+			"schema incompatible reply snapshot",
+		)
+	_assert_transitions(context, records, "schema incompatible reply")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REPLY, 2), _id(2), 3), H.Code.OK, "schema already-incompatible reply")
+	records = endpoint.drain_transitions()
+	context.equal(records.size(), 1, "schema already-incompatible reply record count")
+	if records.size() == 1:
+		context.equal(
+			records[0],
+			_record("handle_reply", _id(2, 16).hex_encode(), "already_incompatible", "synchronizing", 1, 0, "", false, { "field": "fps", "ours": 60, "theirs": 30 }, -1),
+			"schema already-incompatible reply snapshot",
+		)
+	_assert_transitions(context, records, "schema already-incompatible reply")
+	context.equal(endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 90), _id(2), 4), H.Code.OK, "schema already-incompatible request")
+	records = endpoint.drain_transitions()
+	context.equal(records.size(), 1, "schema already-incompatible request record count")
+	if records.size() == 1:
+		context.equal(
+			records[0],
+			_record("handle_request", _id(90, 16).hex_encode(), "already_incompatible", "synchronizing", 1, 0, "", false, { "field": "fps", "ours": 60, "theirs": 30 }, -1),
+			"schema already-incompatible request snapshot",
+		)
+	_assert_transitions(context, records, "schema already-incompatible request")
+	context.equal(endpoint.drain_outbox().size(), 1, "schema already-incompatible request answers")
+	var request_options: H.Options = H.Options.new()
+	var request_endpoint: Endpoint = _endpoint(request_options)
+	context.equal(request_endpoint.begin(0, _id(1, 16)), H.Code.OK, "schema request begin")
+	request_endpoint.drain_outbox()
+	request_endpoint.drain_transitions()
+	context.equal(request_endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 90), _id(2), 1), H.Code.OK, "schema observed request")
+	records = request_endpoint.drain_transitions()
+	context.equal(records.size(), 1, "schema observed request record count")
+	if records.size() == 1:
+		context.equal(records[0], _record("handle_request", _id(90, 16).hex_encode(), "observed", "synchronizing", 5, 1, "", false, { }, -1), "schema observed request snapshot")
+	_assert_transitions(context, records, "schema observed request")
+	context.equal(request_endpoint.drain_outbox().size(), 1, "schema observed request answers")
+	context.equal(request_endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 91, { "fps": 30 }), _id(2), 2), H.Code.OK, "schema incompatible request")
+	records = request_endpoint.drain_transitions()
+	context.equal(records.size(), 1, "schema incompatible request record count")
+	if records.size() == 1:
+		context.equal(
+			records[0],
+			_record("handle_request", _id(91, 16).hex_encode(), "incompatible", "synchronizing", 5, 1, "", false, { "field": "fps", "ours": 60, "theirs": 30 }, -1),
+			"schema incompatible request snapshot",
+		)
+	_assert_transitions(context, records, "schema incompatible request")
+	context.equal(request_endpoint.drain_outbox().size(), 1, "schema incompatible request answers")
+	context.equal(request_endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 3), H.Code.OK, "schema live already-incompatible reply")
+	records = request_endpoint.drain_transitions()
+	context.equal(records.size(), 1, "schema live already-incompatible reply record count")
+	if records.size() == 1:
+		context.equal(
+			records[0],
+			_record("handle_reply", _id(1, 16).hex_encode(), "already_incompatible", "synchronizing", 5, 1, "", false, { "field": "fps", "ours": 60, "theirs": 30 }, -1),
+			"schema live already-incompatible reply snapshot",
+		)
+	_assert_transitions(context, records, "schema live already-incompatible reply")
+	context.equal(request_endpoint.status().pending.size(), 1, "schema live already-incompatible reply keeps the live token")
+	context.equal(request_endpoint.status().consumed.size(), 0, "schema live already-incompatible reply consumes nothing")
+	context.equal(request_endpoint.status().remaining, 5, "schema live already-incompatible reply decrements nothing")
+	context.equal(request_endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 92), _id(2), 4), H.Code.OK, "schema later request")
+	records = request_endpoint.drain_transitions()
+	context.equal(records.size(), 1, "schema later request record count")
+	if records.size() == 1:
+		context.equal(
+			records[0],
+			_record("handle_request", _id(92, 16).hex_encode(), "already_incompatible", "synchronizing", 5, 1, "", false, { "field": "fps", "ours": 60, "theirs": 30 }, -1),
+			"schema later request snapshot",
+		)
+	_assert_transitions(context, records, "schema later request")
+	request_endpoint.drain_outbox()
+	var live_options: H.Options = H.Options.new()
+	live_options.roundtrips = 2
+	var live: Endpoint = _endpoint(live_options)
+	context.equal(live.begin(0, _id(1, 16)), H.Code.OK, "schema live begin")
+	live.drain_outbox()
+	live.drain_transitions()
+	context.equal(live.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 1, _id(2, 16)), H.Code.OK, "schema first accepted reply")
+	records = live.drain_transitions()
+	context.equal(records.size(), 2, "schema first accepted reply record count")
+	if records.size() == 2:
+		context.equal(
+			records[0],
+			_record("handle_reply", _id(1, 16).hex_encode(), "accepted", "synchronizing", 1, 0, _id(20).hex_encode(), false, { }, -1),
+			"schema accepted reply snapshot",
+		)
+		context.equal(
+			records[1],
+			_record("send_request", _id(2, 16).hex_encode(), "fresh", "synchronizing", 1, 1, _id(20).hex_encode(), false, { }, -1),
+			"schema accepted follow-up snapshot",
+		)
+	_assert_transitions(context, records, "schema first accepted reply")
+	live.drain_outbox()
+	context.equal(live.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 2), H.Code.OK, "schema duplicate reply")
+	records = live.drain_transitions()
+	context.equal(records.size(), 1, "schema duplicate reply record count")
+	if records.size() == 1:
+		context.equal(
+			records[0],
+			_record("handle_reply", _id(1, 16).hex_encode(), "duplicate", "synchronizing", 1, 1, _id(20).hex_encode(), false, { }, -1),
+			"schema duplicate reply snapshot",
+		)
+	_assert_transitions(context, records, "schema duplicate reply")
+	context.equal(live.receive(_packet(T.Kind.SYNC_REPLY, 7), _id(2), 3), H.Code.OK, "schema bound unknown reply")
+	records = live.drain_transitions()
+	context.equal(records.size(), 1, "schema bound unknown reply record count")
+	if records.size() == 1:
+		context.equal(
+			records[0],
+			_record("handle_reply", _id(7, 16).hex_encode(), "unknown", "synchronizing", 1, 1, _id(20).hex_encode(), false, { }, -1),
+			"schema bound unknown reply snapshot",
+		)
+	_assert_transitions(context, records, "schema bound unknown reply")
+	context.equal(live.receive(_packet(T.Kind.SYNC_REPLY, 2), _id(2), 4), H.Code.OK, "schema final accepted reply")
+	records = live.drain_transitions()
+	context.equal(records.size(), 1, "schema final accepted reply record count")
+	if records.size() == 1:
+		context.equal(
+			records[0],
+			_record("handle_reply", _id(2, 16).hex_encode(), "accepted", "running", 0, 0, _id(20).hex_encode(), false, { }, -1),
+			"schema final accepted reply snapshot",
+		)
+	_assert_transitions(context, records, "schema final accepted reply")
+	context.equal(live.receive(_packet(T.Kind.SYNC_REPLY, 3), _id(2), 5), H.Code.OK, "schema running reply")
+	records = live.drain_transitions()
+	context.equal(records.size(), 1, "schema running reply record count")
+	if records.size() == 1:
+		context.equal(
+			records[0],
+			_record("handle_reply", _id(3, 16).hex_encode(), "not_synchronizing", "running", 0, 0, _id(20).hex_encode(), false, { }, -1),
+			"schema running reply snapshot",
+		)
+	_assert_transitions(context, records, "schema running reply")
+	context.equal(live.receive(_packet(T.Kind.SYNC_REQUEST, 91), _id(2), 6), H.Code.OK, "schema running request")
+	records = live.drain_transitions()
+	context.equal(records.size(), 1, "schema running request record count")
+	if records.size() == 1:
+		context.equal(
+			records[0],
+			_record("handle_request", _id(91, 16).hex_encode(), "answered_only", "running", 0, 0, _id(20).hex_encode(), false, { }, -1),
+			"schema running request snapshot",
+		)
+	_assert_transitions(context, records, "schema running request")
+	live.drain_outbox()
+	var collision_options: H.Options = H.Options.new()
+	collision_options.roundtrips = 2
+	var collision: Endpoint = _endpoint(collision_options)
+	context.equal(collision.begin(0, _id(1, 16)), H.Code.OK, "schema collision begin")
+	collision.drain_outbox()
+	collision.drain_transitions()
+	context.equal(collision.poll(201, _id(1, 16)), H.Code.OK, "schema collision retry")
+	records = collision.drain_transitions()
+	context.equal(records.size(), 1, "schema collision retry record count")
+	if records.size() == 1:
+		context.equal(records[0], _record("send_request", _id(1, 16).hex_encode(), "collision", "synchronizing", 2, 1, "", false, { }, -1), "schema collision retry snapshot")
+	_assert_transitions(context, records, "schema collision retry")
+	collision.drain_outbox()
+	context.equal(collision.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 202, _id(2, 16)), H.Code.OK, "schema collision reply")
+	records = collision.drain_transitions()
+	context.equal(records.size(), 2, "schema collision reply record count")
+	if records.size() == 2:
+		context.equal(
+			records[0],
+			_record("handle_reply", _id(1, 16).hex_encode(), "accepted", "synchronizing", 1, 0, _id(20).hex_encode(), false, { }, -1),
+			"schema collision reply snapshot",
+		)
+		context.equal(
+			records[1],
+			_record("send_request", _id(2, 16).hex_encode(), "fresh", "synchronizing", 1, 1, _id(20).hex_encode(), false, { }, -1),
+			"schema collision follow-up snapshot",
+		)
+	_assert_transitions(context, records, "schema collision reply")
+	context.equal(collision.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 203), H.Code.OK, "schema collision echo")
+	records = collision.drain_transitions()
+	context.equal(records.size(), 1, "schema collision echo record count")
+	if records.size() == 1:
+		context.equal(
+			records[0],
+			_record("handle_reply", _id(1, 16).hex_encode(), "duplicate", "synchronizing", 1, 1, _id(20).hex_encode(), false, { }, -1),
+			"schema collision echo snapshot",
+		)
+	_assert_transitions(context, records, "schema collision echo")
+	var timeout_options: H.Options = H.Options.new()
+	timeout_options.roundtrips = 2
+	timeout_options.timeout_us = 1500
+	var timeout: Endpoint = _endpoint(timeout_options)
+	context.equal(timeout.begin(0, _id(1, 16)), H.Code.OK, "schema timeout begin")
+	timeout.drain_outbox()
+	timeout.drain_transitions()
+	context.equal(timeout.receive(_packet(T.Kind.SYNC_REQUEST, 90), _id(2), 1000), H.Code.OK, "schema timeout clock request")
+	context.equal(timeout.drain_outbox().size(), 1, "schema timeout clock request answers")
+	timeout.drain_transitions()
+	context.equal(timeout.poll(2001, _id(3, 16)), H.Code.OK, "schema timeout poll")
+	records = timeout.drain_transitions()
+	context.equal(records.size(), 2, "schema timeout record count")
+	if records.size() == 2:
+		context.equal(records[0], _record("report_timeout", "", "", "synchronizing", 2, 1, "", true, { }, 2), "schema timeout snapshot")
+		context.equal(records[1], _record("send_request", _id(3, 16).hex_encode(), "fresh", "synchronizing", 2, 2, "", true, { }, -1), "schema timeout retry snapshot")
+	_assert_transitions(context, records, "schema timeout")
+	context.equal(timeout.poll(2001, _id(4, 16)), H.Code.OK, "schema silent poll")
+	context.equal(timeout.drain_transitions().size(), 0, "schema silent poll records nothing")
+	timeout.drain_outbox()
+	timeout_options = H.Options.new()
+	timeout_options.roundtrips = 2
+	timeout_options.retry_interval_us = 100
+	timeout_options.timeout_us = 1500
+	timeout_options.max_transitions = 4
+	var pressured: Endpoint = _timed_endpoint(timeout_options)
+	context.equal(pressured.begin(0, _id(1, 16)), H.Code.OK, "schema pressured timeout begin")
+	pressured.drain_outbox()
+	context.equal(pressured.receive(_packet(T.Kind.SYNC_REQUEST, 90), _id(2), 1000), H.Code.OK, "schema pressured timeout clock request")
+	pressured.drain_outbox()
+	context.equal(pressured.poll(2001, _id(2, 16)), H.Code.BACKPRESSURE, "schema pressured timeout refuses the retry")
+	records = pressured.drain_transitions()
+	context.equal(records.size(), 4, "schema pressured timeout record count")
+	if records.size() == 4:
+		context.equal(records[3], _record("report_timeout", "", "", "synchronizing", 2, 1, "", true, { }, 2), "schema pressured timeout snapshot")
+	_assert_transitions(context, records, "schema pressured timeout")
+	context.equal(pressured.status().timeout_sent, true, "schema pressured timeout latches the timeout")
+	context.equal(pressured.status().pending.size(), 1, "schema pressured timeout keeps the live token")
+	context.equal(pressured.status().requests_sent, 1, "schema pressured timeout keeps the request count")
+	pressured.drain_outbox()
+	pressured.drain_events()
+
+
+func _record(
+	action: String,
+	token: String,
+	disposition: String,
+	state_name: String,
+	remaining: int,
+	outstanding: int,
+	remote: String,
+	timeout_sent: bool,
+	mismatch: Dictionary,
+	elapsed_ms: int,
+) -> Dictionary:
+	return {
+		"action": action,
+		"token": token,
+		"disposition": disposition,
+		"state": state_name,
+		"remaining": remaining,
+		"outstanding_request_count": outstanding,
+		"remote_connection": remote,
+		"timeout_sent": timeout_sent,
+		"mismatch": mismatch,
+		"elapsed_ms": elapsed_ms,
+	}
+
+
+func _assert_transitions(context: RefCounted, records: Array[Dictionary], label: String) -> void:
+	for index: int in range(records.size()):
+		_assert_transition(context, records[index], "%s record %d" % [label, index])
+
+
+func _assert_transition(context: RefCounted, record: Dictionary, label: String) -> void:
+	var fields: Array = record.keys()
+	fields.sort()
+	context.equal(
+		fields,
+		["action", "disposition", "elapsed_ms", "mismatch", "outstanding_request_count", "remaining", "remote_connection", "state", "timeout_sent", "token"],
+		label + " field names",
+	)
+	context.equal(typeof(record.action), TYPE_STRING, label + " action type")
+	context.equal(typeof(record.token), TYPE_STRING, label + " token type")
+	context.equal(typeof(record.disposition), TYPE_STRING, label + " disposition type")
+	context.equal(typeof(record.state), TYPE_STRING, label + " state type")
+	context.equal(typeof(record.remaining), TYPE_INT, label + " remaining type")
+	context.equal(typeof(record.outstanding_request_count), TYPE_INT, label + " outstanding type")
+	context.equal(typeof(record.remote_connection), TYPE_STRING, label + " connection type")
+	context.equal(typeof(record.timeout_sent), TYPE_BOOL, label + " timeout type")
+	context.equal(typeof(record.mismatch), TYPE_DICTIONARY, label + " mismatch type")
+	context.equal(typeof(record.elapsed_ms), TYPE_INT, label + " elapsed type")
+	context.equal(record.action in ["begin_synchronization", "send_request", "handle_request", "handle_reply", "report_timeout"], true, label + " action domain")
+	context.equal(record.disposition in _trace_dispositions(record.action), true, label + " disposition domain")
+	context.equal(record.state in ["synchronizing", "running"], true, label + " state domain")
+	context.equal(record.token.is_empty() or _lower_hex(record.token, 32), true, label + " token representation")
+	context.equal(record.remote_connection.is_empty() or _lower_hex(record.remote_connection, 16), true, label + " connection representation")
+	context.equal(record.remaining >= 0 and record.remaining <= 128, true, label + " remaining bound")
+	context.equal(record.outstanding_request_count >= 0, true, label + " outstanding bound")
+	var mismatch_shape: bool = record.mismatch.is_empty()
+	if not mismatch_shape:
+		var keys: Array = record.mismatch.keys()
+		keys.sort()
+		mismatch_shape = keys == ["field", "ours", "theirs"]
+	context.equal(mismatch_shape, true, label + " mismatch shape")
+	if record.action == "report_timeout":
+		context.equal(record.elapsed_ms >= 0, true, label + " timeout elapsed")
+	else:
+		context.equal(record.elapsed_ms, -1, label + " elapsed sentinel")
+	context.equal(record.has("local_config") or record.has("remote_config"), false, label + " configuration snapshot absence")
+
+
+func _trace_dispositions(action: String) -> PackedStringArray:
+	match action:
+		"send_request":
+			return PackedStringArray(["fresh", "collision"])
+		"handle_request":
+			return PackedStringArray(["observed", "incompatible", "already_incompatible", "answered_only"])
+		"handle_reply":
+			return PackedStringArray(["accepted", "incompatible", "duplicate", "unknown", "not_synchronizing", "already_incompatible"])
+		_:
+			return PackedStringArray([""])
+
+
+func _lower_hex(text: String, width: int) -> bool:
+	if text.length() != width:
+		return false
+	for index: int in range(text.length()):
+		if not "0123456789abcdef".contains(text[index]):
+			return false
+	return true
 
 
 func _identity(context: RefCounted) -> void:
