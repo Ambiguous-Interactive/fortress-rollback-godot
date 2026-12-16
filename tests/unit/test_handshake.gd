@@ -30,7 +30,23 @@ class CountingEndpoint:
 
 func cases() -> PackedStringArray:
 	return PackedStringArray(
-		["roundtrips", "echoes", "requests", "wire_layout", "tokens", "mismatch", "delay_profile", "time", "timers", "identity", "backpressure", "timeout_pressure", "ownership"]
+		[
+			"roundtrips",
+			"echoes",
+			"requests",
+			"wire_layout",
+			"tokens",
+			"mismatch",
+			"delay_profile",
+			"time",
+			"timers",
+			"warnings",
+			"trace_bounds",
+			"identity",
+			"backpressure",
+			"timeout_pressure",
+			"ownership",
+		]
 	)
 
 
@@ -54,6 +70,10 @@ func run_case(name: String, context: RefCounted) -> void:
 			_time(context)
 		"timers":
 			_timers(context)
+		"warnings":
+			_warnings(context)
+		"trace_bounds":
+			_trace_bounds(context)
 		"identity":
 			_identity(context)
 		"backpressure":
@@ -1273,6 +1293,411 @@ func _timers(context: RefCounted) -> void:
 		context.equal(endpoint.status().last_send_us, send_clock, "failed timer poll clock %s" % path)
 		context.equal(endpoint.status().timeout_sent, false, "failed timer timeout flag %s" % path)
 	context.state(0, JSON.stringify(endpoint.status()).to_utf8_buffer())
+
+
+# Value: protects=warning thresholds stay telemetry-only; fails_when=thresholds leak into events, state or wrap the count; why_new=timers checks deadlines only; seam=none
+func _warnings(context: RefCounted) -> void:
+	var defaults: H.Options = H.Options.new()
+	context.equal(defaults.roundtrips, 5, "warning local default roundtrips")
+	context.equal(defaults.retry_interval_us, 200000, "warning local default retry interval")
+	context.equal(defaults.timeout_us, -1, "warning local default timeout")
+	context.equal(defaults.max_transitions, 1024, "warning local default transition bound")
+	var option_names: Array[String] = []
+	for property: Dictionary in defaults.get_property_list():
+		if int(property.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE != 0:
+			option_names.append(str(property.name))
+	option_names.sort()
+	context.equal(
+		option_names,
+		["max_consumed_tokens", "max_events", "max_outbox", "max_packet_bytes", "max_pending_tokens", "max_transitions", "retry_interval_us", "roundtrips", "timeout_us"],
+		"warning options expose only operational bounds",
+	)
+	var options: H.Options = H.Options.new()
+	options.roundtrips = 2
+	options.retry_interval_us = 0
+	var endpoint: Endpoint = _timed_endpoint(options)
+	context.equal(endpoint.begin(0, _id(1, 16)), H.Code.OK, "warning count begin")
+	context.equal(endpoint.drain_outbox().size(), 1, "warning count initial packet")
+	context.equal(endpoint.drain_transitions().size(), 2, "warning count begin records")
+	var records: Array[Dictionary] = []
+	for count: int in range(2, 12):
+		context.equal(endpoint.poll(count - 1, _id(count, 16)), H.Code.OK, "warning count poll %d" % count)
+		context.equal(endpoint.status().requests_sent, count, "warning count requests %d" % count)
+		context.equal(endpoint.drain_outbox().size(), 1, "warning count packet %d" % count)
+		context.equal(endpoint.drain_events().size(), 0, "warning count event %d" % count)
+		records = endpoint.drain_transitions()
+		context.equal(records.size(), 1, "warning count record %d" % count)
+		if records.size() == 1:
+			context.equal(records[0].action, "send_request", "warning count action %d" % count)
+			context.equal(records[0].disposition, "fresh", "warning count disposition %d" % count)
+			context.equal(records[0].outstanding_request_count, count, "warning count outstanding %d" % count)
+			context.equal(records[0].elapsed_ms, -1, "warning count has no elapsed diagnostic %d" % count)
+	context.equal(endpoint.status().state, "synchronizing", "warning count stays synchronizing")
+	context.equal(endpoint.status().pending.size(), 11, "warning count live tokens")
+	context.equal(endpoint.status().timeout_sent, false, "warning count no timeout")
+	var status_keys: Array[String] = []
+	for key: Variant in endpoint.status().keys():
+		status_keys.append(str(key))
+	status_keys.sort()
+	context.equal(
+		status_keys,
+		[
+			"consumed",
+			"last_send_us",
+			"mismatch",
+			"now_us",
+			"pending",
+			"remaining",
+			"remote_connection",
+			"remote_input_delay",
+			"remote_packet_bytes",
+			"requests_sent",
+			"start_us",
+			"state",
+			"timeout_sent",
+		],
+		"warning status exposes no telemetry fields",
+	)
+	# The pinned duration threshold floors begin-to-send elapsed time to whole
+	# milliseconds; crossing both defaults changes no local event or state field.
+	options = H.Options.new()
+	options.roundtrips = 2
+	options.retry_interval_us = 0
+	var elapsed_endpoint: Endpoint = _timed_endpoint(options)
+	context.equal(elapsed_endpoint.begin(5000000, _id(1, 16)), H.Code.OK, "warning elapsed begin")
+	elapsed_endpoint.drain_outbox()
+	elapsed_endpoint.drain_transitions()
+	var elapsed_points: Array[Dictionary] = [{ "at": 7999999, "token": 9 }, { "at": 8000000, "token": 10 }, { "at": 8000001, "token": 11 }, { "at": 8001000, "token": 12 }]
+	for point: Dictionary in elapsed_points:
+		var at: int = int(point.at)
+		context.equal(elapsed_endpoint.poll(at, _id(int(point.token), 16)), H.Code.OK, "warning elapsed poll %d" % at)
+		context.equal(elapsed_endpoint.drain_outbox().size(), 1, "warning elapsed packet %d" % at)
+		context.equal(elapsed_endpoint.drain_events().size(), 0, "warning elapsed event %d" % at)
+		records = elapsed_endpoint.drain_transitions()
+		context.equal(records.size(), 1, "warning elapsed record count %d" % at)
+		if records.size() == 1:
+			context.equal(records[0].action, "send_request", "warning elapsed action %d" % at)
+			context.equal(records[0].elapsed_ms, -1, "warning elapsed no diagnostic %d" % at)
+	context.equal(elapsed_endpoint.status().requests_sent, 5, "warning elapsed request count")
+	context.equal(elapsed_endpoint.status().pending.size(), 5, "warning elapsed live tokens")
+	context.equal(elapsed_endpoint.status().timeout_sent, false, "warning elapsed timeout flag")
+	# Request counts saturate at the u32 ceiling without producing warning events.
+	var saturated: Endpoint = _timed_endpoint(options)
+	context.equal(saturated.begin(0, _id(1, 16)), H.Code.OK, "warning saturation begin")
+	saturated.drain_outbox()
+	saturated.drain_transitions()
+	saturated._state.requests_sent = 4294967295
+	context.equal(saturated.poll(1, _id(2, 16)), H.Code.OK, "warning saturation poll")
+	context.equal(saturated.status().requests_sent, 4294967295, "warning saturation keeps u32 max")
+	context.equal(saturated.status().pending.size(), 2, "warning saturation keeps pending")
+	context.equal(saturated.drain_outbox().size(), 1, "warning saturation retry packet")
+	context.equal(saturated.drain_events().size(), 0, "warning saturation retry event")
+	records = saturated.drain_transitions()
+	context.equal(records.size(), 1, "warning saturation retry records")
+	if records.size() == 1:
+		context.equal(records[0].action, "send_request", "warning saturation retry action")
+		context.equal(records[0].disposition, "fresh", "warning saturation retry disposition")
+		context.equal(records[0].outstanding_request_count, 2, "warning saturation retry outstanding")
+		context.equal(records[0].elapsed_ms, -1, "warning saturation retry elapsed")
+	context.equal(saturated.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 2, _id(3, 16)), H.Code.OK, "warning saturation reply")
+	var saturated_events: Array[Dictionary] = saturated.drain_events()
+	context.equal(saturated_events.size(), 1, "warning saturation progress only")
+	if saturated_events.size() == 1:
+		context.equal(saturated_events[0].kind, "synchronizing", "warning saturation progress kind")
+		context.equal(saturated_events[0].total_requests_sent, 4294967295, "warning saturation progress total")
+		context.equal(saturated_events[0].count, 1, "warning saturation progress count")
+	records = saturated.drain_transitions()
+	context.equal(records.size(), 2, "warning saturation reply records")
+	if records.size() == 2:
+		context.equal(records[0].action, "handle_reply", "warning saturation reply action")
+		context.equal(records[0].disposition, "accepted", "warning saturation reply disposition")
+		context.equal(records[0].outstanding_request_count, 1, "warning saturation reply consumes only token")
+		context.equal(records[1].action, "send_request", "warning saturation follow-up action")
+		context.equal(records[1].outstanding_request_count, 2, "warning saturation follow-up pending")
+		context.equal(records[1].elapsed_ms, -1, "warning saturation follow-up elapsed")
+	context.equal(saturated.status().requests_sent, 4294967295, "warning saturation follow-up keeps u32 max")
+	context.equal(saturated.status().state, "synchronizing", "warning saturation remains synchronizing")
+	context.state(0, JSON.stringify(saturated.status()).to_utf8_buffer())
+
+
+# Value: protects=bounded transition recorder; fails_when=capacity, snapshot or overflow drifts; why_new=timers/backpressure omit snapshots and timeout diagnostics; seam=none
+func _trace_bounds(context: RefCounted) -> void:
+	var defaults: H.Options = H.Options.new()
+	context.equal(defaults.max_transitions, 1024, "trace default capacity")
+	var options: H.Options = H.Options.new()
+	options.max_transitions = 2
+	context.equal(Endpoint.new().configure(_message(), _id(2), options), H.Code.OK, "trace minimum capacity configures")
+	options.max_transitions = 4096
+	context.equal(Endpoint.new().configure(_message(), _id(2), options), H.Code.OK, "trace maximum capacity configures")
+	for bad: int in [0, 1, 4097, -1]:
+		options = H.Options.new()
+		options.max_transitions = bad
+		context.equal(Endpoint.new().configure(_message(), _id(2), options), H.Code.INVALID_ARGUMENT, "trace capacity rejected %d" % bad)
+	options = H.Options.new()
+	options.max_transitions = 2
+	var quiet: Endpoint = _timed_endpoint(options)
+	context.equal(quiet.drain_transitions().size(), 0, "trace configure records no activation")
+	context.equal(quiet.status().state, "initializing", "trace initialize has no transitions")
+	context.equal(quiet.begin(0, PackedByteArray([1])), H.Code.INVALID_ARGUMENT, "trace invalid begin token refused")
+	context.equal(quiet.drain_transitions().size(), 0, "trace invalid begin records nothing")
+	context.equal(quiet.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 1), H.Code.WRONG_STATE, "trace initializing receive refused")
+	context.equal(quiet.drain_transitions().size(), 0, "trace initializing receive records nothing")
+	context.equal(quiet.status().state, "initializing", "trace pre-begin refusals stay initializing")
+	context.equal(quiet.begin(500, _id(1, 16)), H.Code.OK, "trace exact snapshot begin")
+	context.equal(quiet.drain_outbox().size(), 1, "trace exact snapshot initial packet")
+	var quiet_records: Array[Dictionary] = quiet.drain_transitions()
+	context.equal(quiet_records.size(), 2, "trace begin fills minimum capacity")
+	if quiet_records.size() == 2:
+		context.equal(
+			quiet_records[0],
+			{
+				"action": "begin_synchronization",
+				"token": "",
+				"disposition": "",
+				"state": "synchronizing",
+				"remaining": 5,
+				"outstanding_request_count": 0,
+				"remote_connection": "",
+				"timeout_sent": false,
+				"mismatch": { },
+				"elapsed_ms": -1,
+			},
+			"trace begin post-transition snapshot",
+		)
+		context.equal(
+			quiet_records[1],
+			{
+				"action": "send_request",
+				"token": _id(1, 16).hex_encode(),
+				"disposition": "fresh",
+				"state": "synchronizing",
+				"remaining": 5,
+				"outstanding_request_count": 1,
+				"remote_connection": "",
+				"timeout_sent": false,
+				"mismatch": { },
+				"elapsed_ms": -1,
+			},
+			"trace initial send post-transition snapshot",
+		)
+	context.equal(quiet.drain_transitions().size(), 0, "trace drain empties the queue")
+	var quiet_before: Dictionary = quiet.status()
+	context.equal(quiet.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(3), 501), H.Code.WRONG_SOURCE, "trace wrong transport source refused")
+	context.equal(quiet.receive(_packet(T.Kind.SYNC_REPLY, 1, { "sender_id": _id(3) }), _id(2), 501), H.Code.WRONG_SOURCE, "trace wrong header source refused")
+	context.equal(quiet.receive(_packet(T.Kind.SYNC_REPLY, 1, { }, 0), _id(2), 501), H.Code.WRONG_CONNECTION, "trace zero connection refused")
+	context.equal(quiet.receive(PackedByteArray([1]), _id(2), 501), H.Code.INVALID_PACKET, "trace malformed packet refused")
+	context.equal(quiet.receive(_packet(T.Kind.KEEP_ALIVE, 1), _id(2), 501), H.Code.UNSUPPORTED_KIND, "trace unsupported kind refused")
+	context.equal(quiet.status(), quiet_before, "trace pre-dispatch refusals leave status")
+	context.equal(quiet.drain_outbox().size(), 0, "trace pre-dispatch refusals queue no packet")
+	context.equal(quiet.drain_events().size(), 0, "trace pre-dispatch refusals emit no event")
+	context.equal(quiet.drain_transitions().size(), 0, "trace pre-dispatch refusals record nothing")
+	options = H.Options.new()
+	options.roundtrips = 1
+	options.max_transitions = 2
+	var full: Endpoint = _timed_endpoint(options)
+	options.max_transitions = 4096
+	context.equal(full.begin(0, _id(1, 16)), H.Code.OK, "trace copied capacity begin")
+	context.equal(full.drain_outbox().size(), 1, "trace copied capacity initial packet")
+	var full_before: Dictionary = full.status()
+	context.equal(full.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 1), H.Code.BACKPRESSURE, "trace full recorder refuses reply")
+	context.equal(full.status(), full_before, "trace full refusal keeps status atomic")
+	context.equal(full.drain_outbox().size(), 0, "trace full refusal queues no packet")
+	context.equal(full.drain_events().size(), 0, "trace full refusal emits no event")
+	var full_records: Array[Dictionary] = full.drain_transitions()
+	context.equal(full_records.size(), 2, "trace full refusal preserves the filled queue")
+	context.equal(full.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 2), H.Code.OK, "trace drained recorder retries reply")
+	context.equal(full.status().state, "running", "trace retried final reply completes")
+	context.equal(full.status().remaining, 0, "trace retried final reply decrements once")
+	context.equal(full.status().consumed.size(), 1, "trace retried final reply consumes token")
+	context.equal(full.drain_outbox().size(), 0, "trace final reply queues no follow-up")
+	var final_events: Array[Dictionary] = full.drain_events()
+	context.equal(final_events, [{ "kind": "synchronized" }], "trace final reply emits completion")
+	var final_records: Array[Dictionary] = full.drain_transitions()
+	context.equal(final_records.size(), 1, "trace final reply records one transition")
+	if final_records.size() == 1:
+		context.equal(
+			final_records[0],
+			{
+				"action": "handle_reply",
+				"token": _id(1, 16).hex_encode(),
+				"disposition": "accepted",
+				"state": "running",
+				"remaining": 0,
+				"outstanding_request_count": 0,
+				"remote_connection": _id(20).hex_encode(),
+				"timeout_sent": false,
+				"mismatch": { },
+				"elapsed_ms": -1,
+			},
+			"trace final reply post-transition snapshot",
+		)
+	options = H.Options.new()
+	options.roundtrips = 2
+	options.max_transitions = 3
+	var multi: Endpoint = _timed_endpoint(options)
+	context.equal(multi.begin(0, _id(1, 16)), H.Code.OK, "trace multi begin")
+	context.equal(multi.drain_outbox().size(), 1, "trace multi initial packet")
+	context.equal(multi.receive(_packet(T.Kind.SYNC_REQUEST, 90), _id(2), 1), H.Code.OK, "trace multi request answer")
+	var multi_before: Dictionary = multi.status()
+	context.equal(multi.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 2, _id(2, 16)), H.Code.BACKPRESSURE, "trace multi-reply overflow refused")
+	context.equal(multi.status(), multi_before, "trace multi-reply overflow keeps status atomic")
+	var preserved: Array[PackedByteArray] = multi.drain_outbox()
+	context.equal(preserved.size(), 1, "trace multi-reply overflow preserves outbox")
+	if preserved.size() == 1:
+		context.equal(_decoded(preserved[0]).kind, T.Kind.SYNC_REPLY, "trace preserved packet is the request answer")
+		context.equal(_decoded(preserved[0]).token, _id(90, 16), "trace preserved packet keeps the request token")
+	context.equal(multi.drain_events().size(), 0, "trace multi-reply overflow preserves empty events")
+	var multi_records: Array[Dictionary] = multi.drain_transitions()
+	context.equal(multi_records.size(), 3, "trace multi-reply overflow preserves every existing record")
+	if multi_records.size() == 3:
+		context.equal(
+			[multi_records[0].action, multi_records[1].action, multi_records[2].action],
+			["begin_synchronization", "send_request", "handle_request"],
+			"trace multi preserved record order",
+		)
+		context.equal(multi_records[2].disposition, "observed", "trace multi request disposition")
+	context.equal(multi.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 3, _id(2, 16)), H.Code.OK, "trace multi-reply retries after drain")
+	context.equal(multi.status().remaining, 1, "trace multi reply decrements once")
+	context.equal(multi.status().requests_sent, 2, "trace multi reply sends follow-up")
+	context.equal(multi.drain_events(), [{ "kind": "synchronizing", "total": 2, "count": 1, "total_requests_sent": 1, "elapsed_ms": 0 }], "trace multi reply progress event")
+	context.equal(multi.drain_outbox().size(), 1, "trace multi reply follow-up packet")
+	multi_records = multi.drain_transitions()
+	context.equal(multi_records.size(), 2, "trace multi reply records both transitions")
+	if multi_records.size() == 2:
+		context.equal(multi_records[0].action, "handle_reply", "trace multi accepted action")
+		context.equal(multi_records[0].disposition, "accepted", "trace multi accepted disposition")
+		context.equal(multi_records[0].outstanding_request_count, 0, "trace multi accepted cleared live token")
+		context.equal(multi_records[0].remote_connection, _id(20).hex_encode(), "trace multi accepted binds remote")
+		context.equal(multi_records[1].action, "send_request", "trace multi follow-up action")
+		context.equal(multi_records[1].disposition, "fresh", "trace multi follow-up disposition")
+		context.equal(multi_records[1].outstanding_request_count, 1, "trace multi follow-up pending")
+	options = H.Options.new()
+	options.roundtrips = 2
+	options.max_transitions = 2
+	options.retry_interval_us = 100
+	options.timeout_us = 50
+	var timeout_full: Endpoint = _timed_endpoint(options)
+	context.equal(timeout_full.begin(0, _id(1, 16)), H.Code.OK, "trace timeout full begin")
+	context.equal(timeout_full.drain_outbox().size(), 1, "trace timeout full initial packet")
+	var tf_before: Dictionary = timeout_full.status()
+	context.equal(timeout_full.poll(101, _id(2, 16)), H.Code.BACKPRESSURE, "trace timeout full refuses timeout and retry")
+	context.equal(timeout_full.status(), tf_before, "trace timeout full refusal keeps status atomic")
+	context.equal(timeout_full.drain_outbox().size(), 0, "trace timeout full refusal queues nothing")
+	context.equal(timeout_full.drain_events().size(), 0, "trace timeout full refusal emits nothing")
+	context.equal(timeout_full.drain_transitions().size(), 2, "trace timeout full refusal keeps existing records")
+	context.equal(timeout_full.poll(101, _id(2, 16)), H.Code.OK, "trace timeout full retries after drain")
+	context.equal(timeout_full.status().timeout_sent, true, "trace timeout full retry latches timeout")
+	context.equal(timeout_full.status().requests_sent, 2, "trace timeout full retry counts send")
+	context.equal(timeout_full.drain_outbox().size(), 1, "trace timeout full retry queues request")
+	context.equal(timeout_full.drain_events(), [{ "kind": "sync_timeout", "elapsed_ms": 0 }], "trace timeout full retry emits timeout")
+	var tf_records: Array[Dictionary] = timeout_full.drain_transitions()
+	context.equal(tf_records.size(), 2, "trace timeout full retry records both transitions")
+	if tf_records.size() == 2:
+		context.equal(tf_records[0].action, "report_timeout", "trace timeout full timeout action")
+		context.equal(tf_records[0].elapsed_ms, 0, "trace timeout full timeout elapsed")
+		context.equal(tf_records[0].outstanding_request_count, 1, "trace timeout full timeout outstanding")
+		context.equal(tf_records[0].timeout_sent, true, "trace timeout full timeout flag")
+		context.equal(tf_records[0].state, "synchronizing", "trace timeout full timeout state")
+		context.equal(tf_records[1].action, "send_request", "trace timeout full retry action")
+		context.equal(tf_records[1].timeout_sent, true, "trace timeout full retry sees timeout")
+		context.equal(tf_records[1].outstanding_request_count, 2, "trace timeout full retry outstanding")
+		context.equal(tf_records[1].elapsed_ms, -1, "trace timeout full retry elapsed sentinel")
+	options = H.Options.new()
+	options.roundtrips = 2
+	options.max_transitions = 3
+	options.retry_interval_us = 100
+	options.timeout_us = 50
+	var timeout_partial: Endpoint = _timed_endpoint(options)
+	context.equal(timeout_partial.begin(0, _id(1, 16)), H.Code.OK, "trace timeout partial begin")
+	context.equal(timeout_partial.drain_outbox().size(), 1, "trace timeout partial initial packet")
+	var tp_before: Dictionary = timeout_partial.status()
+	context.equal(timeout_partial.poll(101, _id(2, 16)), H.Code.BACKPRESSURE, "trace timeout partial refuses the retry")
+	context.equal(timeout_partial.status().timeout_sent, true, "trace timeout partial commits the due timeout")
+	context.equal(timeout_partial.status().requests_sent, tp_before.requests_sent, "trace timeout partial keeps request count")
+	context.equal(timeout_partial.status().pending, tp_before.pending, "trace timeout partial keeps live tokens")
+	context.equal(timeout_partial.status().last_send_us, tp_before.last_send_us, "trace timeout partial keeps send clock")
+	context.equal(timeout_partial.status().state, "synchronizing", "trace timeout partial stays synchronizing")
+	context.equal(timeout_partial.status().now_us, 101, "trace timeout partial commits the clock")
+	context.equal(timeout_partial.drain_outbox().size(), 0, "trace timeout partial queues no retry")
+	context.equal(timeout_partial.drain_events(), [{ "kind": "sync_timeout", "elapsed_ms": 0 }], "trace timeout partial emits one timeout")
+	var tp_records: Array[Dictionary] = timeout_partial.drain_transitions()
+	context.equal(tp_records.size(), 3, "trace timeout partial fills the queue with the timeout")
+	if tp_records.size() == 3:
+		context.equal(tp_records[2].action, "report_timeout", "trace timeout partial timeout action")
+		context.equal(tp_records[2].timeout_sent, true, "trace timeout partial timeout flag")
+		context.equal(tp_records[2].outstanding_request_count, 1, "trace timeout partial timeout outstanding")
+	context.equal(timeout_partial.poll(102, _id(2, 16)), H.Code.OK, "trace timeout partial retry after diagnostic drain")
+	context.equal(timeout_partial.status().requests_sent, 2, "trace timeout partial retry counts send")
+	context.equal(timeout_partial.status().last_send_us, 102, "trace timeout partial retry moves send clock")
+	context.equal(timeout_partial.drain_events().size(), 0, "trace timeout partial retry emits no timeout")
+	context.equal(timeout_partial.drain_outbox().size(), 1, "trace timeout partial retry queues request")
+	var tp_retry_records: Array[Dictionary] = timeout_partial.drain_transitions()
+	context.equal(tp_retry_records.size(), 1, "trace timeout partial retry records one send")
+	if tp_retry_records.size() == 1:
+		context.equal(tp_retry_records[0].action, "send_request", "trace timeout partial retry action")
+		context.equal(tp_retry_records[0].timeout_sent, true, "trace timeout partial retry sees timeout")
+		context.equal(tp_retry_records[0].outstanding_request_count, 2, "trace timeout partial retry outstanding")
+	options = H.Options.new()
+	options.roundtrips = 2
+	options.max_transitions = 3
+	options.max_pending_tokens = 1
+	options.retry_interval_us = 100
+	options.timeout_us = 50
+	var timeout_token: Endpoint = _timed_endpoint(options)
+	context.equal(timeout_token.begin(0, _id(1, 16)), H.Code.OK, "trace timeout token begin")
+	context.equal(timeout_token.drain_outbox().size(), 1, "trace timeout token initial packet")
+	context.equal(timeout_token.poll(101, _id(2, 16)), H.Code.BACKPRESSURE, "trace timeout token refuses the retry")
+	context.equal(timeout_token.status().timeout_sent, true, "trace timeout token commits the due timeout")
+	context.equal(timeout_token.status().requests_sent, 1, "trace timeout token keeps request count")
+	context.equal(timeout_token.status().pending.size(), 1, "trace timeout token keeps live tokens")
+	context.equal(timeout_token.status().last_send_us, 0, "trace timeout token keeps send clock")
+	context.equal(timeout_token.drain_outbox().size(), 0, "trace timeout token queues no retry")
+	context.equal(timeout_token.drain_events(), [{ "kind": "sync_timeout", "elapsed_ms": 0 }], "trace timeout token emits one timeout")
+	var token_records: Array[Dictionary] = timeout_token.drain_transitions()
+	context.equal(token_records.size(), 3, "trace timeout token fills the queue with the timeout")
+	if token_records.size() == 3:
+		context.equal(token_records[2].action, "report_timeout", "trace timeout token timeout action")
+		context.equal(token_records[2].timeout_sent, true, "trace timeout token timeout flag")
+	context.equal(timeout_token.poll(102, _id(2, 16)), H.Code.BACKPRESSURE, "trace timeout token still refuses retry")
+	context.equal(timeout_token.drain_outbox().size(), 0, "trace timeout token still queues nothing")
+	context.equal(timeout_token.drain_events().size(), 0, "trace timeout token does not repeat timeout")
+	context.equal(timeout_token.drain_transitions().size(), 0, "trace timeout token refusal records nothing")
+	options = H.Options.new()
+	options.roundtrips = 1
+	options.max_transitions = 3
+	var mismatched: Endpoint = _timed_endpoint(options)
+	context.equal(mismatched.begin(0, _id(1, 16)), H.Code.OK, "trace mismatch begin")
+	mismatched.drain_outbox()
+	mismatched.drain_transitions()
+	context.equal(mismatched.receive(_packet(T.Kind.SYNC_REPLY, 1, { "fps": 30 }), _id(2), 1), H.Code.OK, "trace mismatch reply")
+	var queued_record: Dictionary = mismatched._transitions[0]
+	mismatched._state.mismatch.ours = 2
+	context.equal(queued_record.mismatch, { "field": "fps", "ours": 60, "theirs": 30 }, "trace mismatch snapshot detached from live state")
+	var mismatch_records: Array[Dictionary] = mismatched.drain_transitions()
+	context.equal(mismatch_records.size(), 1, "trace mismatch reply records one transition")
+	if mismatch_records.size() == 1:
+		context.equal(
+			mismatch_records[0],
+			{
+				"action": "handle_reply",
+				"token": _id(1, 16).hex_encode(),
+				"disposition": "incompatible",
+				"state": "synchronizing",
+				"remaining": 1,
+				"outstanding_request_count": 0,
+				"remote_connection": "",
+				"timeout_sent": false,
+				"mismatch": { "field": "fps", "ours": 60, "theirs": 30 },
+				"elapsed_ms": -1,
+			},
+			"trace mismatch post-transition snapshot",
+		)
+		var queued_copy: Dictionary = queued_record.duplicate(true)
+		mismatch_records[0].mismatch["ours"] = 1
+		mismatch_records[0].action = "mutated"
+		context.equal(queued_record, queued_copy, "trace drain returns an owned mismatch copy")
+	context.equal(mismatched.status().mismatch, { "field": "fps", "ours": 2, "theirs": 30 }, "trace mismatch mutation leaves live status separate")
+	context.state(0, JSON.stringify(timeout_token.status()).to_utf8_buffer())
 
 
 func _identity(context: RefCounted) -> void:
