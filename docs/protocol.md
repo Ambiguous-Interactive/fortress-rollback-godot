@@ -191,16 +191,28 @@ The handshake emits `synchronizing` (`total`, `count`, `total_requests_sent`,
 (`reason` with `field`, `ours` and `theirs`). The input endpoint emits
 `network_interrupted` (`disconnect_timeout_ms`), `network_resumed`,
 `disconnected` (`reason`), `inputs_received` (`start_frame`, `frame_count`),
-`input_failed` (`frame`) and `checksum_received` (`frame`, `checksum`).
-`inputs_received` summarizes one accepted contiguous flight; accepted rows reach
-the retention callback and status gossip stays in endpoint state. A peer session
-adds `peer` to published endpoint events. Drained events are independent copies,
+`input_failed` (`frame`), `checksum_received` (`frame`, `checksum`),
+`drop_barrier` (the complete barrier payload) and the reserved fatal
+`event_capacity_exceeded` (`terminal_cause`). `inputs_received` summarizes the
+newly staged contiguous rows from one accepted packet; a replay that adds one
+frame reports only that frame. Accepted rows reach the retention callback and
+status gossip stays in endpoint state.
+
+A peer session adds `peer` to published endpoint events and consumes
+`checksum_received` and `drop_barrier` internally. It also publishes
+`wait_recommendation`, `input_delay_recommendation` and `goodbye_backpressure`
+diagnostics; a retained fatal event can gain `close_failures`. Event queues are
+bounded. Drain them every service turn: an endpoint or peer session that
+overflows publishes the reserved fatal `event_capacity_exceeded` diagnostic and
+terminates the fixed-membership session. Drained event values are owned copies,
 and a drain consumes them once.
 
-The [protocol event audit](reference/INVENTORY.md#protocol-event-variants)
-records the pinned `Event<T>` mapping and the reviewed representation
-differences: renamed or extra fields, summary input events, integer goodbye
-reasons on `disconnected`, no string formatter and additional endpoint
+A remote Goodbye and a local close both map to `disconnected` with integer
+reasons; a timeout uses `"timeout"`. The [protocol event
+audit](reference/INVENTORY.md#protocol-event-variants) records the pinned
+`Event<T>` mapping and the reviewed representation differences: internal
+per-player input events become user-visible summaries, renamed or extra fields,
+integer goodbye reasons, no string formatter and additional endpoint
 diagnostics.
 
 ## Canonical configuration
