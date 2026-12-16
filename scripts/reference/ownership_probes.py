@@ -87,6 +87,7 @@ MAX_ERROR_LENGTH = 200
 EXPECTED = {
     'res://tests/unit/test_protocol_codec.gd': {'golden', 'barrier_golden', 'truncation', 'malformed', 'limits', 'types', 'ownership', 'semantics', 'hostile_bytes'},
     'res://tests/unit/test_protocol_handshake_fields.gd': {'compatibility', 'geometry', 'bounds'},
+    'res://tests/unit/test_protocol_events.gd': {'event_surface'},
     'res://tests/unit/test_handshake.gd': {
         'roundtrips', 'echoes', 'requests', 'wire_layout', 'tokens', 'mismatch', 'delay_profile', 'time', 'timers', 'warnings',
         'trace_bounds', 'trace_schema', 'identity', 'backpressure', 'timeout_pressure', 'ownership'},
@@ -300,7 +301,8 @@ FILES = [
     'tests/determinism/test_buffer_ownership.gd', 'tests/determinism/ownership_slots.gd',
     'tests/determinism/test_integer_encoding.gd', 'tests/determinism/integer_codec.gd', 'tests/determinism/integer_vectors.json',
     '.llm/code-samples/state_checksum.gd',
-    'tests/unit/test_protocol_codec.gd', 'tests/unit/test_protocol_handshake_fields.gd', 'tests/fixtures/protocol/golden.json',
+    'tests/unit/test_protocol_codec.gd', 'tests/unit/test_protocol_handshake_fields.gd', 'tests/unit/test_protocol_events.gd',
+    'tests/fixtures/protocol/golden.json',
     'addons/fortress_rollback/protocol/protocol_codec.gd', 'addons/fortress_rollback/protocol/protocol_types.gd',
     'addons/fortress_rollback/protocol/protocol_reader.gd', 'addons/fortress_rollback/protocol/protocol_validation.gd',
     'addons/fortress_rollback/protocol/protocol_projection.gd',
@@ -381,6 +383,7 @@ const Suite = preload("res://tests/determinism/test_buffer_ownership.gd")
 const Integers = preload("res://tests/determinism/test_integer_encoding.gd")
 const Protocol = preload("res://tests/unit/test_protocol_codec.gd")
 const HandshakeFields = preload("res://tests/unit/test_protocol_handshake_fields.gd")
+const ProtocolEvents = preload("res://tests/unit/test_protocol_events.gd")
 const Handshake = preload("res://tests/unit/test_handshake.gd")
 const Endpoint = preload("res://tests/unit/test_input_endpoint.gd")
 const Seams = preload("res://tests/unit/test_session_network_seams.gd")
@@ -485,7 +488,8 @@ func _run_suites() -> void:
 \tif JavaScriptBridge.eval("new URLSearchParams(location.search).has('replay-downloads')"):
 \t\tadd_child(preload("res://scripts/reference/browser/replay_download.gd").new())
 \t\treturn
-\tvar scripts: Array[Script] = [Suite, Integers, Protocol, HandshakeFields, Handshake, Endpoint, Seams, Peers, Lifecycle, PeerLifecycle, StalledGossip, DiagnosticTrace,
+\tvar scripts: Array[Script] = [Suite, Integers, Protocol, HandshakeFields, ProtocolEvents,
+\t\tHandshake, Endpoint, Seams, Peers, Lifecycle, PeerLifecycle, StalledGossip, DiagnosticTrace,
 \t\tPeerTrace, Replay, ReplayCallbacks, DiagnosticPlayer, DiagnosticViewer, DiagnosticLifetime, ReplayViewer, SpectatorReplayViewer, Spectator, CallbackResults, DriverInputs,
 \t\tDriverLocalBytes,
 \t\tReplayTerminalRecovery, ReplayTerminal, ReplayCheckpoints, SpectatorStream, CallbackSignatures, ScriptViewTypes,

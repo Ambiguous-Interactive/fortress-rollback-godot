@@ -183,6 +183,26 @@ Codec success does not authorize a status transition, a floor advance or a
 slot's input: freshness, ownership, duplicate/reordered data, ACK bounds,
 round sequence and lifecycle checks remain endpoint responsibilities.
 
+## Events
+
+Protocol endpoints publish owned event dictionaries with a lowercase `kind`.
+The handshake emits `synchronizing` (`total`, `count`, `total_requests_sent`,
+`elapsed_ms`), `synchronized`, `sync_timeout` (`elapsed_ms`) and `incompatible`
+(`reason` with `field`, `ours` and `theirs`). The input endpoint emits
+`network_interrupted` (`disconnect_timeout_ms`), `network_resumed`,
+`disconnected` (`reason`), `inputs_received` (`start_frame`, `frame_count`),
+`input_failed` (`frame`) and `checksum_received` (`frame`, `checksum`).
+`inputs_received` summarizes one accepted contiguous flight; accepted rows reach
+the retention callback and status gossip stays in endpoint state. A peer session
+adds `peer` to published endpoint events. Drained events are independent copies,
+and a drain consumes them once.
+
+The [protocol event audit](reference/INVENTORY.md#protocol-event-variants)
+records the pinned `Event<T>` mapping and the reviewed representation
+differences: renamed or extra fields, summary input events, integer goodbye
+reasons on `disconnected`, no string formatter and additional endpoint
+diagnostics.
+
 ## Canonical configuration
 
 | Field | Encoding | Accepted values |
