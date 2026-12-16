@@ -87,10 +87,16 @@
 - Mutation result: 22 targeted production mutants across `_read_input`, the
   writer, the `body_size` `INPUT` branch and `_receive_frames`; all 22 fail named
   `input_batch_shape` assertions and none survives.
-- Coverage: both-pin recipe rerun on the clean fix head at seed 1701; the fresh
-  bundle hashes and verifier lines are recorded in the follow-up documentation
-  commit because they describe that head. The scope stays at 83/83 supported
-  identities.
+- Coverage at seed 1701 on clean fix head `e13440cd`: 4.3 bundle SHA-256
+  `cb9eb86da148f97867deaf4726a612fe1d0697e777a1afa6bb0a9443eaf205ac`;
+  4.7.2 bundle SHA-256
+  `0b1e5dc2634ebd377745da1441b8b4a12d3230f6a506f261bb0e30b2c1d9145a`.
+  Both printed `coverage verified: 83/83 supported identities`; the scope
+  stays at 83/83 supported identities. Each native receipt records
+  `input_batch_shape` at 79 assertions in both fresh-process repeats.
+  `coverage.py --release` exited 1 on both pins with `incomplete semantic
+  audit blocks release coverage certification`. The documentation commit that
+  records these hashes changes only this retrospective.
 - Limits: the pinned RLE decoded-byte budget and the `mod.rs` input admission
   path remain pending. This scope covers the internal `InputBytes` byte shape
   and the local fixed-width wire only.
