@@ -58,8 +58,9 @@
 ## Review
 
 - OpenAI Review on `cf7c0cfc` found one actionable gap: the case did not construct the documented fatal-capacity and drop-barrier events. The fix adds both payloads and records the exact terminal cause and barrier fields.
-- Fresh-context adversarial review on `cf7c0cfc` found the same gap plus documentation/scoping issues: the Events section omitted fatal capacity and peer-session diagnostics, the Input visibility wording implied upstream per-frame user events, the Kani proof description was too broad, and ownership assertions were partly tautological. All were fixed in one round: the case now covers partial and duplicate-only input summaries, stale-era event suppression and owned checksum/barrier/reason values; the protocol and inventory contracts state bounded event queues and the peer-session projection; the Kani wording is narrowed. The peer-session terminal-cause retention question is recorded as a limit rather than changed in this test-only slice.
-- Complete feedback scan: pending final head.
+- Fresh-context adversarial review on `cf7c0cfc` found the same gap plus documentation/scoping issues: the Events section omitted fatal capacity and peer-session diagnostics, the Input visibility wording implied upstream per-frame user events, the Kani proof description was too broad, and ownership assertions were partly tautological. The fix added partial and duplicate-only input summaries, stale-era event suppression, the fatal capacity and barrier payloads, and narrowed the protocol, inventory and Kani wording.
+- The fix-delta re-review found that caller-buffer mutations could not prove checksum/barrier ownership and that the capacity sentence overstated lifecycle-disabled endpoints. The final case removes those unsupported ownership claims, keeps the load-bearing handshake status-detachment assertion, checks one-shot drains, and scopes the capacity contract to lifecycle-enabled endpoints and peer-session retention. The peer-session terminal-cause retention question is recorded as a limit rather than changed in this test-only slice.
+- Complete feedback scan: recorded on the session record for the final head.
 
 ## Outcome
 
