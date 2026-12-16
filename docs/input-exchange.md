@@ -122,11 +122,14 @@ This maps to the pinned
 [`InputBytes`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/input_bytes.rs)
 type, whose `bytes` field concatenates one serialized `Config::Input` per present
 player in ascending `PlayerHandle` order and whose exact decode is all-or-nothing.
-The local fixed-width rows are a reviewed divergence from the pinned RLE or
-variable per-player encoding: the aggregate length must match exactly instead of
+The local fixed-width rows are a reviewed divergence from equal-width serialized
+records plus separate packet-level delta/RLE compression: the aggregate length
+must match exactly instead of
 checking each decoded slice for trailing bytes, frame metadata comes from
-`start_frame + index` instead of `InputBytes.frame`, zero-player decode is not
-representable, and no partial-result API exists. See the
+`start_frame + index` instead of `InputBytes.frame`; both implementations reject a
+zero-player input (the pinned conversion returns `ZeroPlayers` for its explicit
+count, while the local decoder rejects an empty packet player list; the local
+minimum roster of two is a separate bound); and no partial-result API exists. See the
 [inventory scope](reference/INVENTORY.md#scoped-input-frame-byte-shape-audit) and
 the [`input_batch_shape` case](../tests/unit/test_input_endpoint.gd).
 

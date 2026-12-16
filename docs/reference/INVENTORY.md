@@ -561,14 +561,20 @@ rechecks the aggregate data length, strictly increasing in-range players,
 frame at `remote_slots * input_width`, rejects whole-packet conflicts, stages only
 contiguous new frames and bounds retained history.
 
-The local representation is a reviewed divergence: raw fixed-width rows replace the
-pinned RLE or variable per-player encoding; the aggregate exact-length check replaces
-per-player trailing-byte checks; frame metadata is derived from
-`start_frame + index` instead of `InputBytes.frame`; zero-player decode is not
-representable because local limits require at least two players; and there is no
-partial-result decode API. Ascending per-player ordering, exact row partitioning,
-whole-batch rejection and bounded lengths are preserved. This scope does not claim
-the RLE decoded-byte budget or the `src/network/protocol/mod.rs` input admission path.
+The local representation is a reviewed divergence. The pinned `InputBytes`
+boundary stores equal-width serialized records: each present player's encoded
+length must match the default width, and packet-level delta/RLE compression is a
+later pinned protocol step. The local wire uses raw fixed-width records and omits
+that separate delta/RLE compression, replaces the per-player trailing-byte checks
+with an exact aggregate length check, derives frame metadata from
+`start_frame + index` instead of `InputBytes.frame`, and has no partial-result
+decode API. Both implementations reject a zero-player input: the pinned
+conversion returns `ZeroPlayers` for an explicit zero count, while the local
+decoder rejects a packet whose named-player list is empty (`_read_input` and
+`body_size`). The local minimum roster of two is a separate bound. Ascending
+per-player ordering, exact row partitioning, whole-batch rejection and bounded
+lengths are preserved. This scope does not claim the RLE decoded-byte budget or
+the `src/network/protocol/mod.rs` input admission path.
 
 [`input_batch_shape`](../../tests/unit/test_input_endpoint.gd) pins a canonical
 97-byte two-frame packet and named field offsets (header 44; body-length offset 40,
