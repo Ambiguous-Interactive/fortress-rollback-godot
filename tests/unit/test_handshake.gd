@@ -1934,16 +1934,18 @@ func _trace_schema(context: RefCounted) -> void:
 	timeout_options = H.Options.new()
 	timeout_options.roundtrips = 2
 	timeout_options.retry_interval_us = 100
-	timeout_options.timeout_us = 50
-	timeout_options.max_transitions = 3
+	timeout_options.timeout_us = 1500
+	timeout_options.max_transitions = 4
 	var pressured: Endpoint = _timed_endpoint(timeout_options)
 	context.equal(pressured.begin(0, _id(1, 16)), H.Code.OK, "schema pressured timeout begin")
 	pressured.drain_outbox()
-	context.equal(pressured.poll(1001, _id(2, 16)), H.Code.BACKPRESSURE, "schema pressured timeout refuses the retry")
+	context.equal(pressured.receive(_packet(T.Kind.SYNC_REQUEST, 90), _id(2), 1000), H.Code.OK, "schema pressured timeout clock request")
+	pressured.drain_outbox()
+	context.equal(pressured.poll(2001, _id(2, 16)), H.Code.BACKPRESSURE, "schema pressured timeout refuses the retry")
 	records = pressured.drain_transitions()
-	context.equal(records.size(), 3, "schema pressured timeout record count")
-	if records.size() == 3:
-		context.equal(records[2], _record("report_timeout", "", "", "synchronizing", 2, 1, "", true, { }, 1), "schema pressured timeout snapshot")
+	context.equal(records.size(), 4, "schema pressured timeout record count")
+	if records.size() == 4:
+		context.equal(records[3], _record("report_timeout", "", "", "synchronizing", 2, 1, "", true, { }, 2), "schema pressured timeout snapshot")
 	_assert_transitions(context, records, "schema pressured timeout")
 	context.equal(pressured.status().timeout_sent, true, "schema pressured timeout latches the timeout")
 	context.equal(pressured.status().pending.size(), 1, "schema pressured timeout keeps the live token")

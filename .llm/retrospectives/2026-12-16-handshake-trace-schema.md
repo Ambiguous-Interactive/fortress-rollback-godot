@@ -14,8 +14,8 @@
 - Trigger: the #44 queue named the remaining handshake trace event schema in
   `src/network/protocol/handshake_trace.rs` as the next B2 scope, starting with
   local/remote configuration snapshots and request/reply dispositions.
-- Evidence base: nineteen production mutants in
-  `progress/session-774-mutants.log`, both-pin focused runs at 628 assertions
+- Evidence base: twenty production mutants in
+  `progress/session-774-mutants.log`, both-pin focused runs at 650 assertions
   per repeat, pinned source lines in
   `src/network/protocol/handshake_trace.rs` and
   `src/network/protocol/mod.rs`, `make gate`, `make test-reference`, both-pin
@@ -33,18 +33,20 @@
 | 6 | Exact-key dictionaries plus value-type and domain assertions catch whole classes of schema drift that value-only checks miss: injected fields, pre-transition state, stale post-state counters, wrong sentinel and uppercase token representations. | technique | Sixteen mutants are killed with named labels: disposition swaps, running defaults, request conversion, token drops, pre-state, zero sentinel, extra key, three stale counters, collision misclassification, microsecond timeout elapsed and uppercase request token. |
 | 7 | The first test draft refused an intermediate accepted reply because `receive` needs the next token only when the reply advances an unfinished handshake; without it the whole plan is refused atomically and later assertions see untouched state. | technique | The first focused run failed `schema first accepted reply` and the following snapshots; passing `_id(2, 16)` as the follow-up token made the plan commit. |
 | 8 | The complete key shape is asserted on every record, so a production change that omits a field, renames an action, or leaks a seventh status key fails even when the new transition happens on a path without an exact fixture. | technique | `_assert_transition` checks field names, types, action and disposition domains, token/connection representation, bounds, mismatch shape, elapsed sentinel and configuration-snapshot absence; it runs on every drained record across every fixture. |
-| 9 | Fresh-context adversarial review found three advisory gaps, each with a surviving production mutant: the pressured-timeout elapsed value was untested, the timeout fixture's zero-origin send clock made the elapsed source interchangeable, and sticky-failure precedence was pinned only over non-live membership. | technique | Three named mutants survived the 531-assertion draft. The fixed 628-assertion case kills all three: pressured `elapsed_ms` 1 versus 0, a 2001 us poll reporting 2 ms rather than the 1 ms last-send value, and a live-token reply kept as `already_incompatible` with the token still pending. |
+| 9 | Fresh-context adversarial review found three advisory gaps, each with a surviving production mutant: the pressured-timeout elapsed value was untested, the timeout fixture's zero-origin send clock made the elapsed source interchangeable, and sticky-failure precedence was pinned only over non-live membership. | technique | Three named mutants survived the 531-assertion draft. The expanded case kills all three: pressured `elapsed_ms` versus the divisor, a 2001 us poll reporting 2 ms rather than the 1 ms last-send value, and a live-token reply kept as `already_incompatible` with the token still pending. |
+| 10 | The fix-delta re-review found two advisory residuals: the pressured fixture still shared the start and send clocks, and two docs still described the old timeout, quiet poll and retry order. | technique | The 19-mutant run left `pressured_timeout_elapsed_last_send` alive. The fixture now commits a request at 1000 us and uses capacity 4 so the pressured timeout must report the 2 ms handshake-start elapsed; the twentieth mutant fails `schema pressured timeout snapshot`, and the docs sentence names the same-poll retry before the quiet poll. |
 
 ## Actions Taken
 
 | # | Action | Where it landed | Verified by |
 | --- | --- | --- | --- |
-| 1 | Add `trace_schema` covering begin, fresh and colliding sends, all four request dispositions, all six reply dispositions, timeout and quiet poll, plus per-record field/type/domain/shape assertions. | `tests/unit/test_handshake.gd` | 628 assertions per repeat on both pins; nineteen mutants killed at named assertions. |
+| 1 | Add `trace_schema` covering begin, fresh and colliding sends, all four request dispositions, all six reply dispositions, a timeout with same-poll retry, a quiet poll and a pressured timeout, plus per-record field/type/domain/shape assertions. | `tests/unit/test_handshake.gd` | 650 assertions per repeat on both pins; twenty mutants killed at named assertions. |
 | 2 | Register the case in the selected-suite ownership inventory. | `scripts/reference/ownership_probes.py` | `make suite-inventory`. |
 | 3 | Record the reviewed intentional-divergence scope with pinned source markers and hashes. | `docs/reference/parity-ledger.json` | `python3 scripts/reference/inventory.py` prints 741 files and 401 families. |
 | 4 | Document the pinned schema, dispositions, local snapshot absence and exhaustive duplicate classification. | `docs/reference/INVENTORY.md`, `docs/handshake.md` | Inventory verification, `make lint-llm`, `make test-llm`. |
 | 5 | Record the schema-audit lesson in the transport fact table. | `.llm/knowledge/transport-tooling.md` | `make lint-llm`; `make test-llm`. |
-| 6 | Add the pressured-timeout fixture, refresh the send clock before the deadline with a 2 ms crossing, and add a live-token reply after a request-induced mismatch. | `tests/unit/test_handshake.gd` | 628 assertions per repeat on both pins; the three advisory mutants and all sixteen prior mutants fail named assertions. |
+| 6 | Add the pressured-timeout fixture, refresh the send clock before the deadline with a 2 ms crossing, and add a live-token reply after a request-induced mismatch. | `tests/unit/test_handshake.gd` | 650 assertions per repeat on both pins; the three advisory mutants and all sixteen prior mutants fail named assertions. |
+| 7 | Give the pressured fixture a committed request at 1000 us and capacity 4, and correct the docs timeout/quiet/retry order. | `tests/unit/test_handshake.gd`, `docs/reference/INVENTORY.md`, `docs/reference/parity-ledger.json` | The twentieth mutant fails `schema pressured timeout snapshot`; inventory and ledger verify. |
 
 ## Prune Ledger
 
@@ -74,7 +76,13 @@
   use the handshake start (2 ms) rather than the send clock (1 ms); and a reply
   for the still-live begin token after a request-induced mismatch must classify
   `already_incompatible` without consuming or decrementing.
-- The fix-delta re-review is recorded here after it runs.
+- The fix-delta re-review found no blockers and two advisory residuals: the
+  pressured fixture still shared the start and send clocks, and two docs still
+  described the old timeout/quiet/retry order. Both were applied before the
+  final commit (committed request at 1000 us, capacity 4, 2 ms pressured
+  snapshot, corrected wording). Per the one-fix-round rule, no further reviewer
+  round was run; the twentieth mutant fails a named assertion and inventory,
+  lint and gate checks pass on the final head.
 
 ## Outcome
 
