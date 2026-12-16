@@ -394,7 +394,7 @@ python3 scripts/run_godot_tests.py --godot "$editor" --jobs 1 --seed 1701 --veri
     --suite res://tests/unit/test_input_endpoint.gd --suite res://tests/unit/test_session_config.gd \
     --suite res://tests/unit/test_session.gd --suite res://tests/unit/test_snapshot_history.gd \
     --suite res://tests/unit/test_endpoint_lifecycle.gd --suite res://tests/unit/test_driver_lifecycle_parity.gd \
-    --suite res://tests/unit/test_handshake.gd --suite res://tests/unit/test_peer_drop.gd \
+    --suite res://tests/unit/test_protocol_events.gd --suite res://tests/unit/test_handshake.gd --suite res://tests/unit/test_peer_drop.gd \
     --suite res://tests/unit/test_peer_lifecycle.gd --suite res://tests/unit/test_peer_session.gd \
     --results "$evidence/native.json"
 python3 scripts/reference/native_p2p_coverage.py --godot "$editor" --output "$evidence/p2p"

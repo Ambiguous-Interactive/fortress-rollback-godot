@@ -2416,7 +2416,49 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
-      "status": "pending"
+      "status": "pending",
+      "scopes": {
+        "protocol-event-variant-surface": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_protocol_events.gd::event_surface"
+          ],
+          "rationale": "Pinned upstream's protocol Event<T> is an internal enum with nine variants: Synchronizing { total: u32, count: u32, total_requests_sent: u32, elapsed_ms: u128 }, Synchronized, Input { input: PlayerInput, player: PlayerHandle, peer_connect_status: Arc<[ConnectionStatus]> }, Disconnected, Goodbye, NetworkInterrupted { disconnect_timeout: u128 }, NetworkResumed, SyncTimeout { elapsed_ms: u128 } and Incompatible { reason: IncompatibleSessionReason }. It derives Debug, Clone, PartialEq and Eq; Display renders progress, input player/frame, interruption margin, timeout elapsed and incompatibility reason text. Inline tests cover construction, clone, equality, debug and display for most variants plus zero and maximum Synchronizing values, zero interruption and timeout values and a null input frame. The Kani module declares EVENT_VARIANT_COUNT = 7, a dead constant; its all-variant proof compares only Synchronizing against six other variants, not pairwise distinctness across all nine, so it is not whole-enum proof coverage. The GDScript protocol endpoints publish dictionaries with a lowercase kind and owned values: synchronizing with total, count, total_requests_sent and floored elapsed_ms; synchronized; sync_timeout with floored elapsed_ms; incompatible with an oriented { field, ours, theirs } reason; network_interrupted with disconnect_timeout_ms; network_resumed; disconnected with a string \"timeout\" or integer goodbye/close reason; inputs_received with start_frame and frame_count; input_failed with frame; checksum_received with frame and checksum; drop_barrier with the complete barrier payload; and the reserved fatal event_capacity_exceeded with terminal_cause. The peer session adds peer to published endpoint events, consumes checksum_received and drop_barrier internally, publishes its own pacing and close diagnostics and can append close_failures to a retained fatal event. Pinned Input is internal and is not forwarded to users; the local port exposes a user-visible summary of the newly staged contiguous rows, delivers accepted rows through the retention callback and keeps status gossip in endpoint state. Pinned Goodbye is distinct from Disconnected; locally a remote Goodbye, a local close and a timeout all publish disconnected with their own reason form. The local event surface has no Display/Debug renderer or Clone trait; applications read dictionaries directly and dictionary equality is structural. Event queues are bounded: a lifecycle-enabled endpoint publishes the fatal capacity diagnostic and terminates on overflow, while an endpoint without lifecycle options returns BACKPRESSURE and preserves the queue for a drain; the peer session terminates the match and publishes the fatal capacity diagnostic only when no other fatal cause is retained. The event_surface case pins every raw endpoint kind in this scope: exact field names, value types and payloads, zero and floored millisecond boundaries, oriented incompatibility values, partial and batched input summaries, duplicate-only silence, the input-failure frame, the fatal capacity event and terminal cause, the drop-barrier payload, stale-era event suppression, one-shot drains and detached handshake mismatch values. Existing lifecycle, input and peer cases pin event order, consumption and the session projection. This is a reviewed representation divergence, not a claim that the local dictionaries reproduce Rust trait formatting or the internal per-player Input event.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#protocol-event-variants",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            20,
+            66,
+            135,
+            160,
+            167,
+            195,
+            202,
+            209,
+            223,
+            230,
+            394,
+            409,
+            416,
+            429,
+            436,
+            443,
+            452,
+            459,
+            470,
+            487,
+            512,
+            526,
+            538,
+            808
+          ],
+          "source_sha256": "9da9a5eaca7a51052fd4183965b430eba7413a1f3f313a9f2d9c05b375cf4068",
+          "status": "intentional-divergence"
+        }
+      }
     },
     "fortress:src/network/protocol/handshake_trace.rs": {
       "applicability": "unknown",

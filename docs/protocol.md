@@ -183,6 +183,43 @@ Codec success does not authorize a status transition, a floor advance or a
 slot's input: freshness, ownership, duplicate/reordered data, ACK bounds,
 round sequence and lifecycle checks remain endpoint responsibilities.
 
+## Events
+
+Protocol endpoints publish owned event dictionaries with a lowercase `kind`.
+The handshake emits `synchronizing` (`total`, `count`, `total_requests_sent`,
+`elapsed_ms`), `synchronized`, `sync_timeout` (`elapsed_ms`) and `incompatible`
+(`reason` with `field`, `ours` and `theirs`). The input endpoint emits
+`network_interrupted` (`disconnect_timeout_ms`), `network_resumed`,
+`disconnected` (`reason`), `inputs_received` (`start_frame`, `frame_count`),
+`input_failed` (`frame`), `checksum_received` (`frame`, `checksum`),
+`drop_barrier` (the complete barrier payload) and the reserved fatal
+`event_capacity_exceeded` (`terminal_cause`). `inputs_received` summarizes the
+newly staged contiguous rows from one accepted packet; a replay that adds one
+frame reports only that frame. Accepted rows reach the retention callback and
+status gossip stays in endpoint state.
+
+A peer session adds `peer` to published endpoint events and consumes
+`checksum_received` and `drop_barrier` internally. It also publishes
+`wait_recommendation`, `input_delay_recommendation` and `goodbye_backpressure`
+diagnostics; a retained fatal event can gain `close_failures`.
+
+Event queues are bounded. Drain them every service turn; a drain consumes each
+event once and returns owned values. A lifecycle-enabled endpoint that
+overflows publishes the reserved fatal `event_capacity_exceeded` diagnostic
+(`terminal_cause`) and terminates that endpoint. Without lifecycle options, the
+same overflow returns `BACKPRESSURE` without a fatal event, so the caller must
+drain and retry. A peer session terminates the fixed-membership match on
+overflow and publishes the fatal capacity diagnostic only when it has not
+already retained a different fatal cause.
+
+A remote Goodbye and a local close both map to `disconnected` with integer
+reasons; a timeout uses `"timeout"`. The [protocol event
+audit](reference/INVENTORY.md#protocol-event-variants) records the pinned
+`Event<T>` mapping and the reviewed representation differences: internal
+per-player input events become user-visible summaries, renamed or extra fields,
+integer goodbye reasons, no string formatter and additional endpoint
+diagnostics.
+
 ## Canonical configuration
 
 | Field | Encoding | Accepted values |
