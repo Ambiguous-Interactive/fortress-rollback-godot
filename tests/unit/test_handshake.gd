@@ -1776,7 +1776,20 @@ func _trace_schema(context: RefCounted) -> void:
 		)
 	_assert_transitions(context, records, "schema incompatible request")
 	context.equal(request_endpoint.drain_outbox().size(), 1, "schema incompatible request answers")
-	context.equal(request_endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 92), _id(2), 3), H.Code.OK, "schema later request")
+	context.equal(request_endpoint.receive(_packet(T.Kind.SYNC_REPLY, 1), _id(2), 3), H.Code.OK, "schema live already-incompatible reply")
+	records = request_endpoint.drain_transitions()
+	context.equal(records.size(), 1, "schema live already-incompatible reply record count")
+	if records.size() == 1:
+		context.equal(
+			records[0],
+			_record("handle_reply", _id(1, 16).hex_encode(), "already_incompatible", "synchronizing", 5, 1, "", false, { "field": "fps", "ours": 60, "theirs": 30 }, -1),
+			"schema live already-incompatible reply snapshot",
+		)
+	_assert_transitions(context, records, "schema live already-incompatible reply")
+	context.equal(request_endpoint.status().pending.size(), 1, "schema live already-incompatible reply keeps the live token")
+	context.equal(request_endpoint.status().consumed.size(), 0, "schema live already-incompatible reply consumes nothing")
+	context.equal(request_endpoint.status().remaining, 5, "schema live already-incompatible reply decrements nothing")
+	context.equal(request_endpoint.receive(_packet(T.Kind.SYNC_REQUEST, 92), _id(2), 4), H.Code.OK, "schema later request")
 	records = request_endpoint.drain_transitions()
 	context.equal(records.size(), 1, "schema later request record count")
 	if records.size() == 1:
@@ -1900,26 +1913,43 @@ func _trace_schema(context: RefCounted) -> void:
 	_assert_transitions(context, records, "schema collision echo")
 	var timeout_options: H.Options = H.Options.new()
 	timeout_options.roundtrips = 2
-	timeout_options.timeout_us = 50
+	timeout_options.timeout_us = 1500
 	var timeout: Endpoint = _endpoint(timeout_options)
 	context.equal(timeout.begin(0, _id(1, 16)), H.Code.OK, "schema timeout begin")
 	timeout.drain_outbox()
 	timeout.drain_transitions()
-	context.equal(timeout.poll(51, _id(2, 16)), H.Code.OK, "schema timeout poll")
+	context.equal(timeout.receive(_packet(T.Kind.SYNC_REQUEST, 90), _id(2), 1000), H.Code.OK, "schema timeout clock request")
+	context.equal(timeout.drain_outbox().size(), 1, "schema timeout clock request answers")
+	timeout.drain_transitions()
+	context.equal(timeout.poll(2001, _id(3, 16)), H.Code.OK, "schema timeout poll")
 	records = timeout.drain_transitions()
-	context.equal(records.size(), 1, "schema timeout record count")
-	if records.size() == 1:
-		context.equal(records[0], _record("report_timeout", "", "", "synchronizing", 2, 1, "", true, { }, 0), "schema timeout snapshot")
+	context.equal(records.size(), 2, "schema timeout record count")
+	if records.size() == 2:
+		context.equal(records[0], _record("report_timeout", "", "", "synchronizing", 2, 1, "", true, { }, 2), "schema timeout snapshot")
+		context.equal(records[1], _record("send_request", _id(3, 16).hex_encode(), "fresh", "synchronizing", 2, 2, "", true, { }, -1), "schema timeout retry snapshot")
 	_assert_transitions(context, records, "schema timeout")
-	context.equal(timeout.poll(52, _id(2, 16)), H.Code.OK, "schema silent poll")
+	context.equal(timeout.poll(2001, _id(4, 16)), H.Code.OK, "schema silent poll")
 	context.equal(timeout.drain_transitions().size(), 0, "schema silent poll records nothing")
-	context.equal(timeout.poll(201, _id(2, 16)), H.Code.OK, "schema timeout retry")
-	records = timeout.drain_transitions()
-	context.equal(records.size(), 1, "schema timeout retry record count")
-	if records.size() == 1:
-		context.equal(records[0], _record("send_request", _id(2, 16).hex_encode(), "fresh", "synchronizing", 2, 2, "", true, { }, -1), "schema timeout retry snapshot")
-	_assert_transitions(context, records, "schema timeout retry")
 	timeout.drain_outbox()
+	timeout_options = H.Options.new()
+	timeout_options.roundtrips = 2
+	timeout_options.retry_interval_us = 100
+	timeout_options.timeout_us = 50
+	timeout_options.max_transitions = 3
+	var pressured: Endpoint = _timed_endpoint(timeout_options)
+	context.equal(pressured.begin(0, _id(1, 16)), H.Code.OK, "schema pressured timeout begin")
+	pressured.drain_outbox()
+	context.equal(pressured.poll(1001, _id(2, 16)), H.Code.BACKPRESSURE, "schema pressured timeout refuses the retry")
+	records = pressured.drain_transitions()
+	context.equal(records.size(), 3, "schema pressured timeout record count")
+	if records.size() == 3:
+		context.equal(records[2], _record("report_timeout", "", "", "synchronizing", 2, 1, "", true, { }, 1), "schema pressured timeout snapshot")
+	_assert_transitions(context, records, "schema pressured timeout")
+	context.equal(pressured.status().timeout_sent, true, "schema pressured timeout latches the timeout")
+	context.equal(pressured.status().pending.size(), 1, "schema pressured timeout keeps the live token")
+	context.equal(pressured.status().requests_sent, 1, "schema pressured timeout keeps the request count")
+	pressured.drain_outbox()
+	pressured.drain_events()
 
 
 func _record(
