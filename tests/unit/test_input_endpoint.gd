@@ -7,6 +7,16 @@ const H = preload("res://addons/fortress_rollback/protocol/handshake_types.gd")
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
 
+const INPUT_START_FRAME_OFFSET: int = 44
+const INPUT_ACK_FRAME_OFFSET: int = 48
+const INPUT_FRAME_COUNT_OFFSET: int = 52
+const INPUT_PLAYERS_COUNT_OFFSET: int = 54
+const INPUT_PLAYERS_OFFSET: int = 55
+const INPUT_STATUSES_COUNT_OFFSET: int = 58
+const INPUT_BYTE_COUNT_OFFSET: int = 87
+const INPUT_DATA_OFFSET: int = 91
+const INPUT_BATCH_BYTES: int = 97
+
 
 class Sink:
 	extends RefCounted
@@ -47,6 +57,7 @@ func cases() -> PackedStringArray:
 			"ownership",
 			"status_nudge",
 			"status_nudge_transitions",
+			"input_batch_shape",
 		]
 	)
 
@@ -75,6 +86,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_status_nudge(context)
 		"status_nudge_transitions":
 			_status_nudge_transitions(context)
+		"input_batch_shape":
+			_input_batch_shape(context)
 	context.finish()
 
 
@@ -153,6 +166,17 @@ func _encode(message: T.Message, count: int = 2) -> PackedByteArray:
 	var limits: T.Limits = T.Limits.new()
 	limits.player_count = count
 	return Codec.encode(message, limits).bytes
+
+
+func _limits(count: int, max_frames: int = 128) -> T.Limits:
+	var limits: T.Limits = T.Limits.new()
+	limits.player_count = count
+	limits.max_input_frames = max_frames
+	return limits
+
+
+func _encode_code(message: T.Message, count: int = 4) -> int:
+	return Codec.encode(message, _limits(count)).code
 
 
 func _ack_packet(frame: int) -> PackedByteArray:
@@ -610,3 +634,111 @@ func _status_nudge_transitions(context: RefCounted) -> void:
 		"ordinary pending retry observation is unchanged",
 	)
 	context.state(0, JSON.stringify(endpoint.status()).to_utf8_buffer())
+
+
+# Value: protects=input batch wire shape and ownership; fails_when=a row is not three bytes or a wrong roster reaches the sink; why_new=recovery cases skip geometry; seam=none
+func _input_batch_shape(context: RefCounted) -> void:
+	# Slots 1 through 3 share remote identity 2, so one endpoint owns all three.
+	var roster: Array[PackedByteArray] = [_id(1), _id(2), _id(2), _id(2)]
+	var sink: Sink = Sink.new()
+	var endpoint: E = _ready(sink, null, roster)
+	var valid: T.Message = _input(0, PackedByteArray([10, 11, 12, 13, 14, 15]), -1, PackedByteArray([1, 2, 3]), 4)
+	var canonical: PackedByteArray = _encode(valid, 4)
+	context.equal(canonical.size(), INPUT_BATCH_BYTES, "canonical two-frame packet size")
+	context.equal(canonical.decode_u32(INPUT_START_FRAME_OFFSET), 0, "canonical start frame offset")
+	context.equal(canonical.decode_u32(INPUT_ACK_FRAME_OFFSET), 4294967295, "canonical null ack offset")
+	context.equal(canonical.decode_u16(INPUT_FRAME_COUNT_OFFSET), 2, "canonical frame count offset")
+	context.equal(canonical[INPUT_PLAYERS_COUNT_OFFSET], 3, "canonical players count offset")
+	context.equal(canonical.slice(INPUT_PLAYERS_OFFSET, INPUT_STATUSES_COUNT_OFFSET), PackedByteArray([1, 2, 3]), "canonical players offset")
+	context.equal(canonical[INPUT_STATUSES_COUNT_OFFSET], 4, "canonical statuses count offset")
+	context.equal(canonical.decode_u32(INPUT_BYTE_COUNT_OFFSET), 6, "canonical byte count offset")
+	context.equal(canonical.slice(INPUT_DATA_OFFSET, INPUT_BATCH_BYTES), PackedByteArray([10, 11, 12, 13, 14, 15]), "canonical data offset")
+
+	context.equal(endpoint.receive(canonical, _id(2), 2), I.Code.OK, "two-frame three-slot batch accepted")
+	context.equal(endpoint.status().last_received_frame, 1, "batch frontier is its last frame")
+	context.equal(sink.frames, { 0: PackedByteArray([10, 11, 12]), 1: PackedByteArray([13, 14, 15]) }, "batch sink rows are exact three-byte slices")
+	context.equal(endpoint.drain_events(), [{ "kind": "inputs_received", "start_frame": 0, "frame_count": 2 }], "batch emits one cumulative input event")
+	var replies: Array[PackedByteArray] = endpoint.drain_outbox()
+	context.equal(replies.size(), 1, "batch publishes one cumulative ACK")
+	if replies.size() == 1:
+		context.equal(_decoded(replies[0], 4).ack_frame, 1, "batch ACK covers both frames")
+	var transitions: Array[Dictionary] = endpoint.drain_transitions()
+	context.equal(transitions.size(), 1, "batch records one transition")
+	if transitions.size() == 1:
+		context.equal(transitions[0].disposition, "progress", "batch transition advances")
+	var retained: Dictionary = sink.frames.duplicate(true)
+	var packet: PackedByteArray = canonical.duplicate()
+	packet.fill(0)
+	context.equal(sink.frames, retained, "caller packet mutation cannot rewrite retained rows")
+	context.equal(endpoint.status().received[0], PackedByteArray([10, 11, 12]), "endpoint received rows stay owned")
+
+	context.equal(endpoint.receive(canonical, _id(2), 3), I.Code.OK, "duplicate batch accepted")
+	context.equal(sink.frames, retained, "duplicate batch never reapplies rows")
+	var duplicates: Array[PackedByteArray] = endpoint.drain_outbox()
+	context.equal(duplicates.size(), 1, "duplicate refreshes one cumulative ACK")
+	if duplicates.size() == 1:
+		context.equal(_decoded(duplicates[0], 4).ack_frame, 1, "duplicate ACK stays cumulative")
+	context.equal(endpoint.drain_events(), [], "duplicate batch emits no event")
+	var duplicate_transitions: Array[Dictionary] = endpoint.drain_transitions()
+	context.equal(duplicate_transitions.size(), 1, "duplicate records one transition")
+	if duplicate_transitions.size() == 1:
+		context.equal(duplicate_transitions[0].disposition, "duplicate", "duplicate disposition")
+
+	var conflicting: T.Message = _input(0, PackedByteArray([10, 11, 12, 13, 14, 99]), -1, PackedByteArray([1, 2, 3]), 4)
+	context.equal(endpoint.receive(_encode(conflicting, 4), _id(2), 4), I.Code.CONFLICT, "conflicting duplicate batch rejected")
+	context.equal(sink.frames, retained, "conflicting batch never rewrites retained rows")
+	context.equal(endpoint.drain_outbox().size(), 0, "conflicting batch emits no ACK")
+
+	var five_bytes: T.Message = _input(0, PackedByteArray([1, 2, 3, 4, 5]), -1, PackedByteArray([1, 2, 3]), 4)
+	var five_result: T.Result = Codec.encode(five_bytes, _limits(4))
+	context.equal(five_result.code, T.Code.INVALID_MESSAGE, "five-byte row shape cannot be written")
+	context.equal(five_result.bytes.is_empty(), true, "rejected five-byte shape writes no packet")
+	var truncated: T.Message = _input(0, PackedByteArray([1, 2, 3, 4, 5, 6]), -1, PackedByteArray([1, 2, 3]), 4)
+	truncated.data = truncated.data.slice(0, 5)
+	context.equal(Codec.encode(truncated, _limits(4)).code, T.Code.INVALID_MESSAGE, "truncated row data rejected")
+	var forced_one: T.Message = _input(0, PackedByteArray([1, 2, 3, 4, 5, 6]), -1, PackedByteArray([1, 2, 3]), 4)
+	forced_one.frame_count = 1
+	var six_bytes: PackedByteArray = PackedByteArray([1, 2, 3, 4, 5, 6])
+	context.equal(_encode_code(forced_one), T.Code.INVALID_MESSAGE, "frame count cannot hide a second row")
+	context.equal(_encode_code(_input(-1, PackedByteArray([1, 2, 3]), -1, PackedByteArray([1, 2, 3]), 4)), T.Code.INVALID_MESSAGE, "negative start frame rejected")
+	context.equal(_encode_code(_input(2147483647, six_bytes, -1, PackedByteArray([1, 2, 3]), 4)), T.Code.INVALID_MESSAGE, "start frame overflow rejected")
+	context.equal(_encode_code(_input(0, six_bytes, -1, PackedByteArray([2, 1, 3]), 4)), T.Code.INVALID_MESSAGE, "unsorted players rejected")
+	context.equal(_encode_code(_input(0, six_bytes, -1, PackedByteArray([1, 1, 3]), 4)), T.Code.INVALID_MESSAGE, "duplicate players rejected")
+	context.equal(_encode_code(_input(0, six_bytes, -1, PackedByteArray([1, 2, 4]), 4)), T.Code.INVALID_MESSAGE, "out-of-range player rejected")
+
+	context.equal(Codec.decode(canonical, _limits(4)).code, T.Code.OK, "canonical packet decodes")
+	var zero_frames: PackedByteArray = canonical.duplicate()
+	zero_frames.encode_u16(INPUT_FRAME_COUNT_OFFSET, 0)
+	context.equal(Codec.decode(zero_frames, _limits(4)).code, T.Code.INVALID_PACKET, "zero frame count rejected")
+	var three_frames: PackedByteArray = canonical.duplicate()
+	three_frames.encode_u16(INPUT_FRAME_COUNT_OFFSET, 3)
+	context.equal(Codec.decode(three_frames, _limits(4)).code, T.Code.INVALID_PACKET, "frame count beyond row data rejected")
+	var zero_players: PackedByteArray = canonical.duplicate()
+	zero_players[INPUT_PLAYERS_COUNT_OFFSET] = 0
+	context.equal(Codec.decode(zero_players, _limits(4)).code, T.Code.INVALID_PACKET, "zero players rejected")
+	var three_statuses: PackedByteArray = canonical.duplicate()
+	three_statuses[INPUT_STATUSES_COUNT_OFFSET] = 3
+	context.equal(Codec.decode(three_statuses, _limits(4)).code, T.Code.INVALID_PACKET, "statuses must name every roster slot")
+	var short_bytes: PackedByteArray = canonical.duplicate()
+	short_bytes.encode_u32(INPUT_BYTE_COUNT_OFFSET, 5)
+	context.equal(Codec.decode(short_bytes, _limits(4)).code, T.Code.INVALID_PACKET, "byte count must match row bytes")
+	var appended: PackedByteArray = canonical.duplicate()
+	appended.append(0)
+	context.equal(Codec.decode(appended, _limits(4)).code, T.Code.INVALID_PACKET, "trailing packet byte rejected")
+	var truncated_packet: PackedByteArray = canonical.slice(0, INPUT_BATCH_BYTES - 1)
+	context.equal(Codec.decode(truncated_packet, _limits(4)).code, T.Code.INVALID_PACKET, "truncated packet data rejected")
+	context.equal(Codec.decode(canonical, _limits(4, 1)).code, T.Code.INVALID_PACKET, "configured frame cap rejects two-frame packet")
+	context.equal(Codec.decode(canonical, _limits(2)).code, T.Code.INVALID_PACKET, "smaller player count rejects three named players")
+
+	var reject_sink: Sink = Sink.new()
+	var reject_endpoint: E = _ready(reject_sink, null, roster)
+	reject_endpoint.drain_outbox()
+	var wrong_roster: T.Message = _input(0, PackedByteArray([1, 2, 3, 4, 5, 6]), -1, PackedByteArray([0, 1, 2]), 4)
+	context.equal(reject_endpoint.receive(_encode(wrong_roster, 4), _id(2), 2), I.Code.INVALID_PACKET, "wrong roster rejected")
+	context.equal(reject_sink.frames, { }, "wrong roster never reaches the sink")
+	context.equal(reject_endpoint.drain_outbox().size(), 0, "wrong roster emits no ACK")
+	var missing_slot: T.Message = _input(0, PackedByteArray([1, 2, 3, 4]), -1, PackedByteArray([1, 2]), 4)
+	context.equal(reject_endpoint.receive(_encode(missing_slot, 4), _id(2), 3), I.Code.INVALID_PACKET, "missing remote slot rejected")
+	context.equal(reject_sink.frames, { }, "missing remote slot never reaches the sink")
+	context.equal(reject_endpoint.drain_outbox().size(), 0, "missing remote slot emits no ACK")
+	context.state(0, JSON.stringify(reject_endpoint.status()).to_utf8_buffer())

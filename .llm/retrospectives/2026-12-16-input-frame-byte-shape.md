@@ -1,0 +1,81 @@
+# Retrospective: 2026-12-16 input frame byte shape
+
+## Work Under Review
+
+- Scope: the internal pinned `InputBytes` frame byte-shape contract in
+  `src/network/protocol/input_bytes.rs`. Adds the
+  `tests/unit/test_input_endpoint.gd::input_batch_shape` case, registers the
+  case in the ownership inventory, adds the `input-frame-byte-shape` ledger
+  scope, documents the local fixed-width wire in the inventory and
+  `docs/input-exchange.md`, and records one transport knowledge row. This is a
+  test-only audit with no production change.
+- Trigger: the #44 queue named the pending input byte-shape family after #775.
+- Evidence base: pinned file SHA-256
+  `a0560e47e27f97cd6ccda1b54f662b36422eccab85fa4e58182c288a196ec1af`,
+  17 production mutants in `progress/session-776-mutants.log`, focused runs at
+  54 assertions per repeat on both pins, `make gate`, `make test-reference`,
+  both-pin coverage at seed 1701.
+
+## Findings
+
+| # | Finding | Type | Evidence |
+| --- | --- | --- | --- |
+| 1 | Pinned `InputBytes` concatenates one serialized `Config::Input` per present player in ascending `PlayerHandle` order. `try_from_inputs` measures the default length once, rejects zero and per-player width mismatches, records the first non-NULL frame and warns on frame disagreement; `try_to_player_inputs_exact` is all-or-nothing with zero, divisibility, range, trailing-byte and decode errors. `zeroed` has structured overflow and allocation errors. | fact | Pinned `input_bytes.rs` lines 68, 103, 121, 161, 198 and 323. |
+| 2 | Upstream inline tests cover construction, ordering, partial maps, variable-width rejection, padded slices, length bombs, overflow, clone independence, null/max frames and large counts. Kani adds frame/bytes preservation, clone independence, slice bounds, divisibility, zero players, first non-null selection, null detection, empty input and extreme frames. The Kani module is a harness proof, not executed runtime evidence. | fact | Pinned `input_bytes.rs` tests and lines 1263-1718. |
+| 3 | The local wire is fixed-width: `_read_input` requires `byte_count == frame_count * players.size() * limits.input_width`, bounded players and frames, and exactly `limits.player_count` statuses. `body_size` rechecks aggregate length, strictly increasing in-range players, start-frame overflow and a nullable ack. `input_endpoint.gd::_receive_frames` requires the exact remote roster, slices at `remote_slots * input_width`, rejects whole-packet conflicts and stages only contiguous rows. | fact | `protocol_codec.gd:292-318`; `protocol_validation.gd:74-93`; `input_endpoint.gd:477-562`. |
+| 4 | The local representation is a reviewed divergence: raw fixed-width rows replace RLE/variable per-player encoding; the exact aggregate check replaces per-player trailing-byte checks; frame metadata is `start_frame + index`, not `InputBytes.frame`; zero-player decode is not representable under local limits; and there is no partial-result API. Ascending ordering, exact partitioning, whole-batch rejection and bounded lengths are preserved. | fact | Ledger scope `input-frame-byte-shape`; `docs/reference/INVENTORY.md#scoped-input-frame-byte-shape-audit`. |
+| 5 | A malformed wire shape cannot be produced through the encoder, so a decoder audit must patch a canonical packet. Asserting the 97-byte size and named offsets makes layout drift fail at the layout assertion instead of a later decode symptom. | technique | `input_batch_shape` canonical packet; `INPUT_*_OFFSET` constants. |
+| 6 | The remote roster equality is checked twice in the endpoint: once in `receive` before state work and again in `_receive_frames`. A mutant that changed only one occurrence survived the patch; the recorded mutant changes both comparisons. | technique | `input_endpoint.gd:191,478`; `progress/session-776-mutants.log`. |
+| 7 | The pinned zero-player `ZeroPlayers` path has no local assertion because local limits require at least two players; the divergence is recorded in the ledger rather than simulated. | limit | `protocol_validation.gd:14`; ledger rationale. |
+
+## Actions Taken
+
+| # | Action | Where it landed | Verified by |
+| --- | --- | --- | --- |
+| 1 | Add `input_batch_shape`: canonical 97-byte packet and offsets, exact three-byte sink rows, ACK 1, progress transition, caller mutation isolation, duplicate idempotence, conflict rejection, encoder shape rejection, nine decoder rejections, and endpoint roster/slot rejection without a sink call or ACK. | `tests/unit/test_input_endpoint.gd` | 54 assertions per repeat, two fresh processes per command, two commands per pin; 17 named production mutants fail. |
+| 2 | Register the case in the ownership inventory expectation. | `scripts/reference/ownership_probes.py` | `make suite-inventory`; `make test-reference`. |
+| 3 | Record the pinned and local byte-shape mapping as a covered, supported scope with exact markers and review evidence. | `docs/reference/parity-ledger.json` | `python3 scripts/reference/inventory.py`; `make test-reference`. |
+| 4 | Document the fixed-width rows, exact aggregate check, all-or-nothing decode, roster equality, per-frame slicing and reviewed divergence. | `docs/input-exchange.md`, `docs/reference/INVENTORY.md` | `make lint-source`; `make gate`. |
+| 5 | Record the canonical-packet patch technique. | `.llm/knowledge/transport-tooling.md` | `make lint-llm`; `make test-llm` (parent Gate). |
+
+## Prune Ledger
+
+- Fixed at source: the input wire shape now has one canonical layout record,
+  named offsets and a scoped ledger decision instead of an unstated
+  fixed-width assumption.
+- Added: one test case, one ledger scope, one inventory section, one input
+  exchange subsection, one knowledge row and this retrospective.
+- Considered but out of scope: the upstream RLE decoded-byte budget and the
+  `src/network/protocol/mod.rs` input admission path. Neither is claimed by
+  this scope, and both remain pending B2 work.
+- Verify-on-touch: focused `input_batch_shape` on both pins, `make gate`,
+  `make test-reference`, `make lint-source`, `python3
+  scripts/reference/inventory.py`, and the both-pin coverage recipe.
+
+## Review
+
+- This subagent slice has no separate adversarial review agent; the parent
+  session owns final review. Self-review checked every required assertion
+  against the spec, confirmed the two duplicated roster checks, and re-ran the
+  full mutant set after adding the conflict case.
+- The first roster mutant patch failed because the comparison occurs twice;
+  the final recorded mutant changes both comparisons and fails the canonical
+  acceptance assertions.
+- The zero-player pinned difference is recorded only in the ledger and this
+  retrospective; no local assertion invents a state the local limits forbid.
+
+## Outcome
+
+- State: findings-acted.
+- Focused result: `input_batch_shape` passes 54 assertions per repeat in two
+  fresh processes, run twice per pin at seed 1701.
+- Mutation result: 17 targeted production mutants across `_read_input`, the
+  `body_size` `INPUT` branch and `_receive_frames`; all 17 fail named
+  `input_batch_shape` assertions and none survives.
+- Coverage: both-pin bundles and verifier lines are recorded in the session
+  record after the clean-head run. The scope adds one supported identity.
+- Limits: the pinned RLE decoded-byte budget and the `mod.rs` input admission
+  path remain pending. This scope covers the internal `InputBytes` byte shape
+  and the local fixed-width wire only.
+- Next narrow candidate: the remaining B2 semantic audit under #13, starting
+  with the `src/network/protocol/mod.rs` input and ACK admission surfaces.

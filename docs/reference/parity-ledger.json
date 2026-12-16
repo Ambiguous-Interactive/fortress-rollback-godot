@@ -2518,7 +2518,31 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
-      "status": "pending"
+      "status": "pending",
+      "scopes": {
+        "input-frame-byte-shape": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_input_endpoint.gd::input_batch_shape"
+          ],
+          "rationale": "Pinned InputBytes { frame: Frame, bytes: Vec<u8> } is internal and concatenates one serialized Config::Input per present player in ascending PlayerHandle order; InputSource implementations expose lookup and InputBytes owns the walk. try_from_inputs measures the default serialized input length once, rejects zero length, requires every present player's encoded length to equal it with InternalErrorKind::InputEncodeLengthMismatch, records the first non-NULL input frame, warns but continues when present players disagree on the frame, and produces no partial bytes on failure. try_to_player_inputs_exact is all-or-nothing: ZeroPlayers for zero, ByteLengthNotDivisible when the length is not divisible, checked per-player ranges with PlayerByteRangeOutOfBounds, one bounded decode per slice that must consume the whole slice with PlayerDecodeTrailingBytes, and PlayerDecodeFailed otherwise. The legacy test-only to_player_inputs logs and returns a partial vector and is not the contract. zeroed allocates default_size * num_players zero bytes with Frame::NULL, returns empty bytes for zero players and reports overflow and allocation failures as structured errors. Inline upstream tests cover zeroed sizes and zero players, from_inputs single, multiple, empty, partial and first non-null frame, map/slot ordering equivalence and pre-reserve, variable-width per-player rejection, padded slices in both conversion APIs, allocating length-bomb rejection, byte-range arithmetic overflow, clone independence, null and maximum frames, large player count, maximum input, order preservation and complex roundtrip. Kani proves frame and bytes preservation, clone independence, slice bounds, divisibility, zero players, non-divisible rejection, first non-null selection, null detection, empty input and extreme frames; these are harness proofs, not executed runtime receipts. The GDScript wire uses one fixed-width record of limits.input_width bytes per remote slot and concatenates present slots for each frame. protocol_codec.gd::_read_input requires byte_count == frame_count * players.size() * limits.input_width, players 1..limits.player_count, frame_count 1..limits.max_input_frames and statuses count exactly limits.player_count. protocol_validation.gd::body_size for INPUT rechecks the aggregate data length, strictly increasing in-range players, start_frame + frame_count - 1 <= 2147483647 and a nullable ack frame. input_endpoint.gd::_receive_frames requires message.players == the exact remote roster, slices each frame at remote_slots * input_width, rejects whole-packet conflicts, stages only contiguous new frames, bounds retained history and emits one cumulative ACK per decodable packet. Reviewed divergence: local rows are raw fixed-width bytes instead of the pinned RLE or variable per-player encoding; the aggregate exact-length check replaces per-player trailing-byte checks; frame metadata comes from start_frame + index instead of InputBytes.frame; zero-player decode is not representable because local limits require at least two players; and there is no partial-result decode API. The preserved obligations are ascending per-player ordering, exact row partitioning, whole-batch rejection and bounded lengths. This scope does not claim the RLE decoded-byte budget or the src/network/protocol/mod.rs input admission path. The input_batch_shape case pins the canonical 97-byte packet layout and offsets, exact three-byte sink rows and cumulative ACK, caller mutation isolation, encoder shape rejection, decoder rejection for each malformed field, roster mismatch rejection without a sink call or ACK, duplicate idempotence and whole-packet conflict rejection.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-input-frame-byte-shape-audit",
+            "reviewer": "DeepSeek V4.1 Flash",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            68,
+            103,
+            121,
+            161,
+            198,
+            323
+          ],
+          "source_sha256": "a0560e47e27f97cd6ccda1b54f662b36422eccab85fa4e58182c288a196ec1af",
+          "status": "covered"
+        }
+      }
     },
     "fortress:src/network/protocol/mod.rs": {
       "applicability": "unknown",
