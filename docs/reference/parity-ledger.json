@@ -2423,6 +2423,30 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "handshake-trace-recorder-bounds": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_handshake.gd::trace_bounds"
+          ],
+          "rationale": "Pinned upstream uses an opt-in trace-validation recorder that reserves its full logical capacity at activation, accepts capacity 1 through 64 in the session builder, rejects zero capacity and activation outside Initializing, records an Activated event followed by fixed-size post-transition snapshots, ignores packets rejected before dispatch, accepts exactly capacity records, latches terminal overflow and drops the first subsequent record attempt, returns HandshakeTraceOverflow { capacity, recorded } when overflowed, and preserves the recorder across hot-join rearm. The GDScript endpoint always records its own transition schema with no activation event. Options.max_transitions defaults to 1024 and validates 2 through 4096; configure copies it, and begin emits begin_synchronization and send_request as its first two records. A plan that would exceed the transition bound returns BACKPRESSURE atomically, preserving state, outbox, events and existing transitions; drain_transitions returns owned deep copies and empties the queue so the same operation can be retried. A due timeout diagnostic can still commit alone, with its one transition and event, when one record slot remains after a refused retry, and the next refused poll does not duplicate it. Rejected pre-dispatch packets record nothing. Fixed-membership GDScript endpoints have no hot-join rearm path. The trace_bounds case pins capacity validation, copied options, exact post-transition snapshot dictionaries and order for begin, initial send, final reply and a non-empty mismatch reply, nested mismatch snapshot detachment from live state and drain-copy ownership after mutation, exact fill, one-record and multi-record overflow refusal, queue preservation, recovery after drain, timeout-only commit under transition and pending-token pressure, no duplicate timeout on the next refused poll, and pre-dispatch silence.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#raw-handshake-trace-recorder-bounds",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            117,
+            140,
+            149,
+            156,
+            168,
+            179
+          ],
+          "source_sha256": "b76c8ebbdc6e676907f294c4a16830f46133f6f6c71e0756655bb7dfd677df45",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/network/protocol/input_bytes.rs": {
@@ -2541,6 +2565,27 @@
           ],
           "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
           "status": "covered"
+        },
+        "handshake-retry-warning-thresholds": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_handshake.gd::warnings"
+          ],
+          "rationale": "Pinned send_sync_request increments sync_requests_sent with u32 saturation while the handshake has not failed. It emits one telemetry warning strictly after sync_retry_warning_threshold (default 10; competitive 10, high-latency 20, debug 5) and another when whole elapsed milliseconds from synchronize exceed sync_duration_warning_ms (default 3000; presets 2000, 10000, 1000). Elapsed time uses as_millis flooring, so 3,000,001 us still floors to 3000 ms and the first default crossing is at 3,001,000 us. Both configuration values reject zero, and both checks run only when a request is queued through report_violation! telemetry without changing handshake state, packets, events or timers. The GDScript endpoint intentionally exposes no warning thresholds or violation observer and emits no warning events or status fields. The warnings case asserts the nine script properties on Options and thirteen keys on status, drives ordinary retries past the count default and through 7,999,999, 8,000,000, 8,000,001 and 8,001,000 us from a nonzero begin with only send_request records and packets and no warning event, timeout or elapsed diagnostic, saturates requests_sent at 4294967295, and checks progress preserves the saturated total. The saturating counter, option/status shape and telemetry-free protocol outcome are the reviewed local divergence.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#raw-handshake-retry-warning-thresholds",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            2349,
+            9150,
+            9161,
+            9172,
+            9183
+          ],
+          "source_sha256": "0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49",
+          "status": "intentional-divergence"
         },
         "idle-control-timers": {
           "applicability": "supported",

@@ -134,6 +134,32 @@ diagnostic queues still apply backpressure. Invalid callback tokens leave state
 unchanged. Timeout remains diagnostic-only at this expert boundary; the online
 example uses it to stop and require a fresh room.
 
+Upstream `ProtocolConfig` has one-shot warning thresholds of 10 sync requests
+and 3000 ms by default (competitive 10/2000, high-latency 20/10000, debug
+5/1000). A request warning fires strictly after the configured count when a
+request is queued, and a duration warning fires when whole elapsed milliseconds
+from `begin` exceed the threshold (`elapsed_ms > sync_duration_warning_ms`);
+microseconds floor to milliseconds, so 3,000,001 us is still 3000 ms and the
+first duration warning at the default is 3,001,000 us. Both use telemetry
+(`report_violation!`) and never change state, packets or events. The Godot
+endpoint has no warning thresholds or violation/logging channel. It keeps the
+same saturating request-count behavior and keeps retrying past both pinned
+defaults without emitting warning events. Retry timing, refresh and suppression
+remain governed by the timer contract above.
+
+The upstream opt-in `trace-validation` recorder rejects zero capacity (the
+session builder admits 1–64), reserves its complete capacity at activation
+before the activation record, appends post-transition snapshots, and accepts
+exactly `capacity` records. The first subsequent record attempt latches
+terminal overflow and is dropped; reading the trace then returns
+`HandshakeTraceOverflow { capacity, recorded }`. The Godot endpoint always
+records its bounded diagnostic transitions without an activation event. `max_transitions` defaults to 1024 and accepts 2–4096; `begin`
+needs two records (`begin_synchronization` and `send_request`). A would-be
+overflow returns `BACKPRESSURE` and preserves state, outbox, events and existing
+transitions; draining transitions lets the caller retry the same operation. A
+due timeout diagnostic can still commit alone when one transition slot remains
+after a refused retry. Rejected pre-dispatch packets record nothing.
+
 Transition records use `action`, `token`, `disposition`, `state`, `remaining`,
 `outstanding_request_count`, `remote_connection`, `timeout_sent`, `mismatch` and
 `elapsed_ms`. Empty connection strings mean unbound. Actions are
@@ -153,12 +179,14 @@ make test-focus SUITE=res://tests/unit/test_handshake.gd
 
 It covers successful roundtrips, live-token collisions, duplicates, unknown
 mismatch replies, retry and timeout boundaries with same-poll ordering, disabled
-and zero timeouts, send-clock refresh and suppression, every configuration field
-and precedence position, oriented mismatch values, delay independence and budget
-boundaries, explicit time boundaries, timeout recovery, wrong
+and zero timeouts, send-clock refresh and suppression, warning threshold
+crossings without telemetry, saturating request counts, every configuration
+field and precedence position, oriented mismatch values, delay independence and
+budget boundaries, explicit time boundaries, timeout recovery, wrong
 transport/header/session/era identities, queue bounds, live-token capacity,
-consumed-token configuration minima, queue preservation across refusals, and
-mutation of configuration, options, tokens and returned status.
+consumed-token configuration minima, transition recorder capacity with exact
+post-transition snapshots and atomic overflow, queue preservation across
+refusals, and mutation of configuration, options, tokens and returned status.
 
 Pinned Rust sessions default to a 20-second synchronization timeout.
 Set `SyncConfig.sync_timeout` to `None` to disable the timeout. A poll strictly
@@ -172,4 +200,7 @@ transition scope and each format's fields.
 [Running and synchronization timers](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L1665-L1702),
 [packet queue clock](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2439-L2483),
 [request and reply processing](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2640-L2804),
+[warning thresholds](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2349-L2386),
+[trace activation](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L1293-L1315),
+[trace recorder](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/handshake_trace.rs#L149-L187),
 [configuration defaults](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/config.rs#L158-L168).
