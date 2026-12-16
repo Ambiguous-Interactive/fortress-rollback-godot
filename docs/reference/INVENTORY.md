@@ -571,9 +571,10 @@ whole-batch rejection and bounded lengths are preserved. This scope does not cla
 the RLE decoded-byte budget or the `src/network/protocol/mod.rs` input admission path.
 
 [`input_batch_shape`](../../tests/unit/test_input_endpoint.gd) pins a canonical
-97-byte two-frame packet and named field offsets (header 44; body length 40, start
-44, ack 48, frame_count 52, players count 54, players 55..57, statuses count 58,
-statuses 59..86, byte_count 87, data 91..96). It checks the exact 28-byte status
+97-byte two-frame packet and named field offsets (header 44; body-length offset 40,
+start offset 44, ack offset 48, frame_count offset 52, players count offset 54,
+players 55..57, statuses count offset 58, statuses 59..86, byte_count offset 87,
+data 91..96). It checks the exact 28-byte status
 region with last_frame values -1, 7, 2147483647 and 0 plus their decoded count,
 last_frame, disconnected and epoch fields, exact three-byte sink rows and cumulative
 ACK 1, real caller mutation isolation (a mutable packet copy is zeroed after receipt
@@ -586,9 +587,11 @@ statuses, a short byte count, an appended packet whose header body length is 54,
 96-byte truncated packet whose header body length is 52, an ack frame of -2, a
 status flag of 2, a first status last_frame of -2, `max_input_frames=1`, and
 `player_count=2` with three named players. `_read_input` and `body_size` duplicate
-the zero-frame and zero-player lower bounds, so a single-file lower-bound mutant is
-still rejected by the other layer; these structurally consistent packets exercise
-both layers. A wrong roster and a missing remote slot return `INVALID_PACKET` without
+the zero-frame and zero-player lower bounds; `_read_input` rejects first on the
+unmutated path, and a single-file lower-bound mutant is still rejected by the other
+layer. The structurally consistent packets exercise the intended guards without an
+incidental arithmetic mismatch. A wrong roster and a missing remote slot return
+`INVALID_PACKET` without
 a sink call or ACK; a duplicate batch is idempotent; a conflicting batch rejects the
 whole packet and leaves a pending local frame and its piggyback ACK untouched. The
 case passes 79 assertions per repeat in two fresh processes on both pins:

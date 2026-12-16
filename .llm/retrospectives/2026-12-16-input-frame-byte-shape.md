@@ -74,8 +74,13 @@
   the uncommitted plan is discarded; the case still pins the API contract that
   no ACK is emitted and pending state is unchanged.
 - Single-file lower-bound mutants for zero frame count or zero players survive
-  because `_read_input` and `body_size` both enforce the bound; the structurally
-  consistent packets exercise both layers and the record explains the layering.
+  because `_read_input` and `body_size` both enforce the bound; `_read_input` rejects
+  first on the unmutated path and the structurally consistent packets exercise the
+  intended guards without an incidental arithmetic mismatch.
+- Fix-delta re-review on `cbee392b` returned Approve: all nine findings are
+  addressed and no blocking defect was found. Two advisory wording notes
+  (body-length offset and lower-bound layering) were applied in a final docs-only
+  commit.
 - The zero-player pinned difference is recorded only in the ledger and this
   retrospective; no local assertion invents a state the local limits forbid.
 
@@ -95,8 +100,9 @@
   stays at 83/83 supported identities. Each native receipt records
   `input_batch_shape` at 79 assertions in both fresh-process repeats.
   `coverage.py --release` exited 1 on both pins with `incomplete semantic
-  audit blocks release coverage certification`. The documentation commit that
-  records these hashes changes only this retrospective.
+  audit blocks release coverage certification`. Documentation commits after the
+  coverage run change only `docs/reference/INVENTORY.md` and this retrospective;
+  the ledger and test are unchanged.
 - Limits: the pinned RLE decoded-byte budget and the `mod.rs` input admission
   path remain pending. This scope covers the internal `InputBytes` byte shape
   and the local fixed-width wire only.
