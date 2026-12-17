@@ -672,18 +672,22 @@ per-player serialization decode failure. Frame overflow is rejected by
 `protocol_validation.gd::body_size` before endpoint admission. Conflict
 rejection refuses the whole packet and preserves ACK and gossip; connected
 gossip is monotone maximum, and disconnected or epoch statuses remain
-unsupported. Capacity or sink refusals preserve pending output and the piggyback
-ACK.
+unsupported. A non-lifecycle capacity refusal returns `BACKPRESSURE` and
+preserves pending output and the piggyback ACK for retry after drain; a
+lifecycle event-capacity overflow records `event_capacity_exceeded` and
+terminates the endpoint, so draining cannot resume it. A sink refusal also
+terminates the endpoint and preserves pending output and the unapplied
+piggyback ACK.
 
 [`input_ack_admission`](../../tests/unit/test_input_endpoint.gd) drives three
 pending local frames through standalone NULL, malformed (-2 wire), future,
 inclusive, stale and no-pending ACKs. It applies piggyback ACKs on valid,
 duplicate, too-large-gap and missing-reference inputs with fresh, lower and
 higher gossip, and rejects a conflicting retained row while preserving fresh
-connected gossip, pending output and the ACK floor. It proves capacity refusal
-reserves no sink call or ACK, sink refusal keeps only the accepted prefix with
-no ACK or piggyback consumption, and an ACK for an unsent frame is ignored
-until a retry transmits the row. It admits the maximum valid single-frame
+connected gossip, pending output and the ACK floor. It proves a non-lifecycle
+capacity refusal reserves no sink call or ACK, sink refusal keeps only the
+accepted prefix with no ACK or piggyback consumption, and an ACK for an unsent
+frame is ignored until a retry transmits the row. It admits the maximum valid single-frame
 start frame as a gap. Seven malformed admissions (disconnected and epoch
 statuses, wrong status count, NULL, negative and overflowing start frames, and
 an invalid status frame) each preserve state, pending output, ACK floor, sink

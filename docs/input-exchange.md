@@ -202,7 +202,7 @@ rejects disconnected or nonzero-epoch statuses with `UNSUPPORTED_KIND`. It
 processes gameplay only while running; a synchronizing endpoint without a
 mismatch validates and discards an unordered gameplay packet with `OK`, and
 other non-running states return `WRONG_STATE`.
-[`_receive_frames`](../../addons/fortress_rollback/protocol/input_endpoint.gd)
+[`_receive_frames`](../addons/fortress_rollback/protocol/input_endpoint.gd)
 rejects a differing retained row with `CONFLICT` before merging gossip or
 applying its ACK. It stages consecutive new frames, re-ACKs the retained
 high-water on a too-large gap, and clears staging on a missing mid-stream
@@ -231,18 +231,22 @@ Reviewed differences:
   `protocol_validation.gd::body_size` before endpoint admission. Conflict
   rejection rejects the whole packet and preserves ACK and gossip; connected
   gossip is monotone maximum, and disconnected or epoch statuses remain
-  unsupported. Capacity or sink refusals preserve pending output and the
+  unsupported. A non-lifecycle capacity refusal returns `BACKPRESSURE` and
+  preserves pending output and the piggyback ACK for retry after drain; a
+  lifecycle event-capacity overflow records `event_capacity_exceeded` and
+  terminates the endpoint, so draining cannot resume it. A sink refusal also
+  terminates the endpoint and preserves pending output and the unapplied
   piggyback ACK.
 
-The [`input_ack_admission` case](../../tests/unit/test_input_endpoint.gd) opens
+The [`input_ack_admission` case](../tests/unit/test_input_endpoint.gd) opens
 with three pending local frames and drives standalone NULL, malformed (-2 wire),
 future, inclusive, stale and no-pending ACKs. It then applies piggyback ACKs on
 valid, duplicate, too-large-gap and missing-reference inputs with fresh, lower
 and higher gossip, and rejects a conflicting retained row while preserving
-fresh connected gossip, pending output and the ACK floor. Next it proves
-capacity refusal reserves no sink call or ACK, sink refusal keeps only the
-accepted prefix with no ACK or piggyback consumption, and an ACK for an unsent
-frame is ignored until a retry transmits the row. It admits the maximum valid
+fresh connected gossip, pending output and the ACK floor. Next it proves a
+non-lifecycle capacity refusal reserves no sink call or ACK, sink refusal keeps
+only the accepted prefix with no ACK or piggyback consumption, and an ACK for
+an unsent frame is ignored until a retry transmits the row. It admits the maximum valid
 single-frame start frame as a gap and proves seven malformed admissions
 (disconnected and epoch statuses, wrong status count, NULL, negative and
 overflowing start frames, and an invalid status frame) preserve state, pending
