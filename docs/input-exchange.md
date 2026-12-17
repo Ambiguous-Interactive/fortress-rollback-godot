@@ -171,3 +171,97 @@ frontier, input event and cumulative ACK. Godot adds a re-ACK on the dropped
 gap to help recover the missing frame. [Archived seeds](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/proptest-regressions/network/protocol/mod.txt#L7-L8),
 [refusal property](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L12358-L12433),
 [acceptance property](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L12434-L12506).
+
+### Input and ACK admission
+
+The pinned [ACK classifier](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L1812-L1868)
+ignores a NULL ACK, an invalid negative ACK, an ACK at or below the last
+acknowledged frame when that floor exists, an ACK with no pending output, and
+an ACK above the newest pending frame. Otherwise [`apply_ack_frame`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L1870-L1902)
+removes every pending frame through the ACK and updates the released row to the
+last removed frame. The pinned [input handler](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2929-L3161)
+classifies its piggybacked ACK once before admission, rejects a wrong status
+count or invalid start frame before changing state, merges connection-status
+gossip before the gap check, and rejects a too-large gap without staging input
+or applying its piggyback ACK. A missing decode reference, such as a stale
+retransmission whose reference row was pruned, still applies the piggyback ACK
+and re-ACKs the contiguous high-water. Successful decode applies the ACK only
+after the whole batch validates, stages each new frame, emits one event per
+player row and sends the cumulative ACK. A decode or frame-overflow failure
+rejects the whole batch without applying its ACK, while gossip already merged
+stays applied. A standalone [ACK handler](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L3163-L3166)
+applies the same classification and release rule. Connected status gossip is
+monotone maximum; disconnected gossip converges downward toward the minimum
+freeze frame.
+
+The GDScript byte endpoint decodes the whole packet before changing any state.
+A malformed frame, wrong status count, invalid ACK or status frame, negative
+start, overflowing start plus frame count, or wrong player list returns
+`INVALID_PACKET`. `receive` requires the exact remote player roster and
+rejects disconnected or nonzero-epoch statuses with `UNSUPPORTED_KIND`. It
+processes gameplay only while running; a synchronizing endpoint without a
+mismatch validates and discards an unordered gameplay packet with `OK`, and
+other non-running states return `WRONG_STATE`.
+[`_receive_frames`](../addons/fortress_rollback/protocol/input_endpoint.gd)
+rejects a differing retained row with `CONFLICT` before merging gossip or
+applying its ACK. It stages consecutive new frames, re-ACKs the retained
+high-water on a too-large gap, and clears staging on a missing mid-stream
+reference while applying its piggyback ACK and re-ACKing the high-water. Status
+gossip merges the maximum `last_frame` for connected slots only. Accepted
+inputs queue one cumulative ACK and record one `receive_input` transition with
+a `gap`, `reference`, `duplicate` or `progress` disposition. ACK admission
+ignores NULL, stale and future frames; it removes every pending frame through
+and including a sent ACK frame and stores the last released row.
+
+Reviewed differences:
+
+- The local future-ACK boundary is the highest actually transmitted frame
+  (`last_sent_frame`), not the newest queued frame (`pending_output.back()` in
+  the pinned classifier). An ACK for a retained but unsent frame is ignored
+  locally until a retry transmits it.
+- The local endpoint queues a cumulative re-ACK on a too-large gap; the pinned
+  handler returns without queuing one.
+- The pinned classifier handles any `Frame` value and logs a warning for an
+  invalid one. The local wire decoder rejects an invalid ACK frame with
+  `INVALID_PACKET` before `_ack` runs. The local endpoint has no test-only ACK
+  classification counter or violation observer; one exact `receive_input`
+  transition and one cumulative ACK expose the accepted path.
+- Local raw fixed-width rows have no RLE/delta decode, decoded-byte budget or
+  per-player serialization decode failure. Frame overflow is rejected by
+  `protocol_validation.gd::body_size` before endpoint admission. Conflict
+  rejection rejects the whole packet and preserves ACK and gossip; connected
+  gossip is monotone maximum, and disconnected or epoch statuses remain
+  unsupported. A non-lifecycle capacity refusal returns `BACKPRESSURE` and
+  preserves pending output and the piggyback ACK for retry after drain; a
+  lifecycle event-capacity overflow records `event_capacity_exceeded` and
+  terminates the endpoint, so draining cannot resume it. A sink refusal also
+  terminates the endpoint and preserves pending output and the unapplied
+  piggyback ACK.
+
+The [`input_ack_admission` case](../tests/unit/test_input_endpoint.gd) opens
+with three pending local frames and drives standalone NULL, malformed (-2 wire),
+future, inclusive, stale and no-pending ACKs. It then applies piggyback ACKs on
+valid, duplicate, too-large-gap and missing-reference inputs with fresh, lower
+and higher gossip, and rejects a conflicting retained row while preserving
+fresh connected gossip, pending output and the ACK floor. Next it proves a
+non-lifecycle capacity refusal reserves no sink call or ACK, sink refusal keeps
+only the accepted prefix with no ACK or piggyback consumption, and an ACK for
+an unsent frame is ignored until a retry transmits the row. It admits the maximum valid
+single-frame start frame as a gap and proves seven malformed admissions
+(disconnected and epoch statuses, wrong status count, NULL, negative and
+overflowing start frames, and an invalid status frame) preserve state, pending
+output, ACK floor, sink and queues. The case passes 236 assertions per repeat
+in two fresh processes on both pins:
+
+```sh
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.3/Godot_v4.3-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_input_endpoint.gd --filter input_ack_admission --jobs 1
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.7.2/Godot_v4.7.2-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_input_endpoint.gd --filter input_ack_admission --jobs 1
+```
+
+Both pins printed `{"passed": true}`. Twenty-six targeted production mutants
+across `_ack`, `_receive_frames`, `receive`, `_status_code`, `_capacity` and
+`protocol_validation.gd` each fail named assertions; the record is
+machine-local. The [coverage certification](reference/README.md#coverage-certification)
+recipe already includes this suite on both pins.

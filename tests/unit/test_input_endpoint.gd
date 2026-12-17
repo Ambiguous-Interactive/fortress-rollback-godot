@@ -20,6 +20,9 @@ const INPUT_BYTE_COUNT_OFFSET: int = 87
 const INPUT_DATA_OFFSET: int = 91
 const INPUT_BATCH_BYTES: int = 97
 const INPUT_ZERO_PLAYER_BYTE_COUNT_OFFSET: int = 84
+const INPUT_ACK_BODY_OFFSET: int = 44
+const SINGLE_PLAYER_STATUSES_COUNT_OFFSET: int = 56
+const SINGLE_PLAYER_FIRST_STATUS_LAST_FRAME_OFFSET: int = 58
 
 
 class Sink:
@@ -62,6 +65,7 @@ func cases() -> PackedStringArray:
 			"status_nudge",
 			"status_nudge_transitions",
 			"input_batch_shape",
+			"input_ack_admission",
 		]
 	)
 
@@ -92,6 +96,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_status_nudge_transitions(context)
 		"input_batch_shape":
 			_input_batch_shape(context)
+		"input_ack_admission":
+			_input_ack_admission(context)
 	context.finish()
 
 
@@ -788,3 +794,397 @@ func _input_batch_shape(context: RefCounted) -> void:
 	context.equal(reject_sink.frames, { }, "missing remote slot never reaches the sink")
 	context.equal(reject_endpoint.drain_outbox().size(), 0, "missing remote slot emits no ACK")
 	context.state(0, JSON.stringify(reject_endpoint.status()).to_utf8_buffer())
+
+
+# Value: protects=input packet and ACK admission gates; fails_when=invalid packets consume ACKs or unsent ACKs drain input; why_new=input_batch_shape covers bytes; seam=none
+func _input_ack_admission(context: RefCounted) -> void:
+	var sink: Sink = Sink.new()
+	var endpoint: E = _ready(sink)
+	for frame: int in range(3):
+		context.equal(endpoint.submit(frame, PackedByteArray([10 + frame]), _statuses(), 2 + frame), I.Code.OK, "standalone fixture retains local frame")
+		endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	context.equal(endpoint.status().pending.keys(), [0, 1, 2], "three unacknowledged local frames")
+	context.equal(endpoint.status().last_acked_frame, -1, "no local ACK floor before ACK")
+	context.equal(endpoint.status().last_acked_input, PackedByteArray(), "no acknowledged input before ACK")
+	context.equal(endpoint.receive(_ack_packet(-1), _id(2), 5), I.Code.OK, "NULL ACK is admitted and ignored")
+	context.equal(endpoint.status().pending.keys(), [0, 1, 2], "NULL ACK preserves pending output")
+	context.equal(endpoint.status().last_acked_frame, -1, "NULL ACK preserves ACK floor")
+	context.equal(endpoint.status().last_acked_input, PackedByteArray(), "NULL ACK stores no acknowledged input")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "receive_ack", "disposition": "ignored", "last_received_frame": -1, "last_acked_frame": -1, "pending_frames": 3 }],
+		"NULL ACK records one ignored transition",
+	)
+	context.equal(endpoint.drain_outbox(), [], "standalone ACK emits no reply packet")
+	context.equal(endpoint.drain_events(), [], "standalone ACK emits no event")
+
+	var malformed: T.Message = _local(2)
+	malformed.kind = T.Kind.INPUT_ACK
+	malformed.ack_frame = -2
+	context.equal(_encode_code(malformed), T.Code.INVALID_MESSAGE, "encoder refuses invalid ACK frame")
+	var before: Dictionary = endpoint.status()
+	var invalid_ack: PackedByteArray = _ack_packet(0)
+	invalid_ack.encode_u32(INPUT_ACK_BODY_OFFSET, 0xFFFFFFFE)
+	context.equal(endpoint.receive(invalid_ack, _id(2), 6), I.Code.INVALID_PACKET, "decoder rejects invalid standalone ACK frame")
+	context.equal(endpoint.status(), before, "malformed ACK leaves every field unchanged")
+	context.equal(endpoint.drain_outbox(), [], "malformed ACK emits no packet")
+	context.equal(endpoint.drain_events(), [], "malformed ACK emits no event")
+	context.equal(endpoint.drain_transitions(), [], "malformed ACK records no transition")
+
+	context.equal(endpoint.receive(_ack_packet(3), _id(2), 7), I.Code.OK, "future standalone ACK is ignored")
+	context.equal(endpoint.status().pending.keys(), [0, 1, 2], "future standalone ACK preserves pending output")
+	context.equal(endpoint.status().last_acked_frame, -1, "future standalone ACK preserves ACK floor")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "receive_ack", "disposition": "ignored", "last_received_frame": -1, "last_acked_frame": -1, "pending_frames": 3 }],
+		"future ACK records ignored transition",
+	)
+	context.equal(endpoint.receive(_ack_packet(1), _id(2), 8), I.Code.OK, "inclusive standalone ACK is admitted")
+	context.equal(endpoint.status().pending.keys(), [2], "inclusive ACK removes every frame through its frame")
+	context.equal(endpoint.status().last_acked_frame, 1, "inclusive ACK advances ACK floor")
+	context.equal(endpoint.status().last_acked_input, PackedByteArray([11]), "inclusive ACK retains the last released row")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "receive_ack", "disposition": "applied", "last_received_frame": -1, "last_acked_frame": 1, "pending_frames": 1 }],
+		"inclusive ACK records applied transition",
+	)
+	context.equal(endpoint.drain_outbox(), [], "applied standalone ACK emits no packet")
+	context.equal(endpoint.drain_events(), [], "applied standalone ACK emits no event")
+	for ack_frame: int in [1, 0, 3]:
+		var stamp: int = 9
+		if ack_frame != 1:
+			stamp = 10 if ack_frame == 0 else 12
+		context.equal(endpoint.receive(_ack_packet(ack_frame), _id(2), stamp), I.Code.OK, "stale or future ACK after application is ignored")
+		context.equal(endpoint.status().pending.keys(), [2], "stale or future ACK preserves the remaining row")
+		context.equal(endpoint.status().last_acked_frame, 1, "stale or future ACK cannot move the floor")
+		context.equal(endpoint.status().last_acked_input, PackedByteArray([11]), "stale or future ACK cannot replace released input")
+		context.equal(
+			endpoint.drain_transitions(),
+			[{ "action": "receive_ack", "disposition": "ignored", "last_received_frame": -1, "last_acked_frame": 1, "pending_frames": 1 }],
+			"ignored ACK transition stays ignored",
+		)
+	context.equal(endpoint.receive(_ack_packet(2), _id(2), 13), I.Code.OK, "inclusive final ACK is admitted")
+	context.equal(endpoint.status().pending.keys(), [], "inclusive final ACK empties pending output")
+	context.equal(endpoint.status().last_acked_frame, 2, "inclusive final ACK reaches the highest frame")
+	context.equal(endpoint.status().last_acked_input, PackedByteArray([12]), "inclusive final ACK stores the final row")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "receive_ack", "disposition": "applied", "last_received_frame": -1, "last_acked_frame": 2, "pending_frames": 0 }],
+		"final ACK records applied transition",
+	)
+	context.equal(endpoint.receive(_ack_packet(5), _id(2), 14), I.Code.OK, "ACK beyond pending frames is ignored")
+	context.equal(endpoint.status().pending.keys(), [], "empty pending keeps no row on ACK")
+	context.equal(endpoint.status().last_acked_frame, 2, "ACK with no pending output cannot move the floor")
+	context.equal(endpoint.status().last_acked_input, PackedByteArray([12]), "ACK with no pending output leaves released input")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "receive_ack", "disposition": "ignored", "last_received_frame": -1, "last_acked_frame": 2, "pending_frames": 0 }],
+		"no-pending ACK records ignored transition",
+	)
+
+	sink = Sink.new()
+	var options: I.Options = I.Options.new()
+	options.max_received_frames = 2
+	endpoint = _ready(sink, options)
+	for frame: int in range(3):
+		context.equal(endpoint.submit(frame, PackedByteArray([10 + frame]), _statuses(), 2 + frame), I.Code.OK, "piggyback fixture retains local frame")
+		endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	context.equal(endpoint.status().pending.keys(), [0, 1, 2], "piggyback fixture starts with three pending frames")
+	var first_input: T.Message = _input(0, PackedByteArray([7]), 1)
+	first_input.statuses[1].last_frame = 5
+	context.equal(endpoint.receive(_encode(first_input), _id(2), 5), I.Code.OK, "valid piggyback ACK admits input")
+	context.equal(sink.frames, { 0: PackedByteArray([7]) }, "piggyback packet retains its input row")
+	context.equal(endpoint.status().pending.keys(), [2], "piggyback ACK removes frames through its frame")
+	context.equal(endpoint.status().last_acked_frame, 1, "piggyback ACK advances ACK floor")
+	context.equal(endpoint.status().last_acked_input, PackedByteArray([11]), "piggyback ACK retains released row")
+	context.equal(endpoint.status().last_received_frame, 0, "piggyback packet advances remote frontier")
+	context.equal(endpoint.status().peer_statuses[1].last_frame, 5, "piggyback packet merges fresh peer gossip")
+	context.equal(endpoint.status().peer_statuses[0].last_frame, -1, "piggyback packet never invents local gossip")
+	context.equal(endpoint.drain_events(), [{ "kind": "inputs_received", "start_frame": 0, "frame_count": 1 }], "piggyback packet publishes one input summary")
+	var packets: Array[PackedByteArray] = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "piggyback packet publishes one cumulative ACK")
+	if packets.size() == 1:
+		context.equal(_decoded(packets[0]).ack_frame, 0, "cumulative ACK advertises the retained input frontier")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "receive_input", "disposition": "progress", "last_received_frame": 0, "last_acked_frame": 1, "pending_frames": 1 }],
+		"piggyback packet records one input transition",
+	)
+
+	var second_input: T.Message = _input(1, PackedByteArray([8]), 3)
+	second_input.statuses[1].last_frame = 9
+	context.equal(endpoint.receive(_encode(second_input), _id(2), 6), I.Code.OK, "future piggyback ACK still admits valid input")
+	context.equal(sink.frames, { 0: PackedByteArray([7]), 1: PackedByteArray([8]) }, "future piggyback ACK retains the new input row")
+	context.equal(endpoint.status().pending.keys(), [2], "future piggyback ACK preserves pending output")
+	context.equal(endpoint.status().last_acked_frame, 1, "future piggyback ACK preserves ACK floor")
+	context.equal(endpoint.status().last_acked_input, PackedByteArray([11]), "future piggyback ACK preserves released row")
+	context.equal(endpoint.status().last_received_frame, 1, "second piggyback packet advances remote frontier")
+	context.equal(endpoint.status().peer_statuses[1].last_frame, 9, "second piggyback packet merges fresh gossip")
+	context.equal(endpoint.drain_events(), [{ "kind": "inputs_received", "start_frame": 1, "frame_count": 1 }], "second piggyback packet publishes one input summary")
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "future piggyback ACK still publishes cumulative ACK")
+	if packets.size() == 1:
+		context.equal(_decoded(packets[0]).ack_frame, 1, "future piggyback ACK does not change the advertised frontier")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "receive_input", "disposition": "progress", "last_received_frame": 1, "last_acked_frame": 1, "pending_frames": 1 }],
+		"future piggyback packet records one input transition",
+	)
+
+	var sink_snapshot: Dictionary = sink.frames.duplicate(true)
+	var calls_before: int = sink.calls
+	var duplicate_input: T.Message = _input(1, PackedByteArray([8]), 1)
+	duplicate_input.statuses[1].last_frame = 4
+	context.equal(endpoint.receive(_encode(duplicate_input), _id(2), 7), I.Code.OK, "stale piggyback ACK admits duplicate input")
+	context.equal(sink.frames, sink_snapshot, "duplicate input never reapplies retained rows")
+	context.equal(sink.calls, calls_before, "duplicate input never calls the retention sink again")
+	context.equal(endpoint.status().pending.keys(), [2], "stale piggyback ACK preserves pending output")
+	context.equal(endpoint.status().last_acked_frame, 1, "stale piggyback ACK preserves ACK floor")
+	context.equal(endpoint.status().peer_statuses[1].last_frame, 9, "stale gossip cannot rewind a peer frontier")
+	context.equal(endpoint.drain_events(), [], "duplicate input publishes no input summary")
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "duplicate input still publishes cumulative ACK")
+	if packets.size() == 1:
+		context.equal(_decoded(packets[0]).ack_frame, 1, "duplicate input reACKs the retained frontier")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "receive_input", "disposition": "duplicate", "last_received_frame": 1, "last_acked_frame": 1, "pending_frames": 1 }],
+		"duplicate input records duplicate disposition",
+	)
+
+	var third_input: T.Message = _input(2, PackedByteArray([9]), 2)
+	third_input.statuses[1].last_frame = 10
+	context.equal(endpoint.receive(_encode(third_input), _id(2), 8), I.Code.OK, "matching piggyback ACK admits third input")
+	context.equal(sink.frames, { 0: PackedByteArray([7]), 1: PackedByteArray([8]), 2: PackedByteArray([9]) }, "third input row retained")
+	context.equal(endpoint.status().pending.keys(), [], "matching piggyback ACK empties pending output")
+	context.equal(endpoint.status().last_acked_frame, 2, "matching piggyback ACK reaches highest pending frame")
+	context.equal(endpoint.status().last_acked_input, PackedByteArray([12]), "matching piggyback ACK stores final released row")
+	context.equal(endpoint.status().last_received_frame, 2, "third input advances remote frontier")
+	context.equal(endpoint.status().peer_statuses[1].last_frame, 10, "third input merges fresh gossip")
+	context.equal(endpoint.status().received.has(0), false, "received history prunes the oldest row at its bound")
+	context.equal(endpoint.status().received.has(2), true, "received history retains the newest row")
+	context.equal(endpoint.drain_events(), [{ "kind": "inputs_received", "start_frame": 2, "frame_count": 1 }], "third input publishes one summary")
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "third input publishes cumulative ACK")
+	if packets.size() == 1:
+		context.equal(_decoded(packets[0]).ack_frame, 2, "third input ACK advertises its frontier")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "receive_input", "disposition": "progress", "last_received_frame": 2, "last_acked_frame": 2, "pending_frames": 0 }],
+		"third input records one progress transition",
+	)
+
+	context.equal(endpoint.submit(3, PackedByteArray([13]), _statuses(), 9), I.Code.OK, "local row awaits its piggyback ACK")
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	context.equal(endpoint.status().pending.keys(), [3], "pre-gap fixture has one pending local row")
+	context.equal(endpoint.status().last_acked_frame, 2, "pre-gap fixture ACK floor is two")
+	var conflict_calls: int = sink.calls
+	var conflict_rows: Dictionary = sink.frames.duplicate(true)
+	var conflict_input: T.Message = _input(2, PackedByteArray([99]), 3)
+	conflict_input.statuses[1].last_frame = 20
+	context.equal(endpoint.receive(_encode(conflict_input), _id(2), 10), I.Code.CONFLICT, "conflicting retained row rejects the whole packet")
+	context.equal(sink.frames, conflict_rows, "conflicting packet preserves every sink row")
+	context.equal(sink.calls, conflict_calls, "conflicting packet never calls the retention sink")
+	context.equal(endpoint.status().pending.keys(), [3], "conflicting packet preserves pending output")
+	context.equal(endpoint.status().last_acked_frame, 2, "conflicting packet preserves the ACK floor")
+	context.equal(endpoint.status().last_acked_input, PackedByteArray([12]), "conflicting packet preserves released input")
+	context.equal(endpoint.status().last_received_frame, 2, "conflicting packet preserves the remote frontier")
+	context.equal(endpoint.status().peer_statuses[1].last_frame, 10, "conflicting packet preserves connected gossip")
+	context.equal(endpoint.drain_outbox(), [], "conflicting packet emits no cumulative ACK")
+	context.equal(endpoint.drain_events(), [], "conflicting packet emits no input summary")
+	context.equal(endpoint.drain_transitions(), [], "conflicting packet records no transition")
+	var gapped: T.Message = _input(4, PackedByteArray([14]), 3)
+	gapped.statuses[1].last_frame = 11
+	context.equal(endpoint.receive(_encode(gapped), _id(2), 11), I.Code.OK, "gapped packet is admitted with a gap disposition")
+	context.equal(sink.frames.has(4), false, "gapped packet never calls the retention sink")
+	context.equal(endpoint.status().last_received_frame, 2, "gapped packet preserves remote frontier")
+	context.equal(endpoint.status().pending.keys(), [3], "gapped packet skips its piggyback ACK")
+	context.equal(endpoint.status().last_acked_frame, 2, "gapped packet preserves ACK floor")
+	context.equal(endpoint.status().last_acked_input, PackedByteArray([12]), "gapped packet preserves released input")
+	context.equal(endpoint.status().peer_statuses[1].last_frame, 11, "gapped packet still merges peer gossip")
+	context.equal(endpoint.drain_events(), [], "gapped packet publishes no input summary")
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "gapped packet reACKs its retained frontier")
+	if packets.size() == 1:
+		context.equal(_decoded(packets[0]).ack_frame, 2, "gapped packet advertises the retained frontier")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "receive_input", "disposition": "gap", "last_received_frame": 2, "last_acked_frame": 2, "pending_frames": 1 }],
+		"gapped packet records gap disposition",
+	)
+
+	var reference: T.Message = _input(1, PackedByteArray([8, 9, 16]), 3)
+	reference.statuses[1].last_frame = 12
+	var calls_before_reference: int = sink.calls
+	context.equal(endpoint.receive(_encode(reference), _id(2), 12), I.Code.OK, "stale packet with a missing reference is admitted")
+	context.equal(sink.calls, calls_before_reference, "missing decode reference stages no input row")
+	context.equal(sink.frames.has(3), false, "missing decode reference never stages a frame past the gap")
+	context.equal(endpoint.status().last_received_frame, 2, "missing decode reference preserves remote frontier")
+	context.equal(endpoint.status().received.has(3), false, "missing decode reference does not retain an undecoded row")
+	context.equal(endpoint.status().pending.keys(), [], "missing decode reference consumes its piggyback ACK")
+	context.equal(endpoint.status().last_acked_frame, 3, "missing decode reference advances ACK floor")
+	context.equal(endpoint.status().last_acked_input, PackedByteArray([13]), "missing decode reference stores the released row")
+	context.equal(endpoint.status().peer_statuses[1].last_frame, 12, "missing decode reference merges fresh gossip")
+	context.equal(endpoint.drain_events(), [], "missing decode reference publishes no input summary")
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "missing decode reference reACKs high-water")
+	if packets.size() == 1:
+		context.equal(_decoded(packets[0]).ack_frame, 2, "missing decode reference advertises retained high-water")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "receive_input", "disposition": "reference", "last_received_frame": 2, "last_acked_frame": 3, "pending_frames": 0 }],
+		"missing decode reference records reference disposition",
+	)
+
+	sink = Sink.new()
+	options = I.Options.new()
+	options.max_input_frames = 1
+	options.retry_interval_us = 0
+	endpoint = _ready(sink, options)
+	context.equal(endpoint.submit(0, PackedByteArray([1]), _statuses(), 2), I.Code.OK, "batch-capped endpoint retains frame zero")
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "frame zero emits one packet")
+	if packets.size() == 1:
+		context.equal(_decoded(packets[0]).frame_count, 1, "batch cap sends only the oldest row")
+	endpoint.drain_transitions()
+	context.equal(endpoint.submit(1, PackedByteArray([2]), _statuses(), 3), I.Code.OK, "batch-capped endpoint retains frame one")
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "second submit resends the oldest pending prefix")
+	if packets.size() == 1:
+		context.equal(_decoded(packets[0]).start_frame, 0, "unsent suffix never jumps ahead of the oldest row")
+	endpoint.drain_transitions()
+	context.equal(endpoint.receive(_ack_packet(1), _id(2), 4), I.Code.OK, "ACK of an unsent frame is admitted and ignored")
+	context.equal(endpoint.status().pending.keys(), [0, 1], "unsent ACK cannot drain queued input")
+	context.equal(endpoint.status().last_acked_frame, -1, "unsent ACK cannot set the ACK floor")
+	context.equal(endpoint.status().last_acked_input, PackedByteArray(), "unsent ACK stores no released row")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "receive_ack", "disposition": "ignored", "last_received_frame": -1, "last_acked_frame": -1, "pending_frames": 2 }],
+		"unsent ACK records ignored transition",
+	)
+	context.equal(endpoint.receive(_ack_packet(0), _id(2), 4), I.Code.OK, "ACK of a sent frame is admitted")
+	context.equal(endpoint.status().pending.keys(), [1], "sent ACK releases only the oldest row")
+	context.equal(endpoint.status().last_acked_frame, 0, "sent ACK sets the ACK floor")
+	context.equal(endpoint.status().last_acked_input, PackedByteArray([1]), "sent ACK stores frame zero")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "receive_ack", "disposition": "applied", "last_received_frame": -1, "last_acked_frame": 0, "pending_frames": 1 }],
+		"sent ACK records applied transition",
+	)
+	context.equal(endpoint.poll(4), I.Code.OK, "retry sends the next pending prefix")
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "retry emits the unsent suffix")
+	if packets.size() == 1:
+		context.equal(_decoded(packets[0]).start_frame, 1, "retry advances to the unsent frame")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "retry", "disposition": "sent", "last_received_frame": -1, "last_acked_frame": 0, "pending_frames": 1 }],
+		"retry records sent transition",
+	)
+	context.equal(endpoint.receive(_ack_packet(1), _id(2), 5), I.Code.OK, "ACK after transmission is admitted")
+	context.equal(endpoint.status().pending.keys(), [], "ACK after transmission empties pending input")
+	context.equal(endpoint.status().last_acked_frame, 1, "ACK after transmission updates the floor")
+	context.equal(endpoint.status().last_acked_input, PackedByteArray([2]), "ACK after transmission stores frame one")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "receive_ack", "disposition": "applied", "last_received_frame": -1, "last_acked_frame": 1, "pending_frames": 0 }],
+		"transmitted ACK records applied transition",
+	)
+
+	sink = Sink.new()
+	options = I.Options.new()
+	options.max_outbox = 1
+	endpoint = _ready(sink, options)
+	context.equal(endpoint.submit(0, PackedByteArray([5]), _statuses(), 2), I.Code.OK, "capacity fixture retains one local frame")
+	endpoint.drain_transitions()
+	var capacity_before: Dictionary = endpoint.status()
+	context.equal(endpoint.receive(_encode(_input(0, PackedByteArray([6]), 0)), _id(2), 3), I.Code.BACKPRESSURE, "input ACK publication obeys outbox capacity")
+	context.equal(endpoint.status(), capacity_before, "capacity refusal preserves every field")
+	context.equal(sink.frames, { }, "capacity refusal never calls the retention sink")
+	context.equal(sink.calls, 0, "capacity refusal never invokes the retention callback")
+	context.equal(endpoint.drain_outbox().size(), 1, "capacity refusal preserves the queued local packet")
+	context.equal(endpoint.drain_events(), [], "capacity refusal emits no input summary")
+	context.equal(endpoint.drain_transitions(), [], "capacity refusal records no transition")
+
+	var failing_sink: Sink = Sink.new()
+	failing_sink.fail_frame = 1
+	endpoint = _ready(failing_sink)
+	context.equal(endpoint.submit(0, PackedByteArray([5]), _statuses(), 2), I.Code.OK, "sink-failure fixture retains one local frame")
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	context.equal(endpoint.receive(_encode(_input(0, PackedByteArray([7, 8]), 0)), _id(2), 3), I.Code.INPUT_FAILED, "sink refusal terminates input admission")
+	context.equal(endpoint.status().state, "terminated", "sink refusal fails closed")
+	context.equal(endpoint.status().last_received_frame, 0, "sink refusal retains the accepted prefix")
+	context.equal(endpoint.status().received.keys(), [0], "sink refusal stores only the accepted row")
+	context.equal(endpoint.status().pending.keys(), [0], "sink refusal preserves the pending local frame")
+	context.equal(endpoint.status().last_acked_frame, -1, "sink refusal never consumes the piggyback ACK")
+	context.equal(endpoint.status().last_acked_input, PackedByteArray(), "sink refusal releases no local row")
+	context.equal(failing_sink.frames, { 0: PackedByteArray([7]) }, "sink refusal keeps the accepted prefix row")
+	context.equal(failing_sink.calls, 2, "sink refusal invokes the callback for both rows")
+	context.equal(endpoint.drain_outbox(), [], "sink refusal emits no cumulative ACK")
+	context.equal(endpoint.drain_events(), [{ "kind": "input_failed", "frame": 1 }], "sink refusal reports the failing frame")
+	var failure_transitions: Array[Dictionary] = endpoint.drain_transitions()
+	context.equal(failure_transitions.size(), 1, "sink refusal records one transition")
+	if failure_transitions.size() == 1:
+		context.equal(failure_transitions[0].disposition, "input_failed", "sink refusal transition names input failure")
+
+	sink = Sink.new()
+	endpoint = _ready(sink)
+	var max_start: T.Message = _input(2147483647, PackedByteArray([6]), -1)
+	var max_result: T.Result = Codec.encode(max_start, _limits(2))
+	context.equal(max_result.code, T.Code.OK, "maximum valid start frame encodes")
+	if max_result.code == T.Code.OK:
+		context.equal(_decoded(max_result.bytes).start_frame, 2147483647, "maximum valid start frame decodes")
+		context.equal(endpoint.receive(max_result.bytes, _id(2), 2), I.Code.OK, "maximum valid start frame is admitted as a gap")
+		context.equal(sink.calls, 0, "maximum valid start frame stages no out-of-range row")
+		context.equal(endpoint.status().last_received_frame, -1, "maximum valid start frame preserves the remote frontier")
+
+	sink = Sink.new()
+	endpoint = _ready(sink)
+	context.equal(endpoint.submit(0, PackedByteArray([5]), _statuses(), 2), I.Code.OK, "malformed-admission fixture retains local frame")
+	endpoint.drain_outbox()
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	before = endpoint.status()
+	var invalid_packets: Array[Dictionary] = []
+	var bad_status: T.Message = _input(0, PackedByteArray([6]), 0)
+	bad_status.statuses[1].disconnected = true
+	bad_status.statuses[1].last_frame = 7
+	invalid_packets.append({ "packet": _encode(bad_status), "code": I.Code.UNSUPPORTED_KIND, "label": "disconnect gossip rejected atomically" })
+	bad_status = _input(0, PackedByteArray([6]), 0)
+	bad_status.statuses[0].epoch = 1
+	bad_status.statuses[1].last_frame = 7
+	invalid_packets.append({ "packet": _encode(bad_status), "code": I.Code.UNSUPPORTED_KIND, "label": "epoch gossip rejected atomically" })
+	var patched: PackedByteArray = _encode(_input(0, PackedByteArray([6]), 0))
+	context.equal(patched[SINGLE_PLAYER_STATUSES_COUNT_OFFSET], 2, "two-status packet count offset")
+	context.equal(patched[SINGLE_PLAYER_FIRST_STATUS_LAST_FRAME_OFFSET], 255, "two-status packet first last-frame offset")
+	patched[SINGLE_PLAYER_STATUSES_COUNT_OFFSET] = 1
+	invalid_packets.append({ "packet": patched, "code": I.Code.INVALID_PACKET, "label": "wrong status count rejected atomically" })
+	patched = _encode(_input(0, PackedByteArray([6]), 0))
+	patched.encode_u32(INPUT_START_FRAME_OFFSET, 0xFFFFFFFF)
+	invalid_packets.append({ "packet": patched, "code": I.Code.INVALID_PACKET, "label": "NULL start frame rejected atomically" })
+	patched = _encode(_input(0, PackedByteArray([6]), 0))
+	patched.encode_u32(INPUT_START_FRAME_OFFSET, 0xFFFFFFFE)
+	invalid_packets.append({ "packet": patched, "code": I.Code.INVALID_PACKET, "label": "negative start frame rejected atomically" })
+	patched = _encode(_input(0, PackedByteArray([1, 2]), 0))
+	patched.encode_u32(INPUT_START_FRAME_OFFSET, 2147483647)
+	invalid_packets.append({ "packet": patched, "code": I.Code.INVALID_PACKET, "label": "overflowing start frame rejected atomically" })
+	patched = _encode(_input(0, PackedByteArray([6]), 0))
+	patched.encode_u32(SINGLE_PLAYER_FIRST_STATUS_LAST_FRAME_OFFSET, 0xFFFFFFFE)
+	invalid_packets.append({ "packet": patched, "code": I.Code.INVALID_PACKET, "label": "invalid status frame rejected atomically" })
+	var offset: int = 0
+	for row: Dictionary in invalid_packets:
+		var now_us: int = 3 + offset
+		offset += 1
+		context.equal(endpoint.receive(row.packet, _id(2), now_us), row.code, row.label)
+		context.equal(endpoint.status(), before, row.label + " preserves every field")
+		context.equal(endpoint.drain_outbox(), [], row.label + " emits no packet")
+		context.equal(endpoint.drain_events(), [], row.label + " emits no event")
+		context.equal(endpoint.drain_transitions(), [], row.label + " records no transition")
+	context.equal(sink.frames, { }, "rejected admissions never call the retention sink")
+	context.equal(endpoint.status().pending.keys(), [0], "rejected admissions preserve pending input")
+	context.equal(endpoint.status().last_acked_frame, -1, "rejected admissions consume no piggyback ACK")
+	context.state(0, JSON.stringify(endpoint.status()).to_utf8_buffer())
