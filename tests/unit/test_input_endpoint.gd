@@ -23,6 +23,8 @@ const INPUT_ZERO_PLAYER_BYTE_COUNT_OFFSET: int = 84
 const INPUT_ACK_BODY_OFFSET: int = 44
 const SINGLE_PLAYER_STATUSES_COUNT_OFFSET: int = 56
 const SINGLE_PLAYER_FIRST_STATUS_LAST_FRAME_OFFSET: int = 58
+const SINGLE_PLAYER_BYTE_COUNT_OFFSET: int = 71
+const SINGLE_PLAYER_DATA_OFFSET: int = 75
 
 
 class Sink:
@@ -66,6 +68,7 @@ func cases() -> PackedStringArray:
 			"status_nudge_transitions",
 			"input_batch_shape",
 			"input_ack_admission",
+			"input_send_retransmission",
 		]
 	)
 
@@ -98,6 +101,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_input_batch_shape(context)
 		"input_ack_admission":
 			_input_ack_admission(context)
+		"input_send_retransmission":
+			_input_send_retransmission(context)
 	context.finish()
 
 
@@ -132,6 +137,13 @@ func _statuses(count: int = 2, last_frame: int = -1) -> Array[T.Status]:
 	return result
 
 
+func _status_frames(statuses: Array[T.Status]) -> Array[int]:
+	var result: Array[int] = []
+	for value: T.Status in statuses:
+		result.append(value.last_frame)
+	return result
+
+
 func _ready(
 	sink: Sink,
 	options: I.Options = null,
@@ -140,13 +152,14 @@ func _ready(
 	max_packet: int = 65536,
 	remote_packet: int = 65536,
 	remote_delay: int = -1,
+	begin_us: int = 0,
 ) -> E:
 	var endpoint: E = E.new()
 	var handshake_options: H.Options = H.Options.new()
 	handshake_options.roundtrips = 1
 	handshake_options.max_packet_bytes = max_packet
 	endpoint.configure(_local(1, roster, delay), _id(2), handshake_options, options if options != null else I.Options.new(), sink.accept)
-	endpoint.begin(0, _id(1, 16))
+	endpoint.begin(begin_us, _id(1, 16))
 	endpoint.drain_outbox()
 	var reply: T.Message = _local(2, roster, delay if remote_delay < 0 else remote_delay)
 	reply.kind = T.Kind.SYNC_REPLY
@@ -154,7 +167,7 @@ func _ready(
 	reply.max_packet_bytes = remote_packet
 	var limits: T.Limits = T.Limits.new()
 	limits.player_count = reply.config.player_count
-	endpoint.receive(Codec.encode(reply, limits).bytes, _id(2), 1)
+	endpoint.receive(Codec.encode(reply, limits).bytes, _id(2), begin_us + 1)
 	endpoint.drain_events()
 	endpoint.drain_transitions()
 	return endpoint
@@ -1187,4 +1200,490 @@ func _input_ack_admission(context: RefCounted) -> void:
 	context.equal(sink.frames, { }, "rejected admissions never call the retention sink")
 	context.equal(endpoint.status().pending.keys(), [0], "rejected admissions preserve pending input")
 	context.equal(endpoint.status().last_acked_frame, -1, "rejected admissions consume no piggyback ACK")
+	context.state(0, JSON.stringify(endpoint.status()).to_utf8_buffer())
+
+
+# Value: protects=raw send batch geometry, send fields and retry pacer; fails_when=cap, prefix, status or clock drift; why_new=input_ack_admission skips sending; seam=none
+func _input_send_retransmission(context: RefCounted) -> void:
+	# Multi-slot batch geometry: local identity 1 owns slots 0..6, remote identity 2 owns slot 7.
+	var roster: Array[PackedByteArray] = []
+	for slot: int in range(7):
+		roster.append(_id(1))
+	roster.append(_id(2))
+	var sync_sink: Sink = Sink.new()
+	var local_sync: T.Message = _local(1, roster)
+	for boundary: Array in [[174, I.Code.INVALID_ARGUMENT], [175, I.Code.OK]]:
+		var handshake_options: H.Options = H.Options.new()
+		handshake_options.roundtrips = 1
+		handshake_options.max_packet_bytes = boundary[0]
+		context.equal(E.new().configure(local_sync, _id(2), handshake_options, I.Options.new(), sync_sink.accept), boundary[1], "8-player packet cap boundary %d" % boundary[0])
+	var endpoint: E = _ready(Sink.new(), null, roster, 0, 175, 65536)
+	var empty_state: Dictionary = endpoint.status()
+	var statuses: Array[T.Status] = _statuses(8)
+	context.equal(endpoint.submit(0, PackedByteArray([1, 2, 3, 4, 5, 6]), statuses, 5), I.Code.INVALID_ARGUMENT, "short local row rejected")
+	context.equal(endpoint.status(), empty_state, "short local row preserves state")
+	context.equal(endpoint.submit(0, PackedByteArray([1, 2, 3, 4, 5, 6, 7, 8]), statuses, 5), I.Code.INVALID_ARGUMENT, "wide local row rejected")
+	var bad_batch: Array[PackedByteArray] = [PackedByteArray([1, 2, 3, 4, 5, 6, 7]), PackedByteArray([1, 2, 3, 4, 5, 6])]
+	context.equal(endpoint.submit_frames(0, bad_batch, statuses, 6, 1), I.Code.INVALID_ARGUMENT, "wrong-width batch row rejected")
+	context.equal(endpoint.status(), empty_state, "wrong-width batch row preserves state")
+	context.equal(endpoint.drain_outbox().size(), 0, "wrong-width rows emit no packet")
+	context.equal(endpoint.drain_events().size(), 0, "wrong-width rows emit no event")
+	context.equal(endpoint.drain_transitions().size(), 0, "wrong-width rows record no transition")
+
+	var rows8: Array[PackedByteArray] = []
+	for frame: int in range(8):
+		var eight_row: PackedByteArray = PackedByteArray()
+		for column: int in range(7):
+			eight_row.append(10 + frame * 8 + column)
+		rows8.append(eight_row)
+	var first_seven: PackedByteArray = PackedByteArray()
+	for frame: int in range(7):
+		first_seven.append_array(rows8[frame])
+	var options: I.Options = I.Options.new()
+	options.retry_interval_us = 200
+	endpoint = _ready(Sink.new(), options, roster, 0, 175, 65536)
+	context.equal(endpoint.submit_frames(0, rows8, statuses, 10, 7), I.Code.OK, "cap-minimum batch accepted")
+	var packets: Array[PackedByteArray] = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "cap-minimum batch emits one packet")
+	if packets.size() != 1:
+		return
+	var decoded: T.Result = Codec.decode(packets[0], _limits(8))
+	if decoded.code != T.Code.OK:
+		context.equal(decoded.code, T.Code.OK, "cap-minimum batch decodes")
+		return
+	var sent: T.Message = decoded.message
+	var four_phase: Array[Dictionary] = endpoint.drain_transitions()
+	context.equal(packets[0].size(), 172, "cap-minimum packet length")
+	context.equal(sent.start_frame, 0, "cap-minimum start frame")
+	context.equal(sent.frame_count, 7, "cap-minimum truncates to seven frames")
+	context.equal(sent.data.size(), 49, "cap-minimum data byte count")
+	context.equal(sent.data, first_seven, "cap-minimum first seven row concatenation")
+	context.equal(endpoint.status().pending.keys(), [0, 1, 2, 3, 4, 5, 6, 7], "cap-minimum pending retains all queued frames")
+	context.equal(endpoint.status().last_sent_frame, 6, "cap-minimum transmitted frontier")
+	context.equal(endpoint.status().last_input_send_us, 10, "submit refreshes input send clock")
+	var ack_unsent_code: int = endpoint.receive(_ack_packet(7), _id(2), 11)
+	context.equal(ack_unsent_code, I.Code.OK, "unsent-frame ACK admitted")
+	four_phase.append_array(endpoint.drain_transitions())
+	context.equal(endpoint.status().pending.keys(), [0, 1, 2, 3, 4, 5, 6, 7], "unsent-frame ACK preserves pending")
+	context.equal(endpoint.status().last_acked_frame, -1, "unsent-frame ACK preserves floor")
+	endpoint.receive(_ack_packet(6), _id(2), 12)
+	four_phase.append_array(endpoint.drain_transitions())
+	context.equal(endpoint.status().pending.keys(), [7], "inclusive ACK releases transmitted prefix")
+	context.equal(endpoint.status().last_acked_input, rows8[6], "inclusive ACK stores released row")
+	endpoint.poll(200)
+	context.equal(endpoint.drain_outbox().size(), 0, "retry equality sends no packet")
+	context.equal(endpoint.drain_transitions().size(), 0, "retry equality records no transition")
+	endpoint.poll(201)
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "retry emits remaining frame")
+	if packets.size() != 1:
+		return
+	decoded = Codec.decode(packets[0], _limits(8))
+	if decoded.code != T.Code.OK:
+		context.equal(decoded.code, T.Code.OK, "single-frame retry decodes")
+		return
+	four_phase.append_array(endpoint.drain_transitions())
+	context.equal(
+		four_phase,
+		[
+			{ "action": "submit", "disposition": "sent", "last_received_frame": -1, "last_acked_frame": -1, "pending_frames": 8 },
+			{ "action": "receive_ack", "disposition": "ignored", "last_received_frame": -1, "last_acked_frame": -1, "pending_frames": 8 },
+			{ "action": "receive_ack", "disposition": "applied", "last_received_frame": -1, "last_acked_frame": 6, "pending_frames": 1 },
+			{ "action": "retry", "disposition": "sent", "last_received_frame": -1, "last_acked_frame": 6, "pending_frames": 1 },
+		],
+		"four-phase submit ACK retry transitions",
+	)
+	context.equal(packets[0].size(), 130, "single-frame retry packet length")
+	context.equal(decoded.message.start_frame, 7, "retry starts at next frame")
+	context.equal(decoded.message.data, rows8[7], "retry row data")
+	context.equal(endpoint.status().last_sent_frame, 7, "retry advances transmitted frontier")
+	context.equal(endpoint.status().last_input_send_us, 201, "retry refreshes input send clock")
+	context.equal(endpoint.receive(_ack_packet(7), _id(2), 202), I.Code.OK, "retry-transmitted ACK admitted")
+	context.equal(endpoint.status().pending.keys(), [], "retry-transmitted ACK empties pending")
+	context.equal(endpoint.status().last_acked_frame, 7, "retry-transmitted ACK advances floor")
+
+	var rows10: Array[PackedByteArray] = []
+	for frame: int in range(10):
+		var ten_row: PackedByteArray = PackedByteArray()
+		for column: int in range(7):
+			ten_row.append(1 + frame * 10 + column)
+		rows10.append(ten_row)
+	var first_eight: PackedByteArray = PackedByteArray()
+	for frame: int in range(8):
+		first_eight.append_array(rows10[frame])
+	endpoint = _ready(Sink.new(), I.Options.new(), roster, 0, 200, 181)
+	context.equal(endpoint.submit_frames(0, rows10, _statuses(8), 10, 9), I.Code.OK, "remote-cap batch accepted")
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "remote-cap batch emits one packet")
+	if packets.size() != 1:
+		return
+	decoded = Codec.decode(packets[0], _limits(8))
+	if decoded.code != T.Code.OK:
+		context.equal(decoded.code, T.Code.OK, "remote-cap batch decodes")
+		return
+	context.equal(packets[0].size(), 179, "remote-cap packet length")
+	context.equal(decoded.message.start_frame, 0, "remote-cap start frame")
+	context.equal(decoded.message.frame_count, 8, "remote-advertised cap truncates to eight frames")
+	context.equal(decoded.message.data.size(), 56, "remote-cap data byte count")
+	context.equal(decoded.message.data, first_eight, "remote-cap first eight row concatenation")
+	context.equal(endpoint.status().pending.keys(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], "remote-cap pending retains unsent suffix")
+	context.equal(endpoint.status().last_sent_frame, 7, "remote-cap transmitted frontier")
+
+	var rows4: Array[PackedByteArray] = []
+	for frame: int in range(4):
+		var four_row: PackedByteArray = PackedByteArray()
+		for column: int in range(7):
+			four_row.append(50 + frame * 8 + column)
+		rows4.append(four_row)
+	var first_two: PackedByteArray = PackedByteArray()
+	var last_two: PackedByteArray = PackedByteArray()
+	for frame: int in range(2):
+		first_two.append_array(rows4[frame])
+		last_two.append_array(rows4[2 + frame])
+	options = I.Options.new()
+	options.retry_interval_us = 200
+	options.max_input_frames = 2
+	endpoint = _ready(Sink.new(), options, roster, 0, 200, 65536)
+	context.equal(endpoint.submit_frames(0, rows4, _statuses(8), 10, 3), I.Code.OK, "frame-cap batch accepted")
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "frame-cap batch emits one packet")
+	if packets.size() != 1:
+		return
+	decoded = Codec.decode(packets[0], _limits(8))
+	if decoded.code != T.Code.OK:
+		context.equal(decoded.code, T.Code.OK, "frame-cap batch decodes")
+		return
+	context.equal(packets[0].size(), 137, "frame-cap packet length")
+	context.equal(decoded.message.start_frame, 0, "frame-cap start frame")
+	context.equal(decoded.message.frame_count, 2, "max_input_frames truncates to two frames")
+	context.equal(decoded.message.data, first_two, "frame-cap first two row concatenation")
+	context.equal(endpoint.status().pending.keys(), [0, 1, 2, 3], "frame-cap pending retains unsent suffix")
+	endpoint.receive(_ack_packet(2), _id(2), 11)
+	context.equal(endpoint.status().pending.keys(), [0, 1, 2, 3], "frame-cap unsent ACK preserves pending")
+	context.equal(endpoint.status().last_acked_frame, -1, "frame-cap unsent ACK preserves floor")
+	endpoint.receive(_ack_packet(1), _id(2), 12)
+	context.equal(endpoint.status().pending.keys(), [2, 3], "frame-cap sent ACK releases prefix")
+	endpoint.poll(201)
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "frame-cap retry emits suffix")
+	if packets.size() != 1:
+		return
+	decoded = Codec.decode(packets[0], _limits(8))
+	if decoded.code != T.Code.OK:
+		context.equal(decoded.code, T.Code.OK, "frame-cap retry decodes")
+		return
+	context.equal(packets[0].size(), 137, "frame-cap retry packet length")
+	context.equal(decoded.message.start_frame, 2, "frame-cap retry starts at next frame")
+	context.equal(decoded.message.data, last_two, "frame-cap retry suffix concatenation")
+
+	# Packet fields and retry idempotence on a four-slot roster with two local and two remote slots.
+	var roster4: Array[PackedByteArray] = [_id(1), _id(2), _id(1), _id(2)]
+	var field_sink: Sink = Sink.new()
+	options = I.Options.new()
+	options.retry_interval_us = 200
+	endpoint = _ready(field_sink, options, roster4)
+	var remote_message: T.Message = _input(0, PackedByteArray([21, 22, 23, 24, 25, 26]), -1, PackedByteArray([1, 3]), 4)
+	remote_message.statuses[1].last_frame = 33
+	context.equal(endpoint.receive(_encode(remote_message, 4), _id(2), 20), I.Code.OK, "field fixture remote batch admitted")
+	context.equal(endpoint.status().last_received_frame, 2, "field fixture remote frontier")
+	endpoint.drain_outbox()
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	var connect_statuses: Array[T.Status] = _statuses(4)
+	var connect_frames: Array[int] = [4, 5, 6, 7]
+	for slot: int in range(4):
+		connect_statuses[slot].last_frame = connect_frames[slot]
+	var local_data: PackedByteArray = PackedByteArray([31, 32])
+	context.equal(endpoint.submit(0, local_data, connect_statuses, 30), I.Code.OK, "field fixture local batch sent")
+	connect_statuses[0].last_frame = 99
+	local_data[0] = 99
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "field fixture first packet queued")
+	if packets.size() != 1:
+		return
+	decoded = Codec.decode(packets[0], _limits(4))
+	if decoded.code != T.Code.OK:
+		context.equal(decoded.code, T.Code.OK, "field fixture first packet decodes")
+		return
+	sent = decoded.message
+	var first_packet: PackedByteArray = packets[0].duplicate()
+	context.equal(sent.ack_frame, 2, "send packet carries actual remote frontier")
+	context.equal(sent.players, PackedByteArray([0, 2]), "send packet carries exact local players")
+	context.equal(sent.data, PackedByteArray([31, 32]), "send packet carries owned local data")
+	context.equal(_status_frames(sent.statuses), connect_frames, "send packet carries full roster statuses")
+	context.equal(endpoint.status().last_input_send_us, 30, "field fixture send clock")
+	var stored_frames: Array[int] = []
+	for entry: Dictionary in endpoint.status().connect_statuses:
+		stored_frames.append(entry.last_frame)
+	context.equal(stored_frames, connect_frames, "submitted status ownership survives caller mutation")
+	var sink_calls_before: int = field_sink.calls
+	var sink_rows_before: Dictionary = field_sink.frames.duplicate(true)
+	var received_before: Dictionary = endpoint.status().received.duplicate(true)
+	endpoint.drain_transitions()
+	endpoint.poll(221)
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "unchanged retry emits one packet")
+	if packets.size() != 1:
+		return
+	context.equal(packets[0], first_packet, "unchanged retry emits identical packet bytes")
+	context.equal(field_sink.calls, sink_calls_before, "retry never re-calls retention sink")
+	context.equal(field_sink.frames, sink_rows_before, "retry preserves retained sink rows")
+	context.equal(endpoint.status().pending.keys(), [0], "retry preserves pending output")
+	context.equal(endpoint.status().received, received_before, "retry preserves received history")
+	context.equal(endpoint.status().last_received_frame, 2, "retry preserves remote frontier")
+	context.equal(endpoint.status().last_acked_frame, -1, "retry preserves ACK floor")
+	context.equal(endpoint.drain_events().size(), 0, "retry emits no input event")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "retry", "disposition": "sent", "last_received_frame": 2, "last_acked_frame": -1, "pending_frames": 1 }],
+		"retry records sent transition with receive frontier",
+	)
+	var updated_statuses: Array[T.Status] = _statuses(4)
+	var updated_frames: Array[int] = [14, 15, 16, 17]
+	for slot: int in range(4):
+		updated_statuses[slot].last_frame = updated_frames[slot]
+	endpoint.poll(422, null, updated_statuses)
+	updated_statuses[0].last_frame = 88
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "updated-status retry emits one packet")
+	if packets.size() != 1:
+		return
+	decoded = Codec.decode(packets[0], _limits(4))
+	if decoded.code != T.Code.OK:
+		context.equal(decoded.code, T.Code.OK, "updated-status retry decodes")
+		return
+	context.equal(packets[0] == first_packet, false, "updated status changes retry bytes")
+	context.equal(decoded.message.start_frame, 0, "updated retry preserves start frame")
+	context.equal(decoded.message.ack_frame, 2, "updated retry preserves remote frontier")
+	context.equal(decoded.message.data, PackedByteArray([31, 32]), "updated retry preserves local data")
+	context.equal(_status_frames(decoded.message.statuses), updated_frames, "updated retry carries new full roster statuses")
+	context.equal(endpoint.status().pending.keys(), [0], "updated retry preserves single pending row")
+	context.equal(field_sink.calls, sink_calls_before, "updated retry never duplicates input")
+	context.equal(endpoint.status().received.keys(), [0, 1, 2], "updated retry preserves received history")
+	context.equal(endpoint.status().last_input_send_us, 422, "updated retry refreshes send clock")
+
+	# Retry pacer, reset rules and atomic capacity refusals.
+	var pacer_sink: Sink = Sink.new()
+	options = I.Options.new()
+	options.retry_interval_us = 200
+	options.max_received_frames = 1
+	endpoint = _ready(pacer_sink, options, [], 0, 65536, 65536, -1, 7)
+	context.equal(endpoint.status().last_input_progress_us, 7, "begin initializes retry pacer clock")
+	context.equal(endpoint.status().last_input_send_us, -1, "no send clock before input")
+	context.equal(endpoint.receive(_encode(_input(0, PackedByteArray([1]))), _id(2), 10), I.Code.OK, "new frame admitted")
+	context.equal(endpoint.status().last_input_progress_us, 10, "new staged frame resets pacer")
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	endpoint.poll(210)
+	context.equal(endpoint.drain_outbox().size(), 0, "pacer equality emits no packet")
+	context.equal(endpoint.drain_transitions().size(), 0, "pacer equality records no transition")
+	context.equal(endpoint.status().last_input_progress_us, 10, "pacer equality preserves progress")
+	endpoint.poll(211)
+	context.equal(endpoint.drain_outbox().size(), 0, "idle retry emits no packet")
+	context.equal(endpoint.status().last_input_progress_us, 211, "idle retry advances progress clock")
+	context.equal(endpoint.status().last_input_send_us, -1, "idle retry leaves send clock unchanged")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "retry", "disposition": "empty", "last_received_frame": 0, "last_acked_frame": -1, "pending_frames": 0 }],
+		"idle retry records empty transition",
+	)
+	endpoint.receive(_encode(_input(0, PackedByteArray([1]))), _id(2), 230)
+	context.equal(endpoint.status().last_input_progress_us, 211, "decodable duplicate preserves progress clock")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "receive_input", "disposition": "duplicate", "last_received_frame": 0, "last_acked_frame": -1, "pending_frames": 0 }],
+		"decodable duplicate records duplicate disposition",
+	)
+	endpoint.drain_outbox()
+	context.equal(endpoint.receive(_encode(_input(1, PackedByteArray([2]))), _id(2), 250), I.Code.OK, "new second frame admitted")
+	context.equal(endpoint.status().last_input_progress_us, 250, "new staged second frame resets pacer")
+	context.equal(endpoint.status().received.keys(), [1], "received history prunes old reference")
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	context.equal(endpoint.submit(0, PackedByteArray([7]), _statuses(), 260), I.Code.OK, "fresh local send accepted")
+	context.equal(endpoint.status().last_input_progress_us, 250, "fresh local send preserves progress clock")
+	context.equal(endpoint.status().last_input_send_us, 260, "fresh local send refreshes send clock")
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	endpoint.receive(_encode(_input(1, PackedByteArray([2]))), _id(2), 270)
+	context.equal(endpoint.status().last_input_progress_us, 250, "missing-reference input preserves progress clock")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "receive_input", "disposition": "reference", "last_received_frame": 1, "last_acked_frame": -1, "pending_frames": 1 }],
+		"missing-reference input records reference disposition",
+	)
+	endpoint.drain_outbox()
+	endpoint.receive(_encode(_input(3, PackedByteArray([4]))), _id(2), 280)
+	context.equal(endpoint.status().last_input_progress_us, 250, "gap input preserves progress clock")
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	endpoint.receive(_ack_packet(-1), _id(2), 300)
+	context.equal(endpoint.status().last_input_progress_us, 250, "standalone ACK preserves progress clock")
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	endpoint.poll(450)
+	context.equal(endpoint.status().last_input_progress_us, 250, "pending retry equality preserves progress")
+	context.equal(endpoint.drain_outbox().size(), 0, "pending retry equality emits no packet")
+	endpoint.poll(451)
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "pending retry emits one packet")
+	if packets.size() != 1:
+		return
+	decoded = Codec.decode(packets[0], _limits(2))
+	if decoded.code != T.Code.OK:
+		context.equal(decoded.code, T.Code.OK, "pending retry decodes")
+		return
+	context.equal(decoded.message.start_frame, 0, "pending retry starts at oldest")
+	context.equal(decoded.message.data, PackedByteArray([7]), "pending retry data")
+	context.equal(decoded.message.ack_frame, 1, "pending retry acknowledges retained frontier")
+	context.equal(endpoint.status().last_input_progress_us, 451, "pending retry advances progress clock")
+	context.equal(endpoint.status().last_input_send_us, 451, "pending retry refreshes send clock")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "retry", "disposition": "sent", "last_received_frame": 1, "last_acked_frame": -1, "pending_frames": 1 }],
+		"pending retry records sent transition",
+	)
+	context.equal(endpoint.receive(_ack_packet(0), _id(2), 460), I.Code.OK, "pending frame ACK admitted")
+	context.equal(endpoint.status().pending.keys(), [], "standalone ACK releases pending input")
+	context.equal(endpoint.status().last_acked_frame, 0, "standalone ACK advances floor")
+	context.equal(endpoint.status().last_input_progress_us, 451, "applied standalone ACK preserves progress clock")
+	context.equal(endpoint.status().last_input_send_us, 451, "applied standalone ACK preserves send clock")
+	endpoint.drain_transitions()
+	endpoint.poll(651)
+	context.equal(endpoint.drain_outbox().size(), 0, "idle equality emits no packet")
+	context.equal(endpoint.status().last_input_progress_us, 451, "idle equality preserves progress")
+	endpoint.poll(652)
+	context.equal(endpoint.drain_outbox().size(), 0, "idle retry with send clock emits no packet")
+	context.equal(endpoint.status().last_input_progress_us, 652, "idle retry advances progress past earlier send")
+	context.equal(endpoint.status().last_input_send_us, 451, "idle retry preserves earlier send clock")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "retry", "disposition": "empty", "last_received_frame": 1, "last_acked_frame": 0, "pending_frames": 0 }],
+		"idle retry with send clock records empty transition",
+	)
+
+	var refusal_sink: Sink = Sink.new()
+	options = I.Options.new()
+	options.retry_interval_us = 200
+	options.max_outbox = 1
+	endpoint = _ready(refusal_sink, options)
+	endpoint.submit(0, PackedByteArray([7]), _statuses(), 10)
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	endpoint.receive(_encode(_input(0, PackedByteArray([3]))), _id(2), 20)
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	var refusal_before: Dictionary = endpoint.status()
+	var status_nudge_statuses: Array[T.Status] = _statuses(2)
+	status_nudge_statuses[0].last_frame = 5
+	status_nudge_statuses[1].last_frame = 6
+	var expected_ack: T.Message = _local(1)
+	expected_ack.kind = T.Kind.INPUT_ACK
+	expected_ack.ack_frame = 0
+	var expected_ack_bytes: PackedByteArray = _encode(expected_ack)
+	context.equal(endpoint.poll(221, null, status_nudge_statuses), I.Code.BACKPRESSURE, "non-lifecycle pending retry refusal at outbox cap")
+	context.equal(endpoint.status(), refusal_before, "non-lifecycle retry refusal preserves every status field and clock")
+	context.equal(endpoint.drain_events(), [], "non-lifecycle retry refusal emits no event")
+	context.equal(endpoint.drain_transitions(), [], "non-lifecycle retry refusal records no transition")
+	var preserved: Array[PackedByteArray] = endpoint.drain_outbox()
+	context.equal(preserved.size(), 1, "non-lifecycle retry refusal preserves queued ACK")
+	context.equal(preserved[0], expected_ack_bytes, "non-lifecycle retry refusal preserves exact ACK bytes")
+	context.equal(endpoint.poll(221, null, status_nudge_statuses), I.Code.OK, "same-clock retry succeeds after drain")
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "drained retry emits one packet")
+	if packets.size() != 1:
+		return
+	decoded = Codec.decode(packets[0], _limits(2))
+	if decoded.code != T.Code.OK:
+		context.equal(decoded.code, T.Code.OK, "drained retry packet decodes")
+		return
+	context.equal(_status_frames(decoded.message.statuses), [5, 6], "drained retry carries new statuses")
+	context.equal(endpoint.status().last_input_progress_us, 221, "drained retry advances progress clock")
+	context.equal(endpoint.status().last_input_send_us, 221, "drained retry refreshes send clock")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "retry", "disposition": "sent", "last_received_frame": 0, "last_acked_frame": -1, "pending_frames": 1 }],
+		"drained retry records sent transition",
+	)
+
+	options = I.Options.new()
+	options.retry_interval_us = 200
+	options.max_transitions = 1
+	var trace_sink: Sink = Sink.new()
+	endpoint = _ready(trace_sink, options)
+	endpoint.submit(0, PackedByteArray([7]), _statuses(), 10)
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	context.equal(endpoint.receive(_encode(_input(0, PackedByteArray([3]))), _id(2), 20), I.Code.OK, "trace-cap fixture retains remote frame")
+	endpoint.drain_outbox()
+	endpoint.drain_events()
+	var trace_before: Dictionary = endpoint.status()
+	context.equal(endpoint.poll(221), I.Code.BACKPRESSURE, "non-lifecycle retry refusal at transition cap")
+	context.equal(endpoint.status(), trace_before, "non-lifecycle transition refusal preserves every field and clock")
+	context.equal(endpoint.drain_outbox(), [], "non-lifecycle transition refusal emits no packet")
+	context.equal(endpoint.drain_events(), [], "non-lifecycle transition refusal emits no event")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "receive_input", "disposition": "progress", "last_received_frame": 0, "last_acked_frame": -1, "pending_frames": 1 }],
+		"transition refusal preserves existing trace",
+	)
+	context.equal(endpoint.poll(221), I.Code.OK, "same-clock retry succeeds after trace drain")
+	context.equal(endpoint.drain_outbox().size(), 1, "trace-drained retry emits one packet")
+	context.equal(endpoint.status().last_input_progress_us, 221, "trace-drained retry advances progress clock")
+	context.equal(
+		endpoint.drain_transitions(),
+		[{ "action": "retry", "disposition": "sent", "last_received_frame": 0, "last_acked_frame": -1, "pending_frames": 1 }],
+		"trace-drained retry records sent transition",
+	)
+
+	# Raw rows versus the RLE decoded-byte budget and exact aggregate length check.
+	var raw_sink: Sink = Sink.new()
+	options = I.Options.new()
+	options.max_pending_frames = 1
+	options.max_received_frames = 2
+	endpoint = _ready(raw_sink, options)
+	context.equal(endpoint.receive(_encode(_input(0, PackedByteArray([1, 2, 3, 4]))), _id(2), 2), I.Code.OK, "four-frame raw batch accepted with one pending slot")
+	context.equal(
+		raw_sink.frames,
+		{ 0: PackedByteArray([1]), 1: PackedByteArray([2]), 2: PackedByteArray([3]), 3: PackedByteArray([4]) },
+		"four-frame raw batch retains literal rows",
+	)
+	context.equal(endpoint.status().received.keys(), [2, 3], "raw inbound batch retains last two rows")
+	var raw_ack: Array[PackedByteArray] = endpoint.drain_outbox()
+	context.equal(raw_ack.size(), 1, "raw inbound batch queues one ACK")
+	if raw_ack.size() == 1:
+		context.equal(_decoded(raw_ack[0]).ack_frame, 3, "raw inbound batch ACK covers last frame")
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	context.equal(endpoint.submit(0, PackedByteArray([9]), _statuses(), 3), I.Code.OK, "one pending slot accepts local frame")
+	context.equal(endpoint.submit(1, PackedByteArray([8]), _statuses(), 4), I.Code.BACKPRESSURE, "one pending slot refuses next local frame")
+	context.equal(endpoint.status().pending.keys(), [0], "local pending capacity preserves only first frame")
+	endpoint.drain_outbox()
+	endpoint.drain_transitions()
+	context.equal(endpoint.receive(_encode(_input(4, PackedByteArray([5]))), _id(2), 5), I.Code.OK, "RLE header byte raw row admitted")
+	context.equal(raw_sink.frames.get(4), PackedByteArray([5]), "RLE zero-run header byte retained literally")
+	context.equal(raw_sink.frames.get(4) == PackedByteArray([0]), false, "RLE header byte not decoded to zero")
+	endpoint.drain_outbox()
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	var raw_before: Dictionary = endpoint.status()
+	var raw_rows_before: Dictionary = raw_sink.frames.duplicate(true)
+	var malformed: PackedByteArray = _encode(_input(0, PackedByteArray([9]), -1))
+	context.equal(malformed.size(), 76, "single-row raw packet size")
+	context.equal(malformed.decode_u32(INPUT_BODY_LENGTH_OFFSET), 32, "single-row raw body length")
+	context.equal(malformed.decode_u32(SINGLE_PLAYER_BYTE_COUNT_OFFSET), 1, "single-row raw byte count offset")
+	context.equal(malformed[SINGLE_PLAYER_DATA_OFFSET], 9, "single-row raw data offset")
+	malformed.encode_u32(INPUT_BODY_LENGTH_OFFSET, 33)
+	malformed.append(5)
+	malformed.encode_u32(SINGLE_PLAYER_BYTE_COUNT_OFFSET, 2)
+	context.equal(malformed.size(), 77, "structurally consistent RLE-shaped packet size")
+	context.equal(malformed.decode_u32(INPUT_BODY_LENGTH_OFFSET), 33, "RLE-shaped packet body length matches remaining bytes")
+	context.equal(malformed.decode_u32(SINGLE_PLAYER_BYTE_COUNT_OFFSET), 2, "RLE-shaped packet declares two compressed bytes for one raw frame")
+	context.equal(endpoint.receive(malformed, _id(2), 6), I.Code.INVALID_PACKET, "raw endpoint rejects RLE-shaped two-byte body for one frame")
+	context.equal(endpoint.status(), raw_before, "malformed raw packet preserves state")
+	context.equal(raw_sink.frames, raw_rows_before, "malformed raw packet preserves sink rows")
+	context.equal(raw_sink.calls, 5, "malformed raw packet never calls sink")
+	context.equal(endpoint.drain_outbox(), [], "malformed raw packet emits no packet")
+	context.equal(endpoint.drain_events(), [], "malformed raw packet emits no event")
+	context.equal(endpoint.drain_transitions(), [], "malformed raw packet records no transition")
 	context.state(0, JSON.stringify(endpoint.status()).to_utf8_buffer())

@@ -72,8 +72,10 @@ with current full-roster statuses and the actual received ACK floor. Both the
 last real input send and last nudge must be strictly older than the keepalive
 interval (default 200000 microseconds; explicit lifecycle options select it even
 when controls are disabled). ACKs, duplicate input and lifecycle packets cannot
-reset those clocks. A capacity refusal preserves the carrier, gossip and clocks;
-the caller can drain outputs and retry at the same time. The session enables this
+reset those clocks. A non-lifecycle capacity refusal preserves the carrier,
+gossip and clocks; lifecycle event-capacity exhaustion terminates the endpoint
+and records `event_capacity_exceeded` instead. After a non-lifecycle refusal the
+caller can drain outputs and retry at the same time. The session enables this
 policy automatically only for an exhausted window held below actual receipts by
 stale remote gossip. Standalone endpoints default to no idle carrier.
 When a carrier replaces an otherwise empty retry, one `status_nudge` transition
@@ -265,3 +267,22 @@ across `_ack`, `_receive_frames`, `receive`, `_status_code`, `_capacity` and
 `protocol_validation.gd` each fail named assertions; the record is
 machine-local. The [coverage certification](reference/README.md#coverage-certification)
 recipe already includes this suite on both pins.
+
+### Input send and retransmission
+
+The pinned [budget helpers](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L778-L821) bound decoded batches by `min(reference_len * pending_output_limit, 64 MiB)` and reject checked-multiply overflow. `pending_output_limit` is validated within 1..4096 (`MAX_PENDING_OUTPUT_LIMIT = MAX_DELTA_DECODED_FRAMES = 4096`); out-of-range values are rejected rather than clamped, and delta decode caps frame buffers at 4096.
+[`send_pending_output`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2094-L2215) is a no-op for empty pending output, sends only a sequential oldest prefix, rejects zero batch or overflow without queuing, delta-encodes against `last_acked_input.bytes` then RLE, sets `start_frame` and `ack_frame = last_recv_frame()`, copies full `connect_status`, records pre/post-compression metrics and refreshes `last_input_send_time`.
+[`send_input`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L1927-L1970) refuses a full pending queue with `Disconnected` and mismatched row widths.
+[`on_input`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2929-L3160) budgets `decode_with_max_len` by that decoded limit. Checked-multiply overflow, malformed or over-budget RLE runs, an empty decode reference, non-multiple delta data or more than 4096 frames reject without staging or applying the piggyback ACK, while merged gossip stays applied. A zero limit with an empty encoded body (defensive only; public configuration rejects zero) decodes to zero frames and still applies the ACK and sends an `InputAck`. Upstream tests cover the decode-limit defense at lines 8678 and 8724, compression metrics at 7286, pending prefixes at 10077 and 10133, the byte-cap helper at 10187, pending-full refusal at 10027 and variable-width refusal at 10211.
+
+Running retry [`poll`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L1665-L1810) is due strictly after `running_retry_interval` and resets its pacer even when pending output is empty; only newly staged frames reset the receive pacer, so duplicates, gap and missing-reference packets, standalone ACKs, nudges and local sends do not. Liveness and disconnect time use a separate receive clock refreshed by dispatched packets after state, connection and unbound-Goodbye filtering, not gated on new input staging.
+The [nudge](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2317-L2347) gate requires enabled, empty pending output, a valid last acked frame and both send and nudge clocks strictly older than keepalive; it queues one self-referencing last-acked frame with current statuses and received ACK floor, replaces bare keepalive and does not refresh `last_input_send_time`.
+
+The local endpoint is a reviewed divergence: raw fixed-width rows without delta/RLE, no decoded-byte budget or its 64 MiB/4096 caps, no per-player serialized decode failure, no compression metrics or violation observer; local `max_packet_bytes` and retained-geometry caps still bound packets and history.
+[`protocol_codec.gd::_read_input`](../addons/fortress_rollback/protocol/protocol_codec.gd) and [`protocol_validation.gd::body_size`](../addons/fortress_rollback/protocol/protocol_validation.gd) require exact raw aggregate `byte_count == frame_count * players.size() * input_width`, and `max_packet_bytes` bounds the packet before decode.
+`_send_pending` sends the oldest pending prefix with `count = clampi((min(local_cap, remote_cap) - overhead) / width, 1, max_input_frames)`, `overhead = 60 + local_slots + 7 * player_count`, and `_ack` bounds future ACKs by `last_sent_frame`.
+`configure` also needs a cap covering the 175-byte eight-player sync request: for the 7-local/1-remote width-1 roster, 175 is the exact accepted minimum and yields 7 frames in 172 bytes; local cap 200 with remote cap 181 yields 8 frames in 179 bytes; `max_input_frames = 2` yields 2 frames in 137 bytes.
+`last_input_progress_us` starts at `begin`'s clock, retry is strict, and only a newly staged frame resets it; decodable duplicate, gap, missing-reference, standalone ACK and fresh local sends do not.
+Idle retry advances progress without sending or changing `last_input_send_us`; non-lifecycle capacity refusal preserves every field and queue and same-clock retry after draining succeeds, while lifecycle event-capacity exhaustion terminates and records `event_capacity_exceeded` as described above, so the retry/recovery fixture covers standalone endpoints. Local nudge policy stays in the `status_nudge` cases.
+
+The [`input_send_retransmission` case](../tests/unit/test_input_endpoint.gd) passes 180 assertions per repeat on both pins. It pins the raw-versus-RLE divergence: four raw inbound frames with one pending and two retained slots keep `[2,3]` and cumulative ACK 3; raw `0x05` stays `[5]`; and a structurally consistent 77-byte RLE-shaped packet declaring two compressed bytes for one raw frame returns `INVALID_PACKET` with unchanged state, sink, outbox, events and transitions. See the [inventory scope](reference/INVENTORY.md#scoped-input-send-and-retransmission-audit).
