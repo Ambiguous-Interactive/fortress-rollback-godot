@@ -88,8 +88,22 @@
   resets, strict retry, standalone ACK reset, outbox/transition capacity
   refusal, live-state sharing and retained-row pruning; all 29 fail named
   assertions, none survives and none is equivalent.
-- Delivery hashes and CI: to be filled by the coordinator after merge on the
-  final committed head; both-pin coverage is also coordinator-owned.
+- Coverage at seed 1701 on clean head
+  `af331835ede222248598b45b9ec70e2e63b9f0f4`: both pins printed
+  `coverage verified: 84/84 supported identities` (4.3 bundle SHA-256
+  `07853147d876906800e7ac37d3c3f78b0a2df173f45f44c01fddbbc1bebc8978`;
+  4.7.2 bundle SHA-256
+  `3b9f6fb574854da6cab7d56ed812b6f4960596d58237a0f07b06251e9619d2ad`).
+  Each native receipt records `input_send_retransmission` at 180 assertions in
+  both fresh-process repeats per pin; native P2P printed
+  `6/6 cases in 2 fresh installations`; Python coverage `18/18 cases passed`;
+  the spectator model verified; `coverage.py --release` exited 1 on both
+  bundles with `incomplete semantic audit blocks release coverage certification`
+  (expected).
+- Delivery: PR #778; final grouped qualification, merge commit and local sync
+  are recorded in the machine-local session log and issue comments. The
+  supported identity count stays 84/84 because this scope is a reviewed
+  intentional divergence.
 - Limits: the scope claims input send/retransmission and the raw-row versus RLE
   decoded-byte budget divergence only. The wider B2 semantic audit remains open
   under #13, including disconnected/epoch connect-status convergence and
