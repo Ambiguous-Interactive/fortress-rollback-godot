@@ -101,7 +101,7 @@ EXPECTED.update({
         'checksum_conflict', 'checksum_future', 'stale_checksum', 'interrupted_resume', 'checksum_capacity', 'event_capacity', 'statistics', 'pacing_aggregate',
         'lockstep_checksums', 'later_peer_expiry', 'minimum_mesh_checksums'},
     'res://tests/unit/test_input_endpoint.gd': {'loss_ack', 'input_gap_regressions', 'delayed_start', 'reference_skip', 'retry', 'validation', 'retention', 'capacity', 'ownership',
-        'status_nudge', 'status_nudge_transitions', 'input_batch_shape', 'input_ack_admission', 'input_send_retransmission', 'connect_status_convergence'},
+        'status_nudge', 'status_nudge_transitions', 'input_batch_shape', 'input_ack_admission', 'input_send_retransmission', 'connect_status_convergence', 'floor_round_admission'},
     'res://tests/unit/test_stalled_gossip.gd': {'drained', 'dropped_reordered', 'missing_receipt', 'step_recovery', 'grouped_locals'},
     'res://tests/unit/test_session_network_seams.gd': {'delay_startup', 'scheduled_sample', 'confirmation_limit', 'mesh_stall_save', 'delayed_peer_start'},
     'res://tests/unit/test_peer_session.gd': {'mesh', 'loss', 'multiple_locals', 'backpressure', 'ingress',

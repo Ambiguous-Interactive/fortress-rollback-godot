@@ -1042,6 +1042,183 @@ the combined mutant covers the shared gate, and that equivalence argument is
 recorded in the machine-local log (`TOTAL 26 SURVIVED/0`; record:
 `progress/session-779-mutants.log`).
 
+## Scoped floor-round admission and freshness audit
+
+The pinned contract lives in
+[`src/network/messages.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/messages.rs#L253-L288)
+(`FloorRequest { round_seq: u32 }` and
+`FloorReply { round_seq: u32, floors: Vec<Frame> }`) and
+[`src/network/protocol/mod.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs)
+(SHA-256 `0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49`).
+At lines 61-85, `FLOOR_ROUND_SERIAL_HALF_RANGE = 1 << 31` and
+`floor_round_seq_is_newer(candidate, baseline)` returns false for candidate 0,
+true for baseline 0, else `distance = candidate.wrapping_sub(baseline);
+distance != 0 && distance < HALF_RANGE`; an exact half-range distance is
+unordered both ways. `next_floor_round_seq` adds one and skips reserved zero
+(`u32::MAX` wraps to `1`). Construction (943-1031) seeds `round_floor` with
+`num_players` copies of `Frame::NULL`, zeroes `floor_request_seq`,
+`floor_reply_seq` and `floor_prune_seq`, and initializes
+`floor_request_needed = false`, `last_floor_request_time = now`,
+`pending_floor_request = None` and `floor_round_was_running = false`.
+`handle_message` (2502-2607) counts every delivered packet before filtering,
+ignores all messages in Shutdown and drops a nonzero bound connection-id
+mismatch; `message_allowed_in_current_state` (2609-2637) admits
+`FloorRequest`/`FloorReply` only in Running (Initializing/Synchronizing admit
+only SyncRequest/SyncReply/Goodbye and a hot-join TargetAck; Disconnected
+admits SyncRequest and TargetAck; Shutdown admits none). An admitted packet
+refreshes `last_recv_time`; in Running after a warning it clears
+`disconnect_notify_sent` and emits `NetworkResumed` before dispatch. In Running
+`poll` (floor block 1756-1762), `floor_request_needed` with a strict
+`saturating_duration_since(last_floor_request_time) > keepalive_interval`
+sends a request and refreshes the timer; requests are issued continuously after
+freshness and use a dedicated timer so quality/keepalive cannot starve them.
+`set_floor_request_needed` (3189-3191) stores the flag.
+`detect_prune_transition` (3200-3205) returns
+`floor_round_was_running && !is_running()` and stores the current running state,
+firing once on a running-to-pruned edge and not re-firing while pruned.
+`send_floor_request` (3209-3215) bumps `floor_request_seq` through
+`next_floor_round_seq` and queues a stamped request. `on_floor_request`
+(3224-3235) drops reserved `round_seq == 0` and records newest-serial-wins when
+none is pending or the incoming seq is serial-newer; equal/older does not
+clobber. `has_pending_floor_request` (3238-3240) peeks and
+`take_pending_floor_request` (3243-3245) drains. `send_floor_reply` (3249-3254)
+echoes the sequence with copied floors and does not check completeness at send.
+`on_floor_reply` (3292-3332) drops the whole reply with every floor-round field
+untouched unless three guards pass in order: echoed `round_seq` is serial-newer
+than `floor_reply_seq`; solicitation holds (reject when `floor_reply_seq == 0`
+and `body.round_seq > floor_request_seq`, otherwise reject when
+`floor_round_seq_is_newer(body.round_seq, floor_request_seq)`); and
+`body.floors.len() >= round_floor.len()`. An accepted reply copies slots
+`0..num_players`, ignores excess entries, sets `floor_reply_seq` and checks
+invariants. `round_floor` (3337-3342) returns the cached slot or `Frame::NULL`;
+`floor_round_is_fresh` (3348-3350) is
+`serial-newer(floor_reply_seq, floor_prune_seq)`; `floor_round_diagnostic`
+(3353-3359) returns `(floor_request_seq, floor_reply_seq, floor_prune_seq)`;
+`reset_floor_freshness` (3365-3368) snapshots
+`floor_prune_seq = floor_request_seq`. The invariant checker (3385-3416) is
+active only under debug assertions or `feature = "paranoid"`, reports
+Critical/Invariant violations through `report_violation!` without panicking and
+is a no-op in ordinary release builds; the test-only
+`set_round_floor_for_tests` (1435-1447) is out of scope beyond this citation.
+
+Pinned wire: `messages.rs` `encoded_len` (766-862; `LEN_PREFIX = 8` at 770)
+computes a floor payload of 4 bytes for a request and `4 + 8 + len*4` for a
+reply, then adds the 4-byte discriminant at 862, so a floor body is 8 bytes for
+a request and `16 + 4*len` for a reply; `codec.rs::decode_floor_reply`
+(823-844) reads a
+u32 sequence and a length-prefixed `Vec<Frame>` bounded by remaining packet
+bytes, accepts any length (short/excess are endpoint decisions) and allows
+`Frame::NULL` while rejecting negative frames below `-1`; variant cases 8/9 are
+at 1765/1768. Pinned tests: 5337 prune/length invariant drift, 5985 newer
+accepted and postdates prune to fresh, 6026 half-range unordered, 6046
+stale/duplicate dropped, 6090 unsolicited dropped, 6140 incomplete dropped,
+6190 excess accepted/trailing ignored, 6219 request recorded/echoed,
+6262 older request does not clobber newer pending, 6300 wrap accepts post-wrap
+and rejects stale pre-wrap reply, 6336 pending request serial order across
+wrap, 6357 test seed keeps request seq consistent, 6408 invariant across
+send/reply/prune sequence, 6463 invalid serial state reported, 6490 prune edge
+fires once, and 7677 poll waits until strictly after interval. Hot-join
+reactivation floor tests 5826/5873/5915 are feature-gated and outside this
+scope. Pinned `codec.rs` tests 3583, 3609 and 3647 cover nullable, maximum and
+negative floor frames, and fixtures 2687-2693 include a `FloorReply`.
+
+The local codec is in `addons/fortress_rollback/protocol/protocol_codec.gd` and
+`protocol_validation.gd`: `_write_body` (174-179) writes `round_seq` u32 and,
+for `FLOOR_REPLY`, a one-byte count and each floor as signed i32; `_read_body`
+(249-257) reads the sequence, rejects a count other than `limits.player_count`
+by marking the reader invalid, and reads that many signed i32 floors.
+`body_size` (106-116) validates `round_seq` in `0..4294967295`, a 4-byte
+request body and, for `FLOOR_REPLY`, exact
+`floors.size() == bounds.player_count` with every nullable frame in
+`-1..2147483647`, returning `5 + 4 * floors.size()`. Short, empty and excess
+floor vectors are therefore rejected at encode (`INVALID_MESSAGE`) and raw
+decode mutations (`INVALID_PACKET`), unlike the pinned variable-length wire
+vector; `T.Message.floors` is a `PackedInt32Array` and the local reader is
+signed, so positive overflow above `2147483647` is not representable through
+the floor field while values below `-1` are rejected. The existing mapped
+`test_protocol_codec.gd::golden` and `malformed` cases exercise kinds 10/11
+round-trip and malformed wire bounds.
+
+`addons/fortress_rollback/protocol/input_endpoint.gd` has no floor-round state
+or timers: status lacks `round_floor`, `floor_request_seq`, `floor_reply_seq`,
+`floor_prune_seq`, `floor_request_needed`, `last_floor_request_time`,
+`pending_floor_request` and `floor_round_was_running`, and the endpoint lacks
+every pinned floor method. `receive` (162-216) order is `_gate` (configured,
+not terminated, integer nondecreasing clock) -> attributed sender -> codec
+decode -> header session/sender -> sync routing -> nonzero/bound connection ->
+INPUT roster/status -> line 196-197 kind refusal (`UNSUPPORTED_KIND` for every
+other kind when lifecycle is disabled), before handshake-state branching. With
+lifecycle disabled, valid `FloorRequest`/`FloorReply` return `UNSUPPORTED_KIND`
+in running, configured-initializing and begun-synchronizing states with
+unchanged status/outbox/events/transitions/sink and `TERMINATED` once
+terminated; wrong attributed sender, foreign header sender/session, zero or
+bound-mismatched connection and malformed wire floor packets return
+`WRONG_SOURCE`, `WRONG_CONNECTION` or `INVALID_PACKET` before the kind refusal;
+an earlier clock returns `INVALID_ARGUMENT`; a submitted frame's connected
+follow-up `INPUT_ACK` remains admissible and releases the pending frame. With lifecycle enabled, initialized-not-begun
+returns `WRONG_STATE`; synchronizing without mismatch returns `OK` and
+discards valid floor kinds unchanged while a malformed floor packet stays
+`INVALID_PACKET`; synchronizing with a sticky handshake mismatch returns
+`WRONG_STATE`; a running interrupted endpoint returns `UNSUPPORTED_KIND`
+because `endpoint_lifecycle.gd::receive_control` reaches its default branch
+(127-128) after `received(plan)` mutates only the uncommitted plan, so
+`receive` returns the error without `_commit` and liveness, interrupted state,
+state, clock, outbox, events, transitions and sink stay unchanged; a later
+valid keepalive is accepted, refreshes liveness and emits one
+`network_resumed`; closed terminated lifecycle endpoints return `TERMINATED`.
+`endpoint_lifecycle.gd::poll` queues only `QUALITY_REPORT`/`KEEP_ALIVE` packets
+on its timers plus `network_interrupted`/`disconnected` liveness events on
+silence, and has no `FloorRequest` branch. Fixed-membership local sessions exclude the N≥4
+relay-floor round machinery ([peer session](../docs/peer-session.md)).
+
+The reviewed divergence is `intentional-divergence`/`divergent`: pinned
+implements wrapping serial-ordered request/reply plumbing with bootstrap
+solicitation guard, complete-vector rewrite, excess-entry tolerance,
+post-prune freshness snapshots, prune-edge detection, continuous
+keepalive-cadence emission and debug/paranoid invariant diagnostics; local
+preserves wire kinds 10/11 and nullable/shape validation in its own FRGP layout
+but requires exact roster-length floor vectors and refuses floor kinds at the
+endpoint without any floor state, timers, freshness or prune API.
+
+The 169-assertion
+[`floor_round_admission`](../../tests/unit/test_input_endpoint.gd) case pins
+request round-trips at sequences 0, 1 and 4294967295 with exact 48-byte
+packets, 4-byte bodies and little-endian raw bytes, out-of-range sequence,
+truncation and trailing rejects; 2-slot `[-1, 2147483647]` and 4-slot
+`[-1, 0, 17, 2147483647]` reply round-trips with exact 57/13 and 65/21
+packet/body layouts, raw count/sequence/floor bytes, invalid frame and vector
+rejects at encode and raw decode; lifecycle-disabled running, initializing,
+synchronizing and terminated boundaries plus source/session/connection/malformed
+precedence, clock and `INPUT_ACK` follow-up; lifecycle-enabled initializing,
+synchronizing (clean and sticky mismatch), running interrupted atomic refusal
+with liveness resume and terminated gate; floor-free poll cadence and absent
+status keys/methods. Focused and full-suite runs at seed 1701 pass twice per pin
+(two fresh processes per invocation):
+
+```sh
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.3/Godot_v4.3-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_input_endpoint.gd --filter floor_round_admission --jobs 1
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.7.2/Godot_v4.7.2-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_input_endpoint.gd --filter floor_round_admission --jobs 1
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.3/Godot_v4.3-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_input_endpoint.gd --suite res://tests/unit/test_protocol_codec.gd --jobs 1
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.7.2/Godot_v4.7.2-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_input_endpoint.gd --suite res://tests/unit/test_protocol_codec.gd --jobs 1
+```
+
+Both pins reported `floor_round_admission=169` in both fresh-process repeats;
+the mapped 25 cases (16 in `test_input_endpoint.gd` and 9 in
+`test_protocol_codec.gd`, with `golden` at 78 and `malformed` at 23 assertions
+per repeat) passed with 0 failures on both pins. Twenty-six targeted
+production mutants across `input_endpoint.gd`, `endpoint_lifecycle.gd`,
+`protocol_codec.gd` and `protocol_validation.gd` (line-196 gate removal/code
+swap and per-kind omissions, source/session/connection precedence,
+synchronizing discard, receive commit-on-error, lifecycle default OK and
+liveness removal, codec floor sequence/count/loop/null/count-equality and
+validation frame-range/floor-count/size/round-seq checks) each fail named
+assertions; no mutant survives (`TOTAL 26 SURVIVED/0`; machine-local record:
+`progress/session-780-mutants.log`; restore check clean).
+
 ## Pinned event surface
 
 The Rust public event enum declares the variants below. The application
