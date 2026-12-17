@@ -69,6 +69,7 @@ func cases() -> PackedStringArray:
 			"input_batch_shape",
 			"input_ack_admission",
 			"input_send_retransmission",
+			"connect_status_convergence",
 		]
 	)
 
@@ -103,6 +104,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_input_ack_admission(context)
 		"input_send_retransmission":
 			_input_send_retransmission(context)
+		"connect_status_convergence":
+			_connect_status_convergence(context)
 	context.finish()
 
 
@@ -140,6 +143,13 @@ func _statuses(count: int = 2, last_frame: int = -1) -> Array[T.Status]:
 func _status_frames(statuses: Array[T.Status]) -> Array[int]:
 	var result: Array[int] = []
 	for value: T.Status in statuses:
+		result.append(value.last_frame)
+	return result
+
+
+func _cache_frames(statuses: Array[Dictionary]) -> Array[int]:
+	var result: Array[int] = []
+	for value: Dictionary in statuses:
 		result.append(value.last_frame)
 	return result
 
@@ -1687,3 +1697,506 @@ func _input_send_retransmission(context: RefCounted) -> void:
 	context.equal(endpoint.drain_events(), [], "malformed raw packet emits no event")
 	context.equal(endpoint.drain_transitions(), [], "malformed raw packet records no transition")
 	context.state(0, JSON.stringify(endpoint.status()).to_utf8_buffer())
+
+
+# Value: protects=status caches and atomic disconnect/epoch refusal; fails_when=merges cross caches or refusal mutates state; why_new=admission covers single-slot only; seam=none
+func _connect_status_convergence(context: RefCounted) -> void:
+	var sink: Sink = Sink.new()
+	var endpoint: E = _ready(sink)
+	var initial: Dictionary = endpoint.status()
+	context.equal(initial.peer_statuses.size(), 2, "default peer cache has one entry per roster slot")
+	context.equal(initial.connect_statuses.size(), 2, "default local cache has one entry per roster slot")
+	for slot: int in range(2):
+		context.equal(initial.peer_statuses[slot], { "disconnected": false, "last_frame": -1, "epoch": 0 }, "default peer slot %d status" % slot)
+		context.equal(initial.connect_statuses[slot], { "disconnected": false, "last_frame": -1, "epoch": 0 }, "default local slot %d status" % slot)
+
+	var first: Array[T.Status] = _statuses()
+	first[0].last_frame = 3
+	first[1].last_frame = 7
+	context.equal(endpoint.submit(0, PackedByteArray([5]), first, 2), I.Code.OK, "submit merges caller statuses")
+	context.equal(_cache_frames(endpoint.status().connect_statuses), [3, 7], "submit keeps slot-wise caller maxima")
+	context.equal(_cache_frames(endpoint.status().peer_statuses), [-1, -1], "submit never writes peer observations")
+	var packets: Array[PackedByteArray] = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "submit queues one packet")
+	if packets.size() != 1:
+		return
+	var decoded: T.Result = Codec.decode(packets[0], _limits(2))
+	context.equal(decoded.code, T.Code.OK, "submitted status packet decodes")
+	if decoded.code != T.Code.OK:
+		return
+	context.equal(_status_frames(decoded.message.statuses), [3, 7], "outgoing statuses follow slot order")
+	var disconnected_flags: Array[bool] = []
+	var epoch_values: Array[int] = []
+	for value: T.Status in decoded.message.statuses:
+		disconnected_flags.append(value.disconnected)
+		epoch_values.append(value.epoch)
+	context.equal(
+		{ "disconnected": disconnected_flags, "epoch": epoch_values },
+		{ "disconnected": [false, false], "epoch": [0, 0] },
+		"outgoing statuses stay connected at epoch zero",
+	)
+
+	var stale: Array[T.Status] = _statuses()
+	stale[0].last_frame = 1
+	stale[1].last_frame = 2
+	context.equal(endpoint.submit(1, PackedByteArray([6]), stale, 3), I.Code.OK, "stale caller status submit admitted")
+	context.equal(_cache_frames(endpoint.status().connect_statuses), [3, 7], "stale caller statuses cannot rewind")
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "stale status submit queues one packet")
+	if packets.size() == 1:
+		context.equal(_status_frames(_decoded(packets[0]).statuses), [3, 7], "stale status packet keeps cached maxima")
+
+	var higher: Array[T.Status] = _statuses()
+	higher[0].last_frame = 8
+	higher[1].last_frame = 9
+	context.equal(endpoint.submit(2, PackedByteArray([7]), higher, 4), I.Code.OK, "higher caller status submit admitted")
+	context.equal(_cache_frames(endpoint.status().connect_statuses), [8, 9], "higher caller statuses advance both slots")
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "higher status submit queues one packet")
+	if packets.size() == 1:
+		context.equal(_status_frames(_decoded(packets[0]).statuses), [8, 9], "higher statuses ride the next packet")
+
+	var batch_statuses: Array[T.Status] = _statuses()
+	batch_statuses[0].last_frame = 11
+	batch_statuses[1].last_frame = 12
+	var batch: Array[PackedByteArray] = [PackedByteArray([8])]
+	context.equal(endpoint.submit_frames(3, batch, batch_statuses, 5, 2), I.Code.OK, "submit_frames merges caller statuses")
+	context.equal(_cache_frames(endpoint.status().connect_statuses), [11, 12], "submit_frames keeps caller maxima")
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "submit_frames queues one packet")
+	if packets.size() == 1:
+		context.equal(_status_frames(_decoded(packets[0]).statuses), [11, 12], "submit_frames packet uses merged statuses")
+
+	var duplicate: Array[T.Status] = _statuses()
+	duplicate[0].last_frame = 13
+	duplicate[1].last_frame = 14
+	context.equal(endpoint.submit(3, PackedByteArray([8]), duplicate, 6), I.Code.OK, "equal duplicate merges caller statuses")
+	context.equal(_cache_frames(endpoint.status().connect_statuses), [13, 14], "equal duplicate keeps caller maxima")
+	context.equal(endpoint.drain_outbox(), [], "equal duplicate queues no packet")
+
+	var before_conflict: Dictionary = endpoint.status()
+	var conflict: Array[T.Status] = _statuses()
+	conflict[0].last_frame = 90
+	conflict[1].last_frame = 91
+	context.equal(endpoint.submit(3, PackedByteArray([99]), conflict, 7), I.Code.CONFLICT, "different duplicate data conflicts")
+	context.equal(endpoint.status(), before_conflict, "conflict preserves every status field")
+	context.equal(_cache_frames(endpoint.status().connect_statuses), [13, 14], "conflict does not merge caller statuses")
+
+	var mutable: Array[T.Status] = _statuses()
+	mutable[0].last_frame = 21
+	mutable[1].last_frame = 22
+	context.equal(endpoint.submit(4, PackedByteArray([9]), mutable, 8), I.Code.OK, "mutable caller status submit admitted")
+	mutable[0].last_frame = 99
+	mutable[0].disconnected = true
+	mutable[0].epoch = 513
+	context.equal(endpoint.status().connect_statuses[0], { "disconnected": false, "last_frame": 21, "epoch": 0 }, "caller mutation cannot change stored status")
+	endpoint.drain_outbox()
+
+	var polled: Array[T.Status] = _statuses()
+	polled[0].last_frame = 25
+	polled[1].last_frame = 26
+	context.equal(endpoint.poll(9, null, polled), I.Code.OK, "poll merges caller statuses")
+	context.equal(_cache_frames(endpoint.status().connect_statuses), [25, 26], "poll keeps caller maxima")
+	polled[0].last_frame = 2
+	polled[1].last_frame = 3
+	context.equal(endpoint.submit(5, PackedByteArray([10]), polled, 10), I.Code.OK, "lower caller status submit admitted")
+	context.equal(_cache_frames(endpoint.status().connect_statuses), [25, 26], "lower caller statuses after poll cannot rewind")
+	packets = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "post-poll submit queues one packet")
+	if packets.size() == 1:
+		context.equal(_status_frames(_decoded(packets[0]).statuses), [25, 26], "post-poll packet carries polled maxima")
+	context.equal(endpoint.poll(11), I.Code.OK, "poll without statuses admitted")
+	context.equal(_cache_frames(endpoint.status().connect_statuses), [25, 26], "poll without statuses leaves local cache unchanged")
+	context.equal(endpoint.poll(12, null, []), I.Code.OK, "poll empty status list admitted")
+	context.equal(
+		{ "connect": _cache_frames(endpoint.status().connect_statuses), "peer": _cache_frames(endpoint.status().peer_statuses) },
+		{ "connect": [25, 26], "peer": [-1, -1] },
+		"poll empty status list leaves both caches unchanged",
+	)
+	context.equal(endpoint.drain_outbox(), [], "poll empty status list emits no packet")
+
+	var view: Dictionary = endpoint.status()
+	view.connect_statuses[0].last_frame = 500
+	view.peer_statuses[0].last_frame = 500
+	var view_local: int = endpoint.status().connect_statuses[0].last_frame
+	var view_peer: int = endpoint.status().peer_statuses[0].last_frame
+	context.equal([view_local, view_peer], [25, -1], "status view mutation cannot change either cache")
+
+	var sync_sink: Sink = Sink.new()
+	var sync_endpoint: E = E.new()
+	var sync_handshake: H.Options = H.Options.new()
+	sync_handshake.roundtrips = 1
+	context.equal(sync_endpoint.configure(_local(1), _id(2), sync_handshake, I.Options.new(), sync_sink.accept), I.Code.OK, "synchronizing fixture configures")
+	context.equal(sync_endpoint.begin(0, _id(1, 16)), I.Code.OK, "synchronizing fixture begins")
+	context.equal(sync_endpoint.status().state, "synchronizing", "synchronizing fixture state")
+	sync_endpoint.drain_outbox()
+	sync_endpoint.drain_events()
+	sync_endpoint.drain_transitions()
+	var sync_before: Dictionary = sync_endpoint.status()
+	var sync_clean: Dictionary = { "status": sync_before, "outbox": [], "events": [], "transitions": [], "sink_calls": 0 }
+	var sync_connected: Array[T.Status] = _statuses()
+	sync_connected[0].last_frame = 5
+	sync_connected[1].last_frame = 5
+	context.equal(sync_endpoint.poll(0, null, sync_connected), I.Code.OK, "synchronizing poll accepts connected statuses")
+	context.equal(
+		{
+			"connect": _cache_frames(sync_endpoint.status().connect_statuses),
+			"peer": _cache_frames(sync_endpoint.status().peer_statuses),
+			"status": sync_endpoint.status(),
+			"outbox": sync_endpoint.drain_outbox(),
+			"events": sync_endpoint.drain_events(),
+			"transitions": sync_endpoint.drain_transitions(),
+			"sink_calls": sync_sink.calls,
+		},
+		{ "connect": [-1, -1], "peer": [-1, -1], "status": sync_before, "outbox": [], "events": [], "transitions": [], "sink_calls": 0 },
+		"synchronizing poll ignores valid connected statuses",
+	)
+	var sync_disconnected: Array[T.Status] = _statuses()
+	sync_disconnected[0].disconnected = true
+	var sync_epoch: Array[T.Status] = _statuses()
+	sync_epoch[0].epoch = 1
+	for sync_poll_row: Dictionary in [
+		{ "label": "synchronizing disconnected poll", "statuses": sync_disconnected },
+		{ "label": "synchronizing epoch poll", "statuses": sync_epoch },
+	]:
+		context.equal(sync_endpoint.poll(0, null, sync_poll_row.statuses), I.Code.UNSUPPORTED_KIND, sync_poll_row.label + " rejected")
+		context.equal(
+			{
+				"status": sync_endpoint.status(),
+				"outbox": sync_endpoint.drain_outbox(),
+				"events": sync_endpoint.drain_events(),
+				"transitions": sync_endpoint.drain_transitions(),
+				"sink_calls": sync_sink.calls,
+			},
+			sync_clean,
+			sync_poll_row.label + " preserves state, queues and sink",
+		)
+	var sync_wire_disconnected: T.Message = _input(0, PackedByteArray([7]), -1)
+	sync_wire_disconnected.statuses[0].disconnected = true
+	var sync_wire_epoch: T.Message = _input(0, PackedByteArray([7]), -1)
+	sync_wire_epoch.statuses[0].epoch = 1
+	for sync_wire_row: Dictionary in [
+		{ "label": "synchronizing disconnected wire input", "packet": _encode(sync_wire_disconnected) },
+		{ "label": "synchronizing epoch wire input", "packet": _encode(sync_wire_epoch) },
+	]:
+		context.equal(sync_endpoint.receive(sync_wire_row.packet, _id(2), 0), I.Code.UNSUPPORTED_KIND, sync_wire_row.label + " rejected")
+		context.equal(
+			{
+				"status": sync_endpoint.status(),
+				"outbox": sync_endpoint.drain_outbox(),
+				"events": sync_endpoint.drain_events(),
+				"transitions": sync_endpoint.drain_transitions(),
+				"sink_calls": sync_sink.calls,
+			},
+			sync_clean,
+			sync_wire_row.label + " preserves state, queues and sink",
+		)
+	var sync_follow: T.Message = _input(0, PackedByteArray([8]), -1)
+	sync_follow.statuses[0].last_frame = 9
+	sync_follow.statuses[1].last_frame = 10
+	context.equal(sync_endpoint.receive(_encode(sync_follow), _id(2), 0), I.Code.OK, "synchronizing connected wire input accepted")
+	context.equal(
+		{
+			"status": sync_endpoint.status(),
+			"outbox": sync_endpoint.drain_outbox(),
+			"events": sync_endpoint.drain_events(),
+			"transitions": sync_endpoint.drain_transitions(),
+			"sink_calls": sync_sink.calls,
+		},
+		sync_clean,
+		"synchronizing connected wire input is discarded without state change",
+	)
+
+	var cache_sink: Sink = Sink.new()
+	var cache_endpoint: E = _ready(cache_sink)
+	var local_statuses: Array[T.Status] = _statuses()
+	local_statuses[0].last_frame = 6
+	local_statuses[1].last_frame = 8
+	context.equal(cache_endpoint.submit(0, PackedByteArray([21]), local_statuses, 10), I.Code.OK, "cache fixture sends local statuses")
+	context.equal(_cache_frames(cache_endpoint.status().connect_statuses), [6, 8], "cache fixture stores local statuses")
+	cache_endpoint.drain_outbox()
+	var incoming: T.Message = _input(0, PackedByteArray([22]), 0)
+	incoming.statuses[0].last_frame = 20
+	incoming.statuses[1].last_frame = 3
+	context.equal(cache_endpoint.receive(_encode(incoming), _id(2), 20), I.Code.OK, "connected gossip admitted")
+	context.equal(_cache_frames(cache_endpoint.status().peer_statuses), [20, 3], "receive merges peer statuses by slot")
+	var stale_incoming: T.Message = _input(1, PackedByteArray([23]), 0)
+	stale_incoming.statuses[0].last_frame = 5
+	stale_incoming.statuses[1].last_frame = 4
+	context.equal(cache_endpoint.receive(_encode(stale_incoming), _id(2), 21), I.Code.OK, "stale connected gossip admitted")
+	context.equal(_cache_frames(cache_endpoint.status().peer_statuses), [20, 4], "stale gossip cannot rewind peer statuses")
+	context.equal(_cache_frames(cache_endpoint.status().connect_statuses), [6, 8], "receive never writes local statuses")
+	cache_endpoint.drain_outbox()
+	context.equal(cache_endpoint.submit(1, PackedByteArray([24]), _statuses(), 22), I.Code.OK, "cache fixture sends second local frame")
+	packets = cache_endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "cache fixture second packet queued")
+	if packets.size() == 1:
+		decoded = Codec.decode(packets[0], _limits(2))
+		context.equal(decoded.code, T.Code.OK, "cache fixture second packet decodes")
+		if decoded.code == T.Code.OK:
+			context.equal(
+				{ "frames": _status_frames(decoded.message.statuses), "disconnected": decoded.message.statuses[0].disconnected, "epoch": decoded.message.statuses[0].epoch },
+				{ "frames": [6, 8], "disconnected": false, "epoch": 0 },
+				"outgoing packet keeps connected local cache, not peer gossip",
+			)
+
+	var roster4: Array[PackedByteArray] = [_id(1), _id(2), _id(1), _id(2)]
+	var multi_sink: Sink = Sink.new()
+	var multi_endpoint: E = _ready(multi_sink, null, roster4)
+	var multi_incoming: T.Message = _input(0, PackedByteArray([31, 32]), -1, PackedByteArray([1, 3]), 4)
+	var first_frames: Array[int] = [1, 3, 5, 7]
+	for slot: int in range(4):
+		multi_incoming.statuses[slot].last_frame = first_frames[slot]
+	context.equal(multi_endpoint.receive(_encode(multi_incoming, 4), _id(2), 20), I.Code.OK, "multi-slot gossip admitted")
+	context.equal(_cache_frames(multi_endpoint.status().peer_statuses), [1, 3, 5, 7], "receive merges every slot")
+	var stale_multi: T.Message = _input(1, PackedByteArray([33, 34]), -1, PackedByteArray([1, 3]), 4)
+	var stale_frames: Array[int] = [2, 4, 6, 0]
+	for slot: int in range(4):
+		stale_multi.statuses[slot].last_frame = stale_frames[slot]
+	context.equal(multi_endpoint.receive(_encode(stale_multi, 4), _id(2), 21), I.Code.OK, "stale multi-slot gossip admitted")
+	context.equal(_cache_frames(multi_endpoint.status().peer_statuses), [2, 4, 6, 7], "multi-slot merge keeps per-slot maxima")
+	context.equal(_cache_frames(multi_endpoint.status().connect_statuses), [-1, -1, -1, -1], "multi-slot receive never writes local cache")
+	multi_endpoint.drain_transitions()
+	for slot: int in [0, 3]:
+		context.equal(multi_endpoint.status().peer_statuses[slot], { "disconnected": false, "last_frame": [2, 4, 6, 7][slot], "epoch": 0 }, "multi-slot peer slot %d status" % slot)
+
+	var gap_incoming: T.Message = _input(4, PackedByteArray([35, 36]), -1, PackedByteArray([1, 3]), 4)
+	var gap_frames: Array[int] = [10, 11, 12, 13]
+	for slot: int in range(4):
+		gap_incoming.statuses[slot].last_frame = gap_frames[slot]
+	context.equal(multi_endpoint.receive(_encode(gap_incoming, 4), _id(2), 22), I.Code.OK, "multi-slot gap admitted")
+	context.equal(_cache_frames(multi_endpoint.status().peer_statuses), [10, 11, 12, 13], "gap packet merges every slot")
+	context.equal(_cache_frames(multi_endpoint.status().connect_statuses), [-1, -1, -1, -1], "gap packet leaves the local cache")
+	context.equal(multi_endpoint.drain_transitions()[0].disposition, "gap", "gap packet records gap disposition")
+
+	var ref_sink: Sink = Sink.new()
+	var ref_options: I.Options = I.Options.new()
+	ref_options.max_received_frames = 1
+	var ref_endpoint: E = _ready(ref_sink, ref_options, roster4)
+	for frame: int in range(3):
+		var row: T.Message = _input(frame, PackedByteArray([40 + frame, 50 + frame]), -1, PackedByteArray([1, 3]), 4)
+		ref_endpoint.receive(_encode(row, 4), _id(2), 20 + frame)
+	context.equal(ref_endpoint.status().received.keys(), [2], "reference fixture prunes older rows")
+	ref_endpoint.drain_transitions()
+	var missing: T.Message = _input(2, PackedByteArray([42, 52]), -1, PackedByteArray([1, 3]), 4)
+	var missing_frames: Array[int] = [14, 15, 16, 17]
+	for slot: int in range(4):
+		missing.statuses[slot].last_frame = missing_frames[slot]
+	context.equal(ref_endpoint.receive(_encode(missing, 4), _id(2), 24), I.Code.OK, "missing-reference packet admitted")
+	context.equal(ref_endpoint.drain_transitions()[0].disposition, "reference", "missing-reference packet records reference disposition")
+	context.equal(_cache_frames(ref_endpoint.status().peer_statuses), [14, 15, 16, 17], "missing-reference packet merges every slot")
+	context.equal(_cache_frames(ref_endpoint.status().connect_statuses), [-1, -1, -1, -1], "missing-reference packet leaves the local cache")
+	context.equal(ref_endpoint.status().last_received_frame, 2, "missing-reference packet preserves the remote frontier")
+
+	var reject_sink: Sink = Sink.new()
+	var reject_endpoint: E = _ready(reject_sink)
+	var reject_before: Dictionary = reject_endpoint.status()
+	var expected_clean: Dictionary = { "status": reject_before, "outbox": [], "events": [], "transitions": [], "sink_calls": 0 }
+	var short_list: Array[T.Status] = _statuses(1)
+	var long_list: Array[T.Status] = _statuses(3)
+	var missing_status_type: Array = [T.Status.new(), { "disconnected": false, "last_frame": -1, "epoch": 0 }]
+	var bad_type: Array[T.Status] = _statuses()
+	bad_type[0].last_frame = -2
+	var huge_frame: Array[T.Status] = _statuses()
+	huge_frame[0].last_frame = 2147483648
+	var negative_epoch: Array[T.Status] = _statuses()
+	negative_epoch[0].epoch = -1
+	var huge_epoch: Array[T.Status] = _statuses()
+	huge_epoch[0].epoch = 65536
+	var disconnected_null: Array[T.Status] = _statuses()
+	disconnected_null[0].disconnected = true
+	disconnected_null[0].last_frame = -1
+	var disconnected_zero: Array[T.Status] = _statuses()
+	disconnected_zero[0].disconnected = true
+	disconnected_zero[0].last_frame = 0
+	var disconnected_positive: Array[T.Status] = _statuses()
+	disconnected_positive[0].disconnected = true
+	disconnected_positive[0].last_frame = 5
+	var epoch_one: Array[T.Status] = _statuses()
+	epoch_one[0].epoch = 1
+	var epoch_513: Array[T.Status] = _statuses()
+	epoch_513[0].epoch = 513
+	var epoch_max: Array[T.Status] = _statuses()
+	epoch_max[0].epoch = 65535
+	var disconnected_epoch: Array[T.Status] = _statuses()
+	disconnected_epoch[0].disconnected = true
+	disconnected_epoch[0].epoch = 1
+	var invalid_rows: Array[Dictionary] = [
+		{ "label": "short status list", "statuses": short_list, "code": I.Code.INVALID_ARGUMENT },
+		{ "label": "long status list", "statuses": long_list, "code": I.Code.INVALID_ARGUMENT },
+		{ "label": "null status list", "statuses": null, "code": I.Code.INVALID_ARGUMENT },
+		{ "label": "non-status element", "statuses": missing_status_type, "code": I.Code.INVALID_ARGUMENT },
+		{ "label": "negative frame status", "statuses": bad_type, "code": I.Code.INVALID_ARGUMENT },
+		{ "label": "overflow frame status", "statuses": huge_frame, "code": I.Code.INVALID_ARGUMENT },
+		{ "label": "negative epoch status", "statuses": negative_epoch, "code": I.Code.INVALID_ARGUMENT },
+		{ "label": "overflow epoch status", "statuses": huge_epoch, "code": I.Code.INVALID_ARGUMENT },
+		{ "label": "disconnected null frame", "statuses": disconnected_null, "code": I.Code.UNSUPPORTED_KIND },
+		{ "label": "disconnected zero frame", "statuses": disconnected_zero, "code": I.Code.UNSUPPORTED_KIND },
+		{ "label": "disconnected positive frame", "statuses": disconnected_positive, "code": I.Code.UNSUPPORTED_KIND },
+		{ "label": "epoch one status", "statuses": epoch_one, "code": I.Code.UNSUPPORTED_KIND },
+		{ "label": "epoch 513 status", "statuses": epoch_513, "code": I.Code.UNSUPPORTED_KIND },
+		{ "label": "epoch 65535 status", "statuses": epoch_max, "code": I.Code.UNSUPPORTED_KIND },
+		{ "label": "disconnected epoch status", "statuses": disconnected_epoch, "code": I.Code.UNSUPPORTED_KIND },
+	]
+	for surface: String in ["submit", "submit_frames", "poll"]:
+		for row: Dictionary in invalid_rows:
+			var result_code: int
+			match surface:
+				"submit":
+					result_code = reject_endpoint.submit(0, PackedByteArray([5]), row.statuses, 2)
+				"submit_frames":
+					result_code = reject_endpoint.submit_frames(0, [PackedByteArray([5])], row.statuses, 2, -1)
+				_:
+					result_code = reject_endpoint.poll(2, null, row.statuses)
+			var label: String = "%s on %s" % [row.label, surface]
+			context.equal(result_code, row.code, label + " returns expected code")
+			context.equal(
+				{
+					"status": reject_endpoint.status(),
+					"outbox": reject_endpoint.drain_outbox(),
+					"events": reject_endpoint.drain_events(),
+					"transitions": reject_endpoint.drain_transitions(),
+					"sink_calls": reject_sink.calls,
+				},
+				expected_clean,
+				label + " preserves state, queues and sink",
+			)
+	var out_of_range_epoch: Array[T.Status] = _statuses()
+	out_of_range_epoch[0].disconnected = true
+	out_of_range_epoch[0].epoch = 65536
+	var out_of_range_frame: Array[T.Status] = _statuses()
+	out_of_range_frame[0].disconnected = true
+	out_of_range_frame[0].last_frame = -2
+	var mixed_kind_first: Array[T.Status] = _statuses()
+	mixed_kind_first[0].disconnected = true
+	mixed_kind_first[1].epoch = 65536
+	var mixed_range_first: Array[T.Status] = _statuses()
+	mixed_range_first[0].epoch = 65536
+	mixed_range_first[1].disconnected = true
+	for precedence_row: Dictionary in [
+		{ "label": "out-of-range epoch beats disconnected", "statuses": out_of_range_epoch, "code": I.Code.INVALID_ARGUMENT },
+		{ "label": "out-of-range frame beats disconnected", "statuses": out_of_range_frame, "code": I.Code.INVALID_ARGUMENT },
+		{ "label": "earlier slot kind beats later slot range", "statuses": mixed_kind_first, "code": I.Code.UNSUPPORTED_KIND },
+		{ "label": "earlier slot range beats later slot kind", "statuses": mixed_range_first, "code": I.Code.INVALID_ARGUMENT },
+	]:
+		var precedence_code: int = reject_endpoint.submit(0, PackedByteArray([5]), precedence_row.statuses, 2)
+		context.equal(precedence_code, precedence_row.code, precedence_row.label + " returns expected code")
+		context.equal(
+			{
+				"status": reject_endpoint.status(),
+				"outbox": reject_endpoint.drain_outbox(),
+				"events": reject_endpoint.drain_events(),
+				"transitions": reject_endpoint.drain_transitions(),
+				"sink_calls": reject_sink.calls,
+			},
+			expected_clean,
+			precedence_row.label + " preserves state, queues and sink",
+		)
+	context.equal(reject_endpoint.submit(0, PackedByteArray([5]), [], 2), I.Code.INVALID_ARGUMENT, "submit empty status list rejected")
+	context.equal(
+		{
+			"status": reject_endpoint.status(),
+			"outbox": reject_endpoint.drain_outbox(),
+			"events": reject_endpoint.drain_events(),
+			"transitions": reject_endpoint.drain_transitions(),
+			"sink_calls": reject_sink.calls,
+		},
+		expected_clean,
+		"submit empty status list preserves state, queues and sink",
+	)
+	context.equal(reject_endpoint.submit_frames(0, [PackedByteArray([5])], [], 2, -1), I.Code.INVALID_ARGUMENT, "submit_frames empty status list rejected")
+	context.equal(
+		{
+			"status": reject_endpoint.status(),
+			"outbox": reject_endpoint.drain_outbox(),
+			"events": reject_endpoint.drain_events(),
+			"transitions": reject_endpoint.drain_transitions(),
+			"sink_calls": reject_sink.calls,
+		},
+		expected_clean,
+		"submit_frames empty status list preserves state, queues and sink",
+	)
+
+	var wire_sink: Sink = Sink.new()
+	var wire_endpoint: E = _ready(wire_sink)
+	wire_endpoint.submit(0, PackedByteArray([5]), _statuses(), 10)
+	wire_endpoint.submit(1, PackedByteArray([6]), _statuses(), 11)
+	wire_endpoint.drain_outbox()
+	wire_endpoint.receive(_ack_packet(0), _id(2), 12)
+	wire_endpoint.drain_transitions()
+	wire_endpoint.drain_events()
+	var wire_before: Dictionary = wire_endpoint.status()
+	var wire_rows: Array[Dictionary] = [
+		{ "label": "disconnected slot with connected gossip", "epoch0": 0, "epoch1": 0, "disconnected0": false, "disconnected1": true, "frame0": 20, "frame1": 4 },
+		{ "label": "epoch one slot with connected gossip", "epoch0": 1, "epoch1": 0, "disconnected0": false, "disconnected1": false, "frame0": 20, "frame1": 4 },
+		{ "label": "epoch 513 slot with connected gossip", "epoch0": 513, "epoch1": 0, "disconnected0": false, "disconnected1": false, "frame0": 20, "frame1": 4 },
+		{ "label": "epoch 65535 slot with connected gossip", "epoch0": 65535, "epoch1": 0, "disconnected0": false, "disconnected1": false, "frame0": 20, "frame1": 4 },
+		{ "label": "disconnected epoch slot with connected gossip", "epoch0": 0, "epoch1": 1, "disconnected0": false, "disconnected1": true, "frame0": 20, "frame1": 4 },
+	]
+	var wire_index: int = 0
+	for wire_row: Dictionary in wire_rows:
+		var message: T.Message = _input(0, PackedByteArray([7]), -1)
+		message.statuses[0].last_frame = wire_row.frame0
+		message.statuses[1].last_frame = wire_row.frame1
+		message.statuses[0].epoch = wire_row.epoch0
+		message.statuses[1].epoch = wire_row.epoch1
+		message.statuses[0].disconnected = wire_row.disconnected0
+		message.statuses[1].disconnected = wire_row.disconnected1
+		var encoded: T.Result = Codec.encode(message, _limits(2))
+		context.equal(encoded.code, T.Code.OK, wire_row.label + " encodes")
+		if encoded.code != T.Code.OK:
+			return
+		var wire_decoded: T.Result = Codec.decode(encoded.bytes, _limits(2))
+		var wire_epochs: Array[int] = []
+		var wire_disconnected: Array[bool] = []
+		for status_value: T.Status in wire_decoded.message.statuses:
+			wire_epochs.append(status_value.epoch)
+			wire_disconnected.append(status_value.disconnected)
+		context.equal(
+			{ "code": wire_decoded.code, "frames": _status_frames(wire_decoded.message.statuses), "epochs": wire_epochs, "disconnected": wire_disconnected },
+			{
+				"code": T.Code.OK,
+				"frames": [wire_row.frame0, wire_row.frame1],
+				"epochs": [wire_row.epoch0, wire_row.epoch1],
+				"disconnected": [wire_row.disconnected0, wire_row.disconnected1],
+			},
+			wire_row.label + " round-trips",
+		)
+		if wire_row.epoch0 == 513:
+			var epoch_offset: int = SINGLE_PLAYER_FIRST_STATUS_LAST_FRAME_OFFSET + 4
+			context.equal(encoded.bytes[epoch_offset], 1, "epoch 513 low byte on the wire")
+			context.equal(encoded.bytes[epoch_offset + 1], 2, "epoch 513 high byte on the wire")
+		context.equal(wire_endpoint.receive(encoded.bytes, _id(2), 20 + wire_index), I.Code.UNSUPPORTED_KIND, wire_row.label + " rejected")
+		context.equal(wire_endpoint.status(), wire_before, wire_row.label + " preserves every status field")
+		context.equal(
+			{ "outbox": wire_endpoint.drain_outbox(), "events": wire_endpoint.drain_events(), "transitions": wire_endpoint.drain_transitions(), "sink_calls": wire_sink.calls },
+			{ "outbox": [], "events": [], "transitions": [], "sink_calls": 0 },
+			wire_row.label + " publishes nothing",
+		)
+		wire_index += 1
+	context.equal(
+		{
+			"peer": _cache_frames(wire_endpoint.status().peer_statuses),
+			"connect": _cache_frames(wire_endpoint.status().connect_statuses),
+			"pending": wire_endpoint.status().pending.keys(),
+			"acked": wire_endpoint.status().last_acked_frame,
+			"received": wire_endpoint.status().received,
+			"last_received": wire_endpoint.status().last_received_frame,
+			"sink_calls": wire_sink.calls,
+		},
+		{ "peer": [-1, -1], "connect": [-1, -1], "pending": [1], "acked": 0, "received": { }, "last_received": -1, "sink_calls": 0 },
+		"rejected packets leave every cache, queue, frontier and sink untouched",
+	)
+	var follow: T.Message = _input(0, PackedByteArray([8]), -1)
+	follow.statuses[0].last_frame = 7
+	follow.statuses[1].last_frame = 8
+	context.equal(wire_endpoint.receive(_encode(follow), _id(2), 30), I.Code.OK, "connected follow-up admitted")
+	context.equal(_cache_frames(wire_endpoint.status().peer_statuses), [7, 8], "connected follow-up merges gossip")
+	context.equal(wire_endpoint.status().pending.keys(), [1], "connected follow-up preserves pending output")
+	context.equal(wire_sink.frames, { 0: PackedByteArray([8]) }, "connected follow-up reaches the sink")
+	packets = wire_endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "connected follow-up queues one ACK")
+	if packets.size() == 1:
+		context.equal(_decoded(packets[0]).ack_frame, 0, "connected follow-up ACK advertises the frontier")
+	context.equal(wire_endpoint.drain_events(), [{ "kind": "inputs_received", "start_frame": 0, "frame_count": 1 }], "connected follow-up publishes one input summary")
+	context.state(0, JSON.stringify(wire_endpoint.status()).to_utf8_buffer())
