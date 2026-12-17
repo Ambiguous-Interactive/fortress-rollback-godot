@@ -6,7 +6,7 @@
   admission guards, post-prune freshness and prune detection in
   `src/network/protocol/mod.rs` versus the local GDScript wire kinds and
   endpoint refusal. Adds
-  `tests/unit/test_input_endpoint.gd::floor_round_admission` (169 assertions per
+  `tests/unit/test_input_endpoint.gd::floor_round_admission` (172 assertions per
   repeat), registers the case, adds the `floor-round-admission-freshness`
   ledger scope, documents the contract in `docs/input-exchange.md` and
   `docs/reference/INVENTORY.md`, and adds one transport knowledge row. This is
@@ -16,7 +16,7 @@
   freshness surfaces as the next narrow candidate.
 - Evidence base: pinned `src/network/protocol/mod.rs` SHA-256
   `0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49`,
-  focused runs at 169 assertions per repeat on both pins, mapped endpoint and
+  focused runs at 172 assertions per repeat on both pins, mapped endpoint and
   codec suites (25 suite-case records, `golden=78`, `malformed=23`), 26
   production mutants, `make gate`, and both-pin coverage at seed 1701.
 
@@ -33,6 +33,7 @@
 | 7 | Reviewed divergence: pinned implements wrapping serial-ordered floor-round plumbing with bootstrap solicitation guard, complete-vector rewrite, excess tolerance, post-prune freshness and prune-edge detection; local preserves wire kinds 10/11 but rejects valid floor packets and has no runtime floor state. Fixed-membership support excludes N≥4 relay-floor round machinery. | fact | `docs/input-exchange.md` floor-round subsection; `docs/reference/INVENTORY.md` scoped audit; `parity-ledger.json` scope. |
 | 8 | Fresh-context adversarial review found three actionable documentation defects and six advisories. The docs inverted the bootstrap solicitation guard (reject above issued request), omitted the 8-byte LEN_PREFIX and 4-byte discriminant from the pinned encoded length, and cited `FLOOR_ROUND_SERIAL_HALF_RANGE` at lines 64-86 when it is at line 61; trailing-line ranges also ran past `handle_message` and the FloorReply fixture. Advisories: the follow-up INPUT_ACK assertion did not apply an ACK to a sent frame; lifecycle synchronizing floor receipts used the same timestamp as prior state; the mutation script could count unlabelled runtime failures and one test indexed an empty mutated packet; `poll` wording overstated packets as only quality/keepalive; and repeated preservation assertions could collapse. | fix | First review; all addressed in one round (`progress/review-780-fix.diff`). |
 | 9 | Fix round applied in one pass: corrected solicitation, `encoded_len` and constant/function/fixture line ranges in all three contract surfaces and wording for lifecycle poll emission; strengthened the follow-up ACK to submit frame 0, drain its packet/transition, apply the ACK and assert `last_acked_frame=0`, `pending_frames=0`; moved lifecycle-initializing, synchronizing and sticky-mismatch floor receipts to later clocks 1/2; guarded the empty floor-reply fixture with a named 57-byte assertion; mutation script requires at least one named assertion label and no runner errors; added `_assert_preserved` helper to collapse repeated snapshot checks. | fix | `progress/session-780-fix.md`; `tests/unit/test_input_endpoint.gd`; `progress/session-780-mutants.py`; focused rerun 169 assertions. |
+| 10 | External review on head `4e122208` found non-monotonic supplied timestamps in the floor-refusal/precedence sequence (OpenAI major), a wrong relative `../docs/peer-session.md` link in inventory docs (CodeRabbit minor), and malformed-framing-only wrong-length decoder vectors (CodeRabbit trivial). Fixed in one push: earlier-clock checks run before monotonic 2..19 refusal/precedence/malformed/ACK calls; link is `../peer-session.md`; added framing-consistent zero-, one- and three-entry FLOOR_REPLY packets under exact roster validation; case rose 169 to 172 assertions. | fix | External review threads; `tests/unit/test_input_endpoint.gd`; `docs/reference/INVENTORY.md`; focused rerun 172 assertions. |
 
 ## Actions Taken
 
@@ -44,6 +45,7 @@
 | 4 | Document pinned serial/admission/freshness/guard order and encoded lengths, local wire/refusal divergence, test details and counts. | `docs/input-exchange.md`, `docs/reference/INVENTORY.md` | `make lint-source`; `make gate`. |
 | 5 | Record the floor-round audit lesson. | `.llm/knowledge/transport-tooling.md` | `make lint-llm`; `make test-llm`. |
 | 6 | Address all review findings in one round and re-review the fix delta. | tests, docs, ledger, mutation script | Fix-delta review; 169 assertions; `TOTAL 26 SURVIVED/0`. |
+| 8 | Address external review findings in one push. | tests, docs | Monotonic timestamps, corrected peer-session link, framing-consistent wrong-length decode vectors; 172 assertions. |
 | 7 | Record this retrospective and link it from the knowledge row. | `.llm/retrospectives/2026-12-17-floor-round-admission.md` | `make lint-llm`; PR review. |
 
 ## Prune Ledger
@@ -69,13 +71,16 @@
   six advisories, recorded as finding 8; all were addressed in one fix round
   (finding 9). Per the one-fix-round rule no further full review round was run;
   the fix-delta review verified findings 1-9 resolved and flagged one stale
-  knowledge-row assertion count (165 to 169), corrected in the follow-up commit.
-- External review coverage is recorded in the session log and issue comments.
+  knowledge-row assertion count, corrected in follow-up commit `4e122208`.
+- External review on `4e122208` found the monotonic-clock test sequence and two
+  documentation/decoder-vector items, recorded as finding 10; all were fixed in
+  one push and the prior threads resolved. Final-head external coverage is
+  recorded in the session log and issue comments.
 
 ## Outcome
 
 - State: findings-acted.
-- Focused result: `floor_round_admission` passes 169 assertions per repeat in
+- Focused result: `floor_round_admission` passes 172 assertions per repeat in
   two fresh processes, twice per pin at seed 1701 on Godot 4.3 and 4.7.2;
   mapped 25 suite-case records (16 endpoint + 9 codec) pass both pins.
 - Mutation result: 26 targeted production mutants across

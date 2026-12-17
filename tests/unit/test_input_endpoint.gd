@@ -2365,6 +2365,17 @@ func _floor_round_admission(context: RefCounted) -> void:
 		excess_packet.append_array(PackedByteArray([1, 0, 0, 0]))
 		excess_packet.encode_u32(FLOOR_BODY_LENGTH_OFFSET, 17)
 		context.equal(Codec.decode(excess_packet, reply_limits).code, T.Code.INVALID_PACKET, "floor reply raw excess floor entry rejected")
+		for wrong_count: int in [0, 1, 3]:
+			var body: PackedByteArray = PackedByteArray()
+			body.resize(5 + 4 * wrong_count)
+			body.encode_u32(0, 7)
+			body[4] = wrong_count
+			for slot: int in range(wrong_count):
+				body.encode_u32(5 + 4 * slot, slot + 1)
+			var packet: PackedByteArray = valid_reply_bytes.slice(0, FLOOR_BODY_OFFSET)
+			packet.encode_u32(FLOOR_BODY_LENGTH_OFFSET, body.size())
+			packet.append_array(body)
+			context.equal(Codec.decode(packet, reply_limits).code, T.Code.INVALID_PACKET, "well-formed %d-entry floor reply rejected by exact roster count" % wrong_count)
 		var negative_frame_packet: PackedByteArray = valid_reply_bytes.duplicate()
 		negative_frame_packet.encode_u32(FLOOR_FLOORS_OFFSET, 4294967294)
 		context.equal(Codec.decode(negative_frame_packet, reply_limits).code, T.Code.INVALID_PACKET, "floor reply raw negative frame rejected")
@@ -2382,6 +2393,8 @@ func _floor_round_admission(context: RefCounted) -> void:
 	var floor_request_bytes: PackedByteArray = Codec.encode(_floor_request(7), request_limits).bytes
 	var floor_reply_bytes: PackedByteArray = Codec.encode(_floor_reply(7, PackedInt32Array([-1, 2147483647])), reply_limits).bytes
 	context.equal(floor_reply_bytes.size(), 57, "floor reply refusal fixture encodes")
+	context.equal(response_endpoint.receive(floor_request_bytes, _id(2), 0), I.Code.INVALID_ARGUMENT, "floor request earlier clock rejected before kind refusal")
+	context.equal(response_endpoint.receive(floor_request_bytes, _id(2), 1), I.Code.UNSUPPORTED_KIND, "floor request same clock allowed and refused")
 	var now_index: int = 2
 	for packet_row: Dictionary in [{ "label": "floor request", "packet": floor_request_bytes }, { "label": "floor reply", "packet": floor_reply_bytes }]:
 		var packet_bytes: PackedByteArray = packet_row.packet
@@ -2396,22 +2409,29 @@ func _floor_round_admission(context: RefCounted) -> void:
 	for base_row: Dictionary in dispatch_rows:
 		var base_label: String = base_row.label
 		var base_message: T.Message = base_row.message
-		context.equal(response_endpoint.receive(_encode(base_message), _id(3), 2), I.Code.WRONG_SOURCE, base_label + " wrong attributed sender beats kind refusal")
+		context.equal(response_endpoint.receive(_encode(base_message), _id(3), now_index), I.Code.WRONG_SOURCE, base_label + " wrong attributed sender beats kind refusal")
+		now_index += 1
 		var foreign_sender: T.Message = _floor_message(base_message.kind, 3, base_message.floors)
 		foreign_sender.sender_id = _id(3)
-		context.equal(response_endpoint.receive(_encode(foreign_sender), _id(2), 2), I.Code.WRONG_SOURCE, base_label + " foreign header sender beats kind refusal")
+		context.equal(response_endpoint.receive(_encode(foreign_sender), _id(2), now_index), I.Code.WRONG_SOURCE, base_label + " foreign header sender beats kind refusal")
+		now_index += 1
 		var foreign_session: T.Message = _floor_message(base_message.kind, 3, base_message.floors)
 		foreign_session.session_id = _id(8, 16)
-		context.equal(response_endpoint.receive(_encode(foreign_session), _id(2), 2), I.Code.WRONG_SOURCE, base_label + " foreign session beats kind refusal")
+		context.equal(response_endpoint.receive(_encode(foreign_session), _id(2), now_index), I.Code.WRONG_SOURCE, base_label + " foreign session beats kind refusal")
+		now_index += 1
 		var zero_connection: T.Message = _floor_message(base_message.kind, 3, base_message.floors)
 		zero_connection.connection_id = _id(0)
-		context.equal(response_endpoint.receive(_encode(zero_connection), _id(2), 2), I.Code.WRONG_CONNECTION, base_label + " zero connection beats kind refusal")
+		context.equal(response_endpoint.receive(_encode(zero_connection), _id(2), now_index), I.Code.WRONG_CONNECTION, base_label + " zero connection beats kind refusal")
+		now_index += 1
 		var bound_connection: T.Message = _floor_message(base_message.kind, 3, base_message.floors)
 		bound_connection.connection_id = _id(21)
-		context.equal(response_endpoint.receive(_encode(bound_connection), _id(2), 2), I.Code.WRONG_CONNECTION, base_label + " bound connection mismatch beats kind refusal")
+		context.equal(
+			response_endpoint.receive(_encode(bound_connection), _id(2), now_index),
+			I.Code.WRONG_CONNECTION,
+			base_label + " bound connection mismatch beats kind refusal",
+		)
+		now_index += 1
 	_assert_preserved(context, response_endpoint, response_sink, response_before, "floor precedence refusals preserve running disabled state")
-	context.equal(response_endpoint.receive(floor_request_bytes, _id(2), 0), I.Code.INVALID_ARGUMENT, "floor request earlier clock rejected before kind refusal")
-	context.equal(response_endpoint.receive(floor_request_bytes, _id(2), 1), I.Code.UNSUPPORTED_KIND, "floor request same clock allowed and refused")
 	var trailing_floor_request: PackedByteArray = floor_request_bytes.duplicate()
 	trailing_floor_request.append(0)
 	var bad_count_reply: PackedByteArray = PackedByteArray()
@@ -2428,12 +2448,14 @@ func _floor_round_admission(context: RefCounted) -> void:
 		{ "label": "floor reply negative frame", "packet": negative_reply },
 	]:
 		var malformed_packet: PackedByteArray = malformed_row.packet
-		context.equal(response_endpoint.receive(malformed_packet, _id(2), 2), I.Code.INVALID_PACKET, malformed_row.label + " rejected before kind refusal")
+		context.equal(response_endpoint.receive(malformed_packet, _id(2), now_index), I.Code.INVALID_PACKET, malformed_row.label + " rejected before kind refusal")
+		now_index += 1
 	_assert_preserved(context, response_endpoint, response_sink, response_before, "malformed floor packets preserve running disabled state")
-	context.equal(response_endpoint.submit(0, PackedByteArray([9]), _statuses(), 10), I.Code.OK, "follow-up input queued before ACK")
+	context.equal(response_endpoint.submit(0, PackedByteArray([9]), _statuses(), now_index), I.Code.OK, "follow-up input queued before ACK")
+	now_index += 1
 	context.equal(response_endpoint.drain_outbox().size(), 1, "follow-up input sends one packet")
 	context.equal(response_endpoint.drain_transitions().size(), 1, "follow-up input records one transition")
-	context.equal(response_endpoint.receive(_ack_packet(0), _id(2), 11), I.Code.OK, "connected INPUT_ACK remains admissible after floor refusals")
+	context.equal(response_endpoint.receive(_ack_packet(0), _id(2), now_index), I.Code.OK, "connected INPUT_ACK remains admissible after floor refusals")
 	context.equal(response_endpoint.status().last_acked_frame, 0, "connected follow-up ACK releases the sent frame")
 	context.equal(response_endpoint.status().pending_frames, 0, "connected follow-up ACK drains pending input")
 	context.equal(response_endpoint.status().state, "running", "connected follow-up keeps running state")

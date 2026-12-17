@@ -1154,8 +1154,9 @@ unchanged status/outbox/events/transitions/sink and `TERMINATED` once
 terminated; wrong attributed sender, foreign header sender/session, zero or
 bound-mismatched connection and malformed wire floor packets return
 `WRONG_SOURCE`, `WRONG_CONNECTION` or `INVALID_PACKET` before the kind refusal;
-an earlier clock returns `INVALID_ARGUMENT`; a submitted frame's connected
-follow-up `INPUT_ACK` remains admissible and releases the pending frame. With lifecycle enabled, initialized-not-begun
+an earlier clock returns `INVALID_ARGUMENT`; calls use nondecreasing timestamps
+and a submitted frame's connected follow-up `INPUT_ACK` remains admissible and
+releases the pending frame. With lifecycle enabled, initialized-not-begun
 returns `WRONG_STATE`; synchronizing without mismatch returns `OK` and
 discards valid floor kinds unchanged while a malformed floor packet stays
 `INVALID_PACKET`; synchronizing with a sticky handshake mismatch returns
@@ -1169,7 +1170,7 @@ valid keepalive is accepted, refreshes liveness and emits one
 `endpoint_lifecycle.gd::poll` queues only `QUALITY_REPORT`/`KEEP_ALIVE` packets
 on its timers plus `network_interrupted`/`disconnected` liveness events on
 silence, and has no `FloorRequest` branch. Fixed-membership local sessions exclude the N≥4
-relay-floor round machinery ([peer session](../docs/peer-session.md)).
+relay-floor round machinery ([peer session](../peer-session.md)).
 
 The reviewed divergence is `intentional-divergence`/`divergent`: pinned
 implements wrapping serial-ordered request/reply plumbing with bootstrap
@@ -1180,14 +1181,17 @@ preserves wire kinds 10/11 and nullable/shape validation in its own FRGP layout
 but requires exact roster-length floor vectors and refuses floor kinds at the
 endpoint without any floor state, timers, freshness or prune API.
 
-The 169-assertion
+The 172-assertion
 [`floor_round_admission`](../../tests/unit/test_input_endpoint.gd) case pins
 request round-trips at sequences 0, 1 and 4294967295 with exact 48-byte
 packets, 4-byte bodies and little-endian raw bytes, out-of-range sequence,
 truncation and trailing rejects; 2-slot `[-1, 2147483647]` and 4-slot
 `[-1, 0, 17, 2147483647]` reply round-trips with exact 57/13 and 65/21
 packet/body layouts, raw count/sequence/floor bytes, invalid frame and vector
-rejects at encode and raw decode; lifecycle-disabled running, initializing,
+rejects at encode and raw decode including well-formed zero-, one- and
+three-entry vectors under exact roster validation; monotonic clock progression
+across refusal, precedence, malformed and ACK calls; lifecycle-disabled running,
+initializing,
 synchronizing and terminated boundaries plus source/session/connection/malformed
 precedence, clock and `INPUT_ACK` follow-up; lifecycle-enabled initializing,
 synchronizing (clean and sticky mismatch), running interrupted atomic refusal
@@ -1206,7 +1210,7 @@ python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.7.2/Godot_
   --suite res://tests/unit/test_input_endpoint.gd --suite res://tests/unit/test_protocol_codec.gd --jobs 1
 ```
 
-Both pins reported `floor_round_admission=169` in both fresh-process repeats;
+Both pins reported `floor_round_admission=172` in both fresh-process repeats;
 the mapped 25 cases (16 in `test_input_endpoint.gd` and 9 in
 `test_protocol_codec.gd`, with `golden` at 78 and `malformed` at 23 assertions
 per repeat) passed with 0 failures on both pins. Twenty-six targeted

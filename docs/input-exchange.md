@@ -498,8 +498,9 @@ transitions and sink unchanged) and `TERMINATED` once terminated; wrong
 attributed sender, foreign header sender/session, zero or bound-mismatched
 connection and malformed wire floor packets return `WRONG_SOURCE`,
 `WRONG_CONNECTION` or `INVALID_PACKET` before the kind refusal; an earlier
-clock returns `INVALID_ARGUMENT`; a submitted frame's connected `INPUT_ACK`
-remains admissible and releases the pending frame. With lifecycle enabled, initialized-not-begun returns
+clock returns `INVALID_ARGUMENT` and subsequent calls use nondecreasing
+timestamps; a submitted frame's connected `INPUT_ACK` remains admissible and
+releases the pending frame. With lifecycle enabled, initialized-not-begun returns
 `WRONG_STATE`; synchronizing without mismatch returns `OK` and discards valid
 floor kinds unchanged while malformed packets stay `INVALID_PACKET`;
 synchronizing with a sticky handshake mismatch returns `WRONG_STATE`; a
@@ -516,13 +517,14 @@ sessions do not use the N≥4 relay-floor round machinery
 ([peer session](peer-session.md)).
 
 The new [`floor_round_admission` case](../tests/unit/test_input_endpoint.gd)
-passes 169 assertions per repeat on both pins at seed 1701. It pins request
+passes 172 assertions per repeat on both pins at seed 1701. It pins request
 round-trips at sequences 0, 1 and 4294967295 with exact 48-byte packets,
 4-byte bodies and little-endian raw bytes, out-of-range sequence rejects,
 truncation/trailing rejects; 2-slot `[-1, 2147483647]` and 4-slot `[-1, 0, 17,
 2147483647]` reply round-trips with exact 57/13 and 65/21 packet/body layouts,
 raw count/sequence/floor bytes, invalid frame and vector rejects at encode and
-raw decode; running, initializing, synchronizing and terminated lifecycle-
+raw decode including framing-consistent zero-, one- and three-entry vectors;
+running, initializing, synchronizing and terminated lifecycle-
 disabled boundaries with source/session/connection/malformed precedence, clock
 and `INPUT_ACK` follow-up; lifecycle-enabled initializing, synchronizing
 (clean and sticky mismatch), running interrupted atomic refusal plus liveness
