@@ -864,6 +864,184 @@ across `input_endpoint.gd` each fail named assertions; none survives. The
 record is machine-local. The [coverage certification](README.md#coverage-certification)
 recipe already includes this suite on both pins.
 
+## Scoped connect-status convergence audit
+
+The pinned connect-status contract lives in
+[`src/network/messages.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/messages.rs#L13-L59):
+`ConnectionStatus` has `disconnected: bool`, `last_frame: Frame` and `epoch: u16`,
+with `WIRE_LEN = 7` and default `{false, Frame::NULL, 0}`. The doc comment says
+the spectator session is the only epoch consumer and the player-mesh
+confirmed/freeze folds ignore epoch.
+[`decode_connection_status`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/codec.rs#L660-L668)
+reads the flag, nullable frame and epoch. The pinned
+[`decode_message_roundtrips_every_body_variant`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/codec.rs#L2615-L2709)
+test (lines 2615-2709; function at 2616) carries the epoch `513` and `7`
+fixtures at lines 2635-2647 and asserts generic and manual round-trips at
+2700-2708 (assertion lines 2705-2706).
+
+In [`src/network/protocol/mod.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs)
+(SHA-256 `0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49`),
+[`merge_peer_connect_status`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2855-L2911)
+ignores epoch: it never reads or copies the sender field, so the cached epoch
+stays 0, and the `hot-join` reactivation seed preserves the cache with
+`..*status` at 3813-3826. Per-slot rules (2883-2908) are: both connected use
+maximum `last_frame`; both disconnected use minimum `last_frame`; local
+connected with remote disconnected adopts `remote.last_frame` exactly (it may
+be lower or higher); local disconnected with remote connected keeps the local
+freeze frame and does not resurrect; all three disconnected paths set
+`disconnected = true`.
+[`peer_connect_status_has_disconnect`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L1418-L1420)
+is monotone true once any cached slot disconnects and folds into the merge at
+2858, 2908 and 2910. The cache is seeded connected at `Frame::NULL` (943-949)
+and [`peer_connect_status`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L1468-L1473)
+returns it.
+[`on_input`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2929-L3160)
+classifies the piggybacked ACK, rejects a wrong status count (2940-2949) and
+invalid start frame (2951-2959) before changing state, merges gossip at 2970
+before both decode-skip paths (the gap early return at 2979-2988 and the
+missing-reference branch at 2999-3159), and keeps that merge on a later body
+decode failure (3023-3031). `Event::Input` carries
+`packet_connect_status_snapshot(&body.peer_connect_status)` at 3121-3134
+(helper 2913-2927), the sender's raw packet statuses including epoch rather
+than the merged cache. The feature-gated
+`#[cfg(feature = "hot-join")]` reactivation floor at 2873-2880 skips remote
+disconnected gossip with `last_frame < floor`; default builds do not enable
+`hot-join` (`Cargo.toml` `[features]` has no default enabling it), so the
+default merge has no floor. That feature-gated behavior is out of scope and
+tracked by #50.
+
+Pinned tests cover the default contract: 5703 both-disconnected lowering, 5722
+stale higher disconnect, 5735 and 5755 first-disconnect adoption (higher and
+lower), 5775 no resurrection by stale connected gossip, 5789 connected
+monotonicity, 6538 merge before gap return, 6592 decode guard false only for a
+stale pruned reference, 6676 low start with a present reference, 6718 hoisted
+merge does not un-converge freeze, and 8771 atomic wrong-status-length
+rejection. Feature-gated floor tests at 5826, 5873 and 5915 are not
+default-contract evidence.
+
+The GDScript endpoint is a reviewed intentional divergence.
+[`input_endpoint.gd`](../../addons/fortress_rollback/protocol/input_endpoint.gd)
+`configure` (84-102) initializes per-slot `peer_statuses` and `connect_statuses`
+entries to `{disconnected: false, last_frame: -1, epoch: 0}`; the case pins
+default cache shape and observable cache independence. After the list-shape
+check, `_status_code` (402-410) visits slots in order: a slot's non-`T.Status`
+entry, invalid nullable frame or out-of-range epoch returns `INVALID_ARGUMENT`;
+a valid-shaped `disconnected = true` or nonzero-epoch slot returns
+`UNSUPPORTED_KIND`. It returns on the first failing slot, so an earlier slot's
+kind failure beats a later slot's range failure while same-slot range validation
+beats the kind check. `poll` validates only non-empty status lists; an empty
+Array is its accepted no-status default and leaves the cache unchanged, while
+`submit` and `submit_frames` require the exact roster length and reject `[]`
+with `INVALID_ARGUMENT`. Outside `running`, `poll` validates supplied non-empty
+statuses but returns the handshake poll result without merging valid connected
+statuses into `connect_statuses`; invalid disconnected or nonzero-epoch
+non-empty lists still return `UNSUPPORTED_KIND`. While running, `poll` merges
+supplied statuses into `connect_statuses` at line 141. The four independent
+callers (`poll` 129, `receive` 193, `submit` 229, `submit_frames` 267) validate
+before planning and reject atomically before any state mutation or commit;
+`_receive_frames` is a defensive repeat at 480 that runs after `receive` builds
+an uncommitted plan at line 204 and after the running-state gate.
+`_merge_statuses` (472-474) updates only `last_frame` to `maxi(existing,
+incoming)` in the named cache; it never touches `disconnected` or `epoch`. It
+merges `connect_statuses` at poll 141, duplicate submit 238, submit 249 and
+`submit_frames` 284, and merges `peer_statuses` at `_receive_frames` 515 for
+progress, duplicate, gap and undecodable/missing-reference packets after the
+retained-row conflict check at 488-489 returns `CONFLICT` before merging. Local
+gap and missing-reference packets still commit connected gossip; a capacity
+refusal at 529-531 discards planned gossip; a sink refusal at 533-548 assigns
+the planned state (including merged gossip) with `terminated = true`, publishes
+no ACK and keeps the accepted prefix; any non-`inputs_received` planned events
+(for example lifecycle `network_resumed`) are emitted before `input_failed`.
+`_send_input` (443-456) builds each wire `T.Status` fresh with only `last_frame`
+copied from `connect_statuses`, so outgoing statuses always have
+`disconnected = false` and `epoch = 0`, and `peer_statuses` never feeds packets.
+`protocol_codec.gd` and `protocol_validation.gd` preserve disconnect flags and
+epochs `0..65535` on the wire (7 bytes per status; `test_protocol_codec.gd`
+covers epoch 65535 and this scope's case pins epoch 513's raw wire bytes) while
+requiring exact roster status count and valid nullable frames; decoded INPUT
+statuses are therefore guaranteed valid shape/range, so `_status_code` on a
+decoded INPUT can return only `OK` or `UNSUPPORTED_KIND`. `receive` decodes the
+whole packet first, so malformed wire shape, wrong status count, invalid status
+frame or start frame, invalid ACK or wrong players return `INVALID_PACKET`
+before endpoint state or gossip merge; `INVALID_ARGUMENT` applies to
+caller-supplied status lists and a non-byte attributed sender, never decoded
+wire INPUT fields. A decoded packet with any disconnected or nonzero-epoch
+status returns `UNSUPPORTED_KIND` before handshake-state handling and merges no
+slot, even when another slot carries fresh connected gossip.
+
+Reviewed differences: pinned implements connected max plus both-disconnected
+freeze minimum, first-disconnect freeze adoption, sticky non-resurrect
+disconnected state, monotone has-disconnect and merge-before-skip ordering;
+local implements only connected max on separate caches and rejects disconnect
+and nonzero-epoch statuses atomically. Pinned epoch rides the wire but the
+player-mesh ignores it and preserves cached epoch 0; local codec preserves epoch
+wire bytes, the endpoint rejects nonzero epochs on received and caller-supplied
+statuses and emits epoch 0. Local raw codec/shape failures and retained-row
+`CONFLICT` reject before merging gossip (gap and missing-reference still merge
+connected gossip), while pinned wrong length/start reject before its merge but
+a later decode/frame-overflow failure keeps merged gossip. Pinned `Event::Input`
+carries the raw packet status snapshot; local `status()` exposes separate
+`peer_statuses` and `connect_statuses` and `inputs_received` has no full status
+vector. Local caller status lists use `INVALID_ARGUMENT` for shape, type and range and
+`UNSUPPORTED_KIND` for valid-shaped disconnected/nonzero-epoch, while malformed
+wire shape/count/frame/start/ACK/players returns `INVALID_PACKET` and a decoded
+wire INPUT with disconnected/nonzero-epoch statuses returns `UNSUPPORTED_KIND`;
+`INVALID_ARGUMENT` never applies to decoded wire INPUT fields. Status validation
+checks slots in order with same-slot range-before-kind precedence, and every
+rejection occurs atomically before any state mutation or commit; the
+synchronizing-state ordering and poll empty-list boundaries are now pinned in
+the case.
+
+The 225-assertion
+[`connect_status_convergence`](../../tests/unit/test_input_endpoint.gd) case
+pins default cache shape and observable cache independence,
+`submit`/`submit_frames`/`poll` `connect_statuses` maximum merge, stale-lower
+non-rewind, duplicate equal merge, differing duplicate `CONFLICT` preservation,
+caller and status-view mutation isolation, received `peer_statuses` maximum and
+cache separation with four-slot all-slot merges on progress, gap and
+missing-reference packets, a synchronizing-state fixture where `poll` ignores
+valid connected statuses while validating non-empty disconnected/epoch lists and
+`receive` rejects disconnected/epoch wire INPUTs before discarding a valid
+connected INPUT, explicit `poll` empty-list and `submit`/`submit_frames`
+empty-list rejection boundaries, a 15-entry invalid caller-status table over all
+three status surfaces plus four precedence rows (two same-slot range-before-kind
+rows and two mixed-slot first-failing-slot rows), and five encoded wire INPUT
+rejections (disconnected on one slot with fresh connected gossip on another,
+epochs 1/513/65535, and disconnected+epoch) checking codec round-trip, raw
+epoch bytes, `UNSUPPORTED_KIND`, unchanged
+caches/pending/ACK floor/received/frontier/sink/outbox/events/transitions, and a
+valid connected follow-up. The mapped 236-assertion
+[`input_ack_admission`](../../tests/unit/test_input_endpoint.gd) case covers
+single-slot admission and malformed admission (including disconnected and
+nonzero-epoch statuses) atomically. Focused and full-suite runs at seed 1701
+pass on both pins twice (two fresh processes per invocation):
+
+```sh
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.3/Godot_v4.3-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_input_endpoint.gd --filter connect_status_convergence --jobs 1
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.7.2/Godot_v4.7.2-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_input_endpoint.gd --filter connect_status_convergence --jobs 1
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.3/Godot_v4.3-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_input_endpoint.gd --jobs 1
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.7.2/Godot_v4.7.2-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_input_endpoint.gd --jobs 1
+```
+
+Both pins reported `connect_status_convergence=225` and
+`input_ack_admission=236` in both fresh-process repeats; the full suite ran 15
+cases with 0 failures on both pins. Twenty-six targeted production mutants
+across `_status_code` branches and code swaps, the four independent status
+validation call sites (`poll`, `receive`, `submit`, `submit_frames`) plus the
+combined receive/_receive_frames gate mutant, `_merge_statuses`
+maximum/overwrite/default/slot loop, `_send_input` status copy/peer/flag
+emission, `configure` status defaults, and `_receive_frames` gap/missing-
+reference merge omissions each fail named assertions; no mutant survives. An
+isolated `_receive_frames:480` status-gate removal is equivalent on every
+reachable public path because `receive:193` validates the same statuses first;
+the combined mutant covers the shared gate, and that equivalence argument is
+recorded in the machine-local log (`TOTAL 26 SURVIVED/0`; record:
+`progress/session-779-mutants.log`).
+
 ## Pinned event surface
 
 The Rust public event enum declares the variants below. The application
