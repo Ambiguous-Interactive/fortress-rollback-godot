@@ -6,7 +6,13 @@ const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.
 const H = preload("res://addons/fortress_rollback/protocol/handshake_types.gd")
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
+const L = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
 
+const FLOOR_KIND_OFFSET: int = 6
+const FLOOR_BODY_LENGTH_OFFSET: int = 40
+const FLOOR_BODY_OFFSET: int = 44
+const FLOOR_COUNT_OFFSET: int = 48
+const FLOOR_FLOORS_OFFSET: int = 49
 const INPUT_BODY_LENGTH_OFFSET: int = 40
 const INPUT_START_FRAME_OFFSET: int = 44
 const INPUT_ACK_FRAME_OFFSET: int = 48
@@ -70,6 +76,7 @@ func cases() -> PackedStringArray:
 			"input_ack_admission",
 			"input_send_retransmission",
 			"connect_status_convergence",
+			"floor_round_admission",
 		]
 	)
 
@@ -106,6 +113,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_input_send_retransmission(context)
 		"connect_status_convergence":
 			_connect_status_convergence(context)
+		"floor_round_admission":
+			_floor_round_admission(context)
 	context.finish()
 
 
@@ -163,12 +172,13 @@ func _ready(
 	remote_packet: int = 65536,
 	remote_delay: int = -1,
 	begin_us: int = 0,
+	lifecycle_options: L.Options = null,
 ) -> E:
 	var endpoint: E = E.new()
 	var handshake_options: H.Options = H.Options.new()
 	handshake_options.roundtrips = 1
 	handshake_options.max_packet_bytes = max_packet
-	endpoint.configure(_local(1, roster, delay), _id(2), handshake_options, options if options != null else I.Options.new(), sink.accept)
+	endpoint.configure(_local(1, roster, delay), _id(2), handshake_options, options if options != null else I.Options.new(), sink.accept, lifecycle_options)
 	endpoint.begin(begin_us, _id(1, 16))
 	endpoint.drain_outbox()
 	var reply: T.Message = _local(2, roster, delay if remote_delay < 0 else remote_delay)
@@ -210,6 +220,36 @@ func _limits(count: int, max_frames: int = 128) -> T.Limits:
 
 func _encode_code(message: T.Message, count: int = 4) -> int:
 	return Codec.encode(message, _limits(count)).code
+
+
+func _floor_message(kind: int, sequence: int, floors: PackedInt32Array = PackedInt32Array()) -> T.Message:
+	var message: T.Message = _local(2)
+	message.kind = kind
+	message.round_seq = sequence
+	message.floors = floors.duplicate()
+	return message
+
+
+func _floor_request(sequence: int) -> T.Message:
+	return _floor_message(T.Kind.FLOOR_REQUEST, sequence)
+
+
+func _floor_reply(sequence: int, floors: PackedInt32Array) -> T.Message:
+	return _floor_message(T.Kind.FLOOR_REPLY, sequence, floors)
+
+
+func _floor_values(message: T.Message) -> Array[int]:
+	var values: Array[int] = []
+	for value: int in message.floors:
+		values.append(value)
+	return values
+
+
+func _assert_preserved(context: RefCounted, endpoint: E, sink: Sink, before: Dictionary, label: String, sink_calls: int = 0) -> void:
+	var actual: Dictionary = { "status": endpoint.status(), "outbox": endpoint.drain_outbox(), "events": endpoint.drain_events() }
+	actual["transitions"] = endpoint.drain_transitions()
+	actual["sink_calls"] = sink.calls
+	context.equal(actual, { "status": before, "outbox": [], "events": [], "transitions": [], "sink_calls": sink_calls }, label)
 
 
 func _ack_packet(frame: int) -> PackedByteArray:
@@ -2200,3 +2240,402 @@ func _connect_status_convergence(context: RefCounted) -> void:
 		context.equal(_decoded(packets[0]).ack_frame, 0, "connected follow-up ACK advertises the frontier")
 	context.equal(wire_endpoint.drain_events(), [{ "kind": "inputs_received", "start_frame": 0, "frame_count": 1 }], "connected follow-up publishes one input summary")
 	context.state(0, JSON.stringify(wire_endpoint.status()).to_utf8_buffer())
+
+
+# Value: protects=floor wire codec and refusal; fails_when=floor packets mutate state or codec bounds drift; why_new=admission skips floor kinds; seam=none
+func _floor_round_admission(context: RefCounted) -> void:
+	var request_limits: T.Limits = _limits(2)
+	for sequence: int in [0, 1, 4294967295]:
+		var request: T.Message = _floor_request(sequence)
+		var encoded_request: T.Result = Codec.encode(request, request_limits)
+		context.equal(encoded_request.code, T.Code.OK, "floor request %d encodes" % sequence)
+		if encoded_request.code != T.Code.OK:
+			continue
+		context.equal(
+			{ "size": encoded_request.bytes.size(), "body_length": encoded_request.bytes.decode_u32(FLOOR_BODY_LENGTH_OFFSET), "kind": encoded_request.bytes[FLOOR_KIND_OFFSET] },
+			{ "size": 48, "body_length": 4, "kind": T.Kind.FLOOR_REQUEST },
+			"floor request %d local wire shape" % sequence,
+		)
+		var decoded_request: T.Result = Codec.decode(encoded_request.bytes, request_limits)
+		context.equal(decoded_request.code, T.Code.OK, "floor request %d decodes" % sequence)
+		if decoded_request.code != T.Code.OK:
+			continue
+		context.equal(
+			{ "kind": decoded_request.message.kind, "round_seq": decoded_request.message.round_seq },
+			{ "kind": T.Kind.FLOOR_REQUEST, "round_seq": sequence },
+			"floor request %d round-trips fields" % sequence,
+		)
+	var le_request: T.Result = Codec.encode(_floor_request(305419896), request_limits)
+	context.equal(le_request.code, T.Code.OK, "little-endian floor request encodes")
+	if le_request.code == T.Code.OK:
+		context.equal(le_request.bytes.slice(FLOOR_BODY_OFFSET, FLOOR_BODY_OFFSET + 4), PackedByteArray([120, 86, 52, 18]), "floor request sequence is little-endian u32")
+		var le_decoded: T.Result = Codec.decode(le_request.bytes, request_limits)
+		context.equal(le_decoded.code == T.Code.OK and le_decoded.message.round_seq == 305419896, true, "little-endian floor request decodes exact sequence")
+	context.equal(Codec.encode(_floor_request(-1), request_limits).code, T.Code.INVALID_MESSAGE, "negative floor request sequence rejected")
+	context.equal(Codec.encode(_floor_request(4294967296), request_limits).code, T.Code.INVALID_MESSAGE, "overflow floor request sequence rejected")
+	var request_bytes: PackedByteArray = Codec.encode(_floor_request(1), request_limits).bytes
+	context.equal(request_bytes.size(), 48, "floor request reference size")
+	for size: int in [0, 43, 44, 47]:
+		context.equal(Codec.decode(request_bytes.slice(0, size), request_limits).code, T.Code.INVALID_PACKET, "floor request truncation %d rejected" % size)
+	var trailing_request: PackedByteArray = request_bytes.duplicate()
+	trailing_request.append(0)
+	context.equal(Codec.decode(trailing_request, request_limits).code, T.Code.INVALID_PACKET, "floor request trailing byte rejected")
+
+	var reply_limits: T.Limits = _limits(2)
+	var reply_two: T.Result = Codec.encode(_floor_reply(305419896, PackedInt32Array([-1, 2147483647])), reply_limits)
+	context.equal(reply_two.code, T.Code.OK, "two-slot floor reply encodes")
+	if reply_two.code == T.Code.OK:
+		context.equal(
+			{
+				"size": reply_two.bytes.size(),
+				"body_length": reply_two.bytes.decode_u32(FLOOR_BODY_LENGTH_OFFSET),
+				"kind": reply_two.bytes[FLOOR_KIND_OFFSET],
+				"count": reply_two.bytes[FLOOR_COUNT_OFFSET],
+			},
+			{ "size": 57, "body_length": 13, "kind": T.Kind.FLOOR_REPLY, "count": 2 },
+			"two-slot floor reply local wire shape",
+		)
+		context.equal(reply_two.bytes.slice(FLOOR_BODY_OFFSET, FLOOR_BODY_OFFSET + 4), PackedByteArray([120, 86, 52, 18]), "floor reply sequence is little-endian u32")
+		context.equal(
+			reply_two.bytes.slice(FLOOR_FLOORS_OFFSET, FLOOR_FLOORS_OFFSET + 8),
+			PackedByteArray([255, 255, 255, 255, 255, 255, 255, 127]),
+			"floor reply nullable floor bytes are little-endian i32",
+		)
+		var decoded_two: T.Result = Codec.decode(reply_two.bytes, reply_limits)
+		context.equal(decoded_two.code, T.Code.OK, "two-slot floor reply decodes")
+		if decoded_two.code == T.Code.OK:
+			context.equal(
+				{ "kind": decoded_two.message.kind, "round_seq": decoded_two.message.round_seq, "floors": _floor_values(decoded_two.message) },
+				{ "kind": T.Kind.FLOOR_REPLY, "round_seq": 305419896, "floors": [-1, 2147483647] },
+				"two-slot floor reply round-trips fields",
+			)
+	var reply_limits4: T.Limits = _limits(4)
+	var reply_four: T.Result = Codec.encode(_floor_reply(4294967295, PackedInt32Array([-1, 0, 17, 2147483647])), reply_limits4)
+	context.equal(reply_four.code, T.Code.OK, "four-slot floor reply encodes")
+	if reply_four.code == T.Code.OK:
+		context.equal(
+			{
+				"size": reply_four.bytes.size(),
+				"body_length": reply_four.bytes.decode_u32(FLOOR_BODY_LENGTH_OFFSET),
+				"kind": reply_four.bytes[FLOOR_KIND_OFFSET],
+				"count": reply_four.bytes[FLOOR_COUNT_OFFSET],
+			},
+			{ "size": 65, "body_length": 21, "kind": T.Kind.FLOOR_REPLY, "count": 4 },
+			"four-slot floor reply local wire shape",
+		)
+		context.equal(
+			reply_four.bytes.slice(FLOOR_FLOORS_OFFSET, FLOOR_FLOORS_OFFSET + 16),
+			PackedByteArray([255, 255, 255, 255, 0, 0, 0, 0, 17, 0, 0, 0, 255, 255, 255, 127]),
+			"four-slot floor reply floor bytes preserve domains",
+		)
+		var decoded_four: T.Result = Codec.decode(reply_four.bytes, reply_limits4)
+		context.equal(decoded_four.code, T.Code.OK, "four-slot floor reply decodes")
+		if decoded_four.code == T.Code.OK:
+			context.equal(
+				{ "kind": decoded_four.message.kind, "round_seq": decoded_four.message.round_seq, "floors": _floor_values(decoded_four.message) },
+				{ "kind": T.Kind.FLOOR_REPLY, "round_seq": 4294967295, "floors": [-1, 0, 17, 2147483647] },
+				"four-slot floor reply round-trips fields",
+			)
+	# Both PackedInt32Array and the signed wire i32 bound floor values to i32; the i32 minimum is below the nullable -1 floor.
+	for invalid_reply: Dictionary in [
+		{ "label": "negative floor frame below null", "floors": PackedInt32Array([-2, 0]) },
+		{ "label": "second-slot negative floor frame", "floors": PackedInt32Array([0, -2]) },
+		{ "label": "minimum i32 floor frame", "floors": PackedInt32Array([-2147483648, 0]) },
+		{ "label": "second-slot minimum i32 floor frame", "floors": PackedInt32Array([0, -2147483648]) },
+	]:
+		var invalid_floors: PackedInt32Array = invalid_reply.floors
+		context.equal(Codec.encode(_floor_reply(1, invalid_floors), reply_limits).code, T.Code.INVALID_MESSAGE, invalid_reply.label + " rejected at encode")
+	for vector_row: Dictionary in [
+		{ "label": "empty floor reply vector", "floors": PackedInt32Array() },
+		{ "label": "short floor reply vector", "floors": PackedInt32Array([3]) },
+		{ "label": "excess floor reply vector", "floors": PackedInt32Array([1, 2, 3]) },
+	]:
+		var vector_floors: PackedInt32Array = vector_row.floors
+		context.equal(Codec.encode(_floor_reply(1, vector_floors), reply_limits).code, T.Code.INVALID_MESSAGE, vector_row.label + " rejected at encode")
+	if reply_two.code == T.Code.OK:
+		var valid_reply_bytes: PackedByteArray = reply_two.bytes
+		for count_value: int in [0, 1, 3, 255]:
+			var bad_count: PackedByteArray = valid_reply_bytes.duplicate()
+			bad_count[FLOOR_COUNT_OFFSET] = count_value
+			context.equal(Codec.decode(bad_count, reply_limits).code, T.Code.INVALID_PACKET, "floor reply raw count %d rejected" % count_value)
+		var short_packet: PackedByteArray = valid_reply_bytes.slice(0, 53)
+		short_packet.encode_u32(FLOOR_BODY_LENGTH_OFFSET, 9)
+		context.equal(Codec.decode(short_packet, reply_limits).code, T.Code.INVALID_PACKET, "floor reply raw short floor vector rejected")
+		var excess_packet: PackedByteArray = valid_reply_bytes.duplicate()
+		excess_packet.append_array(PackedByteArray([1, 0, 0, 0]))
+		excess_packet.encode_u32(FLOOR_BODY_LENGTH_OFFSET, 17)
+		context.equal(Codec.decode(excess_packet, reply_limits).code, T.Code.INVALID_PACKET, "floor reply raw excess floor entry rejected")
+		for wrong_count: int in [0, 1, 3]:
+			var body: PackedByteArray = PackedByteArray()
+			body.resize(5 + 4 * wrong_count)
+			body.encode_u32(0, 7)
+			body[4] = wrong_count
+			for slot: int in range(wrong_count):
+				body.encode_u32(5 + 4 * slot, slot + 1)
+			var packet: PackedByteArray = valid_reply_bytes.slice(0, FLOOR_BODY_OFFSET)
+			packet.encode_u32(FLOOR_BODY_LENGTH_OFFSET, body.size())
+			packet.append_array(body)
+			context.equal(Codec.decode(packet, reply_limits).code, T.Code.INVALID_PACKET, "well-formed %d-entry floor reply rejected by exact roster count" % wrong_count)
+		var negative_frame_packet: PackedByteArray = valid_reply_bytes.duplicate()
+		negative_frame_packet.encode_u32(FLOOR_FLOORS_OFFSET, 4294967294)
+		context.equal(Codec.decode(negative_frame_packet, reply_limits).code, T.Code.INVALID_PACKET, "floor reply raw negative frame rejected")
+		var min_frame_packet: PackedByteArray = valid_reply_bytes.duplicate()
+		min_frame_packet.encode_u32(FLOOR_FLOORS_OFFSET + 4, 2147483648)
+		context.equal(Codec.decode(min_frame_packet, reply_limits).code, T.Code.INVALID_PACKET, "floor reply raw minimum i32 frame rejected")
+		context.equal(Codec.decode(valid_reply_bytes.slice(0, valid_reply_bytes.size() - 1), reply_limits).code, T.Code.INVALID_PACKET, "floor reply missing last byte rejected")
+		var trailing_reply: PackedByteArray = valid_reply_bytes.duplicate()
+		trailing_reply.append(0)
+		context.equal(Codec.decode(trailing_reply, reply_limits).code, T.Code.INVALID_PACKET, "floor reply trailing byte rejected")
+
+	var response_sink: Sink = Sink.new()
+	var response_endpoint: E = _ready(response_sink)
+	var response_before: Dictionary = response_endpoint.status()
+	var floor_request_bytes: PackedByteArray = Codec.encode(_floor_request(7), request_limits).bytes
+	var floor_reply_bytes: PackedByteArray = Codec.encode(_floor_reply(7, PackedInt32Array([-1, 2147483647])), reply_limits).bytes
+	context.equal(floor_reply_bytes.size(), 57, "floor reply refusal fixture encodes")
+	context.equal(response_endpoint.receive(floor_request_bytes, _id(2), 0), I.Code.INVALID_ARGUMENT, "floor request earlier clock rejected before kind refusal")
+	context.equal(response_endpoint.receive(floor_request_bytes, _id(2), 1), I.Code.UNSUPPORTED_KIND, "floor request same clock allowed and refused")
+	var now_index: int = 2
+	for packet_row: Dictionary in [{ "label": "floor request", "packet": floor_request_bytes }, { "label": "floor reply", "packet": floor_reply_bytes }]:
+		var packet_bytes: PackedByteArray = packet_row.packet
+		var refused_label: String = packet_row.label + " refused as unsupported in running disabled endpoint"
+		context.equal(response_endpoint.receive(packet_bytes, _id(2), now_index), I.Code.UNSUPPORTED_KIND, refused_label)
+		_assert_preserved(context, response_endpoint, response_sink, response_before, packet_row.label + " refusal preserves status, queues and sink")
+		now_index += 1
+	var dispatch_rows: Array[Dictionary] = [
+		{ "label": "floor request", "message": _floor_request(3) },
+		{ "label": "floor reply", "message": _floor_reply(3, PackedInt32Array([-1, 2147483647])) },
+	]
+	for base_row: Dictionary in dispatch_rows:
+		var base_label: String = base_row.label
+		var base_message: T.Message = base_row.message
+		context.equal(response_endpoint.receive(_encode(base_message), _id(3), now_index), I.Code.WRONG_SOURCE, base_label + " wrong attributed sender beats kind refusal")
+		now_index += 1
+		var foreign_sender: T.Message = _floor_message(base_message.kind, 3, base_message.floors)
+		foreign_sender.sender_id = _id(3)
+		context.equal(response_endpoint.receive(_encode(foreign_sender), _id(2), now_index), I.Code.WRONG_SOURCE, base_label + " foreign header sender beats kind refusal")
+		now_index += 1
+		var foreign_session: T.Message = _floor_message(base_message.kind, 3, base_message.floors)
+		foreign_session.session_id = _id(8, 16)
+		context.equal(response_endpoint.receive(_encode(foreign_session), _id(2), now_index), I.Code.WRONG_SOURCE, base_label + " foreign session beats kind refusal")
+		now_index += 1
+		var zero_connection: T.Message = _floor_message(base_message.kind, 3, base_message.floors)
+		zero_connection.connection_id = _id(0)
+		context.equal(response_endpoint.receive(_encode(zero_connection), _id(2), now_index), I.Code.WRONG_CONNECTION, base_label + " zero connection beats kind refusal")
+		now_index += 1
+		var bound_connection: T.Message = _floor_message(base_message.kind, 3, base_message.floors)
+		bound_connection.connection_id = _id(21)
+		context.equal(
+			response_endpoint.receive(_encode(bound_connection), _id(2), now_index),
+			I.Code.WRONG_CONNECTION,
+			base_label + " bound connection mismatch beats kind refusal",
+		)
+		now_index += 1
+	_assert_preserved(context, response_endpoint, response_sink, response_before, "floor precedence refusals preserve running disabled state")
+	var trailing_floor_request: PackedByteArray = floor_request_bytes.duplicate()
+	trailing_floor_request.append(0)
+	var bad_count_reply: PackedByteArray = PackedByteArray()
+	var negative_reply: PackedByteArray = PackedByteArray()
+	if floor_reply_bytes.size() == 57:
+		bad_count_reply = floor_reply_bytes.duplicate()
+		bad_count_reply[FLOOR_COUNT_OFFSET] = 1
+		negative_reply = floor_reply_bytes.duplicate()
+		negative_reply.encode_u32(FLOOR_FLOORS_OFFSET, 4294967294)
+	for malformed_row: Dictionary in [
+		{ "label": "truncated floor request", "packet": floor_request_bytes.slice(0, 47) },
+		{ "label": "trailing floor request byte", "packet": trailing_floor_request },
+		{ "label": "floor reply wrong roster count", "packet": bad_count_reply },
+		{ "label": "floor reply negative frame", "packet": negative_reply },
+	]:
+		var malformed_packet: PackedByteArray = malformed_row.packet
+		context.equal(response_endpoint.receive(malformed_packet, _id(2), now_index), I.Code.INVALID_PACKET, malformed_row.label + " rejected before kind refusal")
+		now_index += 1
+	_assert_preserved(context, response_endpoint, response_sink, response_before, "malformed floor packets preserve running disabled state")
+	context.equal(response_endpoint.submit(0, PackedByteArray([9]), _statuses(), now_index), I.Code.OK, "follow-up input queued before ACK")
+	now_index += 1
+	context.equal(response_endpoint.drain_outbox().size(), 1, "follow-up input sends one packet")
+	context.equal(response_endpoint.drain_transitions().size(), 1, "follow-up input records one transition")
+	context.equal(response_endpoint.receive(_ack_packet(0), _id(2), now_index), I.Code.OK, "connected INPUT_ACK remains admissible after floor refusals")
+	context.equal(response_endpoint.status().last_acked_frame, 0, "connected follow-up ACK releases the sent frame")
+	context.equal(response_endpoint.status().pending_frames, 0, "connected follow-up ACK drains pending input")
+	context.equal(response_endpoint.status().state, "running", "connected follow-up keeps running state")
+	context.equal(response_endpoint.drain_outbox(), [], "connected follow-up emits no packet without pending output")
+
+	var init_sink: Sink = Sink.new()
+	var init_endpoint: E = E.new()
+	var init_handshake: H.Options = H.Options.new()
+	init_handshake.roundtrips = 1
+	context.equal(init_endpoint.configure(_local(1), _id(2), init_handshake, I.Options.new(), init_sink.accept), I.Code.OK, "initializing disabled fixture configures")
+	context.equal(init_endpoint.status().state, "initializing", "initializing disabled fixture state")
+	var init_before: Dictionary = init_endpoint.status()
+	context.equal(init_endpoint.receive(floor_request_bytes, _id(2), 1), I.Code.UNSUPPORTED_KIND, "initializing disabled floor request refused before state branch")
+	context.equal(init_endpoint.receive(floor_reply_bytes, _id(2), 1), I.Code.UNSUPPORTED_KIND, "initializing disabled floor reply refused before state branch")
+	_assert_preserved(context, init_endpoint, init_sink, init_before, "initializing disabled floor refusals preserve state")
+	var init_zero: T.Message = _floor_request(1)
+	init_zero.connection_id = _id(0)
+	context.equal(init_endpoint.receive(_encode(init_zero), _id(2), 1), I.Code.WRONG_CONNECTION, "initializing disabled zero connection beats kind refusal")
+	_assert_preserved(context, init_endpoint, init_sink, init_before, "initializing disabled zero connection preserves state")
+
+	var disabled_sync_sink: Sink = Sink.new()
+	var disabled_sync: E = E.new()
+	disabled_sync.configure(_local(1), _id(2), init_handshake, I.Options.new(), disabled_sync_sink.accept)
+	context.equal(disabled_sync.begin(0, _id(1, 16)), I.Code.OK, "synchronizing disabled fixture begins")
+	context.equal(disabled_sync.status().state, "synchronizing", "synchronizing disabled fixture state")
+	disabled_sync.drain_outbox()
+	disabled_sync.drain_events()
+	disabled_sync.drain_transitions()
+	var disabled_sync_before: Dictionary = disabled_sync.status()
+	context.equal(disabled_sync.receive(floor_request_bytes, _id(2), 1), I.Code.UNSUPPORTED_KIND, "synchronizing disabled floor request refused before discard")
+	context.equal(disabled_sync.receive(floor_reply_bytes, _id(2), 1), I.Code.UNSUPPORTED_KIND, "synchronizing disabled floor reply refused before discard")
+	_assert_preserved(context, disabled_sync, disabled_sync_sink, disabled_sync_before, "synchronizing disabled floor refusals preserve state")
+
+	var term_sink: Sink = Sink.new()
+	term_sink.fail_frame = 0
+	var term_endpoint: E = _ready(term_sink)
+	context.equal(term_endpoint.receive(_encode(_input(0, PackedByteArray([1]), -1)), _id(2), 2), I.Code.INPUT_FAILED, "terminated disabled fixture fails input")
+	term_endpoint.drain_outbox()
+	term_endpoint.drain_events()
+	term_endpoint.drain_transitions()
+	context.equal(term_endpoint.status().state, "terminated", "terminated disabled fixture state")
+	var term_before: Dictionary = term_endpoint.status()
+	context.equal(term_endpoint.receive(floor_request_bytes, _id(2), 3), I.Code.TERMINATED, "terminated disabled floor request gate")
+	context.equal(term_endpoint.receive(floor_reply_bytes, _id(2), 4), I.Code.TERMINATED, "terminated disabled floor reply gate")
+	_assert_preserved(context, term_endpoint, term_sink, term_before, "terminated disabled floor gate preserves state", 1)
+
+	var lifecycle_init_sink: Sink = Sink.new()
+	var lifecycle_init: E = E.new()
+	context.equal(
+		lifecycle_init.configure(_local(1), _id(2), init_handshake, I.Options.new(), lifecycle_init_sink.accept, L.Options.new()),
+		I.Code.OK,
+		"lifecycle initializing fixture configures",
+	)
+	context.equal(lifecycle_init.status().state, "initializing", "lifecycle initializing fixture state")
+	var life_init_before: Dictionary = lifecycle_init.status()
+	context.equal(lifecycle_init.receive(floor_request_bytes, _id(2), 1), I.Code.WRONG_STATE, "lifecycle initializing floor request rejected wrong state")
+	context.equal(lifecycle_init.receive(floor_reply_bytes, _id(2), 1), I.Code.WRONG_STATE, "lifecycle initializing floor reply rejected wrong state")
+	_assert_preserved(context, lifecycle_init, lifecycle_init_sink, life_init_before, "lifecycle initializing floor refusals preserve state")
+
+	var lifecycle_sync_sink: Sink = Sink.new()
+	var lifecycle_sync: E = E.new()
+	lifecycle_sync.configure(_local(1), _id(2), init_handshake, I.Options.new(), lifecycle_sync_sink.accept, L.Options.new())
+	context.equal(lifecycle_sync.begin(0, _id(1, 16)), I.Code.OK, "lifecycle synchronizing fixture begins")
+	context.equal(lifecycle_sync.status().state, "synchronizing", "lifecycle synchronizing fixture state")
+	lifecycle_sync.drain_outbox()
+	lifecycle_sync.drain_events()
+	lifecycle_sync.drain_transitions()
+	var life_sync_before: Dictionary = lifecycle_sync.status()
+	context.equal(lifecycle_sync.receive(floor_request_bytes, _id(2), 1), I.Code.OK, "lifecycle synchronizing floor request discarded OK")
+	context.equal(lifecycle_sync.receive(floor_reply_bytes, _id(2), 1), I.Code.OK, "lifecycle synchronizing floor reply discarded OK")
+	_assert_preserved(context, lifecycle_sync, lifecycle_sync_sink, life_sync_before, "lifecycle synchronizing floor discard preserves state")
+	context.equal(lifecycle_sync.receive(bad_count_reply, _id(2), 1), I.Code.INVALID_PACKET, "lifecycle synchronizing malformed floor reply rejected")
+	_assert_preserved(context, lifecycle_sync, lifecycle_sync_sink, life_sync_before, "lifecycle synchronizing malformed floor preserves state")
+
+	var lifecycle_mismatch_sink: Sink = Sink.new()
+	var lifecycle_mismatch: E = E.new()
+	lifecycle_mismatch.configure(_local(1), _id(2), init_handshake, I.Options.new(), lifecycle_mismatch_sink.accept, L.Options.new())
+	context.equal(lifecycle_mismatch.begin(0, _id(1, 16)), I.Code.OK, "lifecycle mismatch fixture begins")
+	var mismatch_reply: T.Message = _local(2)
+	mismatch_reply.kind = T.Kind.SYNC_REPLY
+	mismatch_reply.token = _id(1, 16)
+	mismatch_reply.config.fps = 30
+	context.equal(lifecycle_mismatch.receive(_encode(mismatch_reply, 2), _id(2), 1), I.Code.OK, "incompatible reply admitted")
+	context.equal(lifecycle_mismatch.status().handshake.mismatch.get("field", ""), "fps", "sticky mismatch field recorded")
+	context.equal(lifecycle_mismatch.status().state, "synchronizing", "mismatched handshake remains synchronizing")
+	lifecycle_mismatch.drain_outbox()
+	lifecycle_mismatch.drain_events()
+	lifecycle_mismatch.drain_transitions()
+	var life_mismatch_before: Dictionary = lifecycle_mismatch.status()
+	context.equal(lifecycle_mismatch.receive(floor_request_bytes, _id(2), 2), I.Code.WRONG_STATE, "lifecycle mismatched synchronizing floor request rejected")
+	context.equal(lifecycle_mismatch.receive(floor_reply_bytes, _id(2), 2), I.Code.WRONG_STATE, "lifecycle mismatched synchronizing floor reply rejected")
+	_assert_preserved(context, lifecycle_mismatch, lifecycle_mismatch_sink, life_mismatch_before, "lifecycle mismatched synchronizing floor refusal preserves state")
+
+	var interrupted_options: L.Options = L.Options.new()
+	interrupted_options.quality_report_interval_us = 1000000
+	interrupted_options.keepalive_interval_us = 200000
+	var interrupted_sink: Sink = Sink.new()
+	var interrupted: E = _ready(interrupted_sink, null, [], 0, 65536, 65536, -1, 0, interrupted_options)
+	context.equal(interrupted.poll(500002), I.Code.OK, "interrupted fixture poll crosses notify threshold")
+	interrupted.drain_outbox()
+	interrupted.drain_events()
+	interrupted.drain_transitions()
+	context.equal(interrupted.status().interrupted, true, "interrupted fixture marks liveness interrupted")
+	context.equal(interrupted.status().state, "running", "interrupted fixture remains running")
+	var interrupted_before: Dictionary = interrupted.status()
+	context.equal(interrupted.receive(floor_request_bytes, _id(2), 600000), I.Code.UNSUPPORTED_KIND, "running lifecycle floor request refused")
+	_assert_preserved(context, interrupted, interrupted_sink, interrupted_before, "floor request refusal preserves every status field, clock, queue and sink")
+	context.equal(interrupted.receive(floor_reply_bytes, _id(2), 600001), I.Code.UNSUPPORTED_KIND, "running lifecycle floor reply refused")
+	_assert_preserved(context, interrupted, interrupted_sink, interrupted_before, "floor reply refusal preserves liveness, interruption, clock, queue and sink")
+	var keepalive: T.Message = _local(2)
+	keepalive.kind = T.Kind.KEEP_ALIVE
+	var keepalive_bytes: PackedByteArray = _encode(keepalive, 2)
+	context.equal(interrupted.receive(keepalive_bytes, _id(2), 600002), I.Code.OK, "keepalive after floor refusal accepted")
+	context.equal(interrupted.status().last_recv_us, 600002, "keepalive refreshes liveness clock")
+	context.equal(interrupted.status().interrupted, false, "keepalive clears interrupted state")
+	context.equal(interrupted.drain_events(), [{ "kind": "network_resumed" }], "keepalive emits one network_resumed")
+	context.equal(interrupted.receive(keepalive_bytes, _id(2), 600003), I.Code.OK, "second keepalive accepted")
+	context.equal(interrupted.drain_events(), [], "second keepalive emits no extra resume")
+
+	var lifecycle_term_sink: Sink = Sink.new()
+	var lifecycle_term: E = _ready(lifecycle_term_sink, null, [], 0, 65536, 65536, -1, 0, L.Options.new())
+	context.equal(lifecycle_term.close(2, 0), I.Code.OK, "lifecycle terminated fixture closes")
+	context.equal(lifecycle_term.status().state, "terminated", "lifecycle terminated fixture state")
+	lifecycle_term.drain_outbox()
+	lifecycle_term.drain_events()
+	lifecycle_term.drain_transitions()
+	var life_term_before: Dictionary = lifecycle_term.status()
+	context.equal(lifecycle_term.receive(floor_request_bytes, _id(2), 3), I.Code.TERMINATED, "terminated lifecycle floor request rejected")
+	context.equal(lifecycle_term.receive(floor_reply_bytes, _id(2), 4), I.Code.TERMINATED, "terminated lifecycle floor reply rejected")
+	_assert_preserved(context, lifecycle_term, lifecycle_term_sink, life_term_before, "terminated lifecycle floor gate preserves state")
+
+	var cadence_options: L.Options = L.Options.new()
+	cadence_options.quality_report_interval_us = 1000000
+	cadence_options.keepalive_interval_us = 200000
+	cadence_options.disconnect_notify_us = 10000000
+	cadence_options.disconnect_timeout_us = 10000000
+	var cadence_sink: Sink = Sink.new()
+	var cadence: E = _ready(cadence_sink, null, [], 0, 65536, 65536, -1, 0, cadence_options)
+	var emitted_kinds: Array[int] = []
+	for poll_time: int in [200001, 400002, 1000001]:
+		context.equal(cadence.poll(poll_time), I.Code.OK, "floor-free cadence poll %d succeeds" % poll_time)
+		for packet: PackedByteArray in cadence.drain_outbox():
+			var decoded_packet: T.Result = Codec.decode(packet, _limits(2))
+			context.equal(decoded_packet.code, T.Code.OK, "floor-free cadence packet at %d decodes" % poll_time)
+			if decoded_packet.code == T.Code.OK:
+				emitted_kinds.append(decoded_packet.message.kind)
+				context.equal(
+					decoded_packet.message.kind == T.Kind.FLOOR_REQUEST or decoded_packet.message.kind == T.Kind.FLOOR_REPLY,
+					false,
+					"floor-free cadence packet at %d is never a floor kind" % poll_time,
+				)
+	context.equal(emitted_kinds, [T.Kind.KEEP_ALIVE, T.Kind.KEEP_ALIVE, T.Kind.QUALITY_REPORT], "repeated polls emit only keepalive and quality kinds")
+	context.equal(cadence_sink.calls, 0, "floor-free cadence never calls retention sink")
+	var cadence_status: Dictionary = cadence.status()
+	for floor_key: String in [
+		"round_floor",
+		"floor_request_seq",
+		"floor_reply_seq",
+		"floor_prune_seq",
+		"floor_request_needed",
+		"last_floor_request_time",
+		"pending_floor_request",
+		"floor_round_was_running",
+	]:
+		context.equal(cadence_status.has(floor_key), false, "status lacks pinned floor-round key " + floor_key)
+	for method_name: String in [
+		"set_floor_request_needed",
+		"detect_prune_transition",
+		"send_floor_request",
+		"on_floor_request",
+		"has_pending_floor_request",
+		"take_pending_floor_request",
+		"send_floor_reply",
+		"on_floor_reply",
+		"round_floor",
+		"floor_round_is_fresh",
+		"floor_round_diagnostic",
+		"reset_floor_freshness",
+		"check_floor_round_invariants",
+		"set_round_floor_for_tests",
+	]:
+		context.equal(cadence.has_method(method_name), false, "endpoint lacks pinned floor-round method " + method_name)
+	context.state(0, JSON.stringify(cadence.status()).to_utf8_buffer())
