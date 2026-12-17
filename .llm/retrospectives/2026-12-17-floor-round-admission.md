@@ -68,9 +68,9 @@
 - Fresh-context adversarial review found three FIXABLE documentation defects and
   six advisories, recorded as finding 8; all were addressed in one fix round
   (finding 9). Per the one-fix-round rule no further full review round was run;
-  the fix-delta review checked only the new delta.
-- Review outcome and external bot coverage are recorded in the session log and
-  issue comments.
+  the fix-delta review verified findings 1-9 resolved and flagged one stale
+  knowledge-row assertion count (165 to 169), corrected in the follow-up commit.
+- External review coverage is recorded in the session log and issue comments.
 
 ## Outcome
 
@@ -82,8 +82,15 @@
   `input_endpoint.gd`, `endpoint_lifecycle.gd`, `protocol_codec.gd` and
   `protocol_validation.gd` fail named assertions;
   `TOTAL 26 SURVIVED/0`.
-- Coverage and delivery results are recorded in the machine-local session log,
-  issue #13 comment and launch-queue #44 session record.
+- Coverage at seed 1701 on clean head `1b142726`: both pins verified
+  `84/84 supported identities` (4.3 bundle
+  `711e0e928f1f471e4b9626e56439ac87cc3f4bad1fa38c786538373fcc0680c5`;
+  4.7.2 bundle
+  `745a2f039d37d4bfbd9c030589393fd75339322a3e661c047cefa3ce7afccc1d`),
+  with native P2P `6/6`, Python coverage `18/18`, spectator model verified and
+  release mode exiting 1 for the expected incomplete semantic audit. Delivery
+  results are recorded in the machine-local session log, issue #13 comment and
+  launch-queue #44 session record.
 - Limits: the scope claims floor-round wire preservation and local endpoint
   refusal only; relay-floor runtime machinery, freshness/prune state and
   hot-join activation remain outside fixed-membership support.
