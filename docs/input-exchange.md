@@ -1108,3 +1108,158 @@ equivalent (the unreachable inner lifecycle-disabled dispatch guard at
 `input_endpoint.gd:205-207` and the 1-byte signed reader flag at
 `protocol_codec.gd:248`). See the
 [inventory scope](reference/INVENTORY.md#scoped-disconnect-goodbye-and-shutdown-lifecycle-audit).
+
+### Quality, RTT and frame-advantage divergence
+
+The pinned endpoint in
+[`src/network/protocol/mod.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs)
+(SHA-256 `0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49`)
+defines `QualityReport { frame_advantage: i16, ping: u128 }` and
+`QualityReply { pong: u128 }` in
+[`messages.rs:178-198`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/messages.rs#L178-L198),
+with 18/16-byte bodies (`messages.rs:789-790`), kind mapping 1364-1371 and v6
+codec variants 4/5 (`codec.rs:1748-1754`). `codec.rs:2433-2450` is the 30-byte
+`quality_report` golden fixture; the 28-byte `quality_reply` expected bytes are
+`wire_golden_v6.rs:41-44` (constants at 37-44). Round-trip and arbitrary-value
+coverage is at `codec.rs:2662-2669,3146-3155`. The Kani comment at mod.rs:13010
+still calls the field `i8`; the struct, signed read (`read_i16`) and property
+confirm `i16`.
+
+Pinned `ping_epoch_base` is the construction clock (mod.rs:1067), and
+`ping_millis` (mod.rs:1114-1124) uses `saturating_duration_since` and floored
+`as_millis()`, so a regressing injected clock yields zero. Tests 9237-9248 and
+9250-9267 pin zero start and exact integer milliseconds; 9270-9286 checks only
+real-clock monotonic ordering. `poll` checks the strict quality interval
+(1764-1769) before the strict keepalive interval (1771-1776), so a due report
+refreshes `last_send_time` and suppresses keepalive. `send_quality_report`
+(2417-2437) stamps `ping_millis()`, clamps `local_frame_advantage` to i16 and
+queues one report. The datagram scope owns `queue_message`'s counters and send
+clock (2439-2496); see
+[the datagram divergence](#datagram-budget-and-message-accounting-divergence).
+No pinned direct unit test targets `send_quality_report`'s poll cadence; that
+ordering is source-observed. `handle_message` admits quality bodies only in
+Running (2609-2637; dispatch 2562-2563), and test 5091-5167 includes report and
+reply with no synchronizing side effects. Admitted receive liveness refresh and
+resume-before-dispatch ordering stay with the
+[running liveness audit](reference/INVENTORY.md#scoped-running-liveness-audit);
+pre-filter receive accounting stays with
+[the datagram divergence](#datagram-budget-and-message-accounting-divergence).
+
+`on_quality_report` (3168-3172) sign-extends `frame_advantage` into `i32` and
+queues one `QualityReply` with the report ping verbatim; test 6797-6827 pins
+5 and ping 12345. `on_quality_reply` (3175-3181) resolves RTT statelessly as
+`ping_millis().saturating_sub(body.pong)`; tests 9289-9307 and 9310-9325 pin
+exact integer milliseconds and a `u128::MAX` pong as zero. `network_stats`
+(1161-1203) and `peer_metrics` (1205-1229) expose RTT/skew gauges; their
+public obligation stays with
+[quality RTT observation](reference/parity-ledger.json) and the
+[pacing and network statistics audit](reference/INVENTORY.md#scoped-pacing-and-network-statistics-audit),
+as does TimeSync's `average_frame_advantage` (1649-1651). These bounds and
+defaults are also summarized in the
+[peer timing contract](peer-lifecycle.md#timing-and-interruption).
+
+Pinned `update_local_frame_advantage` (mod.rs:1126-1159) returns void: it
+checks NULL local/remote frames first (1127-1130), then reports a violation and
+returns for invalid frames (1132-1139), so an invalid local frame with a NULL
+remote returns silently. It computes `(round_trip_time / 2) * fps / 1000` with
+checked operations and `i32::try_from` saturating to `i32::MAX` (1144-1150),
+clamps remote frame addition at `i32::MAX` (1151-1155), and stores saturating
+remote minus local (1158). Tests `update_local_frame_advantage_with_null_frames`
+(8258-8269) and `prop_null_frame_in_frame_advantage` (11987-12018) cover the
+NULL guards (the latter with bounded RTT), and
+`update_local_frame_advantage_saturates_peer_influenced_rtt` (8272-8288)
+covers `u128::MAX` RTT saturation at `i32::MAX`.
+`update_local_frame_advantage_reports_invalid_local_frame` (5319-5333) only
+calls `update_local_frame_advantage(Frame::new(-2))` with no observer or
+assertion, so the `report_violation!` path at 1132-1139 is source-observed.
+Kani mirrors 12990-13002 (`i32::saturating_sub`), 13005-13035 (stale `i8` cast)
+and 13039-13073 (boolean NULL guard) are standalone identity mirrors, not
+production-call evidence, and do not establish invalid-frame reporting or RTT
+saturation.
+
+Local FRGP v3 is a reviewed intentional divergence. Kinds 5 and 6
+(`protocol_types.gd:11-24`) use the 44-byte FRGP v3 header (which includes the
+little-endian u32 body length at offset 40-44, `protocol_codec.gd:9,36`) plus
+18 report bytes (signed little-endian i16 advantage at 44-46 plus 16-byte token
+at 46-62) or 16 reply token bytes at 44-60
+(`protocol_codec.gd:164-168,239-243`). Exact packets are therefore **62** bytes
+for a report and **60** for a reply; `quality_token` (111-115) accepts only
+those exact lengths/kinds. `protocol_validation.gd:96-99` requires a 16-byte
+token and -32768..32767 report advantage, else returns -1 and encode reports
+`INVALID_MESSAGE`; decode rejects wrong body lengths, token widths and trailing
+bytes as `INVALID_PACKET`. Tests in the new case cover signed i16 round trips at
+both extremes and rejection outside range, full token echo and malformed wire
+atomicity.
+
+Local clock origin is the injected `begin(now_us)` (`input_endpoint.gd:109-119`;
+`endpoint_lifecycle.gd:30-35`), not endpoint construction. `Lifecycle.poll`
+(45-68) checks quality strictly after its interval (47), floors elapsed
+microseconds to integer milliseconds (51), encodes a 16-byte signed-64 token
+with zero high half (`38-42`), clamps report advantage to -32768..32767 (54),
+refreshes both quality and send clocks (56-57), and checks keepalive strictly
+after its interval (58-60). `input_endpoint.gd:122-159` invokes it only while
+the handshake is running and commits atomically (`590-612`). `receive`
+(`162-216`) gates clock/source/decode/identity/connection/lifecycle/state
+before Running dispatch; `Lifecycle.receive_control` (`endpoint_lifecycle.gd:78-129`)
+refreshes liveness and emits `network_resumed` before dispatch (71-75, 79).
+A quality report assigns signed `remote_frame_advantage` and queues exactly one
+reply with the verbatim token (81-85). A quality reply floors current elapsed
+ms, decodes the low/high u64 halves (92-94), maps a nonzero high half or
+negative signed low half to a value above the clock so RTT becomes zero
+(94-96), and stores `max(0, millis - pong)` (96); for representable low-half
+values this matches pinned saturating u128 subtraction. Local rejects a
+regressing clock with `INVALID_ARGUMENT` instead of saturating it to zero.
+Refusals (initializing, synchronizing discard, mismatched synchronizing,
+lifecycle-disabled running, terminated, wrong source/header identity/connection,
+decode failure) preserve status/outbox/events/transitions/sink; outbox-pressure
+reply refusal returns `BACKPRESSURE` atomically and retries after draining.
+The strict timer boundary itself stays with the
+[running liveness audit](reference/INVENTORY.md#scoped-running-liveness-audit)
+and ledger scope `idle-control-timers`; this scope adds the token/clamp/reply
+divergence and quality-specific coverage.
+
+Local `update_local_frame_advantage` (`input_endpoint.gd:619-633`) returns an
+integer code: BUSY during a receive callback, WRONG_STATE when the lifecycle is
+disabled/unconfigured/terminated, INVALID_FRAME for a non-integer or
+out-of-range frame, and OK preserving advantage for NULL local or remote
+frames. It validates the local frame before the NULL-remote early return, so an
+invalid local frame with NULL remote returns `INVALID_FRAME` where pinned
+returns silently. It floors `round_trip_time_ms / 2`, multiplies by local fps
+and divides by 1000 with a pre-multiplication threshold that saturates delta at
+`2147483647`, clamps remote frame to `2147483647`, and stores `clampi(remote -
+local, -2147483648, 2147483647)`. The final clamp is equivalent on reachable
+valid frames because the difference cannot exceed ±2147483647. Pinned method
+names `send_quality_report`, `on_quality_report`, `on_quality_reply`,
+`ping_millis` and `network_stats` are absent locally while
+`update_local_frame_advantage` exists. This scope drives the timing, clock and
+lifecycle status keys it reads (`last_quality_us`, `last_send_us`,
+`last_recv_us`, `clock_origin_us`, `interrupted`, timing gauges, etc.) and
+checks absent `network_stats`; `disconnect_shutdown` asserts absence of the 13
+lifecycle keys on lifecycle-disabled endpoints, while the enabled 33-key shape
+is asserted by `test_input_endpoint.gd::datagram_budget_accounting`
+(3838-3846), outside this scope's mapped suites. The new 517-assertion
+`quality_rtt_advantage` case pins wire (including same-length wrong-kind
+`quality_token` rejection), timer/clamp, signed receive and single
+reply, refusal matrix, resume ordering, pressure retry, stateless RTT across
+wide/signed tokens and rewind, BUSY/WRONG_STATE/invalid/NULL guards, fps-60 RTT
+boundaries 32/33/34/50/99/100, i32 delta saturation, remote clamp with nonzero
+local frame and upper advantage saturation. Mapped cases are
+`test_endpoint_lifecycle.gd::{quality_rtt_advantage, quality, pacing,
+strict_timers, capacity}`, `test_peer_lifecycle.gd::{statistics,
+pacing_aggregate}` and `test_protocol_codec.gd::{golden, truncation}`;
+`malformed` does not patch kinds 5/6 and is not mapped. Focused and mapped runs
+at seed 1701 pass twice per pin at two fresh processes: focused
+`quality_rtt_advantage = 517`. The three mapped suites run 38 suite-case
+records (12 endpoint, 17 peer, 9 codec) with all cases (including unmapped ones
+such as `malformed`), totaling 11959 assertions per repeat with 0 failures
+(endpoint 4128, peer 5790, codec 2041); the nine ledger-mapped `port_test_ids`
+are a subset totaling 1935 assertions per repeat. Thirty-six targeted
+production mutants across `endpoint_lifecycle.gd`, `input_endpoint.gd`,
+`protocol_codec.gd` and `protocol_validation.gd` fail named assertions
+(`TOTAL 36 SURVIVED/0`; restore clean; `progress/session-784-mutants.log`),
+including removal of the `packet[6] != kind` check in `quality_token`
+(`protocol_codec.gd:113`), with two equivalences recorded separately. The new
+ledger scope is `intentional-divergence`/`divergent`, adding no supported
+identity; the ledger-derived coverage supported-identity count remains 84/84 (the
+new scope adds no supported identity). See the
+[inventory scope](reference/INVENTORY.md#scoped-quality-rtt-and-frame-advantage-audit).

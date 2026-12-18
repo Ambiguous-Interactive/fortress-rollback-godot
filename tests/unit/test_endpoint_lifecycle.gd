@@ -19,6 +19,7 @@ func cases() -> PackedStringArray:
 			"strict_timers",
 			"liveness",
 			"quality",
+			"quality_rtt_advantage",
 			"checksum_goodbye",
 			"capacity",
 			"pacing",
@@ -50,20 +51,24 @@ func run_case(_name: String, context: RefCounted) -> void:
 	context.finish()
 
 
-func _ready(fixture: RefCounted, sink: RefCounted, options: L.Options = null, inputs: I.Options = null) -> E:
+func _ready(fixture: RefCounted, sink: RefCounted, options: L.Options = null, inputs: I.Options = null, begin_us: int = 0) -> E:
 	var endpoint: E = E.new()
+	_start(fixture, endpoint, sink.accept, options, inputs, begin_us)
+	return endpoint
+
+
+func _start(fixture: RefCounted, endpoint: E, accept: Callable, options: L.Options = null, inputs: I.Options = null, begin_us: int = 0) -> void:
 	var handshake: H.Options = H.Options.new()
 	handshake.roundtrips = 1
-	endpoint.configure(fixture._local(), fixture._id(2), handshake, inputs if inputs != null else I.Options.new(), sink.accept, options if options != null else L.Options.new())
-	endpoint.begin(0, fixture._id(1, 16))
+	endpoint.configure(fixture._local(), fixture._id(2), handshake, inputs if inputs != null else I.Options.new(), accept, options if options != null else L.Options.new())
+	endpoint.begin(begin_us, fixture._id(1, 16))
 	endpoint.drain_outbox()
 	var reply: T.Message = fixture._local(2)
 	reply.kind = T.Kind.SYNC_REPLY
 	reply.token = fixture._id(1, 16)
-	endpoint.receive(fixture._encode(reply), fixture._id(2), 1)
+	endpoint.receive(fixture._encode(reply), fixture._id(2), begin_us + 1)
 	endpoint.drain_events()
 	endpoint.drain_transitions()
-	return endpoint
 
 
 func _message(fixture: RefCounted, kind: int) -> T.Message:
@@ -164,6 +169,693 @@ func _quality(context: RefCounted) -> void:
 	context.equal(endpoint.status().round_trip_time_ms, 0, "u64-wrapped pong saturates to a harmless zero")
 	context.equal(endpoint.poll(310001.0), I.Code.INVALID_ARGUMENT, "float time rejected")
 	context.equal(endpoint.poll(310000), I.Code.INVALID_ARGUMENT, "clock cannot rewind")
+
+
+func _token(low: int, high: int = 0) -> PackedByteArray:
+	var result: PackedByteArray = PackedByteArray()
+	result.resize(16)
+	result.encode_s64(0, low)
+	result.encode_s64(8, high)
+	return result
+
+
+func _quality_packet(f: RefCounted, kind: int, advantage: int = 0, token: PackedByteArray = PackedByteArray()) -> PackedByteArray:
+	var message: T.Message = _message(f, kind)
+	if kind == T.Kind.QUALITY_REPORT:
+		message.frame_advantage = advantage
+	message.token = token if not token.is_empty() else _token(0)
+	return f._encode(message)
+
+
+func _quality_field_packet(f: RefCounted, kind: int, field: String, value: PackedByteArray) -> PackedByteArray:
+	var message: T.Message = _message(f, kind)
+	message.token = _token(13)
+	message.set(field, value)
+	return f._encode(message)
+
+
+func _quality_wire_variant(packet: PackedByteArray, length: int) -> PackedByteArray:
+	var result: PackedByteArray = packet.duplicate()
+	while result.size() < Codec.HEADER_BYTES + length:
+		result.append(0)
+	if result.size() > Codec.HEADER_BYTES + length:
+		result.resize(Codec.HEADER_BYTES + length)
+	result.encode_u32(Codec.HEADER_BYTES - 4, length)
+	return result
+
+
+func _decoded_packet(context: RefCounted, packet: PackedByteArray, label: String) -> T.Message:
+	var limits: T.Limits = T.Limits.new()
+	limits.player_count = 2
+	var result: T.Result = Codec.decode(packet, limits)
+	context.equal(result.code, T.Code.OK, label + " decodes")
+	if result.code != T.Code.OK:
+		return T.Message.new()
+	return result.message
+
+
+# Value: protects=FRGP v3 kind 5/6 quality wire, signed i16 and 128-bit token; fails_when=wire layout or token bounds drift; why_new=no case pins quality codec bounds; seam=none
+func _quality_wire_checks(context: RefCounted, f: RefCounted) -> void:
+	var limits: T.Limits = f._limits(2)
+	var pattern: PackedByteArray = "ffeeddccbbaa99887766554433221100".hex_decode()
+	var full: PackedByteArray = PackedByteArray()
+	full.resize(16)
+	full.fill(255)
+	var report_packet: PackedByteArray = PackedByteArray()
+	var report_rows: Array[Dictionary] = [
+		{ "value": -32768, "body": PackedByteArray([0, 128]), "token": pattern },
+		{ "value": 32767, "body": PackedByteArray([255, 127]), "token": full },
+	]
+	for row: Dictionary in report_rows:
+		var value: int = row.value
+		var body: PackedByteArray = row.body
+		var row_token: PackedByteArray = row.token
+		var message: T.Message = _message(f, T.Kind.QUALITY_REPORT)
+		message.frame_advantage = value
+		message.token = row_token
+		var encoded: T.Result = Codec.encode(message, limits)
+		context.equal(encoded.code, T.Code.OK, "quality report i16 %d encodes" % value)
+		if encoded.code != T.Code.OK:
+			continue
+		var packet: PackedByteArray = encoded.bytes
+		if value == -32768:
+			report_packet = packet
+		context.equal(packet.size(), 62, "quality report i16 %d packet size" % value)
+		context.equal(packet.slice(0, 4), PackedByteArray([70, 82, 71, 80]), "quality report i16 %d FRGP magic" % value)
+		context.equal(packet.slice(4, 6), PackedByteArray([3, 0]), "quality report i16 %d FRGP v3" % value)
+		context.equal(packet[6], T.Kind.QUALITY_REPORT, "quality report i16 %d kind tag" % value)
+		context.equal(packet[7], 0, "quality report i16 %d flags" % value)
+		context.equal(packet.slice(8, 24), f._id(9, 16), "quality report i16 %d session" % value)
+		context.equal(packet.slice(24, 32), f._id(2), "quality report i16 %d sender" % value)
+		context.equal(packet.slice(32, 40), f._id(20), "quality report i16 %d connection" % value)
+		context.equal(packet.slice(40, 44), PackedByteArray([18, 0, 0, 0]), "quality report i16 %d body length" % value)
+		context.equal(packet.slice(44, 46), body, "quality report i16 %d signed bytes" % value)
+		context.equal(packet.slice(46, 62), row_token, "quality report i16 %d token bytes" % value)
+		var decoded: T.Result = Codec.decode(packet, limits)
+		context.equal(decoded.code, T.Code.OK, "quality report i16 %d decodes" % value)
+		if decoded.code == T.Code.OK:
+			context.equal(decoded.message.kind, T.Kind.QUALITY_REPORT, "quality report i16 %d decoded kind" % value)
+			context.equal(decoded.message.frame_advantage, value, "quality report i16 %d round-trips" % value)
+			context.equal(decoded.message.token, row_token, "quality report i16 %d token round-trips" % value)
+	var reply_message: T.Message = _message(f, T.Kind.QUALITY_REPLY)
+	reply_message.token = pattern
+	var encoded_reply: T.Result = Codec.encode(reply_message, limits)
+	context.equal(encoded_reply.code, T.Code.OK, "quality reply encodes")
+	var reply_packet: PackedByteArray = encoded_reply.bytes
+	if encoded_reply.code == T.Code.OK:
+		context.equal(reply_packet.size(), 60, "quality reply packet size")
+		context.equal(reply_packet.slice(0, 4), PackedByteArray([70, 82, 71, 80]), "quality reply FRGP magic")
+		context.equal(reply_packet.slice(4, 6), PackedByteArray([3, 0]), "quality reply FRGP v3")
+		context.equal(reply_packet[6], T.Kind.QUALITY_REPLY, "quality reply kind tag")
+		context.equal(reply_packet[7], 0, "quality reply flags")
+		context.equal(reply_packet.slice(8, 24), f._id(9, 16), "quality reply session")
+		context.equal(reply_packet.slice(24, 32), f._id(2), "quality reply sender")
+		context.equal(reply_packet.slice(32, 40), f._id(20), "quality reply connection")
+		context.equal(reply_packet.slice(40, 44), PackedByteArray([16, 0, 0, 0]), "quality reply body length")
+		context.equal(reply_packet.slice(44, 60), pattern, "quality reply token bytes")
+		var decoded_reply: T.Result = Codec.decode(reply_packet, limits)
+		context.equal(decoded_reply.code, T.Code.OK, "quality reply decodes")
+		if decoded_reply.code == T.Code.OK:
+			context.equal(decoded_reply.message.kind, T.Kind.QUALITY_REPLY, "quality reply decoded kind")
+			context.equal(decoded_reply.message.token, pattern, "quality reply token round-trips")
+	if not report_packet.is_empty() and not reply_packet.is_empty():
+		context.equal(Codec.quality_token(report_packet, T.Kind.QUALITY_REPORT), pattern, "quality_token reads report token")
+		context.equal(Codec.quality_token(reply_packet, T.Kind.QUALITY_REPLY), pattern, "quality_token reads reply token")
+		context.equal(Codec.quality_token(report_packet, T.Kind.QUALITY_REPLY).is_empty(), true, "quality_token wrong kind")
+		context.equal(Codec.quality_token(report_packet.slice(0, 61), T.Kind.QUALITY_REPORT).is_empty(), true, "quality_token truncated")
+		var wrong_report_kind: PackedByteArray = report_packet.duplicate()
+		wrong_report_kind[6] = T.Kind.QUALITY_REPLY
+		context.equal(Codec.quality_token(wrong_report_kind, T.Kind.QUALITY_REPORT).is_empty(), true, "quality_token same-length report wrong kind")
+		var wrong_reply_kind: PackedByteArray = reply_packet.duplicate()
+		wrong_reply_kind[6] = T.Kind.QUALITY_REPORT
+		context.equal(Codec.quality_token(wrong_reply_kind, T.Kind.QUALITY_REPLY).is_empty(), true, "quality_token same-length reply wrong kind")
+	for bad: int in [-32769, 32768]:
+		var message: T.Message = _message(f, T.Kind.QUALITY_REPORT)
+		message.frame_advantage = bad
+		context.equal(Codec.encode(message, limits).code, T.Code.INVALID_MESSAGE, "quality frame advantage %d rejected" % bad)
+	for kind: int in [T.Kind.QUALITY_REPORT, T.Kind.QUALITY_REPLY]:
+		for width: int in [0, 15, 17]:
+			var message: T.Message = _message(f, kind)
+			message.token = PackedByteArray()
+			message.token.resize(width)
+			context.equal(Codec.encode(message, limits).code, T.Code.INVALID_MESSAGE, "quality token width %d kind %d rejected" % [width, kind])
+	var report_short: PackedByteArray = report_packet.slice(0, 61)
+	var report_trailing: PackedByteArray = report_packet.duplicate()
+	report_trailing.append(0)
+	var reply_short: PackedByteArray = reply_packet.slice(0, 59)
+	var reply_trailing: PackedByteArray = reply_packet.duplicate()
+	reply_trailing.append(0)
+	var malformed: Array[Dictionary] = [
+		{ "label": "report truncated header", "packet": report_packet.slice(0, 43) },
+		{ "label": "report truncated token", "packet": report_short },
+		{ "label": "report zero body", "packet": _quality_wire_variant(report_packet, 0) },
+		{ "label": "report body 16", "packet": _quality_wire_variant(report_packet, 16) },
+		{ "label": "report token width 15", "packet": _quality_wire_variant(report_packet, 17) },
+		{ "label": "report body 19", "packet": _quality_wire_variant(report_packet, 19) },
+		{ "label": "report trailing byte", "packet": report_trailing },
+		{ "label": "reply truncated header", "packet": reply_packet.slice(0, 43) },
+		{ "label": "reply truncated token", "packet": reply_short },
+		{ "label": "reply zero body", "packet": _quality_wire_variant(reply_packet, 0) },
+		{ "label": "reply token width 15", "packet": _quality_wire_variant(reply_packet, 15) },
+		{ "label": "reply body 17", "packet": _quality_wire_variant(reply_packet, 17) },
+		{ "label": "reply trailing byte", "packet": reply_trailing },
+	]
+	var sink: RefCounted = Fixture.Sink.new()
+	var endpoint: E = _ready(f, sink)
+	var before: Dictionary = endpoint.status()
+	for row: Dictionary in malformed:
+		var label: String = row.label
+		var packet: PackedByteArray = row.packet
+		context.equal(Codec.decode(packet, limits).code, T.Code.INVALID_PACKET, label + " codec rejects")
+		context.equal(endpoint.receive(packet, f._id(2), 2), I.Code.INVALID_PACKET, label + " endpoint rejects")
+		f._assert_preserved(context, endpoint, sink, before, label + " rejection is atomic")
+	context.equal(endpoint.status().remote_frame_advantage, 0, "malformed quality never changes advantage")
+
+
+# Value: protects=nonzero origin, strict timer, floor millis, send refresh and clamp; fails_when=token/clamp/timer drift; why_new=no case drives clamp; seam=none
+func _quality_timer_clamp_checks(context: RefCounted, f: RefCounted) -> void:
+	var zero_tail: PackedByteArray = PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0])
+	var rows: Array[Dictionary] = [
+		{ "label": "quality equality silent", "begin": 123456, "poll": 323456, "due": false, "token": -1, "last_quality": 123456, "last_send": 123456 },
+		{ "label": "quality one microsecond due", "begin": 123456, "poll": 323457, "due": true, "token": 200, "last_quality": 323457, "last_send": 323457 },
+		{ "label": "quality token floors millis", "begin": 123456, "poll": 324455, "due": true, "token": 200, "last_quality": 324455, "last_send": 324455 },
+	]
+	for row: Dictionary in rows:
+		var label: String = row.label
+		var begin_us: int = row.begin
+		var poll_us: int = row.poll
+		var endpoint: E = _ready(f, Fixture.Sink.new(), null, null, begin_us)
+		var before: Dictionary = endpoint.status()
+		context.equal(before.clock_origin_us, begin_us, label + " records begin origin")
+		context.equal(before.last_quality_us, begin_us, label + " starts quality timer at origin")
+		context.equal(before.last_send_us, begin_us, label + " starts send clock at origin")
+		context.equal(before.last_recv_us, begin_us + 1, label + " sync reply refreshes receive")
+		context.equal(endpoint.poll(poll_us), I.Code.OK, label + " poll")
+		var packets: Array[PackedByteArray] = endpoint.drain_outbox()
+		var status: Dictionary = endpoint.status()
+		context.equal(status.now_us, poll_us, label + " advances operation clock")
+		context.equal(status.last_quality_us, int(row.last_quality), label + " quality timer")
+		context.equal(status.last_send_us, int(row.last_send), label + " send clock")
+		context.equal(status.last_recv_us, begin_us + 1, label + " poll preserves receive clock")
+		context.equal(endpoint.drain_events().size(), 0, label + " emits no event")
+		if not bool(row.due):
+			context.equal(packets.size(), 0, label + " emits no packet")
+			continue
+		context.equal(packets.size(), 1, label + " emits one packet")
+		if packets.is_empty():
+			continue
+		var report: T.Message = _decoded_packet(context, packets[0], label + " quality report")
+		context.equal(report.kind, T.Kind.QUALITY_REPORT, label + " sends quality")
+		context.equal(report.frame_advantage, 0, label + " default advantage")
+		context.equal(report.token.decode_s64(0), int(row.token), label + " token milliseconds")
+		context.equal(report.token.slice(8, 16), zero_tail, label + " high token zero")
+	var suppress_options: L.Options = L.Options.new()
+	suppress_options.keepalive_interval_us = 100000
+	var suppressed: E = _ready(f, Fixture.Sink.new(), suppress_options, null, 123456)
+	context.equal(suppressed.poll(323457), I.Code.OK, "suppression fixture polls due quality")
+	var suppressed_packets: Array[PackedByteArray] = suppressed.drain_outbox()
+	context.equal(suppressed_packets.size(), 1, "quality suppresses overdue keepalive")
+	if not suppressed_packets.is_empty():
+		var suppressed_report: T.Message = _decoded_packet(context, suppressed_packets[0], "suppressed quality report")
+		context.equal(suppressed_report.kind, T.Kind.QUALITY_REPORT, "suppression sends only quality")
+	context.equal(suppressed.status().last_quality_us, 323457, "suppression refreshes quality timer")
+	context.equal(suppressed.status().last_send_us, 323457, "suppression refreshes send clock")
+	var keepalive_options: L.Options = L.Options.new()
+	keepalive_options.quality_report_interval_us = 1000000
+	var keepalive: E = _ready(f, Fixture.Sink.new(), keepalive_options, null, 123456)
+	context.equal(keepalive.poll(323457), I.Code.OK, "independent keepalive fixture polls")
+	var keepalive_packets: Array[PackedByteArray] = keepalive.drain_outbox()
+	context.equal(keepalive_packets.size(), 1, "quality not due keeps independent keepalive")
+	if not keepalive_packets.is_empty():
+		var keepalive_message: T.Message = _decoded_packet(context, keepalive_packets[0], "independent keepalive")
+		context.equal(keepalive_message.kind, T.Kind.KEEP_ALIVE, "keepalive cadence remains")
+	context.equal(keepalive.status().last_quality_us, 123456, "keepalive leaves quality timer")
+	context.equal(keepalive.status().last_send_us, 323457, "keepalive refreshes send clock")
+	var sink: RefCounted = Fixture.Sink.new()
+	var endpoint: E = _ready(f, sink)
+	context.equal(endpoint.receive(f._encode(f._input(0, PackedByteArray([1]))), f._id(2), 2), I.Code.OK, "clamp fixture retains remote frame")
+	endpoint.drain_outbox()
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	var pong: T.Message = _message(f, T.Kind.QUALITY_REPLY)
+	pong.token = _token(0)
+	context.equal(endpoint.receive(f._encode(pong), f._id(2), 1200000000), I.Code.OK, "clamp fixture measures large RTT")
+	context.equal(endpoint.status().round_trip_time_ms, 1200000, "clamp fixture RTT integer ms")
+	context.equal(endpoint.update_local_frame_advantage(0), I.Code.OK, "clamp fixture sets high advantage")
+	context.equal(endpoint.status().local_frame_advantage, 36000, "clamp fixture advantage above i16")
+	context.equal(endpoint.poll(1200200001), I.Code.OK, "upper clamp poll")
+	var upper_packets: Array[PackedByteArray] = endpoint.drain_outbox()
+	context.equal(upper_packets.size(), 1, "upper clamp sends one packet")
+	if not upper_packets.is_empty():
+		var upper: T.Message = _decoded_packet(context, upper_packets[0], "upper clamp report")
+		context.equal(upper.kind, T.Kind.QUALITY_REPORT, "upper clamp report kind")
+		context.equal(upper.frame_advantage, 32767, "upper clamp report value")
+		context.equal(upper_packets[0].slice(44, 46), PackedByteArray([255, 127]), "upper clamp report bytes")
+		context.equal(upper.token.decode_s64(0), 1200200, "upper clamp report token")
+	context.equal(endpoint.status().last_quality_us, 1200200001, "upper clamp refreshes quality timer")
+	context.equal(endpoint.status().last_send_us, 1200200001, "upper clamp refreshes send clock")
+	context.equal(endpoint.update_local_frame_advantage(100000), I.Code.OK, "clamp fixture sets low advantage")
+	context.equal(endpoint.status().local_frame_advantage, -64000, "clamp fixture status keeps raw advantage")
+	context.equal(endpoint.poll(1200400002), I.Code.OK, "lower clamp poll")
+	var lower_packets: Array[PackedByteArray] = endpoint.drain_outbox()
+	context.equal(lower_packets.size(), 1, "lower clamp sends one packet")
+	if not lower_packets.is_empty():
+		var lower: T.Message = _decoded_packet(context, lower_packets[0], "lower clamp report")
+		context.equal(lower.kind, T.Kind.QUALITY_REPORT, "lower clamp report kind")
+		context.equal(lower.frame_advantage, -32768, "lower clamp report value")
+		context.equal(lower_packets[0].slice(44, 46), PackedByteArray([0, 128]), "lower clamp report bytes")
+		context.equal(lower.token.decode_s64(0), 1200400, "lower clamp report token")
+	context.equal(endpoint.status().last_quality_us, 1200400002, "lower clamp refreshes quality timer")
+	context.equal(endpoint.status().last_send_us, 1200400002, "lower clamp refreshes send clock")
+
+
+# Value: protects=Running-only signed quality receive and verbatim single reply; fails_when=state/refusal/echo drift; why_new=quality case used only one value; seam=none
+func _quality_receive_checks(context: RefCounted, f: RefCounted) -> void:
+	var sink: RefCounted = Fixture.Sink.new()
+	var endpoint: E = _ready(f, sink, null, null, 123456)
+	var pattern: PackedByteArray = "00112233445566778899aabbccddeeff".hex_decode()
+	var full: PackedByteArray = PackedByteArray()
+	full.resize(16)
+	full.fill(255)
+	var rows: Array[Dictionary] = [
+		{ "value": -32768, "token": _token(0) },
+		{ "value": -1, "token": _token(-1, 0) },
+		{ "value": 0, "token": _token(5, 1) },
+		{ "value": 1, "token": pattern },
+		{ "value": 32767, "token": full },
+	]
+	for row: Dictionary in rows:
+		var value: int = row.value
+		var row_token: PackedByteArray = row.token
+		var message: T.Message = _message(f, T.Kind.QUALITY_REPORT)
+		message.frame_advantage = value
+		message.token = row_token
+		var packet: PackedByteArray = f._encode(message)
+		context.equal(endpoint.receive(packet, f._id(2), 200000), I.Code.OK, "signed quality report %d accepted" % value)
+		var status: Dictionary = endpoint.status()
+		context.equal(status.state, "running", "signed quality report %d stays running" % value)
+		context.equal(status.remote_frame_advantage, value, "signed quality report %d assigns remote advantage" % value)
+		context.equal(typeof(status.remote_frame_advantage), TYPE_INT, "signed quality report %d stores integer" % value)
+		context.equal(status.last_recv_us, 200000, "signed quality report %d refreshes liveness" % value)
+		context.equal(status.round_trip_time_ms, 0, "signed quality report %d leaves RTT" % value)
+		var packets: Array[PackedByteArray] = endpoint.drain_outbox()
+		context.equal(packets.size(), 1, "signed quality report %d queues one reply" % value)
+		if not packets.is_empty():
+			var reply: T.Message = _decoded_packet(context, packets[0], "signed quality report %d reply" % value)
+			context.equal(reply.kind, T.Kind.QUALITY_REPLY, "signed quality report %d reply kind" % value)
+			context.equal(reply.token, row_token, "signed quality report %d echoes token" % value)
+			context.equal(reply.token.size(), 16, "signed quality report %d reply token width" % value)
+			context.equal(packets[0].size(), 60, "signed quality report %d reply packet size" % value)
+		context.equal(endpoint.drain_events().size(), 0, "signed quality report %d emits no event" % value)
+		context.equal(endpoint.drain_transitions().size(), 0, "signed quality report %d records no transition" % value)
+
+
+# Value: protects=Running-only quality admission and atomic refusal; fails_when=refusal mutates state or replies; why_new=quality case lacked refusal matrix; seam=none
+func _quality_refusal_checks(context: RefCounted, f: RefCounted) -> void:
+	_quality_state_refusals(context, f)
+	_quality_packet_refusals(context, f)
+	_quality_interruption_resume(context, f)
+	_quality_pressure_retry(context, f)
+
+
+func _quality_state_refusals(context: RefCounted, f: RefCounted) -> void:
+	var kinds: Array[int] = [T.Kind.QUALITY_REPORT, T.Kind.QUALITY_REPLY]
+	var names: Array[String] = ["report", "reply"]
+	var handshake: H.Options = H.Options.new()
+	handshake.roundtrips = 1
+	var sink: RefCounted = Fixture.Sink.new()
+	var endpoint: E = E.new()
+	context.equal(endpoint.configure(f._local(), f._id(2), handshake, I.Options.new(), sink.accept, L.Options.new()), I.Code.OK, "initializing quality fixture configures")
+	var before: Dictionary = endpoint.status()
+	context.equal(before.state, "initializing", "initializing quality fixture state")
+	for index: int in range(kinds.size()):
+		var packet: PackedByteArray = _quality_packet(f, kinds[index], -3, _token(9))
+		context.equal(endpoint.receive(packet, f._id(2), 2), I.Code.WRONG_STATE, "initializing quality %s refused" % names[index])
+		f._assert_preserved(context, endpoint, sink, before, "initializing quality %s refusal preserves" % names[index])
+	sink = Fixture.Sink.new()
+	endpoint = E.new()
+	context.equal(endpoint.configure(f._local(), f._id(2), handshake, I.Options.new(), sink.accept, L.Options.new()), I.Code.OK, "synchronizing quality fixture configures")
+	context.equal(endpoint.begin(0, f._id(1, 16)), I.Code.OK, "synchronizing quality fixture begins")
+	endpoint.drain_outbox()
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	before = endpoint.status()
+	context.equal(before.state, "synchronizing", "synchronizing quality fixture state")
+	for index: int in range(kinds.size()):
+		var packet: PackedByteArray = _quality_packet(f, kinds[index], -3, _token(9))
+		context.equal(endpoint.receive(packet, f._id(2), 2), I.Code.OK, "synchronizing quality %s discards" % names[index])
+		f._assert_preserved(context, endpoint, sink, before, "synchronizing quality %s discard preserves" % names[index])
+	sink = Fixture.Sink.new()
+	endpoint = E.new()
+	context.equal(endpoint.configure(f._local(), f._id(2), handshake, I.Options.new(), sink.accept, L.Options.new()), I.Code.OK, "mismatched quality fixture configures")
+	context.equal(endpoint.begin(0, f._id(1, 16)), I.Code.OK, "mismatched quality fixture begins")
+	endpoint.drain_outbox()
+	var reply: T.Message = _message(f, T.Kind.SYNC_REPLY)
+	reply.token = f._id(1, 16)
+	reply.config.fps = 30
+	context.equal(endpoint.receive(f._encode(reply), f._id(2), 1), I.Code.OK, "mismatched quality fixture replies")
+	endpoint.drain_outbox()
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	before = endpoint.status()
+	context.equal(before.state, "synchronizing", "mismatched quality fixture stays synchronizing")
+	context.equal(before.handshake.mismatch.field, "fps", "mismatched quality fixture records mismatch")
+	for index: int in range(kinds.size()):
+		var packet: PackedByteArray = _quality_packet(f, kinds[index], -3, _token(9))
+		context.equal(endpoint.receive(packet, f._id(2), 2), I.Code.WRONG_STATE, "mismatched quality %s refused" % names[index])
+		f._assert_preserved(context, endpoint, sink, before, "mismatched quality %s refusal preserves" % names[index])
+	var disabled_sink: RefCounted = Fixture.Sink.new()
+	var disabled: E = f._ready(disabled_sink)
+	disabled.drain_outbox()
+	disabled.drain_events()
+	disabled.drain_transitions()
+	before = disabled.status()
+	context.equal(before.state, "running", "disabled quality fixture running")
+	for index: int in range(kinds.size()):
+		var packet: PackedByteArray = _quality_packet(f, kinds[index], -3, _token(9))
+		context.equal(disabled.receive(packet, f._id(2), 2), I.Code.UNSUPPORTED_KIND, "disabled quality %s refused" % names[index])
+		f._assert_preserved(context, disabled, disabled_sink, before, "disabled quality %s refusal preserves" % names[index])
+	var terminated_sink: RefCounted = Fixture.Sink.new()
+	var terminated: E = _ready(f, terminated_sink)
+	context.equal(terminated.close(2), I.Code.OK, "terminated quality fixture closes")
+	terminated.drain_outbox()
+	terminated.drain_events()
+	terminated.drain_transitions()
+	before = terminated.status()
+	context.equal(before.state, "terminated", "terminated quality fixture state")
+	for index: int in range(kinds.size()):
+		var packet: PackedByteArray = _quality_packet(f, kinds[index], -3, _token(9))
+		context.equal(terminated.receive(packet, f._id(2), 3), I.Code.TERMINATED, "terminated quality %s refused" % names[index])
+		f._assert_preserved(context, terminated, terminated_sink, before, "terminated quality %s refusal preserves" % names[index])
+
+
+func _quality_packet_refusals(context: RefCounted, f: RefCounted) -> void:
+	var sink: RefCounted = Fixture.Sink.new()
+	var endpoint: E = _ready(f, sink)
+	var before: Dictionary = endpoint.status()
+	var rows: Array[Dictionary] = []
+	for kind: int in [T.Kind.QUALITY_REPORT, T.Kind.QUALITY_REPLY]:
+		var name: String = "report" if kind == T.Kind.QUALITY_REPORT else "reply"
+		var valid: PackedByteArray = _quality_packet(f, kind, -5, _token(11))
+		var trailing: PackedByteArray = valid.duplicate()
+		trailing.append(0)
+		rows.append({ "label": name + " wrong attributed sender", "packet": valid, "sender": f._id(3), "now": 2, "code": I.Code.WRONG_SOURCE })
+		rows.append(
+			{ "label": name + " wrong header sender", "packet": _quality_field_packet(f, kind, "sender_id", f._id(3)), "sender": f._id(2), "now": 2, "code": I.Code.WRONG_SOURCE }
+		)
+		rows.append(
+			{
+				"label": name + " wrong header session",
+				"packet": _quality_field_packet(f, kind, "session_id", f._id(8, 16)),
+				"sender": f._id(2),
+				"now": 2,
+				"code": I.Code.WRONG_SOURCE,
+			}
+		)
+		rows.append(
+			{
+				"label": name + " zero connection",
+				"packet": _quality_field_packet(f, kind, "connection_id", f._id(0)),
+				"sender": f._id(2),
+				"now": 2,
+				"code": I.Code.WRONG_CONNECTION,
+			}
+		)
+		rows.append(
+			{
+				"label": name + " stale connection",
+				"packet": _quality_field_packet(f, kind, "connection_id", f._id(21)),
+				"sender": f._id(2),
+				"now": 2,
+				"code": I.Code.WRONG_CONNECTION,
+			}
+		)
+		rows.append({ "label": name + " decode failure", "packet": PackedByteArray([1]), "sender": f._id(2), "now": 2, "code": I.Code.INVALID_PACKET })
+		rows.append({ "label": name + " truncated packet", "packet": valid.slice(0, valid.size() - 1), "sender": f._id(2), "now": 2, "code": I.Code.INVALID_PACKET })
+		rows.append({ "label": name + " trailing packet", "packet": trailing, "sender": f._id(2), "now": 2, "code": I.Code.INVALID_PACKET })
+		rows.append({ "label": name + " regressed clock", "packet": valid, "sender": f._id(2), "now": 0, "code": I.Code.INVALID_ARGUMENT })
+	rows.append(
+		{ "label": "report non-byte sender", "packet": _quality_packet(f, T.Kind.QUALITY_REPORT, 3, _token(12)), "sender": "sender", "now": 2, "code": I.Code.INVALID_ARGUMENT }
+	)
+	for row: Dictionary in rows:
+		var label: String = row.label
+		var packet: PackedByteArray = row.packet
+		context.equal(endpoint.receive(packet, row.sender, int(row.now)), int(row.code), label + " code")
+		f._assert_preserved(context, endpoint, sink, before, label + " preserves status, queues and sink")
+	context.equal(endpoint.status().remote_frame_advantage, 0, "packet refusals never update advantage")
+	context.equal(endpoint.drain_outbox().size(), 0, "packet refusals never queue reply")
+
+
+func _quality_interruption_resume(context: RefCounted, f: RefCounted) -> void:
+	var sink: RefCounted = Fixture.Sink.new()
+	var endpoint: E = _ready(f, sink)
+	context.equal(endpoint.poll(500002), I.Code.OK, "interrupted quality fixture polls")
+	endpoint.drain_outbox()
+	var warning: Array[Dictionary] = endpoint.drain_events()
+	context.equal(warning.size(), 1, "interrupted quality fixture warns")
+	if warning.size() == 1:
+		context.equal(warning[0], { "kind": "network_interrupted", "disconnect_timeout_ms": 1500 }, "interrupted quality warning payload")
+	context.equal(endpoint.status().interrupted, true, "interrupted quality fixture latches warning")
+	context.equal(endpoint.receive(PackedByteArray([1]), f._id(2), 600000), I.Code.INVALID_PACKET, "malformed quality during interruption rejected")
+	context.equal(endpoint.status().interrupted, true, "malformed quality leaves interruption latched")
+	var message: T.Message = _message(f, T.Kind.QUALITY_REPORT)
+	message.frame_advantage = 7
+	message.token = _token(4660)
+	context.equal(endpoint.receive(f._encode(message), f._id(2), 600000), I.Code.OK, "interrupted quality report accepted")
+	context.equal(endpoint.drain_events(), [{ "kind": "network_resumed" }], "resume publishes before quality dispatch")
+	var status: Dictionary = endpoint.status()
+	context.equal(status.interrupted, false, "quality report clears interruption latch")
+	context.equal(status.last_recv_us, 600000, "quality report refreshes receive clock")
+	context.equal(status.remote_frame_advantage, 7, "quality report updates remote advantage")
+	context.equal(status.now_us, 600000, "quality report advances operation clock")
+	var packets: Array[PackedByteArray] = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "interrupted quality report queues one reply")
+	if not packets.is_empty():
+		var reply: T.Message = _decoded_packet(context, packets[0], "interrupted quality reply")
+		context.equal(reply.kind, T.Kind.QUALITY_REPLY, "interrupted quality reply kind")
+		context.equal(reply.token, message.token, "interrupted quality reply token")
+
+
+func _quality_pressure_retry(context: RefCounted, f: RefCounted) -> void:
+	var inputs: I.Options = I.Options.new()
+	inputs.max_outbox = 1
+	var sink: RefCounted = Fixture.Sink.new()
+	var endpoint: E = _ready(f, sink, null, inputs)
+	context.equal(endpoint.send_checksum(0, f._id(1, 16), 2), I.Code.OK, "quality pressure fixture fills outbox")
+	var before: Dictionary = endpoint.status()
+	var message: T.Message = _message(f, T.Kind.QUALITY_REPORT)
+	message.frame_advantage = 9
+	message.token = _token(77)
+	var packet: PackedByteArray = f._encode(message)
+	context.equal(endpoint.receive(packet, f._id(2), 3), I.Code.BACKPRESSURE, "quality reply reserve fails atomically")
+	context.equal(endpoint.status(), before, "quality pressure refusal preserves status")
+	var kept: Array[PackedByteArray] = endpoint.drain_outbox()
+	context.equal(kept.size(), 1, "quality pressure refusal preserves queued packet")
+	if not kept.is_empty():
+		context.equal(f._decoded(kept[0]).kind, T.Kind.CHECKSUM_REPORT, "quality pressure keeps original report")
+	context.equal(endpoint.drain_events().size(), 0, "quality pressure refusal preserves events")
+	context.equal(endpoint.drain_transitions().size(), 0, "quality pressure refusal preserves transitions")
+	context.equal(sink.calls, 0, "quality pressure refusal preserves sink")
+	context.equal(endpoint.receive(packet, f._id(2), 3), I.Code.OK, "draining allows quality report retry")
+	var status: Dictionary = endpoint.status()
+	context.equal(status.remote_frame_advantage, 9, "pressure retry commits signed advantage")
+	context.equal(status.last_recv_us, 3, "pressure retry refreshes receive clock")
+	context.equal(status.now_us, 3, "pressure retry advances operation clock")
+	var packets: Array[PackedByteArray] = endpoint.drain_outbox()
+	context.equal(packets.size(), 1, "pressure retry queues one reply")
+	if not packets.is_empty():
+		var reply: T.Message = _decoded_packet(context, packets[0], "pressure retry reply")
+		context.equal(reply.kind, T.Kind.QUALITY_REPLY, "pressure retry reply kind")
+		context.equal(reply.token, message.token, "pressure retry reply token")
+
+
+# Value: protects=stateless saturating RTT across wide tokens and clock bounds; fails_when=echo/clock arithmetic drifts; why_new=quality case checked only simple RTT; seam=none
+func _quality_rtt_checks(context: RefCounted, f: RefCounted) -> void:
+	var sink: RefCounted = Fixture.Sink.new()
+	var begin: int = 1000000
+	var endpoint: E = _ready(f, sink, null, null, begin)
+	context.equal(endpoint.poll(begin + 300001), I.Code.OK, "RTT fixture sends quality probe")
+	var sent: Array[PackedByteArray] = endpoint.drain_outbox()
+	context.equal(sent.size(), 1, "RTT fixture queues one probe")
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	var ping_token: PackedByteArray = PackedByteArray()
+	if not sent.is_empty():
+		var report: T.Message = _decoded_packet(context, sent[0], "RTT fixture probe")
+		context.equal(report.kind, T.Kind.QUALITY_REPORT, "RTT fixture probe kind")
+		ping_token = report.token
+		context.equal(ping_token.decode_s64(0), 300, "RTT probe floors elapsed millis")
+		context.equal(ping_token.slice(8, 16), PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0]), "RTT probe high token zero")
+	var full: PackedByteArray = PackedByteArray()
+	full.resize(16)
+	full.fill(255)
+	var sign_token: PackedByteArray = PackedByteArray()
+	sign_token.resize(16)
+	sign_token[7] = 128
+	var rows: Array[Dictionary] = [
+		{ "label": "exact equality zero", "now": 1300001, "token": _token(300), "rtt": 0 },
+		{ "label": "one millisecond old pong", "now": 1301000, "token": _token(300), "rtt": 1 },
+		{ "label": "equal millisecond pong", "now": 1301000, "token": _token(301), "rtt": 0 },
+		{ "label": "one millisecond future pong", "now": 1301000, "token": _token(302), "rtt": 0 },
+		{ "label": "duplicate echo first remeasure", "now": 1350001, "token": _token(300), "rtt": 50 },
+		{ "label": "duplicate echo second remeasure", "now": 1400001, "token": _token(300), "rtt": 100 },
+		{ "label": "zero pong full elapsed", "now": 1500001, "token": _token(0), "rtt": 500 },
+		{ "label": "low u64 maximum pong", "now": 1500001, "token": _token(-1, 0), "rtt": 0 },
+		{ "label": "low u64 sign bit pong", "now": 1500001, "token": sign_token, "rtt": 0 },
+		{ "label": "high u64 pong", "now": 1500001, "token": _token(5, 1), "rtt": 0 },
+		{ "label": "full 128-bit pong", "now": 1500001, "token": full, "rtt": 0 },
+		{ "label": "old representable subtraction", "now": 1500001, "token": _token(499), "rtt": 1 },
+		{ "label": "new representable saturation", "now": 1500001, "token": _token(501), "rtt": 0 },
+		{ "label": "wide positive u64 saturation", "now": 1500001, "token": _token(2147483647), "rtt": 0 },
+	]
+	var reply: T.Message = _message(f, T.Kind.QUALITY_REPLY)
+	for row: Dictionary in rows:
+		var label: String = row.label
+		var row_token: PackedByteArray = row.token
+		reply.token = row_token
+		var packet: PackedByteArray = f._encode(reply)
+		var now_us: int = int(row.now)
+		context.equal(endpoint.receive(packet, f._id(2), now_us), I.Code.OK, label + " accepted")
+		context.equal(endpoint.status().round_trip_time_ms, int(row.rtt), label + " RTT")
+		context.equal(typeof(endpoint.status().round_trip_time_ms), TYPE_INT, label + " integer RTT")
+		context.equal(endpoint.drain_outbox().size(), 0, label + " queues no reply")
+		context.equal(endpoint.drain_events().size(), 0, label + " emits no event")
+	reply.token = _token(0)
+	var rewind_packet: PackedByteArray = f._encode(reply)
+	var before: Dictionary = endpoint.status()
+	for bad_time: Variant in [-1, 1499999, 1500000.0, true, "1500001"]:
+		context.equal(endpoint.receive(rewind_packet, f._id(2), bad_time), I.Code.INVALID_ARGUMENT, "quality reply clock %s rejected" % str(bad_time))
+		f._assert_preserved(context, endpoint, sink, before, "quality reply clock %s preserves" % str(bad_time))
+	var poll_before: Dictionary = endpoint.status()
+	context.equal(endpoint.poll(1499999), I.Code.INVALID_ARGUMENT, "quality poll clock rewind rejected")
+	f._assert_preserved(context, endpoint, sink, poll_before, "quality poll clock rewind preserves")
+
+
+# Value: protects=update_local_frame_advantage guards and reentrant BUSY; fails_when=guard ordering or NULL handling drifts; why_new=pacing tested only two outcomes; seam=none
+func _quality_advantage_guards(context: RefCounted, f: RefCounted) -> void:
+	var unconfigured: E = E.new()
+	context.equal(unconfigured.update_local_frame_advantage(0), I.Code.WRONG_STATE, "unconfigured advantage wrong state")
+	context.equal(unconfigured.update_local_frame_advantage(true), I.Code.WRONG_STATE, "unconfigured state precedes invalid frame")
+	var busy_endpoint: E = E.new()
+	var observed: Array[int] = []
+	var busy_reference: WeakRef = weakref(busy_endpoint)
+	var accept: Callable = func(_frame: int, _data: PackedByteArray) -> int:
+		var target: E = busy_reference.get_ref() as E
+		observed.append(target.update_local_frame_advantage(0))
+		observed.append(target.update_local_frame_advantage(100))
+		observed.append(target.update_local_frame_advantage(true))
+		return 0
+	_start(f, busy_endpoint, accept)
+	context.equal(busy_endpoint.receive(f._encode(f._input(0, PackedByteArray([1]))), f._id(2), 2), I.Code.OK, "BUSY quality fixture accepts input")
+	context.equal(observed, [I.Code.BUSY, I.Code.BUSY, I.Code.BUSY], "reentrant advantage calls report BUSY")
+	var disabled_sink: RefCounted = Fixture.Sink.new()
+	var disabled: E = f._ready(disabled_sink)
+	disabled.drain_outbox()
+	disabled.drain_events()
+	disabled.drain_transitions()
+	context.equal(disabled.update_local_frame_advantage(0), I.Code.WRONG_STATE, "disabled advantage wrong state")
+	context.equal(disabled.update_local_frame_advantage(true), I.Code.WRONG_STATE, "disabled state precedes invalid frame")
+	var terminated_sink: RefCounted = Fixture.Sink.new()
+	var terminated: E = _ready(f, terminated_sink)
+	context.equal(terminated.close(2), I.Code.OK, "advantage terminated fixture closes")
+	terminated.drain_outbox()
+	terminated.drain_events()
+	terminated.drain_transitions()
+	context.equal(terminated.update_local_frame_advantage(0), I.Code.WRONG_STATE, "terminated advantage wrong state")
+	var sink: RefCounted = Fixture.Sink.new()
+	var endpoint: E = _ready(f, sink)
+	context.equal(endpoint.update_local_frame_advantage(-1), I.Code.OK, "NULL local and NULL remote return early")
+	context.equal(endpoint.update_local_frame_advantage(10), I.Code.OK, "valid local and NULL remote return early")
+	context.equal(endpoint.status().local_frame_advantage, 0, "NULL guards preserve advantage")
+	for bad_frame: Variant in [-2, 2147483648, true, 1.0, "0", null]:
+		context.equal(endpoint.update_local_frame_advantage(bad_frame), I.Code.INVALID_FRAME, "invalid frame %s rejected" % str(bad_frame))
+	context.equal(endpoint.status().local_frame_advantage, 0, "invalid frames preserve advantage")
+	context.equal(endpoint.update_local_frame_advantage(-2), I.Code.INVALID_FRAME, "invalid frame precedes NULL remote early return")
+	context.equal(endpoint.receive(f._encode(f._input(0, PackedByteArray([1]))), f._id(2), 2), I.Code.OK, "advantage fixture retains remote frame")
+	endpoint.drain_outbox()
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	context.equal(endpoint.update_local_frame_advantage(5), I.Code.OK, "remote non-NULL computes advantage")
+	context.equal(endpoint.status().local_frame_advantage, -5, "remote minus local with zero RTT")
+	context.equal(endpoint.update_local_frame_advantage(-1), I.Code.OK, "NULL local with remote returns early")
+	context.equal(endpoint.status().local_frame_advantage, -5, "NULL local preserves advantage")
+	context.equal(endpoint.update_local_frame_advantage(-2), I.Code.INVALID_FRAME, "negative non-NULL frame rejected")
+	context.equal(endpoint.status().local_frame_advantage, -5, "invalid frame preserves computed advantage")
+
+
+# Value: protects=RTT/fps truncation, i32 delta saturation and remote/advantage clamps; fails_when=rounding or bounds drift; why_new=no case drives huge RTT; seam=none
+func _quality_advantage_math(context: RefCounted, f: RefCounted) -> void:
+	var sink: RefCounted = Fixture.Sink.new()
+	var endpoint: E = _ready(f, sink)
+	context.equal(endpoint.receive(f._encode(f._input(0, PackedByteArray([1]))), f._id(2), 2), I.Code.OK, "advantage math fixture retains remote frame")
+	endpoint.drain_outbox()
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	var rows: Array[Dictionary] = [
+		{ "rtt": 32, "delta": 0 },
+		{ "rtt": 33, "delta": 0 },
+		{ "rtt": 34, "delta": 1 },
+		{ "rtt": 50, "delta": 1 },
+		{ "rtt": 99, "delta": 2 },
+		{ "rtt": 100, "delta": 3 },
+	]
+	var reply: T.Message = _message(f, T.Kind.QUALITY_REPLY)
+	for row: Dictionary in rows:
+		var rtt: int = row.rtt
+		reply.token = _token(1000 - rtt)
+		context.equal(endpoint.receive(f._encode(reply), f._id(2), 1000000), I.Code.OK, "advantage RTT %d accepted" % rtt)
+		context.equal(endpoint.status().round_trip_time_ms, rtt, "advantage RTT %d exact" % rtt)
+		context.equal(endpoint.update_local_frame_advantage(0), I.Code.OK, "advantage RTT %d update" % rtt)
+		context.equal(endpoint.status().local_frame_advantage, int(row.delta), "advantage RTT %d delta" % rtt)
+	var huge_zero_reply: T.Message = _message(f, T.Kind.QUALITY_REPLY)
+	huge_zero_reply.token = _token(0)
+	context.equal(endpoint.receive(f._encode(huge_zero_reply), f._id(2), 80000000000000), I.Code.OK, "zero-frame huge RTT accepted")
+	context.equal(endpoint.status().round_trip_time_ms, 80000000000, "zero-frame huge RTT measured")
+	context.equal(endpoint.update_local_frame_advantage(0), I.Code.OK, "zero-frame saturation update")
+	context.equal(endpoint.status().local_frame_advantage, 2147483647, "delta saturates at i32 maximum")
+	var huge_sink: RefCounted = Fixture.Sink.new()
+	var huge_endpoint: E = _ready(f, huge_sink)
+	var input_data: PackedByteArray = PackedByteArray()
+	input_data.resize(101)
+	input_data.fill(1)
+	context.equal(huge_endpoint.receive(f._encode(f._input(0, input_data)), f._id(2), 2), I.Code.OK, "huge RTT fixture retains frames through 100")
+	context.equal(huge_endpoint.status().last_received_frame, 100, "huge RTT fixture remote frame")
+	huge_endpoint.drain_outbox()
+	huge_endpoint.drain_events()
+	huge_endpoint.drain_transitions()
+	var huge_reply: T.Message = _message(f, T.Kind.QUALITY_REPLY)
+	huge_reply.token = _token(0)
+	context.equal(huge_endpoint.receive(f._encode(huge_reply), f._id(2), 80000000000000), I.Code.OK, "huge RTT fixture reply accepted")
+	context.equal(huge_endpoint.status().round_trip_time_ms, 80000000000, "huge RTT fixture measured")
+	context.equal(huge_endpoint.update_local_frame_advantage(10), I.Code.OK, "saturated delta update")
+	context.equal(huge_endpoint.status().local_frame_advantage, 2147483637, "remote clamp with nonzero local frame")
+	context.equal(huge_endpoint.update_local_frame_advantage(0), I.Code.OK, "upper advantage update")
+	context.equal(huge_endpoint.status().local_frame_advantage, 2147483647, "advantage saturates at upper bound")
+
+
+func _quality_surface_checks(context: RefCounted, f: RefCounted) -> void:
+	var sink: RefCounted = Fixture.Sink.new()
+	var endpoint: E = _ready(f, sink)
+	context.equal(endpoint.has_method("update_local_frame_advantage"), true, "local advantage method present")
+	for method: String in ["send_quality_report", "on_quality_report", "on_quality_reply", "ping_millis", "network_stats"]:
+		context.equal(endpoint.has_method(method), false, "pinned method %s absent" % method)
+	var status: Dictionary = endpoint.status()
+	for key: String in ["round_trip_time_ms", "local_frame_advantage", "remote_frame_advantage"]:
+		context.equal(status.has(key), true, "timing status key %s present" % key)
+	context.equal(status.has("network_stats"), false, "pinned network_stats status key absent")
+	context.equal(status.clock_origin_us, 0, "timing status records zero origin")
+
+
+func _quality_rtt_advantage(context: RefCounted) -> void:
+	var f: RefCounted = Fixture.new()
+	_quality_wire_checks(context, f)
+	_quality_timer_clamp_checks(context, f)
+	_quality_receive_checks(context, f)
+	_quality_refusal_checks(context, f)
+	_quality_rtt_checks(context, f)
+	_quality_advantage_guards(context, f)
+	_quality_advantage_math(context, f)
+	_quality_surface_checks(context, f)
 
 
 func _checksum_goodbye(context: RefCounted) -> void:
