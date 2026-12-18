@@ -9,6 +9,7 @@ const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd
 const L = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
 const Checksums = preload("res://addons/fortress_rollback/core/peer_checksums.gd")
 const SessionTypes = preload("res://addons/fortress_rollback/core/session_types.gd")
+const PeerSession = preload("res://addons/fortress_rollback/core/peer_session.gd")
 
 const CHECKSUM_KIND_OFFSET: int = 6
 const CHECKSUM_BODY_LENGTH_OFFSET: int = 40
@@ -120,6 +121,7 @@ func cases() -> PackedStringArray:
 			"connect_status_convergence",
 			"floor_round_admission",
 			"checksum_report_retention",
+			"datagram_budget_accounting",
 		]
 	)
 
@@ -160,6 +162,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_floor_round_admission(context)
 		"checksum_report_retention":
 			_checksum_report_retention(context)
+		"datagram_budget_accounting":
+			_datagram_budget_accounting(context)
 	context.finish()
 
 
@@ -3607,3 +3611,574 @@ func _checksum_tracker_checks(context: RefCounted, checksum: PackedByteArray, ch
 		},
 		"tracker compare mismatch returns owned desync diagnostic and retains report",
 	)
+
+
+const PEER_METRIC_FIELDS: Array[String] = [
+	"bytes_sent",
+	"bytes_received",
+	"packets_sent",
+	"packets_received",
+	"messages_sent_by_kind",
+	"messages_received_by_kind",
+	"input_bytes_pre_compression",
+	"input_bytes_post_compression",
+	"portability_risk_messages_sent",
+	"fragmentation_risk_messages_sent",
+	"pending_output_len",
+	"pending_checksums_len",
+	"ping_ms",
+	"remote_frame_advantage",
+	"average_frame_advantage",
+]
+
+
+# Value: protects=packet cap, exact 1199/1200/1471/1472 packets and no peer metrics; fails_when=cap, negotiation or status drifts; why_new=send tests use small caps; seam=none
+func _datagram_budget_accounting(context: RefCounted) -> void:
+	_datagram_status_checks(context)
+	_datagram_packet_checks(context)
+	_datagram_bounds_checks(context)
+
+
+func _datagram_message(sender: int, width: int, roster: Array[PackedByteArray]) -> T.Message:
+	var message: T.Message = _local(sender, roster)
+	message.config.input_width = width
+	var neutral: PackedByteArray = PackedByteArray()
+	neutral.resize(width)
+	neutral.fill(0)
+	message.config.neutral_input = neutral
+	return message
+
+
+func _datagram_limits(width: int, max_packet: int = 65536, player_count: int = 2) -> T.Limits:
+	var limits: T.Limits = T.Limits.new()
+	limits.player_count = player_count
+	limits.input_width = width
+	limits.max_input_frames = 128
+	limits.max_packet_bytes = max_packet
+	return limits
+
+
+func _datagram_endpoint(sink: Sink, width: int, local_cap: int, remote_cap: int, roster: Array[PackedByteArray] = [], lifecycle_options: L.Options = null) -> E:
+	var endpoint: E = E.new()
+	var active_roster: Array[PackedByteArray] = roster.duplicate()
+	if active_roster.is_empty():
+		active_roster.append(_id(1))
+		active_roster.append(_id(2))
+	var handshake_options: H.Options = H.Options.new()
+	handshake_options.roundtrips = 1
+	handshake_options.max_packet_bytes = local_cap
+	endpoint.configure(_datagram_message(1, width, active_roster), _id(2), handshake_options, I.Options.new(), sink.accept, lifecycle_options)
+	endpoint.begin(0, _id(1, 16))
+	endpoint.drain_outbox()
+	var reply: T.Message = _datagram_message(2, width, active_roster)
+	reply.kind = T.Kind.SYNC_REPLY
+	reply.token = _id(1, 16)
+	reply.max_packet_bytes = remote_cap
+	var encoded_reply: T.Result = Codec.encode(reply, _datagram_limits(width, 65536, active_roster.size()))
+	endpoint.receive(encoded_reply.bytes, _id(2), 1)
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	return endpoint
+
+
+func _datagram_rows(count: int, width: int, seed: int) -> Array[PackedByteArray]:
+	var rows: Array[PackedByteArray] = []
+	for index: int in range(count):
+		var row: PackedByteArray = PackedByteArray()
+		row.resize(width)
+		for column: int in range(width):
+			row[column] = (seed + index * 7 + column * 3) & 255
+		rows.append(row)
+	return rows
+
+
+func _datagram_join(rows: Array[PackedByteArray]) -> PackedByteArray:
+	var result: PackedByteArray = PackedByteArray()
+	for row: PackedByteArray in rows:
+		result.append_array(row)
+	return result
+
+
+func _datagram_inbound(width: int, count: int, rows: Array[PackedByteArray]) -> T.Message:
+	var roster: Array[PackedByteArray] = [_id(1), _id(2)]
+	var message: T.Message = _datagram_message(2, width, roster)
+	message.kind = T.Kind.INPUT
+	message.start_frame = 0
+	message.ack_frame = -1
+	message.frame_count = count
+	message.players = PackedByteArray([1])
+	message.statuses = _statuses(2)
+	for row: PackedByteArray in rows:
+		message.data.append_array(row)
+	return message
+
+
+func _datagram_status_shape(status: Dictionary) -> Dictionary:
+	var keys: Array[String] = []
+	var types: Dictionary = { }
+	for raw_key: Variant in status.keys():
+		var key: String = str(raw_key)
+		keys.append(key)
+		types[key] = typeof(status.get(raw_key))
+	keys.sort()
+	return { "keys": keys, "types": types }
+
+
+func _datagram_expected_status_shape() -> Dictionary:
+	var types: Dictionary = {
+		"connect_statuses": TYPE_ARRAY,
+		"handshake": TYPE_DICTIONARY,
+		"last_acked_frame": TYPE_INT,
+		"last_acked_input": TYPE_PACKED_BYTE_ARRAY,
+		"last_input_progress_us": TYPE_INT,
+		"last_input_send_us": TYPE_INT,
+		"last_nudge_us": TYPE_INT,
+		"last_received_frame": TYPE_INT,
+		"last_sent_frame": TYPE_INT,
+		"last_submitted_frame": TYPE_INT,
+		"local_players": TYPE_PACKED_BYTE_ARRAY,
+		"now_us": TYPE_INT,
+		"peer_statuses": TYPE_ARRAY,
+		"pending": TYPE_DICTIONARY,
+		"pending_frames": TYPE_INT,
+		"received": TYPE_DICTIONARY,
+		"remote_connection": TYPE_STRING,
+		"remote_players": TYPE_PACKED_BYTE_ARRAY,
+		"state": TYPE_STRING,
+		"terminated": TYPE_BOOL,
+	}
+	var keys: Array[String] = []
+	for raw_key: Variant in types.keys():
+		keys.append(str(raw_key))
+	keys.sort()
+	return { "keys": keys, "types": types }
+
+
+func _datagram_expected_handshake_shape() -> Dictionary:
+	var types: Dictionary = {
+		"consumed": TYPE_DICTIONARY,
+		"last_send_us": TYPE_INT,
+		"mismatch": TYPE_DICTIONARY,
+		"now_us": TYPE_INT,
+		"pending": TYPE_DICTIONARY,
+		"remaining": TYPE_INT,
+		"remote_connection": TYPE_STRING,
+		"remote_input_delay": TYPE_INT,
+		"remote_packet_bytes": TYPE_INT,
+		"requests_sent": TYPE_INT,
+		"start_us": TYPE_INT,
+		"state": TYPE_STRING,
+		"timeout_sent": TYPE_BOOL,
+	}
+	var keys: Array[String] = []
+	for raw_key: Variant in types.keys():
+		keys.append(str(raw_key))
+	keys.sort()
+	return { "keys": keys, "types": types }
+
+
+func _datagram_present_fields(container: Dictionary) -> Array[String]:
+	var present: Array[String] = []
+	for field: String in PEER_METRIC_FIELDS:
+		if container.has(field):
+			present.append(field)
+	return present
+
+
+func _datagram_present_properties(instance: Object) -> Array[String]:
+	var names: Array[String] = []
+	for property: Dictionary in instance.get_property_list():
+		if int(property.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE != 0:
+			names.append(str(property.name))
+	var present: Array[String] = []
+	for field: String in PEER_METRIC_FIELDS:
+		if field in names:
+			present.append(field)
+	return present
+
+
+func _datagram_status_checks(context: RefCounted) -> void:
+	var endpoint: E = _datagram_endpoint(Sink.new(), 45, 1200, 2000)
+	var session: PeerSession = PeerSession.new()
+	var status: Dictionary = endpoint.status()
+	var handshake_status: Dictionary = status.get("handshake", { }) if status.get("handshake", null) is Dictionary else { }
+	context.equal(_datagram_status_shape(status), _datagram_expected_status_shape(), "standalone endpoint status has exact keys and types")
+	context.equal(_datagram_status_shape(handshake_status), _datagram_expected_handshake_shape(), "handshake status has exact keys and types")
+	context.equal(_datagram_present_fields(status), [], "endpoint status omits every pinned PeerMetrics field")
+	context.equal(_datagram_present_fields(handshake_status), [], "handshake status omits every pinned accounting field")
+	context.equal(_datagram_present_properties(endpoint), [], "endpoint script exposes no pinned metric property")
+	context.equal(_datagram_present_properties(session), [], "session script exposes no pinned metric property")
+	var absent_methods: Array[String] = ["peer_metrics", "metrics", "network_stats", "socket_metrics", "push_violation_observer", "violations"]
+	for method_name: String in absent_methods:
+		context.equal(endpoint.has_method(method_name), false, "endpoint lacks pinned telemetry method " + method_name)
+		context.equal(session.has_method(method_name), false, "session lacks pinned telemetry method " + method_name)
+	context.equal(
+		{
+			"state": status.get("state", ""),
+			"handshake_state": handshake_status.get("state", ""),
+			"remote_packet_bytes": handshake_status.get("remote_packet_bytes", -1),
+			"local_players": status.get("local_players", PackedByteArray()),
+			"remote_players": status.get("remote_players", PackedByteArray()),
+			"pending_frames": status.get("pending_frames", -1),
+			"pending": status.get("pending", { }),
+			"received": status.get("received", { }),
+		},
+		{
+			"state": "running",
+			"handshake_state": "running",
+			"remote_packet_bytes": 1200,
+			"local_players": PackedByteArray([0]),
+			"remote_players": PackedByteArray([1]),
+			"pending_frames": 0,
+			"pending": { },
+			"received": { },
+		},
+		"standalone endpoint status values after packet negotiation",
+	)
+	var live_endpoint: E = _datagram_endpoint(Sink.new(), 45, 1200, 2000, [], L.Options.new())
+	var live_status: Dictionary = live_endpoint.status()
+	var live_shape: Dictionary = _datagram_status_shape(live_status)
+	context.equal(live_shape.get("keys", []).size(), 33, "lifecycle-enabled endpoint status adds 13 lifecycle keys")
+	context.equal(
+		_datagram_present_fields(live_status),
+		["remote_frame_advantage", "average_frame_advantage"],
+		"lifecycle-enabled status overlaps pinned fields only on frame-advantage gauges",
+	)
+
+
+func _datagram_packet_checks(context: RefCounted) -> void:
+	var cases: Array[Dictionary] = [
+		{ "bytes": 1199, "width": 281, "count": 4, "local_cap": 2000, "remote_cap": 1199 },
+		{ "bytes": 1200, "width": 45, "count": 25, "local_cap": 1200, "remote_cap": 2000 },
+		{ "bytes": 1471, "width": 349, "count": 4, "local_cap": 2000, "remote_cap": 1471 },
+		{ "bytes": 1472, "width": 127, "count": 11, "local_cap": 1472, "remote_cap": 2000 },
+	]
+	var expected_status_shape: Dictionary = _datagram_expected_status_shape()
+	for row: Dictionary in cases:
+		var target_size: int = int(row["bytes"])
+		var width: int = int(row["width"])
+		var count: int = int(row["count"])
+		var local_cap: int = int(row["local_cap"])
+		var remote_cap: int = int(row["remote_cap"])
+		var label: String = "%d-byte" % target_size
+		var send_sink: Sink = Sink.new()
+		var endpoint: E = _datagram_endpoint(send_sink, width, local_cap, remote_cap)
+		var ready_status: Dictionary = endpoint.status()
+		var ready_handshake: Dictionary = ready_status.get("handshake", { }) if ready_status.get("handshake", null) is Dictionary else { }
+		context.equal(
+			{
+				"state": ready_status.get("state", ""),
+				"handshake_state": ready_handshake.get("state", ""),
+				"remote_packet_bytes": ready_handshake.get("remote_packet_bytes", -1),
+				"shape": _datagram_status_shape(ready_status),
+			},
+			{ "state": "running", "handshake_state": "running", "remote_packet_bytes": target_size, "shape": expected_status_shape },
+			"%s negotiated endpoint keeps exact status shape" % label,
+		)
+		var rows: Array[PackedByteArray] = _datagram_rows(count, width, 1)
+		var expected_data: PackedByteArray = _datagram_join(rows)
+		rows.append(_datagram_rows(1, width, 3)[0])
+		var queued_count: int = count + 1
+		var submit_code: int = endpoint.submit_frames(0, rows, _statuses(2), 10, count - 1)
+		context.equal(submit_code, I.Code.OK, "%s submit accepted" % label)
+		if submit_code != I.Code.OK:
+			continue
+		var packets: Array[PackedByteArray] = endpoint.drain_outbox()
+		context.equal(packets.size(), 1, "%s send emits one packet" % label)
+		if packets.size() != 1:
+			continue
+		var packet: PackedByteArray = packets[0]
+		context.equal(packet.size(), target_size, "%s packet size" % label)
+		if packet.size() != target_size or packet.size() < SINGLE_PLAYER_DATA_OFFSET:
+			continue
+		context.equal(
+			{
+				"kind": packet[CHECKSUM_KIND_OFFSET],
+				"body_length": packet.decode_u32(INPUT_BODY_LENGTH_OFFSET),
+				"data_length": packet.decode_u32(SINGLE_PLAYER_BYTE_COUNT_OFFSET),
+				"data": packet.slice(SINGLE_PLAYER_DATA_OFFSET),
+			},
+			{ "kind": T.Kind.INPUT, "body_length": target_size - 44, "data_length": count * width, "data": expected_data },
+			"%s packet envelope and data offsets" % label,
+		)
+		var decoded_result: T.Result = Codec.decode(packet, _datagram_limits(width))
+		context.equal(decoded_result.code, T.Code.OK, "%s packet decodes" % label)
+		if decoded_result.code != T.Code.OK:
+			continue
+		var message: T.Message = decoded_result.message
+		context.equal(
+			{
+				"kind": message.kind,
+				"start_frame": message.start_frame,
+				"ack_frame": message.ack_frame,
+				"frame_count": message.frame_count,
+				"players": message.players,
+				"status_frames": _status_frames(message.statuses),
+				"data": message.data,
+			},
+			{ "kind": T.Kind.INPUT, "start_frame": 0, "ack_frame": -1, "frame_count": count, "players": PackedByteArray([0]), "status_frames": [-1, -1], "data": expected_data },
+			"%s decoded input fields" % label,
+		)
+		var after_send: Dictionary = endpoint.status()
+		var pending_keys: Array = after_send.pending.keys()
+		pending_keys.sort()
+		var expected_pending: Array[int] = []
+		for index: int in range(queued_count):
+			expected_pending.append(index)
+		context.equal(
+			{
+				"pending_frames": after_send.pending_frames,
+				"pending_keys": pending_keys,
+				"last_sent_frame": after_send.last_sent_frame,
+				"last_submitted_frame": after_send.last_submitted_frame,
+				"last_input_send_us": after_send.last_input_send_us,
+				"now_us": after_send.now_us,
+				"shape": _datagram_status_shape(after_send),
+			},
+			{
+				"pending_frames": queued_count,
+				"pending_keys": expected_pending,
+				"last_sent_frame": count - 1,
+				"last_submitted_frame": count,
+				"last_input_send_us": 10,
+				"now_us": 10,
+				"shape": expected_status_shape,
+			},
+			"%s send updates pending frontier and clocks" % label,
+		)
+		context.equal(endpoint.drain_events(), [], "%s send emits no warning event" % label)
+		context.equal(
+			endpoint.drain_transitions(),
+			[{ "action": "submit", "disposition": "sent", "last_received_frame": -1, "last_acked_frame": -1, "pending_frames": queued_count }],
+			"%s send records one submit transition" % label,
+		)
+		var cap_limits: T.Limits = _datagram_limits(width)
+		cap_limits.max_packet_bytes = target_size
+		var exact_encode: T.Result = Codec.encode(message, cap_limits)
+		context.equal({ "code": exact_encode.code, "size": exact_encode.bytes.size() }, { "code": T.Code.OK, "size": target_size }, "%s encode accepts exact cap" % label)
+		cap_limits.max_packet_bytes = target_size - 1
+		context.equal(Codec.encode(message, cap_limits).code, T.Code.LIMIT_EXCEEDED, "%s encode rejects cap below packet" % label)
+		cap_limits.max_packet_bytes = target_size
+		context.equal(Codec.decode(packet, cap_limits).code, T.Code.OK, "%s decode accepts exact cap" % label)
+		cap_limits.max_packet_bytes = target_size - 1
+		context.equal(Codec.decode(packet, cap_limits).code, T.Code.LIMIT_EXCEEDED, "%s decode rejects cap below packet" % label)
+		cap_limits.max_packet_bytes = target_size
+		var oversized: PackedByteArray = packet.duplicate()
+		oversized.append(0)
+		context.equal(Codec.decode(oversized, cap_limits).code, T.Code.LIMIT_EXCEEDED, "%s decode rejects one byte over cap" % label)
+		var remote_rows: Array[PackedByteArray] = _datagram_rows(count, width, 2)
+		var remote_data: PackedByteArray = _datagram_join(remote_rows)
+		var inbound: T.Message = _datagram_inbound(width, count, remote_rows)
+		var receive_limits: T.Limits = _datagram_limits(width)
+		receive_limits.max_packet_bytes = target_size
+		var encoded_inbound: T.Result = Codec.encode(inbound, receive_limits)
+		context.equal(encoded_inbound.code, T.Code.OK, "%s inbound packet encodes" % label)
+		if encoded_inbound.code != T.Code.OK:
+			continue
+		context.equal(encoded_inbound.bytes.size(), target_size, "%s inbound packet size" % label)
+		var receive_code: int = endpoint.receive(encoded_inbound.bytes, _id(2), 20)
+		context.equal(receive_code, I.Code.OK, "%s inbound packet accepted" % label)
+		if receive_code != I.Code.OK:
+			continue
+		var expected_frames: Dictionary = { }
+		for index: int in range(count):
+			expected_frames[index] = remote_rows[index]
+		context.equal({ "calls": send_sink.calls, "frames": send_sink.frames }, { "calls": count, "frames": expected_frames }, "%s inbound packet retains every row" % label)
+		var acknowledgements: Array[PackedByteArray] = endpoint.drain_outbox()
+		context.equal(acknowledgements.size(), 1, "%s inbound packet emits one ACK" % label)
+		if acknowledgements.size() == 1:
+			var ack_result: T.Result = Codec.decode(acknowledgements[0], _datagram_limits(width))
+			var ack_fields: Dictionary = { "code": ack_result.code }
+			if ack_result.code == T.Code.OK:
+				ack_fields["size"] = acknowledgements[0].size()
+				ack_fields["kind"] = ack_result.message.kind
+				ack_fields["ack_frame"] = ack_result.message.ack_frame
+			context.equal(ack_fields, { "code": T.Code.OK, "size": 48, "kind": T.Kind.INPUT_ACK, "ack_frame": count - 1 }, "%s ACK shape" % label)
+		var after_receive: Dictionary = endpoint.status()
+		context.equal(
+			{
+				"last_received_frame": after_receive.last_received_frame,
+				"received_count": after_receive.received.size(),
+				"pending_frames": after_receive.pending_frames,
+				"last_acked_frame": after_receive.last_acked_frame,
+				"shape": _datagram_status_shape(after_receive),
+				"events": endpoint.drain_events(),
+				"transitions": endpoint.drain_transitions(),
+				"data_last": after_receive.received.get(count - 1, PackedByteArray()),
+			},
+			{
+				"last_received_frame": count - 1,
+				"received_count": count,
+				"pending_frames": queued_count,
+				"last_acked_frame": -1,
+				"shape": expected_status_shape,
+				"events": [{ "kind": "inputs_received", "start_frame": 0, "frame_count": count }],
+				"transitions": [{ "action": "receive_input", "disposition": "progress", "last_received_frame": count - 1, "last_acked_frame": -1, "pending_frames": queued_count }],
+				"data_last": remote_data.slice(remote_data.size() - width),
+			},
+			"%s receive updates frontier without metrics or warnings" % label,
+		)
+		var reject_sink: Sink = Sink.new()
+		var rejected: E = _datagram_endpoint(reject_sink, width, target_size - 1, 2000)
+		var reject_status: Dictionary = rejected.status()
+		var reject_handshake: Dictionary = reject_status.get("handshake", { }) if reject_status.get("handshake", null) is Dictionary else { }
+		context.equal(
+			{ "state": reject_status.get("state", ""), "remote_packet_bytes": reject_handshake.get("remote_packet_bytes", -1) },
+			{ "state": "running", "remote_packet_bytes": target_size - 1 },
+			"%s local cap negotiation keeps exact minimum" % label,
+		)
+		var reduced_code: int = rejected.submit_frames(0, rows, _statuses(2), 10, count - 1)
+		context.equal(reduced_code, I.Code.OK, "%s reduced-cap submit accepted" % label)
+		if reduced_code != I.Code.OK:
+			continue
+		var reduced_packets: Array[PackedByteArray] = rejected.drain_outbox()
+		context.equal(reduced_packets.size(), 1, "%s reduced-cap send emits one packet" % label)
+		if reduced_packets.size() != 1:
+			continue
+		var reduced: PackedByteArray = reduced_packets[0]
+		var reduced_result: T.Result = Codec.decode(reduced, _datagram_limits(width))
+		if reduced_result.code != T.Code.OK:
+			context.equal(reduced_result.code, T.Code.OK, "%s reduced-cap packet decodes" % label)
+			continue
+		context.equal(
+			{
+				"size": reduced.size(),
+				"frame_count": reduced_result.message.frame_count,
+				"pending_frames": rejected.status().pending_frames,
+				"last_sent_frame": rejected.status().last_sent_frame,
+			},
+			{ "size": target_size - width, "frame_count": count - 1, "pending_frames": queued_count, "last_sent_frame": count - 2 },
+			"%s cap truncates batch one frame below boundary" % label,
+		)
+		rejected.drain_transitions()
+		var rejected_before: Dictionary = rejected.status()
+		var rejected_receive: int = rejected.receive(encoded_inbound.bytes, _id(2), 20)
+		context.equal(
+			{
+				"code": rejected_receive,
+				"status": rejected.status(),
+				"sink_calls": reject_sink.calls,
+				"outbox": rejected.drain_outbox(),
+				"events": rejected.drain_events(),
+				"transitions": rejected.drain_transitions(),
+			},
+			{ "code": I.Code.INVALID_PACKET, "status": rejected_before, "sink_calls": 0, "outbox": [], "events": [], "transitions": [] },
+			"%s packet over local cap rejected atomically" % label,
+		)
+
+
+func _datagram_bounds_checks(context: RefCounted) -> void:
+	var roster_local: Array[PackedByteArray] = []
+	for slot: int in range(7):
+		roster_local.append(_id(1))
+	roster_local.append(_id(2))
+	var roster_remote: Array[PackedByteArray] = [_id(1)]
+	for slot: int in range(7):
+		roster_remote.append(_id(2))
+	var local8: T.Message = _datagram_message(1, 9, roster_local)
+	var remote8: T.Message = _datagram_message(1, 9, roster_remote)
+	var sink8: Sink = Sink.new()
+	var configure_cases: Array = [
+		[local8, "local-dominant", 185, I.Code.INVALID_ARGUMENT],
+		[local8, "local-dominant", 186, I.Code.OK],
+		[remote8, "remote-dominant", 185, I.Code.INVALID_ARGUMENT],
+		[remote8, "remote-dominant", 186, I.Code.OK],
+	]
+	for row: Array in configure_cases:
+		var options: H.Options = H.Options.new()
+		options.roundtrips = 1
+		options.max_packet_bytes = row[2]
+		context.equal(E.new().configure(row[0], _id(2), options, I.Options.new(), sink8.accept), row[3], "8-player %s width-9 cap %d boundary" % [row[1], row[2]])
+	var remote_sink: Sink = Sink.new()
+	var remote_endpoint: E = _datagram_endpoint(remote_sink, 9, 190, 2000, roster_remote)
+	var remote_rows: Array[PackedByteArray] = _datagram_rows(9, 9, 4)
+	var remote_expected: PackedByteArray = PackedByteArray()
+	for index: int in range(8):
+		remote_expected.append_array(remote_rows[index])
+	var remote_submit: int = remote_endpoint.submit_frames(0, remote_rows, _statuses(8), 10, 8)
+	context.equal(remote_submit, I.Code.OK, "remote-dominant tight-cap submit accepted")
+	if remote_submit == I.Code.OK:
+		var remote_packets: Array[PackedByteArray] = remote_endpoint.drain_outbox()
+		context.equal(remote_packets.size(), 1, "remote-dominant tight-cap emits one packet")
+		if remote_packets.size() == 1:
+			var remote_result: T.Result = Codec.decode(remote_packets[0], _datagram_limits(9, 65536, 8))
+			var remote_fields: Dictionary = { "code": remote_result.code }
+			if remote_result.code == T.Code.OK:
+				remote_fields["size"] = remote_packets[0].size()
+				remote_fields["frame_count"] = remote_result.message.frame_count
+				remote_fields["status_count"] = remote_result.message.statuses.size()
+				remote_fields["data"] = remote_result.message.data
+			context.equal(
+				remote_fields,
+				{ "code": T.Code.OK, "size": 189, "frame_count": 8, "status_count": 8, "data": remote_expected },
+				"remote-dominant tight-cap packet uses local-slot overhead",
+			)
+			var remote_status: Dictionary = remote_endpoint.status()
+			var remote_pending: Dictionary = remote_status.get("pending", { }) if remote_status.get("pending", null) is Dictionary else { }
+			var remote_pending_keys: Array = remote_pending.keys()
+			remote_pending_keys.sort()
+			var remote_expected_pending: Array[int] = []
+			for index: int in range(9):
+				remote_expected_pending.append(index)
+			context.equal(
+				{
+					"pending_frames": remote_status.get("pending_frames", -1),
+					"pending_keys": remote_pending_keys,
+					"last_sent_frame": remote_status.get("last_sent_frame", -1),
+					"last_submitted_frame": remote_status.get("last_submitted_frame", -1),
+				},
+				{ "pending_frames": 9, "pending_keys": remote_expected_pending, "last_sent_frame": 7, "last_submitted_frame": 8 },
+				"remote-dominant tight-cap frontier distinguishes eight-frame batch",
+			)
+	var option_cases: Array = [[43, false], [44, true], [1048576, true], [1048577, false]]
+	for row: Array in option_cases:
+		var options: H.Options = H.Options.new()
+		options.max_packet_bytes = row[0]
+		context.equal(H.valid_options(options), row[1], "handshake max packet %d validity" % row[0])
+	var direct: E = E.new()
+	var handshake_options: H.Options = H.Options.new()
+	handshake_options.roundtrips = 1
+	handshake_options.max_packet_bytes = 1200
+	var roster: Array[PackedByteArray] = [_id(1), _id(2)]
+	var direct_configure: int = direct.configure(_datagram_message(1, 1, roster), _id(2), handshake_options, I.Options.new(), Sink.new().accept)
+	context.equal(direct_configure, I.Code.OK, "handshake fixture configures")
+	if direct_configure != I.Code.OK:
+		return
+	var direct_status: Dictionary = direct.status()
+	var direct_handshake: Dictionary = direct_status.get("handshake", { }) if direct_status.get("handshake", null) is Dictionary else { }
+	context.equal(direct_handshake.get("remote_packet_bytes", -1), 1200, "local packet limit initializes negotiation")
+	context.equal(direct.begin(0, _id(1, 16)), I.Code.OK, "handshake fixture begins")
+	var sync_packets: Array[PackedByteArray] = direct.drain_outbox()
+	context.equal(sync_packets.size(), 1, "handshake fixture emits sync request")
+	if sync_packets.size() == 1:
+		var sync_result: T.Result = Codec.decode(sync_packets[0], _limits(2))
+		var sync_fields: Dictionary = { "code": sync_result.code }
+		if sync_result.code == T.Code.OK:
+			sync_fields["size"] = sync_packets[0].size()
+			sync_fields["kind"] = sync_result.message.kind
+			sync_fields["max_packet_bytes"] = sync_result.message.max_packet_bytes
+		context.equal(sync_fields, { "code": T.Code.OK, "size": 127, "kind": T.Kind.SYNC_REQUEST, "max_packet_bytes": 1200 }, "sync request advertises local packet cap")
+	var keepalive: T.Message = T.Message.new()
+	keepalive.kind = T.Kind.KEEP_ALIVE
+	var keepalive_44: T.Result = Codec.encode(keepalive, _limits(2))
+	context.equal(keepalive_44.code, T.Code.OK, "keepalive fixture encodes")
+	context.equal(keepalive_44.bytes.size(), 44, "keepalive fixture is 44 bytes")
+	var bounds_limits: T.Limits = _limits(2)
+	var bounds_cases: Array = [
+		[43, T.Code.INVALID_LIMITS, T.Code.INVALID_LIMITS],
+		[44, T.Code.OK, T.Code.OK],
+		[1048576, T.Code.OK, T.Code.OK],
+		[1048577, T.Code.INVALID_LIMITS, T.Code.INVALID_LIMITS],
+	]
+	for row: Array in bounds_cases:
+		bounds_limits.max_packet_bytes = row[0]
+		context.equal(
+			{ "encode": Codec.encode(keepalive, bounds_limits).code, "decode": Codec.decode(keepalive_44.bytes, bounds_limits).code },
+			{ "encode": row[1], "decode": row[2] },
+			"codec max packet %d bounds" % row[0],
+		)
+	var advertised: T.Message = _datagram_message(1, 1, roster)
+	var advertised_cases: Array = [[43, T.Code.INVALID_MESSAGE], [44, T.Code.OK], [1048576, T.Code.OK], [1048577, T.Code.INVALID_MESSAGE]]
+	for row: Array in advertised_cases:
+		advertised.max_packet_bytes = row[0]
+		context.equal(Codec.encode(advertised, _limits(2)).code, row[1], "advertised sync cap %d boundary" % row[0])
