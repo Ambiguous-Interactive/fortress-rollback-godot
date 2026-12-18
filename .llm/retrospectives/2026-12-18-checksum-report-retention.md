@@ -89,11 +89,11 @@
   `input_endpoint.gd`, `endpoint_lifecycle.gd`, `protocol_codec.gd`,
   `protocol_validation.gd` and `peer_checksums.gd` fail named assertions, none
   survives; 3 equivalent aliases are recorded separately.
-- Coverage at seed 1701 on clean head `73d740d8`: both pins verified
+- Coverage at seed 1701 on clean head `1e95bbe4`: both pins verified
   `84/84 supported identities` (4.3 bundle
-  `60e9d65ae1920729bd68185900daa3426631c8d65522d82d0d04b60ba7940d53`;
+  `ed01be4d40a5d04ba27211c5e62c3d69bab91fd461896cd0177b269a6c1e79bd`;
   4.7.2 bundle
-  `c0906833334a7c8bd93b6c54d2b4094cfa21fb308aba9582ee4e0046e10e5989`),
+  `609043c3cac341cb4b30948198ad2d14ba11efdc7840b4103d860a0873cd3181`),
   with native P2P `6/6`, Python coverage `18/18`, spectator model verified and
   release mode exiting 1 for the expected incomplete semantic audit. Delivery
   results are recorded in the machine-local session log, issue #13 comment and
