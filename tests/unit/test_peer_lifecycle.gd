@@ -23,6 +23,7 @@ func cases() -> PackedStringArray:
 			"close",
 			"checksum_conflict",
 			"checksum_future",
+			"checksum_invalid",
 			"stale_checksum",
 			"interrupted_resume",
 			"checksum_capacity",
@@ -57,7 +58,7 @@ func run_case(name: String, context: RefCounted) -> void:
 		_statistics(context)
 		context.finish()
 		return
-	if name in ["checksum_conflict", "checksum_future", "stale_checksum", "interrupted_resume", "checksum_capacity", "event_capacity"]:
+	if name in ["checksum_conflict", "checksum_future", "checksum_invalid", "stale_checksum", "interrupted_resume", "checksum_capacity", "event_capacity"]:
 		_report_case(name, context)
 		context.finish()
 		return
@@ -575,6 +576,44 @@ func _report_case(name: String, context: RefCounted) -> void:
 	if retained.is_empty():
 		return
 	var report: RefCounted = Codec.decode(retained, limits).message
+	if name == "checksum_invalid":
+		context.equal(report.kind, T.Kind.CHECKSUM_REPORT, "captured real control is a checksum report")
+		report.frame = 0
+		var zero: RefCounted = Codec.encode(report, limits)
+		context.equal(zero.code, T.Code.OK, "frame zero checksum report encodes as valid wire control")
+		context.equal(mesh.peers[0].receive(zero.bytes, fixture._id(1), mesh.now), I.Code.OK, "endpoint accepts frame zero checksum report")
+		context.equal(mesh.peers[0].status().lifecycle, Types.Lifecycle.TERMINATED, "frame zero report terminates fixed-membership session")
+		context.equal(mesh.peers[0].status().reason, Types.Code.PROTOCOL_FAILED, "frame zero report latches protocol failure")
+		var invalid_events: Array[Dictionary] = mesh.peers[0].drain_events()
+		context.equal(
+			invalid_events.any(
+				func(event: Dictionary) -> bool:
+					return event.kind == "invalid_checksum_report",
+			),
+			true,
+			"frame zero report publishes invalid_checksum_report",
+		)
+		var off_interval: int = 10
+		var off_mesh: Dictionary = fixture._build(context, 2, 0, false, 128, true, false, 8, options, off_interval)
+		var off_grid: int = off_mesh.peers[0].status().current_frame + 1
+		context.equal(off_grid != 0 and off_grid % off_interval != 0, true, "off-grid checksum frame differs from scheduled grid")
+		report.frame = off_grid
+		var off_encoded: RefCounted = Codec.encode(report, limits)
+		context.equal(off_encoded.code, T.Code.OK, "off-grid checksum report encodes as valid wire control")
+		var off_now: int = mesh.now + 1000
+		context.equal(off_mesh.peers[0].receive(off_encoded.bytes, fixture._id(1), off_now), I.Code.OK, "endpoint accepts off-grid checksum report")
+		context.equal(off_mesh.peers[0].status().lifecycle, Types.Lifecycle.TERMINATED, "off-grid report terminates fixed-membership session")
+		context.equal(off_mesh.peers[0].status().reason, Types.Code.PROTOCOL_FAILED, "off-grid report latches protocol failure")
+		var off_events: Array[Dictionary] = off_mesh.peers[0].drain_events()
+		context.equal(
+			off_events.any(
+				func(event: Dictionary) -> bool:
+					return event.kind == "invalid_checksum_report",
+			),
+			true,
+			"off-grid report publishes invalid_checksum_report",
+		)
+		return
 	if name == "checksum_capacity":
 		for ahead: int in range(1, 4):
 			report.frame = mesh.peers[0].status().current_frame + ahead
