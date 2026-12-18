@@ -1041,8 +1041,9 @@ Shutdown by the 5 s shutdown delay and keeps Goodbye dispatch out of the state
 change, while local has no Disconnected/Shutdown states or delay and publishes
 terminal state immediately for timeout, remote Goodbye and close; (2) pinned
 splits `queue_goodbye`/`disconnect`/`send_goodbye_now` with no lifecycle gate
-and no state change in queueing, while local `close` requires enabled+running,
-combines three packets with terminal state, and exposes no split or
+and no state change in queueing, while local `close` requires the lifecycle to be
+enabled and the handshake to be running, combines three packets with terminal
+state, and exposes no split or
 `disconnect_remote` API (the inherited `Object.disconnect(signal, callable)`
 method is unrelated); (3) pinned admits Goodbye during Initializing and
 Synchronizing in the state filter, ignores it while unbound, filters zero/bound
