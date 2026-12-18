@@ -809,3 +809,121 @@ high-bit decode as `INVALID_PACKET`). Those three aliases are recorded in the
 `EQUIVALENT (not counted)` section of the mutation log rather than claimed as
 killed mutants. See the
 [inventory scope](reference/INVENTORY.md#scoped-checksum-report-admission-and-retention-audit).
+
+### Datagram budget and message accounting divergence
+
+The pinned endpoint in
+[`src/network/protocol/mod.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs)
+(SHA-256 `0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49`)
+defines `PORTABLE_DATAGRAM_PAYLOAD_THRESHOLD = 1200` and
+`IPV4_UDP_PAYLOAD_FRAGMENTATION_THRESHOLD = 1472` at 89-93.
+`Message::encoded_len` (`messages.rs:756-863,899-911`) is the exact 8-byte
+header plus body size used by the wire-exactness property test
+(`codec.rs:3388-3403`, function 3395). `queue_message` (mod.rs:2439-2496)
+checks complete `encoded_len` inclusively at both thresholds: `>= 1200`
+increments saturating `portability_risk_messages_sent` and emits one
+`Warning`/`NetworkProtocol` diagnostic once per endpoint, and `>= 1472`
+increments saturating `fragmentation_risk_messages_sent` and emits one
+`Error`/`NetworkProtocol` diagnostic once. It then increments saturating
+`packets_sent`, refreshes `last_send_time`, adds exact `encoded_len` to
+saturating `bytes_sent`, records one per-kind bucket and queues the message.
+It has no state or size-rejection guard and does not fragment or drop large
+messages. `handle_message` (2502-2607) increments saturating
+`packets_received`, adds `msg.encoded_len()` to saturating `bytes_received`,
+and records `messages_received_by_kind` before the Shutdown, connection-id,
+state and unbound-Goodbye filters; liveness refresh and resume follow those
+filters.
+
+`peer_metrics()` (1205-1229) returns a `PeerMetrics` snapshot valid from
+construction; `PeerMetrics` (`metrics.rs:1004-1138`) has 15 fields covering
+encoded bytes/packets and per-kind counts (23 categories), input compression
+bytes, the two 1200/1472 risk counters, and pending-output/checksum, ping and
+frame-advantage gauges. Pinned tests at mod.rs:7101-7143 queue real messages
+at 1199/1200/1471/1472 and pin counters 3/1 and one warning/error; 7145-7166
+pins portability/fragmentation counter saturation at `u64::MAX`; 7191-7230,
+7232-7283, 7286-7322 and 7325-7338 pin send/receive kind accounting,
+pre-filter receive counting, compression bytes and snapshot gauges. Test
+7232-7283 asserts packets/bytes/per-kind for three wrong-connection-id bodies,
+but after Shutdown asserts only `packets_received` for the added KeepAlive
+(`mod.rs:7274-7282`); bytes/kind increments for that Shutdown packet at
+2513-2514 are source-observed. Byte, packet and per-kind saturation,
+threshold-flag reset on a new endpoint era and the name-only
+`message_kind_counts_record_get_and_total_saturate` test remain
+source-observed rather than saturated in those tests. `network_stats()` is
+owned by the
+[inventory pacing audit](reference/INVENTORY.md#scoped-pacing-and-network-statistics-audit),
+input compression by the
+[input-send audit](reference/INVENTORY.md#scoped-input-send-and-retransmission-audit),
+and `pending_checksums_len` by the
+[checksum audit](reference/INVENTORY.md#scoped-checksum-report-admission-and-retention-audit);
+this scope does not restate those semantics. `P2PSession::peer_metrics`
+(`p2p_session.rs:11655-11690`) wraps the per-handle snapshot.
+
+Local FRGP v3 is a reviewed intentional divergence. Its 44-byte header and
+size arithmetic (`protocol_codec.gd:8-52`;
+`protocol_validation.gd:11-21,62-93`; option bound
+`handshake_types.gd:30-41`, line 37) bound `max_packet_bytes` to
+`44..1048576`. Handshake advertises the local cap, initializes
+`remote_packet_bytes` to it and only lowers it through `min` for an accepted
+reply (`handshake.gd:28-35,51-65,198-208,258-270`); input endpoint configure
+requires `max_packet_bytes >= 60 + max(local_slots, remote_slots) + 7 *
+player_count + max(local_width, remote_width)` (`input_endpoint.gd:48-73`).
+`_send_pending` (428-440) sizes batches to
+`min(local max_packet_bytes, remote_packet_bytes)`; local configure rejects a
+cap below `overhead + max(widths)`, so a conforming advertised cap fits at
+least one frame. Because codec/options validation allows advertised caps in
+`44..1048576` independently, a non-conforming reply below one frame can bind
+and the one-frame `clampi` floor can send one frame over that cap (a 44-byte
+advertisement with two-player width 45 fails local configure yet remains a
+codec-valid sync message). Encode rejects a body above
+`max_packet_bytes - 44` and decode rejects a packet above the cap with
+`LIMIT_EXCEEDED`, mapped by endpoint receive to `INVALID_PACKET` before state
+changes (`input_endpoint.gd:162-172`). Standalone (lifecycle-disabled)
+endpoint status has 20 exact keys and handshake status 13
+(`input_endpoint.gd:312-323`; `handshake.gd:156-157`); neither overlaps any of
+the 15 `PeerMetrics` fields. A lifecycle-enabled endpoint status adds 13
+lifecycle keys for 33 keys total (`endpoint_lifecycle.gd:9-35`), overlapping
+pinned field names only on `remote_frame_advantage` and
+`average_frame_advantage`, which stay owned by the pacing scope. Neither
+endpoint nor `FortressPeerSession` exposes `peer_metrics`, `metrics`,
+`network_stats`, `socket_metrics`, `push_violation_observer` or `violations`,
+and neither has metric properties. Session `diagnostics()` peer rows expose
+`index`, `state`, `pending_frames`, `last_received_frame`,
+`last_acked_frame`, `round_trip_time_ms` and `average_frame_advantage` plus
+`dropped`/`departed`/`freeze_frame` when present, and the top-level report
+exposes `schema`, frame/lifecycle/reason/failure fields, `frames_ahead`,
+`statistics` and optional `trace` (`peer_session.gd:640-679`); those
+diagnostics remain owned by existing contracts rather than a telemetry
+snapshot. Local has no 1200/1472 warning or fragmentation risk counters, no
+violation observer, no packet/byte/kind/compression accounting and no
+fragmentation/splitting.
+
+The new 156-assertion
+[`datagram_budget_accounting` case](../tests/unit/test_input_endpoint.gd)
+(split into `_datagram_status_checks`, `_datagram_packet_checks` and
+`_datagram_bounds_checks`) sends and receives real packets at 1199, 1200, 1471
+and 1472 bytes with negotiated local/remote caps in both directions, queues an
+extra pending frame, and checks exact packet fields, pending frontier, exact
+cap acceptance, cap-1 and one-byte-over `LIMIT_EXCEEDED` failures,
+reduced-cap batch truncation and atomic over-cap receive rejection. It also
+pins both local-dominant and remote-dominant 8-player width-9 configure
+boundaries at 185/186, a remote-dominant cap-190 send producing 189 bytes/8
+frames/8 statuses for 9 queued frames (local-slot overhead 117 rather than
+max-slot overhead 123), handshake and codec packet bounds at
+43/44/1048576/1048577, accepted/rejected advertised sync cap boundaries
+44/1048576 and 43/1048577, a 127-byte sync request carrying 1200, the exact
+20-key standalone endpoint and 13-key handshake status key/type shapes, the
+33-key lifecycle status overlap on only the two frame-advantage gauges, full
+sink-map equality for inbound rows, and absent telemetry fields and
+methods/properties. Focused and mapped runs at seed 1701 pass twice per pin
+(two fresh processes per invocation) with 0 failures: focused
+`datagram_budget_accounting = 156` assertions per repeat, mapped 43 suite-case
+records (18 endpoint, 16 handshake, 9 codec). Thirty-two targeted production
+mutants across `protocol_codec.gd`, `protocol_validation.gd`,
+`handshake_types.gd`, `handshake.gd` and `input_endpoint.gd` fail named
+assertions (`TOTAL 32 SURVIVED/0`), including the new remote-dominant configure
+slot/width local-only and send max-slot overhead mutants; one alias
+(`_send_pending` using `_handshake.remote_packet_bytes()` alone) is recorded as
+equivalent because the handshake initializes and clamps that value to the local
+option. See the
+[inventory scope](reference/INVENTORY.md#scoped-datagram-budget-and-message-accounting-audit).

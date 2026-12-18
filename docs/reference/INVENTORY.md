@@ -1498,6 +1498,237 @@ drain deep-copies events, and validation admits only `0..2147483647` while
 rejecting high-bit decode as `INVALID_PACKET`). The mutation log records those
 three arguments under `EQUIVALENT (not counted)`.
 
+## Scoped datagram budget and message accounting audit
+
+The pinned source is
+[`src/network/protocol/mod.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs)
+(SHA-256 `0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49`).
+Constants at 89-93 define `UDP_HEADER_SIZE = 28`,
+`PORTABLE_DATAGRAM_PAYLOAD_THRESHOLD = 1200` and
+`IPV4_UDP_PAYLOAD_FRAGMENTATION_THRESHOLD = 1472`. `Message::encoded_len`
+([`messages.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/messages.rs#L756-L863),
+899-911) is arithmetic: an 8-byte header plus a 4-byte variant tag plus the
+payload (for example `Input` uses two 8-byte collection lengths, two 4-byte
+frames, 7 bytes per `ConnectionStatus` at `messages.rs:44-49` and raw input
+bytes; `ChecksumReport` at 791 is `16 + 4 + 8 = 28` body bytes). The property
+test at
+[`codec.rs:3388-3403`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/codec.rs#L3388-L3403)
+(function 3395) asserts `encoded_len == encode(..).len()` for every message
+variant, and `messages.rs:1322-1334` pins the 36-byte v1 `Input` layout. No
+path rejects, truncates or fragments a message at either threshold.
+
+`queue_message` (mod.rs:2439-2496) computes the full `encoded_len`. An inclusive
+`>= 1200` check at 2447 increments saturating
+`portability_risk_messages_sent` (fields 501-507, zeroed at 1054-1065),
+emits one `ViolationSeverity::Warning`/`ViolationKind::NetworkProtocol`
+diagnostic when `portability_warning_sent` is false, and latches that flag
+true. An inclusive `>= 1472` check at 2464 increments saturating
+`fragmentation_risk_messages_sent`, emits one
+`ViolationSeverity::Error`/`ViolationKind::NetworkProtocol` diagnostic once
+through `fragmentation_alarm_sent`, and latches it. It then increments
+saturating `packets_sent`, sets `last_send_time = now()`, adds `encoded_len`
+to saturating `bytes_sent`, records one saturating
+`messages_sent_by_kind` bucket, and pushes the message to `send_queue`.
+`queue_message` itself has no state or queue-cap guard; guards are caller-side
+(for example `send_input` Running at 1928-1934 and `queue_goodbye`
+Disconnected/Shutdown at 1503-1513). Fields 482-507 also hold
+`packets_received`, `bytes_received`, receive-kind counts and input
+compression totals. Pinned `mtu_guard_counts_inclusive_boundaries_and_diagnoses_once`
+(mod.rs:7101-7143; helper 7073-7099 constructs a real `Input` message at each
+exact length) queues 1199/1200/1471/1472: portability is 3
+(1200/1471/1472), fragmentation is 1 (1472), and the observer records one
+warning containing `encoded_bytes=1200`/`threshold=1200` and one error
+containing `encoded_bytes=1472`/`threshold=1472`.
+`mtu_fragmentation_counter_saturates` (7145-7166) presets both counters to
+`u64::MAX` and flags true, queues a 1472-byte message, and observes both
+remain `u64::MAX`. Byte/packet/per-kind saturation is source-observed through
+`saturating_add` and `MessageKindCounts::record` (`metrics.rs:985-990`), not
+independently tested: `message_kind_counts_record_get_and_total_saturate`
+(metrics.rs:1582-1596) uses small counts. Per-endpoint-era warning/alarm reset
+is also source-observed; the feature-gated hot-join snapshot test
+(mod.rs:7168-7189, `hot-join` only) checks counters on a fresh endpoint.
+
+`handle_message` (mod.rs:2502-2607) increments saturating `packets_received`,
+adds `msg.encoded_len()` to saturating `bytes_received`, and records
+`messages_received_by_kind` at 2505-2514. This precedes the Shutdown early
+return (2516-2520), nonzero connection-id filter (2522-2526),
+`message_allowed_in_current_state` filter (2528-2535; helper 2609-2637),
+unbound Goodbye filter (2537-2544), liveness refresh (2546-2547),
+`NetworkResumed` recovery (2549-2554) and body dispatch (2556-2606). Pinned
+`peer_metrics_receive_accounting_counts_every_message_before_filters`
+(7232-7283) asserts three wrong-connection-id bodies count packets/bytes/per
+kind, and after Shutdown asserts only `packets_received` for the added
+KeepAlive (`mod.rs:7274-7282`); the `bytes_received` and
+`messages_received_by_kind` increments at 2513-2514 for that Shutdown packet
+are source-observed and not asserted by the test.
+`handle_message_drops_gameplay_messages_while_synchronizing_without_side_effects`
+(5091-5167) covers the state-drop side effects only, not receive counters.
+Admitted-packet liveness refresh and resume remain shared with the
+[receive-refresh-and-resume scope](#scoped-running-liveness-audit).
+
+`peer_metrics()` (mod.rs:1205-1229) returns a copyable `PeerMetrics` snapshot
+valid from construction, with no state or elapsed-time gate. `PeerMetrics`
+([`metrics.rs:1004-1138`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/metrics.rs#L1004-L1138))
+has 15 fields: u64 counters `bytes_sent`, `bytes_received`, `packets_sent`,
+`packets_received`, per-kind `messages_sent_by_kind`/`messages_received_by_kind`
+(23 label categories and saturating buckets at `metrics.rs:800-847,950-991`),
+`input_bytes_pre_compression`, `input_bytes_post_compression`,
+`portability_risk_messages_sent`, `fragmentation_risk_messages_sent`; and
+gauges `pending_output_len`, `pending_checksums_len`, `ping_ms` (u128),
+`remote_frame_advantage` and `average_frame_advantage` (i32). Byte counts are
+exact encoded Fortress payload bytes, excluding UDP/IP headers; sent counts
+are enqueue demand rather than socket acceptance, received counts precede
+filtering, and each endpoint owns its snapshot. Pinned tests:
+`peer_metrics_send_accounting_matches_wire_bytes_and_kinds` (7191-7230)
+compares `bytes_sent` with recomputed `encoded_len` for KeepAlive/QualityReply/
+InputAck bodies and checks kind totals and zero receive;
+`peer_metrics_receive_accounting_counts_every_message_before_filters`
+(7232-7283) covers wrong-connection-id pre-filter receive counts and only
+the Shutdown packet counter;
+`peer_metrics_records_input_compression_bytes` (7286-7322) covers compression
+totals; `peer_metrics_snapshot_reports_connection_gauges` (7325-7338) checks
+`ping_ms` 42, `remote_frame_advantage` -3, `pending_checksums_len` 2 and
+`pending_output_len`; `PeerMetrics::default` zero is checked at
+`metrics.rs:1599-1616`. `network_stats()` (mod.rs:1161-1203) stays owned by
+the [pacing and network statistics audit](#scoped-pacing-and-network-statistics-audit):
+it requires Synchronizing/Running and one whole elapsed second, derives
+`kbps_sent` from `bytes_sent + packets_sent * 28`, and reads `send_queue_len`
+from `pending_output.len()`. `PeerMetrics` reuses those byte/packet counters
+and connection gauges under that scope's ownership; `ping` and the TimeSync
+frame-advantage gauges are reviewed there. Input compression totals belong to
+the [input send scope](#scoped-input-send-and-retransmission-audit), and
+`pending_checksums_len` to the [checksum scope](#scoped-checksum-report-admission-and-retention-audit);
+this audit does not re-claim their underlying semantics.
+[`P2PSession::peer_metrics`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L11655-L11690)
+exposes the endpoint snapshot per remote or spectator handle and errors on
+other handles; `P2PSession::metrics` (12452-12456) merges adapter
+`SocketMetrics` into `SessionMetrics`. The cited tests do not saturate
+bytes/packets/per-kind/compression counters or reset threshold flags for a new
+endpoint era; those stay source-observed only.
+
+Local FRGP v3 in [`protocol_codec.gd`](../../addons/fortress_rollback/protocol/protocol_codec.gd#L8-L52)
+uses a 44-byte header. [`protocol_validation.gd`](../../addons/fortress_rollback/protocol/protocol_validation.gd#L11-L93)
+bounds `max_packet_bytes` to `44..1048576` (11-16), requires `SYNC_REQUEST`/
+`SYNC_REPLY` advertised caps in the same range (19-21,71-72), and computes
+`INPUT` body size as `16 + players + 7 * statuses + data` (74-93; sync body
+at 66-73); [`handshake_types.gd:30-41`](../../addons/fortress_rollback/protocol/handshake_types.gd#L30-L41)
+enforces the same `44..1048576` option range at line 37.
+[`handshake.gd`](../../addons/fortress_rollback/protocol/handshake.gd#L21-L65)
+loads the local cap into codec limits, initializes `remote_packet_bytes` to it
+(28-35,51-65), and advertises it in sync packets (258-270); only an accepted
+reply lowers it through `min` (198-208), and status/getter expose the result
+(156-162). Requests, duplicates, mismatches and failures do not bind it.
+Codec encode rejects a body over `max_packet_bytes - 44` with `LIMIT_EXCEEDED`
+(21-25), decode rejects a packet over `max_packet_bytes` before allocating a
+reader (43-52), and endpoint receive maps codec failure to `INVALID_PACKET`
+before state changes ([`input_endpoint.gd:162-172`](../../addons/fortress_rollback/protocol/input_endpoint.gd#L162-L172)).
+
+`FortressInputEndpoint` configure computes `local_width`, `remote_width` and
+`overhead = 60 + max(local_slots, remote_slots) + 7 * player_count`, rejects
+caps below `overhead + max(widths)` (48-63), and stores the cap in codec
+limits (68-73). `_send_pending` (428-440) uses batch width
+`local_slots * input_width`, its own overhead
+`60 + local_slots + 7 * player_count`, `packet_bytes = min(local cap,
+remote_packet_bytes)`, and `count = clampi((packet_bytes - overhead) / width,
+1, max_input_frames)`; `_send_input` (443-456) writes one exact INPUT packet
+and updates `last_sent_frame`. Local configure rejects a cap below one frame
+(`overhead + max(widths)`), so a conforming peer's accepted advertisement fits
+at least one frame and `_send_pending` enforces the narrowed cap by truncating
+later batches or rejecting over-cap inbound packets. The codec and handshake
+advertised-cap validation separately allow `44..1048576`, so a non-conforming
+reply can bind a cap below one frame; `_send_pending`'s
+`clampi((packet_bytes - overhead) / width, 1, max_input_frames)` floor then
+still sends one frame that exceeds that cap (for example a 44-byte sync
+advertisement can bind even though one two-player width-45 frame needs 120
+bytes and fails local configure). This remains a reviewed divergence from
+pinned `queue_message`, which only counts/warns/alarms at 1200/1472 and never
+fragments or rejects a message. Local has no 1200/1472 thresholds,
+portability/fragmentation counters, warning/alarm latches, violation observer,
+byte/packet/kind/compression accounting, or `peer_metrics` snapshot.
+
+The standalone (lifecycle-disabled) endpoint status has exactly 20 keys and
+the handshake status exactly 13 keys, with no overlap with any of the 15
+`PeerMetrics` field names (`input_endpoint.gd:312-323`;
+`handshake.gd:156-157`). A lifecycle-enabled endpoint status adds its 13
+lifecycle keys for 33 keys total (`endpoint_lifecycle.gd:9-35`), overlapping
+the pinned field names only on `remote_frame_advantage` and
+`average_frame_advantage`; those reviewed gauges remain owned by the pacing
+scope. The endpoint and `FortressPeerSession` expose no `peer_metrics`,
+`metrics`, `network_stats`, `socket_metrics`, `push_violation_observer` or
+`violations` methods, and their script properties contain no pinned metric
+names. Transition records (`input_endpoint.gd:565-574`) carry only
+action/disposition/frame/pending data. Session `diagnostics()` peer rows
+publish `index`, `state`, `pending_frames`, `last_received_frame`,
+`last_acked_frame`, `round_trip_time_ms` and `average_frame_advantage` plus
+`dropped`, `departed` or `freeze_frame` where applicable, while the top-level
+report publishes `schema`, frame/lifecycle/reason/failure fields,
+`frames_ahead`, `statistics` and optional `trace` (`peer_session.gd:640-679`);
+those fields and diagnostics remain owned by existing contracts, not a
+`PeerMetrics` replacement. Local `statistics` engine counters also belong to
+the [pacing and network statistics audit](#scoped-pacing-and-network-statistics-audit). The local contract and divergence are
+documented in the
+[input exchange](../input-exchange.md#datagram-budget-and-message-accounting-divergence).
+
+The 156-assertion [`datagram_budget_accounting`](../../tests/unit/test_input_endpoint.gd)
+case (split into `_datagram_status_checks`, `_datagram_packet_checks` and
+`_datagram_bounds_checks`) drives four real endpoint fixtures at exact packet
+lengths: 1199 bytes (2-player width 281, 4 frames, local cap 2000/remote 1199),
+1200 bytes (width 45, 25 frames, local 1200/remote 2000), 1471 bytes (width
+349, 4 frames, local 2000/remote 1471) and 1472 bytes (width 127, 11 frames,
+local 1472/remote 2000). Each queues one extra pending frame so a cap that
+wrongly allows more frames changes the packet or frontier. It asserts exact
+packet size/body length/byte count/data offsets, decoded fields, pending
+frontier and clocks, one submit transition and no warning event; exact-cap
+encode/decode acceptance, cap-1 and one-byte-over `LIMIT_EXCEEDED`; exact
+inbound packet acceptance with full owned sink-map equality, one 48-byte ACK,
+`inputs_received` event and no warning; and a local cap of `size - 1`
+truncating the send batch to one fewer frame (`size - width`, pending retains
+all queued frames) while rejecting the full-size inbound packet atomically
+with unchanged status, no sink call, outbox, event or transition. Boundary
+checks pin both local-dominant (7 local/1 remote) and remote-dominant (1
+local/7 remote) 8-player width-9 configure caps at 185 rejected/186 accepted
+(input minimum `123 + 63 = 186`), a remote-dominant tight-cap send at cap 190
+yielding a 189-byte, 8-frame, 8-status packet for 9 queued frames with
+`last_sent_frame = 7` (local-slot overhead 117, distinguishing a wrong
+max-slot overhead 123 that yields 7 frames/180 bytes), handshake options and
+codec limits at 43/44/1048576/1048577, accepted advertised sync caps
+44/1048576 and rejected 43/1048577, a 127-byte sync request carrying
+`max_packet_bytes = 1200`, exact standalone 20-key endpoint and 13-key
+handshake status shapes, and the lifecycle-enabled 33-key status overlap on
+only `remote_frame_advantage`/`average_frame_advantage`. Focused and mapped
+runs at seed 1701 pass twice per pin (each invocation runs two fresh processes)
+with 0 failures:
+
+```sh
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.3/Godot_v4.3-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_input_endpoint.gd --filter datagram_budget_accounting --jobs 1
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.7.2/Godot_v4.7.2-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_input_endpoint.gd --filter datagram_budget_accounting --jobs 1
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.3/Godot_v4.3-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_input_endpoint.gd --suite res://tests/unit/test_protocol_codec.gd \
+  --suite res://tests/unit/test_handshake.gd --jobs 1
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.7.2/Godot_v4.7.2-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_input_endpoint.gd --suite res://tests/unit/test_protocol_codec.gd \
+  --suite res://tests/unit/test_handshake.gd --jobs 1
+```
+
+Both pins report `datagram_budget_accounting=156` in every repeat; mapped runs
+cover 43 suite-case records (18 `test_input_endpoint.gd`, 16
+`test_handshake.gd`, 9 `test_protocol_codec.gd`) with 0 failures. Thirty-two
+targeted production mutants across `protocol_codec.gd`, `protocol_validation.gd`,
+`handshake_types.gd`, `handshake.gd` and `input_endpoint.gd` each fail named
+assertions (`TOTAL 32 SURVIVED/0`; machine-local record:
+`progress/session-782-mutants.log`; restore check clean), including the new
+remote-dominant configure slot/width local-only and send max-slot overhead
+mutants. One alias is recorded
+as equivalent rather than counted: in `_send_pending`, replacing
+`min(_limits.max_packet_bytes, _handshake.remote_packet_bytes())` with
+`_handshake.remote_packet_bytes()` alone is observationally equivalent because
+the handshake initializes `remote_packet_bytes` to the same configured local
+option stored in `_limits.max_packet_bytes` and accepted replies only lower it
+(`handshake.gd:63,208`; `input_endpoint.gd:69`). The mutation log records that
+argument under `EQUIVALENT (not counted)`.
+
 ## Pinned event surface
 
 The Rust public event enum declares the variants below. The application
