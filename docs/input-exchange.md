@@ -869,8 +869,14 @@ reply (`handshake.gd:28-35,51-65,198-208,258-270`); input endpoint configure
 requires `max_packet_bytes >= 60 + max(local_slots, remote_slots) + 7 *
 player_count + max(local_width, remote_width)` (`input_endpoint.gd:48-73`).
 `_send_pending` (428-440) sizes batches to
-`min(local max_packet_bytes, remote_packet_bytes)`; encode rejects a body
-above `max_packet_bytes - 44` and decode rejects a packet above the cap with
+`min(local max_packet_bytes, remote_packet_bytes)`; local configure rejects a
+cap below `overhead + max(widths)`, so a conforming advertised cap fits at
+least one frame. Because codec/options validation allows advertised caps in
+`44..1048576` independently, a non-conforming reply below one frame can bind
+and the one-frame `clampi` floor can send one frame over that cap (a 44-byte
+advertisement with two-player width 45 fails local configure yet remains a
+codec-valid sync message). Encode rejects a body above
+`max_packet_bytes - 44` and decode rejects a packet above the cap with
 `LIMIT_EXCEEDED`, mapped by endpoint receive to `INVALID_PACKET` before state
 changes (`input_endpoint.gd:162-172`). Standalone (lifecycle-disabled)
 endpoint status has 20 exact keys and handshake status 13

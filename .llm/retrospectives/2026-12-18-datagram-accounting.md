@@ -39,6 +39,7 @@
 | 5 | The new 156-assertion `datagram_budget_accounting` case is data-driven across real endpoint packets of 1199, 1200, 1471 and 1472 bytes in alternating local/remote cap directions, queues one extra frame so cap truncation is observable, checks exact envelope/fields, full inbound sink-map equality, cap boundaries, negotiation, atomic over-cap rejection, local- and remote-dominant 8-player configure geometry (185/186), a remote-dominant cap-190 tight-cap send proving local-slot overhead 117 over max-slot 123, accepted/rejected advertised sync caps 44/1048576 vs 43/1048577, exact standalone 20-key and lifecycle 33-key status shapes with only the two frame-advantage overlaps, and absent telemetry APIs. Thirty-two targeted production mutants across five files all fail named assertions (`TOTAL 32 SURVIVED/0`) and restore clean, including the three new remote-dominant configure/send-overhead guards. Replacing `_send_pending`'s `min(local limit, remote_packet_bytes)` with only `remote_packet_bytes` is observationally equivalent on the public boundary because handshake initializes that value to the local option and only lowers it. | fact | `tests/unit/test_input_endpoint.gd::datagram_budget_accounting`; `progress/session-782-mutants.py`; `progress/session-782-mutants.log` `EQUIVALENT (not counted)`. |
 | 6 | Scope limits: this audit claims the datagram thresholds/counters, message accounting, `PeerMetrics` snapshot shape and local negotiated cap/status divergence only. `NetworkStats` kbps/queue/timing, TimeSync gauges, input compression counters, pending-checksum gauge, native/P2P oracle replay and wider B2 surfaces remain owned by their existing scopes or pending under #13. No production file changed and no production defect was found. | limit | Existing ledger scopes `scoped-pacing-and-network-statistics-audit`, `input-send-retransmission`, `checksum-report-retention-basis`; new ledger scope rationale. |
 | 7 | Adversarial review fix round: added remote-dominant local/remote geometry coverage and tight-cap send fixture with three targeted mutants; narrowed Shutdown receive-accounting wording (test asserts only `packets_received` after Shutdown; bytes/kind source-observed); qualified status shape as standalone 20-key with lifecycle-enabled 33-key/two-gauge overlap and added assertions; replaced partial sink checks with full sink-map equality; qualified diagnostics peer-row/top-level wording; corrected `2609-2637`, `endpoint_lifecycle.gd:9-35`, `handshake_types.gd:37` and `max(local_slots, remote_slots)` citations; added advertised 44/1048576 accepted rows and handshake `requests`/`echoes`/`mismatch` port IDs; updated counts everywhere to 156 assertions and 32 mutants. | fix | Test 156 assertions; `progress/session-782-mutants.log` `TOTAL 32 SURVIVED/0`; updated INVENTORY/input-exchange/ledger/knowledge/report. |
+| 8 | External CodeRabbit review approved the PR and recorded one out-of-diff Functional Correctness note on the packet-cap wording: a configured peer cannot advertise a cap below one frame without failing its own configure, so the 44-byte advertised boundary establishes codec validation rather than negotiation. The contract texts now qualify that configured peers enforce the narrowed cap while a non-conforming codec-valid below-one-frame advertisement can bind and hit `_send_pending`'s one-frame `clampi` floor; the test and production change are untouched. | fix | `docs/reference/INVENTORY.md`, `docs/input-exchange.md`, `docs/reference/parity-ledger.json`, `.llm/knowledge/transport-tooling.md`. |
 
 ## Actions Taken
 
@@ -52,6 +53,7 @@
 | 6 | Run 32 non-equivalent mutants plus 1 recorded equivalent. | `progress/session-782-mutants.py`, `progress/session-782-mutants.log` | 32/32 named kills, `TOTAL 32 SURVIVED/0`, restore clean. |
 | 7 | Run focused/mapped evidence, gate, reference tests, suite inventory, source/harness lint and inventory verify; record session log. | `progress/session-782-datagram-accounting.md` | Commands and outputs recorded there. |
 | 8 | Apply all five adversarial review fixes and citation/port-ID/boundary advisories in one pass, rerun all evidence and update counts. | Test, docs, ledger, knowledge, retrospective, report | Focused/mapped 156 assertions and 43 records both pins twice; mutation `TOTAL 32 SURVIVED/0`; gate, reference tests, inventory verify, lints clean. |
+| 9 | Qualify the packet-cap contract against CodeRabbit's out-of-diff finding: configured peers enforce the narrowed cap, while a codec-valid below-one-frame advertisement can bind and hit the one-frame floor. | `docs/reference/INVENTORY.md`, `docs/input-exchange.md`, `docs/reference/parity-ledger.json`, `.llm/knowledge/transport-tooling.md` | `make lint-llm`; `make lint-source`; `python3 -m json.tool`; code/test unchanged from covered head. |
 
 ## Prune Ledger
 
@@ -81,6 +83,13 @@
   One fix round addressed all of them (156 assertions, 32 mutants). The
   fix-delta re-review verified all five prior findings resolved, all
   advisories applied, and no new correctness or structural defect.
+- External review: CodeRabbit approved head `a45ccc5a` with no inline threads
+  and recorded one out-of-diff Functional Correctness note about configured
+  peer caps versus codec-valid advertisements. The finding was accepted and
+  addressed by narrowing the contract wording (Finding 8), without changing
+  tests or production code. OpenAI Review reported 0 findings on
+  `a45ccc5a`; check annotations were only two `.github` `app-id` deprecation
+  warnings.
 
 ## Outcome
 

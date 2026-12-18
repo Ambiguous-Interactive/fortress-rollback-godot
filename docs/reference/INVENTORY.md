@@ -1631,10 +1631,18 @@ limits (68-73). `_send_pending` (428-440) uses batch width
 `60 + local_slots + 7 * player_count`, `packet_bytes = min(local cap,
 remote_packet_bytes)`, and `count = clampi((packet_bytes - overhead) / width,
 1, max_input_frames)`; `_send_input` (443-456) writes one exact INPUT packet
-and updates `last_sent_frame`. This is a reviewed divergence: local enforces a
-negotiated packet cap by rejecting over-cap packets or truncating send
-batches, while pinned `queue_message` only counts/warns/alarms at 1200/1472
-and never fragments or rejects a message. Local has no 1200/1472 thresholds,
+and updates `last_sent_frame`. Local configure rejects a cap below one frame
+(`overhead + max(widths)`), so a conforming peer's accepted advertisement fits
+at least one frame and `_send_pending` enforces the narrowed cap by truncating
+later batches or rejecting over-cap inbound packets. The codec and handshake
+advertised-cap validation separately allow `44..1048576`, so a non-conforming
+reply can bind a cap below one frame; `_send_pending`'s
+`clampi((packet_bytes - overhead) / width, 1, max_input_frames)` floor then
+still sends one frame that exceeds that cap (for example a 44-byte sync
+advertisement can bind even though one two-player width-45 frame needs 120
+bytes and fails local configure). This remains a reviewed divergence from
+pinned `queue_message`, which only counts/warns/alarms at 1200/1472 and never
+fragments or rejects a message. Local has no 1200/1472 thresholds,
 portability/fragmentation counters, warning/alarm latches, violation observer,
 byte/packet/kind/compression accounting, or `peer_metrics` snapshot.
 
