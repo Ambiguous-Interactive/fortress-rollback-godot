@@ -1958,10 +1958,9 @@ found; best-effort peer-session close matches existing `_close_pressure`, where
 
 ## Scoped quality, RTT and frame-advantage audit
 
-The pinned source is
-[`src/network/protocol/mod.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs)
+The pinned source is `src/network/protocol/mod.rs`
 (SHA-256 `0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49`).
-[`messages.rs:178-198`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/messages.rs#L178-L198)
+`src/network/messages.rs:178-198`
 defines `QualityReport { frame_advantage: i16, ping: u128 }` and
 `QualityReply { pong: u128 }`; their `encoded_len` values are 18 and 16 bytes
 (789-790), and the body-kind mapping is 1364-1371. `codec.rs:1748-1754` maps
@@ -1976,7 +1975,9 @@ comment at mod.rs:13010 calls `frame_advantage` an `i8` and cites a stale
 
 `ping_epoch_base` is initialized to the construction clock `now` (mod.rs:1067).
 `ping_millis` (1114-1124) returns `now().saturating_duration_since(base).as_millis()`,
-so an injected clock starts at zero and a regressing clock saturates to zero.
+so a clock reading at construction starts at zero; a reading at or before the
+construction baseline saturates to zero, while a backward step that stays above
+the baseline still reports the positive elapsed time from that baseline.
 Pinned tests `ping_millis_starts_at_zero_with_injected_clock` (9237-9248) and
 `ping_millis_tracks_injected_clock_exactly` (9250-9267) cover the zero start
 and exact millisecond values; `ping_millis_without_injected_clock_is_monotonic`
@@ -2077,8 +2078,8 @@ u64 as `pong` and high u64 (`93-94`), treat a nonzero high half or negative
 signed low half as wider than any representable clock (sets `pong = millis+1`
 so the result is zero), and store `max(0, millis - pong)` (`96`). In the
 representable clock domain this equals pinned saturating `u128` subtraction;
-local rejects a regressing clock with `INVALID_ARGUMENT` instead of saturating
-it to zero. An outbox-pressure reply reserve fails atomically with
+local rejects any clock rewind with `INVALID_ARGUMENT` instead of saturating a
+pre-baseline reading to zero. An outbox-pressure reply reserve fails atomically with
 `BACKPRESSURE` and can retry after draining.
 
 `update_local_frame_advantage` (`input_endpoint.gd:619-633`) returns an integer
@@ -2164,9 +2165,9 @@ aliases are recorded equivalent rather than counted: removing
 the reply is encoded immediately into owned bytes, and removing the final
 `clampi` in `input_endpoint.gd:632` is equivalent on reachable valid frames
 because remote frame and local frame stay within the i32 span before
-subtraction. The new ledger scope is `intentional-divergence`/`divergent`,
-adding no supported identity; the ledger-derived coverage supported-identity
-count remains 84/84 (the new scope adds no supported identity).
+subtraction. The new ledger scope is `intentional-divergence`/`divergent` and adds no
+supported identity; the ledger-derived coverage supported-identity count
+remains 84/84.
 No production code changed and no production defect was found. Limits: pinned
 `network_stats`/`peer_metrics` RTT gauges, TimeSync windows, message accounting
 and strict timer boundaries remain with their cross-referenced scopes; pinned

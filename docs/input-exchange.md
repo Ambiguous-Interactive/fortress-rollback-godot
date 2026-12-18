@@ -1111,12 +1111,10 @@ equivalent (the unreachable inner lifecycle-disabled dispatch guard at
 
 ### Quality, RTT and frame-advantage divergence
 
-The pinned endpoint in
-[`src/network/protocol/mod.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs)
+The pinned endpoint in `src/network/protocol/mod.rs`
 (SHA-256 `0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49`)
 defines `QualityReport { frame_advantage: i16, ping: u128 }` and
-`QualityReply { pong: u128 }` in
-[`messages.rs:178-198`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/messages.rs#L178-L198),
+`QualityReply { pong: u128 }` in `src/network/messages.rs:178-198`,
 with 18/16-byte bodies (`messages.rs:789-790`), kind mapping 1364-1371 and v6
 codec variants 4/5 (`codec.rs:1748-1754`). `codec.rs:2433-2450` is the 30-byte
 `quality_report` golden fixture; the 28-byte `quality_reply` expected bytes are
@@ -1127,7 +1125,10 @@ confirm `i16`.
 
 Pinned `ping_epoch_base` is the construction clock (mod.rs:1067), and
 `ping_millis` (mod.rs:1114-1124) uses `saturating_duration_since` and floored
-`as_millis()`, so a regressing injected clock yields zero. Tests 9237-9248 and
+`as_millis()`, so a clock reading at construction starts at zero, a reading at
+or before the construction baseline saturates to zero, and a backward step
+remaining above the baseline still reports the positive elapsed time from it.
+Tests 9237-9248 and
 9250-9267 pin zero start and exact integer milliseconds; 9270-9286 checks only
 real-clock monotonic ordering. `poll` checks the strict quality interval
 (1764-1769) before the strict keepalive interval (1771-1776), so a due report
@@ -1207,8 +1208,9 @@ reply with the verbatim token (81-85). A quality reply floors current elapsed
 ms, decodes the low/high u64 halves (92-94), maps a nonzero high half or
 negative signed low half to a value above the clock so RTT becomes zero
 (94-96), and stores `max(0, millis - pong)` (96); for representable low-half
-values this matches pinned saturating u128 subtraction. Local rejects a
-regressing clock with `INVALID_ARGUMENT` instead of saturating it to zero.
+values this matches pinned saturating u128 subtraction. Local rejects any
+clock rewind with `INVALID_ARGUMENT` instead of saturating a pre-baseline
+reading to zero.
 Refusals (initializing, synchronizing discard, mismatched synchronizing,
 lifecycle-disabled running, terminated, wrong source/header identity/connection,
 decode failure) preserve status/outbox/events/transitions/sink; outbox-pressure
@@ -1259,7 +1261,7 @@ production mutants across `endpoint_lifecycle.gd`, `input_endpoint.gd`,
 (`TOTAL 36 SURVIVED/0`; restore clean; `progress/session-784-mutants.log`),
 including removal of the `packet[6] != kind` check in `quality_token`
 (`protocol_codec.gd:113`), with two equivalences recorded separately. The new
-ledger scope is `intentional-divergence`/`divergent`, adding no supported
-identity; the ledger-derived coverage supported-identity count remains 84/84 (the
-new scope adds no supported identity). See the
+ledger scope is `intentional-divergence`/`divergent` and adds no supported
+identity; the ledger-derived coverage supported-identity count remains 84/84.
+See the
 [inventory scope](reference/INVENTORY.md#scoped-quality-rtt-and-frame-advantage-audit).
