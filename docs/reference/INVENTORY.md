@@ -1729,6 +1729,233 @@ option stored in `_limits.max_packet_bytes` and accepted replies only lower it
 (`handshake.gd:63,208`; `input_endpoint.gd:69`). The mutation log records that
 argument under `EQUIVALENT (not counted)`.
 
+## Scoped disconnect, Goodbye and Shutdown lifecycle audit
+
+The pinned source is
+[`src/network/protocol/mod.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs)
+(SHA-256 `0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49`);
+the five-state enum lives in
+[`state.rs:92-146`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/state.rs#L92-L146).
+`ProtocolState` is `Initializing`, `Synchronizing`, `Running`, `Disconnected`
+or `Shutdown`. `synchronize()` (mod.rs:1538-1553) moves only `Initializing`
+to `Synchronizing`; another state returns `InvalidRequestKind::WrongProtocolState`.
+Pinned `synchronize_transitions_to_synchronizing_state` (4217-4231) checks the
+queued request and predicates; `prop_synchronize_fails_when_not_initializing`
+(11202-11228) checks the second-call error.
+
+`disconnect_remote()` (mod.rs:1480-1491) is a silent local verdict: it returns
+unchanged in `Disconnected`/`Shutdown`, otherwise sets `Disconnected` and
+`shutdown_started_at = now()`, and never queues Goodbye. `disconnect()` (1493-1497)
+calls `queue_goodbye(0)` then `disconnect_remote()`. `queue_goodbye(reason)`
+(1499-1514) leaves protocol state unchanged, returns in
+`Disconnected`/`Shutdown`, and queues exactly three
+`MessageBody::Goodbye(Goodbye { reason })` through `queue_message`; the
+packets/bytes/kind counters, saturating additions and send-clock refresh live in
+`queue_message` (2439-2496) and are owned by the
+[datagram accounting scope](#scoped-datagram-budget-and-message-accounting-audit).
+`send_goodbye_now(socket, reason)` (1516-1530) saves `send_queue.len()`, calls
+`queue_goodbye`, then pops and sends only the newly queued messages directly on
+the socket, bypassing the normal `send_queue` drain; no pinned unit test targets
+that method itself (`p2p_session.rs:14003-14017` calls it with reason 0 only
+for an explicit user-requested disconnect). Pinned
+`disconnect_queues_three_goodbyes_once` (5571-5584) pins double-disconnect
+idempotence, state `Disconnected` and three reason-0 Goodbyes;
+`remote_disconnect_verdict_never_sends_goodbye` (5587-5599) pins the silent
+empty queue; `disconnect_transitions_to_disconnected` (4845-4864) and
+`disconnect_when_already_shutdown_does_nothing` (4867-4880) pin the state edges.
+
+`poll` (1665-1810) makes `Initializing` and `Shutdown` no-ops, clears the
+drained event queue (1809), emits one `Event::Disconnected` in Running strictly
+after `disconnect_timeout` through the shared `disconnect_event_sent` latch
+(1792-1798), and moves `Disconnected` to `Shutdown` strictly after
+`protocol_config.shutdown_delay` (1800-1806). `shutdown_delay` defaults to 5 s
+(`src/sessions/config.rs:711-724`, line 715) and must be nonzero (907-916).
+Pinned `poll_returns_events_and_clears_queue` (7345-7370),
+`poll_in_disconnected_state_transitions_to_shutdown` (7372-7385) and
+`disconnected_shutdown_waits_until_strictly_after_delay` (7388-7417) pin event
+draining, the transition and the equality/six-second boundary. Timeout
+thresholds and test 7420-7472 stay with the
+[running liveness scope](#scoped-running-liveness-audit); test 7420-7472 covers
+only the strict timeout threshold (polls at equality and one millisecond after
+each boundary, filtering one event). The shared cross-event timeout/Goodbye
+`disconnect_event_sent` latch is source-observed; duplicate Goodbye suppression
+is exercised by `on_goodbye_emits_exactly_one_goodbye_event` (5502-5515).
+
+`handle_message` (2502-2607) counts every delivered packet before filtering
+(2512-2514; owned by the
+[datagram scope](#scoped-datagram-budget-and-message-accounting-audit)), returns
+without dispatch in `Shutdown` (2516-2520), filters a nonzero bound
+connection-id mismatch (2522-2526), and applies
+`message_allowed_in_current_state` (2528-2535; helper 2609-2637):
+`Initializing`/`Synchronizing` admit `SyncRequest`, `SyncReply`, `Goodbye` and
+a hot-join `TargetAck`; `Running` admits every body; `Disconnected` admits only
+`SyncRequest` and a `TargetAck`; `Shutdown` admits none. `DropReport` TargetAck
+admission stays owned by the coordinated-drop/drop-report scope under #48. An
+unbound Goodbye (`remote_conn_id == 0`, 2537-2544) is ignored until an accepted
+SyncReply echo binds the connection (2761-2767). Admitted packets update
+`last_recv_time` (2546-2547) and, in Running after an interruption warning,
+clear the warning latch and emit `Event::NetworkResumed` before dispatch
+(2549-2554; dispatch at 2556-2607, Goodbye at 2568); liveness refresh and
+resume ordering stay with the
+[receive-refresh-and-resume scope](#scoped-running-liveness-audit), and event
+variant representation with the
+[protocol event surface](#pinned-event-surface). `handle_message` dispatches `on_goodbye` (2674-2679), which
+ignores the reason body, emits one `Event::Goodbye` through the source-observed
+shared `disconnect_event_sent` latch, and neither changes state nor starts
+shutdown. Pinned `on_goodbye_emits_exactly_one_goodbye_event` (5502-5515) pins
+duplicate Goodbye suppression only;
+`goodbye_during_sync_requires_validated_connection_id_binding` (5518-5568) pins
+the remote connection binding; `handle_message_ignores_shutdown_state`
+(5006-5022) pins Shutdown silence; and
+`synchronizing_and_disconnected_admit_only_target_acks_and_sync_requests`
+(4883-4926) pins the state filter. Checksum-report storage, basis tokens and
+retention carried by the same receive path stay with the
+[checksum report scope](#scoped-checksum-report-admission-and-retention-audit).
+
+Goodbye wire: [`messages.rs:514-517`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/messages.rs#L514-L517)
+defines `Goodbye { reason: u8 }`; body `encoded_len` is one byte (823), the
+variant mapping is 1386-1387, and codec variant 17 reads one reason byte
+(`codec.rs:1805-1807`). Round-trip fixtures include reason 3 (2696) and the
+property stream covers every `u8` (3176). The v6 golden fixture is 13 bytes:
+an 8-byte header (sentinel/version/flags plus `conn_id`), the 4-byte tag 17 and
+the 1-byte reason (`codec.rs:2452-2462`;
+[`wire_golden_v6.rs:94-96`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/wire_golden_v6.rs#L94-L96),
+242). The pinned `Event::Goodbye` carries no reason field.
+
+Local FRGP v3 is a reviewed intentional divergence. `protocol_types.gd:11-24`
+defines kind `GOODBYE = 9`; `Message.reason` is an int (`72-116`, line 93).
+`protocol_codec.gd:172-173` writes one reason byte and `247-248` reads one
+unsigned byte, with the 44-byte header making a 45-byte packet;
+`protocol_validation.gd:104-105` returns body size 1 only for `reason` 0..255
+and -1 otherwise. `input_endpoint.gd:684-699` has a single `close(now_us,
+reason = 0)` operation that requires an enabled lifecycle and running
+handshake else `WRONG_STATE`, validates integer `reason` 0..255 else
+`INVALID_ARGUMENT`, `_gate`-checks BUSY/WRONG_STATE/TERMINATED/clock, queues
+exactly three encoded GOODBYEs with local session/sender/connection identity,
+sets `terminated = true`, publishes `disconnected { reason: int }`, advances
+`now_us`, refreshes `last_send_us` on a committed outbox, and records no
+transition. Configure at `35-106` disables lifecycle controls when the options
+are null or `enabled` is false (`80`). `_commit` (590-612) preserves terminal
+state and the disconnected event while returning `BACKPRESSURE` on outbox
+pressure without committing partial packets; terminal `_gate` (390-399) rejects
+later poll/close/receive calls with `TERMINATED` before clock, reason, source or
+decode checks. The endpoint has no protocol-level `queue_goodbye`, `send_goodbye_now` or
+`disconnect_remote` method (the inherited `Object.disconnect(signal, callable)`
+method is unrelated), no `Disconnected`/`Shutdown` states and no shutdown delay
+option.
+
+Local `receive` (`input_endpoint.gd:162-216`) admits GOODBYE in this order:
+`_gate` (`390-399`: BUSY, WRONG_STATE, TERMINATED, noninteger/negative/
+regressed clock `INVALID_ARGUMENT`), byte attributed sender
+(`INVALID_ARGUMENT`) and remote identity (`WRONG_SOURCE`), codec decode
+(`INVALID_PACKET`), header session/sender identity (`WRONG_SOURCE`), sync-kind
+handshake routing, zero or bound-mismatched connection id
+(`WRONG_CONNECTION`), INPUT roster/status checks, the lifecycle-disabled
+non-INPUT/INPUT_ACK refusal (`UNSUPPORTED_KIND`, line 196), and the handshake
+state branch (`198-203`). Lifecycle-enabled initialized-but-not-begun rejects
+`WRONG_STATE`; synchronizing without mismatch returns `OK` and discards without
+committing state, liveness, event or outbox changes; synchronizing with a
+sticky mismatch returns `WRONG_STATE`; terminated returns `TERMINATED` from the
+gate. Lifecycle-disabled initializing and synchronizing also return
+`UNSUPPORTED_KIND` before the state branch. In Running,
+`endpoint_lifecycle.gd:78-129` calls `received` first (`71-75`: refresh
+`last_recv_us`, clear `interrupted`, emit `network_resumed`), then the
+`T.Kind.GOODBYE` branch (`99-101`: set `terminated = true`, append
+`disconnected { reason: message.reason }`) with no reply packet. Timeout poll
+(`45-68`) sets `terminated = true` and appends `disconnected { reason:
+"timeout" }` strictly after `disconnect_timeout_us` with no delay or Goodbye;
+there is no post-timeout Shutdown window.
+
+`FortressPeerSession.close` (`peer_session.gd:757-784`) validates the gate
+(BUSY/WRONG_STATE/TERMINATED/clock) and integer reason 0..255 else
+`INVALID_ARGUMENT`, then iterates every open (`_is_gone` false) link and calls
+`_endpoint(index).close(now_us, reason)`. For a lifecycle-enabled running link
+that endpoint queues three Goodbyes with the caller reason and returns `OK` or
+actual `BACKPRESSURE`; a lifecycle-disabled or non-running link returns
+`WRONG_STATE` without queueing any Goodbye. `close` records the last non-OK
+endpoint code (returning it, `OK` only when every open link accepted close),
+still collects local events with `local_close = true`
+(`peer_session.gd:1042-1071`, local-close branch `1056-1061`), terminates the
+core with `Types.Code.TERMINATED` as a best-effort halt, and finishes a pending
+manual batch or `_terminate_links`. `_terminate_links`
+(`peer_session.gd:1244-1259`) runs once per session (`_terminal_notified`),
+closes every still-running endpoint with reason 255, and records any
+`goodbye_backpressure` failures on the fatal event. Mapped
+`test_peer_lifecycle.gd::close` (`174-187`) plus `_close_pressure` (`233-308`)
+covers explicit close, three packets, remote `PROTOCOL_FAILED` termination,
+armed-rollback freeze and outbox/transition/event pressure;
+`_disconnect_during_rollback` (`864-889`) covers a real remote Goodbye. The new
+`disconnect_shutdown` case adds the reason-255 termination cascade on a live
+link from a three-peer HALT timeout witness and pins lifecycle-disabled session
+`close` returning `WRONG_STATE` while still terminating with no Goodbye.
+Pinned has no session-level integer-reason contract equivalent: `on_goodbye`
+drops the reason and explicit session disconnect sends reason 0 through
+`send_goodbye_now`.
+
+The new 382-assertion
+[`disconnect_shutdown`](../../tests/unit/test_endpoint_lifecycle.gd) case
+(`_goodbye_wire_checks`, `_close_checks`, `_receive_goodbye_checks`,
+`_endpoint_state_gate_checks`, `_shutdown_delay_checks`,
+`_session_close_checks`, `_session_termination_checks`) pins exact 45-byte FRGP
+v3 kind-9 packets for reasons 0/7/255, rejected reasons -1/256, truncations
+0/43/44, trailing byte, wrong body lengths and raw reason 255; close
+state/lifecycle/clock/reason precedence, exact three-packet output, outbox
+identity, terminal flag/event/clock/send clock, exact method presence
+(`Object.disconnect` true; pinned-specific methods false), outbox-pressure
+`BACKPRESSURE` with committed terminal cause, and terminal gates; receive
+WRONG_SOURCE/INVALID_ARGUMENT/INVALID_PACKET/WRONG_CONNECTION precedence,
+atomic refusals, disabled and enabled initializing/synchronizing/mismatch
+behavior including explicit `L.Options.enabled = false` configure/close/
+receive and absent lifecycle status keys, running Goodbye reason 0 event and
+interruption resume-before-disconnect reason 255, no reply; strict timeout
+equality/immediate termination/no shutdown window/no timeout Goodbye;
+lifecycle-enabled running peer session close invalid-clock/reason preservation,
+successful close with three reason-7 Goodbyes and repeated `TERMINATED`;
+lifecycle-disabled session close refusing `WRONG_STATE` while still terminating
+with no Goodbye; and three reason-255 Goodbyes from the session termination
+witness.
+Mapped cases are `test_endpoint_lifecycle.gd::{disconnect_shutdown,
+checksum_goodbye, capacity, strict_timers}` (timeout thresholds stay with
+`running-silence-thresholds`), `test_protocol_events.gd::event_surface`
+(representation stays with the event scope), `test_peer_lifecycle.gd::close`,
+and `test_protocol_codec.gd::{golden, truncation}`; `malformed` does not patch
+kind 9 and is not mapped. Focused and mapped runs pass twice per pin at seed
+1701 (two fresh processes per invocation): focused `disconnect_shutdown=382`;
+mapped 38 suite-case records (11 endpoint, 1 event, 17 peer, 9 codec) totaling
+11694 assertions per repeat with 0 failures, including `checksum_goodbye=14`,
+`capacity=80`, `strict_timers=23`, `event_surface=252`, `close=609`,
+`golden=78` and `truncation=1137`.
+
+```sh
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.3/Godot_v4.3-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_endpoint_lifecycle.gd --filter disconnect_shutdown --jobs 1
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.7.2/Godot_v4.7.2-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_endpoint_lifecycle.gd --filter disconnect_shutdown --jobs 1
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.3/Godot_v4.3-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_endpoint_lifecycle.gd --suite res://tests/unit/test_protocol_events.gd \
+  --suite res://tests/unit/test_peer_lifecycle.gd --suite res://tests/unit/test_protocol_codec.gd --jobs 1
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.7.2/Godot_v4.7.2-stable_linux.arm64 --seed 1701 \
+  --suite res://tests/unit/test_endpoint_lifecycle.gd --suite res://tests/unit/test_protocol_events.gd \
+  --suite res://tests/unit/test_peer_lifecycle.gd --suite res://tests/unit/test_protocol_codec.gd --jobs 1
+```
+
+Thirty-four targeted production mutants across `input_endpoint.gd`,
+`endpoint_lifecycle.gd`, `protocol_codec.gd`, `protocol_validation.gd` and
+`peer_session.gd` each fail named assertions (`TOTAL 34 SURVIVED/0`; restore
+check clean; machine-local record `progress/session-783-mutants.log`), covering
+close guards/order/reason boundaries/count/event/clock/packet kind, receive
+sender/identity/kind/mismatch/commit/gate paths, explicit disabled lifecycle
+configuration, Goodbye and timeout lifecycle branches, codec reason width/value,
+validation reason bounds, session termination reason 255/guard, and peer
+session close invalid clock/reason preservation checks. Two aliases are
+recorded equivalent rather than counted: the inner non-INPUT/ACK
+lifecycle-disabled dispatch guard at `input_endpoint.gd:205-207` is unreachable
+because line 196 already rejects those bodies before the state branch, and a
+signed 1-byte reader flag at `protocol_codec.gd:248` follows the same `get_u8`
+path as unsigned. No production code changed and no production defect was
+found; best-effort peer-session close matches existing `_close_pressure`, where
+`BACKPRESSURE` still terminates the core.
+
 ## Pinned event surface
 
 The Rust public event enum declares the variants below. The application
