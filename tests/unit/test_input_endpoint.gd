@@ -7,7 +7,13 @@ const H = preload("res://addons/fortress_rollback/protocol/handshake_types.gd")
 const T = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
 const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
 const L = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
+const Checksums = preload("res://addons/fortress_rollback/core/peer_checksums.gd")
+const SessionTypes = preload("res://addons/fortress_rollback/core/session_types.gd")
 
+const CHECKSUM_KIND_OFFSET: int = 6
+const CHECKSUM_BODY_LENGTH_OFFSET: int = 40
+const CHECKSUM_FRAME_OFFSET: int = 44
+const CHECKSUM_BYTES_OFFSET: int = 48
 const FLOOR_KIND_OFFSET: int = 6
 const FLOOR_BODY_LENGTH_OFFSET: int = 40
 const FLOOR_BODY_OFFSET: int = 44
@@ -58,6 +64,42 @@ class Sink:
 		return 0
 
 
+class ChecksumStatus:
+	extends RefCounted
+	var current_frame: int = 0
+	var confirmed_frame: int = 0
+	var pending_rollback_frame: int = -1
+
+
+class ChecksumSource:
+	extends RefCounted
+	var current_frame: int = 0
+	var confirmed_frame: int = 0
+	var pending_rollback_frame: int = -1
+	var saves: Array[Dictionary] = []
+
+
+	func add_save(frame: int, checksum: PackedByteArray) -> void:
+		saves.append({ "frame": frame, "checksum": checksum.duplicate() })
+
+
+	func status() -> RefCounted:
+		var result: ChecksumStatus = ChecksumStatus.new()
+		result.current_frame = current_frame
+		result.confirmed_frame = confirmed_frame
+		result.pending_rollback_frame = pending_rollback_frame
+		return result
+
+
+	func confirmed_checksums(include_boundary: bool = false) -> Array[Dictionary]:
+		var result: Array[Dictionary] = []
+		if not include_boundary:
+			return result
+		for saved: Dictionary in saves:
+			result.append({ "frame": saved.frame, "checksum": saved.checksum.duplicate() })
+		return result
+
+
 func cases() -> PackedStringArray:
 	return PackedStringArray(
 		[
@@ -77,6 +119,7 @@ func cases() -> PackedStringArray:
 			"input_send_retransmission",
 			"connect_status_convergence",
 			"floor_round_admission",
+			"checksum_report_retention",
 		]
 	)
 
@@ -115,6 +158,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_connect_status_convergence(context)
 		"floor_round_admission":
 			_floor_round_admission(context)
+		"checksum_report_retention":
+			_checksum_report_retention(context)
 	context.finish()
 
 
@@ -243,6 +288,25 @@ func _floor_values(message: T.Message) -> Array[int]:
 	for value: int in message.floors:
 		values.append(value)
 	return values
+
+
+func _checksum_message(frame: int, checksum: PackedByteArray, sender: int = 2) -> T.Message:
+	var message: T.Message = _local(sender)
+	message.kind = T.Kind.CHECKSUM_REPORT
+	message.frame = frame
+	message.checksum = checksum.duplicate()
+	return message
+
+
+func _checksum_bytes(frame: int, checksum: PackedByteArray, sender: int = 2) -> PackedByteArray:
+	return _encode(_checksum_message(frame, checksum, sender))
+
+
+func _checksum_pattern(value: int) -> PackedByteArray:
+	var result: PackedByteArray = PackedByteArray()
+	result.resize(16)
+	result.fill(value)
+	return result
 
 
 func _assert_preserved(context: RefCounted, endpoint: E, sink: Sink, before: Dictionary, label: String, sink_calls: int = 0) -> void:
@@ -2639,3 +2703,907 @@ func _floor_round_admission(context: RefCounted) -> void:
 	]:
 		context.equal(cadence.has_method(method_name), false, "endpoint lacks pinned floor-round method " + method_name)
 	context.state(0, JSON.stringify(cadence.status()).to_utf8_buffer())
+
+
+# Value: protects=checksum wire, endpoint admission and tracker retention; fails_when=those checks drift; why_new=first checksum audit; seam=none
+func _checksum_report_retention(context: RefCounted) -> void:
+	var checksum: PackedByteArray = PackedByteArray([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+	var checksum_b: PackedByteArray = checksum.duplicate()
+	checksum_b[0] = 255
+	var short_checksum: PackedByteArray = checksum.slice(0, 15)
+	_checksum_wire_checks(context, checksum)
+	_checksum_endpoint_checks(context, checksum, checksum_b, short_checksum)
+	_checksum_tracker_checks(context, checksum, checksum_b, short_checksum)
+
+
+func _checksum_wire_checks(context: RefCounted, checksum: PackedByteArray) -> void:
+	var limits: T.Limits = _limits(2)
+
+	var expected_frames: Array[Dictionary] = [
+		{ "frame": 0, "bytes": PackedByteArray([0, 0, 0, 0]) },
+		{ "frame": 1, "bytes": PackedByteArray([1, 0, 0, 0]) },
+		{ "frame": 305419896, "bytes": PackedByteArray([120, 86, 52, 18]) },
+		{ "frame": 2147483647, "bytes": PackedByteArray([255, 255, 255, 127]) },
+	]
+	for row: Dictionary in expected_frames:
+		var frame: int = row.frame
+		var expected_frame_bytes: PackedByteArray = row.bytes
+		var encoded: T.Result = Codec.encode(_checksum_message(frame, checksum), limits)
+		context.equal(encoded.code, T.Code.OK, "checksum frame %d encodes" % frame)
+		if encoded.code != T.Code.OK:
+			continue
+		context.equal(
+			{ "size": encoded.bytes.size(), "body_length": encoded.bytes.decode_u32(CHECKSUM_BODY_LENGTH_OFFSET), "kind": encoded.bytes[CHECKSUM_KIND_OFFSET] },
+			{ "size": 64, "body_length": 20, "kind": T.Kind.CHECKSUM_REPORT },
+			"checksum frame %d local wire shape" % frame,
+		)
+		context.equal(encoded.bytes.slice(CHECKSUM_FRAME_OFFSET, CHECKSUM_BYTES_OFFSET), expected_frame_bytes, "checksum frame %d little-endian i32" % frame)
+		context.equal(encoded.bytes.slice(CHECKSUM_BYTES_OFFSET), checksum, "checksum frame %d checksum bytes at 48..64" % frame)
+		var decoded: T.Result = Codec.decode(encoded.bytes, limits)
+		context.equal(decoded.code, T.Code.OK, "checksum frame %d decodes" % frame)
+		if decoded.code == T.Code.OK:
+			context.equal(
+				{ "kind": decoded.message.kind, "frame": decoded.message.frame, "checksum": decoded.message.checksum },
+				{ "kind": T.Kind.CHECKSUM_REPORT, "frame": frame, "checksum": checksum },
+				"checksum frame %d round-trips fields" % frame,
+			)
+	var message_properties: Array[String] = []
+	for property: Dictionary in _checksum_message(1, checksum).get_property_list():
+		message_properties.append(property.name)
+	context.equal("basis_token" in message_properties, false, "local checksum message has no basis token member")
+	for bad_frame: int in [-1, -2, 2147483648, 4294967295]:
+		context.equal(Codec.encode(_checksum_message(bad_frame, checksum), limits).code, T.Code.INVALID_MESSAGE, "checksum frame %d rejected at encode" % bad_frame)
+	for width: int in [0, 15, 17]:
+		var wrong_checksum: PackedByteArray = checksum.duplicate()
+		wrong_checksum.resize(width)
+		context.equal(Codec.encode(_checksum_message(1, wrong_checksum), limits).code, T.Code.INVALID_MESSAGE, "checksum width %d rejected at encode" % width)
+	var canonical: PackedByteArray = Codec.encode(_checksum_message(305419896, checksum), limits).bytes
+	for raw_frame: int in [4294967295, 4294967294, 2147483648]:
+		var mutated_frame: PackedByteArray = canonical.duplicate()
+		mutated_frame.encode_u32(CHECKSUM_FRAME_OFFSET, raw_frame)
+		context.equal(Codec.decode(mutated_frame, limits).code, T.Code.INVALID_PACKET, "checksum raw frame %d rejected" % raw_frame)
+	for size: int in [63, 48, 44, 43]:
+		context.equal(Codec.decode(canonical.slice(0, size), limits).code, T.Code.INVALID_PACKET, "checksum truncation to %d bytes rejected" % size)
+	var trailing: PackedByteArray = canonical.duplicate()
+	trailing.append(0)
+	context.equal(Codec.decode(trailing, limits).code, T.Code.INVALID_PACKET, "checksum trailing byte rejected")
+	var short_envelope: PackedByteArray = canonical.slice(0, 63)
+	short_envelope.encode_u32(CHECKSUM_BODY_LENGTH_OFFSET, 19)
+	context.equal(Codec.decode(short_envelope, limits).code, T.Code.INVALID_PACKET, "checksum 63-byte packet declaring 19-byte body rejected")
+	var long_envelope: PackedByteArray = canonical.duplicate()
+	long_envelope.append(0)
+	long_envelope.encode_u32(CHECKSUM_BODY_LENGTH_OFFSET, 21)
+	context.equal(Codec.decode(long_envelope, limits).code, T.Code.INVALID_PACKET, "checksum 65-byte packet declaring 21-byte body rejected")
+	var cap_limits: T.Limits = _limits(2)
+	cap_limits.max_packet_bytes = 63
+	context.equal(Codec.encode(_checksum_message(1, checksum), cap_limits).code, T.Code.LIMIT_EXCEEDED, "checksum encode at 63-byte cap rejected")
+	context.equal(Codec.decode(canonical, cap_limits).code, T.Code.LIMIT_EXCEEDED, "checksum decode at 63-byte cap rejected")
+	cap_limits.max_packet_bytes = 64
+	context.equal(Codec.encode(_checksum_message(1, checksum), cap_limits).code, T.Code.OK, "checksum encode at 64-byte cap accepted")
+	context.equal(Codec.decode(canonical, cap_limits).code, T.Code.OK, "checksum decode at 64-byte cap accepted")
+	for pattern_value: int in [0, 255]:
+		var pattern: PackedByteArray = _checksum_pattern(pattern_value)
+		var pattern_message: T.Message = _checksum_message(305419896, pattern)
+		var pattern_encoded: T.Result = Codec.encode(pattern_message, limits)
+		context.equal(pattern_encoded.code, T.Code.OK, "checksum pattern %d encodes" % pattern_value)
+		pattern_message.checksum.fill(7)
+		context.equal(pattern_encoded.bytes.slice(CHECKSUM_BYTES_OFFSET), pattern, "checksum pattern %d owned after input mutation" % pattern_value)
+		var pattern_decoded: T.Result = Codec.decode(pattern_encoded.bytes, limits)
+		context.equal(pattern_decoded.code, T.Code.OK, "checksum pattern %d decodes" % pattern_value)
+		if pattern_decoded.code == T.Code.OK:
+			var second_decoded: T.Result = Codec.decode(pattern_encoded.bytes, limits)
+			pattern_encoded.bytes.fill(7)
+			context.equal(pattern_decoded.message.checksum, pattern, "checksum pattern %d owns decoded packet" % pattern_value)
+			pattern_decoded.message.checksum.fill(9)
+			context.equal(second_decoded.message.checksum, pattern, "checksum pattern %d decodes share no buffer" % pattern_value)
+
+
+func _checksum_endpoint_checks(context: RefCounted, checksum: PackedByteArray, checksum_b: PackedByteArray, short_checksum: PackedByteArray) -> void:
+	var limits: T.Limits = _limits(2)
+	var unconfigured: E = E.new()
+	context.equal(unconfigured.send_checksum(0, checksum, 0), I.Code.WRONG_STATE, "unconfigured endpoint refuses checksum send")
+	context.equal(unconfigured.status(), { }, "unconfigured endpoint status stays empty")
+	var disabled_send_sink: Sink = Sink.new()
+	var disabled_send: E = _ready(disabled_send_sink)
+	var disabled_send_before: Dictionary = disabled_send.status()
+	context.equal(disabled_send.send_checksum(0, checksum, 2), I.Code.WRONG_STATE, "lifecycle-disabled running checksum send refused")
+	_assert_preserved(context, disabled_send, disabled_send_sink, disabled_send_before, "lifecycle-disabled checksum send refusal preserves state")
+	var init_handshake: H.Options = H.Options.new()
+	init_handshake.roundtrips = 1
+	var send_init_sink: Sink = Sink.new()
+	var send_init: E = E.new()
+	context.equal(
+		send_init.configure(_local(1), _id(2), init_handshake, I.Options.new(), send_init_sink.accept, L.Options.new()),
+		I.Code.OK,
+		"lifecycle checksum initializing fixture configures",
+	)
+	var send_init_before: Dictionary = send_init.status()
+	context.equal(send_init.send_checksum(0, checksum, 0), I.Code.WRONG_STATE, "lifecycle initializing checksum send refused")
+	_assert_preserved(context, send_init, send_init_sink, send_init_before, "lifecycle initializing checksum send refusal preserves state")
+	var send_sync_sink: Sink = Sink.new()
+	var send_sync: E = E.new()
+	send_sync.configure(_local(1), _id(2), init_handshake, I.Options.new(), send_sync_sink.accept, L.Options.new())
+	context.equal(send_sync.begin(0, _id(1, 16)), I.Code.OK, "lifecycle checksum synchronizing send fixture begins")
+	context.equal(send_sync.status().state, "synchronizing", "lifecycle checksum synchronizing send fixture state")
+	send_sync.drain_outbox()
+	send_sync.drain_events()
+	send_sync.drain_transitions()
+	var send_sync_before: Dictionary = send_sync.status()
+	context.equal(send_sync.send_checksum(0, checksum, 1), I.Code.WRONG_STATE, "lifecycle synchronizing checksum send refused")
+	_assert_preserved(context, send_sync, send_sync_sink, send_sync_before, "lifecycle synchronizing checksum send refusal preserves state")
+	var send_term_sink: Sink = Sink.new()
+	var send_term: E = _ready(send_term_sink, null, [], 0, 65536, 65536, -1, 0, L.Options.new())
+	context.equal(send_term.close(2, 0), I.Code.OK, "lifecycle checksum terminated send fixture closes")
+	send_term.drain_outbox()
+	send_term.drain_events()
+	send_term.drain_transitions()
+	context.equal(send_term.status().state, "terminated", "lifecycle checksum terminated send fixture state")
+	var send_term_before: Dictionary = send_term.status()
+	context.equal(send_term.send_checksum(0, checksum, 3), I.Code.TERMINATED, "terminated lifecycle checksum send rejected")
+	_assert_preserved(context, send_term, send_term_sink, send_term_before, "terminated lifecycle checksum send preserves state")
+
+	var reject_sink: Sink = Sink.new()
+	var reject: E = _ready(reject_sink, null, [], 0, 65536, 65536, -1, 0, L.Options.new())
+	var reject_before: Dictionary = reject.status()
+	context.equal(reject.send_checksum(0, checksum, 1.5), I.Code.INVALID_ARGUMENT, "checksum send rejects float clock")
+	context.equal(reject.send_checksum(0, checksum, 0), I.Code.INVALID_ARGUMENT, "checksum send rejects rewound clock")
+	var invalid_frames: Array = [true, 1.0, "0", -1, -2, 2147483648]
+	for index: int in range(invalid_frames.size()):
+		var bad_frame: Variant = invalid_frames[index]
+		context.equal(reject.send_checksum(bad_frame, checksum, 2 + index), I.Code.INVALID_ARGUMENT, "checksum send rejects invalid frame %d" % index)
+	var wide_checksum: PackedByteArray = checksum.duplicate()
+	wide_checksum.append(0)
+	var invalid_checksums: Array = ["checksum", [0], null, PackedByteArray(), short_checksum, wide_checksum]
+	for index: int in range(invalid_checksums.size()):
+		var bad_checksum: Variant = invalid_checksums[index]
+		context.equal(reject.send_checksum(0, bad_checksum, 8 + index), I.Code.INVALID_ARGUMENT, "checksum send rejects invalid checksum %d" % index)
+	_assert_preserved(context, reject, reject_sink, reject_before, "checksum send argument refusals preserve state, queues and sink")
+
+	var run_sink: Sink = Sink.new()
+	var run_endpoint: E = _ready(run_sink, null, [], 0, 65536, 65536, -1, 0, L.Options.new())
+	for row: Dictionary in [{ "frame": 0, "now": 2 }, { "frame": 3, "now": 3 }, { "frame": 2147483647, "now": 4 }]:
+		var send_frame: int = row.frame
+		var send_now: int = row.now
+		var local_checksum: PackedByteArray = checksum.duplicate()
+		var send_code: int = run_endpoint.send_checksum(send_frame, local_checksum, send_now)
+		local_checksum.fill(7)
+		var packets: Array[PackedByteArray] = run_endpoint.drain_outbox()
+		var status_after: Dictionary = run_endpoint.status()
+		var decoded_fields: Dictionary = { }
+		if packets.size() == 1:
+			var decoded_result: T.Result = Codec.decode(packets[0], limits)
+			if decoded_result.code == T.Code.OK:
+				decoded_fields = { "kind": decoded_result.message.kind, "frame": decoded_result.message.frame, "checksum": decoded_result.message.checksum }
+		context.equal(
+			{
+				"code": send_code,
+				"packets": packets,
+				"message": decoded_fields,
+				"now_us": status_after.now_us,
+				"last_send_us": status_after.last_send_us,
+				"last_recv_us": status_after.last_recv_us,
+				"events": run_endpoint.drain_events(),
+				"transitions": run_endpoint.drain_transitions(),
+			},
+			{
+				"code": I.Code.OK,
+				"packets": [_checksum_bytes(send_frame, checksum, 1)],
+				"message": { "kind": T.Kind.CHECKSUM_REPORT, "frame": send_frame, "checksum": checksum },
+				"now_us": send_now,
+				"last_send_us": send_now,
+				"last_recv_us": 1,
+				"events": [],
+				"transitions": [],
+			},
+			"checksum send frame %d refreshes send clock and queues one packet" % send_frame,
+		)
+	context.equal(run_sink.calls, 0, "checksum reports never invoke retention sink")
+
+	var cap_sink: Sink = Sink.new()
+	var cap_options: I.Options = I.Options.new()
+	cap_options.max_outbox = 1
+	var cap_endpoint: E = _ready(cap_sink, cap_options, [], 0, 65536, 65536, -1, 0, L.Options.new())
+	var first_code: int = cap_endpoint.send_checksum(0, checksum, 2)
+	var filled_status: Dictionary = cap_endpoint.status()
+	context.equal(first_code, I.Code.OK, "outbox cap fixture queues first checksum report")
+	var blocked_code: int = cap_endpoint.send_checksum(3, checksum, 3)
+	var pending_packets: Array[PackedByteArray] = cap_endpoint.drain_outbox()
+	var blocked_events: Array[Dictionary] = cap_endpoint.drain_events()
+	var blocked_transitions: Array[Dictionary] = cap_endpoint.drain_transitions()
+	var blocked_status: Dictionary = cap_endpoint.status()
+	context.equal(
+		{ "code": blocked_code, "status_preserved": blocked_status == filled_status, "pending": pending_packets, "events": blocked_events, "transitions": blocked_transitions },
+		{ "code": I.Code.BACKPRESSURE, "status_preserved": true, "pending": [_checksum_bytes(0, checksum, 1)], "events": [], "transitions": [] },
+		"outbox cap refusal preserves status and pending checksum packet",
+	)
+	var same_clock_code: int = cap_endpoint.send_checksum(3, checksum, 2)
+	var same_clock_packets: Array[PackedByteArray] = cap_endpoint.drain_outbox()
+	context.equal(
+		{ "code": same_clock_code, "packets": same_clock_packets, "now_us": cap_endpoint.status().now_us },
+		{ "code": I.Code.OK, "packets": [_checksum_bytes(3, checksum, 1)], "now_us": 2 },
+		"drained outbox accepts same-clock checksum retry with new frame",
+	)
+	var next_clock_code: int = cap_endpoint.send_checksum(6, checksum, 4)
+	var next_clock_packets: Array[PackedByteArray] = cap_endpoint.drain_outbox()
+	var next_clock_status: Dictionary = cap_endpoint.status()
+	context.equal(
+		{ "code": next_clock_code, "packets": next_clock_packets, "now_us": next_clock_status.now_us, "last_send_us": next_clock_status.last_send_us },
+		{ "code": I.Code.OK, "packets": [_checksum_bytes(6, checksum, 1)], "now_us": 4, "last_send_us": 4 },
+		"drained outbox accepts next-clock checksum report",
+	)
+	context.equal(cap_sink.calls, 0, "checksum send cap fixture never invokes sink")
+
+	var receive_sink: Sink = Sink.new()
+	var receive_endpoint: E = _ready(receive_sink, null, [], 0, 65536, 65536, -1, 0, L.Options.new())
+	var report_rows: Array[Dictionary] = [
+		{ "frame": 0, "checksum": checksum, "label": "frame 0" },
+		{ "frame": 17, "checksum": checksum, "label": "off-grid frame" },
+		{ "frame": 2147483647, "checksum": checksum, "label": "high frame" },
+		{ "frame": 17, "checksum": checksum, "label": "repeated frame" },
+		{ "frame": 17, "checksum": checksum_b, "label": "conflicting same-frame" },
+	]
+	var receive_now: int = 2
+	for row: Dictionary in report_rows:
+		var report_frame: int = row.frame
+		var report_checksum: PackedByteArray = row.checksum
+		var report_packet: PackedByteArray = _checksum_bytes(report_frame, report_checksum)
+		var before_status: Dictionary = receive_endpoint.status()
+		var report_code: int = receive_endpoint.receive(report_packet, _id(2), receive_now)
+		report_packet.fill(0)
+		var after_status: Dictionary = receive_endpoint.status()
+		context.equal(
+			{
+				"code": report_code,
+				"now_us": after_status.now_us,
+				"last_recv_us": after_status.last_recv_us,
+				"last_send_us": after_status.last_send_us,
+				"interrupted": after_status.interrupted,
+				"events": receive_endpoint.drain_events(),
+				"outbox": receive_endpoint.drain_outbox(),
+				"transitions": receive_endpoint.drain_transitions(),
+			},
+			{
+				"code": I.Code.OK,
+				"now_us": receive_now,
+				"last_recv_us": receive_now,
+				"last_send_us": before_status.last_send_us,
+				"interrupted": false,
+				"events": [{ "kind": "checksum_received", "frame": report_frame, "checksum": report_checksum }],
+				"outbox": [],
+				"transitions": [],
+			},
+			"checksum receive %s emits one owned event" % row.label,
+		)
+		receive_now += 1
+	var retention_status: Dictionary = receive_endpoint.status()
+	for pinned_key: String in ["pending_checksums", "pending_checksum_basis_tokens", "pending_checksums_len"]:
+		context.equal(retention_status.has(pinned_key), false, "endpoint status lacks pinned checksum retention key " + pinned_key)
+	for pinned_method: String in ["pending_checksum_basis_token", "send_checksum_report"]:
+		context.equal(receive_endpoint.has_method(pinned_method), false, "endpoint lacks pinned checksum method " + pinned_method)
+	context.equal(receive_endpoint.has_method("send_checksum"), true, "endpoint exposes local send_checksum")
+	context.equal(receive_sink.calls, 0, "checksum receives never invoke retention sink")
+
+	var interrupted_options: L.Options = L.Options.new()
+	interrupted_options.quality_report_interval_us = 1000000
+	interrupted_options.keepalive_interval_us = 200000
+	var interrupted_sink: Sink = Sink.new()
+	var interrupted_endpoint: E = _ready(interrupted_sink, null, [], 0, 65536, 65536, -1, 0, interrupted_options)
+	context.equal(interrupted_endpoint.poll(500002), I.Code.OK, "checksum interrupted fixture poll crosses notify threshold")
+	interrupted_endpoint.drain_outbox()
+	interrupted_endpoint.drain_events()
+	interrupted_endpoint.drain_transitions()
+	context.equal(interrupted_endpoint.status().interrupted, true, "checksum interrupted fixture marks interrupted")
+	var interrupted_before: Dictionary = interrupted_endpoint.status()
+	var resumed_code: int = interrupted_endpoint.receive(_checksum_bytes(7, checksum), _id(2), 600000)
+	var resumed_status: Dictionary = interrupted_endpoint.status()
+	context.equal(
+		{
+			"code": resumed_code,
+			"interrupted": resumed_status.interrupted,
+			"last_recv_us": resumed_status.last_recv_us,
+			"last_send_us": resumed_status.last_send_us,
+			"events": interrupted_endpoint.drain_events(),
+			"outbox": interrupted_endpoint.drain_outbox(),
+			"transitions": interrupted_endpoint.drain_transitions(),
+		},
+		{
+			"code": I.Code.OK,
+			"interrupted": false,
+			"last_recv_us": 600000,
+			"last_send_us": interrupted_before.last_send_us,
+			"events": [{ "kind": "network_resumed" }, { "kind": "checksum_received", "frame": 7, "checksum": checksum }],
+			"outbox": [],
+			"transitions": [],
+		},
+		"checksum receive resumes interrupted link before emitting checksum event",
+	)
+
+	var overflow_options: I.Options = I.Options.new()
+	overflow_options.max_events = 1
+	var overflow_sink: Sink = Sink.new()
+	var overflow_endpoint: E = _ready(overflow_sink, overflow_options, [], 0, 65536, 65536, -1, 0, L.Options.new())
+	var prior_code: int = overflow_endpoint.receive(_checksum_bytes(12, checksum), _id(2), 2)
+	var overflow_code: int = overflow_endpoint.receive(_checksum_bytes(24, checksum_b), _id(2), 3)
+	var overflow_status: Dictionary = overflow_endpoint.status()
+	context.equal(
+		{
+			"prior_code": prior_code,
+			"code": overflow_code,
+			"state": overflow_status.state,
+			"events": overflow_endpoint.drain_events(),
+			"outbox": overflow_endpoint.drain_outbox(),
+			"transitions": overflow_endpoint.drain_transitions(),
+			"sink_calls": overflow_sink.calls,
+		},
+		{
+			"prior_code": I.Code.OK,
+			"code": I.Code.BACKPRESSURE,
+			"state": "terminated",
+			"events": [
+				{ "kind": "checksum_received", "frame": 12, "checksum": checksum },
+				{ "kind": "event_capacity_exceeded", "terminal_cause": [{ "kind": "checksum_received", "frame": 24, "checksum": checksum_b }] },
+			],
+			"outbox": [],
+			"transitions": [],
+			"sink_calls": 0,
+		},
+		"checksum event cap overflow terminates with reserved fatal event and preserves prior event",
+	)
+
+	var precedence_sink: Sink = Sink.new()
+	var precedence_endpoint: E = _ready(precedence_sink)
+	var precedence_before: Dictionary = precedence_endpoint.status()
+	var valid_packet: PackedByteArray = _checksum_bytes(305419896, checksum)
+	context.equal(precedence_endpoint.receive(valid_packet, _id(2), 0), I.Code.INVALID_ARGUMENT, "checksum receive earlier clock rejected before kind")
+	context.equal(precedence_endpoint.receive(valid_packet, "remote", 1), I.Code.INVALID_ARGUMENT, "checksum wrong attributed sender type rejected")
+	context.equal(precedence_endpoint.receive(valid_packet, _id(3), 2), I.Code.WRONG_SOURCE, "checksum wrong attributed sender bytes rejected")
+	context.equal(precedence_endpoint.receive(PackedByteArray([1]), _id(2), 3), I.Code.INVALID_PACKET, "malformed checksum packet rejected")
+	var foreign_sender: T.Message = _checksum_message(305419896, checksum)
+	foreign_sender.sender_id = _id(3)
+	context.equal(precedence_endpoint.receive(_encode(foreign_sender), _id(2), 4), I.Code.WRONG_SOURCE, "checksum foreign header sender rejected")
+	var foreign_session: T.Message = _checksum_message(305419896, checksum)
+	foreign_session.session_id = _id(8, 16)
+	context.equal(precedence_endpoint.receive(_encode(foreign_session), _id(2), 5), I.Code.WRONG_SOURCE, "checksum foreign session rejected")
+	var zero_connection: T.Message = _checksum_message(305419896, checksum)
+	zero_connection.connection_id = _id(0)
+	context.equal(precedence_endpoint.receive(_encode(zero_connection), _id(2), 6), I.Code.WRONG_CONNECTION, "checksum zero connection rejected")
+	var bound_connection: T.Message = _checksum_message(305419896, checksum)
+	bound_connection.connection_id = _id(21)
+	context.equal(precedence_endpoint.receive(_encode(bound_connection), _id(2), 7), I.Code.WRONG_CONNECTION, "checksum bound connection mismatch rejected")
+	_assert_preserved(context, precedence_endpoint, precedence_sink, precedence_before, "checksum precedence refusals preserve state, queues and sink")
+	context.equal(precedence_endpoint.receive(valid_packet, _id(2), 8), I.Code.UNSUPPORTED_KIND, "lifecycle-disabled running checksum receive refused")
+	_assert_preserved(context, precedence_endpoint, precedence_sink, precedence_before, "lifecycle-disabled running checksum receive preserves state, queues and sink")
+
+	var disabled_init_sink: Sink = Sink.new()
+	var disabled_init: E = E.new()
+	context.equal(
+		disabled_init.configure(_local(1), _id(2), init_handshake, I.Options.new(), disabled_init_sink.accept),
+		I.Code.OK,
+		"disabled checksum initializing fixture configures",
+	)
+	context.equal(disabled_init.status().state, "initializing", "disabled checksum initializing fixture state")
+	var disabled_init_before: Dictionary = disabled_init.status()
+	context.equal(disabled_init.receive(valid_packet, _id(2), 1), I.Code.UNSUPPORTED_KIND, "initializing disabled checksum receive refused")
+	context.equal(disabled_init.receive(_encode(zero_connection), _id(2), 1), I.Code.WRONG_CONNECTION, "initializing disabled checksum zero connection beats kind refusal")
+	_assert_preserved(context, disabled_init, disabled_init_sink, disabled_init_before, "initializing disabled checksum refusals preserve state")
+
+	var disabled_sync_sink: Sink = Sink.new()
+	var disabled_sync: E = E.new()
+	disabled_sync.configure(_local(1), _id(2), init_handshake, I.Options.new(), disabled_sync_sink.accept)
+	context.equal(disabled_sync.begin(0, _id(1, 16)), I.Code.OK, "disabled checksum synchronizing fixture begins")
+	context.equal(disabled_sync.status().state, "synchronizing", "disabled checksum synchronizing fixture state")
+	disabled_sync.drain_outbox()
+	disabled_sync.drain_events()
+	disabled_sync.drain_transitions()
+	var disabled_sync_before: Dictionary = disabled_sync.status()
+	context.equal(disabled_sync.receive(valid_packet, _id(2), 1), I.Code.UNSUPPORTED_KIND, "synchronizing disabled checksum receive refused")
+	context.equal(disabled_sync.receive(valid_packet.slice(0, 63), _id(2), 1), I.Code.INVALID_PACKET, "synchronizing disabled truncated checksum rejected before kind")
+	_assert_preserved(context, disabled_sync, disabled_sync_sink, disabled_sync_before, "synchronizing disabled checksum refusals preserve state")
+
+	var disabled_term_sink: Sink = Sink.new()
+	disabled_term_sink.fail_frame = 0
+	var disabled_term: E = _ready(disabled_term_sink)
+	context.equal(disabled_term.receive(_encode(_input(0, PackedByteArray([1]))), _id(2), 2), I.Code.INPUT_FAILED, "disabled terminated checksum fixture fails input")
+	disabled_term.drain_outbox()
+	disabled_term.drain_events()
+	disabled_term.drain_transitions()
+	context.equal(disabled_term.status().state, "terminated", "disabled terminated checksum fixture state")
+	var disabled_term_before: Dictionary = disabled_term.status()
+	context.equal(disabled_term.receive(valid_packet, _id(2), 3), I.Code.TERMINATED, "terminated disabled checksum receive rejected")
+	_assert_preserved(context, disabled_term, disabled_term_sink, disabled_term_before, "terminated disabled checksum receive preserves state", 1)
+
+	var life_init_sink: Sink = Sink.new()
+	var life_init: E = E.new()
+	life_init.configure(_local(1), _id(2), init_handshake, I.Options.new(), life_init_sink.accept, L.Options.new())
+	context.equal(life_init.status().state, "initializing", "lifecycle checksum initializing fixture state")
+	var life_init_before: Dictionary = life_init.status()
+	context.equal(life_init.receive(valid_packet, _id(2), 1), I.Code.WRONG_STATE, "lifecycle initializing checksum receive rejected")
+	_assert_preserved(context, life_init, life_init_sink, life_init_before, "lifecycle initializing checksum receive preserves state")
+
+	var life_sync_sink: Sink = Sink.new()
+	var life_sync: E = E.new()
+	life_sync.configure(_local(1), _id(2), init_handshake, I.Options.new(), life_sync_sink.accept, L.Options.new())
+	context.equal(life_sync.begin(0, _id(1, 16)), I.Code.OK, "lifecycle checksum synchronizing fixture begins")
+	life_sync.drain_outbox()
+	life_sync.drain_events()
+	life_sync.drain_transitions()
+	var life_sync_before: Dictionary = life_sync.status()
+	context.equal(life_sync.receive(valid_packet, _id(2), 1), I.Code.OK, "lifecycle synchronizing checksum receive discarded OK")
+	_assert_preserved(context, life_sync, life_sync_sink, life_sync_before, "lifecycle synchronizing checksum discard preserves liveness, clock and queues")
+	context.equal(life_sync.receive(valid_packet.slice(0, 63), _id(2), 2), I.Code.INVALID_PACKET, "lifecycle synchronizing truncated checksum rejected")
+	_assert_preserved(context, life_sync, life_sync_sink, life_sync_before, "lifecycle synchronizing malformed checksum preserves state")
+
+	var mismatch_sink: Sink = Sink.new()
+	var mismatch: E = E.new()
+	mismatch.configure(_local(1), _id(2), init_handshake, I.Options.new(), mismatch_sink.accept, L.Options.new())
+	context.equal(mismatch.begin(0, _id(1, 16)), I.Code.OK, "lifecycle checksum mismatch fixture begins")
+	var mismatch_reply: T.Message = _local(2)
+	mismatch_reply.kind = T.Kind.SYNC_REPLY
+	mismatch_reply.token = _id(1, 16)
+	mismatch_reply.config.fps = 30
+	context.equal(mismatch.receive(_encode(mismatch_reply, 2), _id(2), 1), I.Code.OK, "checksum lifecycle mismatch reply admitted")
+	context.equal(mismatch.status().handshake.mismatch.get("field", ""), "fps", "checksum lifecycle sticky mismatch recorded")
+	mismatch.drain_outbox()
+	mismatch.drain_events()
+	mismatch.drain_transitions()
+	context.equal(mismatch.status().state, "synchronizing", "checksum lifecycle mismatch remains synchronizing")
+	var mismatch_before: Dictionary = mismatch.status()
+	context.equal(mismatch.receive(valid_packet, _id(2), 2), I.Code.WRONG_STATE, "lifecycle mismatched synchronizing checksum rejected")
+	_assert_preserved(context, mismatch, mismatch_sink, mismatch_before, "lifecycle mismatched synchronizing checksum refusal preserves state")
+
+	var life_term_sink: Sink = Sink.new()
+	var life_term: E = _ready(life_term_sink, null, [], 0, 65536, 65536, -1, 0, L.Options.new())
+	context.equal(life_term.close(2, 0), I.Code.OK, "lifecycle terminated checksum fixture closes")
+	context.equal(life_term.status().state, "terminated", "lifecycle terminated checksum fixture state")
+	life_term.drain_outbox()
+	life_term.drain_events()
+	life_term.drain_transitions()
+	var life_term_before: Dictionary = life_term.status()
+	context.equal(life_term.receive(valid_packet, _id(2), 3), I.Code.TERMINATED, "terminated lifecycle checksum receive rejected")
+	_assert_preserved(context, life_term, life_term_sink, life_term_before, "terminated lifecycle checksum receive preserves state")
+
+
+func _checksum_tracker_checks(context: RefCounted, checksum: PackedByteArray, checksum_b: PackedByteArray, short_checksum: PackedByteArray) -> void:
+	var peer_a: PackedByteArray = _id(1)
+	var peer_b: PackedByteArray = _id(2)
+	var peer_ids: Array[PackedByteArray] = [peer_a, peer_b]
+	var peer_a_key: String = peer_a.hex_encode()
+	var peer_b_key: String = peer_b.hex_encode()
+	var tracker: Checksums = Checksums.new()
+	tracker.configure(peer_ids, 10, 2, 20)
+	context.equal(
+		tracker.status(),
+		{ "next_frame": 10, "local_frames": 0, "remote_frames": { peer_a_key: 0, peer_b_key: 0 }, "verified_reports": { peer_a_key: 0, peer_b_key: 0 } },
+		"checksum tracker initial status shape",
+	)
+	var disabled_tracker: Checksums = Checksums.new()
+	disabled_tracker.configure(peer_ids, 0, 2, 20)
+	var disabled_rows: Array[Dictionary] = [
+		{ "label": "negative frame", "frame": -1, "checksum": checksum },
+		{ "label": "frame zero", "frame": 0, "checksum": checksum },
+		{ "label": "off-grid frame", "frame": 7, "checksum": checksum },
+		{ "label": "wrong checksum width", "frame": 10, "checksum": PackedByteArray([1, 2]) },
+	]
+	for row: Dictionary in disabled_rows:
+		var disabled_frame: int = row.frame
+		var disabled_checksum: PackedByteArray = row.checksum
+		context.equal(disabled_tracker.receive(peer_a, disabled_frame, disabled_checksum, 100), SessionTypes.Code.OK, "interval-zero tracker accepts " + row.label)
+	context.equal(
+		disabled_tracker.status(),
+		{ "next_frame": 0, "local_frames": 0, "remote_frames": { peer_a_key: 0, peer_b_key: 0 }, "verified_reports": { peer_a_key: 0, peer_b_key: 0 } },
+		"interval-zero tracker stores no reports",
+	)
+	var invalid_tracker: Checksums = Checksums.new()
+	invalid_tracker.configure(peer_ids, 10, 2, 20)
+	var long_checksum: PackedByteArray = checksum.duplicate()
+	long_checksum.append(0)
+	var invalid_tracker_rows: Array[Dictionary] = [
+		{ "label": "negative frame", "frame": -1, "checksum": checksum },
+		{ "label": "overflow frame", "frame": 2147483648, "checksum": checksum },
+		{ "label": "frame zero", "frame": 0, "checksum": checksum },
+		{ "label": "off-grid frame", "frame": 15, "checksum": checksum },
+		{ "label": "short checksum", "frame": 10, "checksum": short_checksum },
+		{ "label": "long checksum", "frame": 10, "checksum": long_checksum },
+	]
+	for row: Dictionary in invalid_tracker_rows:
+		var invalid_frame: int = row.frame
+		var invalid_checksum: PackedByteArray = row.checksum
+		var mutable_peer: PackedByteArray = peer_a.duplicate()
+		var invalid_code: int = invalid_tracker.receive(mutable_peer, invalid_frame, invalid_checksum, 120)
+		mutable_peer.fill(9)
+		context.equal(
+			{ "code": invalid_code, "failure": invalid_tracker.failure },
+			{ "code": SessionTypes.Code.PROTOCOL_FAILED, "failure": { "kind": "invalid_checksum_report", "peer": peer_a, "frame": invalid_frame } },
+			"tracker invalid report rejects " + row.label + " with owned failure",
+		)
+	var future_tracker: Checksums = Checksums.new()
+	future_tracker.configure(peer_ids, 10, 2, 20)
+	var future_equality_code: int = future_tracker.receive(peer_a, 120, checksum, 100)
+	context.equal(
+		{ "code": future_equality_code, "remote": future_tracker.status().remote_frames[peer_a_key] },
+		{ "code": SessionTypes.Code.OK, "remote": 1 },
+		"tracker future bound accepts frame at current plus max_ahead",
+	)
+	var future_peer: PackedByteArray = peer_a.duplicate()
+	var future_code: int = future_tracker.receive(future_peer, 130, checksum, 100)
+	future_peer.fill(9)
+	context.equal(
+		{ "code": future_code, "failure": future_tracker.failure, "remote": future_tracker.status().remote_frames[peer_a_key] },
+		{ "code": SessionTypes.Code.PROTOCOL_FAILED, "failure": { "kind": "future_checksum_report", "peer": peer_a, "frame": 130 }, "remote": 1 },
+		"tracker future report beyond max_ahead rejects without storage",
+	)
+	var duplicate_tracker: Checksums = Checksums.new()
+	duplicate_tracker.configure(peer_ids, 10, 2, 20)
+	var stored_source: PackedByteArray = checksum.duplicate()
+	context.equal(
+		{ "code": duplicate_tracker.receive(peer_a, 10, stored_source, 0), "remote": duplicate_tracker.status().remote_frames[peer_a_key] },
+		{ "code": SessionTypes.Code.OK, "remote": 1 },
+		"tracker stores first report",
+	)
+	stored_source.fill(255)
+	context.equal(
+		{ "code": duplicate_tracker.receive(peer_a, 10, checksum, 0), "remote": duplicate_tracker.status().remote_frames[peer_a_key] },
+		{ "code": SessionTypes.Code.OK, "remote": 1 },
+		"tracker duplicate report is idempotent and owns stored checksum",
+	)
+	var conflict_peer: PackedByteArray = peer_a.duplicate()
+	var conflict_code: int = duplicate_tracker.receive(conflict_peer, 10, checksum_b, 0)
+	conflict_peer.fill(9)
+	context.equal(
+		{ "code": conflict_code, "failure": duplicate_tracker.failure, "remote": duplicate_tracker.status().remote_frames[peer_a_key] },
+		{ "code": SessionTypes.Code.PROTOCOL_FAILED, "failure": { "kind": "conflicting_checksum_report", "peer": peer_a, "frame": 10 }, "remote": 1 },
+		"tracker same-frame changed checksum conflicts",
+	)
+	var capacity_tracker: Checksums = Checksums.new()
+	capacity_tracker.configure(peer_ids, 10, 2, 20)
+	context.equal(capacity_tracker.receive(peer_a, 10, checksum, 100), SessionTypes.Code.OK, "tracker accepts first capacity report")
+	context.equal(capacity_tracker.receive(peer_a, 20, checksum, 100), SessionTypes.Code.OK, "tracker accepts second capacity report")
+	var capacity_peer: PackedByteArray = peer_a.duplicate()
+	var capacity_code: int = capacity_tracker.receive(capacity_peer, 30, checksum, 100)
+	capacity_peer.fill(9)
+	context.equal(
+		{ "code": capacity_code, "failure": capacity_tracker.failure, "remote": capacity_tracker.status().remote_frames[peer_a_key] },
+		{ "code": SessionTypes.Code.PROTOCOL_FAILED, "failure": { "kind": "checksum_capacity_exceeded", "peer": peer_a, "frame": 30 }, "remote": 2 },
+		"tracker third distinct report exceeds capacity",
+	)
+	var floor_tracker: Checksums = Checksums.new()
+	floor_tracker.configure(peer_ids, 10, 2, 20)
+	context.equal(
+		{ "a0": floor_tracker.needs_send(peer_a, 0), "am1": floor_tracker.needs_send(peer_a, -1), "a10": floor_tracker.needs_send(peer_a, 10) },
+		{ "a0": true, "am1": false, "a10": true },
+		"tracker needs_send starts below frame zero",
+	)
+	context.equal(floor_tracker.receive(peer_a, 10, checksum, 100), SessionTypes.Code.OK, "tracker floor fixture stores frame 10")
+	context.equal(floor_tracker.receive(peer_a, 20, checksum, 100), SessionTypes.Code.OK, "tracker floor fixture stores frame 20")
+	floor_tracker.sent(peer_a, 10)
+	context.equal(
+		{
+			"next": floor_tracker.status().next_frame,
+			"a_need_10": floor_tracker.needs_send(peer_a, 10),
+			"b_need_10": floor_tracker.needs_send(peer_b, 10),
+			"a_need_11": floor_tracker.needs_send(peer_a, 11),
+		},
+		{ "next": 10, "a_need_10": false, "b_need_10": true, "a_need_11": true },
+		"tracker one peer sent does not advance next frame",
+	)
+	floor_tracker.sent(peer_b, 10)
+	context.equal(
+		{ "next": floor_tracker.status().next_frame, "a_remote": floor_tracker.status().remote_frames[peer_a_key] },
+		{ "next": 20, "a_remote": 2 },
+		"tracker all peers sent advances next frame and keeps reports at floor",
+	)
+	floor_tracker.sent(peer_a, 30)
+	context.equal(floor_tracker.status().next_frame, 20, "tracker one peer sent at 30 keeps next frame")
+	floor_tracker.sent(peer_b, 30)
+	context.equal(
+		{ "next": floor_tracker.status().next_frame, "a_remote": floor_tracker.status().remote_frames[peer_a_key] },
+		{ "next": 40, "a_remote": 1 },
+		"tracker sent prunes remote reports below the floor",
+	)
+	context.equal(
+		{ "code": floor_tracker.receive(peer_b, 10, checksum, 100), "remote": floor_tracker.status().remote_frames[peer_b_key] },
+		{ "code": SessionTypes.Code.OK, "remote": 0 },
+		"tracker ignores report below floor without storage",
+	)
+	context.equal(
+		{ "code": floor_tracker.receive(peer_b, 20, checksum, 100), "remote": floor_tracker.status().remote_frames[peer_b_key] },
+		{ "code": SessionTypes.Code.OK, "remote": 1 },
+		"tracker accepts report at the floor boundary",
+	)
+	var abandoned_tracker: Checksums = Checksums.new()
+	abandoned_tracker.configure(peer_ids, 10, 2, 20)
+	context.equal(abandoned_tracker.receive(peer_a, 10, checksum, 100), SessionTypes.Code.OK, "abandon fixture first report stored")
+	context.equal(abandoned_tracker.receive(peer_a, 20, checksum_b, 100), SessionTypes.Code.OK, "abandon fixture second report stored")
+	abandoned_tracker.abandon(peer_a)
+	var abandoned_status: Dictionary = abandoned_tracker.status()
+	var abandoned_needs: bool = abandoned_tracker.needs_send(peer_a, 2147483647)
+	context.equal(
+		{ "remote": abandoned_status.remote_frames[peer_a_key], "next": abandoned_status.next_frame, "needs": abandoned_needs },
+		{ "remote": 0, "next": 10, "needs": false },
+		"tracker abandon clears reports and pins sent",
+	)
+	context.equal(
+		{ "code": abandoned_tracker.receive(peer_a, -1, PackedByteArray([1]), 0), "failure": abandoned_tracker.failure },
+		{ "code": SessionTypes.Code.OK, "failure": { } },
+		"tracker abandoned peer report accepted without validation or failure",
+	)
+	abandoned_tracker.sent(peer_b, 10)
+	context.equal(
+		{ "next": abandoned_tracker.status().next_frame, "a_remote": abandoned_tracker.status().remote_frames[peer_a_key] },
+		{ "next": 20, "a_remote": 0 },
+		"tracker pinned abandoned sent lets surviving peer advance next frame",
+	)
+
+	var stale_precedence_tracker: Checksums = Checksums.new()
+	stale_precedence_tracker.configure(peer_ids, 10, 2, 20)
+	stale_precedence_tracker.sent(peer_a, 90)
+	stale_precedence_tracker.sent(peer_b, 90)
+	var stale_invalid_peer: PackedByteArray = peer_a.duplicate()
+	var stale_invalid_code: int = stale_precedence_tracker.receive(stale_invalid_peer, 75, checksum, 100)
+	stale_invalid_peer.fill(9)
+	context.equal(
+		{
+			"code": stale_invalid_code,
+			"failure": stale_precedence_tracker.failure,
+			"remote": stale_precedence_tracker.status().remote_frames[peer_a_key],
+			"next": stale_precedence_tracker.status().next_frame,
+		},
+		{ "code": SessionTypes.Code.PROTOCOL_FAILED, "failure": { "kind": "invalid_checksum_report", "peer": peer_a, "frame": 75 }, "remote": 0, "next": 100 },
+		"tracker invalid grid check precedes stale floor at raised floor",
+	)
+	var stale_future_peer: PackedByteArray = peer_a.duplicate()
+	var stale_future_code: int = stale_precedence_tracker.receive(stale_future_peer, 70, checksum, 40)
+	stale_future_peer.fill(9)
+	context.equal(
+		{ "code": stale_future_code, "failure": stale_precedence_tracker.failure, "remote": stale_precedence_tracker.status().remote_frames[peer_a_key] },
+		{ "code": SessionTypes.Code.PROTOCOL_FAILED, "failure": { "kind": "future_checksum_report", "peer": peer_a, "frame": 70 }, "remote": 0 },
+		"tracker future check precedes stale floor at raised floor",
+	)
+
+	var combined_options: I.Options = I.Options.new()
+	combined_options.max_events = 1
+	var combined_sink: Sink = Sink.new()
+	var combined_endpoint: E = _ready(combined_sink, combined_options, [], 0, 65536, 65536, -1, 0, L.Options.new())
+	context.equal(combined_endpoint.poll(500002), I.Code.OK, "combined interruption fixture crosses notify threshold")
+	combined_endpoint.drain_outbox()
+	combined_endpoint.drain_transitions()
+	context.equal(combined_endpoint.status().interrupted, true, "combined interruption fixture leaves pending event and interruption")
+	var combined_code: int = combined_endpoint.receive(_checksum_bytes(7, checksum), _id(2), 600000)
+	var combined_status: Dictionary = combined_endpoint.status()
+	context.equal(
+		{
+			"code": combined_code,
+			"state": combined_status.state,
+			"now_us": combined_status.now_us,
+			"last_recv_us": combined_status.last_recv_us,
+			"last_send_us": combined_status.last_send_us,
+			"interrupted": combined_status.interrupted,
+		},
+		{ "code": I.Code.BACKPRESSURE, "state": "terminated", "now_us": 600000, "last_recv_us": 1, "last_send_us": 500002, "interrupted": true },
+		"combined interruption overflow keeps committed liveness and clock",
+	)
+	context.equal(
+		{
+			"events": combined_endpoint.drain_events(),
+			"outbox": combined_endpoint.drain_outbox(),
+			"transitions": combined_endpoint.drain_transitions(),
+			"sink_calls": combined_sink.calls,
+		},
+		{
+			"events": [
+				{ "kind": "network_interrupted", "disconnect_timeout_ms": 1500 },
+				{ "kind": "event_capacity_exceeded", "terminal_cause": [{ "kind": "network_resumed" }, { "kind": "checksum_received", "frame": 7, "checksum": checksum }] },
+			],
+			"outbox": [],
+			"transitions": [],
+			"sink_calls": 0,
+		},
+		"combined interruption overflow preserves prior event and atomic fatal cause",
+	)
+
+	var drained_options: I.Options = I.Options.new()
+	drained_options.max_events = 1
+	var drained_sink: Sink = Sink.new()
+	var drained_endpoint: E = _ready(drained_sink, drained_options, [], 0, 65536, 65536, -1, 0, L.Options.new())
+	context.equal(drained_endpoint.poll(500002), I.Code.OK, "drained combined fixture crosses notify threshold")
+	drained_endpoint.drain_outbox()
+	drained_endpoint.drain_transitions()
+	context.equal(drained_endpoint.drain_events(), [{ "kind": "network_interrupted", "disconnect_timeout_ms": 1500 }], "drained combined fixture drains queued interruption event")
+	var drained_before: Dictionary = drained_endpoint.status()
+	context.equal(drained_before.interrupted, true, "drained combined fixture stays interrupted")
+	var drained_code: int = drained_endpoint.receive(_checksum_bytes(7, checksum), _id(2), 600000)
+	var drained_status: Dictionary = drained_endpoint.status()
+	context.equal(
+		{
+			"code": drained_code,
+			"state": drained_status.state,
+			"now_us": drained_status.now_us,
+			"last_recv_us": drained_status.last_recv_us,
+			"last_send_us": drained_status.last_send_us,
+			"interrupted": drained_status.interrupted,
+		},
+		{
+			"code": I.Code.BACKPRESSURE,
+			"state": "terminated",
+			"now_us": 600000,
+			"last_recv_us": drained_before.last_recv_us,
+			"last_send_us": drained_before.last_send_us,
+			"interrupted": true,
+		},
+		"drained combined interruption overflow keeps committed liveness and clock",
+	)
+	context.equal(
+		{
+			"events": drained_endpoint.drain_events(),
+			"outbox": drained_endpoint.drain_outbox(),
+			"transitions": drained_endpoint.drain_transitions(),
+			"sink_calls": drained_sink.calls,
+		},
+		{
+			"events": [{ "kind": "event_capacity_exceeded", "terminal_cause": [{ "kind": "network_resumed" }, { "kind": "checksum_received", "frame": 7, "checksum": checksum }] }],
+			"outbox": [],
+			"transitions": [],
+			"sink_calls": 0,
+		},
+		"drained combined overflow publishes only fatal diagnostic with both planned events",
+	)
+
+	var schedule_source: ChecksumSource = ChecksumSource.new()
+	var schedule_tracker: Checksums = Checksums.new()
+	schedule_tracker.configure(peer_ids, 10, 2, 20)
+	schedule_source.current_frame = 10
+	schedule_source.confirmed_frame = 10
+	schedule_source.add_save(10, checksum)
+	var scheduled_owned: Dictionary = schedule_tracker.scheduled(schedule_source, 10)
+	context.equal(scheduled_owned, { "frame": 10, "checksum": checksum }, "tracker scheduled equality at confirmed and ceiling accepted")
+	if not scheduled_owned.is_empty():
+		scheduled_owned.checksum.fill(7)
+	schedule_source.saves[0].checksum.fill(7)
+	var scheduled_stored: Dictionary = schedule_tracker.scheduled(schedule_source, 10)
+	context.equal(scheduled_stored, { "frame": 10, "checksum": checksum }, "tracker scheduled local checksum owns bytes against source mutation")
+	var strict_source: ChecksumSource = ChecksumSource.new()
+	strict_source.add_save(10, checksum)
+	var strict_tracker: Checksums = Checksums.new()
+	strict_tracker.configure(peer_ids, 10, 2, 20)
+	for row: Dictionary in [{ "confirmed": 9, "ceiling": 10, "current": 10 }, { "confirmed": 10, "ceiling": 9, "current": 10 }, { "confirmed": 10, "ceiling": 10, "current": 9 }]:
+		strict_source.confirmed_frame = row.confirmed
+		strict_source.current_frame = row.current
+		var strict_result: Dictionary = strict_tracker.scheduled(strict_source, row.ceiling)
+		context.equal(
+			{ "result": strict_result, "local": strict_tracker.status().local_frames },
+			{ "result": { }, "local": 0 },
+			"tracker scheduled rejects strict bound below %d/%d/%d" % [row.confirmed, row.ceiling, row.current],
+		)
+	var eviction_source: ChecksumSource = ChecksumSource.new()
+	var eviction_tracker: Checksums = Checksums.new()
+	eviction_tracker.configure(peer_ids, 10, 2, 20)
+	eviction_source.current_frame = 10
+	eviction_source.confirmed_frame = 10
+	eviction_source.add_save(10, checksum)
+	var eviction_first: Dictionary = eviction_tracker.scheduled(eviction_source, 10)
+	eviction_tracker.sent(peer_a, 10)
+	eviction_tracker.sent(peer_b, 10)
+	eviction_source.current_frame = 20
+	eviction_source.confirmed_frame = 20
+	eviction_source.add_save(20, checksum_b)
+	var eviction_second: Dictionary = eviction_tracker.scheduled(eviction_source, 20)
+	eviction_tracker.sent(peer_a, 20)
+	eviction_tracker.sent(peer_b, 20)
+	eviction_source.current_frame = 30
+	eviction_source.confirmed_frame = 30
+	eviction_source.add_save(30, checksum)
+	var eviction_third: Dictionary = eviction_tracker.scheduled(eviction_source, 30)
+	context.equal(
+		{ "results": [eviction_first, eviction_second, eviction_third], "local": eviction_tracker.status().local_frames, "next": eviction_tracker.status().next_frame },
+		{ "results": [{ "frame": 10, "checksum": checksum }, { "frame": 20, "checksum": checksum_b }, { "frame": 30, "checksum": checksum }], "local": 2, "next": 30 },
+		"tracker scheduled stores owned reports within bounded capacity",
+	)
+	context.equal(eviction_tracker.receive(peer_a, 10, checksum, 100), SessionTypes.Code.OK, "eviction fixture stores stale-grid remote report")
+	context.equal(eviction_tracker.receive(peer_b, 20, checksum_b, 100), SessionTypes.Code.OK, "eviction fixture stores retained frame twenty report")
+	context.equal(eviction_tracker.receive(peer_b, 30, checksum, 100), SessionTypes.Code.OK, "eviction fixture stores retained frame thirty report")
+	eviction_source.confirmed_frame = 100
+	var eviction_compare: int = eviction_tracker.compare(eviction_source, peer_ids, 100)
+	var eviction_status: Dictionary = eviction_tracker.status()
+	context.equal(
+		{ "code": eviction_compare, "remote": eviction_status.remote_frames, "verified": eviction_status.verified_reports },
+		{ "code": SessionTypes.Code.OK, "remote": { peer_a_key: 1, peer_b_key: 0 }, "verified": { peer_a_key: 0, peer_b_key: 2 } },
+		"tracker scheduled eviction drops lowest local frame before compare",
+	)
+	var late_source: ChecksumSource = ChecksumSource.new()
+	late_source.current_frame = 20
+	late_source.confirmed_frame = 20
+	var late_tracker: Checksums = Checksums.new()
+	late_tracker.configure(peer_ids, 10, 2, 20)
+	var late_result: Dictionary = late_tracker.scheduled(late_source, 20)
+	context.equal(
+		{ "result": late_result, "failure": late_tracker.failure },
+		{ "result": { }, "failure": { "kind": "checksum_history_unavailable", "peer": PackedByteArray(), "frame": 10 } },
+		"tracker scheduled late missing boundary reports history unavailable",
+	)
+	var rollback_source: ChecksumSource = ChecksumSource.new()
+	rollback_source.current_frame = 20
+	rollback_source.confirmed_frame = 20
+	rollback_source.pending_rollback_frame = 5
+	var rollback_tracker: Checksums = Checksums.new()
+	rollback_tracker.configure(peer_ids, 10, 2, 20)
+	var rollback_result: Dictionary = rollback_tracker.scheduled(rollback_source, 20)
+	context.equal(
+		{ "result": rollback_result, "failure": rollback_tracker.failure },
+		{ "result": { }, "failure": { } },
+		"tracker scheduled late boundary with pending rollback avoids history failure",
+	)
+	var compare_source: ChecksumSource = ChecksumSource.new()
+	compare_source.current_frame = 10
+	compare_source.confirmed_frame = 10
+	compare_source.add_save(10, checksum)
+	var compare_tracker: Checksums = Checksums.new()
+	compare_tracker.configure(peer_ids, 10, 2, 20)
+	context.equal(compare_tracker.scheduled(compare_source, 10), { "frame": 10, "checksum": checksum }, "tracker compare fixture schedules local boundary")
+	context.equal(compare_tracker.receive(peer_a, 10, checksum, 100), SessionTypes.Code.OK, "tracker compare fixture stores matching remote report")
+	context.equal(
+		{
+			"code": compare_tracker.compare(compare_source, peer_ids, 100),
+			"remote": compare_tracker.status().remote_frames[peer_a_key],
+			"verified": compare_tracker.status().verified_reports[peer_a_key],
+		},
+		{ "code": SessionTypes.Code.OK, "remote": 1, "verified": 0 },
+		"tracker compare excludes matching report at confirmed boundary",
+	)
+	compare_source.confirmed_frame = 100
+	context.equal(
+		{
+			"code": compare_tracker.compare(compare_source, peer_ids, 10),
+			"remote": compare_tracker.status().remote_frames[peer_a_key],
+			"verified": compare_tracker.status().verified_reports[peer_a_key],
+		},
+		{ "code": SessionTypes.Code.OK, "remote": 1, "verified": 0 },
+		"tracker compare excludes matching report at ceiling boundary",
+	)
+	compare_source.confirmed_frame = 11
+	compare_source.current_frame = 11
+	context.equal(
+		{
+			"code": compare_tracker.compare(compare_source, peer_ids, 100),
+			"remote": compare_tracker.status().remote_frames[peer_a_key],
+			"verified": compare_tracker.status().verified_reports[peer_a_key],
+		},
+		{ "code": SessionTypes.Code.OK, "remote": 0, "verified": 1 },
+		"tracker compare advances matching report below bound and increments verified",
+	)
+	context.equal(compare_tracker.status().verified_reports[peer_b_key], 0, "tracker compare leaves uncontacted peer counter unchanged")
+	var desync_source: ChecksumSource = ChecksumSource.new()
+	desync_source.current_frame = 10
+	desync_source.confirmed_frame = 11
+	desync_source.add_save(10, checksum)
+	var desync_tracker: Checksums = Checksums.new()
+	desync_tracker.configure(peer_ids, 10, 2, 20)
+	context.equal(desync_tracker.scheduled(desync_source, 11), { "frame": 10, "checksum": checksum }, "tracker desync fixture schedules local boundary")
+	context.equal(desync_tracker.receive(peer_a, 10, checksum_b, 100), SessionTypes.Code.OK, "tracker desync fixture stores differing remote report")
+	var mutable_peer: PackedByteArray = peer_a.duplicate()
+	var mutable_ids: Array[PackedByteArray] = [mutable_peer]
+	var desync_code: int = desync_tracker.compare(desync_source, mutable_ids, 100)
+	mutable_peer.fill(9)
+	desync_source.saves[0].checksum.fill(9)
+	var first_failure: Dictionary = desync_tracker.failure.duplicate(true)
+	desync_tracker.failure.local_checksum.fill(9)
+	desync_tracker.failure.remote_checksum.fill(9)
+	var second_desync_code: int = desync_tracker.compare(desync_source, peer_ids, 100)
+	context.equal(
+		{
+			"code": desync_code,
+			"failure": first_failure,
+			"second_code": second_desync_code,
+			"second_failure": desync_tracker.failure,
+			"remote": desync_tracker.status().remote_frames[peer_a_key],
+			"verified": desync_tracker.status().verified_reports[peer_a_key],
+		},
+		{
+			"code": SessionTypes.Code.DESYNC,
+			"failure": { "kind": "desync_detected", "peer": peer_a, "frame": 10, "local_checksum": checksum, "remote_checksum": checksum_b },
+			"second_code": SessionTypes.Code.DESYNC,
+			"second_failure": { "kind": "desync_detected", "peer": peer_a, "frame": 10, "local_checksum": checksum, "remote_checksum": checksum_b },
+			"remote": 1,
+			"verified": 0,
+		},
+		"tracker compare mismatch returns owned desync diagnostic and retains report",
+	)

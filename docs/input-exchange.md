@@ -534,3 +534,278 @@ and methods. Twenty-six targeted production mutants across
 `protocol_validation.gd` each fail named assertions (`TOTAL 26 SURVIVED/0`).
 See the
 [inventory scope](reference/INVENTORY.md#scoped-floor-round-admission-and-freshness-audit).
+
+### Checksum report admission and retention divergence
+
+The pinned checksum report lives in
+[`src/network/messages.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/messages.rs#L200-L227):
+`ChecksumReport { checksum: u128, frame: Frame, basis_token: u64 }`. The doc
+comment says the bounded decoder accepts every non-negative `Frame` through
+`i32::MAX` and that `Frame::NULL` is invalid. `basis_token` is the additive
+token of each frozen slot's converged boundary at or below `frame`, or `0`
+when no frozen slot affects the frame; a checksum is comparable only with a
+local history entry carrying the same token. The 64-bit summary can collide
+with the usual birthday bound over compared bases. `encoded_len` at 791 is
+`16 + FRAME + 8`, or 28 body bytes for checksum, frame and basis token. The
+pinned codec at `src/network/codec.rs:1755-1759` decodes variant `6` with a
+non-null frame and basis token. The positive maximum checksum vector at
+`codec.rs:3630-3637` round-trips, and
+`decode_message_rejects_negative_checksum_frame` (function at 3665, test at
+3664-3681) rejects `Frame::NULL` and `Frame::new(-2)`. The v6 wire fixture at
+`src/network/wire_golden_v6.rs:193-198` carries checksum `0x2122...2F30`, frame
+`88` and basis token `0x0102030405060708`.
+
+In [`src/network/protocol/mod.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs)
+(SHA-256 `0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49`),
+lines 521-529 declare `pending_checksums: BTreeMap<Frame, u128>` and parallel
+`pending_checksum_basis_tokens: BTreeMap<Frame, u64>`, hard-capped at
+`ProtocolConfig::max_checksum_history` regardless of report order; 1071-1074
+initializes both empty and 1211-1228 exposes `pending_checksums_len` in
+`PeerMetrics`. `on_checksum_report` (3419-3464) takes `interval` from
+`DesyncDetection::On`; when desync detection is off it reports one
+`ViolationSeverity::Warning`/`ViolationKind::Configuration` violation and uses
+interval `1`. That warning branch at 3423-3427 is source-observed and
+untested: the pinned test at 6834 (comment at 6845) explicitly notes the
+warning cannot be tested there. When `pending_checksums.len() >= max_history`, the handler computes
+`frames_to_subtract = history_frames.saturating_sub(1).saturating_mul(interval_frames)`
+with `i32::try_from(...).unwrap_or(i32::MAX)`, then
+`oldest_frame_to_keep = safe_frame_sub!(body.frame, frames_to_subtract, ...)`
+and retains entries `>= oldest_frame_to_keep` in both maps. It inserts
+`body.frame -> body.checksum` and `body.frame -> body.basis_token`, then
+unconditionally pops the lowest frames while `pending_checksums.len() >
+max_history`, removing the matching basis token so descending and far-ahead
+streams remain bounded. `pending_checksum_basis_token` (3470-3474) returns the
+stored token or `0` for direct fixture entries without one.
+`send_checksum_report(frame, checksum, basis_token)` (3562-3574) queues the
+full report through `queue_message` with no state or schedule guard;
+`src/sessions/p2p_session.rs:17171-17202` schedules reports and supplies the
+token as context only. `handle_message` (2502-2564) counts every delivered
+packet before filtering, ignores all messages in Shutdown, filters a nonzero
+bound connection-id mismatch, and only dispatches after the state filter;
+`message_allowed_in_current_state` (2609-2636) admits `ChecksumReport` only in
+Running (Initializing/Synchronizing admit only SyncRequest/SyncReply/Goodbye
+and a hot-join TargetAck; Disconnected admits SyncRequest and TargetAck;
+Shutdown admits none). State admission at 2609-2636 and admitted-packet
+liveness refresh at 2547 are source-observed and shared with the existing
+`receive-refresh-and-resume` and accepted-request scopes. An admitted Running
+packet refreshes `last_recv_time`; after a warning it clears
+`disconnect_notify_sent` and emits `NetworkResumed` before body dispatch.
+Pinned tests `6834`, `6858`, `6916`, `6975`, `7325`, `8360` and the
+`INV-PROTO-7` property block at 11638-11733 cover storage, cap, basis-token
+pruning, descending streams, metrics and queueing only.
+`handle_message_drops_gameplay_messages_while_synchronizing_without_side_effects`
+at 5091 includes a `ChecksumReport` in its drop matrix, and
+`network_resumed_event_after_interrupt` at 5192 exercises the shared
+admitted-packet resume path with `KeepAlive`; neither claims a desync-off
+warning test. Config tests at `src/sessions/config.rs:2273,2297,2320` cover
+the default 32 at line 716, rejection below 1 and large-value acceptance at
+918-927; the existing ledger scope `checksum-history-default-and-upper-bound`
+owns that default and upper-bound divergence.
+
+Local [`protocol_types.gd`](../addons/fortress_rollback/protocol/protocol_types.gd)
+defines FRGP v3 kind `CHECKSUM_REPORT = 7` (11-24). `Message` (72-116) has
+`frame: int` and `checksum: PackedByteArray`, with no `basis_token` member and
+no pending-checksum member. `protocol_validation.gd:100-101` returns body
+size 20 only when `frame(message.frame, false)` (non-null
+`0..2147483647`) and `checksum.size() == 16`, otherwise `-1`.
+`protocol_codec.gd:169-171` writes signed i32 `frame` then `checksum[16]`;
+`244-246` reads `reader.number(4, true)` then `take(16)`. The 44-byte header is
+magic 0..3, version 4..5, kind 6, flags 7, session 8..23, sender 24..31,
+connection 32..39, body length 40..43, so the local packet is 64 bytes with a
+20-byte body, little-endian frame at 44 and checksum at 48..63 and no
+basis-token or trailing bytes. The `tests/fixtures/protocol/golden.json` key
+`7` fixture is the 64-byte frame=2147483647/checksum token fixture. The mapped
+`test_protocol_codec.gd` cases `golden`, `malformed` and `truncation` pass 78,
+23 and 1137 assertions per repeat; `malformed` patches offset 44 to
+`0xffffffff` (null checksum frame) and `truncation` sweeps truncated and
+trailing packets. Frame and checksum value domains match the pinned decoder:
+accept `0..2147483647` and 16-byte checksums, and reject null, negative or
+overflow frames and wrong widths as `INVALID_MESSAGE` at encode and
+`INVALID_PACKET` on raw decode.
+
+Local [`input_endpoint.gd`](../addons/fortress_rollback/protocol/input_endpoint.gd)
+`send_checksum` (636-649) first calls `_gate` (390-399), which returns `BUSY`
+while busy, `WRONG_STATE` unconfigured, `TERMINATED` after close and
+`INVALID_ARGUMENT` for a non-integer, negative or regressed clock. It requires
+lifecycle enabled and handshake state exactly `"running"`, else `WRONG_STATE`,
+then validates `typeof(frame) == TYPE_INT`, `V.frame(frame, false)` and
+`checksum is PackedByteArray` with size 16, else `INVALID_ARGUMENT`. It builds
+one `CHECKSUM_REPORT` with local session/sender/connection identity, copies
+checksum bytes, appends one encoded packet and commits. No event or transition
+is recorded, and there is no `status_nudge`-style trace. `_commit` (590-612)
+refreshes `last_send_us` to `now_us` when lifecycle is enabled and the outbox
+is non-empty; refused sends preserve status/outbox/events/transitions. There is
+no cadence interval, frame-zero, frame-alignment, basis-token or desync-enabled
+guard. `receive` (162-216) checks `_gate`, attributed sender
+`PackedByteArray` then equality with `_remote`, codec decode, header
+session/sender, sync routing, nonzero and bound connection id, INPUT
+roster/status, then lines 196-197 reject every kind other than INPUT/INPUT_ACK
+with `UNSUPPORTED_KIND` when lifecycle is disabled, before handshake-state
+branching. Lifecycle-disabled running, configured-initializing and
+begun-synchronizing states return `UNSUPPORTED_KIND` atomically and
+malformed/source/connection errors keep precedence; terminated returns
+`TERMINATED` from `_gate`. With lifecycle enabled, initialized/not-begun
+returns `WRONG_STATE`; synchronizing without mismatch returns `OK` and
+discards the packet with complete state/liveness/clock preservation;
+synchronizing with a sticky mismatch returns `WRONG_STATE`; terminated returns
+`TERMINATED`. In running, `_plan` and
+[`endpoint_lifecycle.gd`](../addons/fortress_rollback/protocol/endpoint_lifecycle.gd)
+`receive_control` (78-129) first call `received(plan)` (71-76), which sets
+`last_recv_us = now_us` and clears `interrupted` while appending
+`network_resumed` when set. The checksum branch (97-98) appends
+`{ "kind": "checksum_received", "frame": message.frame, "checksum": message.checksum.duplicate() }`;
+`receive_control` returns `OK` and `receive` commits. There is no outbox
+packet, transition, endpoint checksum map, desync-off warning,
+`max_checksum_history` cap or interval/alignment/future/conflict validation. A
+valid reports for repeated, conflicting, off-grid, low, or high frames
+return `OK` and emit owned events. The endpoint has no pinned pending-checksum status keys
+or `pending_checksum_basis_token`/`send_checksum_report` methods, while
+`send_checksum` exists. With lifecycle enabled, event capacity follows `_commit`
+(590-612): overflow terminates the endpoint, sets `now_us` to the attempted
+clock, stores `_fatal_event` with kind `event_capacity_exceeded` and
+`terminal_cause` equal to the planned events, returns `BACKPRESSURE`, and
+publishes prior queued events plus the reserved fatal event on drain. The
+combined interruption-and-overflow path is reviewed atomic terminal refusal:
+the overflow branch commits only terminal flags/clock and the reserved fatal
+event, leaving committed `last_recv_us`, `last_send_us` and `interrupted`
+unchanged, while the drain emits prior queued events followed by
+`event_capacity_exceeded` whose `terminal_cause` carries the uncommitted
+`[network_resumed, checksum_received]` plan (cross-linked with the event
+surface and lifecycle contracts).
+
+Local retention and verification live in
+[`FortressPeerChecksums`](../addons/fortress_rollback/core/peer_checksums.gd),
+configured by [`peer_session.gd`](../addons/fortress_rollback/core/peer_session.gd#L176-L183)
+with the configured interval (or `0` when lifecycle or desync detection is
+disabled), lifecycle `max_checksum_frames` (default 128, validated `1..4096`
+in `lifecycle_types.gd:21,38-40`) and
+`max_ahead = max_prediction_frames + max_input_delay(config)`. `configure`
+(18-26) stores interval, capacity and max_ahead, sets `_next = interval`,
+per-peer remote maps, `_sent = -1` and `_verified = 0`. `receive` (29-47) has
+this exact precedence: `interval == 0` returns `OK` without storage; an
+abandoned peer returns `OK` without storage; invalid reports (`frame < 0`,
+`frame > 2147483647`, `checksum.size() != 16`, `frame % interval != 0` or
+`frame == 0`) return `PROTOCOL_FAILED`/`invalid_checksum_report`; future
+reports above `mini(2147483647, current + max_ahead)` return
+`future_checksum_report`; stale reports with `frame < _floor()` return `OK`;
+the same frame and checksum is idempotent `OK` and a changed checksum is
+`conflicting_checksum_report`; `reports.size() >= capacity` returns
+`checksum_capacity_exceeded`; otherwise it stores `checksum.duplicate()`.
+Failures are `{ "kind", "peer", "frame" }` with an owned peer copy (148-150).
+In [`peer_session.gd:1048-1055`](../addons/fortress_rollback/core/peer_session.gd#L1048-L1055),
+`_collect_events` turns every non-OK tracker result into
+`_fatal_event = _owned_event(_checksums.failure)` and
+`_core.terminate(code)`, so all four non-OK receive kinds
+(`invalid_checksum_report`, `future_checksum_report`,
+`conflicting_checksum_report` and `checksum_capacity_exceeded`) terminate the
+fixed-membership session. A `scheduled` history-unavailable failure also
+terminates through `peer_session.gd:1153-1155` calling `_checksum_failure`
+(`peer_session.gd:1203-1208`), which stores the fatal event, terminates the
+core with `HISTORY_UNAVAILABLE`, and ends the links.
+`scheduled` (51-75) schedules only when `interval > 0`, `_next <= FRAME_MAX`,
+`_next <= min(confirmed_frame, confirmation_ceiling)` and `_next <=
+current_frame`; it retains the saved checksum for `_next` evicting the lowest
+local key at capacity and returns an owned duplicate `{frame, checksum}`. A
+late boundary with `_next < current_frame` returns `{}` without failure when
+`pending_rollback_frame != -1` and `_next > pending_rollback_frame`; otherwise
+it records `HISTORY_UNAVAILABLE`/`checksum_history_unavailable` at `_next` and
+returns `{}`. `needs_send` (78-79) is `_sent[peer] < frame`; `sent` (82-94)
+updates sent, advances `_next = frame + interval` only when every peer's sent
+value is `>= frame`, then prunes remote reports below `_floor()`; `abandon`
+(99-102) pins sent to `FRAME_MAX`, clears the peer's reports and marks it
+abandoned; `compare` (105-134) compares eligible local frames strictly below
+`min(confirmed_frame, confirmation_ceiling)`. A matching report erases the
+remote entry and increments bounded `_verified`; a mismatched report returns
+`DESYNC` with exact owned
+`{ "kind": "desync_detected", "peer", "frame", "local_checksum", "remote_checksum" }`,
+leaves the mismatched remote report retained and leaves `_verified` unchanged.
+`status` (137-141) returns exact
+`next_frame`/`local_frames`/`remote_frames`/`verified_reports` counts; `_floor`
+(144-145) is `maxi(interval, _next - capacity * interval)`. No local peer
+checksum record or wire message carries a basis token, and there is no local
+endpoint pending map.
+
+Fixed-membership local sessions use this tracker for real scheduled cadence
+and comparison. Mapped [`test_peer_lifecycle.gd`](../tests/unit/test_peer_lifecycle.gd)
+cases `healthy_exchange`, `real_desync`, `checksum_conflict`,
+`checksum_future`, `checksum_invalid`, `stale_checksum` and
+`checksum_capacity` pass 1823, 618, 56, 54, 72, 278 and 58 assertions per
+repeat. `checksum_invalid` captures a real report, rewrites it to frame 0 (and
+a second mesh's non-frame-zero off-grid `current_frame + 1` with checksum
+interval 10) into valid wire `CHECKSUM_REPORT` packets, delivers them through
+the real mesh receive path, asserts endpoint `OK`, session
+`lifecycle == TERMINATED`/`reason == PROTOCOL_FAILED`, and drained
+`invalid_checksum_report` events. This exercises the local side of the
+divergence observed in pinned `on_checksum_report` at `mod.rs:3449-3451`,
+which stores a valid frame 0 report, while local eager rejection halts the
+fixed-membership session.
+
+This is a reviewed intentional divergence: the pinned wire carries a 28-byte
+body with a basis token and the endpoint retains reports in capped pending and
+basis-token maps, while the local wire carries a 20-byte body without a basis
+token and the endpoint emits owned events or state-gated refusals without
+endpoint retention or warnings. Local retention and eager validation live in
+`FortressPeerChecksums` with no basis token; every non-OK tracker result
+terminates the fixed-membership session at `peer_session.gd:1048-1055`. The
+default/upper-bound difference remains owned by
+`checksum-history-default-and-upper-bound`, and the lifecycle event-capacity
+contract is shared with the reviewed event-surface scope.
+
+The new [`checksum_report_retention` case](../tests/unit/test_input_endpoint.gd)
+keeps one registered case split across `_checksum_wire_checks`,
+`_checksum_endpoint_checks` and `_checksum_tracker_checks` with explicit
+checksum and `short_checksum` inputs, and passes 220 assertions per repeat on both pins at seed 1701. It pins wire
+round-trips at frames 0, 1, 305419896 and 2147483647 with exact 64-byte packets,
+20-byte bodies, little-endian offset-44 frames, offset-48..64 checksum bytes
+and no trailing bytes; invalid encode frames and widths, raw null/negative
+frames, truncation/trailing, 63/64 packet cap and framing-consistent 63-byte
+packets declaring a 19-byte body plus 65-byte packets declaring a 21-byte
+body (both `INVALID_PACKET`); zero/0xff public-boundary
+ownership; send state/clock/frame/checksum refusals preserving state,
+successful sends at frames 0/3/2147483647 with exact packets and send-clock
+refresh, outbox cap 1 `BACKPRESSURE` preservation and same/next-clock retry;
+receive lifecycle running frame 0/off-grid/high/repeated/conflicting owned
+events, liveness refresh and absent pinned keys/methods, interrupted
+`[network_resumed, checksum_received]` order, event-cap-1 fatal `BACKPRESSURE`
+preserving the prior event, earlier-clock/type/source/header/malformed/
+connection precedence, disabled-state refusals and lifecycle
+initializing/synchronizing/mismatch/terminated gates; combined interruption
+and overflow with `max_events=1` asserting `BACKPRESSURE`, terminated state,
+attempted `now_us`, unchanged committed `last_recv_us`/`last_send_us`/
+`interrupted`, and drained `network_interrupted` followed by
+`event_capacity_exceeded` with `terminal_cause` `[network_resumed,
+checksum_received]`; a second drained one-slot fixture removes the queued
+interruption event while still interrupted before the receipt, asserting
+`BACKPRESSURE`, only the fatal diagnostic with both planned causes, unchanged
+receive clock/interruption and advanced operation clock; and tracker initial status, interval-zero disabled
+acceptance, owned invalid failures, future equality/overflow, raised-floor
+precedence (invalid off-grid 75 and future 70 remain failures rather than
+stale `OK`), idempotent duplicate/storage ownership/conflict, capacity,
+`needs_send`/`sent` all-peer/floor/prune/stale/at-floor boundaries, abandon
+clear/flag/sent, floor formula, status counts and owned fail peer. Direct
+scheduled/compare assertions use a test-only `ChecksumStatus`/`ChecksumSource`
+stub: equality at `min(confirmed, confirmation_ceiling)` and strict
+below-bound rejections; owned returned/local checksum storage against source
+mutation; capacity eviction of the lowest local frame; late missing-boundary
+`checksum_history_unavailable` failure; pending-rollback exemption; compare
+strict `< min(confirmed, confirmation_ceiling)` exclusion at exact confirmed
+and ceiling bounds, then matching compare erasure/increment, and owned
+`desync_detected` mismatch diagnostics with report retention and unchanged
+`verified_reports`; mutating both diagnostic checksum fields and re-running
+compare verifies they do not alias tracker storage.
+
+Mapped runs pass 43 suite-case records (17 endpoint, 17 peer-lifecycle, 9
+codec) twice per pin. Forty-one targeted production mutants across
+`input_endpoint.gd`, `endpoint_lifecycle.gd`, `protocol_codec.gd`,
+`protocol_validation.gd` and `peer_checksums.gd` each fail named assertions
+(`TOTAL 41 SURVIVED/0`), including the new overflow plan-commit, scheduled
+strict-bound/rollback/eviction and compare boundary/mismatch/verified
+mutants. Removing internal `.duplicate()` calls at `input_endpoint.gd:647` or
+`endpoint_lifecycle.gd:98`, and switching `put_32`/`put_u32` or signed/unsigned
+codec frame aliases, are observationally equivalent on the validated public
+domain (packet bytes encode before return; receive decodes a fresh message and
+drain deep-copies events; validation accepts only `0..2147483647` and rejects
+high-bit decode as `INVALID_PACKET`). Those three aliases are recorded in the
+`EQUIVALENT (not counted)` section of the mutation log rather than claimed as
+killed mutants. See the
+[inventory scope](reference/INVENTORY.md#scoped-checksum-report-admission-and-retention-audit).
