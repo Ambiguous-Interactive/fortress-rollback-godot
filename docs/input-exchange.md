@@ -657,8 +657,8 @@ synchronizing with a sticky mismatch returns `WRONG_STATE`; terminated returns
 `receive_control` returns `OK` and `receive` commits. There is no outbox
 packet, transition, endpoint checksum map, desync-off warning,
 `max_checksum_history` cap or interval/alignment/future/conflict validation. A
-repeated, conflicting, off-grid, low or high valid report returns `OK` and
-emits an owned event. The endpoint has no pinned pending-checksum status keys
+valid reports for repeated, conflicting, off-grid, low, or high frames
+return `OK` and emit owned events. The endpoint has no pinned pending-checksum status keys
 or `pending_checksum_basis_token`/`send_checksum_report` methods, while
 `send_checksum` exists. With lifecycle enabled, event capacity follows `_commit`
 (590-612): overflow terminates the endpoint, sets `now_us` to the attempted
@@ -752,11 +752,15 @@ default/upper-bound difference remains owned by
 contract is shared with the reviewed event-surface scope.
 
 The new [`checksum_report_retention` case](../tests/unit/test_input_endpoint.gd)
-passes 213 assertions per repeat on both pins at seed 1701. It pins wire
+keeps one registered case split across `_checksum_wire_checks`,
+`_checksum_endpoint_checks` and `_checksum_tracker_checks` with explicit
+checksum and `short_checksum` inputs, and passes 220 assertions per repeat on both pins at seed 1701. It pins wire
 round-trips at frames 0, 1, 305419896 and 2147483647 with exact 64-byte packets,
 20-byte bodies, little-endian offset-44 frames, offset-48..64 checksum bytes
 and no trailing bytes; invalid encode frames and widths, raw null/negative
-frames, truncation/trailing and the 63/64 packet cap; zero/0xff public-boundary
+frames, truncation/trailing, 63/64 packet cap and framing-consistent 63-byte
+packets declaring a 19-byte body plus 65-byte packets declaring a 21-byte
+body (both `INVALID_PACKET`); zero/0xff public-boundary
 ownership; send state/clock/frame/checksum refusals preserving state,
 successful sends at frames 0/3/2147483647 with exact packets and send-clock
 refresh, outbox cap 1 `BACKPRESSURE` preservation and same/next-clock retry;
@@ -770,7 +774,10 @@ and overflow with `max_events=1` asserting `BACKPRESSURE`, terminated state,
 attempted `now_us`, unchanged committed `last_recv_us`/`last_send_us`/
 `interrupted`, and drained `network_interrupted` followed by
 `event_capacity_exceeded` with `terminal_cause` `[network_resumed,
-checksum_received]`; and tracker initial status, interval-zero disabled
+checksum_received]`; a second drained one-slot fixture removes the queued
+interruption event while still interrupted before the receipt, asserting
+`BACKPRESSURE`, only the fatal diagnostic with both planned causes, unchanged
+receive clock/interruption and advanced operation clock; and tracker initial status, interval-zero disabled
 acceptance, owned invalid failures, future equality/overflow, raised-floor
 precedence (invalid off-grid 75 and future 70 remain failures rather than
 stale `OK`), idempotent duplicate/storage ownership/conflict, capacity,
@@ -788,10 +795,10 @@ and ceiling bounds, then matching compare erasure/increment, and owned
 compare verifies they do not alias tracker storage.
 
 Mapped runs pass 43 suite-case records (17 endpoint, 17 peer-lifecycle, 9
-codec) twice per pin. Thirty-nine targeted production mutants across
+codec) twice per pin. Forty-one targeted production mutants across
 `input_endpoint.gd`, `endpoint_lifecycle.gd`, `protocol_codec.gd`,
 `protocol_validation.gd` and `peer_checksums.gd` each fail named assertions
-(`TOTAL 39 SURVIVED/0`), including the new overflow plan-commit, scheduled
+(`TOTAL 41 SURVIVED/0`), including the new overflow plan-commit, scheduled
 strict-bound/rollback/eviction and compare boundary/mismatch/verified
 mutants. Removing internal `.duplicate()` calls at `input_endpoint.gd:647` or
 `endpoint_lifecycle.gd:98`, and switching `put_32`/`put_u32` or signed/unsigned

@@ -2710,6 +2710,13 @@ func _checksum_report_retention(context: RefCounted) -> void:
 	var checksum: PackedByteArray = PackedByteArray([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
 	var checksum_b: PackedByteArray = checksum.duplicate()
 	checksum_b[0] = 255
+	var short_checksum: PackedByteArray = checksum.slice(0, 15)
+	_checksum_wire_checks(context, checksum)
+	_checksum_endpoint_checks(context, checksum, checksum_b, short_checksum)
+	_checksum_tracker_checks(context, checksum, checksum_b, short_checksum)
+
+
+func _checksum_wire_checks(context: RefCounted, checksum: PackedByteArray) -> void:
 	var limits: T.Limits = _limits(2)
 
 	var expected_frames: Array[Dictionary] = [
@@ -2760,6 +2767,13 @@ func _checksum_report_retention(context: RefCounted) -> void:
 	var trailing: PackedByteArray = canonical.duplicate()
 	trailing.append(0)
 	context.equal(Codec.decode(trailing, limits).code, T.Code.INVALID_PACKET, "checksum trailing byte rejected")
+	var short_envelope: PackedByteArray = canonical.slice(0, 63)
+	short_envelope.encode_u32(CHECKSUM_BODY_LENGTH_OFFSET, 19)
+	context.equal(Codec.decode(short_envelope, limits).code, T.Code.INVALID_PACKET, "checksum 63-byte packet declaring 19-byte body rejected")
+	var long_envelope: PackedByteArray = canonical.duplicate()
+	long_envelope.append(0)
+	long_envelope.encode_u32(CHECKSUM_BODY_LENGTH_OFFSET, 21)
+	context.equal(Codec.decode(long_envelope, limits).code, T.Code.INVALID_PACKET, "checksum 65-byte packet declaring 21-byte body rejected")
 	var cap_limits: T.Limits = _limits(2)
 	cap_limits.max_packet_bytes = 63
 	context.equal(Codec.encode(_checksum_message(1, checksum), cap_limits).code, T.Code.LIMIT_EXCEEDED, "checksum encode at 63-byte cap rejected")
@@ -2783,6 +2797,9 @@ func _checksum_report_retention(context: RefCounted) -> void:
 			pattern_decoded.message.checksum.fill(9)
 			context.equal(second_decoded.message.checksum, pattern, "checksum pattern %d decodes share no buffer" % pattern_value)
 
+
+func _checksum_endpoint_checks(context: RefCounted, checksum: PackedByteArray, checksum_b: PackedByteArray, short_checksum: PackedByteArray) -> void:
+	var limits: T.Limits = _limits(2)
 	var unconfigured: E = E.new()
 	context.equal(unconfigured.send_checksum(0, checksum, 0), I.Code.WRONG_STATE, "unconfigured endpoint refuses checksum send")
 	context.equal(unconfigured.status(), { }, "unconfigured endpoint status stays empty")
@@ -2834,7 +2851,6 @@ func _checksum_report_retention(context: RefCounted) -> void:
 	for index: int in range(invalid_frames.size()):
 		var bad_frame: Variant = invalid_frames[index]
 		context.equal(reject.send_checksum(bad_frame, checksum, 2 + index), I.Code.INVALID_ARGUMENT, "checksum send rejects invalid frame %d" % index)
-	var short_checksum: PackedByteArray = checksum.slice(0, 15)
 	var wide_checksum: PackedByteArray = checksum.duplicate()
 	wide_checksum.append(0)
 	var invalid_checksums: Array = ["checksum", [0], null, PackedByteArray(), short_checksum, wide_checksum]
@@ -3146,6 +3162,8 @@ func _checksum_report_retention(context: RefCounted) -> void:
 	context.equal(life_term.receive(valid_packet, _id(2), 3), I.Code.TERMINATED, "terminated lifecycle checksum receive rejected")
 	_assert_preserved(context, life_term, life_term_sink, life_term_before, "terminated lifecycle checksum receive preserves state")
 
+
+func _checksum_tracker_checks(context: RefCounted, checksum: PackedByteArray, checksum_b: PackedByteArray, short_checksum: PackedByteArray) -> void:
 	var peer_a: PackedByteArray = _id(1)
 	var peer_b: PackedByteArray = _id(2)
 	var peer_ids: Array[PackedByteArray] = [peer_a, peer_b]
@@ -3381,6 +3399,53 @@ func _checksum_report_retention(context: RefCounted) -> void:
 			"sink_calls": 0,
 		},
 		"combined interruption overflow preserves prior event and atomic fatal cause",
+	)
+
+	var drained_options: I.Options = I.Options.new()
+	drained_options.max_events = 1
+	var drained_sink: Sink = Sink.new()
+	var drained_endpoint: E = _ready(drained_sink, drained_options, [], 0, 65536, 65536, -1, 0, L.Options.new())
+	context.equal(drained_endpoint.poll(500002), I.Code.OK, "drained combined fixture crosses notify threshold")
+	drained_endpoint.drain_outbox()
+	drained_endpoint.drain_transitions()
+	context.equal(drained_endpoint.drain_events(), [{ "kind": "network_interrupted", "disconnect_timeout_ms": 1500 }], "drained combined fixture drains queued interruption event")
+	var drained_before: Dictionary = drained_endpoint.status()
+	context.equal(drained_before.interrupted, true, "drained combined fixture stays interrupted")
+	var drained_code: int = drained_endpoint.receive(_checksum_bytes(7, checksum), _id(2), 600000)
+	var drained_status: Dictionary = drained_endpoint.status()
+	context.equal(
+		{
+			"code": drained_code,
+			"state": drained_status.state,
+			"now_us": drained_status.now_us,
+			"last_recv_us": drained_status.last_recv_us,
+			"last_send_us": drained_status.last_send_us,
+			"interrupted": drained_status.interrupted,
+		},
+		{
+			"code": I.Code.BACKPRESSURE,
+			"state": "terminated",
+			"now_us": 600000,
+			"last_recv_us": drained_before.last_recv_us,
+			"last_send_us": drained_before.last_send_us,
+			"interrupted": true,
+		},
+		"drained combined interruption overflow keeps committed liveness and clock",
+	)
+	context.equal(
+		{
+			"events": drained_endpoint.drain_events(),
+			"outbox": drained_endpoint.drain_outbox(),
+			"transitions": drained_endpoint.drain_transitions(),
+			"sink_calls": drained_sink.calls,
+		},
+		{
+			"events": [{ "kind": "event_capacity_exceeded", "terminal_cause": [{ "kind": "network_resumed" }, { "kind": "checksum_received", "frame": 7, "checksum": checksum }] }],
+			"outbox": [],
+			"transitions": [],
+			"sink_calls": 0,
+		},
+		"drained combined overflow publishes only fatal diagnostic with both planned events",
 	)
 
 	var schedule_source: ChecksumSource = ChecksumSource.new()

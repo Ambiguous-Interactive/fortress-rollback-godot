@@ -1410,13 +1410,17 @@ every non-OK tracker result terminates the fixed-membership session through
 divergence are documented in the
 [input exchange](../input-exchange.md#checksum-report-admission-and-retention-divergence).
 
-The 213-assertion
+The 220-assertion
 [`checksum_report_retention`](../../tests/unit/test_input_endpoint.gd) case
+(split into `_checksum_wire_checks`, `_checksum_endpoint_checks` and
+`_checksum_tracker_checks` with explicit `checksum`/`short_checksum` inputs)
 pins wire round-trips at frames 0, 1, 305419896 and 2147483647 with exact
 64-byte packets, 20-byte bodies, little-endian offset-44 frame bytes,
 offset-48..64 checksum bytes and no trailing basis token; invalid encode
 frames `-1/-2/2147483648/4294967295` and widths `0/15/17`; raw decode
-null/negative frame mutations, truncation/trailing and 63/64 packet cap;
+null/negative frame mutations, truncation/trailing, 63/64 packet cap and
+framing-consistent 63-byte packets declaring a 19-byte body plus 65-byte
+packets declaring a 21-byte body (both `INVALID_PACKET`);
 zero/0xff public-boundary ownership; send state/clock/frame/checksum refusals
 with preserved status/queues, successful sends at frames 0/3/2147483647 with
 exact packets and `last_send_us` refresh, outbox cap 1 `BACKPRESSURE`
@@ -1431,7 +1435,10 @@ interruption+overflow with `max_events=1`: `BACKPRESSURE`, terminated state,
 attempted `now_us` 600000, unchanged committed `last_recv_us` 1/
 `last_send_us` 500002/`interrupted` true, and drained `network_interrupted`
 plus `event_capacity_exceeded` whose `terminal_cause` is `[network_resumed,
-checksum_received]`. Tracker assertions cover initial status, interval-zero
+checksum_received]`; a drained one-slot variant removes the queued interruption
+event while still interrupted before the receipt and asserts `BACKPRESSURE`,
+only the fatal diagnostic with both planned causes, unchanged receive
+clock/interruption and advanced operation clock. Tracker assertions cover initial status, interval-zero
 disabled acceptance, owned invalid failures, future equality and overflow,
 raised-floor precedence (off-grid 75 and future 70 still fail rather than
 stale `OK`), idempotent duplicate/storage ownership/conflict, capacity,
@@ -1468,17 +1475,17 @@ python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.7.2/Godot_
   --suite res://tests/unit/test_peer_lifecycle.gd --jobs 1
 ```
 
-Both pins reported `checksum_report_retention=213` and `checksum_invalid=72`
+Both pins reported `checksum_report_retention=220` and `checksum_invalid=72`
 in every repeat; the mapped 43 suite-case records (17
 `test_input_endpoint.gd`, 17 `test_peer_lifecycle.gd` and 9
 `test_protocol_codec.gd`) passed with 0 failures on both pins, including
 `golden=78`, `malformed=23`, `truncation=1137`, `healthy_exchange=1823`,
 `real_desync=618`, `checksum_conflict=56`, `checksum_future=54`,
 `stale_checksum=278`, `checksum_capacity=58` and `checksum_invalid=72`.
-Thirty-nine targeted production mutants across `input_endpoint.gd`,
+Forty-one targeted production mutants across `input_endpoint.gd`,
 `endpoint_lifecycle.gd`, `protocol_codec.gd`, `protocol_validation.gd` and
 `peer_checksums.gd` each fail named assertions; no mutant survives
-(`TOTAL 39 SURVIVED/0`; machine-local record:
+(`TOTAL 41 SURVIVED/0`; machine-local record:
 `progress/session-781-mutants.log`; restore check clean). That includes the new
 overflow plan-commit, scheduled strict-bound/rollback/eviction and compare
 boundary/mismatch/verified mutants. Unobservable aliases are recorded as
