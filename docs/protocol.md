@@ -337,10 +337,10 @@ bincode packets to a different decoder.
 Godot never accepts a pinned v6 packet. [The pinned v6 fixture](../tests/fixtures/protocol/pinned_v6.json)
 copies all 23 exact byte arrays with the source revision, source digest and a canonical content
 digest. `scripts/reference/test_pinned_v6_fixture.py` verifies that digest and, when the pinned
-source is present, compares every byte to `wire_golden_v6.rs`. `bounded_wire_admission` returns
-`INVALID_PACKET` for each raw packet at the local minimum-header or magic check (the source checks
-those before body decode at `protocol_codec.gd:49-55,71`), then at the local version when the magic
-is substituted, and leaves endpoint status, outbox, events and transitions unchanged. The same case
+source is present, compares every byte to `wire_golden_v6.rs`. `bounded_wire_admission` requires
+every raw packet to return `INVALID_PACKET`; the source checks the minimum header and magic before
+body decode (`protocol_codec.gd:49-55,71`). With the magic substituted, the case requires the local
+version fence, and it leaves endpoint status, outbox, events and transitions unchanged. The same case
 pins the decode error taxonomy and the encode invalid-message/OK paths, every variable-length count
 fence, nullable and maximum frame domains, canonical re-encode and hostile packet-size boundaries. The pinned stream
 `FrameDecoder` and its 64 MiB stream cap, and the serde recursion-depth fence,
