@@ -223,7 +223,7 @@ send, ownership, capacity, datagram or configuration scopes. `identity_preflight
 wrong-width remote sender, local sender, session and connection ids; equal
 senders; non-request kinds; compatibility version 0/2; unknown feature bits;
 zero, wrong-width, missing roster identities; high-byte-only and
-free-form identities accepted; a near-miss sender differing only in its last byte
+free-form identities accepted; a near-miss sender differing only in an interior byte
 accepted, so equality compares all eight bytes; every refusal leaving
 `status() == {}` and not latching; and the request bytes preserving a free-form
 session/sender/connection. `construction_geometry`

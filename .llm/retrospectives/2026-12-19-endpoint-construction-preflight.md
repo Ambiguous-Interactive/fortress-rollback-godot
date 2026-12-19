@@ -71,7 +71,7 @@
   actionable set was fixed in the same round: removed the packet-cap rows that
   reclaimed `datagram_budget_accounting`/`input_send_retransmission` coverage;
   added endpoint-level handshake-refusal propagation; changed the near-miss
-  sender row to differ only in the last byte; added free-form identity and
+  sender row to differ only in an interior byte; added free-form identity and
   max-field preservation; added the three missing `valid_options` bounds and
   their configure wiring; added the missing domain and effective delay edges;
   removed unobservable packet-cap/buffer endpoint rows; corrected the `why_new`
