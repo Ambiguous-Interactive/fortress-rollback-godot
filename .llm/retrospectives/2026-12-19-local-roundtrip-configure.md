@@ -23,11 +23,12 @@
 | --- | --- | --- | --- |
 | 1 | A configure path that stores `Codec.decode(...).message` without checking the result can latch a null local message and return `OK`. The public validators make it unreachable today; the same class existed in three configure paths. | fact | `handshake.gd`, `input_endpoint.gd`, `peer_session.gd` before the fix; #787 reproduction with the neutral-cardinality validator removed. |
 | 2 | Centralizing the encode/decode gate removes the class instead of adding three copies of the check. `decode_encoded` propagates a failed encode code and returns the decode failure, so one check covers both. | technique | `protocol_codec.gd::decode_encoded`; `decode_gate` covers failed encode and corrupted bytes. |
-| 3 | A fail-once subclass that overrides only the protected `_decode_local` step exercises the real public `configure` failure path without a production test hook. The endpoint case also proves the second configure succeeds, which the pre-fix endpoint could not do because it latched `_handshake` before the decode. | technique | `test_handshake.gd`, `test_input_endpoint.gd`, `test_peer_session.gd` subclasses; `decode_preflight` cases. |
+| 3 | A fail-once subclass that overrides only the protected `_decode_local` step exercises the real public `configure` failure path without a production test hook. The endpoint case also proves the second configure succeeds, which the pre-fix endpoint could not do because it latched `_handshake` even when the decode failed. | technique | `test_handshake.gd`, `test_input_endpoint.gd`, `test_peer_session.gd` subclasses; `decode_preflight` cases. |
 | 4 | Removing the peer-session check aborts the case on the null dereference the check prevents, not only a wrong return code. | fact | `mutants.json` `peer_session_ignores_gate`: `case_aborted` plus the named refusal assertion. |
 | 5 | `test-changed` treats the ledger JSON change as unknown input and selects all 150 suites; the local gate therefore ran the full unit category on 4.7.2, not only the four suites. | fact | `make gate` output: `"reason": "unknown_input", "changed_count": 16, "inventory_count": 150, "selected_count": 150`; `"passed": true`. |
 | 6 | The remaining `Codec.encode(...).bytes` callsites are send-path encoders over already validated state; they do not latch a caller-visible message. A codec-valid remote cap below one frame can still produce an empty packet at the documented `clampi(..., 1, ...)` floor, which stays with the datagram-budget scope. | limit | `input_endpoint.gd` `_send_pending`/`_send_input`/`_ack`/`_encode`, `handshake.gd` `_packet`; `docs/reference/INVENTORY.md` datagram scope. |
 | 7 | One `make test-reference` run failed `test_an_interrupt_survives_a_sweep_anomaly_and_still_reaps` under parallel load, while the isolated test and the full rerun passed. The failure named an unreaped `/usr/bin/python3` child in state `R` and a sweep anomaly. Do not weaken the check; treat it as a timing/load flake and re-run cleanly. | fact | First run `progress/session-787/test-reference.log`: `57 files, 1 failed`; isolated `-k` run: `OK`; clean rerun `progress/session-787/test-reference-rerun.log`: `57 files, 0 failed`, 708.6 s. |
+| 8 | OpenAI review reported that an endpoint decode failure after `handshake.configure` could leave the handshake latched. The fixed code already returned before assigning `_handshake`, and the case asserts an empty status and a second configure success. The ordering is now structural: the local gate runs before the handshake object is created, so no future assignment order can recreate the report. | fact | OpenAI review on head `4ba32113`; reorder in `input_endpoint.gd`; `decode_preflight` still passes; the endpoint mutant still fails the refusal, status and reconfigure assertions. |
 
 ## Actions Taken
 
@@ -57,13 +58,20 @@
 
 ## Review
 
-Fresh-context adversarial review is requested on the fix commit. The mutation
+OpenAI review on head `4ba32113` reported the endpoint atomicity finding in
+finding 8; the local gate now runs before `handshake.configure`, and the case
+still asserts the refusal, the empty status and the second configure. CodeRabbit
+approved the same head and noted one knowledge/inventory sentence overstated the
+peer-session case; the wording now says the peer case proves refusal and the
+second configure, while the handshake and endpoint cases also assert the empty
+status. Cursor Bugbot is unavailable (on-demand usage not enabled). The mutation
 harness leaves the tree byte-clean; the five mutants all fail the intended case.
 One endpoint mutant row is an isolation control: the codec swallow mutant does
 not reach the endpoint case because the subclass overrides the decode step, so
 the codec and endpoint checks are tested independently. The first reference run
 hit the `test_owned_process` flake in finding 7; the isolated and full reruns
-passed, and no check was weakened.
+passed, and no check was weakened. The fresh-context adversarial review is
+recorded separately in the session report.
 
 ## Outcome
 
@@ -75,7 +83,8 @@ passed, and no check was weakened.
   top-level runs on each pin.
 - Mutation result: five targeted mutants, all fail named assertions; restore
   byte-clean.
-- Gate: `make gate` exit 0; 150 changed suites passed; both pins compiled.
+- Gate: `make gate` exit 0 before and after the review reorder; 150 changed
+  suites passed; both pins compiled.
 - Reference: clean rerun 57 files, 0 failed, 708.6 s.
 - Limits: send-path encoders stay outside the configure latch class (finding
   6); the owned-process flake stays recorded as a load-sensitive check rather

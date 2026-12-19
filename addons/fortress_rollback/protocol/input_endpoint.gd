@@ -61,10 +61,6 @@ func configure(local: Variant, remote_sender: Variant, handshake_options: Varian
 		return I.Code.INVALID_ARGUMENT
 	if (options.max_pending_frames + 1) * local_width + options.max_received_frames * remote_width > options.max_buffer_bytes:
 		return I.Code.INVALID_ARGUMENT
-	var handshake: Handshake = Handshake.new()
-	var code: int = handshake.configure(local, remote_sender, handshake_options)
-	if code != I.Code.OK:
-		return code
 	var limits: T.Limits = T.Limits.new()
 	limits.max_packet_bytes = handshake_options.max_packet_bytes
 	limits.max_input_frames = I.MAX_INPUT_FRAMES
@@ -73,6 +69,10 @@ func configure(local: Variant, remote_sender: Variant, handshake_options: Varian
 	var decoded: T.Result = _decode_local(Codec.encode(local, limits), limits)
 	if decoded.code != T.Code.OK:
 		return I.Code.INVALID_ARGUMENT
+	var handshake: Handshake = Handshake.new()
+	var code: int = handshake.configure(local, remote_sender, handshake_options)
+	if code != I.Code.OK:
+		return code
 	_limits = limits
 	_local = decoded.message
 	_remote = remote_sender.duplicate()

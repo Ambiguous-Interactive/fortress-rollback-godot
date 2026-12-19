@@ -259,7 +259,9 @@ the propagated encode code, and truncated/empty/magic/body-length refusals.
 `test_handshake.gd::decode_preflight`, `test_input_endpoint.gd::decode_preflight`
 and `test_peer_session.gd::decode_preflight` each use a fail-once subclass that
 overrides only `_decode_local`, so the real public `configure` path proves the
-`INVALID_ARGUMENT` refusal, the empty status and the successful second configure.
+`INVALID_ARGUMENT` refusal and the successful second configure. The handshake
+and input-endpoint cases also assert an empty status; the peer-session
+unconfigured status is a fresh status object rather than a dictionary.
 No production test hook was added.
 
 ## Scoped snapshot and sync-test audit
