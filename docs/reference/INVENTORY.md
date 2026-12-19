@@ -129,6 +129,131 @@ observations. The ledger records the common behavior and the reviewed
 differences in queue headroom, check distance, prediction cap and checksum
 configuration. Other source families still need semantic review.
 
+## Scoped protocol construction preflight audit
+
+The pinned construction gate lives in `src/network/protocol/mod.rs`
+(SHA-256 `0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49`) and
+`src/lib.rs` (SHA-256
+`4101b6c9d9532274060adb5449e4ef36bdc112b6f437b877c586df71baf99680`), both at
+revision `25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`.
+`UdpProtocol::new` (mod.rs:882-1103) validates the sync and protocol configuration
+and the disconnect timing (896-898), samples the injected or real clock (900-904),
+sorts handles and validates the default input wire size before any storage is
+built (906-908), maps `DesyncDetection::Off` to interval 0 while rejecting
+`On { interval: 0 }` as `ConfigValueOutOfRange` with `min: 1`, `max: u32::MAX` and
+`actual: 0` (909-921), narrows the five `SessionConfigBlock` fields (922-928), seeds
+`Pcg32` from `ProtocolConfig::protocol_rng_seed` when present (930-931), and draws
+a v1 connection id from the seeded or thread-local RNG (933-937). Only then does it
+reserve the per-player status and floor caches and build the zeroed receive
+reference and last-acked input (942-969).
+
+`draw_valid_conn_id` (mod.rs:645-652) loops until `is_valid_conn_id` accepts a
+draw, so rejected ids are consumed and never reused. `is_valid_conn_id`
+(`src/lib.rs:310-312`) requires a nonzero value and a nonzero low 16 bits;
+`next_conn_id` (`src/lib.rs:313-320`) is the feature-gated hot-join rearm step and
+stays outside this scope. The pinned tests pin the shape predicate, determinism
+and the no-seed fallback: `connection_id_generation_rejects_every_forbidden_shape`
+(mod.rs:9332-9340) consumes `[0, 0x1234_0000]` and accepts `0xABCD_1234`;
+`protocol_with_same_seed_produces_same_conn_id` (9342-9369) requires the same
+seed to reproduce the same id; `protocol_with_different_seeds_produces_different_conn_ids`
+(9371-9395) requires different seeds to differ; `protocol_without_seed_still_works`
+(9397-9419) requires nonzero and nonzero low16 without a seed;
+`protocol_conn_id_is_always_v1_valid` (9857-9873) checks 100 seeds; and
+`prop_conn_id_is_valid` (11405-11421) and `prop_conn_id_deterministic` (11423-11449)
+repeat the shape and determinism properties under proptest. `PartialEq for
+UdpProtocol` (mod.rs:639-643) compares only `peer_addr`, so two endpoints to the
+same socket address are equal regardless of handles, configuration or state;
+`protocol_equality_is_by_peer_address` (8380-8406) pins equal and unequal addresses.
+The local endpoint has no object value equality and no generated identity: these
+are representation exclusions, not behaviour claims.
+
+The construction-time input fence is `validate_protocol_input_wire_sizes`
+(mod.rs:861-869): `validate_default_input_wire_size` (823-837) serializes
+`T::Input::default()` and rejects a zero-byte encoding with
+`SerializationErrorKind::InputSerializedSizeZero`; `validate_input_frame_wire_size`
+(839-859) computes `input_size * player_count` with `checked_mul`, maps overflow to
+`InputSerializedFrameTooLarge { frame_len: usize::MAX, max: 64 MiB }`, and rejects a
+product above `rle::DEFAULT_MAX_DECODED_LEN` (`src/rle.rs:56`) with the actual length
+and cap; the aggregate helper checks the received player count and the local player
+count. `protocol_new_rejects_zero_byte_input_type` (mod.rs:9779-9802),
+`protocol_input_frame_wire_size_rejects_frame_larger_than_decode_cap` (9804-9826)
+and `protocol_new_rejects_local_input_frame_larger_than_decode_cap` (9828-9854)
+execute those errors. The `input_batch_decoded_byte_limit_with_cap` helpers
+(778-821) are the adjacent construction formula, but their runtime use stays with
+the [input send scope](#scoped-input-send-and-retransmission-audit).
+
+The GDScript endpoint is a reviewed intentional divergence.
+[`FortressHandshake.configure`](../../addons/fortress_rollback/protocol/handshake.gd)
+is the identity gate. `_valid_local` (321-335) requires a `SYNC_REQUEST` kind, a
+nonzero eight-byte remote sender, a nonzero eight-byte local sender, a nonzero
+sixteen-byte session, a nonzero eight-byte connection, distinct senders,
+compatibility version 1, only `FEATURE_HISTORY_DROP`, a valid configuration, an
+input delay within the shared queue budget, and a roster whose eight-byte
+identities are all nonzero and include both senders. Any byte position may be the
+only nonzero byte; there is no low-16 rule. `_nonzero` (312-319) enforces the exact
+width. Configuration then encodes and decodes an owned copy with the configured
+packet cap before freezing (32-35), so the 127-byte two-player request must fit the
+cap. The guidance is already published in [the handshake contract](../handshake.md#api)
+and its [traffic gates](../handshake.md#agreement-and-traffic-gates); this scope
+maps upstream construction behaviour to that contract rather than restating it.
+
+[`FortressInputEndpoint.configure`](../../addons/fortress_rollback/protocol/input_endpoint.gd)
+is the geometry gate. After variant, configuration and option validation
+(36-47), it derives the local and remote slot sets from the roster (48-56), requires
+both to be nonempty, and requires the handshake packet cap to fit a complete row:
+`max_packet_bytes >= 60 + max(local_slots, remote_slots) + 7 * player_count +
+max(local_slots * input_width, remote_slots * input_width)` (57-61). It then
+requires retained geometry to fit the configured byte budget:
+`(max_pending_frames + 1) * local_width + max_received_frames * remote_width <=
+max_buffer_bytes` (62-63), before invoking the handshake identity gate (64-67;
+source order, not observable through the public API because every preflight
+refusal returns `INVALID_ARGUMENT`).
+`FortressProtocolValidation.config`
+(`protocol_validation.gd:31-50`) bounds the scalar domains: 2-8 players, input
+width 1-65536, FPS 1-`u32::MAX`, prediction 0-128, delay 0-65535, desync interval
+0-`u32::MAX`, queue capacity 2-65536, nonzero format identifiers, neutral input
+width equal to the input width, and exact roster cardinality with eight-byte
+identities. `input_endpoint_types.gd:62-81` bounds the queue options: input frames
+1-128, buffer bytes 1-16777216, and pending, received, outbox, event and transition
+counts 1-4096.
+
+The two new cases map those gates without reclaiming the wire, token, request,
+send, ownership, capacity, datagram or configuration scopes. `identity_preflight`
+(`tests/unit/test_handshake.gd`) pins the identity matrix as data rows: zero and
+wrong-width remote sender, local sender, session and connection ids; equal
+senders; non-request kinds; compatibility version 0/2; unknown feature bits;
+zero, wrong-width, missing roster identities; high-byte-only and
+free-form identities accepted; a near-miss sender differing only in an interior byte
+accepted, so equality compares all eight bytes; every refusal leaving
+`status() == {}` and not latching; and the request bytes preserving a free-form
+session/sender/connection. `construction_geometry`
+(`tests/unit/test_input_endpoint.gd`) pins the remaining config domains
+(width/player/neutral/roster/FPS/prediction/delay/queue/desync/format edges),
+the direct `FortressInputEndpointTypes.valid_options` table for all five
+1-4096 queue bounds plus input-frame and buffer edges, configure wiring for the
+outbox/event/transition bounds, the exact retained-budget boundaries 135/134 and
+81/80, handshake-refusal propagation (`min_compat_version`, feature mask, zero
+session/connection), max-field preservation, and refusal atomicity. The packet-cap
+geometry (`185/186`, the 44/1048576 validity edges and the 127-byte minimum) and
+the 175/174 send minimum remain with `datagram_budget_accounting` and
+`input_send_retransmission`; the public API cannot distinguish which refusal gate
+fired, so this case claims the conjunction rather than an order. The local fences
+replace the pinned zero-input/64 MiB frame checks: the maximum local row is
+`7 * 65536 = 448 KiB`, so the pinned 64 MiB rejection has no local runtime path,
+while the 1 MiB packet cap and the 16 MiB retained budget are enforced.
+
+Focused evidence on both pins at seed 1701: `identity_preflight` passed 108 assertions and `construction_geometry` passed 187 assertions per fresh process, with two fresh processes per invocation and two invocations per pin, 0 failures; the full `test_handshake.gd` suite passed 2432 assertions and the full `test_input_endpoint.gd` suite passed 2273 assertions per fresh process on both pins. Thirty targeted production mutants failed named assertions (`TOTAL 30 SURVIVED/0`), with seven argued equivalences and two validator-defense aborts recorded separately. The
+complete suites and the gate evidence are recorded in the session report. The new
+ledger scope is intentional-divergence/divergent and adds no supported identity,
+so the ledger-derived supported count remains 84/84. The audit also found one
+latent unchecked-result gap: `handshake.gd:35` and `input_endpoint.gd:73` ignore
+the decoded `Result.code`, so a future validator regression could latch an
+endpoint with a null local message. The public validators and codec make it
+unreachable today; a probe with the neutral-cardinality validator removed
+reproduced `configure OK` followed by `begin WRONG_STATE`. It is filed as a
+follow-up because a regression test cannot reach the branch without a test-only
+production seam.
+
 ## Scoped snapshot and sync-test audit
 
 The ledger binds dense snapshot retention, owned state and orderly rewind to

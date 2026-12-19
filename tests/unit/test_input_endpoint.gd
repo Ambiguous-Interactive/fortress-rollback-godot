@@ -122,6 +122,7 @@ func cases() -> PackedStringArray:
 			"floor_round_admission",
 			"checksum_report_retention",
 			"datagram_budget_accounting",
+			"construction_geometry",
 		]
 	)
 
@@ -164,6 +165,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_checksum_report_retention(context)
 		"datagram_budget_accounting":
 			_datagram_budget_accounting(context)
+		"construction_geometry":
+			_construction_geometry(context)
 	context.finish()
 
 
@@ -4182,3 +4185,274 @@ func _datagram_bounds_checks(context: RefCounted) -> void:
 	for row: Array in advertised_cases:
 		advertised.max_packet_bytes = row[0]
 		context.equal(Codec.encode(advertised, _limits(2)).code, row[1], "advertised sync cap %d boundary" % row[0])
+
+
+func _byte_pattern(width: int, index: int, value: int = 1) -> PackedByteArray:
+	var bytes: PackedByteArray = PackedByteArray()
+	bytes.resize(width)
+	if index >= 0 and index < width:
+		bytes[index] = value
+	return bytes
+
+
+func _geometry_roster(local_slots: int, remote_slots: int) -> Array[PackedByteArray]:
+	var roster: Array[PackedByteArray] = []
+	for slot: int in range(local_slots):
+		roster.append(_id(1))
+	for slot: int in range(remote_slots):
+		roster.append(_id(2))
+	return roster
+
+
+func _geometry_local(roster: Array[PackedByteArray], width: int = 1, sender: int = 1) -> T.Message:
+	var local: T.Message = _local(sender, roster)
+	local.config.input_width = width
+	var neutral: PackedByteArray = PackedByteArray()
+	neutral.resize(width)
+	local.config.neutral_input = neutral
+	return local
+
+
+func _geometry_width(width: int) -> T.Message:
+	return _geometry_local(_geometry_roster(1, 1), width)
+
+
+func _geometry_config(changes: Dictionary) -> T.Message:
+	var local: T.Message = _geometry_local(_geometry_roster(1, 1))
+	for field: String in changes:
+		local.config.set(field, changes[field])
+	return local
+
+
+func _geometry_handshake(cap: int = 65536) -> H.Options:
+	var options: H.Options = H.Options.new()
+	options.max_packet_bytes = cap
+	return options
+
+
+func _geometry_options(pending: int = 128, received: int = 128, buffer: int = 16777216) -> I.Options:
+	var options: I.Options = I.Options.new()
+	options.max_pending_frames = pending
+	options.max_received_frames = received
+	options.max_buffer_bytes = buffer
+	return options
+
+
+func _geometry_option(field: String, value: int) -> I.Options:
+	var options: I.Options = I.Options.new()
+	options.set(field, value)
+	return options
+
+
+func _assert_geometry_refused(
+	context: RefCounted,
+	local: T.Message,
+	handshake_options: H.Options,
+	options: I.Options,
+	label: String,
+	remote: PackedByteArray = PackedByteArray([2, 0, 0, 0, 0, 0, 0, 0]),
+) -> void:
+	var sink: Sink = Sink.new()
+	var endpoint: E = E.new()
+	var code: int = endpoint.configure(local, remote, handshake_options, options, sink.accept)
+	context.equal(code, I.Code.INVALID_ARGUMENT, label)
+	if code != I.Code.INVALID_ARGUMENT:
+		return
+	context.equal(endpoint.status(), { }, label + " leaves no state")
+	context.equal(endpoint.configure(_local(), _id(2), H.Options.new(), I.Options.new(), sink.accept), I.Code.OK, label + " does not latch")
+
+
+func _assert_geometry_accepted(context: RefCounted, local: T.Message, handshake_options: H.Options, options: I.Options, label: String) -> void:
+	var sink: Sink = Sink.new()
+	var endpoint: E = E.new()
+	context.equal(endpoint.configure(local, _id(2), handshake_options, options, sink.accept), I.Code.OK, label)
+	context.equal(endpoint.status().get("state", "missing"), "initializing", label + " publishes initialization")
+
+
+# Value: protects=endpoint construction domains, option validator edges and retained geometry;
+# fails_when=out-of-domain config, a bad option edge, a too-small retained budget, or a handshake-identity
+# refusal publishes an endpoint, or accepted max fields are not preserved; why_new=capacity owns two
+# individual configure bound rows and datagram_budget_accounting owns the packet-cap 185/186 and
+# 43/44/1048576/1048577 edges, so this case claims the remaining domains, validator table, retained
+# boundaries and handshake-result propagation; seam=none
+# Pinned-only contract, cited in docs rather than asserted locally: src/network/protocol/mod.rs:823-837 rejects
+# a zero-byte serialized default input (InputSerializedSizeZero) and :839-859 rejects a frame above
+# rle.rs:56 DEFAULT_MAX_DECODED_LEN (64 MiB) with checked_mul; :861-869 runs both and :908 calls it from new.
+# Local configure instead validates ProtocolTypes.Config domains and proves the retained rows fit; a zero-byte
+# default cannot construct because input_width >= 1 and neutral_input.size() == input_width. The local 64 MiB
+# frame ceiling is unreachable (maximum 7 x 65536 = 448 KiB), so the 1 MiB packet cap and 16 MiB retained
+# budget are the enforced fences. The packet-cap geometry and the 175/174 minimum stay with their scopes;
+# the public API cannot distinguish which refusal gate fired, so this case claims the conjunction, not order.
+func _construction_geometry(context: RefCounted) -> void:
+	var h: H.Options = H.Options.new()
+	var i: I.Options = I.Options.new()
+	var base: E = E.new()
+	var base_sink: Sink = Sink.new()
+	context.equal(base.configure(_geometry_local(_geometry_roster(1, 1)), _id(2), h, i, base_sink.accept), I.Code.OK, "base two-player geometry")
+	context.equal(base.status().get("state", "missing"), "initializing", "base geometry publishes initialization")
+	var short_neutral: T.Message = _geometry_local(_geometry_roster(1, 1), 2)
+	short_neutral.config.neutral_input = PackedByteArray([0])
+	var long_neutral: T.Message = _geometry_local(_geometry_roster(1, 1), 2)
+	long_neutral.config.neutral_input = PackedByteArray([0, 0, 0])
+	var short_roster: T.Message = _geometry_local(_geometry_roster(1, 2))
+	short_roster.config.player_count = 2
+	var long_roster: T.Message = _geometry_local(_geometry_roster(1, 1))
+	long_roster.config.player_count = 3
+	var refusals: Array = [
+		["input width zero", _geometry_width(0)],
+		["input width 65537", _geometry_width(65537)],
+		["player count 1", _geometry_local([_id(1)])],
+		["player count 9", _geometry_local(_geometry_roster(1, 8))],
+		["neutral input short", short_neutral],
+		["neutral input long", long_neutral],
+		["roster short", short_roster],
+		["roster long", long_roster],
+		["fps zero", _geometry_config({ "fps": 0 })],
+		["fps above u32", _geometry_config({ "fps": 4294967296 })],
+		["prediction negative", _geometry_config({ "max_prediction": -1 })],
+		["prediction 129", _geometry_config({ "max_prediction": 129 })],
+		["delay negative", _geometry_config({ "input_delay": -1 })],
+		["delay 65535", _geometry_config({ "queue_capacity": 65536, "max_prediction": 0, "input_delay": 65535 })],
+		["delay above effective budget", _geometry_config({ "queue_capacity": 65536, "max_prediction": 0, "input_delay": 32768 })],
+		["queue one", _geometry_config({ "queue_capacity": 1, "max_prediction": 0 })],
+		["queue 65537", _geometry_config({ "queue_capacity": 65537 })],
+		["queue two with default prediction", _geometry_config({ "queue_capacity": 2 })],
+		["desync negative", _geometry_config({ "desync_interval": -1 })],
+		["desync above u32", _geometry_config({ "desync_interval": 4294967296 })],
+		["input format zero", _geometry_config({ "input_format": 0 })],
+		["snapshot format zero", _geometry_config({ "snapshot_format": 0 })],
+		["checksum algorithm zero", _geometry_config({ "checksum_algorithm": 0 })],
+		["input format above u32", _geometry_config({ "input_format": 4294967296 })],
+	]
+	for row: Array in refusals:
+		_assert_geometry_refused(context, row[1], h, i, row[0])
+	var accepts: Array = [
+		["fps one", _geometry_config({ "fps": 1 })],
+		["fps u32 max", _geometry_config({ "fps": 4294967295 })],
+		["prediction zero with queue two", _geometry_config({ "max_prediction": 0, "queue_capacity": 2 })],
+		["prediction 128", _geometry_config({ "max_prediction": 128, "queue_capacity": 65536 })],
+		["queue 65536", _geometry_config({ "queue_capacity": 65536 })],
+		["input format u32 max", _geometry_config({ "input_format": 4294967295 })],
+		["snapshot format u32 max", _geometry_config({ "snapshot_format": 4294967295 })],
+		["checksum algorithm u32 max", _geometry_config({ "checksum_algorithm": 4294967295 })],
+		["desync u32 max", _geometry_config({ "desync_interval": 4294967295 })],
+		["delay at effective budget", _geometry_config({ "queue_capacity": 65536, "max_prediction": 0, "input_delay": 32767 })],
+	]
+	for row: Array in accepts:
+		_assert_geometry_accepted(context, row[1], h, i, row[0])
+	var option_edges: Array = [
+		["retry_interval_us", -1, false],
+		["retry_interval_us", 0, true],
+		["max_input_frames", 0, false],
+		["max_input_frames", 1, true],
+		["max_input_frames", 128, true],
+		["max_input_frames", 129, false],
+		["max_pending_frames", 0, false],
+		["max_pending_frames", 1, true],
+		["max_pending_frames", 4096, true],
+		["max_pending_frames", 4097, false],
+		["max_received_frames", 0, false],
+		["max_received_frames", 1, true],
+		["max_received_frames", 4096, true],
+		["max_received_frames", 4097, false],
+		["max_outbox", 0, false],
+		["max_outbox", 1, true],
+		["max_outbox", 4096, true],
+		["max_outbox", 4097, false],
+		["max_events", 0, false],
+		["max_events", 1, true],
+		["max_events", 4096, true],
+		["max_events", 4097, false],
+		["max_transitions", 0, false],
+		["max_transitions", 1, true],
+		["max_transitions", 4096, true],
+		["max_transitions", 4097, false],
+		["max_buffer_bytes", 0, false],
+		["max_buffer_bytes", 1, true],
+		["max_buffer_bytes", 16777216, true],
+		["max_buffer_bytes", 16777217, false],
+	]
+	for row: Array in option_edges:
+		var options: I.Options = I.Options.new()
+		options.set(row[0], row[1])
+		context.equal(I.valid_options(options), row[2], "%s %d validity" % [row[0], row[1]])
+	for field: String in ["max_outbox", "max_events", "max_transitions"]:
+		_assert_geometry_refused(context, _geometry_local(_geometry_roster(1, 1)), h, _geometry_option(field, 0), field + " zero configure")
+		_assert_geometry_accepted(context, _geometry_local(_geometry_roster(1, 1)), h, _geometry_option(field, 1), field + " one configure")
+	var heavy: T.Message = _geometry_local(_geometry_roster(7, 1), 9)
+	var light: T.Message = _geometry_local(_geometry_roster(1, 7), 9)
+	_assert_geometry_refused(context, heavy, h, _geometry_options(1, 1, 134), "seven-local retained 134")
+	_assert_geometry_accepted(context, heavy, h, _geometry_options(1, 1, 135), "seven-local retained 135")
+	_assert_geometry_refused(context, light, h, _geometry_options(1, 1, 80), "one-local retained 80")
+	_assert_geometry_accepted(context, light, h, _geometry_options(1, 1, 81), "one-local retained 81")
+	var compat: T.Message = _geometry_local(_geometry_roster(1, 1))
+	compat.min_compat_version = 2
+	var feature: T.Message = _geometry_local(_geometry_roster(1, 1))
+	feature.features = 4
+	var zero_session: T.Message = _geometry_local(_geometry_roster(1, 1))
+	zero_session.session_id = _byte_pattern(16, -1)
+	var zero_connection: T.Message = _geometry_local(_geometry_roster(1, 1))
+	zero_connection.connection_id = _byte_pattern(8, -1)
+	for row: Array in [
+		["handshake compatibility refusal", compat],
+		["handshake feature refusal", feature],
+		["handshake session refusal", zero_session],
+		["handshake connection refusal", zero_connection],
+	]:
+		_assert_geometry_refused(context, row[1], h, i, row[0])
+	var wide: E = E.new()
+	var wide_sink: Sink = Sink.new()
+	context.equal(wide.configure(_geometry_width(65536), _id(2), _geometry_handshake(65662), _geometry_options(1, 1), wide_sink.accept), I.Code.OK, "input width 65536")
+	context.equal(wide.begin(0, _id(1, 16)), I.Code.OK, "maximum width begins")
+	var wide_out: Array[PackedByteArray] = wide.drain_outbox()
+	context.equal(wide_out.size(), 1, "maximum width sends one request")
+	if wide_out.size() == 1:
+		context.equal(wide_out[0].size(), 65662, "maximum width request exact size")
+		var wide_limits: T.Limits = T.Limits.new()
+		wide_limits.player_count = 2
+		wide_limits.input_width = 65536
+		wide_limits.max_packet_bytes = 65662
+		var wide_result: T.Result = Codec.decode(wide_out[0], wide_limits)
+		context.equal(wide_result.code, T.Code.OK, "maximum width decodes")
+		if wide_result.code == T.Code.OK:
+			context.equal(wide_result.message.config.input_width, 65536, "maximum width preserved")
+			context.equal(wide_result.message.config.neutral_input.size(), 65536, "maximum neutral preserved")
+	var maxed: T.Message = _geometry_config(
+		{
+			"fps": 4294967295,
+			"input_format": 4294967295,
+			"snapshot_format": 4294967295,
+			"checksum_algorithm": 4294967295,
+			"desync_interval": 4294967295,
+			"queue_capacity": 65536,
+			"max_prediction": 0,
+			"input_delay": 32767,
+		}
+	)
+	var maxed_endpoint: E = E.new()
+	var maxed_sink: Sink = Sink.new()
+	context.equal(maxed_endpoint.configure(maxed, _id(2), h, _geometry_options(1, 1), maxed_sink.accept), I.Code.OK, "maximum config fields configure")
+	context.equal(maxed_endpoint.begin(0, _id(1, 16)), I.Code.OK, "maximum config fields begin")
+	var maxed_out: Array[PackedByteArray] = maxed_endpoint.drain_outbox()
+	context.equal(maxed_out.size(), 1, "maximum config fields send one request")
+	if maxed_out.size() == 1:
+		var maxed_result: T.Result = Codec.decode(maxed_out[0], _limits(2))
+		context.equal(maxed_result.code, T.Code.OK, "maximum config fields decode")
+		if maxed_result.code == T.Code.OK:
+			context.equal(maxed_result.message.config.fps, 4294967295, "maximum fps preserved")
+			context.equal(maxed_result.message.config.input_format, 4294967295, "maximum input format preserved")
+			context.equal(maxed_result.message.config.snapshot_format, 4294967295, "maximum snapshot format preserved")
+			context.equal(maxed_result.message.config.checksum_algorithm, 4294967295, "maximum checksum algorithm preserved")
+			context.equal(maxed_result.message.config.desync_interval, 4294967295, "maximum desync preserved")
+			context.equal(maxed_result.message.config.queue_capacity, 65536, "maximum queue preserved")
+			context.equal(maxed_result.message.config.max_prediction, 0, "minimum prediction preserved")
+			context.equal(maxed_result.message.config.input_delay, 32767, "maximum delay preserved")
+	var sink: Sink = Sink.new()
+	var endpoint: E = E.new()
+	context.equal(endpoint.configure(_geometry_width(0), _id(2), h, i, sink.accept), I.Code.INVALID_ARGUMENT, "refusal precedes recovery")
+	context.equal(endpoint.status(), { }, "refusal publishes nothing")
+	context.equal(sink.calls, 0, "refusal never calls the sink")
+	context.equal(endpoint.configure(_geometry_local(_geometry_roster(1, 1)), _id(2), h, i, sink.accept), I.Code.OK, "corrected geometry configures")
+	context.equal(endpoint.begin(0, _id(1, 16)), I.Code.OK, "corrected geometry begins")
+	context.equal(endpoint.drain_outbox().size(), 1, "corrected geometry publishes one request")
+	context.equal(sink.calls, 0, "construction never calls the sink")
