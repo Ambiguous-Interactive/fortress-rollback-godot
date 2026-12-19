@@ -82,6 +82,11 @@ func configure_expert(config: Variant, local: Variant, handshake_options: Varian
 	return _configure(config, local, null, handshake_options, input_options, lifecycle_options, true)
 
 
+## The one local round-trip step; configure latches state only when it succeeds.
+func _decode_local(encoded: T.Result, limits: T.Limits) -> T.Result:
+	return Codec.decode_encoded(encoded, limits)
+
+
 func _configure(config: Variant, local: Variant, game: Variant, handshake_options: Variant, input_options: Variant, lifecycle_options: Variant, expert: bool) -> int:
 	if _has_mutation_guard():
 		return I.Code.BUSY
@@ -127,10 +132,10 @@ func _configure(config: Variant, local: Variant, game: Variant, handshake_option
 		limits.player_count = profile.player_count
 		limits.input_width = profile.input_width
 		limits.max_packet_bytes = handshake_options.max_packet_bytes
-		var encoded: T.Result = Codec.encode(local, limits)
-		if encoded.code != T.Code.OK:
+		var decoded: T.Result = _decode_local(Codec.encode(local, limits), limits)
+		if decoded.code != T.Code.OK:
 			return I.Code.INVALID_ARGUMENT
-		agreed_local = Codec.decode(encoded.bytes, limits).message
+		agreed_local = decoded.message
 		agreed_local.features = T.FEATURE_HISTORY_DROP
 	var core_config: Config = config.owned_copy()
 	core_config.capture_confirmed_snapshots = controls.enabled and config.checksums_enabled and profile.desync_interval > 0

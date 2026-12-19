@@ -65,12 +65,16 @@ func configure(local: Variant, remote_sender: Variant, handshake_options: Varian
 	var code: int = handshake.configure(local, remote_sender, handshake_options)
 	if code != I.Code.OK:
 		return code
-	_limits = T.Limits.new()
-	_limits.max_packet_bytes = handshake_options.max_packet_bytes
-	_limits.max_input_frames = I.MAX_INPUT_FRAMES
-	_limits.player_count = local.config.player_count
-	_limits.input_width = local.config.input_width
-	_local = Codec.decode(Codec.encode(local, _limits).bytes, _limits).message
+	var limits: T.Limits = T.Limits.new()
+	limits.max_packet_bytes = handshake_options.max_packet_bytes
+	limits.max_input_frames = I.MAX_INPUT_FRAMES
+	limits.player_count = local.config.player_count
+	limits.input_width = local.config.input_width
+	var decoded: T.Result = _decode_local(Codec.encode(local, limits), limits)
+	if decoded.code != T.Code.OK:
+		return I.Code.INVALID_ARGUMENT
+	_limits = limits
+	_local = decoded.message
 	_remote = remote_sender.duplicate()
 	_local_players = local_players
 	_remote_players = remote_players
@@ -104,6 +108,11 @@ func configure(local: Variant, remote_sender: Variant, handshake_options: Varian
 	if _lifecycle != null:
 		_state.merge(Lifecycle.initial(_lifecycle))
 	return I.Code.OK
+
+
+## The one local round-trip step; configure latches state only when it succeeds.
+func _decode_local(encoded: T.Result, limits: T.Limits) -> T.Result:
+	return Codec.decode_encoded(encoded, limits)
 
 
 func begin(now_us: Variant, token: Variant) -> int:

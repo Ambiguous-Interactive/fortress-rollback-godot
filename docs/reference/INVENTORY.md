@@ -245,14 +245,22 @@ while the 1 MiB packet cap and the 16 MiB retained budget are enforced.
 Focused evidence on both pins at seed 1701: `identity_preflight` passed 108 assertions and `construction_geometry` passed 187 assertions per fresh process, with two fresh processes per invocation and two invocations per pin, 0 failures; the full `test_handshake.gd` suite passed 2432 assertions and the full `test_input_endpoint.gd` suite passed 2273 assertions per fresh process on both pins. Thirty targeted production mutants failed named assertions (`TOTAL 30 SURVIVED/0`), with seven argued equivalences and two validator-defense aborts recorded separately. The
 complete suites and the gate evidence are recorded in the session report. The new
 ledger scope is intentional-divergence/divergent and adds no supported identity,
-so the ledger-derived supported count remains 84/84. The audit also found one
-latent unchecked-result gap: `handshake.gd:35` and `input_endpoint.gd:73` ignore
-the decoded `Result.code`, so a future validator regression could latch an
-endpoint with a null local message. The public validators and codec make it
-unreachable today; a probe with the neutral-cardinality validator removed
-reproduced `configure OK` followed by `begin WRONG_STATE`. It is filed as a
-follow-up because a regression test cannot reach the branch without a test-only
-production seam.
+so the ledger-derived supported count remains 84/84. The audit's latent unchecked-result gap was fixed as #787.
+`FortressProtocolCodec.decode_encoded` propagates a failed encode and returns the
+decode failure, so no caller can latch an empty or non-canonical result. All three
+configure paths now route the local round trip through one protected
+`_decode_local` step and return `INVALID_ARGUMENT` before any state:
+`FortressHandshake.configure`, `FortressInputEndpoint.configure` and
+`FortressPeerSession._configure` (the history-drop path). The endpoint builds its
+limits locally and latches `_limits`, `_local` and `_handshake` only after the
+gate succeeds, so a refusal leaves the instance reconfigure-able.
+`test_protocol_codec.gd::decode_gate` pins the gate's accepted canonical round trip,
+the propagated encode code, and truncated/empty/magic/body-length refusals.
+`test_handshake.gd::decode_preflight`, `test_input_endpoint.gd::decode_preflight`
+and `test_peer_session.gd::decode_preflight` each use a fail-once subclass that
+overrides only `_decode_local`, so the real public `configure` path proves the
+`INVALID_ARGUMENT` refusal, the empty status and the successful second configure.
+No production test hook was added.
 
 ## Scoped snapshot and sync-test audit
 

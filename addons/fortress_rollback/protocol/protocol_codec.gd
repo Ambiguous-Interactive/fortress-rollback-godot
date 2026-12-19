@@ -76,6 +76,14 @@ static func decode(packet: Variant, limits: Variant) -> T.Result:
 	return result
 
 
+## Decode the bytes a caller just encoded. A failed encode has no canonical
+## bytes, so its code is returned instead of decoding an empty array.
+static func decode_encoded(encoded: T.Result, limits: T.Limits) -> T.Result:
+	if encoded.code != T.Code.OK:
+		return encoded
+	return decode(encoded.bytes, limits)
+
+
 static func encode_config(config: Variant, limits: Variant) -> T.Result:
 	if not config is T.Config or not limits is T.Limits:
 		return T.Result.new(T.Code.INVALID_TYPE)

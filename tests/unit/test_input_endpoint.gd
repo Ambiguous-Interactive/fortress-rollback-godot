@@ -65,6 +65,18 @@ class Sink:
 		return 0
 
 
+class FailingDecodeEndpoint:
+	extends E
+	var remaining_failures: int = 0
+
+
+	func _decode_local(encoded: T.Result, limits: T.Limits) -> T.Result:
+		if remaining_failures > 0:
+			remaining_failures -= 1
+			return T.Result.new(T.Code.INVALID_PACKET)
+		return super._decode_local(encoded, limits)
+
+
 class ChecksumStatus:
 	extends RefCounted
 	var current_frame: int = 0
@@ -123,6 +135,7 @@ func cases() -> PackedStringArray:
 			"checksum_report_retention",
 			"datagram_budget_accounting",
 			"construction_geometry",
+			"decode_preflight",
 		]
 	)
 
@@ -167,6 +180,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_datagram_budget_accounting(context)
 		"construction_geometry":
 			_construction_geometry(context)
+		"decode_preflight":
+			_decode_preflight(context)
 	context.finish()
 
 
@@ -4456,3 +4471,22 @@ func _construction_geometry(context: RefCounted) -> void:
 	context.equal(endpoint.begin(0, _id(1, 16)), I.Code.OK, "corrected geometry begins")
 	context.equal(endpoint.drain_outbox().size(), 1, "corrected geometry publishes one request")
 	context.equal(sink.calls, 0, "construction never calls the sink")
+
+
+# Value: protects=configure refuses a failed local round trip before latching;
+# fails_when=a failed decode returns OK, latches the handshake, or blocks recovery;
+# why_new=#787 construction audit follow-up; seam=protected _decode_local override
+func _decode_preflight(context: RefCounted) -> void:
+	var endpoint: FailingDecodeEndpoint = FailingDecodeEndpoint.new()
+	var sink: Sink = Sink.new()
+	var local: T.Message = _local()
+	var handshake_options: H.Options = H.Options.new()
+	var options: I.Options = I.Options.new()
+	endpoint.remaining_failures = 1
+	context.equal(endpoint.configure(local, _id(2), handshake_options, options, sink.accept), I.Code.INVALID_ARGUMENT, "failed local decode refuses configure")
+	context.equal(endpoint.status(), { }, "failed local decode latches no state")
+	context.equal(endpoint.configure(local, _id(2), handshake_options, options, sink.accept), I.Code.OK, "refused configure is reconfigure-able")
+	context.equal(endpoint.status().get("state", "missing"), "initializing", "reconfigure latches initialization")
+	context.equal(endpoint.begin(0, _id(1, 16)), I.Code.OK, "reconfigured endpoint begins")
+	context.equal(endpoint.drain_outbox().size(), 1, "reconfigured endpoint publishes one request")
+	context.equal(sink.calls, 0, "configure never calls the sink")

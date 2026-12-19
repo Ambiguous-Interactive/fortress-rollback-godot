@@ -37,6 +37,7 @@ func cases() -> PackedStringArray:
 			"confirmed_input_lookup",
 			"synchronization_events",
 			"synchronization_timeout",
+			"decode_preflight",
 		]
 	)
 
@@ -82,6 +83,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_synchronization_events(context)
 		"synchronization_timeout":
 			_synchronization_timeout(context)
+		"decode_preflight":
+			_decode_preflight(context)
 	context.finish()
 
 
@@ -534,6 +537,18 @@ func _reentry(context: RefCounted) -> void:
 		context.equal(peer.status().current_frame, 1, "outer step finishes once")
 
 
+class FailingDecodePeer:
+	extends Peer
+	var remaining_failures: int = 0
+
+
+	func _decode_local(encoded: T.Result, limits: T.Limits) -> T.Result:
+		if remaining_failures > 0:
+			remaining_failures -= 1
+			return T.Result.new(T.Code.INVALID_PACKET)
+		return super._decode_local(encoded, limits)
+
+
 class ReentryGame:
 	extends Game
 	var peer: WeakRef
@@ -959,3 +974,38 @@ func _scheduled_inputs(context: RefCounted) -> void:
 		for player: int in [0, 1]:
 			context.equal(peer.scheduled_local_input(player).code, Types.Code.MISSING_LOCAL_INPUT, "successful retry releases every local slot")
 			context.equal(retained[player].bytes[0], _sample(player, frame)[0] ^ 255, "owned result survives recovery and advance")
+
+
+# Value: protects=peer configure refuses a failed local round trip before latching;
+# fails_when=a failed decode returns OK or leaves the session configured-but-unusable;
+# why_new=#787 construction audit follow-up; seam=protected _decode_local override
+func _decode_preflight(context: RefCounted) -> void:
+	var config: Config = Config.new()
+	config.player_count = 2
+	config.local_players = PackedInt32Array([0])
+	config.input_width = 4
+	config.neutral_input = PackedByteArray([0, 0, 0, 0])
+	config.max_prediction_frames = 8
+	config.history_slots = 9
+	config.check_distance = 0
+	config.sync_test = false
+	config.max_snapshot_bytes = 20
+	config.storage_budget_bytes = 1048576
+	var local: T.Message = T.Message.new()
+	local.kind = T.Kind.SYNC_REQUEST
+	local.sender_id = _id(0)
+	local.connection_id = _id(20)
+	local.session_id = _id(90, 16)
+	local.config.input_width = 4
+	local.config.neutral_input = PackedByteArray([0, 0, 0, 0])
+	local.config.roster = [_id(0), _id(1)]
+	var handshake: H.Options = H.Options.new()
+	handshake.roundtrips = 1
+	var input: I.Options = I.Options.new()
+	var controls: L.Options = L.Options.new()
+	controls.enabled = true
+	controls.disconnect_behavior = L.Disconnect.CONTINUE
+	var peer: FailingDecodePeer = FailingDecodePeer.new()
+	peer.remaining_failures = 1
+	context.equal(peer.configure(config, local, Game.new(2), handshake, input, controls), I.Code.INVALID_ARGUMENT, "failed local decode refuses configure")
+	context.equal(peer.configure(config, local, Game.new(2), handshake, input, controls), I.Code.OK, "refused configure is reconfigure-able")

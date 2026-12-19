@@ -13,7 +13,7 @@ Preload `protocol/input_endpoint.gd`, `input_endpoint_types.gd`,
 
 | Operation | Contract |
 | --- | --- |
-| `configure(local, remote_sender, handshake_options, options, accept_input, lifecycle_options = null)` | One-shot configuration; optional lifecycle controls. |
+| `configure(local, remote_sender, handshake_options, options, accept_input, lifecycle_options = null)` | One-shot configuration; optional lifecycle controls. A local message that fails the canonical encode/decode round trip returns `INVALID_ARGUMENT` before latching the handshake or limits, and the same instance may then configure again. |
 | `begin(now_us, token)` | Start the composed handshake. |
 | `poll(now_us, next_token = null, statuses = [], status_nudge = false)` | Drive synchronization or strict running retry; optional full roster statuses and boolean idle-carrier policy. |
 | `receive(packet, attributed_sender, now_us, next_token = null)` | Decode and validate the actual packet before retaining new inputs. |
