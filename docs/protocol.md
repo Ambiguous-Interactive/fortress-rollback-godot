@@ -327,7 +327,7 @@ bincode packets to a different decoder.
 | `decode_message_allows_null_connection_status_and_floor_frames` | Nullable fields preserve -1 |
 | `decode_message_accepts_maximum_frame_for_all_d12_fields` | Signed-i32 maximum frame is preserved |
 | `decode_message_rejects_trailing_bytes` | Envelope/body must consume exactly the packet |
-| `decode_message_recognizes_disabled_hot_join_discriminants` | Deferred hot-join kinds are rejected without a hot-join decoder |
+| `decode_message_recognizes_disabled_hot_join_discriminants` | Pinned hot-join discriminants have no local equivalents; local 10..12 are floor/drop and kinds outside 1..12 are rejected |
 | `classify_wire_bytes_uses_stable_reject_precedence` | Local decode returns exact typed codes instead of a diagnostic classifier |
 | `decode_message_rejects_vec_length_that_exceeds_packet_bytes` | Every variable count is checked against remaining bytes and configured bounds before copying elements or allocating |
 | `frame_decoder_accepts_every_single_split_of_prefix_and_payload` | Not applicable: datagrams have no stream length prefix or frame reassembly |
@@ -335,12 +335,14 @@ bincode packets to a different decoder.
 | `every_protocol_v6_variant_has_immutable_exact_bytes` | All 23 pinned v6 packets are refused and never reach endpoint state |
 
 Godot never accepts a pinned v6 packet. [The pinned v6 fixture](../tests/fixtures/protocol/pinned_v6.json)
-copies all 23 exact byte arrays with the source revision and digest, and
-`bounded_wire_admission` refuses each one at the local header boundary (minimum length or
-magic), then at the local version when the magic is substituted, and leaves endpoint status, outbox,
-events and transitions unchanged. The same case pins the exact local error
-taxonomy, every variable-length count fence, nullable and maximum frame domains,
-canonical re-encode and hostile packet-size boundaries. The pinned stream
+copies all 23 exact byte arrays with the source revision, source digest and a canonical content
+digest. `scripts/reference/test_pinned_v6_fixture.py` verifies that digest and, when the pinned
+source is present, compares every byte to `wire_golden_v6.rs`. `bounded_wire_admission` returns
+`INVALID_PACKET` for each raw packet at the local minimum-header or magic check (the source checks
+those before body decode at `protocol_codec.gd:49-55,71`), then at the local version when the magic
+is substituted, and leaves endpoint status, outbox, events and transitions unchanged. The same case
+pins the decode error taxonomy and the encode invalid-message/OK paths, every variable-length count
+fence, nullable and maximum frame domains, canonical re-encode and hostile packet-size boundaries. The pinned stream
 `FrameDecoder` and its 64 MiB stream cap, and the serde recursion-depth fence,
 have no local runtime path because the Godot transport is datagram-oriented and
 its state is opaque caller-owned bytes. The diagnostic classifier likewise has

@@ -4,7 +4,9 @@
     "source_root": ".cache/reference/fortress-rollback-25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
     "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d",
     "sha256": "7e1b97f26bfc25cd6293813ccbe936fbd6bad5dcdfdd17d1f667905961e324e9",
-    "extraction": "Parsed the 23 const &[u8] arrays verbatim as lowercase hex, split into 32-byte chunks; no byte changes."
+    "extraction": "Parsed the 23 const &[u8] arrays verbatim as lowercase hex, split into 32-byte chunks; no byte changes.",
+    "content_sha256": "fb9fbd051bda58ee745c9ea68804cd6a7dfbcd7c5136833fba5edb6ebc00b1ce",
+    "content_recipe": "sha256 over sorted packet keys, each as key, newline, decimal length, newline, lowercase hex bytes, newline"
   },
   "packets": {
     "sync_request": [

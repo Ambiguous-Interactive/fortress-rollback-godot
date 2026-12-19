@@ -531,8 +531,9 @@ best-effort legacy suspicion, bad sentinel, unsupported version, unknown flags o
 malformed, and has no accepted outcome; the stable precedence is pinned by
 `2509-2549`. The source comment says valid v2 bytes fall through to malformed, but a v2
 fixture packet with a nonzero legacy tail reaches the version branch as
-unsupported version; the pinned test covers only legacy, bad sentinel, a later
-version, flags and a valid v6 keepalive, not v2.
+unsupported version; the pinned test covers legacy, bad sentinel, a later
+version, flags, a one-byte packet, a sentinel-collision legacy packet and a valid
+v6 keepalive, not v2.
 
 | Pinned boundary | Citation | Godot witness and divergence |
 | --- | --- | --- |
@@ -542,9 +543,9 @@ version, flags and a valid v6 keepalive, not v2.
 | Snapshot vectors | State bytes 1, bridge inputs 1, bridge statuses 7, certified dropped 2, basis events 8 with a 64-event hard cap; canonical sorted unique basis with non-null nonnegative floors and slot <= u16 (`1067-1233`; `messages.rs:345,358-394`) | Snapshot and hot-join kinds are deferred and rejected by the local fixed-roster codec, so this remains a source-observed exclusion rather than a local field parser |
 | Frame domain | `read_frame` accepts every nonnegative i32 through `i32::MAX`, plus only `Frame::NULL` (-1) for a nullable field (`605-618`); status, floor, drop and basis-floor fields are nullable, checksum and basis-event floors are not (`660-668`, `823-844`, `966-1029`, `1811-1815`, `1166`, `1187-1192`, `1755-1759`) | Local `frame` matches the same domain (`protocol_validation.gd:7-8`), but the codec enforces roster/cardinality at decode time; pinned `Input.start_frame`/`ack_frame` are raw `read_i32` with no decode sign check (`772-821`), so local non-null start is stricter |
 | Boolean and scalar widths | Booleans only 0/1 (`624-634`); fixed little-endian u16/u32/u64/i16/i32/u128 reads (`579-624`); hot-join handles/counts are bounded to u16 (`649-658`) | Local `protocol_reader.gd` is little-endian fixed width and rejects short reads; `protocol_validation.gd:11-50` bounds every configured scalar |
-| Stream frame decoder | Four-byte little-endian prefix, nonzero, `1..=DEFAULT_MAX_FRAME_LEN` (64 MiB), reserve before copy, partial prefix/payload buffering, one message per push, exact consumed, poison until reset, `finish` partials, `buffered_len` (`546`, `1290-1588`; tests `2183-2367`) | Not applicable: the local transport is datagram-oriented and carries its own body-length word in the 44-byte header, so no stream reassembly or prefix poisoning path exists |
+| Stream frame decoder | Four-byte little-endian prefix, nonzero, `1..=DEFAULT_MAX_FRAME_LEN` (64 MiB), reserve before copy, partial prefix/payload buffering, one message per push, exact consumed, poison until reset, `finish` partials, `buffered_len` (`546`, `1380-1588`; tests `2183-2367`) | Not applicable: the local transport is datagram-oriented and carries its own body-length word in the 44-byte header, so no stream reassembly or prefix poisoning path exists |
 | Generic bounded decode and recursion depth | `MAX_BOUNDED_DECODE_LEN` is 64 MiB (`1893`), `decode_bounded` applies the byte cap and depth seed (`1937-1972`), over-cap input is rejected before decode (`2016-2026`); `MAX_DECODE_DEPTH` is 128 (`codec_depth.rs:55`), the wrapper increments per container (`233-310`, `390-435`) and tests cover transparency, exact limit, map/variant recursion and copy-input hiding (`793-1021`) | Excluded: local game state is opaque caller-owned bytes and is never recursively deserialized, so a serde call-stack fence has no runtime path; the local packet cap and body geometry are the applicable byte fences |
-| Pinned v6 exact packets | 23 exact variant fixtures (`wire_golden_v6.rs:18-130`) and an immutable-byte test (`379-391`) | `tests/fixtures/protocol/pinned_v6.json` copies all 23 arrays with the source revision and digest; `bounded_wire_admission` requires every packet to be refused before body decode at the local minimum-header or magic check, then at the version with the magic substituted, and no packet to reach endpoint state |
+| Pinned v6 exact packets | 23 exact variant fixtures (`wire_golden_v6.rs:18-130`), an immutable-byte test (`379-381`) and disabled hot-join recognition (`385-391`) | `tests/fixtures/protocol/pinned_v6.json` records the source revision, source digest and canonical content digest; `scripts/reference/test_pinned_v6_fixture.py` verifies the content digest and compares every byte to the pinned source when available. `bounded_wire_admission` returns `INVALID_PACKET` for every raw packet at the local minimum-header or magic check, then at the local version with the magic substituted, and no packet reaches endpoint state |
 
 The local FRGP v3 codec is a reviewed intentional divergence. `protocol_codec.gd:8-10` fixes a
 44-byte header with magic `FRGP`, little-endian version 3, kind 1 through 12, zero reserved flags,
@@ -552,15 +553,16 @@ The local FRGP v3 codec is a reviewed intentional divergence. `protocol_codec.gd
 checks type, limits, packet cap, minimum header, magic, version, kind, flags, declared body length,
 expected identity, body validity and exact consumption, returning `INVALID_TYPE`,
 `INVALID_LIMITS`, `LIMIT_EXCEEDED`, `INVALID_PACKET`, `UNSUPPORTED_VERSION`, `UNSUPPORTED_KIND` or
-`IDENTITY_MISMATCH`; `protocol_validation.gd:62-147` owns the per-kind geometry. The endpoint maps
-any decode failure to `INVALID_PACKET` before state, outbox, events or transitions change
-(`input_endpoint.gd:162-172`). The local format is not the pinned bincode layout, does not accept
+`IDENTITY_MISMATCH`; `protocol_validation.gd:62-147` owns the per-kind geometry. A lifecycle-enabled
+endpoint maps any decode failure to `INVALID_PACKET` before state, outbox, events or
+transitions change (`input_endpoint.gd:162-172`). The local format is not the pinned bincode layout, does not accept
 a v6 packet, has no diagnostic classifier or stream framer, and deliberately validates roster and
 cardinality earlier than the pinned session layer.
 
-The new `tests/unit/test_protocol_codec.gd::bounded_wire_admission` case pins the exact
-error taxonomy, all 23 pinned v6 refusals, frame-domain boundaries, hostile variable-length
-counts, canonical re-encode, and endpoint atomicity over representative malformed packets. The
+The new `tests/unit/test_protocol_codec.gd::bounded_wire_admission` case pins the decode
+error taxonomy and encode invalid-message/OK paths, all 23 pinned v6 refusals, frame-domain
+boundaries, hostile variable-length counts, canonical re-encode, and endpoint atomicity over
+representative malformed packets. The
 older `golden`, `truncation`, `malformed`, `limits`, `types`, `ownership`, `semantics` and
 `hostile_bytes` cases remain the byte/semantic sweep and seeded mutation fuzz; they are mapped
 alongside the new case where truthful.

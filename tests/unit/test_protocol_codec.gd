@@ -391,8 +391,12 @@ func _pinned_local(packet: PackedByteArray, normalize_version: bool) -> PackedBy
 		result.resize(Codec.HEADER_BYTES)
 	for index: int in range(Codec.MAGIC.size()):
 		result[index] = Codec.MAGIC[index]
+	# Keep the pinned version for the version fence; normalize to local v3 and an
+	# out-of-range local kind for the second fence.
+	result.encode_u16(4, packet.decode_u16(4) if packet.size() >= 6 else 0)
 	if normalize_version:
 		result.encode_u16(4, Codec.VERSION)
+		result[6] = 13
 	return result
 
 
@@ -402,14 +406,21 @@ func _pinned_refusal(context: RefCounted) -> void:
 	context.equal(packets.size(), 23, "pinned v6 fixture count")
 	context.equal(fixture.provenance.revision, "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d", "pinned v6 revision")
 	context.equal(fixture.provenance.sha256, "7e1b97f26bfc25cd6293813ccbe936fbd6bad5dcdfdd17d1f667905961e324e9", "pinned v6 digest")
+	var keys: Array = packets.keys()
+	keys.sort()
+	var content: String = ""
+	for key: String in keys:
+		var raw: PackedByteArray = packets[key].hex_decode()
+		content += key + "\n" + str(raw.size()) + "\n" + raw.hex_encode() + "\n"
+	context.equal(content.sha256_text(), fixture.provenance.content_sha256, "pinned v6 content digest")
 	var limits: Types.Limits = Types.Limits.new()
 	# Pins under 44 bytes stop at the local minimum header; longer pins stop at the local magic.
 	for key: String in packets:
 		var raw: PackedByteArray = packets[key].hex_decode()
 		context.bytes_equal(raw.slice(0, 4), PackedByteArray([0xF5, 0x52, 0x06, 0x00]), 0, "pinned %s v6 header" % key)
 		context.equal(Codec.decode(raw, limits).code, Types.Code.INVALID_PACKET, "pinned %s raw header refused" % key)
-		context.equal(Codec.decode(_pinned_local(raw, false), limits).code, Types.Code.UNSUPPORTED_VERSION, "pinned %s version fence" % key)
-		context.equal(Codec.decode(_pinned_local(raw, true), limits).code, Types.Code.UNSUPPORTED_KIND, "pinned %s kind fence" % key)
+		context.equal(Codec.decode(_pinned_local(raw, false), limits).code, Types.Code.UNSUPPORTED_VERSION, "pinned %s local version fence" % key)
+		context.equal(Codec.decode(_pinned_local(raw, true), limits).code, Types.Code.UNSUPPORTED_KIND, "pinned %s local kind fence" % key)
 	var endpoint: Endpoint = _running_endpoint(context)
 	if endpoint == null:
 		return
@@ -429,6 +440,7 @@ func _envelope_taxonomy(context: RefCounted) -> void:
 	var input: PackedByteArray = _fixtures().packets["3"].hex_decode()
 	var rows: Array[Dictionary] = []
 	rows.append(_decode_row(PackedByteArray(), limits, Types.Code.INVALID_PACKET, "empty packet"))
+	rows.append(_decode_row(PackedByteArray([0xF5]), limits, Types.Code.INVALID_PACKET, "one byte"))
 	var short: PackedByteArray = PackedByteArray()
 	short.resize(Codec.HEADER_BYTES - 1)
 	rows.append(_decode_row(short, limits, Types.Code.INVALID_PACKET, "header one byte short"))
@@ -620,8 +632,10 @@ func _frame_domain(context: RefCounted) -> void:
 	rows.append(_decode_row(input, limits, Types.Code.OK, "input ack -1 accepted"))
 	rows.append(_decode_row(_mutated_packet(input, 48, PackedByteArray([254, 255, 255, 255])), limits, Types.Code.INVALID_PACKET, "input ack -2"))
 	rows.append(_decode_row(_mutated_packet(input, 59, PackedByteArray([254, 255, 255, 255])), limits, Types.Code.INVALID_PACKET, "status frame -2"))
+	rows.append(_decode_row(_mutated_packet(input, 59, PackedByteArray([0, 0, 0, 128])), limits, Types.Code.INVALID_PACKET, "status frame i32 min"))
 	rows.append(_decode_row(_mutated_packet(floor_reply, 49, PackedByteArray([254, 255, 255, 255])), limits, Types.Code.INVALID_PACKET, "floor frame -2"))
 	rows.append(_decode_row(_mutated_packet(checksum, 44, PackedByteArray([254, 255, 255, 255])), limits, Types.Code.INVALID_PACKET, "checksum frame -2"))
+	rows.append(_decode_row(_mutated_packet(checksum, 44, PackedByteArray([0, 0, 0, 128])), limits, Types.Code.INVALID_PACKET, "checksum frame i32 min"))
 	_decode_rows(context, rows)
 
 	var encode_rows: Array[Dictionary] = []
