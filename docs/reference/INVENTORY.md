@@ -2749,6 +2749,92 @@ This scope covers the local input submission and retry surface only. Transport
 send, retransmission, queue capacity, input delay raises, rollback repair and
 the peer event projection stay with their existing scopes.
 
+## Scoped player registry audit
+
+The pinned source is
+[`src/sessions/player_registry.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/player_registry.rs)
+(SHA-256 `413f7fff157486ea62bc80356eeb63a51d9c7be95dd4f0497a7e205e322fa3ca`).
+[`PlayerRegistry`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/player_registry.rs#L17-L27)
+maps `PlayerHandle` to `PlayerType<Address>` in a `BTreeMap` and keeps one protocol
+endpoint per distinct remote or spectator address.
+[`add_player`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L319-L363)
+rejects a duplicate handle; a player handle outside `0..num_players` is invalid, and
+a spectator handle must be above it.
+[`start_p2p_session_after_mesh_guard`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L1588-L1650)
+then requires every player handle `0..num_players` to be registered
+(`NotEnoughPlayers`), and creates one endpoint per unique remote or spectator
+address; handles sharing an address share that endpoint and its input row. A session
+with zero local players or with no remote address is accepted at this layer; the
+required-handle helpers and the local-only build path stay usable.
+
+The query surface derives ascending handles from the sorted map. Local handles,
+remote handles and spectators are filtered by type
+([87-101](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/player_registry.rs#L87-L101),
+[162-176](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/player_registry.rs#L162-L176),
+[236-250](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/player_registry.rs#L236-L250));
+[`num_players`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/player_registry.rs#L254-L259)
+counts local and remote handles but not spectators.
+[`handles_by_address`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/player_registry.rs#L295-L315)
+matches remote and spectator addresses, excludes local handles and keeps ascending
+order; two handles at one address both return
+([test 747-761](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/player_registry.rs#L747-L761)).
+[`player_type`, `is_local_player`, `is_remote_player` and `is_spectator_handle`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/player_registry.rs#L339-L421)
+answer unknown handles with `None` or `false`. The single-handle convenience helpers
+return `NoLocalPlayers`/`MultipleLocalPlayers { count }` and
+`NoRemotePlayers`/`MultipleRemotePlayers { count }`
+([122-132](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/player_registry.rs#L122-L132),
+[196-206](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/player_registry.rs#L196-L206)).
+Pinned tests [567-1033](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/player_registry.rs#L567-L1033)
+cover the empty/default registry, each role, mixed counts, address lookup, same-address
+handles, unknown handles and the required-handle errors.
+
+The port's counterpart is
+[`FortressPeerSession._configure`](../../addons/fortress_rollback/core/peer_session.gd)
+(104-159). It derives `locals` by matching the local message's `sender_id` against each
+roster slot and `remotes` by distinct sender identity, requires the caller's declared
+`local_players` (sorted) to equal that derived local set and at least one remote to
+exist, and creates one endpoint per sorted sender with the ascending slots that share
+it. [`_slots_by_peer`](../../addons/fortress_rollback/core/peer_session.gd) is the
+address-to-handles map; [`_accept_remote`](../../addons/fortress_rollback/core/peer_session.gd)
+(982-999) unpacks one input width per grouped slot in that order.
+[`peer_ids`](../../addons/fortress_rollback/core/peer_session.gd) (708-713) returns
+owned remote sender identities after sorting the address keys, and
+`network_status().peers` is keyed by the same identity. `Config.validate`
+([63-78](../../addons/fortress_rollback/core/config.gd)) rejects empty, duplicate and
+out-of-range local slots for a non-spectator session; the input endpoint repeats the
+roster role gate as defense in depth
+([48-56](../../addons/fortress_rollback/protocol/input_endpoint.gd)).
+
+The reviewed differences are below. Pinned permits a session with no local player and
+a session whose handles are all local; the fixed-membership peer requires at least one
+local slot (`Config.validate`) and at least one remote address
+(`remotes.is_empty()`), because offline play belongs to `FortressSession`/`Driver` and
+confirmed-only playback belongs to `FortressSpectatorSession`. Pinned carries
+spectator handles inside the same session and builds spectator endpoints; the port's
+peer has no spectator handles, and hosted viewers use the SignalFish spectator
+host/viewer surfaces. The Rust single-handle helpers, `player_type`,
+`all_player_handles` and `Debug` formatting are typed conveniences over the registry;
+callers name player slots explicitly, `peer_ids()` lists remote addresses and role
+errors use typed result codes, so those helpers have no separate port obligation.
+Unknown-handle classification is observed through the public typed calls
+(`input_delay` returns -1 for a remote slot, `set_input_delay` and
+`scheduled_local_input` reject remote slots) rather than a `player_type` query.
+
+The [`role_registry`](../../tests/unit/test_peer_session.gd) case pins a 13-row
+configure matrix (single, two-local, unsorted, missing, remote-declared-local,
+duplicate, out-of-range, empty, unknown sender, all-local and middle-slot locals), the
+sorted/owned remote identity list, address-to-ascending-slot grouping, rejection
+atomicity and a live two-handle remote row unpacked into both slots.
+[`multiple_locals`](../../tests/unit/test_peer_session.gd) and
+[`mesh`](../../tests/unit/test_peer_session.gd) cover the running grouped-local and
+2-8-peer paths. On Godot 4.3 and 4.7.2 at seed 1701 the focused case passed 56
+assertions in each of two fresh processes per invocation; the full suite and targeted
+mutants are recorded in the session evidence.
+
+This scope covers fixed-roster role derivation and address grouping only. Spectator
+membership and failover stay with [spectators](../spectators.md); live transport and
+lifecycle qualification stays with #75.
+
 ## Regression corpus applicability
 
 The [saved input gap regressions](../input-exchange.md#saved-input-gap-regressions)
