@@ -281,8 +281,9 @@ assertions or partially decoded records.
 ## Pinned source audit and scope
 
 The semantic reference is Fortress
-`f13cd5c0f2815926785a395947e18da0dbea0dd8`, particularly
-`src/network/messages.rs` and the bounded decoder in `src/network/codec.rs`.
+`25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`, particularly
+`src/network/messages.rs` and the bounded decoder in `src/network/codec.rs`
+(SHA-256 `541ecdd64e20e23fe21c6e7df3cc52b2f5adc03bcf88749e759ed2cb6b7ece43`).
 
 | Pinned family | Godot v1 decision |
 | --- | --- |
@@ -319,7 +320,6 @@ bincode packets to a different decoder.
 | --- | --- |
 | `decode_message_rejects_every_truncated_handshake_field` | Every shorter prefix of each supported packet fails |
 | `decode_message_rejects_every_invalid_v2_header_before_body_decode` | Bad magic, version, flags and unknown kind fail |
-| `decode_message_rejects_vec_length_that_exceeds_packet_bytes` | Status/slot/floor counts must match configured roster bounds |
 | `decode_message_rejects_input_bytes_length_that_exceeds_packet_bytes` | Data count must match complete sample geometry and remaining packet bytes |
 | `decode_message_rejects_negative_connection_status_frame` | Status frame less than -1 fails |
 | `decode_message_rejects_negative_floor_reply_frame` | Floor frame less than -1 fails |
@@ -327,6 +327,24 @@ bincode packets to a different decoder.
 | `decode_message_allows_null_connection_status_and_floor_frames` | Nullable fields preserve -1 |
 | `decode_message_accepts_maximum_frame_for_all_d12_fields` | Signed-i32 maximum frame is preserved |
 | `decode_message_rejects_trailing_bytes` | Envelope/body must consume exactly the packet |
+| `decode_message_recognizes_disabled_hot_join_discriminants` | Deferred hot-join kinds are rejected without a hot-join decoder |
+| `classify_wire_bytes_uses_stable_reject_precedence` | Local decode returns exact typed codes instead of a diagnostic classifier |
+| `decode_message_rejects_vec_length_that_exceeds_packet_bytes` | Every variable count is checked against remaining bytes and configured bounds before copying elements or allocating |
+| `frame_decoder_accepts_every_single_split_of_prefix_and_payload` | Not applicable: datagrams have no stream length prefix or frame reassembly |
+| `depth_limited_decode_rejects_beyond_limit_accepts_below` | Excluded: game state is opaque bytes and is never recursively deserialized |
+| `every_protocol_v6_variant_has_immutable_exact_bytes` | All 23 pinned v6 packets are refused and never reach endpoint state |
+
+Godot never accepts a pinned v6 packet. [The pinned v6 fixture](../tests/fixtures/protocol/pinned_v6.json)
+copies all 23 exact byte arrays with the source revision and digest, and
+`bounded_wire_admission` refuses each one at the local header boundary (minimum length or
+magic), then at the local version when the magic is substituted, and leaves endpoint status, outbox,
+events and transitions unchanged. The same case pins the exact local error
+taxonomy, every variable-length count fence, nullable and maximum frame domains,
+canonical re-encode and hostile packet-size boundaries. The pinned stream
+`FrameDecoder` and its 64 MiB stream cap, and the serde recursion-depth fence,
+have no local runtime path because the Godot transport is datagram-oriented and
+its state is opaque caller-owned bytes. The diagnostic classifier likewise has
+no local equivalent; callers receive typed decode codes directly.
 
 Rust's default `Input.start_frame = -1` with empty bytes is representable there,
 but the supported pending-input/nudge send paths supply actual complete frames.

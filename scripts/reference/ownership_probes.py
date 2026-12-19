@@ -85,7 +85,9 @@ FIREFOX_PAGE_NATIVE_BUDGET = 30.0
 MAX_RETAINED_ERRORS = 8
 MAX_ERROR_LENGTH = 200
 EXPECTED = {
-    'res://tests/unit/test_protocol_codec.gd': {'golden', 'barrier_golden', 'truncation', 'malformed', 'limits', 'types', 'ownership', 'semantics', 'hostile_bytes'},
+    'res://tests/unit/test_protocol_codec.gd': {
+        'golden', 'barrier_golden', 'truncation', 'malformed', 'limits', 'types', 'ownership', 'semantics', 'hostile_bytes',
+        'bounded_wire_admission'},
     'res://tests/unit/test_protocol_handshake_fields.gd': {'compatibility', 'geometry', 'bounds'},
     'res://tests/unit/test_protocol_events.gd': {'event_surface'},
     'res://tests/unit/test_handshake.gd': {
@@ -305,7 +307,7 @@ FILES = [
     'tests/determinism/test_integer_encoding.gd', 'tests/determinism/integer_codec.gd', 'tests/determinism/integer_vectors.json',
     '.llm/code-samples/state_checksum.gd',
     'tests/unit/test_protocol_codec.gd', 'tests/unit/test_protocol_handshake_fields.gd', 'tests/unit/test_protocol_events.gd',
-    'tests/fixtures/protocol/golden.json',
+    'tests/fixtures/protocol/golden.json', 'tests/fixtures/protocol/pinned_v6.json',
     'addons/fortress_rollback/protocol/protocol_codec.gd', 'addons/fortress_rollback/protocol/protocol_types.gd',
     'addons/fortress_rollback/protocol/protocol_reader.gd', 'addons/fortress_rollback/protocol/protocol_validation.gd',
     'addons/fortress_rollback/protocol/protocol_projection.gd',
