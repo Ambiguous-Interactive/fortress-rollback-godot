@@ -147,7 +147,7 @@ a v1 connection id from the seeded or thread-local RNG (933-937). Only then does
 reserve the per-player status and floor caches and build the zeroed receive
 reference and last-acked input (942-969).
 
-`draw_valid_conn_id` (mod.rs:645-657) loops until `is_valid_conn_id` accepts a
+`draw_valid_conn_id` (mod.rs:645-652) loops until `is_valid_conn_id` accepts a
 draw, so rejected ids are consumed and never reused. `is_valid_conn_id`
 (`src/lib.rs:310-312`) requires a nonzero value and a nonzero low 16 bits;
 `next_conn_id` (`src/lib.rs:313-320`) is the feature-gated hot-join rearm step and
@@ -242,7 +242,7 @@ replace the pinned zero-input/64 MiB frame checks: the maximum local row is
 `8 * 65536 = 512 KiB`, so the pinned 64 MiB rejection has no local runtime path,
 while the 1 MiB packet cap and the 16 MiB retained budget are enforced.
 
-Focused evidence on both pins at seed 1701: `identity_preflight` passed 106 assertions and `construction_geometry` passed 158 assertions per fresh process, with two fresh processes per invocation and two invocations per pin, 0 failures; the full `test_handshake.gd` suite passed 2430 assertions and the full `test_input_endpoint.gd` suite passed 2244 assertions per fresh process on both pins. Twenty-seven targeted production mutants failed named assertions (`TOTAL 27 SURVIVED/0`), with seven argued equivalences and two validator-defense aborts that crash the case before an assertion recorded separately. The
+Focused evidence on both pins at seed 1701: `identity_preflight` passed 106 assertions and `construction_geometry` passed 158 assertions per fresh process, with two fresh processes per invocation and two invocations per pin, 0 failures; the full `test_handshake.gd` suite passed 2430 assertions and the full `test_input_endpoint.gd` suite passed 2244 assertions per fresh process on both pins. Twenty-seven targeted production mutants failed named assertions (`TOTAL 27 SURVIVED/0`), with seven argued equivalences and two validator-defense aborts recorded separately. The
 complete suites and the gate evidence are recorded in the session report. The new
 ledger scope is intentional-divergence/divergent and adds no supported identity,
 so the ledger-derived supported count remains 84/84. The audit also found one
