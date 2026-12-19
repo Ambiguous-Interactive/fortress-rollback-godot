@@ -2655,17 +2655,17 @@ and overwrites an earlier sample for the same player. [`advance_frame`](https://
 and [`drive_frame`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6476)
 first require `Running`, then every local slot to be `Some` ([6564-6573](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6564-L6573))
 and return `MissingLocalInput` before local registration. Registration
-([6690-6707](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6690-L6707))
+([6690-6714](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6690-L6714))
 stamps each `PlayerInput` with the sync layer's actual frame and updates the
 local connection status only when the input was not dropped. The row set reaches
 remotes only while no local input carries `Frame::NULL`
-([6711-6740](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6711-L6740)).
+([6716-6740](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6716-L6740)).
 A successful advance clears every local slot ([6799](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6799));
 [`recover_confirmed_inputs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6465)
 and the non-advancing drive path leave staged inputs untouched. Pinned tests
-cover valid, remote and invalid handles, overwrite, sparse slots ([30245-30317](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L30245-L30317)),
+cover valid, remote and invalid handles, overwrite and sparse slots ([30245-30323](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L30245-L30323)),
 missing input, not-synchronized, clearing after advance and dropped-input send
-suppression ([30330-30430](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L30330-L30430)).
+suppression ([30330-30452](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L30330-L30452)).
 
 The local expert surface is
 [`FortressSession`](../../addons/fortress_rollback/core/session.gd).
@@ -2732,14 +2732,18 @@ the complete-set gate on a two-local session, open-batch `BUSY`, sparse packing
 order in the `ADVANCE` request, save/advance completion, release after success,
 delayed scheduling, metadata-before-missing precedence, stale-frame refusal
 and next-frame acceptance. The mapped [`input_validation`](../../tests/unit/test_driver.gd),
-[`missing_samples`](../../tests/unit/test_driver.gd) and
-[`input_exhaustion`](../../tests/unit/test_driver.gd) cases cover the driver
-list, expert mixing and terminal limits; [`scheduled_inputs`](../../tests/unit/test_peer_session.gd)
+[`missing_samples`](../../tests/unit/test_driver.gd),
+[`input_exhaustion`](../../tests/unit/test_driver.gd) and
+[`stall`](../../tests/unit/test_driver.gd) cases cover the driver list, expert
+mixing, terminal limits and the SAVE-to-ADVANCE release boundary;
+[`staged_sample`](../../tests/unit/test_driver_recovery.gd) covers
+pending-rollback recovery, and [`scheduled_inputs`](../../tests/unit/test_peer_session.gd)
 covers the peer facade. On Godot 4.3 and 4.7.2 at seed 1701 the focused case
-passed 106 assertions in two fresh processes per invocation, and the full
-`test_driver.gd` suite passed 13 cases and 1,430 assertions per fresh process.
-Eight targeted production mutants fail named assertions
-(`TOTAL 8 SURVIVED/0`); no check was weakened.
+passed 126 assertions in each of two fresh processes per invocation, and
+the full `test_driver.gd` suite passed 13 cases and 735 assertions per fresh
+process (1,470 across two).
+Ten targeted production mutants fail named assertions
+(`TOTAL 10 SURVIVED/0`); no check was weakened.
 
 This scope covers the local input submission and retry surface only. Transport
 send, retransmission, queue capacity, input delay raises, rollback repair and

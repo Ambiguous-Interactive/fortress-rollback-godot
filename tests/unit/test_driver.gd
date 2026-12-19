@@ -570,11 +570,15 @@ func _local_input_admission(context: RefCounted) -> void:
 	var precedence: Array[Driver.LocalInput] = [Driver.LocalInput.new(0, 0, PackedByteArray([1, 1])), Driver.LocalInput.new(2, 0, PackedByteArray([9]))]
 	var precedence_game: Game = Game.new()
 	var precedence_driver: Driver = Driver.new(pair, precedence_game)
-	context.equal(precedence_driver.step(0, precedence).code, Types.Code.INPUT_WIDTH, "sample metadata precedes a missing slot")
+	context.equal(precedence_driver.step(0, precedence).code, Types.Code.INPUT_WIDTH, "sample metadata rejects before staging the prefix")
 	context.equal(precedence_game.trace.size(), 0, "metadata refusal invokes no callback")
 	context.equal(pair.received_frames(), PackedInt64Array([-1, -1, -1]), "metadata refusal stages nothing")
 	context.equal(pair.scheduled_local_input(0).code, Types.Code.MISSING_LOCAL_INPUT, "metadata refusal keeps slot zero empty")
 	context.equal(pair.scheduled_local_input(2).code, Types.Code.MISSING_LOCAL_INPUT, "metadata refusal keeps slot two empty")
+	var missing_metadata: Array[Driver.LocalInput] = [Driver.LocalInput.new(0, 0, PackedByteArray([1]))]
+	context.equal(precedence_driver.step(0, missing_metadata).code, Types.Code.INPUT_WIDTH, "sample metadata precedes a missing slot")
+	context.equal(pair.received_frames(), PackedInt64Array([-1, -1, -1]), "missing-slot metadata refusal stages nothing")
+	context.equal(pair.scheduled_local_input(2).code, Types.Code.MISSING_LOCAL_INPUT, "missing-slot metadata refusal keeps slot two empty")
 	context.equal(pair.submit_local_input(0, 0, PackedByteArray([1, 1])).code, Types.Code.OK, "first local sample stages")
 	var incomplete: Types.Result = pair.begin_advance()
 	context.equal(incomplete.code, Types.Code.MISSING_LOCAL_INPUT, "both local slots are required")
@@ -590,13 +594,18 @@ func _local_input_admission(context: RefCounted) -> void:
 	context.bytes_equal(pair.scheduled_local_input(0).bytes, PackedByteArray([1, 1]), 0, "open batch keeps the staged sample readable")
 	var save_request: Types.Request = opened.batch.next_request()
 	context.equal(save_request != null, true, "advance plans a save")
-	context.equal(save_request.kind, Types.Kind.SAVE if save_request != null else -1, "save is the first request")
+	if save_request == null:
+		return
+	context.equal(save_request.kind, Types.Kind.SAVE, "save is the first request")
 	var checksum: PackedByteArray = PackedByteArray()
 	checksum.resize(16)
 	context.equal(pair.complete_request(save_request.batch_id, save_request.request_id, true, checksum).code, Types.Code.OK, "save completes")
+	context.bytes_equal(pair.scheduled_local_input(0).bytes, PackedByteArray([1, 1]), 0, "save does not release the staged sample")
 	var advance_request: Types.Request = opened.batch.next_request()
 	context.equal(advance_request != null, true, "advance plans a frame")
-	context.equal(advance_request.kind, Types.Kind.ADVANCE if advance_request != null else -1, "frame follows the save")
+	if advance_request == null:
+		return
+	context.equal(advance_request.kind, Types.Kind.ADVANCE, "frame follows the save")
 	context.bytes_equal(advance_request.inputs.read(0).bytes, PackedByteArray([1, 1]), 0, "advance packs the first local slot")
 	context.bytes_equal(advance_request.inputs.read(1).bytes, PackedByteArray([0, 0]), 0, "advance predicts the remote slot")
 	context.bytes_equal(advance_request.inputs.read(2).bytes, PackedByteArray([3, 3]), 0, "advance packs the sparse local slot")
@@ -611,6 +620,30 @@ func _local_input_admission(context: RefCounted) -> void:
 	context.equal(pair.submit_local_input(0, 0, PackedByteArray([1, 1])).code, Types.Code.INVALID_FRAME, "stale sample frame is refused after advance")
 	context.equal(pair.scheduled_local_input(0).bytes, PackedByteArray([2, 2]), "stale refusal keeps the next-frame sample")
 	context.equal(pair.received_frames()[0], 1, "stale refusal keeps the next-frame receipt")
+	var callback_session: Session = Session.new()
+	context.equal(callback_session.configure(pair_config), Types.Code.OK, "callback-failure session configures")
+	context.equal(callback_session.submit_local_input(0, 0, PackedByteArray([1, 1])).code, Types.Code.OK, "callback-failure first sample stages")
+	context.equal(callback_session.submit_local_input(2, 0, PackedByteArray([3, 3])).code, Types.Code.OK, "callback-failure sparse sample stages")
+	var callback_open: Types.Result = callback_session.begin_advance()
+	context.equal(callback_open.code, Types.Code.READY, "callback-failure advance opens")
+	var callback_save: Types.Request = callback_open.batch.next_request()
+	context.equal(callback_save != null and callback_save.kind == Types.Kind.SAVE, true, "callback-failure save is first")
+	if callback_save == null:
+		return
+	context.equal(callback_session.complete_request(callback_save.batch_id, callback_save.request_id, true, checksum).code, Types.Code.OK, "callback-failure save completes")
+	var callback_advance: Types.Request = callback_open.batch.next_request()
+	context.equal(callback_advance != null and callback_advance.kind == Types.Kind.ADVANCE, true, "callback-failure frame follows the save")
+	if callback_advance == null:
+		return
+	context.equal(
+		callback_session.complete_request(callback_advance.batch_id, callback_advance.request_id, false).code,
+		Types.Code.CALLBACK_FAILED,
+		"failed callback terminates the batch",
+	)
+	context.equal(callback_session.status().lifecycle, Types.Lifecycle.TERMINATED, "failed callback is terminal")
+	context.equal(callback_session.status().current_frame, 0, "failed callback does not advance")
+	context.bytes_equal(callback_session.scheduled_local_input(0).bytes, PackedByteArray([1, 1]), 0, "failed callback keeps the first sample")
+	context.bytes_equal(callback_session.scheduled_local_input(2).bytes, PackedByteArray([3, 3]), 0, "failed callback keeps the sparse sample")
 	var delay_config: Config = Config.new()
 	delay_config.player_count = 3
 	delay_config.local_players = PackedInt32Array([2])
@@ -629,14 +662,23 @@ func _local_input_admission(context: RefCounted) -> void:
 	var delayed_submit: Types.Result = delayed.submit_local_input(2, 0, PackedByteArray([7]))
 	context.equal(delayed_submit.code, Types.Code.OK, "delayed sample submits")
 	context.equal(delayed_submit.value, 2, "delayed sample schedules past the current frame")
+	var delayed_repeat: Types.Result = delayed.submit_local_input(2, 0, PackedByteArray([7]))
+	context.equal(delayed_repeat.code, Types.Code.OK, "delayed identical repeat is idempotent")
+	context.equal(delayed_repeat.value, 2, "delayed repeat keeps the scheduled frame")
 	context.equal(delayed.scheduled_local_input(2).frame, 2, "delayed scheduled frame includes the delay")
 	context.equal(delayed.received_frames(), PackedInt64Array([-1, -1, 2]), "delayed receipt is the scheduled frame")
 	var delayed_open: Types.Result = delayed.begin_advance()
 	context.equal(delayed_open.code, Types.Code.READY, "delayed local set opens the advance")
 	var delayed_save: Types.Request = delayed_open.batch.next_request()
+	context.equal(delayed_save != null, true, "delayed advance plans the save")
+	if delayed_save == null:
+		return
 	context.equal(delayed_save.kind, Types.Kind.SAVE, "delayed advance plans the save")
 	context.equal(delayed.complete_request(delayed_save.batch_id, delayed_save.request_id, true, checksum).code, Types.Code.OK, "delayed save completes")
 	var delayed_advance: Types.Request = delayed_open.batch.next_request()
+	context.equal(delayed_advance != null, true, "delayed advance plans the frame")
+	if delayed_advance == null:
+		return
 	context.equal(delayed_advance.kind, Types.Kind.ADVANCE, "delayed advance plans the frame")
 	context.bytes_equal(delayed_advance.inputs.read(2).bytes, PackedByteArray([0]), 0, "delayed frame zero uses the neutral row")
 	context.equal(delayed.complete_request(delayed_advance.batch_id, delayed_advance.request_id, true).code, Types.Code.OK, "delayed advance completes")
