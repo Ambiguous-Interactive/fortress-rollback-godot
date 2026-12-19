@@ -4,6 +4,7 @@ extends RefCounted
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 const Session = preload("res://addons/fortress_rollback/core/session.gd")
 const Config = preload("res://addons/fortress_rollback/core/config.gd")
+const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 
 
@@ -113,6 +114,7 @@ func cases() -> PackedStringArray:
 			"terminate_reconfigure",
 			"notifications",
 			"input_validation",
+			"local_input_admission",
 			"missing_samples",
 			"input_exhaustion",
 			"client_status",
@@ -139,6 +141,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_notifications(context)
 		"input_validation":
 			_input_validation(context)
+		"local_input_admission":
+			_local_input_admission(context)
 		"missing_samples":
 			_missing_samples(context)
 		"input_exhaustion":
@@ -483,6 +487,231 @@ func _input_validation(context: RefCounted) -> void:
 	context.equal(driver.step(1, many).code, Types.Code.OK, "large identical duplicate list accepted")
 	context.equal(session.status().current_frame, 2, "large list advances only one frame")
 	context.equal(game.value, 104, "large list applies each player's input once")
+
+
+# Value: protects=pinned local-input metadata, sparse slots and release; fails_when=remote/frame/width/conflict or release guards skip; why_new=#13 audit; seam=none
+func _local_input_admission(context: RefCounted) -> void:
+	var config: Config = Config.new()
+	config.player_count = 3
+	config.local_players = PackedInt32Array([2])
+	config.sync_test = false
+	config.check_distance = 0
+	config.max_prediction_frames = 2
+	config.input_width = 2
+	config.neutral_input = PackedByteArray([0, 0])
+	config.max_snapshot_bytes = 8
+	config.storage_budget_bytes = 65536
+	var session: Session = Session.new()
+	context.equal(session.configure(config), Types.Code.OK, "sparse local session configures")
+	var fresh: Session = Session.new()
+	context.equal(fresh.validate_local_input(0, 0, PackedByteArray([0, 0])), Types.Code.NOT_CONFIGURED, "validate needs configuration")
+	context.equal(fresh.submit_local_input(0, 0, PackedByteArray([0, 0])).code, Types.Code.NOT_CONFIGURED, "submit needs configuration")
+	context.equal(fresh.scheduled_local_input(0).code, Types.Code.NOT_CONFIGURED, "scheduled needs configuration")
+	var rows: Array[Dictionary] = [
+		{ "player": -1, "frame": 0, "bytes": PackedByteArray([1, 2]), "code": Types.Code.INVALID_PLAYER, "label": "negative player" },
+		{ "player": 0, "frame": 0, "bytes": PackedByteArray([1, 2]), "code": Types.Code.INVALID_PLAYER, "label": "remote player zero" },
+		{ "player": 1, "frame": 0, "bytes": PackedByteArray([1, 2]), "code": Types.Code.INVALID_PLAYER, "label": "remote player one" },
+		{ "player": 3, "frame": 0, "bytes": PackedByteArray([1, 2]), "code": Types.Code.INVALID_PLAYER, "label": "player beyond the roster" },
+		{ "player": 2, "frame": -1, "bytes": PackedByteArray([1, 2]), "code": Types.Code.INVALID_FRAME, "label": "negative sample frame" },
+		{ "player": 2, "frame": 1, "bytes": PackedByteArray([1, 2]), "code": Types.Code.INVALID_FRAME, "label": "future sample frame" },
+		{ "player": 2, "frame": 0, "bytes": PackedByteArray([1]), "code": Types.Code.INPUT_WIDTH, "label": "short sample" },
+		{ "player": 2, "frame": 0, "bytes": PackedByteArray([1, 2, 3]), "code": Types.Code.INPUT_WIDTH, "label": "long sample" },
+		{ "player": 2, "frame": 0, "bytes": PackedByteArray([1, 2]), "code": Types.Code.OK, "label": "valid sparse sample" },
+	]
+	for row: Dictionary in rows:
+		context.equal(session.validate_local_input(int(row["player"]), int(row["frame"]), row["bytes"]), int(row["code"]), "validate %s" % str(row["label"]))
+	for row: Dictionary in rows:
+		if int(row["code"]) == Types.Code.OK:
+			continue
+		context.equal(session.submit_local_input(int(row["player"]), int(row["frame"]), row["bytes"]).code, int(row["code"]), "submit %s" % str(row["label"]))
+	context.equal(session.scheduled_local_input(2).code, Types.Code.MISSING_LOCAL_INPUT, "refused submissions stage nothing")
+	context.equal(session.scheduled_local_input(0).code, Types.Code.INVALID_PLAYER, "remote slot has no scheduled sample")
+	context.equal(session.scheduled_local_input(3).code, Types.Code.INVALID_PLAYER, "invalid slot has no scheduled sample")
+	context.equal(session.begin_advance().code, Types.Code.MISSING_LOCAL_INPUT, "advance requires the local sample")
+	context.equal(session.status().current_frame, 0, "missing input does not advance")
+	var valid: PackedByteArray = PackedByteArray([1, 2])
+	var submitted: Types.Result = session.submit_local_input(2, 0, valid)
+	context.equal(submitted.code, Types.Code.OK, "valid sparse sample submits")
+	context.equal(submitted.value, 0, "submitted value is the scheduled frame")
+	var repeated: Types.Result = session.submit_local_input(2, 0, valid)
+	context.equal(repeated.code, Types.Code.OK, "identical repeat is idempotent")
+	context.equal(repeated.value, 0, "identical repeat keeps the scheduled frame")
+	var conflict: Types.Result = session.submit_local_input(2, 0, PackedByteArray([9, 9]))
+	context.equal(conflict.code, Types.Code.INPUT_ALREADY_SUBMITTED, "conflicting repeat is rejected")
+	context.equal(conflict.value, -1, "conflicting repeat has no scheduled frame")
+	context.equal(session.validate_local_input(2, 0, valid), Types.Code.OK, "identical repeat remains valid")
+	context.equal(session.validate_local_input(2, 0, PackedByteArray([9, 9])), Types.Code.INPUT_ALREADY_SUBMITTED, "conflicting repeat is invalid")
+	context.equal(session.submit_local_input(2, 0, PackedByteArray([9, 9, 9])).code, Types.Code.INPUT_WIDTH, "width precedes the retained conflict")
+	context.bytes_equal(session.scheduled_local_input(2).bytes, valid, 0, "width refusal keeps the staged bytes")
+	context.equal(session.submit_local_input(2, 1, valid).code, Types.Code.INVALID_FRAME, "frame check precedes the retained conflict")
+	context.equal(session.received_frames(), PackedInt64Array([-1, -1, 0]), "staged sparse sample records its receipt")
+	var scheduled: Types.InputResult = session.scheduled_local_input(2)
+	context.equal(scheduled.code, Types.Code.OK, "scheduled sample is readable")
+	context.equal(scheduled.frame, 0, "scheduled frame includes the configured delay")
+	context.equal(scheduled.status, Queue.Status.CONFIRMED, "scheduled sample reports the confirmed status")
+	context.bytes_equal(scheduled.bytes, valid, 0, "scheduled bytes preserve the sparse slot input")
+	scheduled.bytes[0] = 42
+	context.bytes_equal(session.scheduled_local_input(2).bytes, valid, 0, "scheduled reads own their bytes")
+	context.equal(session.begin_recovery().code, Types.Code.OK, "idle recovery succeeds")
+	context.bytes_equal(session.scheduled_local_input(2).bytes, valid, 0, "recovery preserves the staged sample")
+	# A two-local session proves the complete-set gate, packing order and release together.
+	var pair_config: Config = Config.new()
+	pair_config.player_count = 3
+	pair_config.local_players = PackedInt32Array([0, 2])
+	pair_config.sync_test = false
+	pair_config.check_distance = 0
+	pair_config.max_prediction_frames = 2
+	pair_config.input_width = 2
+	pair_config.neutral_input = PackedByteArray([0, 0])
+	pair_config.max_snapshot_bytes = 8
+	pair_config.storage_budget_bytes = 65536
+	var pair: Session = Session.new()
+	context.equal(pair.configure(pair_config), Types.Code.OK, "two-local session configures")
+	var precedence: Array[Driver.LocalInput] = [Driver.LocalInput.new(0, 0, PackedByteArray([1, 1])), Driver.LocalInput.new(2, 0, PackedByteArray([9]))]
+	var precedence_game: Game = Game.new()
+	var precedence_driver: Driver = Driver.new(pair, precedence_game)
+	context.equal(precedence_driver.step(0, precedence).code, Types.Code.INPUT_WIDTH, "sample metadata rejects before staging the prefix")
+	context.equal(precedence_game.trace.size(), 0, "metadata refusal invokes no callback")
+	context.equal(pair.received_frames(), PackedInt64Array([-1, -1, -1]), "metadata refusal stages nothing")
+	context.equal(pair.scheduled_local_input(0).code, Types.Code.MISSING_LOCAL_INPUT, "metadata refusal keeps slot zero empty")
+	context.equal(pair.scheduled_local_input(2).code, Types.Code.MISSING_LOCAL_INPUT, "metadata refusal keeps slot two empty")
+	var missing_metadata: Array[Driver.LocalInput] = [Driver.LocalInput.new(0, 0, PackedByteArray([1]))]
+	context.equal(precedence_driver.step(0, missing_metadata).code, Types.Code.INPUT_WIDTH, "sample metadata precedes a missing slot")
+	context.equal(pair.received_frames(), PackedInt64Array([-1, -1, -1]), "missing-slot metadata refusal stages nothing")
+	context.equal(pair.scheduled_local_input(2).code, Types.Code.MISSING_LOCAL_INPUT, "missing-slot metadata refusal keeps slot two empty")
+	context.equal(pair.submit_local_input(0, 0, PackedByteArray([1, 1])).code, Types.Code.OK, "first local sample stages")
+	var incomplete: Types.Result = pair.begin_advance()
+	context.equal(incomplete.code, Types.Code.MISSING_LOCAL_INPUT, "both local slots are required")
+	context.equal(incomplete.batch, null, "missing input opens no batch")
+	context.equal(pair.status().current_frame, 0, "missing second slot does not advance")
+	context.bytes_equal(pair.scheduled_local_input(0).bytes, PackedByteArray([1, 1]), 0, "first sample survives the missing slot")
+	context.equal(pair.submit_local_input(2, 0, PackedByteArray([3, 3])).code, Types.Code.OK, "second local sample stages")
+	var opened: Types.Result = pair.begin_advance()
+	context.equal(opened.code, Types.Code.READY, "complete local set opens the advance")
+	context.equal(opened.batch != null, true, "ready advance exposes its batch")
+	context.equal(pair.submit_local_input(0, 1, PackedByteArray([4, 4])).code, Types.Code.BUSY, "open batch rejects new samples")
+	context.equal(pair.validate_local_input(0, 0, PackedByteArray([1, 1])), Types.Code.BUSY, "open batch rejects validation")
+	context.bytes_equal(pair.scheduled_local_input(0).bytes, PackedByteArray([1, 1]), 0, "open batch keeps the staged sample readable")
+	var save_request: Types.Request = opened.batch.next_request()
+	context.equal(save_request != null, true, "advance plans a save")
+	if save_request == null:
+		return
+	context.equal(save_request.kind, Types.Kind.SAVE, "save is the first request")
+	var checksum: PackedByteArray = PackedByteArray()
+	checksum.resize(16)
+	context.equal(pair.complete_request(save_request.batch_id, save_request.request_id, true, checksum).code, Types.Code.OK, "save completes")
+	context.bytes_equal(pair.scheduled_local_input(0).bytes, PackedByteArray([1, 1]), 0, "save does not release the staged sample")
+	var advance_request: Types.Request = opened.batch.next_request()
+	context.equal(advance_request != null, true, "advance plans a frame")
+	if advance_request == null:
+		return
+	context.equal(advance_request.kind, Types.Kind.ADVANCE, "frame follows the save")
+	context.bytes_equal(advance_request.inputs.read(0).bytes, PackedByteArray([1, 1]), 0, "advance packs the first local slot")
+	context.bytes_equal(advance_request.inputs.read(1).bytes, PackedByteArray([0, 0]), 0, "advance predicts the remote slot")
+	context.bytes_equal(advance_request.inputs.read(2).bytes, PackedByteArray([3, 3]), 0, "advance packs the sparse local slot")
+	context.equal(pair.complete_request(advance_request.batch_id, advance_request.request_id, true).code, Types.Code.OK, "advance completes")
+	context.equal(opened.batch.next_request(), null, "completed batch is consumed")
+	context.equal(pair.status().current_frame, 1, "advance commits one frame")
+	context.equal(pair.scheduled_local_input(0).code, Types.Code.MISSING_LOCAL_INPUT, "successful advance releases the first local sample")
+	context.equal(pair.scheduled_local_input(2).code, Types.Code.MISSING_LOCAL_INPUT, "successful advance releases the sparse local sample")
+	context.equal(pair.received_frames(), PackedInt64Array([0, -1, 0]), "local receipts advance and the remote stays unset")
+	context.equal(pair.submit_local_input(0, 1, PackedByteArray([2, 2])).code, Types.Code.OK, "next frame accepts a new sample")
+	context.equal(pair.submit_local_input(2, 1, PackedByteArray([4, 4])).code, Types.Code.OK, "next frame accepts the sparse sample")
+	context.equal(pair.submit_local_input(0, 0, PackedByteArray([1, 1])).code, Types.Code.INVALID_FRAME, "stale sample frame is refused after advance")
+	context.equal(pair.scheduled_local_input(0).bytes, PackedByteArray([2, 2]), "stale refusal keeps the next-frame sample")
+	context.equal(pair.received_frames()[0], 1, "stale refusal keeps the next-frame receipt")
+	var callback_session: Session = Session.new()
+	context.equal(callback_session.configure(pair_config), Types.Code.OK, "callback-failure session configures")
+	context.equal(callback_session.submit_local_input(0, 0, PackedByteArray([1, 1])).code, Types.Code.OK, "callback-failure first sample stages")
+	context.equal(callback_session.submit_local_input(2, 0, PackedByteArray([3, 3])).code, Types.Code.OK, "callback-failure sparse sample stages")
+	var callback_open: Types.Result = callback_session.begin_advance()
+	context.equal(callback_open.code, Types.Code.READY, "callback-failure advance opens")
+	var callback_save: Types.Request = callback_open.batch.next_request()
+	context.equal(callback_save != null and callback_save.kind == Types.Kind.SAVE, true, "callback-failure save is first")
+	if callback_save == null:
+		return
+	context.equal(callback_session.complete_request(callback_save.batch_id, callback_save.request_id, true, checksum).code, Types.Code.OK, "callback-failure save completes")
+	var callback_advance: Types.Request = callback_open.batch.next_request()
+	context.equal(callback_advance != null and callback_advance.kind == Types.Kind.ADVANCE, true, "callback-failure frame follows the save")
+	if callback_advance == null:
+		return
+	context.equal(
+		callback_session.complete_request(callback_advance.batch_id, callback_advance.request_id, false).code,
+		Types.Code.CALLBACK_FAILED,
+		"failed callback terminates the batch",
+	)
+	context.equal(callback_session.status().lifecycle, Types.Lifecycle.TERMINATED, "failed callback is terminal")
+	context.equal(callback_session.status().current_frame, 0, "failed callback does not advance")
+	context.bytes_equal(callback_session.scheduled_local_input(0).bytes, PackedByteArray([1, 1]), 0, "failed callback keeps the first sample")
+	context.bytes_equal(callback_session.scheduled_local_input(2).bytes, PackedByteArray([3, 3]), 0, "failed callback keeps the sparse sample")
+	var delay_config: Config = Config.new()
+	delay_config.player_count = 3
+	delay_config.local_players = PackedInt32Array([2])
+	delay_config.sync_test = false
+	delay_config.check_distance = 0
+	delay_config.input_delay = 2
+	delay_config.max_prediction_frames = 2
+	delay_config.input_width = 1
+	delay_config.neutral_input = PackedByteArray([0])
+	delay_config.queue_capacity = 8
+	delay_config.history_slots = 5
+	delay_config.max_snapshot_bytes = 8
+	delay_config.storage_budget_bytes = 65536
+	var delayed: Session = Session.new()
+	context.equal(delayed.configure(delay_config), Types.Code.OK, "delayed session configures")
+	var delayed_submit: Types.Result = delayed.submit_local_input(2, 0, PackedByteArray([7]))
+	context.equal(delayed_submit.code, Types.Code.OK, "delayed sample submits")
+	context.equal(delayed_submit.value, 2, "delayed sample schedules past the current frame")
+	var delayed_repeat: Types.Result = delayed.submit_local_input(2, 0, PackedByteArray([7]))
+	context.equal(delayed_repeat.code, Types.Code.OK, "delayed identical repeat is idempotent")
+	context.equal(delayed_repeat.value, 2, "delayed repeat keeps the scheduled frame")
+	context.equal(delayed.scheduled_local_input(2).frame, 2, "delayed scheduled frame includes the delay")
+	context.equal(delayed.received_frames(), PackedInt64Array([-1, -1, 2]), "delayed receipt is the scheduled frame")
+	var delayed_open: Types.Result = delayed.begin_advance()
+	context.equal(delayed_open.code, Types.Code.READY, "delayed local set opens the advance")
+	var delayed_save: Types.Request = delayed_open.batch.next_request()
+	context.equal(delayed_save != null, true, "delayed advance plans the save")
+	if delayed_save == null:
+		return
+	context.equal(delayed_save.kind, Types.Kind.SAVE, "delayed advance plans the save")
+	context.equal(delayed.complete_request(delayed_save.batch_id, delayed_save.request_id, true, checksum).code, Types.Code.OK, "delayed save completes")
+	var delayed_advance: Types.Request = delayed_open.batch.next_request()
+	context.equal(delayed_advance != null, true, "delayed advance plans the frame")
+	if delayed_advance == null:
+		return
+	context.equal(delayed_advance.kind, Types.Kind.ADVANCE, "delayed advance plans the frame")
+	context.bytes_equal(delayed_advance.inputs.read(2).bytes, PackedByteArray([0]), 0, "delayed frame zero uses the neutral row")
+	context.equal(delayed.complete_request(delayed_advance.batch_id, delayed_advance.request_id, true).code, Types.Code.OK, "delayed advance completes")
+	context.equal(delayed.status().current_frame, 1, "delayed advance commits one frame")
+	context.equal(delayed.scheduled_local_input(2).code, Types.Code.MISSING_LOCAL_INPUT, "delayed advance releases the staged sample")
+	var delayed_next: Types.Result = delayed.submit_local_input(2, 1, PackedByteArray([8]))
+	context.equal(delayed_next.code, Types.Code.OK, "delayed next frame submits")
+	context.equal(delayed_next.value, 3, "delayed next frame schedules past the added delay")
+	var stall_config: Config = Config.new()
+	stall_config.player_count = 2
+	stall_config.local_players = PackedInt32Array([0])
+	stall_config.sync_test = false
+	stall_config.check_distance = 0
+	stall_config.max_prediction_frames = 2
+	stall_config.queue_capacity = 8
+	stall_config.history_slots = 3
+	stall_config.max_snapshot_bytes = 8
+	stall_config.storage_budget_bytes = 65536
+	var stall_session: Session = Session.new()
+	context.equal(stall_session.configure(stall_config), Types.Code.OK, "stall session configures")
+	var stall_game: Game = Game.new()
+	var stall_driver: Driver = Driver.new(stall_session, stall_game)
+	for frame: int in range(2):
+		context.equal(stall_driver.step(frame, [Driver.LocalInput.new(0, frame, PackedByteArray([1]))]).code, Types.Code.OK, "stall setup advances")
+	var stalled: Driver.StepResult = stall_driver.step(2, [Driver.LocalInput.new(0, 2, PackedByteArray([9]))])
+	context.equal(stalled.code, Types.Code.PREDICTION_STALL, "third predicted frame stalls")
+	context.equal(stall_session.scheduled_local_input(0).code, Types.Code.OK, "stalled sample is retained")
+	context.bytes_equal(stall_session.scheduled_local_input(0).bytes, PackedByteArray([9]), 2, "stalled sample keeps its bytes")
+	var stall_trace: int = stall_game.trace.size()
+	context.equal(stall_driver.step(2, [Driver.LocalInput.new(0, 2, PackedByteArray([7]))]).code, Types.Code.INPUT_ALREADY_SUBMITTED, "stalled conflicting retry is refused")
+	context.bytes_equal(stall_session.scheduled_local_input(0).bytes, PackedByteArray([9]), 2, "stalled conflict keeps the original sample")
+	context.equal(stall_session.status().current_frame, 2, "stalled conflict keeps the frame")
+	context.equal(stall_game.trace.size(), stall_trace, "stalled conflict invokes no callback")
 
 
 # Value: protects=incomplete-list retries; fails_when=missing slot retains prefix; why_new=metadata tests omit missing slots; seam=existing counter fixture

@@ -2643,6 +2643,112 @@ These scopes cover ordinary running links and a fixed two-peer halt. The
 family decisions stay pending for synchronization, retransmission, coordinated
 drop, redundant spectator hosts and other behavior beyond these scopes.
 
+## Scoped local input submission audit
+
+The pinned contract lives in
+[`src/sessions/p2p_session.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs)
+(SHA-256 `5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f`).
+[`add_local_input`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6355-L6383)
+rejects a non-local handle with `InvalidRequestKind::NotLocalPlayer`, stores
+`PlayerInput::new(sync_layer.current_frame(), input)` at the sparse handle slot,
+and overwrites an earlier sample for the same player. [`advance_frame`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6415)
+and [`drive_frame`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6476)
+first require `Running`, then every local slot to be `Some` ([6564-6573](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6564-L6573))
+and return `MissingLocalInput` before local registration. Registration
+([6690-6714](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6690-L6714))
+stamps each `PlayerInput` with the sync layer's actual frame and updates the
+local connection status only when the input was not dropped. The row set reaches
+remotes only while no local input carries `Frame::NULL`
+([6716-6740](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6716-L6740)).
+A successful advance clears every local slot ([6799](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6799));
+[`recover_confirmed_inputs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6465)
+and the non-advancing drive path leave staged inputs untouched. Pinned tests
+cover valid, remote and invalid handles, overwrite and sparse slots ([30245-30323](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L30245-L30323)),
+missing input, not-synchronized, clearing after advance and dropped-input send
+suppression ([30330-30452](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L30330-L30452)).
+
+The local expert surface is
+[`FortressSession`](../../addons/fortress_rollback/core/session.gd).
+[`validate_local_input`](../../addons/fortress_rollback/core/session.gd)
+(129-141) requires an idle configured session, a local slot, a sample frame equal
+to the current frame, the exact input width and no differing retained sample.
+[`submit_local_input`](../../addons/fortress_rollback/core/session.gd) (145-162)
+makes an identical current sample idempotent with the scheduled receipt frame as
+its value, rejects a differing retained sample with
+`INPUT_ALREADY_SUBMITTED` and value `-1`, then queues the sample.
+[`scheduled_local_input`](../../addons/fortress_rollback/core/session.gd) (234-241)
+returns an owned copy with the scheduled frame and `CONFIRMED` status.
+[`begin_advance`](../../addons/fortress_rollback/core/session.gd) (511) and
+[`_begin_advance`](../../addons/fortress_rollback/core/session.gd) (542-598)
+require every local sample before planning, and a successful `ADVANCE` completion
+releases every local sample (655-657). [`begin_recovery`](../../addons/fortress_rollback/core/session.gd)
+(518) returns `OK` with no plan when recovery is idle and leaves samples
+untouched; a pending rollback returns `READY` with the correction batch, which
+the caller must process, and also leaves samples untouched.
+
+The driver wrapper ([`step`](../../addons/fortress_rollback/core/driver.gd) 200,
+[`_step`](../../addons/fortress_rollback/core/driver.gd) 386-434) collapses
+identical duplicate list entries, rejects conflicting duplicates with
+`INPUT_ALREADY_SUBMITTED`, rejects null or non-local entries, and counts
+expert-staged samples toward a complete frame. The peer facade
+([`_samples_code`](../../addons/fortress_rollback/core/peer_session.gd) 916-930)
+is stricter: it rejects any duplicate player entry and validates the complete
+effective set before submitting anything.
+
+The reviewed differences are below. Pinned overwrites a repeated player sample,
+while the local expert session rejects a differing repeat and makes an identical
+repeat idempotent; the driver accepts one entry per player by collapsing
+identical duplicate list entries and refusing conflicts. Pinned stamps the frame
+inside `add_local_input`; the local expert call requires the caller's frame to
+equal the current frame, `Driver.step` validates the caller-provided
+`LocalInput.sample_frame`, and `Driver.step_local` infers it. Pinned clears staged inputs
+when `advance_frame` advances; the local core releases them when the final
+`ADVANCE` callback completes, and retains them through validation, stalls,
+open-batch refusals, callback failures and recovery. Pinned reports
+`MissingLocalInput` during the drive; local `begin_advance` returns
+`MISSING_LOCAL_INPUT` before planning, and the driver list reports it before
+polling. Pinned dropped-input suppression covers a sync-layer dropped sample; a
+local queue add failure returns `INPUT_FAILED` before any send and preserves the
+staged prefix for retry. Pinned sparse slots are `Option` gaps in one vector;
+local sparse slots are queue indices. Pinned `NotLocalPlayer` carries the handle,
+`MissingLocalInput` carries no payload, and the internal `MissingInput` carries
+the handle and frame; the local codes carry no payload.
+
+The public driver and expert `begin_advance` evaluate the confirmation fold after
+staging ([session.gd:511-512, 579](../../addons/fortress_rollback/core/session.gd)),
+while the peer captures the pinned pre-staging fold and passes it to the private
+`_begin_advance` ([peer_session.gd:476-478, 381-388](../../addons/fortress_rollback/core/peer_session.gd)).
+In the one-frame prediction window with zero delay, the driver can admit one frame
+earlier than the peer and pinned; state and input order are unchanged, so this is
+a cadence-only divergence on the non-network API. A peer list longer than its
+local set returns `MISSING_LOCAL_INPUT` before membership checks; the error shape
+is local.
+
+The [`local_input_admission`](../../tests/unit/test_driver.gd) case pins the
+validation matrix (negative, remote, out-of-range, wrong frame, short and long
+width, valid sparse slot), refusal atomicity, receipt ownership, the
+identical/conflicting repeat pair, the scheduled frame and status, recovery,
+the complete-set gate on a two-local session, open-batch `BUSY`, sparse packing
+order in the `ADVANCE` request, save/advance completion, release after success,
+delayed scheduling, metadata-before-missing precedence, stale-frame refusal
+and next-frame acceptance. The mapped [`input_validation`](../../tests/unit/test_driver.gd),
+[`missing_samples`](../../tests/unit/test_driver.gd),
+[`input_exhaustion`](../../tests/unit/test_driver.gd) and
+[`stall`](../../tests/unit/test_driver.gd) cases cover the driver list, expert
+mixing, terminal limits and the SAVE-to-ADVANCE release boundary;
+[`staged_sample`](../../tests/unit/test_driver_recovery.gd) covers
+pending-rollback recovery, and [`scheduled_inputs`](../../tests/unit/test_peer_session.gd)
+covers the peer facade. On Godot 4.3 and 4.7.2 at seed 1701 the focused case
+passed 126 assertions in each of two fresh processes per invocation, and
+the full `test_driver.gd` suite passed 13 cases and 735 assertions per fresh
+process (1,470 across two).
+Ten targeted production mutants fail named assertions
+(`TOTAL 10 SURVIVED/0`); no check was weakened.
+
+This scope covers the local input submission and retry surface only. Transport
+send, retransmission, queue capacity, input delay raises, rollback repair and
+the peer event projection stay with their existing scopes.
+
 ## Regression corpus applicability
 
 The [saved input gap regressions](../input-exchange.md#saved-input-gap-regressions)
