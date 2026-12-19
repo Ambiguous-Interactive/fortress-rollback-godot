@@ -391,12 +391,12 @@ func _pinned_local(packet: PackedByteArray, normalize_version: bool) -> PackedBy
 		result.resize(Codec.HEADER_BYTES)
 	for index: int in range(Codec.MAGIC.size()):
 		result[index] = Codec.MAGIC[index]
-	# Keep the pinned version for the version fence; normalize to local v3 and an
-	# out-of-range local kind for the second fence.
-	result.encode_u16(4, packet.decode_u16(4) if packet.size() >= 6 else 0)
+	# Keep the pinned version byte for the version fence; normalize to local v3 and
+	# a packet-specific out-of-range local kind for the second fence.
+	result.encode_u16(4, packet[2] if packet.size() >= 3 else 0)
 	if normalize_version:
 		result.encode_u16(4, Codec.VERSION)
-		result[6] = 13
+		result[6] = 13 + (packet[8] % 100) if packet.size() >= 9 else 13
 	return result
 
 

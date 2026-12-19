@@ -336,8 +336,10 @@ bincode packets to a different decoder.
 
 Godot never accepts a pinned v6 packet. [The pinned v6 fixture](../tests/fixtures/protocol/pinned_v6.json)
 copies all 23 exact byte arrays with the source revision, source digest and a canonical content
-digest. `scripts/reference/test_pinned_v6_fixture.py` verifies that digest and, when the pinned
-source is present, compares every byte to `wire_golden_v6.rs`. `bounded_wire_admission` requires
+digest. `scripts/reference/test_pinned_v6_fixture.py` verifies that digest and compares every byte
+to the pinned `wire_golden_v6.rs`. The reference-baseline job sets
+`FORTRESS_REQUIRE_PINNED_SOURCE=1`, so a missing source fails there; the contracts job runs the
+digest and skips the source comparison. `bounded_wire_admission` requires
 every raw packet to return `INVALID_PACKET`; the source checks the minimum header and magic before
 body decode (`protocol_codec.gd:49-55,71`). With the magic substituted, the case requires the local
 version fence, and it leaves endpoint status, outbox, events and transitions unchanged. The same case

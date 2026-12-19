@@ -1,13 +1,14 @@
 """Value: binds the pinned v6 fixture to an exact content digest and source bytes; seam=none."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "tests/fixtures/protocol/pinned_v6.json"
-SOURCE = ROOT / ".cache/reference/fortress-rollback-25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/wire_golden_v6.rs"
+PINS = ROOT / "docs/reference/pins.json"
 NAMES = {
     "SYNC_REQUEST": "sync_request",
     "SYNC_REPLY": "sync_reply",
@@ -64,11 +65,17 @@ class PinnedV6FixtureTests(unittest.TestCase):
         self.assertEqual(document["provenance"]["content_sha256"], content_digest(packets))
 
     def test_fixture_bytes_match_the_pinned_source(self):
-        if not SOURCE.is_file():
-            self.skipTest("pinned source not extracted")
+        manifest = json.loads(PINS.read_text(encoding="utf-8"))
+        revision = manifest["sources"]["fortress"]["revision"]
+        source = ROOT / ".cache/reference" / f"fortress-rollback-{revision}" / "src/network/wire_golden_v6.rs"
         document, packets = load()
-        self.assertEqual(document["provenance"]["sha256"], hashlib.sha256(SOURCE.read_bytes()).hexdigest())
-        text = SOURCE.read_text(encoding="utf-8")
+        self.assertEqual(document["provenance"]["revision"], revision)
+        if not source.is_file():
+            if os.environ.get("FORTRESS_REQUIRE_PINNED_SOURCE"):
+                self.fail(f"pinned source missing: {source}")
+            self.skipTest("pinned source not extracted")
+        self.assertEqual(document["provenance"]["sha256"], hashlib.sha256(source.read_bytes()).hexdigest())
+        text = source.read_text(encoding="utf-8")
         source = {}
         for match in re.finditer(r"const ([A-Z_]+): &\[u8\] = &\[(.*?)\];", text, re.S):
             name = NAMES.get(match.group(1))

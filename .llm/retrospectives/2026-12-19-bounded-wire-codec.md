@@ -49,7 +49,7 @@
 | 5 | Add the durable codec fact. | `.llm/knowledge/transport-tooling.md` | `make lint-llm`. |
 | 6 | Run targeted production mutants across the codec and validation files. | `progress/session-785-mutants.py`/`.log` | `TOTAL 32 SURVIVED/0 KILLED/32 INCOMPLETE/0`; restore clean. |
 | 7 | Run focused/mapped evidence, gate, reference tests, suite inventory, source/harness lint, inventory verify and diff check. | Session report | Commands and outputs recorded there. |
-| 8 | Add a committed content-digest and source-comparison test for the v6 fixture. | `scripts/reference/test_pinned_v6_fixture.py` | `unittest` passes; compares every byte to the pinned source when the source is present. |
+| 8 | Add a committed content-digest and source-comparison test for the v6 fixture. | `scripts/reference/test_pinned_v6_fixture.py` | `unittest` passes; the reference-baseline job fails closed if the pinned source is missing. |
 
 ## Prune Ledger
 
