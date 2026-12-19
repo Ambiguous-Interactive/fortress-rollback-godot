@@ -131,11 +131,11 @@ configuration. Other source families still need semantic review.
 
 ## Scoped protocol construction preflight audit
 
-The pinned construction gate lives in
-[`src/network/protocol/mod.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs)
+The pinned construction gate lives in `src/network/protocol/mod.rs`
 (SHA-256 `0e9f53032736ac9823f2ce22b59b3056ac8cc0f8667aef68c3f2cc3cd14d9e49`) and
-[`src/lib.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/lib.rs)
-(SHA-256 `4101b6c9d9532274060adb5449e4ef36bdc112b6f437b877c586df71baf99680`).
+`src/lib.rs` (SHA-256
+`4101b6c9d9532274060adb5449e4ef36bdc112b6f437b877c586df71baf99680`), both at
+revision `25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`.
 `UdpProtocol::new` (mod.rs:882-1103) validates the sync and protocol configuration
 and the disconnect timing (896-898), samples the injected or real clock (900-904),
 sorts handles and validates the default input wire size before any storage is
