@@ -2682,7 +2682,9 @@ returns an owned copy with the scheduled frame and `CONFIRMED` status.
 [`_begin_advance`](../../addons/fortress_rollback/core/session.gd) (542-598)
 require every local sample before planning, and a successful `ADVANCE` completion
 releases every local sample (655-657). [`begin_recovery`](../../addons/fortress_rollback/core/session.gd)
-(518) returns `OK` with no plan and leaves samples untouched.
+(518) returns `OK` with no plan when recovery is idle and leaves samples
+untouched; a pending rollback returns `READY` with the correction batch, which
+the caller must process, and also leaves samples untouched.
 
 The driver wrapper ([`step`](../../addons/fortress_rollback/core/driver.gd) 200,
 [`_step`](../../addons/fortress_rollback/core/driver.gd) 386-434) collapses
@@ -2695,10 +2697,11 @@ effective set before submitting anything.
 
 The reviewed differences are below. Pinned overwrites a repeated player sample,
 while the local expert session rejects a differing repeat and makes an identical
-repeat idempotent; the driver keeps last-value behavior only by collapsing
+repeat idempotent; the driver accepts one entry per player by collapsing
 identical duplicate list entries and refusing conflicts. Pinned stamps the frame
 inside `add_local_input`; the local expert call requires the caller's frame to
-equal the current frame, and the driver infers it. Pinned clears staged inputs
+equal the current frame, `Driver.step` validates the caller-provided
+`LocalInput.sample_frame`, and `Driver.step_local` infers it. Pinned clears staged inputs
 when `advance_frame` advances; the local core releases them when the final
 `ADVANCE` callback completes, and retains them through validation, stalls,
 open-batch refusals, callback failures and recovery. Pinned reports
@@ -2707,8 +2710,9 @@ open-batch refusals, callback failures and recovery. Pinned reports
 polling. Pinned dropped-input suppression covers a sync-layer dropped sample; a
 local queue add failure returns `INPUT_FAILED` before any send and preserves the
 staged prefix for retry. Pinned sparse slots are `Option` gaps in one vector;
-local sparse slots are queue indices. The pinned errors carry handle and frame;
-the local codes carry no payload.
+local sparse slots are queue indices. Pinned `NotLocalPlayer` carries the handle,
+`MissingLocalInput` carries no payload, and the internal `MissingInput` carries
+the handle and frame; the local codes carry no payload.
 
 The public driver and expert `begin_advance` evaluate the confirmation fold after
 staging ([session.gd:511-512, 579](../../addons/fortress_rollback/core/session.gd)),
