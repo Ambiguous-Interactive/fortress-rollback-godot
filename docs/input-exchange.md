@@ -873,11 +873,11 @@ player_count + max(local_width, remote_width)` (`input_endpoint.gd:48-63`).
 cap below `overhead + max(widths)`, so a conforming advertised cap fits at
 least one frame. Because codec/options validation allows advertised caps in
 `44..1048576` independently, a non-conforming reply below one frame can bind
-and the one-frame `clampi` floor attempts a frame over that cap (a 44-byte
-advertisement with two-player width 45 fails local configure yet remains a
-codec-valid sync message). `Codec.encode` refuses that frame, so the send path
-appends empty bytes, the peer rejects the packet and the retry repeats; these
-send-path encodes stay outside the configure decode-gate scope. Encode rejects
+and the one-frame `clampi` floor queues a frame encoded against the local cap,
+so the packet can exceed the remote's advertised cap (a 44-byte advertisement
+remains a codec-valid sync message). The peer rejects the over-cap packet and
+the retry repeats; these send-path encodes stay outside the configure
+decode-gate scope. Encode rejects
 a body above `max_packet_bytes - 44` and decode rejects a packet above the cap
 with `LIMIT_EXCEEDED`, mapped by endpoint receive to `INVALID_PACKET` before
 state changes (`input_endpoint.gd:166-176`). Standalone (lifecycle-disabled)

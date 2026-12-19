@@ -1814,7 +1814,7 @@ reply lowers it through `min` (198-208), and status/getter expose the result
 Codec encode rejects a body over `max_packet_bytes - 44` with `LIMIT_EXCEEDED`
 (21-25), decode rejects a packet over `max_packet_bytes` before allocating a
 reader (43-52), and endpoint receive maps codec failure to `INVALID_PACKET`
-before state changes ([`input_endpoint.gd:166-176`](../../addons/fortress_rollback/protocol/input_endpoint.gd#L162-L172)).
+before state changes ([`input_endpoint.gd:166-176`](../../addons/fortress_rollback/protocol/input_endpoint.gd#L166-L176)).
 
 `FortressInputEndpoint` configure computes `local_width`, `remote_width` and
 `overhead = 60 + max(local_slots, remote_slots) + 7 * player_count`, rejects
@@ -1831,12 +1831,12 @@ later batches or rejecting over-cap inbound packets. The codec and handshake
 advertised-cap validation separately allow `44..1048576`, so a non-conforming
 reply can bind a cap below one frame; `_send_pending`'s
 `clampi((packet_bytes - overhead) / width, 1, max_input_frames)` floor then
-attempts one frame that exceeds that cap (for example, a 44-byte sync
-advertisement can bind even though one two-player width-45 frame needs 120
-bytes and fails local configure). `Codec.encode` refuses that frame, so the
-send path appends empty bytes, the peer rejects the packet and the retry
-repeats. These send-path encodes do not latch a caller-visible message and stay
-outside the configure decode-gate scope. This remains a reviewed divergence
+queues one frame encoded against the local cap, so the packet can exceed the
+remote's advertised cap (for example, a 44-byte sync advertisement can bind
+while the local cap is larger). The peer rejects the over-cap packet and the
+retry repeats. These send-path encodes do not latch a caller-visible message
+and stay outside the configure decode-gate scope. This remains a reviewed
+divergence
 from pinned `queue_message`, which only counts/warns/alarms at 1200/1472 and
 never fragments or rejects a message. Local has no 1200/1472 thresholds,
 portability/fragmentation counters, warning/alarm latches, violation observer,
