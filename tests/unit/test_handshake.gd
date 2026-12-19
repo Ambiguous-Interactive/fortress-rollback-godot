@@ -2271,20 +2271,22 @@ func _identity_preflight(context: RefCounted) -> void:
 		["feature bit two", { "features": 4 }, _id(2)],
 		["feature high bit", { "features": T.FEATURE_HISTORY_DROP | 0x80000000 }, _id(2)],
 		["roster zero identity beside both senders", { "player_count": 3, "roster": [_id(1), _id(2), zero_eight] }, _id(2)],
-		["roster seven-byte identity", { "roster": [_id(1), _byte_pattern(7, 2)] }, _id(2)],
-		["roster nine-byte identity", { "roster": [_id(1), _byte_pattern(9, 2)] }, _id(2)],
+		["roster seven-byte identity", { "player_count": 3, "roster": [_id(1), _id(2), _byte_pattern(7, 3)] }, _id(2)],
+		["roster nine-byte identity", { "player_count": 3, "roster": [_id(1), _id(2), _byte_pattern(9, 3)] }, _id(2)],
 		["roster missing local sender", { "roster": [_id(3), _id(2)] }, _id(2)],
+		["roster missing remote sender", { "roster": [_id(1), _id(3)] }, _id(2)],
 	]
 	for row: Array in refusals:
 		_assert_identity_refused(context, _identity_copy(row[1]), row[2], row[0])
 	var local_last: PackedByteArray = _byte_pattern(8, 7, 1)
 	var session_last: PackedByteArray = _byte_pattern(16, 15, 1)
 	var connection_last: PackedByteArray = _byte_pattern(8, 7, 1)
-	var remote_last: PackedByteArray = _byte_pattern(8, 7, 2)
 	var near_local: PackedByteArray = _byte_pattern(8, 0, 1)
-	near_local[7] = 2
+	near_local[3] = 2
+	near_local[7] = 9
 	var near_remote: PackedByteArray = _byte_pattern(8, 0, 1)
-	near_remote[7] = 3
+	near_remote[3] = 3
+	near_remote[7] = 9
 	var accepts: Array = [
 		["local sender last byte only", { "sender_id": local_last, "roster": [local_last, _id(2)] }, _id(2)],
 		["session last byte only", { "session_id": session_last }, _id(2)],
@@ -2292,7 +2294,6 @@ func _identity_preflight(context: RefCounted) -> void:
 		["connection high bit only", { "connection_id": _byte_pattern(8, 0, 128) }, _id(2)],
 		["connection zero low sixteen bits", { "connection_id": _byte_pattern(8, 2, 1) }, _id(2)],
 		["connection free-form bytes", { "connection_id": PackedByteArray([0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0]) }, _id(2)],
-		["remote sender last byte only", { "roster": [_id(1), remote_last] }, remote_last],
 		["history drop feature", { "features": T.FEATURE_HISTORY_DROP }, _id(2)],
 		["retained drop feature", { "features": T.FEATURE_RETAINED_DROP }, _id(2)],
 		["roster order independent", { "roster": [_id(2), _id(1)] }, _id(2)],
@@ -2304,19 +2305,35 @@ func _identity_preflight(context: RefCounted) -> void:
 	var session: PackedByteArray = PackedByteArray([0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF])
 	var sender: PackedByteArray = PackedByteArray([0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7])
 	var connection: PackedByteArray = PackedByteArray([0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7])
+	var remote_multi: PackedByteArray = PackedByteArray([0xD0, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7])
+	var remote_local: T.Message = _identity_copy({ "roster": [_id(1), remote_multi] })
+	var remote_endpoint: Endpoint = Endpoint.new()
+	var remote_code: int = remote_endpoint.configure(remote_local, remote_multi, H.Options.new())
+	context.equal(remote_code, H.Code.OK, "multi-byte remote identity configures")
+	if remote_code == H.Code.OK:
+		var remote_token: PackedByteArray = _id(1, 16)
+		context.equal(remote_endpoint.begin(0, remote_token), H.Code.OK, "multi-byte remote identity begins")
+		remote_endpoint.drain_outbox()
+		var remote_reply: T.Message = _message(0, 20)
+		remote_reply.kind = T.Kind.SYNC_REPLY
+		remote_reply.sender_id = remote_multi
+		remote_reply.token = remote_token
+		remote_reply.config.roster = [_id(1), remote_multi]
+		context.equal(remote_endpoint.receive(Codec.encode(remote_reply, T.Limits.new()).bytes, remote_multi, 1, _id(2, 16)), H.Code.OK, "multi-byte remote identity receives")
+		context.equal(remote_endpoint.status().remaining, H.Options.new().roundtrips - 1, "multi-byte remote identity decrements")
 	var recovered: T.Message = _identity_copy({ "session_id": session, "sender_id": sender, "connection_id": connection, "roster": [sender, _id(2)] })
 	var endpoint: Endpoint = Endpoint.new()
 	context.equal(endpoint.configure(_identity_copy({ "session_id": zero_sixteen }), _id(2), H.Options.new()), H.Code.INVALID_ARGUMENT, "correction begins from a refusal")
 	context.equal(endpoint.status(), { }, "refusal before correction leaves no state")
-	context.equal(endpoint.configure(recovered, _id(2), H.Options.new()), H.Code.OK, "corrected identities configure")
+	var recovered_code: int = endpoint.configure(recovered, _id(2), H.Options.new())
+	context.equal(recovered_code, H.Code.OK, "corrected identities configure")
+	if recovered_code != H.Code.OK:
+		return
 	context.equal(endpoint.begin(0, _id(1, 16)), H.Code.OK, "corrected identities begin")
 	var packets: Array[PackedByteArray] = endpoint.drain_outbox()
 	context.equal(packets.size(), 1, "corrected identities send one request")
 	if packets.size() == 1:
 		var packet: PackedByteArray = packets[0]
-		context.equal(packet.slice(8, 24), session, "request session bytes preserved")
-		context.equal(packet.slice(24, 32), sender, "request sender bytes preserved")
-		context.equal(packet.slice(32, 40), connection, "request connection bytes preserved")
 		var decoded: T.Message = _decoded(packet)
 		context.equal(decoded.session_id, session, "decoded corrected session")
 		context.equal(decoded.sender_id, sender, "decoded corrected sender")

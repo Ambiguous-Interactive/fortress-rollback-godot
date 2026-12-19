@@ -163,7 +163,7 @@ seed to reproduce the same id; `protocol_with_different_seeds_produces_different
 repeat the shape and determinism properties under proptest. `PartialEq for
 UdpProtocol` (mod.rs:639-643) compares only `peer_addr`, so two endpoints to the
 same socket address are equal regardless of handles, configuration or state;
-`protocol_equality_is_by_peer_address` (8380-8395) pins equal and unequal addresses.
+`protocol_equality_is_by_peer_address` (8380-8406) pins equal and unequal addresses.
 The local endpoint has no object value equality and no generated identity: these
 are representation exclusions, not behaviour claims.
 
@@ -213,7 +213,7 @@ refusal returns `INVALID_ARGUMENT`).
 width 1-65536, FPS 1-`u32::MAX`, prediction 0-128, delay 0-65535, desync interval
 0-`u32::MAX`, queue capacity 2-65536, nonzero format identifiers, neutral input
 width equal to the input width, and exact roster cardinality with eight-byte
-identities. `input_endpoint_types.gd:64-89` bounds the queue options: input frames
+identities. `input_endpoint_types.gd:62-81` bounds the queue options: input frames
 1-128, buffer bytes 1-16777216, and pending, received, outbox, event and transition
 counts 1-4096.
 
@@ -222,7 +222,7 @@ send, ownership, capacity, datagram or configuration scopes. `identity_preflight
 (`tests/unit/test_handshake.gd`) pins the identity matrix as data rows: zero and
 wrong-width remote sender, local sender, session and connection ids; equal
 senders; non-request kinds; compatibility version 0/2; unknown feature bits;
-zero, wrong-width, missing or substituted roster identities; high-byte-only and
+zero, wrong-width, missing roster identities; high-byte-only and
 free-form identities accepted; a near-miss sender differing only in its last byte
 accepted, so equality compares all eight bytes; every refusal leaving
 `status() == {}` and not latching; and the request bytes preserving a free-form
@@ -239,10 +239,10 @@ the 175/174 send minimum remain with `datagram_budget_accounting` and
 `input_send_retransmission`; the public API cannot distinguish which refusal gate
 fired, so this case claims the conjunction rather than an order. The local fences
 replace the pinned zero-input/64 MiB frame checks: the maximum local row is
-`8 * 65536 = 512 KiB`, so the pinned 64 MiB rejection has no local runtime path,
+`7 * 65536 = 448 KiB`, so the pinned 64 MiB rejection has no local runtime path,
 while the 1 MiB packet cap and the 16 MiB retained budget are enforced.
 
-Focused evidence on both pins at seed 1701: `identity_preflight` passed 106 assertions and `construction_geometry` passed 158 assertions per fresh process, with two fresh processes per invocation and two invocations per pin, 0 failures; the full `test_handshake.gd` suite passed 2430 assertions and the full `test_input_endpoint.gd` suite passed 2244 assertions per fresh process on both pins. Twenty-seven targeted production mutants failed named assertions (`TOTAL 27 SURVIVED/0`), with seven argued equivalences and two validator-defense aborts recorded separately. The
+Focused evidence on both pins at seed 1701: `identity_preflight` passed 108 assertions and `construction_geometry` passed 187 assertions per fresh process, with two fresh processes per invocation and two invocations per pin, 0 failures; the full `test_handshake.gd` suite passed 2432 assertions and the full `test_input_endpoint.gd` suite passed 2273 assertions per fresh process on both pins. Thirty targeted production mutants failed named assertions (`TOTAL 30 SURVIVED/0`), with seven argued equivalences and two validator-defense aborts recorded separately. The
 complete suites and the gate evidence are recorded in the session report. The new
 ledger scope is intentional-divergence/divergent and adds no supported identity,
 so the ledger-derived supported count remains 84/84. The audit also found one

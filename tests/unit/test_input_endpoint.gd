@@ -4297,7 +4297,7 @@ func _assert_geometry_accepted(context: RefCounted, local: T.Message, handshake_
 # rle.rs:56 DEFAULT_MAX_DECODED_LEN (64 MiB) with checked_mul; :861-869 runs both and :908 calls it from new.
 # Local configure instead validates ProtocolTypes.Config domains and proves the retained rows fit; a zero-byte
 # default cannot construct because input_width >= 1 and neutral_input.size() == input_width. The local 64 MiB
-# frame ceiling is unreachable (maximum 8 x 65536 = 512 KiB), so the 1 MiB packet cap and 16 MiB retained
+# frame ceiling is unreachable (maximum 7 x 65536 = 448 KiB), so the 1 MiB packet cap and 16 MiB retained
 # budget are the enforced fences. The packet-cap geometry and the 175/174 minimum stay with their scopes;
 # the public API cannot distinguish which refusal gate fired, so this case claims the conjunction, not order.
 func _construction_geometry(context: RefCounted) -> void:
@@ -4342,7 +4342,7 @@ func _construction_geometry(context: RefCounted) -> void:
 		["input format above u32", _geometry_config({ "input_format": 4294967296 })],
 	]
 	for row: Array in refusals:
-		_assert_geometry_refused_quiet(context, row[1], h, i, row[0])
+		_assert_geometry_refused(context, row[1], h, i, row[0])
 	var accepts: Array = [
 		["fps one", _geometry_config({ "fps": 1 })],
 		["fps u32 max", _geometry_config({ "fps": 4294967295 })],
@@ -4394,7 +4394,7 @@ func _construction_geometry(context: RefCounted) -> void:
 		options.set(row[0], row[1])
 		context.equal(I.valid_options(options), row[2], "%s %d validity" % [row[0], row[1]])
 	for field: String in ["max_outbox", "max_events", "max_transitions"]:
-		_assert_geometry_refused_quiet(context, _geometry_local(_geometry_roster(1, 1)), h, _geometry_option(field, 0), field + " zero configure")
+		_assert_geometry_refused(context, _geometry_local(_geometry_roster(1, 1)), h, _geometry_option(field, 0), field + " zero configure")
 		_assert_geometry_accepted(context, _geometry_local(_geometry_roster(1, 1)), h, _geometry_option(field, 1), field + " one configure")
 	var heavy: T.Message = _geometry_local(_geometry_roster(7, 1), 9)
 	var light: T.Message = _geometry_local(_geometry_roster(1, 7), 9)
@@ -4429,9 +4429,11 @@ func _construction_geometry(context: RefCounted) -> void:
 		wide_limits.player_count = 2
 		wide_limits.input_width = 65536
 		wide_limits.max_packet_bytes = 65662
-		var wide_decoded: T.Message = Codec.decode(wide_out[0], wide_limits).message
-		context.equal(wide_decoded.config.input_width, 65536, "maximum width preserved")
-		context.equal(wide_decoded.config.neutral_input.size(), 65536, "maximum neutral preserved")
+		var wide_result: T.Result = Codec.decode(wide_out[0], wide_limits)
+		context.equal(wide_result.code, T.Code.OK, "maximum width decodes")
+		if wide_result.code == T.Code.OK:
+			context.equal(wide_result.message.config.input_width, 65536, "maximum width preserved")
+			context.equal(wide_result.message.config.neutral_input.size(), 65536, "maximum neutral preserved")
 	var maxed: T.Message = _geometry_config(
 		{
 			"fps": 4294967295,
@@ -4451,15 +4453,17 @@ func _construction_geometry(context: RefCounted) -> void:
 	var maxed_out: Array[PackedByteArray] = maxed_endpoint.drain_outbox()
 	context.equal(maxed_out.size(), 1, "maximum config fields send one request")
 	if maxed_out.size() == 1:
-		var maxed_decoded: T.Message = _decoded(maxed_out[0])
-		context.equal(maxed_decoded.config.fps, 4294967295, "maximum fps preserved")
-		context.equal(maxed_decoded.config.input_format, 4294967295, "maximum input format preserved")
-		context.equal(maxed_decoded.config.snapshot_format, 4294967295, "maximum snapshot format preserved")
-		context.equal(maxed_decoded.config.checksum_algorithm, 4294967295, "maximum checksum algorithm preserved")
-		context.equal(maxed_decoded.config.desync_interval, 4294967295, "maximum desync preserved")
-		context.equal(maxed_decoded.config.queue_capacity, 65536, "maximum queue preserved")
-		context.equal(maxed_decoded.config.max_prediction, 0, "minimum prediction preserved")
-		context.equal(maxed_decoded.config.input_delay, 32767, "maximum delay preserved")
+		var maxed_result: T.Result = Codec.decode(maxed_out[0], _limits(2))
+		context.equal(maxed_result.code, T.Code.OK, "maximum config fields decode")
+		if maxed_result.code == T.Code.OK:
+			context.equal(maxed_result.message.config.fps, 4294967295, "maximum fps preserved")
+			context.equal(maxed_result.message.config.input_format, 4294967295, "maximum input format preserved")
+			context.equal(maxed_result.message.config.snapshot_format, 4294967295, "maximum snapshot format preserved")
+			context.equal(maxed_result.message.config.checksum_algorithm, 4294967295, "maximum checksum algorithm preserved")
+			context.equal(maxed_result.message.config.desync_interval, 4294967295, "maximum desync preserved")
+			context.equal(maxed_result.message.config.queue_capacity, 65536, "maximum queue preserved")
+			context.equal(maxed_result.message.config.max_prediction, 0, "minimum prediction preserved")
+			context.equal(maxed_result.message.config.input_delay, 32767, "maximum delay preserved")
 	var sink: Sink = Sink.new()
 	var endpoint: E = E.new()
 	context.equal(endpoint.configure(_geometry_width(0), _id(2), h, i, sink.accept), I.Code.INVALID_ARGUMENT, "refusal precedes recovery")
