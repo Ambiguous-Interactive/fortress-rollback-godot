@@ -380,7 +380,8 @@ func _pinned_fixture() -> Dictionary:
 func _pinned_v6() -> Dictionary:
 	var fixture: Dictionary = _pinned_fixture()
 	for key: String in fixture.packets:
-		fixture.packets[key] = "".join(fixture.packets[key])
+		var chunks: PackedStringArray = PackedStringArray(fixture.packets[key])
+		fixture.packets[key] = "".join(chunks)
 	return fixture.packets
 
 
