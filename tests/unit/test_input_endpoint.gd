@@ -4262,23 +4262,6 @@ func _assert_geometry_refused(
 	context.equal(endpoint.configure(_local(), _id(2), H.Options.new(), I.Options.new(), sink.accept), I.Code.OK, label + " does not latch")
 
 
-func _assert_geometry_refused_quiet(
-	context: RefCounted,
-	local: T.Message,
-	handshake_options: H.Options,
-	options: I.Options,
-	label: String,
-	remote: PackedByteArray = PackedByteArray([2, 0, 0, 0, 0, 0, 0, 0]),
-) -> void:
-	var sink: Sink = Sink.new()
-	var endpoint: E = E.new()
-	var code: int = endpoint.configure(local, remote, handshake_options, options, sink.accept)
-	context.equal(code, I.Code.INVALID_ARGUMENT, label)
-	if code != I.Code.INVALID_ARGUMENT:
-		return
-	context.equal(endpoint.status(), { }, label + " leaves no state")
-
-
 func _assert_geometry_accepted(context: RefCounted, local: T.Message, handshake_options: H.Options, options: I.Options, label: String) -> void:
 	var sink: Sink = Sink.new()
 	var endpoint: E = E.new()
