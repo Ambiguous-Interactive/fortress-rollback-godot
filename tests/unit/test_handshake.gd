@@ -28,6 +28,18 @@ class CountingEndpoint:
 		return super._nonzero(bytes, width)
 
 
+class FailingDecodeEndpoint:
+	extends Endpoint
+	var remaining_failures: int = 0
+
+
+	func _decode_local(encoded: T.Result, limits: T.Limits) -> T.Result:
+		if remaining_failures > 0:
+			remaining_failures -= 1
+			return T.Result.new(T.Code.INVALID_PACKET)
+		return super._decode_local(encoded, limits)
+
+
 func cases() -> PackedStringArray:
 	return PackedStringArray(
 		[
@@ -48,6 +60,7 @@ func cases() -> PackedStringArray:
 			"timeout_pressure",
 			"ownership",
 			"identity_preflight",
+			"decode_preflight",
 		]
 	)
 
@@ -88,6 +101,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_ownership(context)
 		"identity_preflight":
 			_identity_preflight(context)
+		"decode_preflight":
+			_decode_preflight(context)
 	context.finish()
 
 
@@ -2338,3 +2353,20 @@ func _identity_preflight(context: RefCounted) -> void:
 		context.equal(decoded.session_id, session, "decoded corrected session")
 		context.equal(decoded.sender_id, sender, "decoded corrected sender")
 		context.equal(decoded.connection_id, connection, "decoded corrected connection")
+
+
+# Value: protects=configure refuses a failed local round trip before latching;
+# fails_when=a failed decode returns OK, latches state, or blocks recovery;
+# why_new=#787 construction audit follow-up; seam=protected _decode_local override
+func _decode_preflight(context: RefCounted) -> void:
+	var local: T.Message = _message()
+	var remote: PackedByteArray = _id(2)
+	var options: H.Options = H.Options.new()
+	var endpoint: FailingDecodeEndpoint = FailingDecodeEndpoint.new()
+	endpoint.remaining_failures = 1
+	context.equal(endpoint.configure(local, remote, options), H.Code.INVALID_ARGUMENT, "failed local decode refuses configure")
+	context.equal(endpoint.status(), { }, "failed local decode latches no state")
+	context.equal(endpoint.begin(1, _id(2, 16)), H.Code.WRONG_STATE, "unconfigured endpoint refuses begin")
+	context.equal(endpoint.configure(local, remote, options), H.Code.OK, "refused configure is reconfigure-able")
+	context.equal(endpoint.status().get("state", "missing"), "initializing", "reconfigure latches initialization")
+	context.equal(endpoint.begin(1, _id(2, 16)), H.Code.OK, "reconfigured endpoint begins")

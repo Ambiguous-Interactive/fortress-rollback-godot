@@ -19,7 +19,7 @@ remains permitted. This restriction counts endpoint identities, not player slots
 
 | Operation | Result and contract |
 | --- | --- |
-| `configure(config, local, game, handshake_options, input_options, lifecycle_options = null)` | One-shot configuration; lifecycle controls enabled by default. |
+| `configure(config, local, game, handshake_options, input_options, lifecycle_options = null)` | One-shot configuration; lifecycle controls enabled by default. A local message that fails the canonical round trip in the history-drop path returns `INVALID_ARGUMENT` before configuring the core or links. |
 | `peer_ids()` | Owned remote identities in ascending hexadecimal order. |
 | `begin(now_us, tokens)` | One nonzero 16-byte token per remote, in `peer_ids()` order. |
 | `poll(now_us, tokens = [])` | Service every endpoint with current receipt gossip; supply fresh retry tokens during synchronization. |

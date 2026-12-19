@@ -29,10 +29,10 @@ func configure(local: Variant, remote_sender: Variant, options: Variant) -> int:
 	limits.player_count = local.config.player_count
 	limits.input_width = local.config.input_width
 	limits.max_packet_bytes = options.max_packet_bytes
-	var encoded: T.Result = Codec.encode(local, limits)
-	if encoded.code != T.Code.OK:
+	var decoded: T.Result = _decode_local(Codec.encode(local, limits), limits)
+	if decoded.code != T.Code.OK:
 		return H.Code.INVALID_ARGUMENT
-	_local = Codec.decode(encoded.bytes, limits).message
+	_local = decoded.message
 	_remote = remote_sender.duplicate()
 	_limits = limits
 	_options = H.Options.new()
@@ -353,3 +353,8 @@ func _receive_input(attributed_sender: Variant, now_us: Variant) -> int:
 	if not _valid_time(now_us) or not attributed_sender is PackedByteArray:
 		return H.Code.INVALID_ARGUMENT
 	return H.Code.OK if attributed_sender == _remote else H.Code.WRONG_SOURCE
+
+
+## The one local round-trip step; configure latches state only when it succeeds.
+func _decode_local(encoded: T.Result, limits: T.Limits) -> T.Result:
+	return Codec.decode_encoded(encoded, limits)

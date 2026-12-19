@@ -13,7 +13,7 @@ Preload `addons/fortress_rollback/protocol/handshake.gd`,
 
 | Method | Contract |
 | --- | --- |
-| `configure(local, remote_sender, options)` | One-shot configuration using a `ProtocolTypes.Message` with kind `SYNC_REQUEST`, a remote eight-byte sender ID, and `HandshakeTypes.Options`. Copies complete canonical configuration and options. |
+| `configure(local, remote_sender, options)` | One-shot configuration using a `ProtocolTypes.Message` with kind `SYNC_REQUEST`, a remote eight-byte sender ID, and `HandshakeTypes.Options`. Copies complete canonical configuration and options; a local message that fails the canonical encode/decode round trip returns `INVALID_ARGUMENT` before latching state. |
 | `begin(now_us, token)` | Enters synchronizing and emits the first request with the supplied sixteen-byte token. |
 | `poll(now_us, next_token = null)` | Checks timeout and retry; a token is required only when a retry is actually due. |
 | `receive(packet, attributed_sender, now_us, next_token = null)` | Decodes complete packet bytes and checks transport attribution, header identity and connection era. A fresh token is required only when a valid reply advances an unfinished handshake. |

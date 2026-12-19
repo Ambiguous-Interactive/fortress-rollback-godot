@@ -11,7 +11,9 @@ const EndpointFixture = preload("res://tests/unit/test_input_endpoint.gd")
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["golden", "barrier_golden", "truncation", "malformed", "limits", "types", "ownership", "semantics", "hostile_bytes", "bounded_wire_admission"])
+	return PackedStringArray(
+		["golden", "barrier_golden", "truncation", "malformed", "limits", "types", "ownership", "semantics", "hostile_bytes", "bounded_wire_admission", "decode_gate"]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -36,6 +38,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_hostile_bytes(context)
 		"bounded_wire_admission":
 			_bounded_wire_admission(context)
+		"decode_gate":
+			_decode_gate(context)
 	context.finish()
 
 
@@ -820,6 +824,42 @@ func _id(value: int, width: int = 8) -> PackedByteArray:
 	result.resize(width)
 	result[0] = value
 	return result
+
+
+# Value: protects=the configure-time canonical decode gate; fails_when=an encode or decode failure is ignored
+# or a failed result latches a message; why_new=#787 construction audit follow-up; seam=none
+func _decode_gate(context: RefCounted) -> void:
+	var limits: Types.Limits = Types.Limits.new()
+	limits.player_count = 2
+	limits.input_width = 1
+	var message: Types.Message = _message(Types.Kind.SYNC_REQUEST)
+	var encoded: Types.Result = Codec.encode(message, limits)
+	context.equal(encoded.code, Types.Code.OK, "gate fixture encodes")
+	var decoded: Types.Result = Codec.decode_encoded(encoded, limits)
+	context.equal(decoded.code, Types.Code.OK, "gate accepts canonical bytes")
+	context.equal(decoded.message != null, true, "gate returns the decoded message")
+	if decoded.code == Types.Code.OK:
+		context.bytes_equal(Codec.encode(decoded.message, limits).bytes, encoded.bytes, 0, "gate preserves canonical bytes")
+	var failed_encode: Types.Message = _message(Types.Kind.SYNC_REQUEST)
+	failed_encode.token = PackedByteArray()
+	var failed: Types.Result = Codec.encode(failed_encode, limits)
+	context.equal(failed.code, Types.Code.INVALID_MESSAGE, "gate fixture fails encode")
+	var refused_encode: Types.Result = Codec.decode_encoded(failed, limits)
+	context.equal(refused_encode.code, Types.Code.INVALID_MESSAGE, "gate propagates the encode code")
+	context.equal(refused_encode.message, null, "gate latches no message after a failed encode")
+	var corruptions: Array[Dictionary] = [
+		{ "label": "truncated", "code": Types.Code.INVALID_PACKET, "bytes": encoded.bytes.slice(0, encoded.bytes.size() - 1) },
+		{ "label": "empty", "code": Types.Code.INVALID_PACKET, "bytes": PackedByteArray() },
+		{ "label": "magic", "code": Types.Code.INVALID_PACKET, "bytes": _mutated_packet(encoded.bytes, 0, PackedByteArray([0])) },
+		{ "label": "body length", "code": Types.Code.INVALID_PACKET, "bytes": _mutated_packet(encoded.bytes, 40, PackedByteArray([0, 0, 0, 0])) },
+	]
+	for row: Dictionary in corruptions:
+		var corrupt: Types.Result = Types.Result.new()
+		corrupt.bytes = row.bytes
+		var refused: Types.Result = Codec.decode_encoded(corrupt, limits)
+		context.equal(refused.code, row.code, "gate rejects " + row.label)
+		context.equal(refused.message, null, "gate latches no message for " + row.label)
+	context.equal(Codec.decode(encoded.bytes, limits).code, Types.Code.OK, "gate leaves the encoded result decodable")
 
 
 func _decode_row(packet: Variant, limits: Variant, code: int, label: String) -> Dictionary:

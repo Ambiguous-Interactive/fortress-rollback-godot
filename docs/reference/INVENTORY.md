@@ -242,17 +242,27 @@ replace the pinned zero-input/64 MiB frame checks: the maximum local row is
 `7 * 65536 = 448 KiB`, so the pinned 64 MiB rejection has no local runtime path,
 while the 1 MiB packet cap and the 16 MiB retained budget are enforced.
 
-Focused evidence on both pins at seed 1701: `identity_preflight` passed 108 assertions and `construction_geometry` passed 187 assertions per fresh process, with two fresh processes per invocation and two invocations per pin, 0 failures; the full `test_handshake.gd` suite passed 2432 assertions and the full `test_input_endpoint.gd` suite passed 2273 assertions per fresh process on both pins. Thirty targeted production mutants failed named assertions (`TOTAL 30 SURVIVED/0`), with seven argued equivalences and two validator-defense aborts recorded separately. The
+Focused evidence on both pins at seed 1701: `identity_preflight` passed 108 assertions and `construction_geometry` passed 187 assertions per fresh process, with two fresh processes per invocation and two invocations per pin, 0 failures; the full `test_handshake.gd` suite passed 2438 assertions and the full `test_input_endpoint.gd` suite passed 2284 assertions per fresh process on both pins, with 18 and 20 cases. Thirty targeted production mutants failed named assertions (`TOTAL 30 SURVIVED/0`), with seven argued equivalences and two validator-defense aborts recorded separately. The
 complete suites and the gate evidence are recorded in the session report. The new
 ledger scope is intentional-divergence/divergent and adds no supported identity,
-so the ledger-derived supported count remains 84/84. The audit also found one
-latent unchecked-result gap: `handshake.gd:35` and `input_endpoint.gd:73` ignore
-the decoded `Result.code`, so a future validator regression could latch an
-endpoint with a null local message. The public validators and codec make it
-unreachable today; a probe with the neutral-cardinality validator removed
-reproduced `configure OK` followed by `begin WRONG_STATE`. It is filed as a
-follow-up because a regression test cannot reach the branch without a test-only
-production seam.
+so the ledger-derived supported count remains 84/84. The audit's latent unchecked-result gap was fixed as #787.
+`FortressProtocolCodec.decode_encoded` propagates a failed encode and returns the
+decode failure, so no caller can latch an empty or non-canonical result. All three
+configure paths now route the local round trip through one protected
+`_decode_local` step and return `INVALID_ARGUMENT` before any state:
+`FortressHandshake.configure`, `FortressInputEndpoint.configure` and
+`FortressPeerSession._configure` (the history-drop path). The endpoint builds its
+limits locally and latches `_limits`, `_local` and `_handshake` only after the
+gate succeeds, so a refusal leaves the instance reconfigure-able.
+`test_protocol_codec.gd::decode_gate` pins the gate's accepted canonical round trip,
+the propagated encode code, and truncated/empty/magic/body-length refusals.
+`test_handshake.gd::decode_preflight`, `test_input_endpoint.gd::decode_preflight`
+and `test_peer_session.gd::decode_preflight` each use a fail-once subclass that
+overrides only `_decode_local`, so the real public `configure` path proves the
+`INVALID_ARGUMENT` refusal and the successful second configure. The handshake
+and input-endpoint cases also assert an empty status; the peer-session
+unconfigured status is a fresh status object rather than a dictionary.
+A protected decode-step seam is the only test override; no production flag or static hook was added.
 
 ## Scoped snapshot and sync-test audit
 
@@ -680,7 +690,7 @@ expected identity, body validity and exact consumption, returning `INVALID_TYPE`
 `INVALID_LIMITS`, `LIMIT_EXCEEDED`, `INVALID_PACKET`, `UNSUPPORTED_VERSION`, `UNSUPPORTED_KIND` or
 `IDENTITY_MISMATCH`; `protocol_validation.gd:62-147` owns the per-kind geometry. A lifecycle-enabled
 endpoint maps any decode failure to `INVALID_PACKET` before state, outbox, events or
-transitions change (`input_endpoint.gd:162-172`). The local format is not the pinned bincode layout, does not accept
+transitions change (`input_endpoint.gd:166-176`). The local format is not the pinned bincode layout, does not accept
 a v6 packet, has no diagnostic classifier or stream framer, and deliberately validates roster and
 cardinality earlier than the pinned session layer.
 
@@ -1673,7 +1683,7 @@ Forty-one targeted production mutants across `input_endpoint.gd`,
 overflow plan-commit, scheduled strict-bound/rollback/eviction and compare
 boundary/mismatch/verified mutants. Unobservable aliases are recorded as
 equivalent rather than claimed as killed mutants: removing
-`input_endpoint.gd:647` or `endpoint_lifecycle.gd:98` `.duplicate()`, and
+`input_endpoint.gd:651` or `endpoint_lifecycle.gd:98` `.duplicate()`, and
 switching `put_32`/`put_u32` or signed/unsigned codec frame writer/reader
 aliases, are observationally equivalent on the validated public boundaries
 (packet encoding completes before return, receive decodes a fresh message and
@@ -1804,7 +1814,7 @@ reply lowers it through `min` (198-208), and status/getter expose the result
 Codec encode rejects a body over `max_packet_bytes - 44` with `LIMIT_EXCEEDED`
 (21-25), decode rejects a packet over `max_packet_bytes` before allocating a
 reader (43-52), and endpoint receive maps codec failure to `INVALID_PACKET`
-before state changes ([`input_endpoint.gd:162-172`](../../addons/fortress_rollback/protocol/input_endpoint.gd#L162-L172)).
+before state changes ([`input_endpoint.gd:166-176`](../../addons/fortress_rollback/protocol/input_endpoint.gd#L166-L176)).
 
 `FortressInputEndpoint` configure computes `local_width`, `remote_width` and
 `overhead = 60 + max(local_slots, remote_slots) + 7 * player_count`, rejects
@@ -1821,17 +1831,20 @@ later batches or rejecting over-cap inbound packets. The codec and handshake
 advertised-cap validation separately allow `44..1048576`, so a non-conforming
 reply can bind a cap below one frame; `_send_pending`'s
 `clampi((packet_bytes - overhead) / width, 1, max_input_frames)` floor then
-still sends one frame that exceeds that cap (for example a 44-byte sync
-advertisement can bind even though one two-player width-45 frame needs 120
-bytes and fails local configure). This remains a reviewed divergence from
-pinned `queue_message`, which only counts/warns/alarms at 1200/1472 and never
-fragments or rejects a message. Local has no 1200/1472 thresholds,
+queues one frame encoded against the local cap, so the packet can exceed the
+remote's advertised cap (for example, a 44-byte sync advertisement can bind
+while the local cap is larger). The peer rejects the over-cap packet and the
+retry repeats. These send-path encodes do not latch a caller-visible message
+and stay outside the configure decode-gate scope. This remains a reviewed
+divergence
+from pinned `queue_message`, which only counts/warns/alarms at 1200/1472 and
+never fragments or rejects a message. Local has no 1200/1472 thresholds,
 portability/fragmentation counters, warning/alarm latches, violation observer,
 byte/packet/kind/compression accounting, or `peer_metrics` snapshot.
 
 The standalone (lifecycle-disabled) endpoint status has exactly 20 keys and
 the handshake status exactly 13 keys, with no overlap with any of the 15
-`PeerMetrics` field names (`input_endpoint.gd:312-323`;
+`PeerMetrics` field names (`input_endpoint.gd:316-327`;
 `handshake.gd:156-157`). A lifecycle-enabled endpoint status adds its 13
 lifecycle keys for 33 keys total (`endpoint_lifecycle.gd:9-35`), overlapping
 the pinned field names only on `remote_frame_advantage` and
@@ -1839,7 +1852,7 @@ the pinned field names only on `remote_frame_advantage` and
 scope. The endpoint and `FortressPeerSession` expose no `peer_metrics`,
 `metrics`, `network_stats`, `socket_metrics`, `push_violation_observer` or
 `violations` methods, and their script properties contain no pinned metric
-names. Transition records (`input_endpoint.gd:565-574`) carry only
+names. Transition records (`input_endpoint.gd:569-578`) carry only
 action/disposition/frame/pending data. Session `diagnostics()` peer rows
 publish `index`, `state`, `pending_frames`, `last_received_frame`,
 `last_acked_frame`, `round_trip_time_ms` and `average_frame_advantage` plus
@@ -1909,7 +1922,7 @@ as equivalent rather than counted: in `_send_pending`, replacing
 `_handshake.remote_packet_bytes()` alone is observationally equivalent because
 the handshake initializes `remote_packet_bytes` to the same configured local
 option stored in `_limits.max_packet_bytes` and accepted replies only lower it
-(`handshake.gd:63,208`; `input_endpoint.gd:69`). The mutation log records that
+(`handshake.gd:63,208`; `input_endpoint.gd:65`). The mutation log records that
 argument under `EQUIVALENT (not counted)`.
 
 ## Scoped disconnect, Goodbye and Shutdown lifecycle audit
@@ -2010,7 +2023,7 @@ defines kind `GOODBYE = 9`; `Message.reason` is an int (`72-116`, line 93).
 `protocol_codec.gd:172-173` writes one reason byte and `247-248` reads one
 unsigned byte, with the 44-byte header making a 45-byte packet;
 `protocol_validation.gd:104-105` returns body size 1 only for `reason` 0..255
-and -1 otherwise. `input_endpoint.gd:684-699` has a single `close(now_us,
+and -1 otherwise. `input_endpoint.gd:688-703` has a single `close(now_us,
 reason = 0)` operation that requires an enabled lifecycle and running
 handshake else `WRONG_STATE`, validates integer `reason` 0..255 else
 `INVALID_ARGUMENT`, `_gate`-checks BUSY/WRONG_STATE/TERMINATED/clock, queues
@@ -2027,7 +2040,7 @@ decode checks. The endpoint has no protocol-level `queue_goodbye`, `send_goodbye
 method is unrelated), no `Disconnected`/`Shutdown` states and no shutdown delay
 option.
 
-Local `receive` (`input_endpoint.gd:162-216`) admits GOODBYE in this order:
+Local `receive` (`input_endpoint.gd:166-220`) admits GOODBYE in this order:
 `_gate` (`390-399`: BUSY, WRONG_STATE, TERMINATED, noninteger/negative/
 regressed clock `INVALID_ARGUMENT`), byte attributed sender
 (`INVALID_ARGUMENT`) and remote identity (`WRONG_SOURCE`), codec decode
@@ -2132,7 +2145,7 @@ configuration, Goodbye and timeout lifecycle branches, codec reason width/value,
 validation reason bounds, session termination reason 255/guard, and peer
 session close invalid clock/reason preservation checks. Two aliases are
 recorded equivalent rather than counted: the inner non-INPUT/ACK
-lifecycle-disabled dispatch guard at `input_endpoint.gd:205-207` is unreachable
+lifecycle-disabled dispatch guard at `input_endpoint.gd:209-211` is unreachable
 because line 196 already rejects those bodies before the state branch, and a
 signed 1-byte reader flag at `protocol_codec.gd:248` follows the same `get_u8`
 path as unsigned. No production code changed and no production defect was
@@ -2238,17 +2251,17 @@ for a 16-byte token and `frame_advantage` in -32768..32767, and 16 only for a
 then body shape and trailing bytes, yielding `INVALID_PACKET` atomically.
 
 Local lifecycle timing diverges by taking its clock origin from injected
-`begin(now_us)` (`input_endpoint.gd:109-119`, `endpoint_lifecycle.gd:30-35`)
+`begin(now_us)` (`input_endpoint.gd:113-123`, `endpoint_lifecycle.gd:30-35`)
 rather than construction. `endpoint_lifecycle.gd:45-68` checks quality strictly
 after `quality_report_interval_us` (47), floors elapsed microseconds to integer
 milliseconds (`51`), builds a 16-byte little-endian signed-64 token with zero
 high half (`38-42`), clamps `local_frame_advantage` to -32768..32767 for the
 report (`54`), appends one encoded report, advances both quality and send
 clocks (`56-57`), checks keepalive strictly after its interval (`58-60`), and
-keeps interruption/timeout events after control sends. `input_endpoint.gd:122-159`
+keeps interruption/timeout events after control sends. `input_endpoint.gd:126-163`
 calls `Lifecycle.poll` only while the handshake is running and commits
 atomically through `_commit` (590-612). Receive admission in
-`input_endpoint.gd:162-216` gates BUSY/WRONG_STATE/TERMINATED and a
+`input_endpoint.gd:166-220` gates BUSY/WRONG_STATE/TERMINATED and a
 nondecreasing nonnegative integer clock (390-399), then source type/identity,
 decode, header session/sender, sync routing, connection id, lifecycle-disabled
 `UNSUPPORTED_KIND` (196), and handshake state (`198-203`). Running quality
@@ -2265,7 +2278,7 @@ local rejects any clock rewind with `INVALID_ARGUMENT` instead of saturating a
 pre-baseline reading to zero. An outbox-pressure reply reserve fails atomically with
 `BACKPRESSURE` and can retry after draining.
 
-`update_local_frame_advantage` (`input_endpoint.gd:619-633`) returns an integer
+`update_local_frame_advantage` (`input_endpoint.gd:623-637`) returns an integer
 code: BUSY while a receive callback is active, then WRONG_STATE when the
 lifecycle is disabled, the endpoint is unconfigured or it is terminated, then
 `INVALID_FRAME` for a non-integer or out-of-range frame, and `OK` preserving the
@@ -2346,7 +2359,7 @@ record `progress/session-784-mutants.log`), including removal of the
 aliases are recorded equivalent rather than counted: removing
 `reply.token.duplicate()` in `endpoint_lifecycle.gd:84` is equivalent because
 the reply is encoded immediately into owned bytes, and removing the final
-`clampi` in `input_endpoint.gd:632` is equivalent on reachable valid frames
+`clampi` in `input_endpoint.gd:636` is equivalent on reachable valid frames
 because remote frame and local frame stay within the i32 span before
 subtraction. The new ledger scope is `intentional-divergence`/`divergent` and adds no
 supported identity; the ledger-derived coverage supported-identity count

@@ -87,12 +87,13 @@ MAX_ERROR_LENGTH = 200
 EXPECTED = {
     'res://tests/unit/test_protocol_codec.gd': {
         'golden', 'barrier_golden', 'truncation', 'malformed', 'limits', 'types', 'ownership', 'semantics', 'hostile_bytes',
-        'bounded_wire_admission'},
+        'bounded_wire_admission', 'decode_gate'},
     'res://tests/unit/test_protocol_handshake_fields.gd': {'compatibility', 'geometry', 'bounds'},
     'res://tests/unit/test_protocol_events.gd': {'event_surface'},
     'res://tests/unit/test_handshake.gd': {
         'roundtrips', 'echoes', 'requests', 'wire_layout', 'tokens', 'mismatch', 'delay_profile', 'time', 'timers', 'warnings',
-        'trace_bounds', 'trace_schema', 'identity', 'backpressure', 'timeout_pressure', 'ownership', 'identity_preflight'},
+        'trace_bounds', 'trace_schema', 'identity', 'backpressure', 'timeout_pressure', 'ownership', 'identity_preflight',
+        'decode_preflight'},
     'res://tests/determinism/test_buffer_ownership.gd': {'engine_boundaries', 'owned_input', 'snapshot_wraps', 'snapshot_bounds'},
     'res://tests/determinism/test_integer_encoding.gd': {'arithmetic', 'binary', 'bounds', 'checksum'},
 }
@@ -106,13 +107,13 @@ EXPECTED.update({
     'res://tests/unit/test_input_endpoint.gd': {'loss_ack', 'input_gap_regressions', 'delayed_start', 'reference_skip', 'retry', 'validation', 'retention', 'capacity', 'ownership',
         'status_nudge', 'status_nudge_transitions', 'input_batch_shape', 'input_ack_admission',
         'input_send_retransmission', 'connect_status_convergence', 'floor_round_admission', 'checksum_report_retention',
-        'datagram_budget_accounting', 'construction_geometry'},
+        'datagram_budget_accounting', 'construction_geometry', 'decode_preflight'},
     'res://tests/unit/test_stalled_gossip.gd': {'drained', 'dropped_reordered', 'missing_receipt', 'step_recovery', 'grouped_locals'},
     'res://tests/unit/test_session_network_seams.gd': {'delay_startup', 'scheduled_sample', 'confirmation_limit', 'mesh_stall_save', 'delayed_peer_start'},
     'res://tests/unit/test_peer_session.gd': {'mesh', 'loss', 'multiple_locals', 'backpressure', 'ingress',
         'partial_publication', 'reentry', 'begin_preflight', 'long_runtime', 'request_mismatch', 'low_windows', 'packet_service',
         # The heterogeneous construction-delay mesh pins the per-peer schedule fold.
-        'delayed_peers'},
+        'delayed_peers', 'decode_preflight'},
     'res://tests/unit/test_peer_checksum_repair.gd': {'pending_repair_is_not_a_loss', 'lost_snapshot_still_fails',
         'lost_snapshot_under_a_repair_still_fails'},
 })

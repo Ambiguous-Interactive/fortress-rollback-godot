@@ -316,3 +316,11 @@ static func _read_input(reader: Reader, message: T.Message, limits: T.Limits) ->
 		reader.valid = false
 		return
 	message.data = reader.take(byte_count)
+
+
+## Decode the bytes a caller just encoded. A failed encode has no canonical
+## bytes, so its code is returned instead of decoding an empty array.
+static func decode_encoded(encoded: T.Result, limits: T.Limits) -> T.Result:
+	if encoded.code != T.Code.OK:
+		return T.Result.new(encoded.code)
+	return decode(encoded.bytes, limits)
