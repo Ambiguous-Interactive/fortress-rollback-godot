@@ -127,6 +127,7 @@ representation-probes:
 ## Pinned upstream reference tests, repeated with explicit seed and feature flags
 reference-baseline:
 	$(PY) scripts/reference/run.py --setup-rust
+	$(PY) -m unittest scripts/reference/test_pinned_v6_fixture.py
 
 ## Regenerate the skills index + agent discovery stubs (after .llm edits)
 llm-index:
