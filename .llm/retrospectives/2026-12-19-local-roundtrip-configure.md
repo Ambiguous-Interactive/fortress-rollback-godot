@@ -29,6 +29,10 @@
 | 6 | The remaining `Codec.encode(...).bytes` callsites are send-path encoders over already validated state; they do not latch a caller-visible message. A codec-valid remote cap below one frame can still produce an empty packet at the documented `clampi(..., 1, ...)` floor, which stays with the datagram-budget scope. | limit | `input_endpoint.gd` `_send_pending`/`_send_input`/`_ack`/`_encode`, `handshake.gd` `_packet`; `docs/reference/INVENTORY.md` datagram scope. |
 | 7 | One `make test-reference` run failed `test_an_interrupt_survives_a_sweep_anomaly_and_still_reaps` under parallel load, while the isolated test and the full rerun passed. The failure named an unreaped `/usr/bin/python3` child in state `R` and a sweep anomaly. Do not weaken the check; treat it as a timing/load flake and re-run cleanly. | fact | First run `progress/session-787/test-reference.log`: `57 files, 1 failed`; isolated `-k` run: `OK`; clean rerun `progress/session-787/test-reference-rerun.log`: `57 files, 0 failed`, 708.6 s. |
 | 8 | OpenAI review reported that an endpoint decode failure after `handshake.configure` could leave the handshake latched. The fixed code already returned before assigning `_handshake`, and the case asserts an empty status and a second configure success. The ordering is now structural: the local gate runs before the handshake object is created, so no future assignment order can recreate the report. | fact | OpenAI review on head `4ba32113`; reorder in `input_endpoint.gd`; `decode_preflight` still passes; the endpoint mutant still fails the refusal, status and reconfigure assertions. |
+| 9 | The #786 audit text still said "No production change." and quoted the old 2432/2273 full-suite totals; this branch changes production and adds assertions. | fact | Adversarial review, ledger construction scope; corrected to 2438/2284, 18/20 cases, and "#786 made no production change; #787 fixed the decode gate." |
+| 10 | Inserting the new helpers near the top shifted later line references in the inventory, ledger and input-exchange guide. | fact | Adversarial review; `decode_encoded` and the three `_decode_local` methods now sit at the end of their files, and the remaining `input_endpoint.gd` references are re-anchored after the configure reorder (+4 after line 73; configure is 35-110). |
+| 11 | Four send-path `Codec.encode(...).bytes` callsites still ignore the encode code. They do not latch a caller-visible message, and a codec-valid remote cap below one frame makes encode refuse the frame and append empty bytes, so the retry repeats. This stays a documented divergence, not a configure latch. | limit | Adversarial review; `handshake.gd` `_packet`, `input_endpoint.gd` `_send_input`/`_ack`/`_encode`; inventory and input-exchange now state the empty-packet behavior. |
+| 12 | The endpoint and peer tests did not pin the private latch fields that the inventory says stay empty until the gate passes. | fact | Adversarial review; the endpoint case now asserts `_handshake`, `_limits` and `_local` are null after refusal and set after recovery (11 assertions), and the peer case asserts `peer_ids()` is empty after refusal and populated after recovery (4 assertions). |
 
 ## Actions Taken
 
@@ -58,34 +62,48 @@
 
 ## Review
 
+The fresh-context adversarial review found three actionable documentation
+findings and four advisory findings. The actionable set is fixed in one round:
+the stale "No production change"/2432/2273 evidence is updated to 2438/2284 with
+18/20 cases; the new helpers sit at the end of their files and the remaining
+`input_endpoint.gd` line references are re-anchored; and the send-path
+`Codec.encode(...).bytes` sites are recorded as a documented divergence with the
+actual empty-packet behavior. Two advisory findings were also taken: the
+endpoint and peer cases now pin the private latch fields, and `decode_encoded`
+returns a fresh failed-encode result instead of aliasing the caller's result.
+The seam wording now says "protected decode-step seam, not a production flag or
+static hook."
+
 OpenAI review on head `4ba32113` reported the endpoint atomicity finding in
-finding 8; the local gate now runs before `handshake.configure`, and the case
-still asserts the refusal, the empty status and the second configure. CodeRabbit
-approved the same head and noted one knowledge/inventory sentence overstated the
-peer-session case; the wording now says the peer case proves refusal and the
-second configure, while the handshake and endpoint cases also assert the empty
-status. Cursor Bugbot is unavailable (on-demand usage not enabled). The mutation
-harness leaves the tree byte-clean; the five mutants all fail the intended case.
-One endpoint mutant row is an isolation control: the codec swallow mutant does
-not reach the endpoint case because the subclass overrides the decode step, so
-the codec and endpoint checks are tested independently. The first reference run
-hit the `test_owned_process` flake in finding 7; the isolated and full reruns
-passed, and no check was weakened. The fresh-context adversarial review is
-recorded separately in the session report.
+finding 8; the local gate now runs before `handshake.configure`, and OpenAI's
+review on head `492bab64` reported 0 findings. CodeRabbit approved head
+`4ba32113` and noted one knowledge/inventory sentence overstated the peer-session
+case; the wording now says the peer case proves refusal and the second configure,
+while the handshake and endpoint cases also assert the empty status. CodeRabbit
+then reported `Review rate limited` on the current head (check run
+`155878462705`: `Review rate limited`, every step skipped), so the current-head
+external review is unavailable coverage rather than a clean review. Cursor
+Bugbot is unavailable (on-demand usage not enabled). The mutation harness leaves
+the tree byte-clean; the five mutants all fail the intended case. One endpoint
+mutant row is an isolation control: the codec swallow mutant does not reach the
+endpoint case because the subclass overrides the decode step, so the codec and
+endpoint checks are tested independently. The first reference run hit the
+`test_owned_process` flake in finding 7; the isolated and full reruns passed,
+and no check was weakened.
 
 ## Outcome
 
 - State: findings-acted; delivery in progress.
 - Focused result: `decode_gate` 16 assertions and three `decode_preflight`
-  cases at 6/7/2 assertions per repeat, on both 4.3 and 4.7.2.
+  cases at 6/11/4 assertions per repeat, on both 4.3 and 4.7.2.
 - Mapped result: the four suites ran 69 suite-case records per fresh-process
-  invocation, 0 failures, with 73,408 assertions summed across the two
+  invocation, 0 failures, with 73,432 assertions summed across the two
   top-level runs on each pin.
 - Mutation result: five targeted mutants, all fail named assertions; restore
   byte-clean.
-- Gate: `make gate` exit 0 before and after the review reorder; 150 changed
-  suites passed; both pins compiled.
+- Gate: `make gate` exit 0 after the review reorder and the final docs pass;
+  150 changed suites passed; both pins compiled.
 - Reference: clean rerun 57 files, 0 failed, 708.6 s.
 - Limits: send-path encoders stay outside the configure latch class (finding
-  6); the owned-process flake stays recorded as a load-sensitive check rather
+  11); the owned-process flake stays recorded as a load-sensitive check rather
   than rewritten (finding 7).

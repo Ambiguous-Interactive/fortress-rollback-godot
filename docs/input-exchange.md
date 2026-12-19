@@ -121,7 +121,7 @@ only contiguous new frames. Validation, roster, conflict and capacity refusals a
 all-or-nothing per packet and leave the prior rows and ACK floor unchanged. A sink
 callback refusal partway through a batch retains the already accepted prefix,
 publishes no ACK, consumes no piggyback ACK and terminates the endpoint, matching the
-`_retention` case and `input_endpoint.gd:533-548`.
+`_retention` case and `input_endpoint.gd:537-552`.
 
 This maps to the pinned
 [`InputBytes`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/input_bytes.rs)
@@ -800,7 +800,7 @@ codec) twice per pin. Forty-one targeted production mutants across
 `protocol_validation.gd` and `peer_checksums.gd` each fail named assertions
 (`TOTAL 41 SURVIVED/0`), including the new overflow plan-commit, scheduled
 strict-bound/rollback/eviction and compare boundary/mismatch/verified
-mutants. Removing internal `.duplicate()` calls at `input_endpoint.gd:647` or
+mutants. Removing internal `.duplicate()` calls at `input_endpoint.gd:651` or
 `endpoint_lifecycle.gd:98`, and switching `put_32`/`put_u32` or signed/unsigned
 codec frame aliases, are observationally equivalent on the validated public
 domain (packet bytes encode before return; receive decodes a fresh message and
@@ -867,20 +867,22 @@ size arithmetic (`protocol_codec.gd:8-52`;
 `remote_packet_bytes` to it and only lowers it through `min` for an accepted
 reply (`handshake.gd:28-35,51-65,198-208,258-270`); input endpoint configure
 requires `max_packet_bytes >= 60 + max(local_slots, remote_slots) + 7 *
-player_count + max(local_width, remote_width)` (`input_endpoint.gd:48-73`).
+player_count + max(local_width, remote_width)` (`input_endpoint.gd:48-63`).
 `_send_pending` (428-440) sizes batches to
 `min(local max_packet_bytes, remote_packet_bytes)`; local configure rejects a
 cap below `overhead + max(widths)`, so a conforming advertised cap fits at
 least one frame. Because codec/options validation allows advertised caps in
 `44..1048576` independently, a non-conforming reply below one frame can bind
-and the one-frame `clampi` floor can send one frame over that cap (a 44-byte
+and the one-frame `clampi` floor attempts a frame over that cap (a 44-byte
 advertisement with two-player width 45 fails local configure yet remains a
-codec-valid sync message). Encode rejects a body above
-`max_packet_bytes - 44` and decode rejects a packet above the cap with
-`LIMIT_EXCEEDED`, mapped by endpoint receive to `INVALID_PACKET` before state
-changes (`input_endpoint.gd:162-172`). Standalone (lifecycle-disabled)
+codec-valid sync message). `Codec.encode` refuses that frame, so the send path
+appends empty bytes, the peer rejects the packet and the retry repeats; these
+send-path encodes stay outside the configure decode-gate scope. Encode rejects
+a body above `max_packet_bytes - 44` and decode rejects a packet above the cap
+with `LIMIT_EXCEEDED`, mapped by endpoint receive to `INVALID_PACKET` before
+state changes (`input_endpoint.gd:166-176`). Standalone (lifecycle-disabled)
 endpoint status has 20 exact keys and handshake status 13
-(`input_endpoint.gd:312-323`; `handshake.gd:156-157`); neither overlaps any of
+(`input_endpoint.gd:316-327`; `handshake.gd:156-157`); neither overlaps any of
 the 15 `PeerMetrics` fields. A lifecycle-enabled endpoint status adds 13
 lifecycle keys for 33 keys total (`endpoint_lifecycle.gd:9-35`), overlapping
 pinned field names only on `remote_frame_advantage` and
@@ -1003,7 +1005,7 @@ defines kind `GOODBYE = 9` and `Message.reason` at line 93.
 under the 44-byte header, producing a 45-byte packet;
 `protocol_validation.gd:104-105` returns body size 1 only for `reason` 0..255
 and -1 otherwise. `FortressInputEndpoint.close(now_us, reason = 0)`
-(`input_endpoint.gd:684-699`) is a single terminal operation: it requires an
+(`input_endpoint.gd:688-703`) is a single terminal operation: it requires an
 enabled lifecycle and running handshake else `WRONG_STATE`, validates integer
 `reason` 0..255 else `INVALID_ARGUMENT`, gates BUSY/WRONG_STATE/TERMINATED and
 the nondecreasing integer clock, appends exactly three encoded GOODBYEs with
@@ -1011,12 +1013,12 @@ the local session/sender/connection identity, sets `terminated = true`, appends
 `disconnected { reason: int }`, advances `now_us`, refreshes `last_send_us`
 when packets commit, and records no transition. Passing null or
 `enabled = false` lifecycle options stores no lifecycle
-(`input_endpoint.gd:80`). `_commit` (590-612) preserves the terminal state and
+(`input_endpoint.gd:84`). `_commit` (590-612) preserves the terminal state and
 disconnected event while returning `BACKPRESSURE` on outbox pressure without
 partial packets; terminal `_gate` (390-399) rejects later calls with
 `TERMINATED` before clock, reason, source or decode checks.
 
-Local `receive` (`input_endpoint.gd:162-216`) admits GOODBYE in this order:
+Local `receive` (`input_endpoint.gd:166-220`) admits GOODBYE in this order:
 `_gate` (`390-399`: BUSY, WRONG_STATE, TERMINATED, noninteger/negative/
 regressed clock `INVALID_ARGUMENT`), byte attributed sender
 (`INVALID_ARGUMENT`) and remote identity (`WRONG_SOURCE`), codec decode
@@ -1105,7 +1107,7 @@ Thirty-four targeted production mutants across `input_endpoint.gd`,
 `peer_session.gd` each fail named assertions (`TOTAL 34 SURVIVED/0`, restore
 clean; `progress/session-783-mutants.log`); two aliases are recorded
 equivalent (the unreachable inner lifecycle-disabled dispatch guard at
-`input_endpoint.gd:205-207` and the 1-byte signed reader flag at
+`input_endpoint.gd:209-211` and the 1-byte signed reader flag at
 `protocol_codec.gd:248`). See the
 [inventory scope](reference/INVENTORY.md#scoped-disconnect-goodbye-and-shutdown-lifecycle-audit).
 
@@ -1192,13 +1194,13 @@ bytes as `INVALID_PACKET`. Tests in the new case cover signed i16 round trips at
 both extremes and rejection outside range, full token echo and malformed wire
 atomicity.
 
-Local clock origin is the injected `begin(now_us)` (`input_endpoint.gd:109-119`;
+Local clock origin is the injected `begin(now_us)` (`input_endpoint.gd:113-123`;
 `endpoint_lifecycle.gd:30-35`), not endpoint construction. `Lifecycle.poll`
 (45-68) checks quality strictly after its interval (47), floors elapsed
 microseconds to integer milliseconds (51), encodes a 16-byte signed-64 token
 with zero high half (`38-42`), clamps report advantage to -32768..32767 (54),
 refreshes both quality and send clocks (56-57), and checks keepalive strictly
-after its interval (58-60). `input_endpoint.gd:122-159` invokes it only while
+after its interval (58-60). `input_endpoint.gd:126-163` invokes it only while
 the handshake is running and commits atomically (`590-612`). `receive`
 (`162-216`) gates clock/source/decode/identity/connection/lifecycle/state
 before Running dispatch; `Lifecycle.receive_control` (`endpoint_lifecycle.gd:78-129`)
@@ -1220,7 +1222,7 @@ The strict timer boundary itself stays with the
 and ledger scope `idle-control-timers`; this scope adds the token/clamp/reply
 divergence and quality-specific coverage.
 
-Local `update_local_frame_advantage` (`input_endpoint.gd:619-633`) returns an
+Local `update_local_frame_advantage` (`input_endpoint.gd:623-637`) returns an
 integer code: BUSY during a receive callback, WRONG_STATE when the lifecycle is
 disabled/unconfigured/terminated, INVALID_FRAME for a non-integer or
 out-of-range frame, and OK preserving advantage for NULL local or remote

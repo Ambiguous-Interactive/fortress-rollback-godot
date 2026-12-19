@@ -1008,4 +1008,6 @@ func _decode_preflight(context: RefCounted) -> void:
 	var peer: FailingDecodePeer = FailingDecodePeer.new()
 	peer.remaining_failures = 1
 	context.equal(peer.configure(config, local, Game.new(2), handshake, input, controls), I.Code.INVALID_ARGUMENT, "failed local decode refuses configure")
+	context.equal(peer.peer_ids().is_empty(), true, "failed local decode latches no peer ids")
 	context.equal(peer.configure(config, local, Game.new(2), handshake, input, controls), I.Code.OK, "refused configure is reconfigure-able")
+	context.equal(peer.peer_ids().size(), 1, "reconfigure latches the remote id")

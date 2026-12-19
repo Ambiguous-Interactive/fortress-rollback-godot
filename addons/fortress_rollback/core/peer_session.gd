@@ -82,11 +82,6 @@ func configure_expert(config: Variant, local: Variant, handshake_options: Varian
 	return _configure(config, local, null, handshake_options, input_options, lifecycle_options, true)
 
 
-## The one local round-trip step; configure latches state only when it succeeds.
-func _decode_local(encoded: T.Result, limits: T.Limits) -> T.Result:
-	return Codec.decode_encoded(encoded, limits)
-
-
 func _configure(config: Variant, local: Variant, game: Variant, handshake_options: Variant, input_options: Variant, lifecycle_options: Variant, expert: bool) -> int:
 	if _has_mutation_guard():
 		return I.Code.BUSY
@@ -1262,3 +1257,8 @@ func _terminate_links() -> void:
 			_fatal_event = { "kind": "goodbye_backpressure", "close_failures": failures }
 		else:
 			_fatal_event["close_failures"] = failures
+
+
+## The one local round-trip step; configure latches state only when it succeeds.
+func _decode_local(encoded: T.Result, limits: T.Limits) -> T.Result:
+	return Codec.decode_encoded(encoded, limits)

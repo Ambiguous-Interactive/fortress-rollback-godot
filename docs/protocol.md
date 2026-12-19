@@ -26,6 +26,7 @@ Import `protocol_codec.gd` and `protocol_types.gd`. The types script defines
 | --- | --- |
 | `encode(message, limits)` | `Result.code`, owned `Result.bytes` on success |
 | `decode(packet, limits)` | `Result.code`, owned `Result.message` on success |
+| `decode_encoded(encoded, limits)` | Decodes bytes from a successful `encode` result; a failed encode code is returned unchanged and no bytes are decoded |
 | `semantic_projection(message, limits)` | `Result.code`, owned `Result.projection` fields for layout-independent oracle comparison |
 | `encode_config(config, limits)` | Canonical owned configuration bytes |
 | `configuration_matches(first, second, limits)` | True only for valid, byte-equal configurations |

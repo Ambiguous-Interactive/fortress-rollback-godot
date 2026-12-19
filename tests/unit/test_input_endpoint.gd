@@ -4485,8 +4485,12 @@ func _decode_preflight(context: RefCounted) -> void:
 	endpoint.remaining_failures = 1
 	context.equal(endpoint.configure(local, _id(2), handshake_options, options, sink.accept), I.Code.INVALID_ARGUMENT, "failed local decode refuses configure")
 	context.equal(endpoint.status(), { }, "failed local decode latches no state")
+	context.equal(endpoint._handshake == null, true, "failed local decode latches no handshake")
+	context.equal(endpoint._limits == null, true, "failed local decode latches no limits")
+	context.equal(endpoint._local == null, true, "failed local decode latches no local message")
 	context.equal(endpoint.configure(local, _id(2), handshake_options, options, sink.accept), I.Code.OK, "refused configure is reconfigure-able")
 	context.equal(endpoint.status().get("state", "missing"), "initializing", "reconfigure latches initialization")
+	context.equal(endpoint._handshake != null and endpoint._limits != null and endpoint._local != null, true, "reconfigure latches the gate outputs")
 	context.equal(endpoint.begin(0, _id(1, 16)), I.Code.OK, "reconfigured endpoint begins")
 	context.equal(endpoint.drain_outbox().size(), 1, "reconfigured endpoint publishes one request")
 	context.equal(sink.calls, 0, "configure never calls the sink")

@@ -110,11 +110,6 @@ func configure(local: Variant, remote_sender: Variant, handshake_options: Varian
 	return I.Code.OK
 
 
-## The one local round-trip step; configure latches state only when it succeeds.
-func _decode_local(encoded: T.Result, limits: T.Limits) -> T.Result:
-	return Codec.decode_encoded(encoded, limits)
-
-
 func begin(now_us: Variant, token: Variant) -> int:
 	var code: int = _gate(now_us)
 	if code != I.Code.OK:
@@ -706,3 +701,8 @@ func close(now_us: Variant, reason: Variant = 0) -> int:
 	plan.state.terminated = true
 	plan.events.append({ "kind": "disconnected", "reason": reason })
 	return _commit(plan)
+
+
+## The one local round-trip step; configure latches state only when it succeeds.
+func _decode_local(encoded: T.Result, limits: T.Limits) -> T.Result:
+	return Codec.decode_encoded(encoded, limits)

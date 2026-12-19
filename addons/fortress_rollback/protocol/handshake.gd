@@ -66,11 +66,6 @@ func configure(local: Variant, remote_sender: Variant, options: Variant) -> int:
 	return H.Code.OK
 
 
-## The one local round-trip step; configure latches state only when it succeeds.
-func _decode_local(encoded: T.Result, limits: T.Limits) -> T.Result:
-	return Codec.decode_encoded(encoded, limits)
-
-
 func begin(now_us: Variant, token: Variant) -> int:
 	if _local == null or _state.state != "initializing":
 		return H.Code.WRONG_STATE
@@ -358,3 +353,8 @@ func _receive_input(attributed_sender: Variant, now_us: Variant) -> int:
 	if not _valid_time(now_us) or not attributed_sender is PackedByteArray:
 		return H.Code.INVALID_ARGUMENT
 	return H.Code.OK if attributed_sender == _remote else H.Code.WRONG_SOURCE
+
+
+## The one local round-trip step; configure latches state only when it succeeds.
+func _decode_local(encoded: T.Result, limits: T.Limits) -> T.Result:
+	return Codec.decode_encoded(encoded, limits)
