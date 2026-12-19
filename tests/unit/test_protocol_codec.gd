@@ -3,10 +3,15 @@ extends RefCounted
 # Value: protects=untrusted packet bounds and canonical fields; fails_when=wire drift or malformed bytes accepted; why_new=first protocol codec; seam=none
 const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
 const Types = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
+const Endpoint = preload("res://addons/fortress_rollback/protocol/input_endpoint.gd")
+const EndpointTypes = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
+const LifecycleTypes = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
+const HandshakeTypes = preload("res://addons/fortress_rollback/protocol/handshake_types.gd")
+const EndpointFixture = preload("res://tests/unit/test_input_endpoint.gd")
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["golden", "barrier_golden", "truncation", "malformed", "limits", "types", "ownership", "semantics", "hostile_bytes"])
+	return PackedStringArray(["golden", "barrier_golden", "truncation", "malformed", "limits", "types", "ownership", "semantics", "hostile_bytes", "bounded_wire_admission"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -29,6 +34,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_semantics(context)
 		"hostile_bytes":
 			_hostile_bytes(context)
+		"bounded_wire_admission":
+			_bounded_wire_admission(context)
 	context.finish()
 
 
@@ -355,3 +362,505 @@ func _integers(value: Variant) -> Variant:
 		for key: Variant in value:
 			value[key] = _integers(value[key])
 	return value
+
+
+# Value: protects=bounded wire admission and canonical framing; fails_when=pinned v6 or hostile counts are admitted; why_new=first codec.rs audit; seam=none
+func _bounded_wire_admission(context: RefCounted) -> void:
+	_pinned_refusal(context)
+	_envelope_taxonomy(context)
+	_count_fences(context)
+	_frame_domain(context)
+	_endpoint_atomicity(context)
+
+
+func _pinned_fixture() -> Dictionary:
+	return JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/protocol/pinned_v6.json"))
+
+
+func _pinned_v6() -> Dictionary:
+	var fixture: Dictionary = _pinned_fixture()
+	for key: String in fixture.packets:
+		var chunks: PackedStringArray = PackedStringArray(fixture.packets[key])
+		fixture.packets[key] = "".join(chunks)
+	return fixture.packets
+
+
+# The pinned envelope is 8 header bytes plus a 4-byte variant; zero-pad short pins so the local version/kind precedence is observable.
+func _pinned_local(packet: PackedByteArray, normalize_version: bool) -> PackedByteArray:
+	var result: PackedByteArray = packet.duplicate()
+	if result.size() < Codec.HEADER_BYTES:
+		result.resize(Codec.HEADER_BYTES)
+	for index: int in range(Codec.MAGIC.size()):
+		result[index] = Codec.MAGIC[index]
+	# Keep the pinned version byte for the version fence; normalize to local v3 and
+	# a packet-specific out-of-range local kind for the second fence.
+	result.encode_u16(4, packet[2] if packet.size() >= 3 else 0)
+	if normalize_version:
+		result.encode_u16(4, Codec.VERSION)
+		result[6] = 13 + (packet[8] % 100) if packet.size() >= 9 else 13
+	return result
+
+
+func _pinned_refusal(context: RefCounted) -> void:
+	var fixture: Dictionary = _pinned_fixture()
+	var packets: Dictionary = _pinned_v6()
+	context.equal(packets.size(), 23, "pinned v6 fixture count")
+	context.equal(fixture.provenance.revision, "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d", "pinned v6 revision")
+	context.equal(fixture.provenance.sha256, "7e1b97f26bfc25cd6293813ccbe936fbd6bad5dcdfdd17d1f667905961e324e9", "pinned v6 digest")
+	var keys: Array = packets.keys()
+	keys.sort()
+	var content: String = ""
+	for key: String in keys:
+		var raw: PackedByteArray = packets[key].hex_decode()
+		content += key + "\n" + str(raw.size()) + "\n" + raw.hex_encode() + "\n"
+	context.equal(content.sha256_text(), fixture.provenance.content_sha256, "pinned v6 content digest")
+	var limits: Types.Limits = Types.Limits.new()
+	# Pins under 44 bytes stop at the local minimum header; longer pins stop at the local magic.
+	for key: String in packets:
+		var raw: PackedByteArray = packets[key].hex_decode()
+		context.bytes_equal(raw.slice(0, 4), PackedByteArray([0xF5, 0x52, 0x06, 0x00]), 0, "pinned %s v6 header" % key)
+		context.equal(Codec.decode(raw, limits).code, Types.Code.INVALID_PACKET, "pinned %s raw header refused" % key)
+		context.equal(Codec.decode(_pinned_local(raw, false), limits).code, Types.Code.UNSUPPORTED_VERSION, "pinned %s local version fence" % key)
+		context.equal(Codec.decode(_pinned_local(raw, true), limits).code, Types.Code.UNSUPPORTED_KIND, "pinned %s local kind fence" % key)
+	var endpoint: Endpoint = _running_endpoint(context)
+	if endpoint == null:
+		return
+	context.equal(endpoint.status().get("state", ""), "running", "pinned endpoint running")
+	var before: String = JSON.stringify(endpoint.status(), "", true)
+	for key: String in packets:
+		var raw: PackedByteArray = packets[key].hex_decode()
+		context.equal(endpoint.receive(raw, _id(2), 2), EndpointTypes.Code.INVALID_PACKET, "pinned %s endpoint refused" % key)
+		context.equal(JSON.stringify(endpoint.status(), "", true), before, "pinned %s endpoint status" % key)
+		var quiet: bool = endpoint.drain_outbox().is_empty() and endpoint.drain_events().is_empty() and endpoint.drain_transitions().is_empty()
+		context.equal(quiet, true, "pinned %s endpoint quiet" % key)
+
+
+func _envelope_taxonomy(context: RefCounted) -> void:
+	var limits: Types.Limits = Types.Limits.new()
+	var keepalive: PackedByteArray = _fixtures().packets["8"].hex_decode()
+	var input: PackedByteArray = _fixtures().packets["3"].hex_decode()
+	var rows: Array[Dictionary] = []
+	rows.append(_decode_row(PackedByteArray(), limits, Types.Code.INVALID_PACKET, "empty packet"))
+	rows.append(_decode_row(PackedByteArray([0xF5]), limits, Types.Code.INVALID_PACKET, "one byte"))
+	var short: PackedByteArray = PackedByteArray()
+	short.resize(Codec.HEADER_BYTES - 1)
+	rows.append(_decode_row(short, limits, Types.Code.INVALID_PACKET, "header one byte short"))
+	var zero: PackedByteArray = PackedByteArray()
+	zero.resize(Codec.HEADER_BYTES)
+	rows.append(_decode_row(zero, limits, Types.Code.INVALID_PACKET, "zero header"))
+	rows.append(_decode_row(_mutated_packet(keepalive, 0, PackedByteArray([0])), limits, Types.Code.INVALID_PACKET, "bad magic"))
+	for version: int in [0, 1, 2, 4, 5, 6, 255]:
+		rows.append(_decode_row(_envelope(Types.Kind.KEEP_ALIVE, PackedByteArray(), version), limits, Types.Code.UNSUPPORTED_VERSION, "version %d" % version))
+	for kind: int in [0, 13, 255]:
+		rows.append(_decode_row(_envelope(kind, PackedByteArray()), limits, Types.Code.UNSUPPORTED_KIND, "kind %d" % kind))
+	for flags: int in [1, 255]:
+		rows.append(_decode_row(_envelope(Types.Kind.KEEP_ALIVE, PackedByteArray(), Codec.VERSION, flags), limits, Types.Code.INVALID_PACKET, "flags %d" % flags))
+	rows.append(_decode_row(_envelope(Types.Kind.SYNC_REQUEST, PackedByteArray(), Codec.VERSION, 0, 0), limits, Types.Code.INVALID_PACKET, "declared empty body"))
+	rows.append(_decode_row(_envelope(Types.Kind.KEEP_ALIVE, PackedByteArray(), Codec.VERSION, 0, 1), limits, Types.Code.INVALID_PACKET, "declared body one over"))
+	rows.append(_decode_row(_envelope(Types.Kind.KEEP_ALIVE, PackedByteArray(), Codec.VERSION, 0, 0xffffffff), limits, Types.Code.INVALID_PACKET, "declared body hostile"))
+	rows.append(_decode_row(input.slice(0, input.size() - 1), limits, Types.Code.INVALID_PACKET, "input one byte short"))
+	var trailing: PackedByteArray = input.duplicate()
+	trailing.append(0)
+	rows.append(_decode_row(trailing, limits, Types.Code.INVALID_PACKET, "input one trailing byte"))
+	var exact: Types.Limits = Types.Limits.new()
+	exact.max_packet_bytes = input.size()
+	rows.append(_decode_row(input, exact, Types.Code.OK, "packet cap exact"))
+	var over: Types.Limits = Types.Limits.new()
+	over.max_packet_bytes = input.size() - 1
+	rows.append(_decode_row(input, over, Types.Code.LIMIT_EXCEEDED, "packet cap one over"))
+	for row: Dictionary in _invalid_limit_rows():
+		rows.append(row)
+	rows.append(_decode_row("not a packet", limits, Types.Code.INVALID_TYPE, "wrong packet type"))
+	rows.append(_decode_row(keepalive, null, Types.Code.INVALID_TYPE, "wrong limits type"))
+	var matching: Types.Limits = Types.Limits.new()
+	matching.expected_session_id = input.slice(8, 24)
+	matching.expected_sender_id = input.slice(24, 32)
+	matching.expected_connection_id = input.slice(32, 40)
+	rows.append(_decode_row(input, matching, Types.Code.OK, "matching identity"))
+	var wrong: Types.Limits = Types.Limits.new()
+	wrong.expected_session_id = _id(255, 16)
+	rows.append(_decode_row(keepalive, wrong, Types.Code.IDENTITY_MISMATCH, "identity mismatch"))
+	var precedence: Types.Limits = Types.Limits.new()
+	precedence.expected_sender_id = _id(255)
+	rows.append(_decode_row(_mutated_packet(input, 57, PackedByteArray([0])), precedence, Types.Code.IDENTITY_MISMATCH, "identity precedes body"))
+	var bad_magic: PackedByteArray = _envelope(Types.Kind.KEEP_ALIVE, PackedByteArray(), 4)
+	bad_magic[0] = 0
+	rows.append(_decode_row(bad_magic, limits, Types.Code.INVALID_PACKET, "bad magic precedes version"))
+	rows.append(_decode_row(_envelope(0, PackedByteArray(), 4), limits, Types.Code.UNSUPPORTED_VERSION, "bad version precedes kind"))
+	_decode_rows(context, rows)
+
+
+func _invalid_limit_rows() -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	rows.append(_limits_row("max_packet_bytes", 43))
+	rows.append(_limits_row("max_packet_bytes", 1048577))
+	rows.append(_limits_row("max_input_frames", 0))
+	rows.append(_limits_row("max_input_frames", 65536))
+	rows.append(_limits_row("player_count", 1))
+	rows.append(_limits_row("player_count", 9))
+	rows.append(_limits_row("input_width", 0))
+	rows.append(_limits_row("input_width", 65537))
+	rows.append(_limits_row("expected_session_id", _id(0, 1)))
+	rows.append(_limits_row("expected_sender_id", _id(0, 7)))
+	rows.append(_limits_row("expected_connection_id", _id(0, 9)))
+	return rows
+
+
+func _limits_row(field: String, value: Variant) -> Dictionary:
+	var limits: Types.Limits = Types.Limits.new()
+	limits.set(field, value)
+	var packet: PackedByteArray = _fixtures().packets["8"].hex_decode()
+	return _decode_row(packet, limits, Types.Code.INVALID_LIMITS, "limits %s %s" % [field, str(value)])
+
+
+func _count_fences(context: RefCounted) -> void:
+	var limits: Types.Limits = Types.Limits.new()
+	var input: PackedByteArray = _fixtures().packets["3"].hex_decode()
+	var floor_reply: PackedByteArray = _fixtures().packets["11"].hex_decode()
+	var quality_reply: PackedByteArray = _fixtures().packets["6"].hex_decode()
+	var checksum: PackedByteArray = _fixtures().packets["7"].hex_decode()
+	var keepalive: PackedByteArray = _fixtures().packets["8"].hex_decode()
+	var rows: Array[Dictionary] = []
+	rows.append(_decode_row(_mutated_packet(input, 57, PackedByteArray([0])), limits, Types.Code.INVALID_PACKET, "input zero statuses"))
+	rows.append(_decode_row(_mutated_packet(input, 57, PackedByteArray([3])), limits, Types.Code.INVALID_PACKET, "input statuses one over"))
+	rows.append(_decode_row(_mutated_packet(input, 72, PackedByteArray([7, 0, 0, 0])), limits, Types.Code.INVALID_PACKET, "input data count mismatch"))
+	rows.append(_decode_row(_mutated_packet(input, 72, PackedByteArray([255, 255, 255, 255])), limits, Types.Code.INVALID_PACKET, "input data count hostile"))
+	rows.append(_decode_row(_mutated_packet(input, 54, PackedByteArray([0])), limits, Types.Code.INVALID_PACKET, "input zero players"))
+	rows.append(_decode_row(_mutated_packet(input, 54, PackedByteArray([3])), limits, Types.Code.INVALID_PACKET, "input players above roster"))
+	rows.append(_decode_row(_mutated_packet(input, 52, PackedByteArray([0, 0])), limits, Types.Code.INVALID_PACKET, "input zero frames"))
+	rows.append(_decode_row(_mutated_packet(input, 52, PackedByteArray([255, 255])), limits, Types.Code.INVALID_PACKET, "input hostile frames"))
+	rows.append(_decode_row(_mutated_packet(input, 58, PackedByteArray([2])), limits, Types.Code.INVALID_PACKET, "input status flag 2"))
+	rows.append(_decode_row(_mutated_packet(input, 59, PackedByteArray([254, 255, 255, 255])), limits, Types.Code.INVALID_PACKET, "input status frame -2"))
+	rows.append(_decode_row(_mutated_packet(floor_reply, 48, PackedByteArray([0])), limits, Types.Code.INVALID_PACKET, "floor zero count"))
+	rows.append(_decode_row(_mutated_packet(floor_reply, 48, PackedByteArray([3])), limits, Types.Code.INVALID_PACKET, "floor count one over"))
+	rows.append(_decode_row(_mutated_packet(floor_reply, 48, PackedByteArray([255])), limits, Types.Code.INVALID_PACKET, "floor count hostile"))
+	rows.append(_decode_row(_mutated_packet(floor_reply, 49, PackedByteArray([254, 255, 255, 255])), limits, Types.Code.INVALID_PACKET, "floor frame -2"))
+	var short_quality: PackedByteArray = quality_reply.slice(0, quality_reply.size() - 1)
+	short_quality.encode_u32(40, 15)
+	rows.append(_decode_row(short_quality, limits, Types.Code.INVALID_PACKET, "quality token 15"))
+	var long_quality: PackedByteArray = quality_reply.duplicate()
+	long_quality.append(0)
+	long_quality.encode_u32(40, 17)
+	rows.append(_decode_row(long_quality, limits, Types.Code.INVALID_PACKET, "quality token 17"))
+	rows.append(_decode_row(_mutated_packet(checksum, 44, PackedByteArray([254, 255, 255, 255])), limits, Types.Code.INVALID_PACKET, "checksum frame -2"))
+	var body_byte: PackedByteArray = keepalive.duplicate()
+	body_byte.append(0)
+	body_byte.encode_u32(40, 1)
+	rows.append(_decode_row(body_byte, limits, Types.Code.INVALID_PACKET, "keepalive one body byte"))
+	var barrier_limits: Types.Limits = _bounded_barrier_limits()
+	var barrier_message: Types.Message = _bounded_barrier_message()
+	var barrier_encoded: Types.Result = Codec.encode(barrier_message, barrier_limits)
+	context.equal(barrier_encoded.code, Types.Code.OK, "barrier fixture encodes")
+	var barrier: PackedByteArray = barrier_encoded.bytes
+	rows.append(_decode_row(_mutated_packet(barrier, 90, PackedByteArray([255, 255, 255, 255])), barrier_limits, Types.Code.INVALID_PACKET, "barrier target count hostile"))
+	rows.append(_decode_row(_mutated_packet(barrier, 97, PackedByteArray([255, 255, 255, 255])), barrier_limits, Types.Code.INVALID_PACKET, "barrier payload count hostile"))
+	var payload_limit: Types.Message = _bounded_barrier_message()
+	payload_limit.bytes.resize(4096)
+	var payload_packet: PackedByteArray = Codec.encode(payload_limit, barrier_limits).bytes
+	rows.append(_decode_row(_oversized_barrier(payload_packet), barrier_limits, Types.Code.INVALID_PACKET, "barrier payload above 4096"))
+	rows.append(_decode_row(_mutated_packet(barrier, 94, PackedByteArray([3])), barrier_limits, Types.Code.INVALID_PACKET, "barrier target slot outside roster"))
+	rows.append(_decode_row(_mutated_packet(barrier, 44, PackedByteArray([0])), barrier_limits, Types.Code.INVALID_PACKET, "barrier phase 0"))
+	rows.append(_decode_row(_mutated_packet(barrier, 44, PackedByteArray([6])), barrier_limits, Types.Code.INVALID_PACKET, "barrier phase 6"))
+	rows.append(_decode_row(_mutated_packet(barrier, 45, PackedByteArray([6])), barrier_limits, Types.Code.INVALID_PACKET, "barrier stage 6"))
+	rows.append(_decode_row(_mutated_packet(barrier, 86, PackedByteArray([65, 0])), barrier_limits, Types.Code.INVALID_PACKET, "barrier chunk count 65"))
+	rows.append(_decode_row(_mutated_packet(barrier, 88, PackedByteArray([2])), barrier_limits, Types.Code.INVALID_PACKET, "barrier witnessed 2"))
+	var sync: PackedByteArray = _fixtures().packets["1"].hex_decode()
+	rows.append(_decode_row(_mutated_packet(sync, 65, PackedByteArray([1])), limits, Types.Code.INVALID_PACKET, "sync player count 1"))
+	rows.append(_decode_row(_mutated_packet(sync, 65, PackedByteArray([9])), limits, Types.Code.INVALID_PACKET, "sync player count 9"))
+	rows.append(_decode_row(_mutated_packet(sync, 66, PackedByteArray([0, 0, 0, 0])), limits, Types.Code.INVALID_PACKET, "sync width 0"))
+	rows.append(_decode_row(_mutated_packet(sync, 66, PackedByteArray([1, 0, 1, 0])), limits, Types.Code.INVALID_PACKET, "sync width 65537"))
+	_decode_rows(context, rows)
+
+	var encode_rows: Array[Dictionary] = []
+	var message: Types.Message = _input_count_message(limits, 0)
+	encode_rows.append(_encode_row(message, limits, Types.Code.INVALID_MESSAGE, "input encode zero statuses"))
+	message = _input_count_message(limits, 3)
+	encode_rows.append(_encode_row(message, limits, Types.Code.INVALID_MESSAGE, "input encode statuses one over"))
+	message = _input_count_message(limits, 2)
+	message.data.append(0)
+	encode_rows.append(_encode_row(message, limits, Types.Code.INVALID_MESSAGE, "input encode data mismatch"))
+	message = _input_count_message(limits, 2)
+	message.players.clear()
+	encode_rows.append(_encode_row(message, limits, Types.Code.INVALID_MESSAGE, "input encode no players"))
+	encode_rows.append(_encode_row(_floor_message(limits, PackedInt32Array()), limits, Types.Code.INVALID_MESSAGE, "floor encode zero count"))
+	encode_rows.append(_encode_row(_floor_message(limits, PackedInt32Array([-1, -1, -1])), limits, Types.Code.INVALID_MESSAGE, "floor encode count one over"))
+	encode_rows.append(_encode_row(_floor_message(limits, PackedInt32Array([-2, -1])), limits, Types.Code.INVALID_MESSAGE, "floor encode frame -2"))
+	var barrier_invalid: Types.Message = _bounded_barrier_message()
+	barrier_invalid.phase = 0
+	encode_rows.append(_encode_row(barrier_invalid, barrier_limits, Types.Code.INVALID_MESSAGE, "barrier encode phase 0"))
+	barrier_invalid = _bounded_barrier_message()
+	barrier_invalid.chunk_count = 65
+	encode_rows.append(_encode_row(barrier_invalid, barrier_limits, Types.Code.INVALID_MESSAGE, "barrier encode chunk count 65"))
+	barrier_invalid = _bounded_barrier_message()
+	barrier_invalid.witnessed = 2
+	encode_rows.append(_encode_row(barrier_invalid, barrier_limits, Types.Code.INVALID_MESSAGE, "barrier encode witnessed 2"))
+	barrier_invalid = _bounded_barrier_message()
+	barrier_invalid.bytes.resize(4097)
+	encode_rows.append(_encode_row(barrier_invalid, barrier_limits, Types.Code.INVALID_MESSAGE, "barrier encode payload above 4096"))
+	barrier_invalid = _bounded_barrier_message()
+	barrier_invalid.data = PackedByteArray([3, 0, 0])
+	encode_rows.append(_encode_row(barrier_invalid, barrier_limits, Types.Code.INVALID_MESSAGE, "barrier encode target slot outside roster"))
+	var sync_invalid: Types.Message = _sync_message()
+	sync_invalid.config.roster.resize(1)
+	encode_rows.append(_encode_row(sync_invalid, limits, Types.Code.INVALID_MESSAGE, "sync encode roster mismatch"))
+	sync_invalid = _sync_message()
+	sync_invalid.config.neutral_input.resize(2)
+	encode_rows.append(_encode_row(sync_invalid, limits, Types.Code.INVALID_MESSAGE, "sync encode neutral mismatch"))
+	var quality_invalid: Types.Message = _quality_message()
+	quality_invalid.token.resize(15)
+	encode_rows.append(_encode_row(quality_invalid, limits, Types.Code.INVALID_MESSAGE, "quality encode token 15"))
+	quality_invalid = _quality_message()
+	quality_invalid.token.resize(17)
+	encode_rows.append(_encode_row(quality_invalid, limits, Types.Code.INVALID_MESSAGE, "quality encode token 17"))
+	_encode_rows(context, encode_rows)
+
+	var roundtrips: Array[Dictionary] = []
+	roundtrips.append(_roundtrip_row(_sync_message(), limits, "sync canonical"))
+	roundtrips.append(_roundtrip_row(_bounded_barrier_message(), barrier_limits, "barrier canonical"))
+	var payload_message: Types.Message = _bounded_barrier_message()
+	payload_message.bytes.resize(4096)
+	roundtrips.append(_roundtrip_row(payload_message, barrier_limits, "barrier payload 4096"))
+	_roundtrip_rows(context, roundtrips)
+
+
+func _frame_domain(context: RefCounted) -> void:
+	var limits: Types.Limits = Types.Limits.new()
+	var input: PackedByteArray = _fixtures().packets["3"].hex_decode()
+	var floor_reply: PackedByteArray = _fixtures().packets["11"].hex_decode()
+	var checksum: PackedByteArray = _fixtures().packets["7"].hex_decode()
+	var rows: Array[Dictionary] = []
+	rows.append(_decode_row(_mutated_packet(input, 44, PackedByteArray([255, 255, 255, 255])), limits, Types.Code.INVALID_PACKET, "input start -1"))
+	rows.append(_decode_row(input, limits, Types.Code.OK, "input ack -1 accepted"))
+	rows.append(_decode_row(_mutated_packet(input, 48, PackedByteArray([254, 255, 255, 255])), limits, Types.Code.INVALID_PACKET, "input ack -2"))
+	rows.append(_decode_row(_mutated_packet(input, 59, PackedByteArray([254, 255, 255, 255])), limits, Types.Code.INVALID_PACKET, "status frame -2"))
+	rows.append(_decode_row(_mutated_packet(input, 59, PackedByteArray([0, 0, 0, 128])), limits, Types.Code.INVALID_PACKET, "status frame i32 min"))
+	rows.append(_decode_row(_mutated_packet(floor_reply, 49, PackedByteArray([254, 255, 255, 255])), limits, Types.Code.INVALID_PACKET, "floor frame -2"))
+	rows.append(_decode_row(_mutated_packet(checksum, 44, PackedByteArray([254, 255, 255, 255])), limits, Types.Code.INVALID_PACKET, "checksum frame -2"))
+	rows.append(_decode_row(_mutated_packet(checksum, 44, PackedByteArray([0, 0, 0, 128])), limits, Types.Code.INVALID_PACKET, "checksum frame i32 min"))
+	_decode_rows(context, rows)
+
+	var encode_rows: Array[Dictionary] = []
+	encode_rows.append(_encode_row(_input_message(limits, -1, -1, 1, -1), limits, Types.Code.INVALID_MESSAGE, "input encode start -1"))
+	encode_rows.append(_encode_row(_input_message(limits, 0, -2, 1, -1), limits, Types.Code.INVALID_MESSAGE, "input encode ack -2"))
+	encode_rows.append(_encode_row(_input_message(limits, 2147483647, -1, 2, -1), limits, Types.Code.INVALID_MESSAGE, "input encode start max two frames"))
+	encode_rows.append(_encode_row(_input_message(limits, 0, -1, 1, -2), limits, Types.Code.INVALID_MESSAGE, "status encode frame -2"))
+	encode_rows.append(_encode_row(_floor_message(limits, PackedInt32Array([-2, -1])), limits, Types.Code.INVALID_MESSAGE, "floor encode frame -2"))
+	encode_rows.append(_encode_row(_checksum_message(-1), limits, Types.Code.INVALID_MESSAGE, "checksum encode frame -1"))
+	encode_rows.append(_encode_row(_checksum_message(-2), limits, Types.Code.INVALID_MESSAGE, "checksum encode frame -2"))
+	_encode_rows(context, encode_rows)
+
+	var roundtrips: Array[Dictionary] = []
+	roundtrips.append(_roundtrip_row(_input_message(limits, 2147483647, -1, 1, -1), limits, "input start max one frame"))
+	for value: int in [-1, 0, 2147483647]:
+		roundtrips.append(_roundtrip_row(_input_message(limits, 0, -1, 1, value), limits, "status frame %d" % value))
+		roundtrips.append(_roundtrip_row(_floor_message(limits, PackedInt32Array([value, -1])), limits, "floor frame %d" % value))
+	for value: int in [0, 2147483647]:
+		roundtrips.append(_roundtrip_row(_checksum_message(value), limits, "checksum frame %d" % value))
+	_roundtrip_rows(context, roundtrips)
+
+
+func _endpoint_atomicity(context: RefCounted) -> void:
+	var endpoint: Endpoint = _running_endpoint(context)
+	if endpoint == null:
+		return
+	context.equal(endpoint.status().get("state", ""), "running", "bounded endpoint running")
+	var keepalive: PackedByteArray = _fixtures().packets["8"].hex_decode()
+	var input: PackedByteArray = _fixtures().packets["3"].hex_decode()
+	var classes: Array[Dictionary] = [
+		{ "label": "truncated", "packet": input.slice(0, 43) },
+		{ "label": "magic", "packet": _mutated_packet(keepalive, 0, PackedByteArray([0])) },
+		{ "label": "version", "packet": _mutated_packet(keepalive, 4, PackedByteArray([4, 0])) },
+		{ "label": "kind", "packet": _mutated_packet(keepalive, 6, PackedByteArray([0])) },
+		{ "label": "flags", "packet": _mutated_packet(keepalive, 7, PackedByteArray([1])) },
+		{ "label": "body length", "packet": _mutated_packet(keepalive, 40, PackedByteArray([1, 0, 0, 0])) },
+		{ "label": "status count", "packet": _mutated_packet(input, 57, PackedByteArray([0])) },
+		{ "label": "pinned v6", "packet": _pinned_v6().input.hex_decode() },
+	]
+	for row: Dictionary in classes:
+		var before: String = JSON.stringify(endpoint.status(), "", true)
+		context.equal(endpoint.receive(row.packet, _id(2), 2), EndpointTypes.Code.INVALID_PACKET, row.label + " endpoint refused")
+		context.equal(JSON.stringify(endpoint.status(), "", true), before, row.label + " status atomic")
+		var quiet: bool = endpoint.drain_outbox().is_empty() and endpoint.drain_events().is_empty() and endpoint.drain_transitions().is_empty()
+		context.equal(quiet, true, row.label + " queues atomic")
+
+
+func _running_endpoint(context: RefCounted) -> Endpoint:
+	var fixture: RefCounted = EndpointFixture.new()
+	var sink: RefCounted = EndpointFixture.Sink.new()
+	var endpoint: Endpoint = Endpoint.new()
+	var handshake: HandshakeTypes.Options = HandshakeTypes.Options.new()
+	handshake.roundtrips = 1
+	var configured: int = endpoint.configure(fixture._local(), fixture._id(2), handshake, EndpointTypes.Options.new(), sink.accept, LifecycleTypes.Options.new())
+	context.equal(configured, EndpointTypes.Code.OK, "bounded endpoint configures")
+	if configured != EndpointTypes.Code.OK:
+		return null
+	var began: int = endpoint.begin(0, fixture._id(1, 16))
+	context.equal(began, EndpointTypes.Code.OK, "bounded endpoint begins")
+	if began != EndpointTypes.Code.OK:
+		return null
+	endpoint.drain_outbox()
+	var reply: Types.Message = fixture._local(2)
+	reply.kind = Types.Kind.SYNC_REPLY
+	reply.token = fixture._id(1, 16)
+	var synced: int = endpoint.receive(fixture._encode(reply), fixture._id(2), 1)
+	context.equal(synced, EndpointTypes.Code.OK, "bounded endpoint syncs")
+	if synced != EndpointTypes.Code.OK:
+		return null
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	return endpoint
+
+
+func _input_count_message(limits: Types.Limits, statuses: int) -> Types.Message:
+	var message: Types.Message = _input_message(limits, 0, -1, 1, -1)
+	message.statuses.clear()
+	for _slot: int in range(statuses):
+		var status: Types.Status = Types.Status.new()
+		message.statuses.append(status)
+	return message
+
+
+func _input_message(limits: Types.Limits, start_frame: int, ack_frame: int, frame_count: int, last_frame: int) -> Types.Message:
+	var message: Types.Message = Types.Message.new()
+	message.kind = Types.Kind.INPUT
+	message.start_frame = start_frame
+	message.ack_frame = ack_frame
+	message.frame_count = frame_count
+	message.players = PackedByteArray([0])
+	for _slot: int in range(limits.player_count):
+		var status: Types.Status = Types.Status.new()
+		status.last_frame = last_frame
+		message.statuses.append(status)
+	message.data.resize(frame_count * message.players.size() * limits.input_width)
+	return message
+
+
+func _floor_message(_limits: Types.Limits, floors: PackedInt32Array) -> Types.Message:
+	var message: Types.Message = Types.Message.new()
+	message.kind = Types.Kind.FLOOR_REPLY
+	message.round_seq = 42
+	message.floors = floors.duplicate()
+	return message
+
+
+func _checksum_message(frame: int) -> Types.Message:
+	var message: Types.Message = Types.Message.new()
+	message.kind = Types.Kind.CHECKSUM_REPORT
+	message.frame = frame
+	return message
+
+
+func _sync_message() -> Types.Message:
+	var message: Types.Message = Types.Message.new()
+	message.kind = Types.Kind.SYNC_REQUEST
+	message.token = _id(1, 16)
+	message.features = 1
+	return message
+
+
+func _quality_message() -> Types.Message:
+	var message: Types.Message = Types.Message.new()
+	message.kind = Types.Kind.QUALITY_REPLY
+	return message
+
+
+func _bounded_barrier_limits() -> Types.Limits:
+	var limits: Types.Limits = Types.Limits.new()
+	limits.player_count = 3
+	return limits
+
+
+func _bounded_barrier_message() -> Types.Message:
+	var message: Types.Message = Types.Message.new()
+	message.kind = Types.Kind.DROP_BARRIER
+	message.phase = 1
+	message.stage = 5
+	message.coordinator = 2
+	message.coordinator_generation = 7
+	message.operation = 0x10203040
+	message.target_set_digest = 0x0102030405060708
+	message.cut = -1
+	message.bound = -1
+	message.available_through = -1
+	message.cut_digest = 0x1112131415161718
+	message.chunk_count = 2
+	message.data = PackedByteArray([0, 0, 0])
+	message.participants_digest = 0x2122232425262728
+	return message
+
+
+func _oversized_barrier(packet: PackedByteArray) -> PackedByteArray:
+	var result: PackedByteArray = packet.duplicate()
+	result.insert(result.size() - 8, 0)
+	result.encode_u32(97, 4097)
+	result.encode_u32(40, result.size() - Codec.HEADER_BYTES)
+	return result
+
+
+func _envelope(kind: int, body: PackedByteArray, version: int = Codec.VERSION, flags: int = 0, declared: int = -1) -> PackedByteArray:
+	var packet: PackedByteArray = PackedByteArray(Codec.MAGIC)
+	packet.resize(Codec.HEADER_BYTES)
+	packet.encode_u16(4, version)
+	packet[6] = kind
+	packet[7] = flags
+	packet.encode_u32(40, declared if declared >= 0 else body.size())
+	packet.append_array(body)
+	return packet
+
+
+func _mutated_packet(packet: PackedByteArray, offset: int, replacement: PackedByteArray) -> PackedByteArray:
+	var result: PackedByteArray = packet.duplicate()
+	for index: int in range(replacement.size()):
+		result[offset + index] = replacement[index]
+	return result
+
+
+func _id(value: int, width: int = 8) -> PackedByteArray:
+	var result: PackedByteArray = PackedByteArray()
+	result.resize(width)
+	result[0] = value
+	return result
+
+
+func _decode_row(packet: Variant, limits: Variant, code: int, label: String) -> Dictionary:
+	return { "packet": packet, "limits": limits, "code": code, "label": label }
+
+
+func _encode_row(message: Types.Message, limits: Types.Limits, code: int, label: String) -> Dictionary:
+	return { "message": message, "limits": limits, "code": code, "label": label }
+
+
+func _roundtrip_row(message: Types.Message, limits: Types.Limits, label: String) -> Dictionary:
+	return { "message": message, "limits": limits, "label": label }
+
+
+func _decode_rows(context: RefCounted, rows: Array[Dictionary]) -> void:
+	for row: Dictionary in rows:
+		var limits: Variant = row.limits
+		var result: Types.Result = Codec.decode(row.packet, limits)
+		var label: String = row.label
+		context.equal(result.code, row.code, label + " code")
+		if result.code == Types.Code.OK:
+			var packet: PackedByteArray = row.packet
+			context.bytes_equal(Codec.encode(result.message, limits).bytes, packet, 0, label + " canonical")
+		else:
+			context.equal(result.message, null, label + " no message")
+
+
+func _encode_rows(context: RefCounted, rows: Array[Dictionary]) -> void:
+	for row: Dictionary in rows:
+		var result: Types.Result = Codec.encode(row.message, row.limits)
+		context.equal(result.code, row.code, row.label + " code")
+
+
+func _roundtrip_rows(context: RefCounted, rows: Array[Dictionary]) -> void:
+	for row: Dictionary in rows:
+		var encoded: Types.Result = Codec.encode(row.message, row.limits)
+		var label: String = row.label
+		context.equal(encoded.code, Types.Code.OK, label + " encode")
+		if encoded.code != Types.Code.OK:
+			continue
+		var decoded: Types.Result = Codec.decode(encoded.bytes, row.limits)
+		context.equal(decoded.code, Types.Code.OK, label + " decode")
+		if decoded.code == Types.Code.OK:
+			context.bytes_equal(Codec.encode(decoded.message, row.limits).bytes, encoded.bytes, 0, label + " canonical")

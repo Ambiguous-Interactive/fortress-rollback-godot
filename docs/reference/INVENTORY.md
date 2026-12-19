@@ -509,6 +509,64 @@ changes. The original timeout fires once, and a valid reply with the same
 token still makes progress. The active v6 fixture family and full codec
 coverage remain under P1.
 
+## Scoped bounded wire codec audit
+
+The pinned source is `src/network/codec.rs` (SHA-256
+`541ecdd64e20e23fe21c6e7df3cc52b2f5adc03bcf88749e759ed2cb6b7ece43`) with the
+recursion fence in `src/network/codec_depth.rs` (SHA-256
+`a2c33df1a307dfa10990f01dbbc2a40f860a75c2de3f4613501aae3fceb00eb1`). This is
+the receive gate for every peer-controlled message body; it is the first codec
+scope and it complements the fixture, input-byte, ACK, retransmission, datagram,
+quality, checksum and floor scopes rather than reclaiming them.
+
+The pinned envelope is a two-byte sentinel `[0xF5, 0x52]` (`src/lib.rs:307`), an
+exactly v6 version byte (`src/lib.rs:308,527`; check at `codec.rs:1713-1721`), a
+zero flags byte (`1722-1727`), a connection id that is nonzero with a nonzero low
+16 bits (`1728-1733`; `src/lib.rs:310-312`), and a four-byte little-endian body
+variant (`1740`). Variants 0 through 22 are defined; 10 through 16 are recognized
+and rejected when hot join is disabled (`1799-1804`) and other values are
+unknown (`1841-1846`). A decode that leaves any byte unconsumed is rejected
+(`1849-1854`). `classify_wire_bytes` (`315-349`) is diagnostic only: it reports a
+best-effort legacy suspicion, bad sentinel, unsupported version, unknown flags or
+malformed, and has no accepted outcome; the stable precedence is pinned by
+`2509-2549`. The source comment says valid v2 bytes fall through to malformed, but a v2
+fixture packet with a nonzero legacy tail reaches the version branch as
+unsupported version; the pinned test covers legacy, bad sentinel, a later
+version, flags, a one-byte packet, a sentinel-collision legacy packet and a valid
+v6 keepalive, not v2.
+
+| Pinned boundary | Citation | Godot witness and divergence |
+| --- | --- | --- |
+| Bounded length prefixes | `read_usize` rejects u64 above usize (`636-646`); `ensure_length_within_remaining` rejects a `checked_mul` footprint above the saturating remaining bytes before reservation (`697-714`) | The local reader rejects every primitive and slice against remaining bytes (`protocol_reader.gd:13-34`); counts are compared with configured bounds before allocation (`protocol_validation.gd:62-147`) |
+| Input body | u64 status count bounded by 7-byte entries, then start/ack/`u64` byte count (`772-821`) | Local first validates start non-null, ack nullable, frame count, strictly increasing players, exact status count, frame domain and exact `frames * players * width` data (`protocol_validation.gd:74-93`) |
+| Floor/status/drop vectors | Floors 4 bytes each (`823-844`); prepare targets 4 and participants 2 (`909-951`); report receipts 10 (`966-1001`); backfill bytes via `take_bytes` (`1003-1029`); abort targets 4 (`1820-1827`) | Local checks seed counts before copying and validates nullable frames, exact floor cardinality, strictly increasing in-range target slots and the 4096-byte payload cap in `body_size` (`protocol_validation.gd:100-162`) |
+| Snapshot vectors | State bytes 1, bridge inputs 1, bridge statuses 7, certified dropped 2, basis events 8 with a 64-event hard cap; canonical sorted unique basis with non-null nonnegative floors and slot <= u16 (`1067-1233`; `messages.rs:345,358-394`) | Snapshot and hot-join kinds are deferred and rejected by the local fixed-roster codec, so this remains a source-observed exclusion rather than a local field parser |
+| Frame domain | `read_frame` accepts every nonnegative i32 through `i32::MAX`, plus only `Frame::NULL` (-1) for a nullable field (`605-618`); status, floor, drop and basis-floor fields are nullable, checksum and basis-event floors are not (`660-668`, `823-844`, `966-1029`, `1811-1815`, `1166`, `1187-1192`, `1755-1759`) | Local `frame` matches the same domain (`protocol_validation.gd:7-8`), but the codec enforces roster/cardinality at decode time; pinned `Input.start_frame`/`ack_frame` are raw `read_i32` with no decode sign check (`772-821`), so local non-null start is stricter |
+| Boolean and scalar widths | Booleans only 0/1 (`624-634`); fixed little-endian u16/u32/u64/i16/i32/u128 reads (`579-624`); hot-join handles/counts are bounded to u16 (`649-658`) | Local `protocol_reader.gd` is little-endian fixed width and rejects short reads; `protocol_validation.gd:11-50` bounds every configured scalar |
+| Stream frame decoder | Four-byte little-endian prefix, nonzero, `1..=DEFAULT_MAX_FRAME_LEN` (64 MiB), reserve before copy, partial prefix/payload buffering, one message per push, exact consumed, poison until reset, `finish` partials, `buffered_len` (`546`, `1380-1588`; tests `2183-2367`) | Not applicable: the local transport is datagram-oriented and carries its own body-length word in the 44-byte header, so no stream reassembly or prefix poisoning path exists |
+| Generic bounded decode and recursion depth | `MAX_BOUNDED_DECODE_LEN` is 64 MiB (`1893`), `decode_bounded` applies the byte cap and depth seed (`1937-1972`), over-cap input is rejected before decode (`2016-2026`); `MAX_DECODE_DEPTH` is 128 (`codec_depth.rs:55`), the wrapper increments per container (`233-310`, `390-435`) and tests cover transparency, exact limit, map/variant recursion and copy-input hiding (`793-1021`) | Excluded: local game state is opaque caller-owned bytes and is never recursively deserialized, so a serde call-stack fence has no runtime path; the local packet cap and body geometry are the applicable byte fences |
+| Pinned v6 exact packets | 23 exact variant fixtures (`wire_golden_v6.rs:18-130`), an immutable-byte test (`379-381`) and disabled hot-join recognition (`385-391`) | `tests/fixtures/protocol/pinned_v6.json` records the source revision, source digest and canonical content digest; `scripts/reference/test_pinned_v6_fixture.py` verifies the content digest and compares every byte to the pinned source; the reference-baseline job sets `FORTRESS_REQUIRE_PINNED_SOURCE=1` so a missing source fails there, while the contracts job runs the digest and skips the source comparison. `bounded_wire_admission` requires every raw packet to return `INVALID_PACKET`; the source checks the minimum header and magic before body decode (`protocol_codec.gd:49-55,71`), then the case requires the local version fence with the magic substituted, and no packet reaches endpoint state |
+
+The local FRGP v3 codec is a reviewed intentional divergence. `protocol_codec.gd:8-10` fixes a
+44-byte header with magic `FRGP`, little-endian version 3, kind 1 through 12, zero reserved flags,
+16-byte session, 8-byte sender, 8-byte connection and a four-byte body length. `decode` (`44-76`)
+checks type, limits, packet cap, minimum header, magic, version, kind, flags, declared body length,
+expected identity, body validity and exact consumption, returning `INVALID_TYPE`,
+`INVALID_LIMITS`, `LIMIT_EXCEEDED`, `INVALID_PACKET`, `UNSUPPORTED_VERSION`, `UNSUPPORTED_KIND` or
+`IDENTITY_MISMATCH`; `protocol_validation.gd:62-147` owns the per-kind geometry. A lifecycle-enabled
+endpoint maps any decode failure to `INVALID_PACKET` before state, outbox, events or
+transitions change (`input_endpoint.gd:162-172`). The local format is not the pinned bincode layout, does not accept
+a v6 packet, has no diagnostic classifier or stream framer, and deliberately validates roster and
+cardinality earlier than the pinned session layer.
+
+The new `tests/unit/test_protocol_codec.gd::bounded_wire_admission` case pins the decode
+error taxonomy and encode invalid-message/OK paths, all 23 pinned v6 refusals, frame-domain
+boundaries, hostile variable-length counts, canonical re-encode, and endpoint atomicity over
+representative malformed packets. The
+older `golden`, `truncation`, `malformed`, `limits`, `types`, `ownership`, `semantics` and
+`hostile_bytes` cases remain the byte/semantic sweep and seeded mutation fuzz; they are mapped
+alongside the new case where truthful.
+
 ## Scoped SignalFish lifecycle audit
 
 The [membership contract](../signalfish-membership.md#freeze-membership-and-configure-a-peer)
