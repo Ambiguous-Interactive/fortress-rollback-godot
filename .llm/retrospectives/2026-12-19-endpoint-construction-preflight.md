@@ -87,7 +87,7 @@
 ## Outcome
 
 - State: findings-acted.
-- Focused result: `identity_preflight` 106 and `construction_geometry` 158
+- Focused result: `identity_preflight` 108 and `construction_geometry` 187
   assertions per fresh process, two fresh processes per invocation, twice per
   pin, 0 failures at seed 1701.
 - Mapped result: 2432 (`test_handshake.gd`, 17 cases) and 2273
