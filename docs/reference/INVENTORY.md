@@ -3196,11 +3196,14 @@ structurally invalid recordings, `add_local_input` and
 callback entry points, and exhausted playback stays healthy and usable — the
 refused advance never latches (173), so repeated calls keep returning
 `FRAME_EXHAUSTED` with `failure_code` OK, `failure_frame` −1 and an empty
-comparison, and validation stays available afterward. The
+comparison, the terminal save gate fires only for v6 terminal evidence
+(170-173, 552-559), and validation stays available afterward — after
+exhaustion the paused boundary still opens and completes a real validation
+batch. The
 [`exhaustion_boundaries`](../../tests/unit/test_replay_expert.gd) case pins
 that diagnostic cleanliness for the empty validation-budget recording
 (upstream 1397-1418) and the played-out recording (upstream 885-902). On Godot
-4.3 and 4.7.2 at seed 1701 the case passed 36 assertions per fresh shard with
+4.3 and 4.7.2 at seed 1701 the case passed 41 assertions per fresh shard with
 0 failures, and three targeted production mutants in `replay_player.gd` (a
 latched exhaustion, a blind terminal gate and an unconditional validation
 save) each fail named assertions (session evidence). The event-queue

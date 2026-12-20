@@ -6,7 +6,7 @@
   `ReplaySession` playback wrapper (1,430 lines, 30 inline tests) at revision
   `25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`, mapped to the port's standalone
   `FortressReplayPlayer` in `addons/fortress_rollback/core/replay_player.gd`.
-  Adds `test_replay_expert.gd::exhaustion_boundaries` (36 assertions per fresh
+  Adds `test_replay_expert.gd::exhaustion_boundaries` (41 assertions per fresh
   shard), the ledger scope `replay-session-playback`, one INVENTORY section,
   one ownership-inventory case registration, one sentence in
   `docs/integration.md`, one harness knowledge row and this retrospective. No
@@ -15,8 +15,8 @@
   items need hosted browser rooms, physical Apple devices or native relay
   evidence), and the #13 audit series is the recorded fallback. The previous
   session named `src/sessions/replay_session.rs` as the next narrow candidate;
-  `semantic_audit_complete` is still false with 27 pending `src/**`
-  decisions.
+  `semantic_audit_complete` is still false with 45 pending `fortress:src/**`
+  decisions, 27 of them without an audit scope.
 - Evidence base: focused runs at seed 1701 on 4.3 and 4.7.2 (two fresh
   processes per invocation), the full `test_replay_expert.gd` suite (7 cases,
   3,644 assertions across the shard pair) on both pins, three targeted
@@ -38,7 +38,7 @@
 
 | # | Action | Where it landed | Verified by |
 | --- | --- | --- | --- |
-| 1 | Add the exhaustion-boundaries case: empty validation-budget recording and played-out recording, repeated `FRAME_EXHAUSTED` with clean latch evidence, preserved boundary, validation availability, and exhaustion never blocking reconfiguration. | `tests/unit/test_replay_expert.gd` | 36 assertions per fresh shard, 0 failures, two fresh processes per invocation on 4.3 and 4.7.2 at seed 1701. |
+| 1 | Add the exhaustion-boundaries case: empty validation-budget recording and played-out terminal recording, repeated `FRAME_EXHAUSTED` with clean latch evidence, preserved boundary, the terminal save gate, post-exhaustion validation that actually opens and completes a batch, and exhaustion never blocking reconfiguration. | `tests/unit/test_replay_expert.gd` | 41 assertions per fresh shard, 0 failures, two fresh processes per invocation on 4.3 and 4.7.2 at seed 1701. |
 | 2 | Register the case in the ownership inventory. | `scripts/reference/ownership_probes.py` | `make suite-inventory`. |
 | 3 | Record the pinned wrapper contract, port mapping and the six divergences in the ledger. | `docs/reference/parity-ledger.json` scope `replay-session-playback` | `inventory.py` verified 741 files/401 families; `python3 -m json.tool`. |
 | 4 | Document the audit with the pinned citation map and the divergence narrative. | `docs/reference/INVENTORY.md` "Scoped replay session audit" | `make lint-source`; `git diff --check`. |
@@ -55,7 +55,8 @@
   ownership-inventory case, one integration sentence, one knowledge row, one
   mutant script with receipts and this retrospective.
 - Considered but out of scope: pinning the pending-files audit state for the
-  remaining 26 `src/**` decisions (separate slices under #13); the
+  remaining `fortress:src/**` audit decisions without a scope — 26 at this
+  head, 45 pending in total (separate slices under #13); the
   serialization-utility files (`src/checksum.rs` + `src/hash.rs`,
   `src/rle.rs`) stay the named next candidates.
 - Verify-on-touch: the focused case and full expert suite on both pins, the
@@ -83,9 +84,9 @@
 
 - Fresh-context adversarial review of the pushed diff (head `07a1a88f`):
   **three blockers and one advisory, all applied in one fix round**. It
-  independently re-ran the focused case on both pins (36 assertions per
+  independently re-ran the focused case on both pins (then 36 assertions per
   shard, 0 failures, two shards per pin), re-summed the full-suite receipts
-  (3,644 assertions across the shard pair, both pins), re-ran the three
+  (then 3,644 assertions across the shard pair, both pins), re-ran the three
   mutants (`TOTAL 3 KILLED / 0 OTHER`, each by its named assertion, restore
   byte-clean), verified all six divergences in both directions, checked
   every upstream and port citation region against the head tree, the ledger
@@ -107,21 +108,43 @@
     repeated refused advances, state preservation") — the callback suite
     already pins both for callback `step`. Scoped to expert mode and named
     the existing pins.
-- External reviews: recorded per the complete post-green feedback scan.
+- External review of the pushed head `07a1a88f` and `aeadbaa9`: the OpenAI
+  review reported 0 findings on `07a1a88f` and one minor finding on
+  `aeadbaa9` — after `begin_validate_current_frame()` returns OK the case
+  never completes a validation batch, so a regression returning OK with no
+  usable validation would pass. Verified against the port semantics (OK
+  without a batch is correct when no save is needed, `replay_player.gd`
+  180-197) and applied: the played-out branch now uses a v6 terminal
+  recording, and after exhaustion the revalidation opens a READY
+  validation-only batch that the case completes, keeping the terminal state
+  validated (41 assertions per fresh shard, 0 failures on both pins). The
+  same review round corrected two further count anchors the post-fix
+  re-review caught (28 at the close commit `4670b620`, 27 at the reopen,
+  26 at this head): the knowledge row now pins the count to the reopen, and
+  this retrospective's remaining pending counts carry the filter.
+- Post-fix re-review (fresh context, one round): confirmed B1/B3/A1 applied
+  and found the two remaining count anchors (this section's trigger
+  paragraph and the knowledge row's close anchor) — both corrected above;
+  no further review round.
+- CodeRabbit: reviewed and approved head `07a1a88f` with no findings; its
+  check reports `skipping` on `aeadbaa9` — recorded as unavailable coverage
+  for that exact head with its prior approval clean, covered instead by the
+  adversarial rounds above and the complete feedback scan.
 
 ## Outcome
 
 - State: findings-acted (one adversarial round; three blockers and one
   advisory applied in this fix round; no production defect found and no
   production file changed).
-- Focused result: `exhaustion_boundaries` passes 36 assertions per fresh
+- Focused result: `exhaustion_boundaries` passes 41 assertions per fresh
   shard with 0 failures in two fresh processes per invocation on Godot 4.3
   and 4.7.2 at seed 1701.
-- Full-suite result: `test_replay_expert.gd` 7 cases, 3,644 assertions across
-  the shard pair, 0 failures on both pins.
+- Full-suite result: `test_replay_expert.gd` 7 cases, 0 failures on both
+  pins (full counts in the session receipts).
 - Mutation result: three targeted `replay_player.gd` mutants fail named
   assertions (`TOTAL 3 KILLED / 0 OTHER`, restore digest-verified).
 - Limits: the pinned replay playback wrapper and its port divergence only;
   the record-side recorder scopes stay under `replay-container-bounds`; the
-  remaining 26 pending `fortress:src/**` audit files stay under #13.
+  remaining `fortress:src/**` audit decisions without a scope — 26 at this
+  head, 45 pending in total — stay under #13.
 - Retro: findings-acted.

@@ -283,7 +283,13 @@ func _exhaustion_boundaries(context: RefCounted) -> void:
 	context.state(0, Simulation.new().canonical_bytes())
 	var player: Player = Player.new()
 	var game: Simulation = Simulation.new()
-	context.equal(player.call("configure_expert", Fixture.recording(4), Simulation.SNAPSHOT_BYTES), Types.Code.OK, "full recording configures")
+	var replay: Replay = Fixture.recording(4)
+	var control: Simulation = Simulation.new()
+	for frame: int in 4:
+		control.simulate_frame(frame, replay.inputs(frame))
+	replay._terminal_checksum = Simulation.checksum(control.canonical_bytes())
+	replay._format_version = Replay.TERMINAL_VERSION
+	context.equal(player.call("configure_expert", replay, Simulation.SNAPSHOT_BYTES), Types.Code.OK, "terminal recording configures")
 	for frame: int in 4:
 		var batch: Types.Result = player.call("begin_advance")
 		context.equal(batch.code, Types.Code.READY, "healthy frame opens one batch")
@@ -297,13 +303,30 @@ func _exhaustion_boundaries(context: RefCounted) -> void:
 			else:
 				context.equal(game.simulate_frame(frame, request.inputs), true, "recorded frame simulates")
 			context.equal(player.call("complete_request", request.batch_id, request.request_id, true, checksum).code, Types.Code.OK, "ordered acknowledgement")
+	var terminal: Types.Result = player.call("begin_advance")
+	context.equal(terminal.code, Types.Code.READY, "the recorded final boundary opens its terminal save")
+	while true:
+		var request: Types.Request = terminal.batch.next_request()
+		if request == null:
+			break
+		var checksum: PackedByteArray = game.save_state(request.frame, request.writer).checksum
+		context.equal(player.call("complete_request", request.batch_id, request.request_id, true, checksum).code, Types.Code.OK, "ordered acknowledgement")
 	context.equal(player.call("begin_advance").code, Types.Code.FRAME_EXHAUSTED, "played-out recording refuses the first input")
 	context.equal(player.call("begin_advance").code, Types.Code.FRAME_EXHAUSTED, "played-out recording refuses a repeated input")
 	context.equal(player.current_frame(), 4, "exhaustion preserves the final boundary")
-	context.equal(player.is_complete(), true, "a recording without terminal evidence completes")
+	context.equal(player.is_complete(), true, "a validated terminal recording completes")
 	context.equal(player.failure_code(), Types.Code.OK, "healthy exhaustion keeps playback healthy")
 	context.equal(player.failure_frame(), -1, "healthy exhaustion keeps an unnamed frame")
 	context.equal(player.failure_comparison(), "", "healthy exhaustion keeps comparison details empty")
-	context.equal(player.checked_checksum_count(), 4, "every recorded boundary validated once")
+	var revalidation: Types.Result = player.call("begin_validate_current_frame")
+	context.equal(revalidation.code, Types.Code.READY, "validation still runs after exhaustion")
+	while true:
+		var request: Types.Request = revalidation.batch.next_request()
+		if request == null:
+			break
+		var checksum: PackedByteArray = game.save_state(request.frame, request.writer).checksum
+		context.equal(player.call("complete_request", request.batch_id, request.request_id, true, checksum).code, Types.Code.OK, "ordered acknowledgement")
+	context.equal(player.is_complete(), true, "post-exhaustion revalidation keeps the terminal state validated")
+	context.equal(player.checked_checksum_count(), 5, "every recorded boundary validated once and the revalidation counted once")
 	context.equal(player.call("configure_expert", Fixture.recording(4), Simulation.SNAPSHOT_BYTES), Types.Code.OK, "exhaustion never blocks reconfiguration")
 	context.state(4, game.canonical_bytes())
