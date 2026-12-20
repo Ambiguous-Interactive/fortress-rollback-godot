@@ -3086,6 +3086,79 @@ stay with #48, the wire Goodbye/Shutdown lifecycle stays with the
 `disconnect-goodbye-shutdown` scope, and hot-join reactivation machinery is
 feature-gated upstream with no fixed-membership counterpart.
 
+## Scoped replay container audit
+
+The pinned source is
+[`src/replay.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs)
+(SHA-256 `6764540cf44693fcb6d8d0f577bc7ea61d495ce11908350aefe50bccf0f73fa7`).
+The pinned [`Replay`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs#L103-L126)
+container carries `num_players`, per-frame input rows, optional per-frame
+`u128` state checksums and
+[`ReplayMetadata`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs#L731-L768)
+with a serde-default `skipped_frames`. Encoding is bincode-compatible
+([`to_bytes`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs#L221-L223)),
+and decoding is a hand-rolled bounded reader
+([`decode_replay`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs#L435-L593)):
+the caller byte policy runs first
+([`ReplayDecodeConfig`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs#L128-L155)
+defaults to no caller cap), every reservation is bounded against the unread
+bytes
+([`reserve_replay_vec`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs#L414-L433)
+with the minimum-footprint constants 377-391), the zero-sized input count is
+rejected from the header alone (459-466), per-frame input widths and the
+checksum count must match exactly (479-483, 527-532), checksum option tags are
+a closed domain (543-555), metadata reads re-check the u16 player domain
+(313-327), `skipped_frames` is optional (562-566), trailing bytes are refused
+(574-579), and `validate()` (652-680) re-checks the frame/checksum lengths,
+per-frame widths and metadata mirroring by default (587-591).
+
+The port replaces the generic serde container with the fixed bounded FRRP
+layout ([`replay.gd`](../../addons/fortress_rollback/core/replay.gd) 374-402);
+that is the reviewed intentional divergence, and replay files are deliberately
+not interchangeable
+([recording guide](../integration.md#record-and-replay-a-match)). The retained
+obligations survive with port mechanisms: the caller byte policy
+(`decode` 141-142) is stricter with a hard `MAX_BYTES` ceiling (31) and an
+inclusive equal limit; hostile counts never allocate (133-134, 172-175 inside
+the `valid_shape` ceilings 57-64); the width/count equalities and option-tag
+domains become the fixed row layout and the flag/status/neutral-row refusals
+(156-157, 186-197); the u16 domain becomes the 2-8 player domain with bounded
+printable-ASCII text fields and the skipped ceiling plus skipped/flag agreement
+(213-214, `is_valid` 69-106) — the port is deliberately stricter because
+upstream admits 0-player replays and never ties `skipped_frames` to frame
+content; trailing bytes are refused with the caller limit pinned
+([malformed-file rows](../../tests/unit/test_replay.gd)); and `validate` folds
+into admission, while the port-side per-row 16-byte input digests (108-116,
+205) are a strengthening upstream lacks — pinned by
+[`protects_input_rows`](../../tests/unit/test_replay.gd),
+[`incomplete_prefix_digests`](../../tests/unit/test_replay_prefix.gd) and
+[`status_integrity`](../../tests/unit/test_replay.gd). Recorder obligations map
+the same way: `record_frame` is `_append` (495-510) with a per-frame digest
+commit; upstream
+[`set_checksum`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs#L794-L803)
+replaces any in-range slot, while the port narrows settlement to flag-0 slots
+only (`_fill_input_checksum` 473-479, the documented
+omit-rather-than-copy behavior after corrections), and
+[`record_skipped_frame`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs#L805-L825)
+maps to the defensive neutral-row branch in the session recorder
+([`session.gd`](../../addons/fortress_rollback/core/session.gd) 767-769) with
+the skipped bookkeeping pinned on the decode side
+([golden](../../tests/unit/test_replay.gd)). The
+[`checksum_settlement_and_boundaries`](../../tests/unit/test_replay.gd) case
+pins the no-overwrite guard, the free-slot fill and the inclusive caller-limit,
+`MAX_FRAMES` and width-65536 boundaries. A probe across eight real-match
+configurations (capacity down to 2, prediction down to 0, lag bursts, input
+delay, sync-test) never drove the skipped branch (skipped counter 0
+everywhere, session 794 receipts): the incremental recorder and the
+reclaim-floor protection keep the recording window inside queue retention, so
+the branch stays a cited-only defensive path. On Godot 4.3 and 4.7.2 at seed
+1701 the case passed 11 assertions per fresh shard with 0 failures, the full
+`test_replay.gd` suite passed 11 cases and 1,332 assertions per fresh shard on
+both pins, and five targeted production mutants in `replay.gd` fail named
+assertions (session evidence). `MAX_ZERO_SIZED_INPUTS` (146), the zero-sized
+input family, the `usize`/`u64`/`u16` target mechanics and the `Display` impls
+(683-711) are Rust-runtime-specific with no port obligation.
+
 ## Regression corpus applicability
 
 The [saved input gap regressions](../input-exchange.md#saved-input-gap-regressions)

@@ -56,6 +56,7 @@ func cases() -> PackedStringArray:
 			"refuses_foreign_recording",
 			"protects_input_rows",
 			"status_integrity",
+			"checksum_settlement_and_boundaries",
 		]
 	)
 
@@ -80,6 +81,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_refuses_foreign_recording(context)
 		"status_integrity":
 			_status_integrity(context)
+		"checksum_settlement_and_boundaries":
+			_checksum_settlement_and_boundaries(context)
 		"protects_input_rows":
 			_protects_input_rows(context)
 	context.finish()
@@ -526,6 +529,41 @@ func _status_integrity(context: RefCounted) -> void:
 		code = player.begin_advance().code if expert else player.step()
 		context.equal(code, Types.Code.DESYNC, "status corruption fails before simulation without state checksums")
 		context.equal(player.failure_frame(), 0, "status digest identifies owning row")
+
+
+# Value: protects=recorded checksum evidence and the recording domain's inclusive ceilings; fails_when=settlement overwrites
+# an occupied slot, a free slot refuses its settlement, or the caller byte limit and MAX_FRAMES/width tops reject valid inputs;
+# why_new=records_corrected_match counts settled rows but never pins the no-overwrite guard or the inclusive boundaries; seam=none
+func _checksum_settlement_and_boundaries(context: RefCounted) -> void:
+	var replay: Replay = _match(context, { "lag": 3, "burst": 6 }, FRAMES * 2).replay()
+	var bytes: PackedByteArray = replay.to_bytes()
+	var settled: int = -1
+	for frame: int in range(replay.frame_count()):
+		if not replay.checksum(frame).is_empty():
+			settled = frame
+	context.equal(settled != -1, true, "the match carries settled rows")
+	var foreign: PackedByteArray = PackedByteArray()
+	foreign.resize(Replay.CHECKSUM_BYTES)
+	foreign.fill(7)
+	replay._fill_input_checksum(settled, foreign)
+	context.equal(replay.to_bytes(), bytes, "an occupied slot is never overwritten")
+	var sparse: Replay = Replay.new()
+	sparse._start(_config(false, 8))
+	sparse._append(PackedByteArray([1, 2]), PackedByteArray(), false)
+	sparse._append(PackedByteArray([3, 4]), PackedByteArray(), false)
+	context.equal(sparse.checksum(0).is_empty() and sparse.checksum(1).is_empty(), true, "rows recorded without a checksum stay free")
+	sparse._fill_input_checksum(0, foreign)
+	context.equal(sparse.checksum(0), foreign, "a free slot takes the settled checksum")
+	context.equal(sparse.checksum(1).is_empty(), true, "the settlement touches only its own slot")
+	var decoded: Replay = _decode(sparse.to_bytes())
+	context.equal(decoded != null and decoded.checksum(0) == foreign, true, "the settled file still decodes")
+	context.equal(_decode(bytes, bytes.size()) != null, true, "an equal caller byte limit still decodes")
+	context.equal(_config(false, Replay.MAX_FRAMES).validate(), Types.Code.OK, "the frame ceiling is inclusive")
+	var wide: Config = _config(false, 10)
+	wide.input_width = 65536
+	wide.neutral_input.resize(65536)
+	wide.storage_budget_bytes = wide.required_storage_bytes()
+	context.equal(wide.validate(), Types.Code.OK, "the width ceiling is inclusive")
 
 
 # Value: protects=clients see finalized recording capacity without exporting or claiming provisional history;
