@@ -3902,7 +3902,7 @@
     "fortress:src/sessions/player_registry.rs": {
       "applicability": "unknown",
       "port_test_ids": [],
-      "rationale": "The fixed-roster role derivation, address grouping and counts are covered by the scoped player registry audit; the internal Rust helper/debug conveniences and in-session spectator handle table are not applicable to the port's split peer/spectator surfaces. Whole-family semantic audit remains pending.",
+      "rationale": "The fixed-roster role derivation and address grouping are covered by the scoped player registry audit; the internal Rust helper/debug conveniences and in-session spectator handle table are not applicable to the port's split peer/spectator surfaces. Whole-family semantic audit remains pending.",
       "review": null,
       "scopes": {
         "fixed-roster-role-derivation": {
@@ -3912,7 +3912,7 @@
             "res://tests/unit/test_peer_session.gd::multiple_locals",
             "res://tests/unit/test_peer_session.gd::mesh"
           ],
-          "rationale": "Pinned classifies every registered player handle by PlayerType: local handles match the local address, remote handles map to one endpoint per address, multiple handles can share an address, and queries return ascending handles from the BTreeMap. The port derives local slots by matching the local sender identity against the fixed roster, requires the declared local set to equal the ascending derived set, groups every other sender identity into one endpoint with ascending slots, and returns owned sorted remote sender ids. role_registry pins the declaration matrix, address grouping, sorted ids, rejection atomicity and live row unpack; multiple_locals and mesh cover the running grouped-local path.",
+          "rationale": "Pinned classifies every registered player handle by PlayerType: local handles are registered as PlayerType::Local, remote handles map to one endpoint per address, multiple handles can share an address, and queries return ascending handles from the BTreeMap. The port derives local slots by matching the local sender identity against the fixed roster, requires the declared local set to equal the ascending derived set, groups every other sender identity into one endpoint with ascending slots, and returns owned sorted remote sender ids. role_registry pins the declaration matrix, address grouping, sorted ids, rejection atomicity and live row unpack; multiple_locals and mesh cover the running grouped-local path.",
           "review": {
             "evidence": "docs/reference/INVENTORY.md#scoped-player-registry-audit",
             "reviewer": "OpenCode",

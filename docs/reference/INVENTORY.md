@@ -2760,7 +2760,7 @@ endpoint per distinct remote or spectator address.
 [`add_player`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L319-L363)
 rejects a duplicate handle; a player handle outside `0..num_players` is invalid, and
 a spectator handle must be above it.
-[`start_p2p_session_after_mesh_guard`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L1588-L1650)
+[`start_p2p_session_after_mesh_guard`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/builder.rs#L1586-L1650)
 then requires every player handle `0..num_players` to be registered
 (`NotEnoughPlayers`), and creates one endpoint per unique remote or spectator
 address; handles sharing an address share that endpoint and its input row. A session
