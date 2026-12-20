@@ -46,7 +46,7 @@ sampled value. Both `network_status().frames_ahead`
 and `diagnostics().frames_ahead` report zero as soon as the last remote leaves.
 A `wait_recommendation`
 event carries `skip_frames`, which equals the sampled skew. Advice publishes
-when the skew reaches three frames and re-arms for sixty. Applications choose
+when the skew reaches three frames and re-arms strictly after sixty. Applications choose
 how to pace local frame submission. The library does not sleep.
 
 An `input_delay_recommendation` event suggests a higher local input delay from the

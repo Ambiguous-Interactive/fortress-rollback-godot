@@ -771,6 +771,7 @@ func _statistics(context: RefCounted) -> void:
 	context.equal(advice.size(), 1, "re-arm holds one recommendation across the service window")
 	if advice.size() == 1:
 		context.equal(int(advice[0].skip_frames), int(mesh.peers[0].network_status().frames_ahead), "advice skips exactly the sampled skew")
+		context.equal(int(mesh.peers[0].network_status().frames_ahead), 3, "the threshold replay computes the minimum skew exactly")
 		mesh.now += 1
 		context.equal(mesh.peers[0].poll(mesh.now), I.Code.OK, "bare poll between samples")
 		context.equal(mesh.peers[0].network_status().frames_ahead, int(advice[0].skip_frames), "bare poll keeps the sampled skew")

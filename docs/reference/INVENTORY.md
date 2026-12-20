@@ -2953,21 +2953,25 @@ The port counterpart is
 whose ordered SAVE/LOAD/ADVANCE requests the driver consumes
 ([driver.gd](../../addons/fortress_rollback/core/driver.gd) 442-513) before the
 step result drains the core events and emits one completion per configured
-attempt. The plan order matches the pinned repair order: a boundary `SAVE`
+non-BUSY attempt. The plan order matches the pinned repair order: a boundary `SAVE`
 before the correction `LOAD` only at check distance one, interior `SAVE`s
 between resimulation `ADVANCE`s, then the boundary `SAVE` and the new `ADVANCE`.
 
 Five differences are reviewed intentional divergences, each with the protected
 obligation intact. A paced advance returns an explicit `PREDICTION_STALL` with
-no batch where the pinned drive returns an empty `Ok`; a stalled step can still
+no batch where the pinned drive returns `Ok` without an `AdvanceFrame` request
+(a save-only request set remains possible); a stalled step can still
 complete a correction batch and never advances while the window is full. The
 port's stall counter includes lockstep waits that the pinned `record_stall`
 excludes by comment; rejected and recovery calls never count. Event-queue
 overflow terminates with a retained `event_capacity_exceeded` terminal cause
-where the pinned queue evicts the oldest routine event and keeps running; a
+where the pinned queue evicts the oldest routine event for any incoming event,
+rejects an incoming routine event when only durable events are queued and
+otherwise replaces the oldest durable event; a
 disconnect cause is never silently dropped and drains stay one-shot and owned.
-Idle recovery runs zero callbacks where the pinned drive still returns a
-`SaveGameState`-only batch (pinned `replay_recording.rs` 386-393); recovery
+Idle recovery runs zero callbacks where the pinned drive in a save mode still
+returns a `SaveGameState`-only batch (lockstep returns no requests; pinned
+`replay_recording.rs` 386-393); recovery
 never advances, never consumes a staged sample and never counts a stall. A
 pending coordinated drop refuses the step with `PREDICTION_STALL` where the
 pinned session caps the fold with `held_at` and keeps advancing; no speculative
