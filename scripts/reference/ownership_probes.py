@@ -130,7 +130,7 @@ EXPECTED.update({
         'navigation', 'navigation_boundaries', 'paused_validation'},
     'res://tests/unit/test_replay.gd': {'records_corrected_match', 'records_metadata', 'detects_changed_rules', 'golden',
         'rejects_malformed_files', 'bounds_recording', 'lockstep_confirmation_limit', 'refuses_foreign_recording',
-        'protects_input_rows', 'status_integrity'},
+        'protects_input_rows', 'status_integrity', 'checksum_settlement_and_boundaries'},
 })
 EXPECTED.update({
     'res://tests/unit/test_spectator_session.gd': {'configuration', 'confirmed_playback', 'buffering', 'delay_and_loss',
