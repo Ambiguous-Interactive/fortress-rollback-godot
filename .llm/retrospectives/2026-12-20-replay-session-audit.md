@@ -30,9 +30,9 @@
 | --- | --- | --- | --- |
 | 1 | Upstream `ReplaySession` emits exactly one event kind — `ReplayDesync` (replay_session.rs:311-315); there is no seek/navigation event in the file. Port navigation (`restore_before`, the viewer) is a port-side superset with no upstream counterpart in this scope. | fact | Pinned file regions 301-319, 609-654; port `replay_player.gd` 364-426. |
 | 2 | The port replaces the generic request-vector session with a standalone player: `configure`/`configure_expert` carry the Config obligations (INCOMPATIBLE_RECORDING refusal, 65-66, 114-115), the ordered batch protocol replaces the RequestVec (163-278), and latch-and-stop with pull-based failure evidence replaces the bounded event queue (303-311, 597-601). Six divergences are deliberate and were each already pinned port-side: SAVE-only-on-checksum-rows vs SAVE-per-advance; first-failure latch vs accumulating events; synchronous comparison vs one-frame latency; wrong-length checksum DESYNC vs None-muted comparison; terminal-validation-gated completion vs positional; next-frame-from-0 vs last-frame-from-NULL. | intentional divergence (documented) | Ledger scope `replay-session-playback`; port tests `canonical_parity`, `paused_parity`, `snapshot_failures`, `terminal_validation`, `request_lifetime`, `detects_changed_rules`, viewer `stops_at_divergence`. |
-| 3 | Exhaustion cleanliness was unpinned: no port assertion covered the post-exhaustion diagnostic surface in expert mode (`failure_code` OK, `failure_frame` −1, empty comparison), repeated refused advances, state preservation, or validation availability after exhaustion. The callback suites pin only the stop and the frame (`snapshot_failures`), and the expert suites pin single exhausted calls (`canonical_parity` line 120, `expert_terminal`). | fixed at source (test gap) | New `exhaustion_boundaries` case; three mutants killed by named assertions. |
-| 4 | PR #793's `Fixes #13` auto-closed the B2 parent at 2026-12-20T05:28:17Z while the ledger keeps `semantic_audit_complete: false` and 27 pending `src/**` decisions; sessions 794/795 posted further audit evidence to the closed issue. Tracker status did not reflect actual evidence. | tracker defect (reconciled) | Timeline event on #13; reopen comment 7890777107 with the evidence. |
-| 5 | The `replay_session.rs` selection had a premise correction: the audit outline initially ranked "empty-recording expert exhaustion" as unpinned, but coordinator verification found `canonical_parity` already asserts the exhausted `begin_advance` code (TE:120) and empty `is_complete` (TE:119). The genuine gap narrowed to latch cleanliness, repeatability and usability — asserted in the new case without duplicating those pins. | technique | `test_replay_expert.gd` 78-121; new case asserts the same code only inside its diagnostic context. |
+| 3 | Exhaustion cleanliness was unpinned in expert mode: the callback suite pins repeated refusal, the stop and the failed frame for callback `step` (`snapshot_failures`), and the expert suites pin single exhausted calls (`canonical_parity` line 124, `expert_terminal`), but no port assertion covered the expert post-exhaustion diagnostic surface (`failure_code` OK, `failure_frame` −1, empty comparison), repeated expert refusal, the preserved boundary, validation availability after exhaustion, or reconfiguration after exhaustion. | fixed at source (test gap) | New `exhaustion_boundaries` case; three mutants killed by named assertions. |
+| 4 | PR #793's `Fixes #13` auto-closed the B2 parent at 2026-12-20T05:28:17Z while the ledger keeps `semantic_audit_complete: false` and pending `fortress:src/**` decisions with no audit scope; session 794 posted further audit evidence to the closed issue. Tracker status did not reflect actual evidence. | tracker defect (reconciled) | Timeline event on #13; reopen comment 7890777107 with the evidence. |
+| 5 | The `replay_session.rs` selection had a premise correction: the audit outline initially ranked "empty-recording expert exhaustion" as unpinned, but coordinator verification found `canonical_parity` already asserts the exhausted `begin_advance` code (line 124) and empty `is_complete` (line 123). The genuine gap narrowed to latch cleanliness, repeatability and usability — asserted in the new case without duplicating those pins. | technique | `test_replay_expert.gd` 81-125; new case asserts the same code only inside its diagnostic context. |
 
 ## Actions Taken
 
@@ -81,13 +81,39 @@
 
 ## Review
 
-- Fresh-context adversarial review of the pushed diff: recorded after the
-  review round in the session record and this section.
+- Fresh-context adversarial review of the pushed diff (head `07a1a88f`):
+  **three blockers and one advisory, all applied in one fix round**. It
+  independently re-ran the focused case on both pins (36 assertions per
+  shard, 0 failures, two shards per pin), re-summed the full-suite receipts
+  (3,644 assertions across the shard pair, both pins), re-ran the three
+  mutants (`TOTAL 3 KILLED / 0 OTHER`, each by its named assertion, restore
+  byte-clean), verified all six divergences in both directions, checked
+  every upstream and port citation region against the head tree, the ledger
+  mechanics (`inventory.py`, all ten `port_test_ids` against the real
+  multi-line `cases()` lists) and the gates.
+  - Blocker B1: the knowledge row and this retrospective claimed session 795
+    posted audit evidence to the closed #13; only session 794 did (PR #795
+    never references #13). Corrected in both records and in the reopen
+    comment on GitHub.
+  - Blocker B2: the knowledge row's "27 pending `src/**` decisions" dropped
+    the "no audit scope" filter and fails its own verification (45 pending
+    without the filter; 27 with it at reopen, 26 at this head). Corrected
+    with the explicit filter.
+  - Blocker B3: this retrospective cited `test_replay_expert.gd` at
+    parent-commit line numbers (119/120, 78-121) — the PR's own +4-line
+    insertion moved them to 123/124 and 81-125; exactly the citation-drift
+    class recorded in the harness knowledge. Corrected to head-tree numbers.
+  - Advisory A1: finding 3 overstated the gap ("no port assertion covered
+    repeated refused advances, state preservation") — the callback suite
+    already pins both for callback `step`. Scoped to expert mode and named
+    the existing pins.
 - External reviews: recorded per the complete post-green feedback scan.
 
 ## Outcome
 
-- State: pending review round (updated at delivery).
+- State: findings-acted (one adversarial round; three blockers and one
+  advisory applied in this fix round; no production defect found and no
+  production file changed).
 - Focused result: `exhaustion_boundaries` passes 36 assertions per fresh
   shard with 0 failures in two fresh processes per invocation on Godot 4.3
   and 4.7.2 at seed 1701.
@@ -97,5 +123,5 @@
   assertions (`TOTAL 3 KILLED / 0 OTHER`, restore digest-verified).
 - Limits: the pinned replay playback wrapper and its port divergence only;
   the record-side recorder scopes stay under `replay-container-bounds`; the
-  remaining pending `src/**` audit files stay under #13.
-- Retro: pending review round (updated at delivery).
+  remaining 26 pending `fortress:src/**` audit files stay under #13.
+- Retro: findings-acted.
