@@ -1,0 +1,101 @@
+# Retrospective: 2026-12-20 replay session wrapper audit
+
+## Work Under Review
+
+- Scope: test-only audit of the pinned `src/sessions/replay_session.rs`
+  `ReplaySession` playback wrapper (1,430 lines, 30 inline tests) at revision
+  `25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`, mapped to the port's standalone
+  `FortressReplayPlayer` in `addons/fortress_rollback/core/replay_player.gd`.
+  Adds `test_replay_expert.gd::exhaustion_boundaries` (36 assertions per fresh
+  shard), the ledger scope `replay-session-playback`, one INVENTORY section,
+  one ownership-inventory case registration, one sentence in
+  `docs/integration.md`, one harness knowledge row and this retrospective. No
+  production change.
+- Trigger: the launch queue (#44) reports no ready release task (its remaining
+  items need hosted browser rooms, physical Apple devices or native relay
+  evidence), and the #13 audit series is the recorded fallback. The previous
+  session named `src/sessions/replay_session.rs` as the next narrow candidate;
+  `semantic_audit_complete` is still false with 27 pending `src/**`
+  decisions.
+- Evidence base: focused runs at seed 1701 on 4.3 and 4.7.2 (two fresh
+  processes per invocation), the full `test_replay_expert.gd` suite (7 cases,
+  3,644 assertions across the shard pair) on both pins, three targeted
+  production mutants in `replay_player.gd`, `make lint-source`,
+  `make lint-gd`, `make lint-llm`, `make suite-inventory`, `inventory.py`
+  (741 files/401 families) and `git diff --check`.
+
+## Findings
+
+| # | Finding | Type | Evidence |
+| --- | --- | --- | --- |
+| 1 | Upstream `ReplaySession` emits exactly one event kind — `ReplayDesync` (replay_session.rs:311-315); there is no seek/navigation event in the file. Port navigation (`restore_before`, the viewer) is a port-side superset with no upstream counterpart in this scope. | fact | Pinned file regions 301-319, 609-654; port `replay_player.gd` 364-426. |
+| 2 | The port replaces the generic request-vector session with a standalone player: `configure`/`configure_expert` carry the Config obligations (INCOMPATIBLE_RECORDING refusal, 65-66, 114-115), the ordered batch protocol replaces the RequestVec (163-278), and latch-and-stop with pull-based failure evidence replaces the bounded event queue (303-311, 597-601). Six divergences are deliberate and were each already pinned port-side: SAVE-only-on-checksum-rows vs SAVE-per-advance; first-failure latch vs accumulating events; synchronous comparison vs one-frame latency; wrong-length checksum DESYNC vs None-muted comparison; terminal-validation-gated completion vs positional; next-frame-from-0 vs last-frame-from-NULL. | intentional divergence (documented) | Ledger scope `replay-session-playback`; port tests `canonical_parity`, `paused_parity`, `snapshot_failures`, `terminal_validation`, `request_lifetime`, `detects_changed_rules`, viewer `stops_at_divergence`. |
+| 3 | Exhaustion cleanliness was unpinned: no port assertion covered the post-exhaustion diagnostic surface in expert mode (`failure_code` OK, `failure_frame` −1, empty comparison), repeated refused advances, state preservation, or validation availability after exhaustion. The callback suites pin only the stop and the frame (`snapshot_failures`), and the expert suites pin single exhausted calls (`canonical_parity` line 120, `expert_terminal`). | fixed at source (test gap) | New `exhaustion_boundaries` case; three mutants killed by named assertions. |
+| 4 | PR #793's `Fixes #13` auto-closed the B2 parent at 2026-12-20T05:28:17Z while the ledger keeps `semantic_audit_complete: false` and 27 pending `src/**` decisions; sessions 794/795 posted further audit evidence to the closed issue. Tracker status did not reflect actual evidence. | tracker defect (reconciled) | Timeline event on #13; reopen comment 7890777107 with the evidence. |
+| 5 | The `replay_session.rs` selection had a premise correction: the audit outline initially ranked "empty-recording expert exhaustion" as unpinned, but coordinator verification found `canonical_parity` already asserts the exhausted `begin_advance` code (TE:120) and empty `is_complete` (TE:119). The genuine gap narrowed to latch cleanliness, repeatability and usability — asserted in the new case without duplicating those pins. | technique | `test_replay_expert.gd` 78-121; new case asserts the same code only inside its diagnostic context. |
+
+## Actions Taken
+
+| # | Action | Where it landed | Verified by |
+| --- | --- | --- | --- |
+| 1 | Add the exhaustion-boundaries case: empty validation-budget recording and played-out recording, repeated `FRAME_EXHAUSTED` with clean latch evidence, preserved boundary, validation availability, and exhaustion never blocking reconfiguration. | `tests/unit/test_replay_expert.gd` | 36 assertions per fresh shard, 0 failures, two fresh processes per invocation on 4.3 and 4.7.2 at seed 1701. |
+| 2 | Register the case in the ownership inventory. | `scripts/reference/ownership_probes.py` | `make suite-inventory`. |
+| 3 | Record the pinned wrapper contract, port mapping and the six divergences in the ledger. | `docs/reference/parity-ledger.json` scope `replay-session-playback` | `inventory.py` verified 741 files/401 families; `python3 -m json.tool`. |
+| 4 | Document the audit with the pinned citation map and the divergence narrative. | `docs/reference/INVENTORY.md` "Scoped replay session audit" | `make lint-source`; `git diff --check`. |
+| 5 | State the exhaustion-is-not-a-failure boundary in the integration guide. | `docs/integration.md` replay playback section | `make lint-source`. |
+| 6 | Run three targeted production mutants across `replay_player.gd` (latched exhaustion, blind terminal gate, unconditional validation save). | `progress/session-796-replay-session-audit/mutants.py`, receipts `mutants/*.json` | `TOTAL 3 KILLED / 0 OTHER`, each by its named assertion, restore byte-clean. |
+| 7 | Reopen #13 with the reconciliation evidence and add the auto-close lesson to harness knowledge. | GitHub #13 comment 7890777107; `.llm/knowledge/harness-tooling.md` | `make lint-llm` (harness valid, index/stubs fresh). |
+
+## Prune Ledger
+
+- Fixed at source: none in production code; the audit found no reachable
+  defect. One test gap (post-exhaustion latch cleanliness, repeatability and
+  usability in expert mode) was closed.
+- Added: one test case, one ledger scope, one INVENTORY section, one
+  ownership-inventory case, one integration sentence, one knowledge row, one
+  mutant script with receipts and this retrospective.
+- Considered but out of scope: pinning the pending-files audit state for the
+  remaining 26 `src/**` decisions (separate slices under #13); the
+  serialization-utility files (`src/checksum.rs` + `src/hash.rs`,
+  `src/rle.rs`) stay the named next candidates.
+- Verify-on-touch: the focused case and full expert suite on both pins, the
+  three mutants, `make lint-source`, `make lint-gd`, `make lint-llm`,
+  `make suite-inventory`, `inventory.py`, `make gate` and `git diff --check`.
+
+## Coordinator notes
+
+- The session ran as a coordinator: a fresh-context read-only source-audit
+  subagent produced the region map, `advance_frame` contract, inline-test
+  inventory and port-mapping candidates for `src/sessions/replay_session.rs`;
+  the coordinator verified the load-bearing citations at the real pinned and
+  port surfaces (advance_frame 709-755, check_pending_validation 301-319,
+  is_complete 505-520, exhaustion tests 885-902 and 1397-1418), corrected the
+  outline's U1 ranking against the actual `canonical_parity` assertions, and
+  wrote the focused case from the corrected findings.
+- Selection evidence: main CI green on `d2279388` (Gate 50593745089), no open
+  PRs, launch queue #44 with no ready task ("No ready launch task remains
+  after #762"), release milestone items blocked on hosted/physical evidence,
+  so the queue fallback (continue the #13 audit series) applied with the
+  named next candidate. The #13 closure defect (finding 4) was reconciled
+  before selection was recorded.
+
+## Review
+
+- Fresh-context adversarial review of the pushed diff: recorded after the
+  review round in the session record and this section.
+- External reviews: recorded per the complete post-green feedback scan.
+
+## Outcome
+
+- State: pending review round (updated at delivery).
+- Focused result: `exhaustion_boundaries` passes 36 assertions per fresh
+  shard with 0 failures in two fresh processes per invocation on Godot 4.3
+  and 4.7.2 at seed 1701.
+- Full-suite result: `test_replay_expert.gd` 7 cases, 3,644 assertions across
+  the shard pair, 0 failures on both pins.
+- Mutation result: three targeted `replay_player.gd` mutants fail named
+  assertions (`TOTAL 3 KILLED / 0 OTHER`, restore digest-verified).
+- Limits: the pinned replay playback wrapper and its port divergence only;
+  the record-side recorder scopes stay under `replay-container-bounds`; the
+  remaining pending `src/**` audit files stay under #13.
+- Retro: pending review round (updated at delivery).

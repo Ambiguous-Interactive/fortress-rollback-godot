@@ -184,7 +184,7 @@ EXPECTED['res://tests/unit/test_spectator_history.gd'] = {'authenticated_history
 EXPECTED['res://tests/unit/test_replay_drop.gd'] = {
     'retained_freeze', 'certified_freeze', 'predicted_retained_freeze', 'predicted_certified_freeze', 'failed_recovery_fence'}
 EXPECTED['res://tests/unit/test_replay_expert.gd'] = {
-    'canonical_parity', 'request_lifetime', 'save_failures', 'callback_guards', 'paused_termination', 'paused_termination_bad_result'}
+    'canonical_parity', 'request_lifetime', 'save_failures', 'callback_guards', 'paused_termination', 'paused_termination_bad_result', 'exhaustion_boundaries'}
 EXPECTED['res://tests/unit/test_replay_terminal.gd'] = {
     'capture_final_boundary', 'terminal_validation', 'expert_terminal', 'capture_refusals', 'terminal_golden', 'capture_lifetime', 'recording_cap'}
 EXPECTED['res://tests/unit/test_replay_terminal_recovery.gd'] = {

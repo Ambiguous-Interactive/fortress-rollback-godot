@@ -4103,7 +4103,56 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
-      "status": "pending"
+      "status": "pending",
+      "scopes": {
+        "replay-session-playback": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_replay_expert.gd::canonical_parity",
+            "res://tests/unit/test_replay_expert.gd::exhaustion_boundaries",
+            "res://tests/unit/test_replay_expert.gd::request_lifetime",
+            "res://tests/unit/test_replay_callbacks.gd::snapshot_failures",
+            "res://tests/unit/test_replay_terminal.gd::expert_terminal",
+            "res://tests/unit/test_replay_terminal.gd::terminal_validation",
+            "res://tests/unit/test_replay_validation.gd::paused_parity",
+            "res://tests/unit/test_replay_validation.gd::paused_integrity",
+            "res://tests/unit/test_replay_viewer.gd::stops_at_divergence",
+            "res://tests/unit/test_replay.gd::detects_changed_rules"
+          ],
+          "rationale": "Pinned ReplaySession (replay_session.rs:133-158) plays a recorded Replay frame by frame without network, save/load or local input (76-81): advance_frame (709-755) resolves the previous frame's pending validation first (711-716; check_pending_validation 301-319 compares only when both sides are Some at 309, enqueuing FortressEvent::ReplayDesync 311-315), refuses a missing row with InvalidFrameStructured/ReplayExhausted (721-730, pinned 885-902; an empty replay errors immediately 1408-1418), commits current_frame before request construction (740) and returns [SaveGameState, AdvanceFrame] in validating mode (744-751, pinned 1021-1032) or [AdvanceFrame] otherwise (1192-1194). The port maps the wrapper onto FortressReplayPlayer (replay_player.gd 1-2), deliberately not a Session implementor: generic Config obligations become configure/configure_expert arguments refusing a foreign recording with INCOMPATIBLE_RECORDING (65-66, 114-115 via Replay.matches_config), the RequestVec becomes the ordered batch protocol begin_advance/complete_request (163-278) or callback step (127-158), and the bounded ReplayDesync event queue (609-618 with overflow discipline 629-654) becomes latch-and-stop with pull-based failure evidence (303-311, 597-601). Reviewed intentional divergences, each already pinned port-side: (a) upstream saves before every advance in validating mode (744-751) while the port saves only on recorded-checksum or cache-boundary frames (_needs_save/_is_cache_boundary 451-459; pinned by canonical_parity kinds and paused_parity 63-71); (b) upstream desyncs are non-fatal events that accumulate newest-retained in a bounded queue with per-kind discard counts and one rate-limited warning per drain gap (1067-1137, 629-654) while the port latches the first comparison failure, stops playback and publishes failure_frame/code/kind/comparison with 16-byte evidence (303-311, 562-601; the stop is pinned by detects_changed_rules 219-236 and the viewer stop 372-390); (c) upstream surfaces frame N's mismatch on frame N+1's advance or the events drain (one-frame latency 711-716 with the completion-loop flush tests 1217-1299) while the port compares synchronously at SAVE completion and refuses that frame's ADVANCE before simulation (244-251, 499-516; pinned by snapshot_failures stops-before-simulation); (d) upstream mutes the comparison when either checksum is None (309; app-side 1199-1215, replay-side 1168-1184) while the port treats any wrong-length callback checksum as DESYNC with empty evidence (329-337; pinned by snapshot_failures short checksum); (e) upstream is_complete is purely positional including a pending unvalidated checksum (505-520; complete-while-pending 1356) while the port requires health, no open batch and terminal validation (558-559; terminal files require the final SAVE pinned by terminal_validation); (f) upstream current_frame is the last advanced frame starting at Frame::NULL -1 (139, 425-428) while the port _frame is the next frame to simulate starting at 0 with pre-input request frames (27, 548-549; pinned by request_lifetime). Protected obligations survive with port mechanisms: structural construction validation (277 delegating to replay.rs:652-680) is replay.is_valid() inside configure refusing INVALID_CONFIGURATION (63-64, 112-113); exhausted playback stays healthy and usable - the exhausted advance never latches (replay_player.gd 173, contrast the latched failures 168-169) so repeated refused advances keep returning FRAME_EXHAUSTED with failure_code OK, failure_frame -1 and an empty comparison, pinned for the empty validation-budget recording (upstream 1397-1418) and the played-out recording (upstream 885-902) by exhaustion_boundaries with validation still available afterward; the terminal-SAVE gate opens only from begin_advance at frame_count and only for v6 terminal evidence (170-173, 552-559); upstream add_local_input/local_player_handle_required NotSupported refusal (570-595) is expert-mode refusal of the callback entry points (132-133, 437-438; pinned by canonical_parity); upstream current_state always Running (660-663) has no port equivalent because health is failure_code plus is_complete. Port-side strengthenings with no upstream counterpart in this file: per-frame input-digest verification before consuming input (462-473), bounded writer/reader views with expiry (290-300), checkpoint caching under the 16 MiB budget (21-23, 75-76) and port-only navigation (restore_before 364-426; upstream has no seek/navigation event in this file). Upstream inline tests 804-1430 (30 cases) pin the request shapes, event timing, queue overflow, skip-on-missing-checksum and exhaustion semantics; the queue mechanics (max_event_queue_size, SessionMetrics high-water and discard counters 620-654, drain re-arm 613) and the Debug impl (784-802) are Rust-runtime-specific with no port obligation, and the port publishes checked_checksum_count (519-522) plus skipped_frames passthrough (543-544) instead.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-replay-session-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            133,
+            207,
+            266,
+            271,
+            301,
+            327,
+            382,
+            426,
+            506,
+            557,
+            570,
+            586,
+            610,
+            625,
+            629,
+            638,
+            661,
+            710,
+            759,
+            885,
+            1067,
+            1397
+          ],
+          "source_sha256": "da29793a60673ebaa886b1c98fd115b1605493fa0048acfd1940fbbc7b4a6db5",
+          "status": "intentional-divergence"
+        }
+      }
     },
     "fortress:src/sessions/session_trait.rs": {
       "applicability": "unknown",
