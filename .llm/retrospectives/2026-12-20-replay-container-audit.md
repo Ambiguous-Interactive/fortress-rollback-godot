@@ -115,8 +115,23 @@
   review.
 - Post-fix verification: `inventory.py` (741 files/401 families), ledger JSON
   parse and the stale-citation grep (0 remaining) re-run green after the fix;
-  a fresh Gate run covers the fix head and the complete feedback scan runs
-  immediately before merging.
+  Gate runs 50590038411 (head `8b0289ea`) and 50590654254 (head `5a711346`)
+  completed with every applicable check passing; the two `skipping` entries
+  are the merge-group-only Qualification matrix and CodeRabbit, which did not
+  re-run on `5a711346` after reviewing earlier heads — recorded as skipped
+  coverage for that exact head with both of its findings already fixed and
+  pushed, never as a clean result.
+- Complete pre-merge feedback scan on head
+  `5a7113465bbf77919cd2c9dedce68d0d42104ca7` (`pr_feedback.py`, coverage
+  complete, pagination complete, head rechecked): 2 inline comments, both
+  dispositioned — the zero-sized exception (fixed in `8b0289ea`, GraphQL
+  thread resolved) and the ledger anchor residue (fixed in `5a711346`,
+  found independently by the OpenAI review at 06:15 and CodeRabbit's pass on
+  `8b0289ea`); 0 check-run annotations; conversation comments are the
+  Bugbot billing notice (twice) and the CodeRabbit summary. The final OpenAI
+  review on the scanned head reported 0 findings (06:22). The stale
+  CodeRabbit `CHANGES_REQUESTED` covers findings fixed in `8b0289ea` and
+  `5a711346`; the review of record is the adversarial review plus this scan.
 - Review coverage note: no external automatic review is claimed as clean; the
   review of record is the fresh-context adversarial review plus the complete
   post-green feedback scan. Bugbot's unavailability is recorded, not counted
@@ -124,7 +139,19 @@
 
 ## Outcome
 
-- State: findings-acted (one blocker and four advisories — one from the
-  adversarial review, one from CodeRabbit, three citation anchors/counts —
-  fixed in one round; no production defect found and no production file
-  changed).
+- State: findings-acted (one adversarial blocker and three advisories, one
+  CodeRabbit minor and one OpenAI/CodeRabbit anchor residue — all fixed
+  across `fd9be0c3`, `8b0289ea` and `5a711346`; no production defect found
+  and no production file changed).
+- Focused result: `checksum_settlement_and_boundaries` passes 11 assertions
+  per fresh shard with 0 failures in two fresh processes per invocation on
+  Godot 4.3 and 4.7.2 at seed 1701.
+- Full-suite result: `test_replay.gd` 11 cases, 1,332 assertions per fresh
+  shard, 0 failures on both pins.
+- Mutation result: five targeted `replay.gd` mutants fail named assertions
+  (`TOTAL 5 KILLED / 0 OTHER`, restore digest-verified).
+- Limits: the pinned replay container and its port divergence only.
+  `src/sessions/replay_session.rs` remains a separate pending file; the
+  record-side skipped branch stays a cited-only defensive path; the exported
+  `UPSTREAM_REVISION` observation is recorded for the tracker.
+- Retro: findings-acted.
