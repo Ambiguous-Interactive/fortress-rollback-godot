@@ -2827,7 +2827,7 @@ sorted/owned remote identity list, address-to-ascending-slot grouping, rejection
 atomicity and a live two-handle remote row unpacked into both slots.
 [`multiple_locals`](../../tests/unit/test_peer_session.gd) and
 [`mesh`](../../tests/unit/test_peer_session.gd) cover the running grouped-local and
-2-8-peer paths. On Godot 4.3 and 4.7.2 at seed 1701 the focused case passed 56
+2-8-peer paths. On Godot 4.3 and 4.7.2 at seed 1701 the focused case passed 59
 assertions in each of two fresh processes per invocation; the full suite and targeted
 mutants are recorded in the session evidence.
 

@@ -4,7 +4,7 @@
 
 - Scope: test-only audit of the pinned `PlayerRegistry` role contract and its
   fixed-roster mapping in `FortressPeerSession._configure`. Adds
-  `test_peer_session.gd::role_registry` (56 assertions), the ledger scopes
+  `test_peer_session.gd::role_registry` (59 assertions), the ledger scopes
   `fixed-roster-role-derivation` (covered), `registry-required-handle-helpers`
   and `spectator-handle-registry` (not-applicable), an inventory section, one
   transport knowledge row and this retrospective. No production change.
@@ -33,11 +33,12 @@
 
 | # | Action | Where it landed | Verified by |
 | --- | --- | --- | --- |
-| 1 | Add the role-registry case with the declaration matrix, grouping and live fan-out. | `tests/unit/test_peer_session.gd` | 56 assertions per fresh process, twice per invocation, both pins. |
+| 1 | Add the role-registry case with the declaration matrix, grouping and live fan-out. | `tests/unit/test_peer_session.gd` | 59 assertions per fresh process, twice per invocation, both pins. |
 | 2 | Register the case in the ownership inventory. | `scripts/reference/ownership_probes.py` | `make suite-inventory`. |
 | 3 | Record the pinned contract, the port mapping and the reviewed differences. | `docs/reference/INVENTORY.md`, `docs/reference/parity-ledger.json` | `inventory.py` verified 741 files/401 families; `make lint-llm`. |
 | 4 | Record the durable technique. | `.llm/knowledge/transport-tooling.md` | `make lint-llm`. |
 | 5 | Write this retrospective. | `.llm/retrospectives/2026-12-19-player-registry.md` | Markdown review; `make lint-llm`. |
+| 6 | Address the two current-head OpenAI review findings: assert the stored local set is normalized after an unsorted declaration, and assert a refused configure latched no endpoints before the retry. | `tests/unit/test_peer_session.gd` | Focused 59 assertions x 2 on both pins; all seven mutants still killed. |
 
 ## Prune Ledger
 
