@@ -2856,7 +2856,9 @@ RemoteDisconnectNotification::UserRequested)`
 ([11573-11582](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L11573-L11582)),
 repeats `AlreadyDisconnected` otherwise and disconnects a spectator endpoint at
 NULL frame. [`disconnect_behavior`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L11204-L11211)
-exposes a configurable policy the port does not carry.
+exposes the pinned behavior getter and a per-request policy tuple; the port
+instead carries one config-time `disconnect_behavior` (`HALT` or `CONTINUE`,
+read by the drop barrier) without the getter or the tuple.
 
 The port's counterpart is
 [`FortressPeerSession.close`](../../addons/fortress_rollback/core/peer_session.gd)
@@ -2911,7 +2913,7 @@ cuts with one `peer_dropped` event each, the caller reason on the observed
 `disconnected` events, the fixed `peer_ids()`/diagnostics view, stale
 departed-packet immunity, and a continuation past the cut whose departed rows
 repeat one frozen value with `DISCONNECTED` status. On Godot 4.3 and 4.7.2 at
-seed 1701 the focused case passed 458 assertions in each of two fresh processes
+seed 1701 the focused case passed 474 assertions in each of two fresh processes
 per invocation; six targeted production mutants fail named assertions
 (`TOTAL 6 KILLED / 0 OTHER`, session evidence).
 
