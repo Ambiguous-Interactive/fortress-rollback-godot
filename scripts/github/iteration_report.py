@@ -299,7 +299,11 @@ def collect(repo, since, until):
     rows = [r for r in rows if ts(since) <= ts(r['observed_at']) <= ts(until)]
 
     def jobs(run):
-        result = pages(f"actions/runs/{run['id']}/jobs?per_page=100&filter=all")
+        # 100-job pages time out in the GitHub gateway for multi-attempt runs
+        # (a deterministic 502 on the second page of a 222-job run), so jobs
+        # pages are fetched 50 at a time; the completeness guards below are
+        # unchanged.
+        result = pages(f"actions/runs/{run['id']}/jobs?per_page=50&filter=all")
         rows = [j for page in result for j in page['jobs']]
         if len({j['id'] for j in rows}) != result[0]['total_count'] or any(j['head_sha'] != run['head_sha'] for j in rows):
             raise ValueError(f"incomplete or mismatched job list for run {run['id']}")
