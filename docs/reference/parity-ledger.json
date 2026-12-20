@@ -1809,7 +1809,45 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
-      "status": "pending"
+      "status": "pending",
+      "scopes": {
+        "state-checksum-surface": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/determinism/test_integer_encoding.gd::checksum",
+            "res://tests/unit/test_peer_checksum_repair.gd::pending_repair_is_not_a_loss",
+            "res://tests/unit/test_peer_checksum_repair.gd::lost_snapshot_still_fails",
+            "res://tests/unit/test_peer_checksum_repair.gd::lost_snapshot_under_a_repair_still_fails",
+            "res://tests/unit/test_replay.gd::golden",
+            "res://tests/unit/test_replay.gd::checksum_settlement_and_boundaries",
+            "res://tests/unit/test_peer_drop_barrier.gd::digest_derivation"
+          ],
+          "rationale": "Pinned checksum.rs offers library conveniences over serialized state: compute_checksum (149-152) serializes exactly once through the codec (pinned 417-448) and hashes the bytes with FNV-1a (hash_bytes_fnv1a 204-208), compute_checksum_fletcher16 (179-184) widens the blocked Fletcher-16 (241-263; the deferred modulo is pinned bit-identical at 607-621 with modular bounds 628-637), ChecksumAlgorithm and ChecksumError carry typed failures and displays (267-356, pinned 454-502), and the property suites pin determinism, differentiation and field-order sensitivity (537-758; field order 508-530). The port keeps the 16-byte checksum domain but delegates the digest recipe to the game, because GDScript has no serde reflection: the addon only transports, retains and compares opaque 16-byte blobs. The driver seam complete_request passes the callback checksum (peer_session.gd 332-343), finish_save gates its width to 16 (snapshot_history.gd 109-121, width gate 115), peer_checksums.gd validates, schedules and compares reports (receive 29-47 with the size-16 gate at 35, scheduled 51-75, compare 105-134), and send_checksum enforces 16 bytes on the wire (input_endpoint.gd 646). The determinism obligation therefore lands on the game recipe, and the repository demonstrates and pins three: the documented sample hasher against Rust known-answer vectors (test_integer_encoding.gd::checksum), MD5 in the integration example (examples/integration/game.gd 57-65) and four FNV-1a 32-bit lanes in the offline example (examples/offline/simulation.gd 161-170), while the oracle games hash canonical bytes with true FNV-1a 64 (reference_game.gd 92-97) and the replay container retains the resulting per-frame evidence (test_replay.gd golden 268-269, checksum_settlement_and_boundaries 537-559) and the checksum scheduler keeps its retention basis (test_peer_checksum_repair.gd). Fletcher-16 is not offered in GDScript and nothing dispatches on the negotiated checksum_algorithm value (protocol_types.gd 48), so it stays outside the advertised surface. The serialization-once, field-order and Rust error-display obligations have no GDScript counterpart because serialization is game-owned.",
+          "review": {
+            "reviewer": "OpenCode",
+            "evidence": "docs/reference/INVENTORY.md#scoped-serialization-utilities-audit",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            149,
+            179,
+            204,
+            241,
+            267,
+            309,
+            400,
+            418,
+            509,
+            557,
+            610,
+            629,
+            649,
+            656
+          ],
+          "source_sha256": "1e866ff6f782f136c11811e1551afd5bb0e069bb3d3254705dec2f564c98fd1d",
+          "status": "intentional-divergence"
+        }
+      }
     },
     "fortress:src/error.rs": {
       "applicability": "unknown",
@@ -1886,7 +1924,41 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
-      "status": "pending"
+      "status": "pending",
+      "scopes": {
+        "barrier-digest-derivation": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_drop_barrier.gd::digest_derivation",
+            "res://tests/determinism/test_integer_encoding.gd::checksum"
+          ],
+          "rationale": "Pinned hash.rs defines the cross-process hashing obligation: DeterministicHasher (hash.rs:100-203) is a seeded FNV-1a 64 (constants 68, 71) whose write (129-136) XORs then multiplies per byte, finish (124-127) returns the state unfinalized, and every multi-byte integer writer (138-202) pins fixed-width little-endian bytes with usize/isize canonicalized to 64 bits; fnv1a_hash (234-239) and DeterministicBuildHasher (256-267) wrap it, and the inline suites pin consistency, differentiation, empty-at-basis, incremental chunking equivalence, known vectors, integer-writer byte equality and pointer-width independence (269-438, 444-663). The port keeps the obligations on two seams. The addon's coordinated-drop digests (peer_drop_barrier.gd) use a fixed-seed FNV-1a variant masked to 62 bits (DIGEST_MASK 70) whose running value XORs then multiplies (1199-1205) and remaps zero to one, because digest zero marks the final-candidate prepare on the wire (comment 70; consumers 297-298, 462, 523, 705, 1160-1166, 1174-1179). That variant's basis 0x14650fb0739d0383 differs from the pinned basis 0xcbf29ce484222325 (hash.rs 68), and that is the reviewed divergence: barrier digests are consistency checks between port peers only - the target set, eras, roster and coordinator are re-derived on receipt so a message never moves the agreement (peer_drop_barrier.gd 793-824) - and they never cross to an upstream peer, so the exact basis carries no compatibility weight while it stays fixed; digest_derivation pins the constants, the masked width, the non-zero domain, the single-byte formula, the byte order and the roster/target packing with known answers. The game-side state-checksum recipes keep the pinned semantics exactly: the documented sample hasher writes fixed-width little-endian integers with incremental-equals-one-shot equivalence and is pinned against Rust FNV-1a 64 known-answer vectors (test_integer_encoding.gd::checksum; hash.rs known vectors 362-379 and 627-663, integer writers 381-414, pointer-width independence 416-437), and the oracle games hash canonical bytes with true FNV-1a 64 (reference_game.gd 92-97). Streaming write equivalence survives at that sample seam; the barrier digests whole arrays only and has no incremental writer surface. Rust std integration (DeterministicBuildHasher 256-267, HashMap build 348-360) is runtime-specific with no port obligation.",
+          "review": {
+            "reviewer": "OpenCode",
+            "evidence": "docs/reference/INVENTORY.md#scoped-serialization-utilities-audit",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            100,
+            110,
+            125,
+            130,
+            171,
+            198,
+            235,
+            258,
+            363,
+            417,
+            494,
+            539,
+            552,
+            568,
+            630
+          ],
+          "source_sha256": "bb6ac2bc90b509f74a0727bee94fa76089277cf28b50d8c466bd62eccdc96396",
+          "status": "intentional-divergence"
+        }
+      }
     },
     "fortress:src/input_queue/mod.rs": {
       "applicability": "unknown",
@@ -3357,14 +3429,48 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
-      "status": "pending"
+      "status": "pending",
+      "scopes": {
+        "input-wire-compression": {
+          "applicability": "excluded",
+          "port_test_ids": [
+            "res://tests/unit/test_input_endpoint.gd::input_send_retransmission"
+          ],
+          "rationale": "Pinned rle.rs (with rle/varint.rs) is the native wire's input compression: encode and try_encode (98-121) build run-length streams over a LEB128 varint header alphabet (compressed runs varint(length<<2|fill-bit), literal runs varint(length<<1)), decode and decode_with_max_len (321-337) bound every run and the cumulative total against max_decoded_len before any allocation (checked_run_len 365-391 compares the full u64 against the cap before narrowing, decode_with_offset 393-447 reserves exactly, decode_len_with_offset 449-503), DEFAULT_MAX_DECODED_LEN is 64 MiB (56), and the suites pin round-trips, exact encoded lengths, hostile bomb headers, truncated varints and mutation controls (509-1432, 1442-1704; Kani proofs 1720-1964). Consumers are the native input wire: compression.rs XOR-deltas against the reference frame and then RLE-encodes (112-120, 241-303), and protocol/mod.rs derives wire-size guards from DEFAULT_MAX_DECODED_LEN (788-797, 839-859; input_bytes.rs 181, 220). The GDScript fixed-roster wire has no codec by design: batch rows travel as raw bounded bytes, and the port pins the absence - a byte that an RLE decoder would read as a zero-run header is admitted and retained literally, and a structurally consistent RLE-shaped two-byte body for one raw frame is refused INVALID_PACKET (test_input_endpoint.gd::input_send_retransmission 1775-1826). The budget obligation survives as the same case's decoded-byte and aggregate-length checks; bounded wire admission is already scoped (bounded-wire-admission) and the replay container's decode bounds are already scoped (replay-container-bounds). The Rust round-trip, exact-length and bounded-expansion corpus stays Rust-side per the recorded corpus applicability (docs/reference/INVENTORY.md#regression-corpus-applicability).",
+          "review": {
+            "reviewer": "OpenCode",
+            "evidence": "docs/reference/INVENTORY.md#scoped-serialization-utilities-audit",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            56,
+            98,
+            119,
+            322,
+            335,
+            349,
+            377,
+            394,
+            453,
+            1036,
+            1511,
+            1735
+          ],
+          "source_sha256": "70a06589e111e291395d7d54be74d73edaaa4843693b6cadc6a9e7fe7faf4e00",
+          "status": "not-applicable"
+        }
+      }
     },
     "fortress:src/rle/varint.rs": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Varint widths (LEB128, at most ten bytes per u64; encoded_len 39-47, encode 51-69, decode 73-106 with Truncated and Malformed classifications, the pre-seam reference corpus 108-266) exist only inside the pinned RLE codec, and the GDScript fixed-roster wire has no codec - see the input-wire-compression scope on fortress:src/rle.rs. No port obligation remains.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-serialization-utilities-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:src/rng.rs": {
       "applicability": "unknown",
