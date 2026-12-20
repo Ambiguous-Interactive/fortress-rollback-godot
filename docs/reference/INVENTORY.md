@@ -3052,11 +3052,12 @@ endpoint event (timeout 61-67, goodbye 99-101 in
 routed by `_collect_events`/`_drop_peer` into the coordinated barrier
 ([`peer_drop_barrier.gd`](../../addons/fortress_rollback/core/peer_drop_barrier.gd)
 `observed` 223-311). Third-party knowledge travels only as roster-bound barrier
-messages, and a prepare that arrives before the survivor observes the departure
-itself is buffered (549-555) and consumed only inside `observed` (305-310);
+messages, and a prepare that arrives before the survivor's own endpoint latched
+the death is buffered (549-555) and consumed only inside `observed` (305-310);
 the 2,000,000 µs link timeout is the observation backstop. An automatic timeout
-departure additionally requires a strict-majority quorum and one attested
-witness (245-264, 479-485).
+departure that leaves more than one survivor additionally requires a
+strict-majority quorum and one attested witness (245-264, 479-485); the last
+survivor keeps the one-member freeze without a certificate.
 
 The protected obligations survive by different mechanisms. Observed disconnect
 knowledge is never silently dropped: every unappliable agreement ends the match

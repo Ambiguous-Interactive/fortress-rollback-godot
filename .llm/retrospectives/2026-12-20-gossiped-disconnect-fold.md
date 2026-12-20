@@ -32,7 +32,7 @@
 | 1 | The pinned fold early-outs on a healthy mesh view (15956-15997, issue #507), mines per-slot connectivity and the minimum confirmed frame over running non-reserved endpoints plus the connected local view (16121-16169), propagates on `!queue_connected && (local_connected \|\| local_min_confirmed > queue_min_confirmed)` (16171-16179), keeps a monotone committed-cut fence (16057-16067), groups the teardown per address with an Emit/Suppress policy (16200-16246) and fail-closes a missing representative on the lazily captured confirmed ceiling (16220-16236, 13921-13932). | fact | Pinned `src/sessions/p2p_session.rs` at `25e8020d`, SHA-256 `5dce451f…92ec4f`; tests 22532-22594, 30027-30102, 34904-35133. |
 | 2 | The gossip bit latches monotone per endpoint era (`protocol/mod.rs:1418-1420`, `merge_peer_connect_status` 2908-2910) and only `RemoteDisconnectNotification::UserRequested` ever sends a Goodbye (14004-14011); the teardown path re-adjusts an already-disconnected slot down, re-rolls frozen values and evicts stale checksums (14141-14392). | fact | Same pinned revision; the scope rationale cites each region. |
 | 3 | The port has no gossip-driven disconnect fold at all: `_status_code` refuses a `disconnected` or nonzero-`epoch` status with `UNSUPPORTED_KIND` in both directions (`input_endpoint.gd` 406-417) and `_merge_statuses` merges only `last_frame` (476-480). A drop enters only through the survivor's own endpoint event routed into the coordinated barrier, and a prepare that arrives before own observation is buffered (549-555, consumed 305-310) with the 2,000,000 µs link timeout as the backstop. | intentional divergence (documented) | `docs/peer-session.md` 141-143 states the divergence; this audit documents its consequence (third-party knowledge path) in `docs/peer-lifecycle.md`. |
-| 4 | The protected obligations survive by different mechanisms: observed disconnect knowledge is never silently dropped (terminal `PROTOCOL_FAILED`, 938-976, versus the pinned `Synchronizing` halt ceiling); frozen cuts and values are monotone by refusal (below-floor cuts refused, `session.gd` 367-384; certified survivors keep their certified frame/value, 575-585; a late lower prepare aborts `MISSING_HISTORY`); a slot freezes only on own observation or an authenticated roster-bound barrier message, and automatic timeout departures additionally require quorum plus witness (245-264, 479-485); exactly one departure event set per survivor at one equal cut with certified identical bytes. | intentional divergence set | `gossip_disconnect_fold` pins the observable parity; `pending_drop_holds_gossip_confirmation` pins the pending cut cap (202-209, folded at `peer_session.gd` 978). |
+| 4 | The protected obligations survive by different mechanisms: observed disconnect knowledge is never silently dropped (terminal `PROTOCOL_FAILED`, 938-976, versus the pinned `Synchronizing` halt ceiling); frozen cuts and values are monotone by refusal (below-floor cuts refused, `session.gd` 367-384; certified survivors keep their certified frame/value, 575-585; a late lower prepare aborts `MISSING_HISTORY`); a slot freezes only on own observation or an authenticated roster-bound barrier message, and an automatic timeout departure that leaves more than one survivor additionally requires quorum plus witness while the last survivor keeps the one-member freeze without a certificate (244, 245-264, 277-279, 479-485); exactly one departure event set per survivor at one equal cut with certified identical bytes. | intentional divergence set | `gossip_disconnect_fold` pins the observable parity; `pending_drop_holds_gossip_confirmation` pins the pending cut cap (202-209, folded at `peer_session.gd` 978). |
 | 5 | While a barrier is pending, its proposed cut caps confirmation (202-209) — the port counterpart of the pinned pending-fold hold — was undocumented; now stated in `docs/peer-session.md`. The nudge check skipping frozen slots (950-952) was undocumented; now stated in `docs/input-exchange.md`. | fixed at source | Both doc paragraphs added; the behaviors were already test-pinned. |
 | 6 | The hostile-packet refusal code is `UNSUPPORTED_KIND` (status gate at receive 197-199), not `INVALID_PACKET` as the source-audit outline guessed; identity checks (`WRONG_SOURCE`) and player-set checks run before the status gate, so the hostile carrier must be a captured packet of the attributed sender. | technique | Coordinator correction against the real port surface before writing the case; recorded in `.llm/knowledge/transport-tooling.md`. |
 | 7 | Lowering the barrier's initial `cut` to its floor is an equivalent mutant on the reachable path: `_drive_proposer` recomputes the cut from `barrier.upper` and the survivor answers (437, 463) before any consumer reads the initial value. The mutant proposal dropped it in favor of the departed-guard mutant that the case kills. | technique | Mutant analysis recorded here; no run wasted on a knowingly equivalent target. |
@@ -112,6 +112,23 @@
 - Review coverage note: no external automatic review is claimed; the review of
   record is this fresh-context adversarial review plus the complete post-green
   feedback scan.
+- External reviews at `701174b8` (published during the scan): the OpenAI review
+  reported 0 findings; Cursor Bugbot is billing-blocked ("needs on-demand usage
+  enabled") and recorded as unavailable coverage for this head; CodeRabbit
+  requested changes with two minor documentation-accuracy findings. Both were
+  verified against the real code and fixed in one round: (1) the knowledge
+  row's "the checks run in that order" claim replaced with the real guard
+  picture (attribution/handshake identity can return `WRONG_SOURCE` before
+  decode; the INPUT player-count guard precedes the status gate, so a packet
+  failing both returns `INVALID_PACKET`); (2) the automatic-timeout
+  quorum/witness requirement qualified with the last-survivor exception
+  ("leaves more than one survivor"; the last survivor keeps the one-member
+  freeze without a certificate, barrier 244/245-264/277-279/479-485) in the
+  INVENTORY section, the ledger rationale and this retrospective's finding 4.
+  CodeRabbit's LanguageTool repetition nit at INVENTORY 3055 also applied
+  ("the survivor's own endpoint latched the death"). CodeRabbit's own
+  additional comments verified the input-exchange nudge sentence and the
+  peer-session pending-cut sentence as accurate.
 
 ## Outcome
 
