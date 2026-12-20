@@ -3091,10 +3091,10 @@ feature-gated upstream with no fixed-membership counterpart.
 The pinned source is
 [`src/replay.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs)
 (SHA-256 `6764540cf44693fcb6d8d0f577bc7ea61d495ce11908350aefe50bccf0f73fa7`).
-The pinned [`Replay`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs#L103-L126)
+The pinned [`Replay`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs#L103-L120)
 container carries `num_players`, per-frame input rows, optional per-frame
 `u128` state checksums and
-[`ReplayMetadata`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs#L731-L768)
+[`ReplayMetadata`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs#L731-L760)
 with a serde-default `skipped_frames`. Encoding is bincode-compatible
 ([`to_bytes`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs#L221-L223)),
 and decoding is a hand-rolled bounded reader
