@@ -2835,6 +2835,93 @@ This scope covers fixed-roster role derivation and address grouping only. Specta
 membership and failover stay with [spectators](../spectators.md); live transport and
 lifecycle qualification stays with #75.
 
+## Scoped caller disconnect request audit
+
+The pinned source is
+[`src/sessions/p2p_session.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs)
+(SHA-256 `5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f`).
+Pinned `P2PSession` exposes caller-requested per-handle departures.
+[`remove_player`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L11426-L11487)
+refuses a latched confirmed ceiling with `WrongProtocolState { Halted }`
+([11431-11437](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L11431-L11437)),
+unknown and spectator handles with `DisconnectInvalidHandle`, local handles with
+`DisconnectLocalPlayer` and an already-removed slot with `PlayerAlreadyRemoved`
+([11481-11486](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L11481-L11486)),
+then hands the rest to `begin_coordinated_drop`.
+[`disconnect_player`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L11542-L11599)
+refuses unknown and local handles the same way, maps a connected remote to
+`disconnect_player_with_policy(handle, None, DisconnectBehavior::Halt,
+DisconnectEventPolicy::Suppress, GracefulDropFailurePolicy::DisconnectAndHalt,
+RemoteDisconnectNotification::UserRequested)`
+([11573-11582](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L11573-L11582)),
+repeats `AlreadyDisconnected` otherwise and disconnects a spectator endpoint at
+NULL frame. [`disconnect_behavior`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L11204-L11211)
+exposes the pinned behavior getter and a per-request policy tuple; the port
+instead carries one config-time `disconnect_behavior` (`HALT` or `CONTINUE`,
+read by the drop barrier) without the getter or the tuple.
+
+The port's counterpart is
+[`FortressPeerSession.close`](../../addons/fortress_rollback/core/peer_session.gd)
+(755-784). Fixed membership has no per-handle disconnect or removal API:
+`close(now_us, reason)` is the only caller-initiated departure and it queues
+the caller reason on every open link. A single-peer caller departure is
+expressed by that peer closing its own endpoints; survivors observe the Goodbye
+into the coordinated barrier
+([`_collect_events`](../../addons/fortress_rollback/core/peer_session.gd)
+1056-1061, [`_drop_peer`](../../addons/fortress_rollback/core/peer_session.gd)
+1074-1079) and agree the frozen frame before the slot lifts. The halt-ceiling
+refusal maps to the `TERMINATED` gate plus the confirmation ceiling
+(957-981); `AlreadyDisconnected` and `PlayerAlreadyRemoved` have no
+caller-reachable double departure because re-observation is idempotent
+([peer_drop_barrier.gd](../../addons/fortress_rollback/core/peer_drop_barrier.gd)
+228-230).
+
+The reviewed differences are API shape. The per-handle entry gates, the
+`Disconnect*`/`PlayerAlreadyRemoved` error taxonomy and the `DisconnectBehavior`
+policy tuple have no port counterpart; the protected obligation — a
+caller-side departure joins the same survivor agreement as any other departure,
+the departed slots stop moving confirmation, and the match continues when every
+peer opts into `CONTINUE` — is mapped instead. The port caller view stays fixed
+after a departure: `peer_ids()` never shrinks, and
+[`diagnostics()`](../../addons/fortress_rollback/core/peer_session.gd)
+(644-654) flags the departed row while live rows carry neither flag: `departed`
+until the agreement commits, then `dropped` with `freeze_frame` at the agreed
+cut. `_terminate_links`
+(1244-1259) reports shutdown goodbyes with reason 255; caller closes keep the
+caller reason.
+
+Pinned inline tests directly cover the refusal gates and the request paths:
+kick basics with the local, invalid-handle and double-disconnect refusals
+([30557-30604](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L30557-L30604)),
+the halt-ceiling removal rejection
+([23494-23553](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L23494-L23553)),
+the reopened-pending close-first taxonomy
+([40596-40700](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L40596-L40700)),
+the committed-drop retransmission family that builds caller-removed meshes
+([50537-50800](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L50537-L50800))
+and the fleet/soak convergence corpora
+([fleet.rs](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/simulation/fleet.rs#L2069-L2140),
+[soak.rs](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/network/soak.rs#L417)).
+Source-observed only: the `disconnect_behavior()` getter (tests mutate the
+field directly), `DisconnectStatusNotFound` as a reachable invariant guard, and
+the doc-stated removal during initial synchronization.
+
+The [`caller_departure_requests`](../../tests/unit/test_peer_session.gd) case
+pins the close-only method set (with the inherited `Object.disconnect` trap),
+a three-peer `CONTINUE` mesh where peer 2 closes with reason 7, equal survivor
+cuts with one `peer_dropped` event each, the caller reason on the observed
+`disconnected` events, the fixed `peer_ids()`/diagnostics view, stale
+departed-packet immunity, and a continuation past the cut whose departed rows
+repeat one frozen value with `DISCONNECTED` status. On Godot 4.3 and 4.7.2 at
+seed 1701 the focused case passed 474 assertions in each of two fresh processes
+per invocation; six targeted production mutants fail named assertions
+(`TOTAL 6 KILLED / 0 OTHER`, session evidence).
+
+This scope covers the caller disconnect/removal request paths only. The
+coordinated-drop agreement machinery, witness and transfer qualification stays
+with #48; wire-level Goodbye, Shutdown and endpoint close behavior stays with
+the [disconnect lifecycle audit](#scoped-disconnect-goodbye-and-shutdown-lifecycle-audit).
+
 ## Regression corpus applicability
 
 The [saved input gap regressions](../input-exchange.md#saved-input-gap-regressions)

@@ -111,7 +111,11 @@ terminal control failure returns its committed reason. Later calls return
 `close(now_us, reason = 0)` accepts a byte reason, queues three best-effort
 GOODBYE packets per link and halts the local game. Receiving GOODBYE halts the
 fixed-membership game. Queue pressure can prevent transmission; the local
-terminal outcome and diagnostic remain observable.
+terminal outcome and diagnostic remain observable. There is no per-handle
+disconnect or removal call: whole-session `close` is the only caller-initiated
+departure, and one peer leaving is that peer closing its own endpoints. When
+the automatic teardown runs after terminal commits, it reports shutdown
+GOODBYEs with reason 255; caller closes keep the caller reason.
 
 Lifecycle options bound averaging samples, retained checksum frames per peer
 and session events. Input options separately bound endpoint events, packets and
@@ -130,7 +134,11 @@ never changes; the frames after it are resimulated with the frozen value. A
 departure before the mesh confirmed any frame ends the match, because there is
 no agreed value to freeze. Every peer of a mesh must use the same policy.
 `CONTINUE` advertises retained-history and donor-transfer features in the handshake, so
-a peer using the older drop tier is refused before gameplay.
+a peer using the older drop tier is refused before gameplay. The membership view
+stays fixed after a departure: `peer_ids()` keeps every original remote identity,
+and `diagnostics()` flags the departed row while live rows carry no departure
+flag: `departed` from the observed goodbye until the survivors agree the
+freeze, then `dropped` with `freeze_frame` at the agreed cut.
 
 ### The coordinated drop
 
