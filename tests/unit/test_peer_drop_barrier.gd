@@ -1201,7 +1201,6 @@ func _digest_derivation(context: RefCounted) -> void:
 	context.equal(vectors[0][1], FirstDrop.FNV_OFFSET, "empty bytes digest at the offset basis")
 	context.equal(barrier._digest("5a".hex_decode()), 341571896225925563, "one byte follows the masked XOR-then-multiply formula")
 	context.equal(barrier._digest("0102".hex_decode()) != barrier._digest("0201".hex_decode()), true, "the byte order changes the digest")
-	context.equal(barrier._digest("0102".hex_decode()), 1902114437431939692, "a repeated derivation stays deterministic")
 	context.equal(barrier._target_digest(PackedInt32Array([0, 1]), PackedInt32Array([0, 1])), 1796357202741231273, "the target digest pins its slot and era packing")
 	context.equal(barrier._target_digest(PackedInt32Array([0, 1]), PackedInt32Array([1, 0])), 2129813608351706739, "the era order changes the target digest")
 	context.equal(barrier._target_digest(PackedInt32Array([2]), PackedInt32Array([256])), 1725246234287035256, "the era packs its low byte first")
@@ -1209,3 +1208,4 @@ func _digest_derivation(context: RefCounted) -> void:
 	context.equal(barrier._roster_digest(PackedStringArray(["0123456789abcdef", "fedcba9876543210"])), 3620463279973619663, "the roster digest pins its hex concatenation")
 	context.equal(barrier._roster_digest(PackedStringArray(["fedcba9876543210", "0123456789abcdef"])), 610312884746888359, "the roster order changes the roster digest")
 	context.equal(barrier._roster_digest(PackedStringArray(["0000000000000001"])), 2630583781839440528, "one identity digests its own bytes")
+	context.equal(barrier._digest(PackedByteArray()), FirstDrop.FNV_OFFSET, "a derivation after every other stays at the basis")

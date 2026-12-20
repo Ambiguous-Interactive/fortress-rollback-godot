@@ -3243,10 +3243,16 @@ a fixed-seed FNV-1a variant masked to 62 bits and remap zero to one, because
 digest zero marks the final-candidate prepare on the wire. Its basis
 `0x14650fb0739d0383` differs from the pinned basis `0xcbf29ce484222325`; the
 reviewed divergence is that these digests are consistency checks between port
-peers only, because every receiver re-derives the target set, eras, roster and
-coordinator
-([793-824](../../addons/fortress_rollback/core/peer_drop_barrier.gd#L793-L824)),
-so the basis carries no compatibility weight while it stays fixed. The
+peers only, because every receiver re-derives the
+[operation identity and target set](../../addons/fortress_rollback/core/peer_drop_barrier.gd#L789-L793),
+re-derives the
+[eras](../../addons/fortress_rollback/core/peer_drop_barrier.gd#L798-L810),
+refuses a prepare whose
+[roster](../../addons/fortress_rollback/core/peer_drop_barrier.gd#L560-L563)
+it cannot reproduce, and gates
+[backfill and commit rosters](../../addons/fortress_rollback/core/peer_drop_barrier.gd#L392-L394)
+the same way, so the basis carries no compatibility weight while it stays
+fixed. The
 [`digest_derivation`](../../tests/unit/test_peer_drop_barrier.gd) case pins the
 constants, the width bound, the non-zero domain, the single-byte formula, the
 byte order and the roster and target packing with known answers. Game-side
