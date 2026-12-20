@@ -3101,11 +3101,14 @@ and decoding is a hand-rolled bounded reader
 ([`decode_replay`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs#L435-L593)):
 the caller byte policy runs first
 ([`ReplayDecodeConfig`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs#L128-L155)
-defaults to no caller cap), every reservation is bounded against the unread
-bytes
+defaults to no caller cap), every byte-carrying reservation is bounded
+against the unread bytes
 ([`reserve_replay_vec`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs#L414-L433)
-with the minimum-footprint constants 377-391), the zero-sized input count is
-rejected from the header alone (459-466), per-frame input widths and the
+with the minimum-footprint constants 377-391; zero-sized elements are exempt
+from that byte bound because they allocate no storage and are bounded instead
+by [`MAX_ZERO_SIZED_INPUTS`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/replay.rs#L146),
+a separate CPU-work limit whose header-level product check (459-466) rejects
+only counts above it), per-frame input widths and the
 checksum count must match exactly (479-483, 527-532), checksum option tags are
 a closed domain (543-555), metadata reads re-check the u16 player domain
 (313-327), `skipped_frames` is optional (562-566), trailing bytes are refused
@@ -3116,7 +3119,7 @@ The port replaces the generic serde container with the fixed bounded FRRP
 layout ([`replay.gd`](../../addons/fortress_rollback/core/replay.gd) 374-402);
 that is the reviewed intentional divergence, and replay files are deliberately
 not interchangeable
-([recording guide](../integration.md#record-and-replay-a-match)). The retained
+([coming from Rust](../integration.md#coming-from-rust)). The retained
 obligations survive with port mechanisms: the caller byte policy
 (`decode` 141-142) is stricter with a hard `MAX_BYTES` ceiling (31) and an
 inclusive equal limit; hostile counts never allocate (133-134, 172-175 inside
