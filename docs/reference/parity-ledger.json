@@ -3891,6 +3891,34 @@
           ],
           "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
           "status": "intentional-divergence"
+        },
+        "gossiped-disconnect-fold": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_session.gd::gossip_disconnect_fold",
+            "res://tests/unit/test_peer_session.gd::caller_departure_requests",
+            "res://tests/unit/test_peer_drop_history.gd::pending_drop_holds_gossip_confirmation",
+            "res://tests/unit/test_peer_drop_barrier.gd::goodbye_certificate_keeps_the_explicit_path",
+            "res://tests/unit/test_driver_lifecycle_parity.gd::interrupted_recovery_expiry"
+          ],
+          "rationale": "Pinned P2PSession folds remote disconnect gossip every drive: update_player_disconnects (p2p_session.rs:15949-16275) early-outs on a healthy mesh view (15956-15997, issue #507; status_table_is_clean 1544-1546, endpoint_requires_disconnect_fold 1549-1551, coordinated-drop state refuses the early-out), mines per-slot connectivity and min-confirmed over running non-reserved endpoints plus the connected local view (16121-16169), propagates on !queue_connected && (local_connected || local_min_confirmed > queue_min_confirmed) (16171-16179), keeps a monotone committed-cut fence (16057-16067), groups the teardown per address with one representative and a newly_disconnected Emit/Suppress event policy (16010-16013, 16200-16214, 16238-16246), fail-closes a missing representative on the lazily captured confirmed ceiling (16008-16009, 16220-16236, enter_fail_closed_disconnect_state_at 13921-13932), and runs inside every drive_frame after the poll and before the state gate with a cache invalidation on change (6482-6487). The gossip bit itself latches monotone per endpoint era (protocol/mod.rs:1418-1420, merge_peer_connect_status 2908-2910) and the teardown path re-adjusts an already-disconnected slot down to the mesh cut, re-rolls frozen values, bumps status epochs and evicts stale checksums (14141-14382); only RemoteDisconnectNotification::UserRequested ever sends a Goodbye (14004-14011). The port has no gossip-driven disconnect fold at all, and that is a reviewed intentional divergence: the wire cannot carry a disconnect bit because _status_code refuses disconnected or nonzero-epoch statuses with UNSUPPORTED_KIND on both directions (input_endpoint.gd 406-417) and _merge_statuses merges only last_frame with maxi (476-480); a drop enters only through the survivor's own endpoint event (endpoint_lifecycle.gd 61-67 timeout, 99-101 goodbye) routed by _collect_events/_drop_peer (peer_session.gd 1056-1079) into the coordinated barrier (peer_drop_barrier.gd observed 223-311), third-party knowledge travels only as roster-bound barrier messages whose prepares buffer until the survivor observes the departure itself (549-555, consumed 305-310), with the 2,000,000 us link timeout as the observation backstop. The protected obligations survive by different mechanisms: (a) observed disconnect knowledge is never silently dropped - every unappliable agreement ends the match with terminal PROTOCOL_FAILED (peer_drop_barrier.gd 938-976, 248-264) where the pinned path latches a Synchronizing halt ceiling; (b) frozen cuts and values are monotone - below-floor cuts are refused before freezing (session.gd 367-384), a certified survivor keeps its certified frame and value (peer_drop_barrier.gd 575-585) and a late lower prepare aborts MISSING_HISTORY; (c) a slot freezes only on the survivor's own observation or an authenticated, roster-bound barrier message, never on bare packet gossip, and an automatic timeout departure that leaves more than one survivor additionally requires a strict-majority quorum and one attested witness while the last survivor keeps the one-member freeze without a certificate (peer_drop_barrier.gd 245-264, 244, 277-279, 479-485); (d) exactly one departure event set per survivor at one equal cut with certified identical bytes. Late packets from a departed identity are accepted and ignored (peer_session.gd 846-848). While a barrier is pending its proposed cut caps confirmation (peer_drop_barrier.gd 202-209, folded at peer_session.gd 978), the port counterpart of the pinned pending-fold hold. gossip_disconnect_fold pins the equal-cut agreement with the caller reason, the fixed post-drop diagnostics view, the UNSUPPORTED_KIND refusal of hostile disconnected and epoch gossip on a live attribution, the departed-identity immunity, the absence of any third-party freeze and post-hostility stability with byte-identical frozen values; pending_drop_holds_gossip_confirmation pins the pending cut cap and interrupted_recovery_expiry pins the timeout backstop.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-gossiped-disconnect-fold-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            6476,
+            13765,
+            13921,
+            13933,
+            14141,
+            15949,
+            16111,
+            16185
+          ],
+          "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
+          "status": "intentional-divergence"
         }
       },
       "status": "pending"
