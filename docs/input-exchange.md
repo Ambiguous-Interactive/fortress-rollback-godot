@@ -77,7 +77,9 @@ gossip and clocks; lifecycle event-capacity exhaustion terminates the endpoint
 and records `event_capacity_exceeded` instead. After a non-lifecycle refusal the
 caller can drain outputs and retry at the same time. The session enables this
 policy automatically only for an exhausted window held below actual receipts by
-stale remote gossip. Standalone endpoints default to no idle carrier.
+stale remote gossip. Standalone endpoints default to no idle carrier. A dropped
+slot never holds the carrier back: the nudge check skips slots with a frozen
+frame, so a departed peer cannot delay another peer's keepalive gossip.
 When a carrier replaces an otherwise empty retry, one `status_nudge` transition
 records the service. A retained-input packet has priority at the outbox minimum;
 overdue quality traffic waits for space without consuming its timer or token.

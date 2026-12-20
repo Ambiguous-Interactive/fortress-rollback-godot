@@ -3005,6 +3005,86 @@ This scope covers the session-level drive pipeline only. Wire-level input send,
 ACK and checksum behavior stays with the protocol scopes; the coordinated-drop
 agreement stays with #48; the live transport qualification stays with #75.
 
+## Scoped gossiped disconnect fold audit
+
+The pinned source is
+[`src/sessions/p2p_session.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs)
+(SHA-256 `5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f`).
+Pinned `P2PSession` folds remote disconnect gossip on every drive.
+[`update_player_disconnects`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L15949-L16275)
+early-outs on a healthy mesh view
+([15956-15997](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L15956-L15997);
+`status_table_is_clean` [1544-1546](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L1544-L1546),
+`endpoint_requires_disconnect_fold` [1549-1551](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L1549-L1551)),
+mines per-slot connectivity and the minimum confirmed frame over running
+non-reserved endpoints plus the connected local view
+([16121-16169](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L16121-L16169)),
+propagates when a slot is disconnected in any view while the local view is
+connected or sits higher
+([16171-16179](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L16171-L16179)),
+keeps a monotone committed-cut fence
+([16057-16067](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L16057-L16067)),
+groups the teardown per address with one representative and an
+`Emit`/`Suppress` event policy
+([16200-16246](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L16200-L16246)),
+and fail-closes a missing representative on the lazily captured confirmed
+ceiling ([16220-16236](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L16220-L16236),
+[`enter_fail_closed_disconnect_state_at`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L13921-L13932)).
+The fold runs inside every
+[`drive_frame`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6482-L6487)
+after the poll and before the state gate. The gossip bit latches monotone per
+endpoint era
+([`merge_peer_connect_status`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/mod.rs#L2908-L2910)),
+and the teardown re-adjusts an already-disconnected slot down to the mesh cut,
+re-rolls frozen values and evicts stale checksums
+([14141-14382](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L14141-L14382)).
+Only `RemoteDisconnectNotification::UserRequested` ever sends a Goodbye
+([14004-14011](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L14004-L14011)).
+
+The port has no gossip-driven disconnect fold; that is the reviewed intentional
+divergence. The wire cannot carry a disconnect bit:
+[`_status_code`](../../addons/fortress_rollback/protocol/input_endpoint.gd)
+(406-417) refuses a `disconnected` or nonzero-`epoch` status with
+`UNSUPPORTED_KIND` in both directions, and `_merge_statuses` (476-480) merges
+only `last_frame` with `maxi`. A drop enters only through the survivor's own
+endpoint event (timeout 61-67, goodbye 99-101 in
+[`endpoint_lifecycle.gd`](../../addons/fortress_rollback/protocol/endpoint_lifecycle.gd)),
+routed by `_collect_events`/`_drop_peer` into the coordinated barrier
+([`peer_drop_barrier.gd`](../../addons/fortress_rollback/core/peer_drop_barrier.gd)
+`observed` 223-311). Third-party knowledge travels only as roster-bound barrier
+messages, and a prepare that arrives before the survivor observes the departure
+itself is buffered (549-555) and consumed only inside `observed` (305-310);
+the 2,000,000 µs link timeout is the observation backstop. An automatic timeout
+departure additionally requires a strict-majority quorum and one attested
+witness (245-264, 479-485).
+
+The protected obligations survive by different mechanisms. Observed disconnect
+knowledge is never silently dropped: every unappliable agreement ends the match
+with terminal `PROTOCOL_FAILED` (938-976, 248-264) where the pinned path latches
+a `Synchronizing` halt ceiling. Frozen cuts and values are monotone:
+below-floor cuts are refused before freezing
+([`session.gd`](../../addons/fortress_rollback/core/session.gd) 367-384), a
+certified survivor keeps its certified frame and value (575-585), and a late
+lower prepare aborts `MISSING_HISTORY`. While a barrier is pending, its proposed
+cut caps confirmation (202-209, folded at
+[`peer_session.gd`](../../addons/fortress_rollback/core/peer_session.gd) 978) —
+the port counterpart of the pinned pending-fold hold. Late packets from a
+departed identity are accepted and ignored (846-848).
+
+The [`gossip_disconnect_fold`](../../tests/unit/test_peer_session.gd) case pins
+the equal-cut agreement with the caller reason, the fixed post-drop diagnostics
+view, the `UNSUPPORTED_KIND` refusal of hostile `disconnected` and `epoch`
+gossip on a live attribution, the departed-identity immunity, the absence of any
+third-party freeze, and post-hostility stability with byte-identical frozen
+values. [`pending_drop_holds_gossip_confirmation`](../../tests/unit/test_peer_drop_history.gd)
+pins the pending cut cap. On Godot 4.3 and 4.7.2 at seed 1701 the focused case
+passed 245 assertions per fresh shard with 0 failures; seven targeted production
+mutants across `peer_session.gd`, `input_endpoint.gd` and the mesh case fail
+named assertions (session evidence). The coordinated-drop transaction internals
+stay with #48, the wire Goodbye/Shutdown lifecycle stays with the
+`disconnect-goodbye-shutdown` scope, and hot-join reactivation machinery is
+feature-gated upstream with no fixed-membership counterpart.
+
 ## Regression corpus applicability
 
 The [saved input gap regressions](../input-exchange.md#saved-input-gap-regressions)

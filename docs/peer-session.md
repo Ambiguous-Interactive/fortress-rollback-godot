@@ -150,7 +150,10 @@ statuses, so it can never lag a fold-input mutation past the next read. A
 runtime input-delay raise stamps the local slot to its padded `last_added` frame
 before the catch-up flight flushes, and that stamped slot joins the frontier
 immediately; a committed coordinated-drop freeze lifts the frozen slot out of
-the fold and releases its pending ceiling at the same operation. The façade owns
+the fold and releases its pending ceiling at the same operation. While an
+operation is still pending, its proposed cut caps the frontier instead, so
+receipt gossip cannot expose a frame past the cut the survivors are about to
+agree. The façade owns
 the mesh fold and re-derives the core's monotone confirmation limit after every
 mutation that moves it while the match is running and not yet terminated —
 submits, receives, delay raises, committing drop services and the event drains

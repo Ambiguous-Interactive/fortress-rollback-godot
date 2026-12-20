@@ -40,6 +40,7 @@ func cases() -> PackedStringArray:
 			"synchronization_timeout",
 			"decode_preflight",
 			"caller_departure_requests",
+			"gossip_disconnect_fold",
 			"step_service_surface",
 		]
 	)
@@ -92,6 +93,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_decode_preflight(context)
 		"caller_departure_requests":
 			_caller_departure_requests(context)
+		"gossip_disconnect_fold":
+			_gossip_disconnect_fold(context)
 		"step_service_surface":
 			_step_service_surface(context)
 	context.finish()
@@ -1267,6 +1270,145 @@ func _caller_departure_requests(context: RefCounted) -> void:
 			return
 		context.equal(later.read(departed).status, Queue.Status.DISCONNECTED, "the departed slot reads disconnected past the cut")
 		context.equal(later.read(departed).bytes, frozen_value, "the departed slot repeats the frozen value")
+
+
+# Value: protects=the no-gossip-freeze boundary and post-agreement stability; fails_when=packet status
+# gossip flips or freezes any slot, a nonzero epoch status is accepted, a hostile or departed packet
+# perturbs the agreed state, or survivors disagree the cut; why_new=caller_departure_requests pins
+# goodbyes without hostile gossip; seam=none
+func _gossip_disconnect_fold(context: RefCounted) -> void:
+	var controls: L.Options = L.Options.new()
+	controls.disconnect_behavior = L.Disconnect.CONTINUE
+	var mesh: Dictionary = _build(context, 3, 0, false, 128, true, false, 8, controls)
+	var departed: int = 2
+	var gossiper: int = 1
+	var limits: T.Limits = T.Limits.new()
+	limits.player_count = 3
+	limits.input_width = 4
+	var captured: PackedByteArray = PackedByteArray()
+	for frame: int in range(8):
+		mesh.now += 1000
+		_tick(context, mesh)
+		var packets: Array[Dictionary] = _drain(mesh)
+		if captured.is_empty():
+			for packet: Dictionary in packets:
+				if packet.from != gossiper or packet.to != 0:
+					continue
+				var carrier: T.Result = Codec.decode(packet.bytes, limits)
+				if carrier.code == T.Code.OK and carrier.message.kind == T.Kind.INPUT:
+					captured = packet.bytes.duplicate()
+					break
+		_deliver(context, mesh, packets)
+		_deliver(context, mesh, _drain(mesh))
+	for survivor: int in [0, 1]:
+		context.equal(mesh.peers[survivor].status().confirmed_frame >= 6, true, "confirmed frontier before the departure")
+	context.equal(captured.is_empty(), false, "captured a real gossip-carrier INPUT packet")
+	var frame_before: int = mesh.peers[0].status().current_frame
+	context.equal(mesh.peers[departed].close(mesh.now, 9), I.Code.OK, "the caller departs with reason 9")
+	_deliver(context, mesh, _excluding(_drain(mesh), departed))
+	var cuts: Dictionary = { 0: -1, 1: -1 }
+	var reasons: Dictionary = { 0: -1, 1: -1 }
+	var dropped: Dictionary = { 0: 0, 1: 0 }
+	for iteration: int in range(400):
+		if cuts[0] >= 0 and cuts[1] >= 0:
+			break
+		mesh.now += 1000
+		for survivor: int in [0, 1]:
+			context.equal(mesh.peers[survivor].poll(mesh.now), I.Code.OK, "survivor services the departure")
+		for survivor: int in [0, 1]:
+			mesh.peers[survivor].drain_transitions()
+			for event: Dictionary in mesh.peers[survivor].drain_events():
+				if event.kind == "peer_dropped":
+					dropped[survivor] += 1
+					if cuts[survivor] < 0:
+						cuts[survivor] = event.frame
+				elif event.kind == "disconnected" and reasons[survivor] < 0:
+					reasons[survivor] = event.reason
+		_deliver(context, mesh, _excluding(_drain(mesh), departed))
+	context.equal(cuts[0] >= 0, true, "the first survivor freezes the departure")
+	context.equal(cuts[0], cuts[1], "both survivors freeze the same frame")
+	for survivor: int in [0, 1]:
+		context.equal(reasons[survivor], 9, "the survivor records the caller reason")
+		context.equal(dropped[survivor], 1, "exactly one departure event per survivor")
+		context.equal(mesh.peers[survivor].status().lifecycle, Types.Lifecycle.RUNNING, "the match survives the departure")
+		var view: Peer = mesh.peers[survivor]
+		context.equal(view.peer_ids().size(), 2, "peer_ids keeps the fixed mesh view")
+		var departed_index: int = view.peer_ids().find(_id(departed))
+		context.equal(departed_index >= 0, true, "the departed identity stays in the fixed view")
+		var report: Dictionary = view.diagnostics()
+		context.equal(report.peers.size(), 2, "diagnostics keep one row per original remote")
+		context.equal(report.peers[departed_index].get("dropped", false), true, "diagnostics flag the departed row")
+		context.equal(int(report.peers[departed_index].get("freeze_frame", -1)), cuts[survivor], "diagnostics carry the frozen frame")
+		var live_row: Dictionary = report.peers[1 - departed_index]
+		context.equal(live_row.has("dropped"), false, "no third-party row froze")
+		context.equal(live_row.has("departed"), false, "no third-party row departed")
+	var watcher: Peer = mesh.peers[0]
+	var carrier: T.Result = Codec.decode(captured, limits)
+	context.equal(carrier.code, T.Code.OK, "the captured gossip-carrier decodes")
+	if carrier.code != T.Code.OK:
+		return
+	context.equal(carrier.message.sender_id, _id(gossiper), "the carrier names its true sender")
+	# The most hostile row: the receiver's own slot, marked dead by a packet. The pinned
+	# gossip fold would mine and freeze exactly such a row; the port must refuse it.
+	carrier.message.statuses[0].disconnected = true
+	var hostile: T.Result = Codec.encode(carrier.message, limits)
+	context.equal(hostile.code, T.Code.OK, "the hostile status bits ride the wire format")
+	if hostile.code != T.Code.OK:
+		return
+	var confirmed_before: int = watcher.status().confirmed_frame
+	var current_before: int = watcher.status().current_frame
+	var rows_before: Array[Dictionary] = watcher.diagnostics().peers
+	context.equal(watcher.receive(hostile.bytes, _id(gossiper), mesh.now), I.Code.UNSUPPORTED_KIND, "a disconnected gossip status is refused")
+	context.equal(watcher.status().confirmed_frame, confirmed_before, "the refused packet moves no confirmation")
+	context.equal(watcher.status().current_frame, current_before, "the refused packet moves no frontier")
+	context.equal(watcher.diagnostics().peers, rows_before, "the refused packet perturbs no peer row")
+	context.equal(watcher.drain_events(), [], "the refusal publishes no event")
+	var epoch_carrier: T.Result = Codec.decode(captured, limits)
+	context.equal(epoch_carrier.code, T.Code.OK, "the epoch carrier decodes")
+	if epoch_carrier.code != T.Code.OK:
+		return
+	epoch_carrier.message.statuses[0].epoch = 1
+	var epoch_hostile: T.Result = Codec.encode(epoch_carrier.message, limits)
+	context.equal(epoch_hostile.code, T.Code.OK, "the epoch bits ride the wire format")
+	if epoch_hostile.code != T.Code.OK:
+		return
+	context.equal(watcher.receive(epoch_hostile.bytes, _id(gossiper), mesh.now), I.Code.UNSUPPORTED_KIND, "a nonzero epoch gossip status is refused")
+	context.equal(watcher.status().confirmed_frame, confirmed_before, "the epoch refusal moves no confirmation")
+	context.equal(watcher.status().current_frame, current_before, "the epoch refusal moves no frontier")
+	context.equal(watcher.diagnostics().peers, rows_before, "the epoch refusal perturbs no peer row")
+	context.equal(watcher.receive(hostile.bytes, _id(departed), mesh.now), I.Code.OK, "the departed sender's hostile packet is accepted and ignored")
+	context.equal(watcher.status().confirmed_frame, confirmed_before, "the departed packet moves no confirmation")
+	context.equal(watcher.diagnostics().peers, rows_before, "the departed packet perturbs no peer row")
+	context.equal(watcher.drain_events(), [], "the ignored packet publishes no event")
+	var dropped_total: Dictionary = { 0: dropped[0], 1: dropped[1] }
+	var frozen: Dictionary = { 0: PackedByteArray(), 1: PackedByteArray() }
+	for frame: int in range(3):
+		mesh.now += 1000
+		for survivor: int in [0, 1]:
+			context.equal(mesh.peers[survivor].step(mesh.now, _inputs(mesh, survivor)).code, Types.Code.OK, "survivor advances past the hostile packets")
+		_deliver(context, mesh, _excluding(_drain(mesh), departed))
+		_deliver(context, mesh, _excluding(_drain(mesh), departed))
+	for survivor: int in [0, 1]:
+		for event: Dictionary in mesh.peers[survivor].drain_events():
+			if event.kind == "peer_dropped":
+				dropped_total[survivor] += 1
+	for survivor: int in [0, 1]:
+		var view: Peer = mesh.peers[survivor]
+		var departed_index: int = view.peer_ids().find(_id(departed))
+		context.equal(view.status().current_frame, frame_before + 3, "the survivor keeps advancing")
+		context.equal(view.status().confirmed_frame > cuts[survivor], true, "the confirmed frontier passes the cut")
+		context.equal(view.status().reason, Types.Code.OK, "no terminal cause")
+		context.equal(dropped_total[survivor], 1, "no hostile packet re-drops a slot")
+		context.equal(int(view.diagnostics().peers[departed_index].get("freeze_frame", -1)), cuts[survivor], "the freeze frame never re-rolls")
+		context.equal(view.diagnostics().peers[1 - departed_index].has("dropped"), false, "the live row stays clean after hostile packets")
+		var later: Types.FrameInputs = view.confirmed_inputs(view.status().confirmed_frame)
+		context.equal(later != null, true, "post-cut confirmation has a row")
+		if later == null:
+			return
+		context.equal(later.read(departed).status, Queue.Status.DISCONNECTED, "the departed slot reads disconnected past the cut")
+		frozen[survivor] = later.read(departed).bytes
+	context.equal(frozen[0].is_empty(), false, "the departed slot carries a frozen value")
+	context.equal(frozen[0], frozen[1], "both survivors freeze the same bytes")
 
 
 # Value: protects=peer step service surface; fails_when=step events lose attribution or repeat, stalls miscount,

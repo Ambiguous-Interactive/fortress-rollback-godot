@@ -247,7 +247,7 @@ EXPECTED['res://tests/unit/test_signalfish_spectator_host.gd'] = {
     'fair_liveness', 'finish_retry', 'callback_lifetimes', 'setup_callbacks', 'web_socket_budget'}
 EXPECTED['res://tests/unit/test_peer_session.gd'].update({
     'scheduled_inputs', 'raised_frontier', 'confirmed_input_lookup', 'synchronization_events', 'synchronization_timeout', 'reply_mismatch',
-    'role_registry', 'caller_departure_requests', 'step_service_surface'})
+    'role_registry', 'caller_departure_requests', 'gossip_disconnect_fold', 'step_service_surface'})
 EXPECTED['res://tests/unit/test_replay_callbacks.gd'].add('failure_kinds')
 EXPECTED['res://tests/unit/test_replay_diagnostics.gd'].update({'failure_download', 'comparison_domains'})
 EXPECTED['res://tests/unit/test_replay_final_coverage.gd'] = {'final_state_coverage', 'viewer_final_coverage', 'selected_state_coverage', 'terminal_checkpoints'}

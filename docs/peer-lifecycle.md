@@ -140,7 +140,14 @@ a peer using the older drop tier is refused before gameplay. The membership view
 stays fixed after a departure: `peer_ids()` keeps every original remote identity,
 and `diagnostics()` flags the departed row while live rows carry no departure
 flag: `departed` from the observed goodbye until the survivors agree the
-freeze, then `dropped` with `freeze_frame` at the agreed cut.
+freeze, then `dropped` with `freeze_frame` at the agreed cut. A survivor learns
+about a third slot's death only through its own endpoint or a roster-bound
+barrier message, never through status gossip: the wire cannot carry a
+`disconnected` status, and a packet that tries is refused before it can move any
+state. A barrier prepare that arrives before the survivor has observed the
+departure itself is buffered until its own endpoint latches the death, with the
+link timeout as the backstop, so no survivor freezes a slot on a packet's word
+alone. Late packets from a departed identity are accepted and ignored.
 
 ### The coordinated drop
 
