@@ -3325,17 +3325,18 @@ that only moves down and folds below an adopted fold floor, and an
 whose token is a pure function of the converged per-slot boundaries — the
 recorded repair for the upstream #562 false negative. The port carries no
 basis-token accumulator anywhere:
-[`peer_checksums.gd`](../../addons/fortress_rollback/core/peer_checksums.gd#L13-L37)
+[`peer_checksums.gd`](../../addons/fortress_rollback/core/peer_checksums.gd#L11-L46)
 stores frame to 16-byte checksums with no parallel token map and
 [compares bytes without a token gate](../../addons/fortress_rollback/core/peer_checksums.gd#L105-L141);
 the FRGP v3
-[`Message`](../../addons/fortress_rollback/protocol/protocol_types.gd#L72-L92)
+[`Message`](../../addons/fortress_rollback/protocol/protocol_types.gd#L72-L118)
 has no `basis_token` member and
 [`send_checksum`](../../addons/fortress_rollback/protocol/input_endpoint.gd#L638-L653)
 queues frame plus 16 checksum bytes only. That absence is pinned negatively
 ([test_input_endpoint.gd](../../tests/unit/test_input_endpoint.gd) refuses
-`basis_token` among the message properties and pins the absent endpoint status
-keys and token/send methods), and the wire-level consequence is already
+`basis_token` among the message properties and pins the absent retention
+status keys and the absent token/send-report methods, with `send_checksum`
+pinned present), and the wire-level consequence is already
 dispositioned by the `checksum-report-retention-basis` scope, so local
 comparability rests on retained scheduled-history equality — the reviewed
 intentional divergence recorded as
@@ -3343,7 +3344,7 @@ intentional divergence recorded as
 (`release`/`is_representable`/`snapshot`/`adopt`) stays excluded with the
 documented [hot-join gap](../../docs/supported.md) (issue #50). The pinned term
 formula survives here only as the oracle-side
-[Python re-derivation](https://github.com/wallstop/fortress-rollback-godot/blob/main/scripts/oracle/drop_history_contract.py)
+[Python re-derivation](../../scripts/oracle/drop_history_contract.py)
 that validates pinned-Rust fixtures, never against the addon.
 
 Pinned
@@ -3392,10 +3393,10 @@ changes the carrier: seven numeric `Code` enums in separate numeric spaces —
 [input endpoint](../../addons/fortress_rollback/protocol/input_endpoint_types.gd#L4-L19),
 [codec](../../addons/fortress_rollback/protocol/protocol_types.gd#L25-L35),
 [queue](../../addons/fortress_rollback/core/input_queue.gd#L8-L21),
-[snapshot](../../addons/fortress_rollback/core/snapshot_status.gd#L4-L16),
+[snapshot](../../addons/fortress_rollback/core/snapshot_status.gd#L4-L17),
 [handshake](../../addons/fortress_rollback/protocol/handshake_types.gd#L4-L14)
 and
-[relay transport](../../addons/fortress_rollback/transport/signalfish_relay_types.gd#L4-L17) —
+[relay transport](../../addons/fortress_rollback/transport/signalfish_relay_types.gd#L4-L18) —
 with `reason_text` statics as the Display analog and a documented unknown-code
 numeric fallback ([test_session_reason_text.gd](../../tests/unit/test_session_reason_text.gd)
 pins the fallback and that every endpoint and transport code renders plain text
