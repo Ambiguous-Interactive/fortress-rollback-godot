@@ -3864,6 +3864,33 @@
           ],
           "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
           "status": "intentional-divergence"
+        },
+        "advance-drive-step-pipeline": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_session.gd::step_service_surface",
+            "res://tests/unit/test_peer_lifecycle.gd::statistics",
+            "res://tests/unit/test_driver.gd::stall",
+            "res://tests/unit/test_driver_recovery.gd::guards",
+            "res://tests/unit/test_peer_session.gd::confirmed_input_lookup",
+            "res://tests/unit/test_peer_session.gd::low_windows"
+          ],
+          "rationale": "Pinned P2PSession drives advance and recovery through one shared drive_frame(mode) (p2p_session.rs:6476-6833) that both advance_frame (6415-6419) and recover_confirmed_inputs (6465-6467) delegate to; the mode flips only the local-input proof and send, the frame-0 save, the simulation advance and the stall accounting (comment 6469-6475). The drive polls remotes first (6480), applies the Running gate (6501-6504), finalizes the previous call's speculative replay checksums (6505-6509), schedules desync checksum send and comparison strictly before the confirmation mutates state (6575-6588), folds the confirmed frontier once per drive with a poll-time cache (6613-6616; 15765), flushes spectators before rollback (6617-6623), repairs the first incorrect frame through adjust_gamestate (14457-14735) with the LoadGameState -> (SaveGameState?, AdvanceFrame) request order, records confirmed replay rows (12652-12700), moves the discard frontier to the pre-registration fold (6671-6672), publishes wait advice at skew MIN_RECOMMENDATION 3 with RECOMMENDATION_INTERVAL 60 (16303-16315) and decides the advance by lockstep equality or frames_ahead < max_prediction with a NULL confirmed frontier read as the current frame (6759-6776); the paced arm returns Ok(empty) and records a stall only outside lockstep (6817-6830). The poll pass (6847-7033) stages endpoint events and never alone discards inputs or publishes advice. The port maps the drive onto _prepare_step/_prepare_recovery (peer_session.gd:451-506, 424-449) feeding the core plan (_begin_advance session.gd:542-598), whose ordered SAVE/LOAD/ADVANCE requests the driver consumes (driver.gd:442-513) before the step result drains core events and emits one completion per configured attempt. Five reviewed intentional divergences keep their obligations: a paced advance is an explicit PREDICTION_STALL with no batch (pinned Ok(empty); no new frame or batch while the window is full and a stalled step can still complete a correction batch); the stall counter includes lockstep waits the pinned record_stall excludes by comment (6827-6829; rejected and recovery calls never count); event-queue overflow terminates with a retained event_capacity_exceeded terminal cause where the pinned queue evicts the oldest routine event and keeps running (16906-16941; a disconnect cause is never silently dropped and drains stay one-shot and owned); idle recovery runs zero callbacks where the pinned drive still returns a SaveGameState-only batch (replay_recording.rs:386-393; recovery never advances, never consumes a staged sample and never counts a stall); and a pending coordinated drop refuses the step with PREDICTION_STALL where the pinned session caps the fold with held_at and keeps advancing (held_at at 11997 with the min-cap inside confirmed_frame at 11969-11974; no speculative confirmation or advance passes an uncommitted cut; machinery stays with #48). step_service_surface pins the step result surface, attributed one-shot event drains, the peer-tier stall counter with a conflicting-retry refusal, the exact correction plan order, idle recovery with zero game callbacks, failed-step event retention and one completion per attempt; statistics pins skip_frames == frames_ahead at the exact threshold advantage.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-advance-and-drive-step-pipeline-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            6415,
+            6465,
+            6476,
+            6847,
+            11920,
+            16906
+          ],
+          "source_sha256": "5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f",
+          "status": "intentional-divergence"
         }
       },
       "status": "pending"

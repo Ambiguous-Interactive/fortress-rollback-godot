@@ -59,7 +59,9 @@ It transmits the actual delayed frame returned by the core, retaining the packed
 sample in every endpoint before advancing the game. `NOT_SYNCHRONIZED` means the
 handshake gate remains closed. `NETWORK_BACKPRESSURE` preserves the current game
 frame and accepted sample; drain queues or recover ACKs, then retry identical
-inputs, or pass an empty list once every local slot is staged.
+inputs, or pass an empty list once every local slot is staged. A backpressured
+step consumes the observed clock, so the identical retry is valid at that same
+`now_us`.
 `PREDICTION_STALL` preserves the current frame but can still repair old
 predictions and save that boundary. Save/load callbacks must therefore tolerate
 repeated frames. Changing an already submitted sample is rejected.
@@ -98,7 +100,9 @@ When lifecycle controls are enabled, drain and deliver the final goodbye packets
 game callbacks and peer controls finish. It reports configured stalls, not-ready
 attempts and errors too. Unconfigured and BUSY calls emit nothing. Read the final
 state for presentation inside the handler; mutating peer calls stay BUSY and drains
-return empty until handlers finish. Drain packets, events and transitions after `step` returns.
+return empty until handlers finish. Drain packets, events and transitions after `step`
+returns. A failed attempt never attaches events to its result; endpoint events
+queued before the failure stay queued and arrive on the next drain.
 
 `confirmed_inputs(frame)` returns an owned finalized row for confirmed, simulated
 history outside pending correction. Use it for confirmed effects or spectator

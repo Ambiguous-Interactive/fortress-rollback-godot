@@ -2922,6 +2922,85 @@ coordinated-drop agreement machinery, witness and transfer qualification stays
 with #48; wire-level Goodbye, Shutdown and endpoint close behavior stays with
 the [disconnect lifecycle audit](#scoped-disconnect-goodbye-and-shutdown-lifecycle-audit).
 
+## Scoped advance and drive step pipeline audit
+
+The pinned source is
+[`src/sessions/p2p_session.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs)
+(SHA-256 `5dce451f2f1ce4e05fe0bcc5c6a8cd7b26fe38febfed26eb448196eb5f92ec4f`).
+[`advance_frame`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6415-L6419)
+and
+[`recover_confirmed_inputs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6465-L6467)
+delegate to one shared
+[`drive_frame(mode)`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L6476-L6833)
+that flips only the local-input proof and send, the frame-0 save, the simulation
+advance and the stall accounting. The drive polls remotes first, applies the
+state gate, finalizes the previous call's speculative replay checksums, schedules
+desync checksum sends before the confirmation fold, folds the confirmed frontier
+once per drive, repairs the first incorrect frame through
+[`adjust_gamestate`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L14457-L14735)
+with the `LoadGameState → (SaveGameState?, AdvanceFrame)` request order, records
+the confirmed replay rows, moves the discard frontier, publishes
+[`wait advice`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L16303-L16315)
+at skew three with a sixty-frame re-arm, and decides the advance by lockstep
+equality or `frames_ahead < max_prediction` with a NULL confirmed frontier read
+as the current frame. The poll pass alone stages endpoint events and never
+discards inputs or publishes advice.
+
+The port counterpart is
+[`_prepare_step`/`_prepare_recovery`](../../addons/fortress_rollback/core/peer_session.gd)
+(451-506, 424-449) feeding the core plan
+([`_begin_advance`](../../addons/fortress_rollback/core/session.gd) 542-598),
+whose ordered SAVE/LOAD/ADVANCE requests the driver consumes
+([driver.gd](../../addons/fortress_rollback/core/driver.gd) 442-513) before the
+step result drains the core events and emits one completion per configured
+attempt. The plan order matches the pinned repair order: a boundary `SAVE`
+before the correction `LOAD` only at check distance one, interior `SAVE`s
+between resimulation `ADVANCE`s, then the boundary `SAVE` and the new `ADVANCE`.
+
+Five differences are reviewed intentional divergences, each with the protected
+obligation intact. A paced advance returns an explicit `PREDICTION_STALL` with
+no batch where the pinned drive returns an empty `Ok`; a stalled step can still
+complete a correction batch and never advances while the window is full. The
+port's stall counter includes lockstep waits that the pinned `record_stall`
+excludes by comment; rejected and recovery calls never count. Event-queue
+overflow terminates with a retained `event_capacity_exceeded` terminal cause
+where the pinned queue evicts the oldest routine event and keeps running; a
+disconnect cause is never silently dropped and drains stay one-shot and owned.
+Idle recovery runs zero callbacks where the pinned drive still returns a
+`SaveGameState`-only batch (pinned `replay_recording.rs` 386-393); recovery
+never advances, never consumes a staged sample and never counts a stall. A
+pending coordinated drop refuses the step with `PREDICTION_STALL` where the
+pinned session caps the fold with `held_at` and keeps advancing; no speculative
+confirmation or advance passes an uncommitted cut (machinery stays with #48).
+
+Pinned inline tests cover the advance refusals and request sets
+([30245-30550](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L30245-L30550)),
+the confirmation-fold cache
+([27612-27700](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L27612-L27700)),
+the fail-closed gate
+([34146-34180](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L34146-L34180)),
+the `adjust_gamestate` clamps
+([17575-17912](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L17575-L17912)),
+the wait-advice corpora
+([fleet.rs 3295-3364](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/simulation/fleet.rs#L3295-L3364))
+and the recovery boundary in
+[`replay_recording.rs` 327-580](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/sessions/replay_recording.rs#L327-L580).
+
+The [`step_service_surface`](../../tests/unit/test_peer_session.gd) case pins
+the step result surface, attributed one-shot event drains, the peer-tier stall
+counter with a conflicting-retry refusal, the exact correction plan order, idle
+recovery with zero game callbacks, failed-step event retention, and exactly one
+completion per configured attempt. The [`statistics`](../../tests/unit/test_peer_lifecycle.gd)
+case additionally pins `skip_frames == frames_ahead` at the exact threshold
+advantage. On Godot 4.3 and 4.7.2 at seed 1701 the focused case passed 117
+assertions in each of two fresh processes per invocation; nine targeted
+production mutants across `session.gd` and `peer_session.gd` fail named
+assertions (session evidence).
+
+This scope covers the session-level drive pipeline only. Wire-level input send,
+ACK and checksum behavior stays with the protocol scopes; the coordinated-drop
+agreement stays with #48; the live transport qualification stays with #75.
+
 ## Regression corpus applicability
 
 The [saved input gap regressions](../input-exchange.md#saved-input-gap-regressions)
