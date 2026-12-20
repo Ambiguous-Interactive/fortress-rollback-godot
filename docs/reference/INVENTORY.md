@@ -3254,8 +3254,11 @@ it cannot reproduce, and gates
 the same way, so the basis carries no compatibility weight while it stays
 fixed. The
 [`digest_derivation`](../../tests/unit/test_peer_drop_barrier.gd) case pins the
-constants, the width bound, the non-zero domain, the single-byte formula, the
-byte order and the roster and target packing with known answers. Game-side
+constants, the width bound, the single-byte formula, the byte order and the
+roster and target packing with known answers, and asserts the listed vectors'
+non-zero in-domain results. The zero-to-one remap has no direct test, because a
+known answer that digests to zero has no constructible preimage: the running
+state before the last byte would have to equal that byte. Game-side
 state checksums keep the pinned semantics exactly: the documented sample hasher
 is pinned against Rust known-answer vectors, including little-endian integers
 and incremental equality
