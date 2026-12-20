@@ -745,7 +745,7 @@ func _statistics(context: RefCounted) -> void:
 			continue
 		var decoded: RefCounted = Codec.decode(packet.bytes, limits)
 		if decoded.message.kind == T.Kind.QUALITY_REPORT:
-			decoded.message.frame_advantage = 10
+			decoded.message.frame_advantage = 6
 			packet.bytes = Codec.encode(decoded.message, limits).bytes
 			found = true
 		context.equal(mesh.peers[0].receive(packet.bytes, fixture._id(1), mesh.now), I.Code.OK, "receive valid peer pacing estimate")
@@ -764,6 +764,17 @@ func _statistics(context: RefCounted) -> void:
 		"bounded pacing recommendation published",
 	)
 	context.equal(mesh.peers[0].network_status().frames_ahead >= 3, true, "session exposes actual sampled skew")
+	var advice: Array[Dictionary] = events.filter(
+		func(event: Dictionary) -> bool:
+			return event.kind == "wait_recommendation",
+	)
+	context.equal(advice.size(), 1, "re-arm holds one recommendation across the service window")
+	if advice.size() == 1:
+		context.equal(int(advice[0].skip_frames), int(mesh.peers[0].network_status().frames_ahead), "advice skips exactly the sampled skew")
+		context.equal(int(mesh.peers[0].network_status().frames_ahead), 3, "the threshold replay computes the minimum skew exactly")
+		mesh.now += 1
+		context.equal(mesh.peers[0].poll(mesh.now), I.Code.OK, "bare poll between samples")
+		context.equal(mesh.peers[0].network_status().frames_ahead, int(advice[0].skip_frames), "bare poll keeps the sampled skew")
 
 
 # Value: protects=signed pacing maximum across multi-handle endpoints; fails_when=zero floor, summing or last endpoint wins;

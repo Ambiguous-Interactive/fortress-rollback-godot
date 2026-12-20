@@ -40,6 +40,7 @@ func cases() -> PackedStringArray:
 			"synchronization_timeout",
 			"decode_preflight",
 			"caller_departure_requests",
+			"step_service_surface",
 		]
 	)
 
@@ -91,6 +92,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_decode_preflight(context)
 		"caller_departure_requests":
 			_caller_departure_requests(context)
+		"step_service_surface":
+			_step_service_surface(context)
 	context.finish()
 
 
@@ -1264,3 +1267,135 @@ func _caller_departure_requests(context: RefCounted) -> void:
 			return
 		context.equal(later.read(departed).status, Queue.Status.DISCONNECTED, "the departed slot reads disconnected past the cut")
 		context.equal(later.read(departed).bytes, frozen_value, "the departed slot repeats the frozen value")
+
+
+# Value: protects=peer step service surface; fails_when=step events lose attribution or repeat, stalls miscount,
+# idle recovery calls the game, failed steps lose queued events, completion misses an attempt, or correction plans
+# reorder; why_new=stall and retry cases check codes without the service surface; seam=none
+func _step_service_surface(context: RefCounted) -> void:
+	var options: L.Options = L.Options.new()
+	var completions: Array[Dictionary] = []
+	var mesh: Dictionary = _build(context, 2, 0, false, 128, true, false, 8, options)
+	mesh.peers[0].step_completed.connect(
+		func(code: int, before: int, after: int) -> void:
+			completions.append({ "code": code, "before": before, "after": after }),
+	)
+	mesh.now = 1
+	var first: Driver.StepResult = mesh.peers[0].step(mesh.now, _inputs(mesh, 0))
+	context.equal(first.code, Types.Code.OK, "first step advances")
+	context.equal(first.frame_before, 0, "step result reports the frame before")
+	context.equal(first.frame_after, 1, "step result reports the frame after")
+	context.equal(first.events.is_empty(), true, "peer step results carry no core events")
+	context.equal(mesh.peers[0].drain_events(), [], "publishing the local input emits no peer event")
+	_deliver(context, mesh, _drain(mesh))
+	mesh.now = 2
+	context.equal(mesh.peers[1].step(mesh.now, _inputs(mesh, 1)).code, Types.Code.OK, "remote step advances")
+	context.equal(
+		mesh.peers[1].drain_events(),
+		[{ "kind": "inputs_received", "peer": _id(0), "start_frame": 0, "frame_count": 1 }],
+		"delivered rows publish one attributed input event",
+	)
+	context.equal(mesh.peers[1].drain_events(), [], "peer event drain is one-shot")
+	_deliver(context, mesh, _drain(mesh))
+	mesh.now = 3
+	context.equal(mesh.peers[0].step(mesh.now, _inputs(mesh, 0)).code, Types.Code.OK, "local step services the remote rows")
+	context.equal(
+		mesh.peers[0].drain_events(),
+		[{ "kind": "inputs_received", "peer": _id(1), "start_frame": 0, "frame_count": 1 }],
+		"attributed input event reaches the local peer",
+	)
+	var stalled_mesh: Dictionary = _build(context, 2, 0, false, 128, true, false, 2, options)
+	stalled_mesh.peers[0].step_completed.connect(
+		func(code: int, before: int, after: int) -> void:
+			completions.append({ "code": code, "before": before, "after": after }),
+	)
+	var stalled: Peer = stalled_mesh.peers[0]
+	for tick: int in range(2):
+		stalled_mesh.now += 1
+		for index: int in range(stalled_mesh.peers.size()):
+			context.equal(stalled_mesh.peers[index].step(stalled_mesh.now, _inputs(stalled_mesh, index)).code, Types.Code.OK, "window frame %d advances" % tick)
+	stalled_mesh.now += 1
+	var blocked: Driver.StepResult = stalled.step(stalled_mesh.now, _inputs(stalled_mesh, 0))
+	context.equal(blocked.code, Types.Code.PREDICTION_STALL, "full window stalls the step")
+	context.equal(blocked.frame_before, 2, "stall reports the reached frame")
+	context.equal(blocked.frame_after, 2, "stall does not advance")
+	var counters: Types.Statistics = stalled.statistics()
+	context.equal(counters.prediction_stalls, 1, "stall counted once")
+	context.equal(counters.advanced_frames, 2, "stall adds no advance")
+	context.equal(counters.rollback_count, 0, "stall alone corrects nothing")
+	var conflict: Driver.LocalInput = Driver.LocalInput.new(0, 2, PackedByteArray([9, 9, 9, 9]))
+	context.equal(stalled.step(stalled_mesh.now, [conflict]).code, Types.Code.INPUT_ALREADY_SUBMITTED, "conflicting retry refused")
+	context.equal(stalled.statistics().prediction_stalls, 1, "refused retry is not a stall")
+	_deliver(context, stalled_mesh, _drain(stalled_mesh))
+	_deliver(context, stalled_mesh, _drain(stalled_mesh))
+	stalled_mesh.now += 1
+	var recorded: int = stalled_mesh.games[0].requests.size()
+	context.equal(stalled.step(stalled_mesh.now, _inputs(stalled_mesh, 0)).code, Types.Code.OK, "confirmation lifts the stall")
+	var kinds: PackedStringArray = PackedStringArray()
+	for row: Dictionary in stalled_mesh.games[0].requests.slice(recorded):
+		kinds.append("%s@%d" % [row.kind, row.frame])
+	context.equal(
+		kinds,
+		PackedStringArray(["load@0", "advance@0", "save@1", "advance@1", "save@2", "advance@2"]),
+		"correction loads the first wrong frame and resimulates in order",
+	)
+	var resumed: Types.Statistics = stalled.statistics()
+	context.equal(resumed.rollback_count, 1, "correction counted once")
+	context.equal(resumed.resimulated_frames, 2, "correction resimulates both wrong frames")
+	context.equal(resumed.advanced_frames, 3, "completed retry advances once more")
+	context.equal(resumed.prediction_stalls, 1, "retry is not a second stall")
+	context.equal(stalled.status().current_frame, 3, "resumed step advances the frame")
+	var recorded_idle: int = stalled_mesh.games[0].requests.size()
+	context.equal(stalled.recover(stalled_mesh.now).code, Types.Code.OK, "idle recovery succeeds")
+	context.equal(stalled.status().current_frame, 3, "idle recovery never advances")
+	context.equal(stalled_mesh.games[0].requests.size(), recorded_idle, "idle recovery runs no game callback")
+	context.equal(stalled.recover(stalled_mesh.now).code, Types.Code.OK, "repeated idle recovery still succeeds")
+	context.equal(stalled_mesh.games[0].requests.size(), recorded_idle, "repeated recovery stays callback-free")
+	var pressure: Dictionary = _build(context, 3, 0, false, 1)
+	pressure.peers[0].step_completed.connect(
+		func(code: int, before: int, after: int) -> void:
+			completions.append({ "code": code, "before": before, "after": after }),
+	)
+	pressure.now = 1
+	_tick(context, pressure)
+	var initial: Array[Dictionary] = _drain(pressure)
+	var inbound: Array[Dictionary] = []
+	for packet: Dictionary in initial:
+		if packet.to == 0:
+			inbound.append(packet)
+	_deliver(context, pressure, inbound)
+	pressure.now = 100
+	var failed: Driver.StepResult = pressure.peers[0].step(100, _inputs(pressure, 0))
+	context.equal(failed.code, Types.Code.NETWORK_BACKPRESSURE, "unacknowledged endpoints block the step")
+	context.equal(failed.events.is_empty(), true, "failed step carries no core events")
+	var retained: Array[Dictionary] = pressure.peers[0].drain_events()
+	context.equal(retained.size(), 2, "failed step keeps the events delivered before it")
+	for event: Dictionary in retained:
+		context.equal(event.kind, "inputs_received", "retained events keep their kind")
+		context.equal(event.peer in pressure.peers[0].peer_ids(), true, "retained events keep peer attribution")
+	context.equal(pressure.peers[0].drain_events(), [], "retention drain is one-shot")
+	_deliver(context, pressure, initial)
+	_deliver(context, pressure, _drain(pressure))
+	_deliver(context, pressure, _drain(pressure))
+	context.equal(pressure.peers[0].step(100, _inputs(pressure, 0)).code, Types.Code.OK, "same retained sample recovers after the ACK")
+	var codes: Array[int] = []
+	for row: Dictionary in completions:
+		codes.append(row.code)
+	context.equal(
+		codes,
+		[
+			Types.Code.OK,
+			Types.Code.OK,
+			Types.Code.OK,
+			Types.Code.OK,
+			Types.Code.PREDICTION_STALL,
+			Types.Code.INPUT_ALREADY_SUBMITTED,
+			Types.Code.OK,
+			Types.Code.OK,
+			Types.Code.OK,
+			Types.Code.OK,
+			Types.Code.NETWORK_BACKPRESSURE,
+			Types.Code.OK,
+		],
+		"every configured attempt reports exactly one completion",
+	)
