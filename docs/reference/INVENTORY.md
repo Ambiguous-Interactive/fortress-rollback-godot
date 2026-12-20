@@ -3162,6 +3162,60 @@ assertions (session evidence). `MAX_ZERO_SIZED_INPUTS` (146), the zero-sized
 input family, the `usize`/`u64`/`u16` target mechanics and the `Display` impls
 (683-711) are Rust-runtime-specific with no port obligation.
 
+## Scoped replay session audit
+
+The pinned source is
+[`src/sessions/replay_session.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/replay_session.rs)
+(SHA-256 `da29793a60673ebaa886b1c98fd115b1605493fa0048acfd1940fbbc7b4a6db5`).
+The pinned
+[`ReplaySession`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/replay_session.rs#L133-L158)
+plays a recorded replay frame by frame without network, save/load or local
+input. Its [`advance_frame`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/replay_session.rs#L709-L755)
+resolves the previous frame's pending checksum first (711-716, comparison
+309), refuses a missing row with `ReplayExhausted` (721-730), commits the
+frame counter, and returns `SaveGameState` then `AdvanceFrame` in validating
+mode (744-751) or only the advance otherwise; a desync is a non-fatal
+`ReplayDesync` event in a bounded queue, not a failure. The port maps the
+wrapper onto the standalone
+[`replay_player.gd`](../../addons/fortress_rollback/core/replay_player.gd)
+player: the request vector becomes the ordered
+`begin_advance`/`complete_request` batch protocol (163-278) or callback
+`step` (127-158), and the event queue becomes latch-and-stop playback with
+pull-based failure evidence (303-311, 597-601). Six reviewed divergences are
+recorded in the ledger scope `replay-session-playback`, each already pinned
+port-side: validation SAVEs only on recorded-checksum or cache-boundary rows
+(451-459) instead of every advance; the first comparison failure latches and
+stops instead of accumulating; comparisons run synchronously at SAVE
+completion instead of one frame later; a wrong-length callback checksum is
+`DESYNC` instead of a muted `None` comparison; completion additionally
+requires terminal validation instead of a positional check; and the frame
+counter counts the next frame from 0 instead of counting the last advanced
+frame from `NULL`. The protected obligations survive: construction refuses
+structurally invalid recordings, `add_local_input` and
+`local_player_handle_required` refusals become expert-mode refusal of the
+callback entry points, and exhausted playback stays healthy and usable — the
+refused advance never latches (173), so repeated calls keep returning
+`FRAME_EXHAUSTED` with `failure_code` OK, `failure_frame` −1 and an empty
+comparison, the terminal save gate fires only for v6 terminal evidence
+(170-173, 552-559), and validation stays available afterward — after
+exhaustion the paused boundary still opens and completes a real validation
+batch. The
+[`exhaustion_boundaries`](../../tests/unit/test_replay_expert.gd) case pins
+that diagnostic cleanliness for the empty validation-budget recording
+(upstream 1397-1418) and the played-out recording (upstream 885-902). On Godot
+4.3 and 4.7.2 at seed 1701 the case passed 41 assertions per fresh shard with
+0 failures, and three targeted production mutants in `replay_player.gd` (a
+latched exhaustion, a blind terminal gate and an unconditional validation
+save) each fail named assertions (session evidence). The event-queue
+mechanics (queue cap, overflow counters, drain re-arm warning 629-654), the
+`SessionMetrics` high-water publication (620-627) and the `Debug` impl
+(784-802) are Rust-runtime-specific with no port obligation; the port
+publishes `checked_checksum_count` (519-522) instead. Port-side
+strengthenings with no counterpart in this file are the per-frame input-digest
+gate (462-473), the bounded writer/reader views, checkpoint caching, and
+navigation (`restore_before` 364-426), which upstream `ReplaySession` lacks
+entirely.
+
 ## Regression corpus applicability
 
 The [saved input gap regressions](../input-exchange.md#saved-input-gap-regressions)

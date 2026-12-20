@@ -446,6 +446,7 @@ Malformed objects return `INVALID_CONFIGURATION` and preserve existing playback,
 Input digests and state checksums remain comparisons at their owning playback boundary; missing digests stop there with `DESYNC`.
 
 `step()` calls `simulate_frame` with the recorded inputs and returns `OK`, then `FRAME_EXHAUSTED` after the last frame.
+Healthy exhaustion is not a failure: repeated calls keep returning `FRAME_EXHAUSTED` and the diagnostic surface stays clean.
 With a positive snapshot size it first calls `save_state` and compares the recorded checksum.
 `DESYNC` stops playback at `failure_frame()` when validation fails; the comparison details below identify what differed.
 Every recorded input has its own digest. Historical v4/v5 files have no state checksum after

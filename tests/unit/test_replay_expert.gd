@@ -53,7 +53,9 @@ class ReentryGame:
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["canonical_parity", "request_lifetime", "save_failures", "callback_guards", "paused_termination", "paused_termination_bad_result"])
+	return PackedStringArray(
+		["canonical_parity", "request_lifetime", "save_failures", "callback_guards", "paused_termination", "paused_termination_bad_result", "exhaustion_boundaries"]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -71,6 +73,8 @@ func run_case(name: String, context: RefCounted) -> void:
 				_callback_guards(context)
 			"paused_termination", "paused_termination_bad_result":
 				_paused_termination(context, name == "paused_termination_bad_result")
+			"exhaustion_boundaries":
+				_exhaustion_boundaries(context)
 	context.finish()
 
 
@@ -262,3 +266,67 @@ func _paused_termination(context: RefCounted, corrupt_result: bool = false) -> v
 		context.equal(player.step(), Types.Code.TERMINATED, "terminal cause survives paused operation")
 		context.equal(game.observed.size(), 5 if operation in ["validate", "restore load"] else 10, "termination prevents subsequent callbacks")
 		context.state(game.frame, game.canonical_bytes())
+
+
+# Value: protects=exhaustion completes playback without latching; fails_when=refused advances latch, shift state or open a batch; why_new=only the stop was pinned; seam=none
+func _exhaustion_boundaries(context: RefCounted) -> void:
+	var empty: Player = Player.new()
+	context.equal(empty.call("configure_expert", Fixture.recording(0), Simulation.SNAPSHOT_BYTES), Types.Code.OK, "empty recording configures with a validation budget")
+	context.equal(empty.is_complete(), true, "empty recording completes at configuration")
+	context.equal(empty.call("begin_advance").code, Types.Code.FRAME_EXHAUSTED, "exhausted advance refuses the first input")
+	context.equal(empty.call("begin_advance").code, Types.Code.FRAME_EXHAUSTED, "exhausted advance refuses a repeated input")
+	context.equal(empty.failure_code(), Types.Code.OK, "exhaustion never latches a failure code")
+	context.equal(empty.failure_frame(), -1, "exhaustion never names a failure frame")
+	context.equal(empty.failure_comparison(), "", "exhaustion never names a failed comparison")
+	context.equal(empty.current_frame(), 0, "refused advances never move the frame")
+	context.equal(empty.call("begin_validate_current_frame").code, Types.Code.OK, "validation stays available after exhaustion")
+	context.state(0, Simulation.new().canonical_bytes())
+	var player: Player = Player.new()
+	var game: Simulation = Simulation.new()
+	var replay: Replay = Fixture.recording(4)
+	var control: Simulation = Simulation.new()
+	for frame: int in 4:
+		control.simulate_frame(frame, replay.inputs(frame))
+	replay._terminal_checksum = Simulation.checksum(control.canonical_bytes())
+	replay._format_version = Replay.TERMINAL_VERSION
+	context.equal(player.call("configure_expert", replay, Simulation.SNAPSHOT_BYTES), Types.Code.OK, "terminal recording configures")
+	for frame: int in 4:
+		var batch: Types.Result = player.call("begin_advance")
+		context.equal(batch.code, Types.Code.READY, "healthy frame opens one batch")
+		while true:
+			var request: Types.Request = batch.batch.next_request()
+			if request == null:
+				break
+			var checksum: PackedByteArray = PackedByteArray()
+			if request.kind == Types.Kind.SAVE:
+				checksum = game.save_state(frame, request.writer).checksum
+			else:
+				context.equal(game.simulate_frame(frame, request.inputs), true, "recorded frame simulates")
+			context.equal(player.call("complete_request", request.batch_id, request.request_id, true, checksum).code, Types.Code.OK, "ordered acknowledgement")
+	var terminal: Types.Result = player.call("begin_advance")
+	context.equal(terminal.code, Types.Code.READY, "the recorded final boundary opens its terminal save")
+	while true:
+		var request: Types.Request = terminal.batch.next_request()
+		if request == null:
+			break
+		var checksum: PackedByteArray = game.save_state(request.frame, request.writer).checksum
+		context.equal(player.call("complete_request", request.batch_id, request.request_id, true, checksum).code, Types.Code.OK, "ordered acknowledgement")
+	context.equal(player.call("begin_advance").code, Types.Code.FRAME_EXHAUSTED, "played-out recording refuses the first input")
+	context.equal(player.call("begin_advance").code, Types.Code.FRAME_EXHAUSTED, "played-out recording refuses a repeated input")
+	context.equal(player.current_frame(), 4, "exhaustion preserves the final boundary")
+	context.equal(player.is_complete(), true, "a validated terminal recording completes")
+	context.equal(player.failure_code(), Types.Code.OK, "healthy exhaustion keeps playback healthy")
+	context.equal(player.failure_frame(), -1, "healthy exhaustion keeps an unnamed frame")
+	context.equal(player.failure_comparison(), "", "healthy exhaustion keeps comparison details empty")
+	var revalidation: Types.Result = player.call("begin_validate_current_frame")
+	context.equal(revalidation.code, Types.Code.READY, "validation still runs after exhaustion")
+	while true:
+		var request: Types.Request = revalidation.batch.next_request()
+		if request == null:
+			break
+		var checksum: PackedByteArray = game.save_state(request.frame, request.writer).checksum
+		context.equal(player.call("complete_request", request.batch_id, request.request_id, true, checksum).code, Types.Code.OK, "ordered acknowledgement")
+	context.equal(player.is_complete(), true, "post-exhaustion revalidation keeps the terminal state validated")
+	context.equal(player.checked_checksum_count(), 5, "every recorded boundary validated once and the revalidation counted once")
+	context.equal(player.call("configure_expert", Fixture.recording(4), Simulation.SNAPSHOT_BYTES), Types.Code.OK, "exhaustion never blocks reconfiguration")
+	context.state(4, game.canonical_bytes())
