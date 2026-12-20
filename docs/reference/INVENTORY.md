@@ -3397,10 +3397,12 @@ changes the carrier: seven numeric `Code` enums in separate numeric spaces —
 [handshake](../../addons/fortress_rollback/protocol/handshake_types.gd#L4-L14)
 and
 [relay transport](../../addons/fortress_rollback/transport/signalfish_relay_types.gd#L4-L18) —
-with `reason_text` statics as the Display analog and a documented unknown-code
-numeric fallback ([test_session_reason_text.gd](../../tests/unit/test_session_reason_text.gd)
+— with three of the seven spaces (session, input endpoint, relay transport)
+providing `reason_text` statics as the Display analog with a documented
+unknown-code numeric fallback ([test_session_reason_text.gd](../../tests/unit/test_session_reason_text.gd)
 pins the fallback and that every endpoint and transport code renders plain text
-through its own enum space). Codes carry no payload and there is no
+through its own enum space), while the codec, queue, snapshot and handshake
+enums have no `reason_text` helper. Codes carry no payload and there is no
 legacy/structured
 duality, both reviewed representation divergences. The behavioral families are
 not re-pinned here: their refusals map to the codes already dispositioned by
