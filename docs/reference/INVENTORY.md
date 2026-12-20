@@ -3216,6 +3216,94 @@ gate (462-473), the bounded writer/reader views, checkpoint caching, and
 navigation (`restore_before` 364-426), which upstream `ReplaySession` lacks
 entirely.
 
+## Scoped serialization utilities audit
+
+The pinned sources are
+[`src/checksum.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/checksum.rs)
+(SHA-256 `1e866ff6f782f136c11811e1551afd5bb0e069bb3d3254705dec2f564c98fd1d`),
+[`src/hash.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/hash.rs)
+(SHA-256 `bb6ac2bc90b509f74a0727bee94fa76089277cf28b50d8c466bd62eccdc96396`),
+[`src/rle.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/rle.rs)
+(SHA-256 `70a06589e111e291395d7d54be74d73edaaa4843693b6cadc6a9e7fe7faf4e00`) and
+[`src/rle/varint.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/rle/varint.rs)
+(SHA-256 `245a66f93b3d44fb415c499fb661d8da582557273b56445dd7804d3f89b29143`).
+
+Pinned
+[`DeterministicHasher`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/hash.rs#L100-L203)
+is a seeded
+[FNV-1a 64](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/hash.rs#L67-L71)
+whose
+[integer writers](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/hash.rs#L138-L202)
+pin fixed-width little-endian bytes, so a `usize` hashes identically on 32-bit
+WASM and native targets. The port keeps the obligations on two seams. The
+coordinated-drop digests in
+[`peer_drop_barrier.gd`](../../addons/fortress_rollback/core/peer_drop_barrier.gd)
+[derive](../../addons/fortress_rollback/core/peer_drop_barrier.gd#L1199-L1205)
+a fixed-seed FNV-1a variant masked to 62 bits and remap zero to one, because
+digest zero marks the final-candidate prepare on the wire. Its basis
+`0x14650fb0739d0383` differs from the pinned basis `0xcbf29ce484222325`; the
+reviewed divergence is that these digests are consistency checks between port
+peers only, because every receiver re-derives the
+[operation identity and target set](../../addons/fortress_rollback/core/peer_drop_barrier.gd#L789-L793),
+re-derives the
+[eras](../../addons/fortress_rollback/core/peer_drop_barrier.gd#L798-L810),
+refuses a prepare whose
+[roster](../../addons/fortress_rollback/core/peer_drop_barrier.gd#L560-L563)
+it cannot reproduce, and gates
+[backfill and commit rosters](../../addons/fortress_rollback/core/peer_drop_barrier.gd#L392-L394)
+the same way, so the basis carries no compatibility weight while it stays
+fixed. The
+[`digest_derivation`](../../tests/unit/test_peer_drop_barrier.gd) case pins the
+constants, the width bound, the single-byte formula, the byte order and the
+roster and target packing with known answers, and asserts the listed vectors'
+non-zero in-domain results. The zero-to-one remap has no direct test, because a
+known answer that digests to zero has no constructible preimage: the running
+state before the last byte would have to equal that byte. Game-side
+state checksums keep the pinned semantics exactly: the documented sample hasher
+is pinned against Rust known-answer vectors, including little-endian integers
+and incremental equality
+([test_integer_encoding.gd](../../tests/determinism/test_integer_encoding.gd)),
+and the oracle games hash canonical bytes with true FNV-1a 64
+([reference_game.gd](../../tests/oracle/reference_game.gd#L92-L97)).
+
+Pinned
+[`compute_checksum`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/checksum.rs#L149-L152)
+serializes state once and hashes the bytes, with a
+[Fletcher-16 alternative](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/checksum.rs#L241-L263)
+and
+[typed failures](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/checksum.rs#L267-L356).
+The port keeps the 16-byte checksum domain but delegates the recipe to the
+game, because GDScript has no serde reflection: the addon only transports,
+retains and compares opaque blobs. The
+[width gate](../../addons/fortress_rollback/core/snapshot_history.gd#L109-L121),
+the
+[report validation and scheduling](../../addons/fortress_rollback/core/peer_checksums.gd#L29-L75)
+and the
+[wire gate](../../addons/fortress_rollback/protocol/input_endpoint.gd#L640-L651)
+enforce 16 bytes. The determinism obligation lands on the game recipe, and the
+repository demonstrates and pins three: the sample hasher vectors, MD5 in the
+[integration example](../../examples/integration/game.gd#L57-L65), and four
+FNV-1a 32-bit lanes in the
+[offline example](../../examples/offline/simulation.gd#L161-L170). Fletcher-16
+is not offered in GDScript, and nothing dispatches on the negotiated
+`checksum_algorithm` value, so it stays outside the advertised surface.
+
+Pinned
+[`rle.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/rle.rs)
+with `rle/varint.rs` is the native wire's input compression: the consumer
+[XOR-deltas against the reference frame and RLE-encodes](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/compression.rs#L112-L120)
+the result, with wire-size guards derived from
+[`DEFAULT_MAX_DECODED_LEN`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/rle.rs#L56).
+The GDScript fixed-roster wire has no codec by design: batch rows travel as raw
+bounded bytes, and the port pins the absence in `input_send_retransmission` — a
+zero-run header byte is retained literally, and an RLE-shaped body is refused.
+The budget obligations survive as that case's decoded-byte and aggregate-length
+checks; wire admission (`bounded-wire-admission`) and replay container bounds
+(`replay-container-bounds`) are already scoped, and the Rust round-trip corpus
+stays Rust-side per the regression corpus applicability below. On Godot 4.3 and
+4.7.2 at seed 1701 the new case passed 29 assertions per fresh shard with 0
+failures (session evidence).
+
 ## Regression corpus applicability
 
 The [saved input gap regressions](../input-exchange.md#saved-input-gap-regressions)

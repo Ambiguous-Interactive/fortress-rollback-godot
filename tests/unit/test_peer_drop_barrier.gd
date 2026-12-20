@@ -40,6 +40,7 @@ func cases() -> PackedStringArray:
 			"replayed_operation_is_refused",
 			"journal_evicts_departed_members",
 			"foreign_roster_commit_replay",
+			"digest_derivation",
 		]
 	)
 
@@ -92,6 +93,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_journal_evicts_departed_members(context)
 		"foreign_roster_commit_replay":
 			_foreign_roster_commit_replay(context)
+		"digest_derivation":
+			_digest_derivation(context)
 	context.finish()
 
 
@@ -1170,3 +1173,39 @@ func _foreign_roster_commit_replay(context: RefCounted) -> void:
 	mesh.peers[1]._drops.received(mesh.peers[1], 0, base.duplicate())
 	context.equal(int(follower.sent_to.get(0, { }).get("at", -1)) != before, true, "the honest replay still re-acknowledges")
 	context.equal(mesh.peers[0].status().lifecycle, Types.Lifecycle.RUNNING, "the replays disturb no agreement")
+
+
+# Value: protects=the digest derivation; fails_when=the constants, the FNV-1a order, the width bound or the packing change; why_new=only wire transport carried digests; seam=none
+func _digest_derivation(context: RefCounted) -> void:
+	var barrier: RefCounted = FirstDrop.new()
+	# The barrier digest is the port's own fixed-seed FNV-1a variant: the running
+	# value is masked to 62 bits and a zero result is remapped to one, because
+	# digest zero marks the final-candidate prepare on the wire. It agrees port
+	# peers only; upstream hash.rs keeps the standard 64-bit basis for cross-target
+	# state checksums, and the game-owned 16-byte checksums stay opaque here.
+	var vectors: Array = [
+		["", 1469598103934665603],
+		["00", 341477338225899417],
+		["ff", 341469641644501940],
+		["0102", 1902114437431939692],
+		["0201", 1901158961827213558],
+		["666f727472657373", 447133485197779841],
+		["00000000000000000000000000000000", 2530503059389361219],
+		["ffffffffffffffffffffffffffffffff", 353721662140830771],
+		["000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f", 1113012454446153347],
+	]
+	for row: Array in vectors:
+		var value: int = barrier._digest(row[0].hex_decode())
+		context.equal(value, row[1], "the digest of %s stays pinned" % row[0])
+		context.equal(value > 0 and value <= FirstDrop.DIGEST_MASK, true, "the digest of %s stays inside the non-zero 62-bit domain" % row[0])
+	context.equal(vectors[0][1], FirstDrop.FNV_OFFSET, "empty bytes digest at the offset basis")
+	context.equal(barrier._digest("5a".hex_decode()), 341571896225925563, "one byte follows the masked XOR-then-multiply formula")
+	context.equal(barrier._digest("0102".hex_decode()) != barrier._digest("0201".hex_decode()), true, "the byte order changes the digest")
+	context.equal(barrier._target_digest(PackedInt32Array([0, 1]), PackedInt32Array([0, 1])), 1796357202741231273, "the target digest pins its slot and era packing")
+	context.equal(barrier._target_digest(PackedInt32Array([0, 1]), PackedInt32Array([1, 0])), 2129813608351706739, "the era order changes the target digest")
+	context.equal(barrier._target_digest(PackedInt32Array([2]), PackedInt32Array([256])), 1725246234287035256, "the era packs its low byte first")
+	context.equal(barrier._target_digest(PackedInt32Array([2]), PackedInt32Array([257])), 1724291858193937333, "the era packs its high byte second")
+	context.equal(barrier._roster_digest(PackedStringArray(["0123456789abcdef", "fedcba9876543210"])), 3620463279973619663, "the roster digest pins its hex concatenation")
+	context.equal(barrier._roster_digest(PackedStringArray(["fedcba9876543210", "0123456789abcdef"])), 610312884746888359, "the roster order changes the roster digest")
+	context.equal(barrier._roster_digest(PackedStringArray(["0000000000000001"])), 2630583781839440528, "one identity digests its own bytes")
+	context.equal(barrier._digest(PackedByteArray()), FirstDrop.FNV_OFFSET, "a derivation after every other stays at the basis")
