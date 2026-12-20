@@ -3304,6 +3304,121 @@ stays Rust-side per the regression corpus applicability below. On Godot 4.3 and
 4.7.2 at seed 1701 the new case passed 29 assertions per fresh shard with 0
 failures (session evidence).
 
+## Scoped convergence, JSON and error surface audit
+
+The pinned sources are
+[`src/sessions/checksum_basis.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/checksum_basis.rs)
+(SHA-256 `106e776e1726d0540abfbe398a3b6259bf8028ad81ed0365f5c9881039e35c98`),
+[`src/json.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/json.rs)
+(SHA-256 `acaa799f74469cfd795c5839d8c7219b7ec897be34cd47520eb03deca725f877`) and
+[`src/error.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/error.rs)
+(SHA-256 `48540598db48b712f2d36a3b49083e9213fd47184f3f4ff2bba6f3422f7deb14`).
+
+Pinned
+[`checksum_basis.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/checksum_basis.rs#L1-L13)
+is the converged checksum-basis tracker: a
+[domain-separated term](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/checksum_basis.rs#L39-L48)
+per dropped slot, a
+[monotone boundary rule](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/checksum_basis.rs#L52-L81)
+that only moves down and folds below an adopted fold floor, and an
+[order-independent wrapping fold](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/checksum_basis.rs#L88-L102)
+whose token is a pure function of the converged per-slot boundaries — the
+recorded repair for the upstream #562 false negative. The port carries no
+basis-token accumulator anywhere:
+[`peer_checksums.gd`](../../addons/fortress_rollback/core/peer_checksums.gd#L13-L37)
+stores frame to 16-byte checksums with no parallel token map and
+[compares bytes without a token gate](../../addons/fortress_rollback/core/peer_checksums.gd#L105-L141);
+the FRGP v3
+[`Message`](../../addons/fortress_rollback/protocol/protocol_types.gd#L72-L92)
+has no `basis_token` member and
+[`send_checksum`](../../addons/fortress_rollback/protocol/input_endpoint.gd#L638-L653)
+queues frame plus 16 checksum bytes only. That absence is pinned negatively
+([test_input_endpoint.gd](../../tests/unit/test_input_endpoint.gd) refuses
+`basis_token` among the message properties and pins the absent endpoint status
+keys and token/send methods), and the wire-level consequence is already
+dispositioned by the `checksum-report-retention-basis` scope, so local
+comparability rests on retained scheduled-history equality — the reviewed
+intentional divergence recorded as
+`converged-checksum-basis-tracker`. The hot-join quartet
+(`release`/`is_representable`/`snapshot`/`adopt`) stays excluded with the
+documented [hot-join gap](../../docs/supported.md) (issue #50). The pinned term
+formula survives here only as the oracle-side
+[Python re-derivation](https://github.com/wallstop/fortress-rollback-godot/blob/main/scripts/oracle/drop_history_contract.py)
+that validates pinned-Rust fixtures, never against the addon.
+
+Pinned
+[`json.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/json.rs#L115-L156)
+is the feature-gated fallible JSON serializer shared by the telemetry and
+metrics exporters: byte-exact compact and pretty output matching `serde_json`
+([inline test](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/json.rs#L174-L185)),
+a typed three-stage
+[`JsonSerializationError`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/json.rs#L18-L69)
+whose `source()` preserves the original error, and a
+[count-then-exact-reserve](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/json.rs#L77-L113)
+two-pass writer whose injected allocation refusal must not masquerade as valid
+empty output. The port has no such module: GDScript `JSON.stringify` exposes no
+typed serializer, allocation or UTF-8 failure surface over the diagnostic
+dictionary domain, and greps for the upstream symbols over `addons/` return
+zero matches. The surviving obligations land on
+[`FortressDiagnosticTrace.to_json`](../../addons/fortress_rollback/core/diagnostic_trace.gd#L19-L44):
+the style split survives as the indent toggle, determinism as fixed insertion
+order plus sorted frames, and output validity as
+[control-escape canonicalization](../../addons/fortress_rollback/core/diagnostic_trace.gd#L27-L39).
+Failure observability moves to process-level gates: the strict 36-export probe
+([diagnostic_json.py](../../scripts/reference/diagnostic_json.py)) refuses
+engine errors, bans non-JSON constants, requires parsed compact to equal parsed
+pretty with verbatim Unicode and control values, and the online replay failure
+export becomes
+[explicitly empty over its budget](../../examples/online/replay_viewer.gd#L652-L681)
+while unit cases pin the declared export bounds and the serialized report's
+identity exclusion. The allocation-failure and `InvalidUtf8` stages stay
+excluded as engine-internal; byte-level Godot-versus-serde_json parity is
+neither claimed nor required, and the telemetry/metrics payload shapes stay
+with the still-pending `fortress:src/telemetry.rs` and `fortress:src/metrics.rs`
+decisions. Recorded as `diagnostic-json-serialization`.
+
+Pinned
+[`error.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/error.rs#L1227-L1380)
+defines the library's typed-failure taxonomy: `FortressError` plus seven
+kind/reason enums (108 variants across eight enums), each with a lazily
+formatted Display, a
+[deliberately source-less](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/error.rs#L1509-L1513)
+`Error` impl that keeps `Clone`/`PartialEq`, and the
+[allocation discipline](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/error.rs#L1528-L1552)
+that returns reservation failure instead of aborting; 106 inline tests pin
+displays, traits and copy semantics. The port keeps typed failure identity but
+changes the carrier: seven numeric `Code` enums in separate numeric spaces —
+[session](../../addons/fortress_rollback/core/session_types.gd#L6-L33),
+[input endpoint](../../addons/fortress_rollback/protocol/input_endpoint_types.gd#L4-L19),
+[codec](../../addons/fortress_rollback/protocol/protocol_types.gd#L25-L35),
+[queue](../../addons/fortress_rollback/core/input_queue.gd#L8-L21),
+[snapshot](../../addons/fortress_rollback/core/snapshot_status.gd#L4-L16),
+[handshake](../../addons/fortress_rollback/protocol/handshake_types.gd#L4-L14)
+and
+[relay transport](../../addons/fortress_rollback/transport/signalfish_relay_types.gd#L4-L17) —
+with `reason_text` statics as the Display analog and a documented unknown-code
+numeric fallback ([test_session_reason_text.gd](../../tests/unit/test_session_reason_text.gd)
+pins the fallback and that every endpoint and transport code renders plain text
+through its own enum space). Codes carry no payload and there is no
+legacy/structured
+duality, both reviewed representation divergences. The behavioral families are
+not re-pinned here: their refusals map to the codes already dispositioned by
+`local-input-submission`, `caller-disconnect-request-paths`,
+`replay-session-playback`, `state-checksum-surface`, `bounded-wire-admission`,
+`protocol-construction-preflight`, `sync-check-distance-equality`,
+`checksum-history-default-and-upper-bound`, `input-queue-default-and-minimum`,
+`empty-and-invalid-history`, `last-host-silence-tail` and
+`single-host-startup`. The compression reasons, `SerializationErrorKind`,
+`SocketErrorKind`, the frame-arithmetic variants, the allocation helpers and
+the hot-join-gated `PlayerCountMismatch` have no local carrier: input bytes
+travel uncompressed raw (`input-wire-compression`), serialization is
+game-owned, transport reports `SDK_FAILURE`/`PEER_FAILURE`, and 64-bit GDScript
+integers need no overflow code because the `FRAME_MAX` fences refuse
+`FRAME_RANGE` first. Recorded as `typed-failure-taxonomy`.
+
+This slice is test-and-ledger only: no production file changes, and the pending
+`fortress:src/**` decisions without an audit scope drop from 22 to 19.
+
 ## Regression corpus applicability
 
 The [saved input gap regressions](../input-exchange.md#saved-input-gap-regressions)

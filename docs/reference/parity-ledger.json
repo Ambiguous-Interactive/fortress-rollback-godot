@@ -1854,7 +1854,48 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
-      "status": "pending"
+      "status": "pending",
+      "scopes": {
+        "typed-failure-taxonomy": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_session_reason_text.gd::unknown_reasons",
+            "res://tests/unit/test_session_reason_text.gd::endpoint_reasons",
+            "res://tests/unit/test_session_reason_text.gd::transport_reasons",
+            "res://tests/unit/test_session_reason_text.gd::online_stops",
+            "res://tests/unit/test_input_queue.gd::validation",
+            "res://tests/unit/test_driver.gd::input_validation",
+            "res://tests/unit/test_snapshot_history.gd::validation",
+            "res://tests/unit/test_protocol_codec.gd::bounded_wire_admission"
+          ],
+          "rationale": "Pinned src/error.rs (2,867 lines) defines the library's typed-failure taxonomy: FortressError (20 variants at 1227-1380, derived Debug/Clone/PartialEq/Eq/Hash at 1226 so failures are structurally comparable) plus seven kind/reason enums - InvalidRequestKind (39 variants, 575-849), InternalErrorKind (15, 418-489), InvalidFrameReason (11, 126-181), RleDecodeReason (8, 231-313), DeltaDecodeReason (7, 320-411), SerializationErrorKind (5, 1120-1138) and SocketErrorKind (3, 1172-1187) - each with a lazily formatted Display (per-family impls at 111-119, 183-224, 276-313, 365-411, 491-568, 851-1113, 1140-1165, 1189-1205 and 1382-1496), a deliberately source-less Error impl (1509-1513, keeping Clone/PartialEq), the kind-into-FortressError conversions (1516-1526, 1652-1656) and the allocation discipline: reservation failure is returned as InvalidRequestKind::AllocationFailed through the canonical allocation_failed constructor (1528-1535) and try_with_capacity keeps the zero-panic policy in one place (1542-1552, 1570-1589); 106 inline tests pin displays, derivative traits and copy semantics (1658-2867). The port keeps typed failure identity but changes the carrier: seven numeric Code enums in separate numeric spaces - session (session_types.gd 6-33), input endpoint (input_endpoint_types.gd 4-19), codec (protocol_types.gd 25-35), queue (input_queue.gd 8-21), snapshot (snapshot_status.gd 4-16), handshake (handshake_types.gd 4-14) and relay transport (signalfish_relay_types.gd 4-17) - with reason_text statics as the Display analog (session_types.gd 48-103; input_endpoint_types.gd 28-59) and the documented unknown-code numeric fallback (session_types.gd 102-103; input_endpoint_types.gd 58-59); codes carry no payload and there is no legacy/structured duality, both reviewed representation divergences. The behavioral families survive through existing scopes and are not re-pinned here: player-handle, input, config, build, disconnect, protocol-state, frame and checksum refusals map to INVALID_PLAYER, MISSING_LOCAL_INPUT, PREDICTION_STALL, WRONG_STATE, NOT_SYNCHRONIZED, TERMINATED, INVALID_CONFIGURATION, FRAME_RANGE, FRAME_EXHAUSTED, HISTORY_UNAVAILABLE, DESYNC and PROTOCOL_FAILED (peer_checksums.gd 45 capacity and 131 desync; input_queue.gd 30-33 frame/storage caps), with homes local-input-submission, caller-disconnect-request-paths, replay-session-playback, state-checksum-surface, bounded-wire-admission, protocol-construction-preflight, sync-check-distance-equality, checksum-history-default-and-upper-bound, input-queue-default-and-minimum, empty-and-invalid-history, last-host-silence-tail and single-host-startup. The compression reasons, SerializationErrorKind, SocketErrorKind, the frame-arithmetic variants, the allocation helpers and the hot-join-gated PlayerCountMismatch (error.rs 776-782) have no local carrier (greps for rle/delta_encode/BindFailed and push_error over addons/ return zero behavioral hits): input bytes travel uncompressed raw (input-wire-compression), serialization is game-owned (state-checksum-surface), transport reports SDK_FAILURE/PEER_FAILURE (signalfish_relay_types.gd 15-16), and 64-bit GDScript integers need no overflow code because FRAME_MAX fences (protocol_validation.gd 61) refuse FRAME_RANGE first. The reason-text fallback and the separate numeric spaces are already pinned by tests/unit/test_session_reason_text.gd: unknown session codes keep their number (unknown_reasons 57-59), every endpoint and transport code has plain text that never shows its raw number with unknown codes keeping theirs (endpoint_reasons 101-112, transport_reasons 114-124), and the online example's stop paths render through their own enum spaces pinned by codes that exist in only one of the two enums (online_stops 129+). This scope claims the taxonomy mapping, the separate numeric spaces, the payload-free codes with reason-text fallback and the no-swallowing refusal discipline; the remaining mapped cases pin representative refusals in the queue, driver, snapshot and codec surfaces.",
+          "review": {
+            "reviewer": "OpenCode",
+            "evidence": "docs/reference/INVENTORY.md#scoped-convergence-json-and-error-surface-audit",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            102,
+            126,
+            231,
+            320,
+            418,
+            575,
+            1120,
+            1172,
+            1227,
+            1383,
+            1509,
+            1528,
+            1570,
+            1669,
+            2169,
+            2813
+          ],
+          "source_sha256": "48540598db48b712f2d36a3b49083e9213fd47184f3f4ff2bba6f3422f7deb14",
+          "status": "intentional-divergence"
+        }
+      }
     },
     "fortress:src/frame_info.rs": {
       "applicability": "divergent",
@@ -2342,7 +2383,37 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
-      "status": "pending"
+      "status": "pending",
+      "scopes": {
+        "diagnostic-json-serialization": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_diagnostic_trace.gd::driver_export",
+            "res://tests/unit/test_diagnostic_trace.gd::local_divergence",
+            "res://tests/unit/test_peer_diagnostic_trace.gd::real_divergence"
+          ],
+          "rationale": "Pinned src/json.rs (214 lines) is the feature-gated fallible JSON serializer shared by the telemetry and metrics exporters (lib.rs 53-57; Cargo.toml 303-305 json = [dep:serde_json]; callers telemetry.rs 509/531/1646/1667 and metrics.rs 674/696/755/774/1149/1170): it guarantees byte-exact compact and pretty output matching serde_json (inline test 174-185 over escape-heavy input at 176), a typed exhaustive JsonSerializationError whose three variants name the stage and preserve the original error through Error::source (18-69, Display 41-56, source 61-69), the count-then-exact-reserve two-pass writer (CountingWriter 77-94 with checked overflow 84-88, ReservedVecWriter refusing past the reservation 96-113, serialize_json_with_reserve 124-156) and an internal UTF-8 contract variant (31-38, enforced at 155); the inline suites pin serializer-failure observability (187-197) and that an injected allocation refusal is not valid empty output (199-213). The port has no such module: greps for serialize_json/JsonStyle/JsonSerializationError/try_to_json and for JSON-adjacent reserve/capacity over addons/ return zero matches, and GDScript JSON.stringify exposes no typed serializer, allocation or UTF-8 failure surface over the diagnostic dictionary domain. The surviving obligations land on FortressDiagnosticTrace.to_json (diagnostic_trace.gd 19-44): the compact/pretty style split survives as the indent toggle (20), determinism as fixed insertion order plus sorted frames (114, 132-143), and the output-validity invariant as control-escape canonicalization without Godot-only escapes (17, 27-39: literal backslash-v becomes \\u000b at 32, raw in-string controls become \\u%04x at 38). Failure observability moves from typed errors to process-level gates: the strict 36-export probe refuses engine errors, requires the completion marker (scripts/reference/diagnostic_json.py 19-24), re-parses with NaN/Infinity rejection and requires parsed compact to equal parsed pretty with verbatim Unicode, quote, backslash and control values (39-50); the online replay failure export becomes explicitly empty over its 16384-byte budget (examples/online/replay_viewer.gd 21, 652-681), unit cases pin the declared export bounds (test_diagnostic_trace.gd 134, 187) and the serialized report's identity exclusion (test_peer_diagnostic_trace.gd 77-79). The allocation-failure and InvalidUtf8 stages are engine-internal with no GDScript counterpart and stay excluded; byte-level Godot-versus-serde_json parity is neither claimed nor required, and the telemetry/metrics payload shapes stay with the still pending fortress:src/telemetry.rs and fortress:src/metrics.rs decisions.",
+          "review": {
+            "reviewer": "OpenCode",
+            "evidence": "docs/reference/INVENTORY.md#scoped-convergence-json-and-error-surface-audit",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            18,
+            42,
+            62,
+            72,
+            115,
+            124,
+            158,
+            174,
+            187,
+            199
+          ],
+          "source_sha256": "acaa799f74469cfd795c5839d8c7219b7ec897be34cd47520eb03deca725f877",
+          "status": "intentional-divergence"
+        }
+      }
     },
     "fortress:src/lib.rs": {
       "applicability": "unknown",
@@ -3613,7 +3684,42 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
-      "status": "pending"
+      "status": "pending",
+      "scopes": {
+        "converged-checksum-basis-tracker": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_input_endpoint.gd::checksum_report_retention",
+            "res://tests/unit/test_peer_lifecycle.gd::real_desync",
+            "res://tests/unit/test_peer_lifecycle.gd::checksum_capacity"
+          ],
+          "rationale": "Pinned sessions/checksum_basis.rs (468 lines) defines the converged checksum-basis tracker: a domain-separated deterministic term per dropped slot (checksum_freeze_floor_term 39-48 with the fortress.checksum.freeze_floor.v2 domain string at 44 and little-endian floor/handle packing 45-47), the monotone boundary rule that ignores invalid floors and equal-or-higher re-detections and folds a floor at or below the adopted fold floor (FreezeAction and freeze_action 52-81), the order-independent wrapping fold whose token is a pure function of the converged per-slot boundaries (fold_token 88-102, token_at 204-213; the #562 false-negative rationale 1-13), one-term-per-slot convergence with superseded-entry removal (record_freeze 155-173, fold branch 159-168), rewrite invalidation that retains only frames below first_invalid so a genuine divergence is never masked (invalidate_from 142-145), the Some(0) missing-history-token default (history_token_for 192-194), the Frame::NULL rather than frame-zero fold/release defaults (120-133), and the hot-join quartet release/is_representable/snapshot/adopt (182-186, 221-276) with the 64-slot representability cap (29; messages.rs 345) - its two inline tests pin fold-removal (429-448) and the legacy additive-multiset divergence (455-467) beside five Kani proofs (288-419). The GDScript port carries no basis-token accumulator anywhere: FortressPeerChecksums stores frame to 16-byte checksums with no parallel token map (peer_checksums.gd 13, 37) and compares checksum bytes without a token gate (compare 105-134; status exposes only next_frame/local_frames/remote_frames/verified_reports 137-141); the FRGP v3 Message has no basis_token member (protocol_types.gd 72, 91-92) and send_checksum queues frame plus 16 checksum bytes only (input_endpoint.gd 638-653). The absence is pinned negatively (test_input_endpoint.gd::checksum_report_retention refuses basis_token among the message properties at 2774-2775 and pins the endpoint status keys and absent token/send methods at 3000-3006), and the wire-level consequence is already dispositioned by checksum-report-retention-basis on fortress:src/network/protocol/mod.rs, so local comparability rests on retained scheduled-history equality rather than token equality - a reviewed intentional divergence under the fixed-membership, game-owned-checksum model (state-checksum-surface). The hot-join quartet stays excluded with the documented hot-join gap (docs/supported.md 88, issue #50); session.gd's confirmed_freeze_floor (383-385) is the unrelated drop-cut floor, not this tracker. The pinned term formula survives in this repository only as the oracle-side Python re-derivation that validates pinned-Rust fixtures (scripts/oracle/drop_history_contract.py 113-115 with source_wire.py 50-57), never against the addon.",
+          "review": {
+            "reviewer": "OpenCode",
+            "evidence": "docs/reference/INVENTORY.md#scoped-convergence-json-and-error-surface-audit",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            29,
+            39,
+            66,
+            88,
+            106,
+            142,
+            155,
+            182,
+            192,
+            204,
+            221,
+            227,
+            262,
+            429,
+            455
+          ],
+          "source_sha256": "106e776e1726d0540abfbe398a3b6259bf8028ad81ed0365f5c9881039e35c98",
+          "status": "intentional-divergence"
+        }
+      }
     },
     "fortress:src/sessions/config.rs": {
       "applicability": "unknown",
