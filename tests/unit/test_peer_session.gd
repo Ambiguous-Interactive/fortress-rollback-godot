@@ -32,6 +32,7 @@ func cases() -> PackedStringArray:
 			"low_windows",
 			"packet_service",
 			"scheduled_inputs",
+			"role_registry",
 			"delayed_peers",
 			"raised_frontier",
 			"confirmed_input_lookup",
@@ -73,6 +74,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_packet_service(context)
 		"scheduled_inputs":
 			_scheduled_inputs(context)
+		"role_registry":
+			_role_registry(context)
 		"delayed_peers":
 			_delayed_peers(context)
 		"raised_frontier":
@@ -409,6 +412,114 @@ func _multiple(context: RefCounted) -> void:
 		_deliver(context, mesh, _drain(mesh))
 	context.equal(mesh.games[0].game.bytes(), mesh.games[1].game.bytes(), "two local slots retain correct packed order")
 	context.equal(mesh.peers[0].status().confirmed_frame, 6, "multiple local delayed confirmation")
+
+
+## Config and local message for a fixed roster where `owners[slot]` names the machine.
+func _role_fixture(count: int, owners: Array, local_owner: int, declared: PackedInt32Array) -> Array:
+	var config: Config = Config.new()
+	config.player_count = count
+	config.local_players = declared.duplicate()
+	config.input_width = 4
+	config.neutral_input = PackedByteArray([0, 0, 0, 0])
+	config.input_delay = 0
+	config.max_prediction_frames = 8
+	config.history_slots = 9
+	config.check_distance = 0
+	config.sync_test = false
+	config.queue_capacity = 128
+	config.max_snapshot_bytes = 4 * (count + 3)
+	config.storage_budget_bytes = 1048576
+	var local: T.Message = T.Message.new()
+	local.kind = T.Kind.SYNC_REQUEST
+	local.sender_id = _id(local_owner)
+	local.connection_id = _id(local_owner + 20)
+	local.session_id = _id(90, 16)
+	local.config.player_count = count
+	local.config.input_width = 4
+	local.config.neutral_input = PackedByteArray([0, 0, 0, 0])
+	local.config.input_delay = 0
+	local.config.max_prediction = 8
+	local.config.queue_capacity = 128
+	local.config.desync_interval = 60
+	local.config.roster.clear()
+	for owner: int in owners:
+		local.config.roster.append(_id(owner))
+	var handshake: H.Options = H.Options.new()
+	handshake.roundtrips = 1
+	return [config, local, handshake]
+
+
+# Value: protects=roster role derivation, local declaration agreement and address grouping;
+# fails_when=peer accepts a mismatched local set, drops a multi-slot address or loses role ids;
+# why_new=player registry audit; seam=none
+func _role_registry(context: RefCounted) -> void:
+	for row: Array in [
+		[2, [0, 1], 0, [0], I.Code.OK, "single local slot derives from the roster"],
+		[2, [0, 1], 0, [], I.Code.INVALID_ARGUMENT, "empty local declaration is refused"],
+		[2, [0, 0], 0, [0, 1], I.Code.INVALID_ARGUMENT, "local-only roster is refused"],
+		[2, [1, 1], 0, [0], I.Code.INVALID_ARGUMENT, "sender outside the roster is refused"],
+		[3, [0, 0, 1], 0, [0, 1], I.Code.OK, "two local slots are accepted"],
+		[3, [0, 0, 1], 0, [1, 0], I.Code.OK, "unsorted declaration normalizes"],
+		[3, [0, 0, 1], 0, [0], I.Code.INVALID_ARGUMENT, "missing local slot is refused"],
+		[3, [0, 1, 1], 0, [0], I.Code.OK, "two-slot remote address is accepted"],
+		[3, [0, 1, 2], 0, [0, 1], I.Code.INVALID_ARGUMENT, "remote slot declared local is refused"],
+		[3, [0, 1, 2], 1, [1], I.Code.OK, "middle slot can be the local player"],
+		[3, [2, 0, 1], 1, [2], I.Code.OK, "remote id order does not follow slot order"],
+		[3, [0, 1, 2], 0, [0, 0], I.Code.INVALID_ARGUMENT, "duplicate local slot is refused"],
+		[3, [0, 1, 2], 0, [0, 3], I.Code.INVALID_ARGUMENT, "out-of-range local slot is refused"],
+	]:
+		var fixture: Array = _role_fixture(row[0], row[1], row[2], PackedInt32Array(row[3]))
+		var peer: Peer = Peer.new()
+		context.equal(peer.configure(fixture[0], fixture[1], Game.new(row[0]), fixture[2], I.Options.new()), row[4], row[5])
+	var single: Array = _role_fixture(2, [0, 1], 0, PackedInt32Array([0]))
+	var single_peer: Peer = Peer.new()
+	context.equal(single_peer.configure(single[0], single[1], Game.new(2), single[2], I.Options.new()), I.Code.OK, "single local configures")
+	context.equal(single_peer._config.local_players, PackedInt32Array([0]), "local set is the ascending roster slots")
+	var single_ids: Array[PackedByteArray] = single_peer.peer_ids()
+	context.equal(single_ids.size(), 1, "one remote address yields one id")
+	context.equal(single_ids[0], _id(1), "the remote id is the roster sender")
+	context.equal(single_peer._slots_by_peer[0], PackedInt32Array([1]), "the address maps to its slot")
+	var unsorted: Array = _role_fixture(3, [0, 0, 1], 0, PackedInt32Array([1, 0]))
+	var unsorted_peer: Peer = Peer.new()
+	context.equal(unsorted_peer.configure(unsorted[0], unsorted[1], Game.new(3), unsorted[2], I.Options.new()), I.Code.OK, "unsorted declaration configures")
+	context.equal(unsorted_peer._config.local_players, PackedInt32Array([0, 1]), "the stored local set is normalized")
+	var grouped: Array = _role_fixture(3, [0, 1, 1], 0, PackedInt32Array([0]))
+	var grouped_peer: Peer = Peer.new()
+	context.equal(grouped_peer.configure(grouped[0], grouped[1], Game.new(3), grouped[2], I.Options.new()), I.Code.OK, "two-slot remote configures")
+	context.equal(grouped_peer.peer_ids().size(), 1, "two handles at one address keep one remote id")
+	context.equal(grouped_peer._slots_by_peer[0], PackedInt32Array([1, 2]), "the address maps to ascending slots")
+	context.equal(grouped_peer._roster.size(), 3, "the full roster stays addressable")
+	var reversed: Array = _role_fixture(3, [2, 0, 1], 1, PackedInt32Array([2]))
+	var reversed_peer: Peer = Peer.new()
+	context.equal(reversed_peer.configure(reversed[0], reversed[1], Game.new(3), reversed[2], I.Options.new()), I.Code.OK, "reversed sender order configures")
+	var reversed_ids: Array[PackedByteArray] = reversed_peer.peer_ids()
+	context.equal(reversed_ids.size(), 2, "each remote address keeps one id")
+	context.equal(reversed_ids[0], _id(0), "remote ids sort by sender, not slot")
+	context.equal(reversed_ids[1], _id(2), "the second sorted id follows")
+	context.equal(reversed_peer._slots_by_peer[0], PackedInt32Array([1]), "sorted id zero maps to its slot")
+	context.equal(reversed_peer._slots_by_peer[1], PackedInt32Array([0]), "sorted id two maps to its slot")
+	var retry: Peer = Peer.new()
+	var bad: Array = _role_fixture(3, [0, 0, 1], 0, PackedInt32Array([0]))
+	context.equal(retry.configure(bad[0], bad[1], Game.new(3), bad[2], I.Options.new()), I.Code.INVALID_ARGUMENT, "role mismatch leaves the peer unconfigured")
+	context.equal(retry.peer_ids().is_empty(), true, "the refused role attempt latched no endpoints")
+	var good: Array = _role_fixture(3, [0, 0, 1], 0, PackedInt32Array([0, 1]))
+	context.equal(retry.configure(good[0], good[1], Game.new(3), good[2], I.Options.new()), I.Code.OK, "the same peer configures once the local set matches")
+	context.equal(retry.peer_ids().size(), 1, "rejected role attempt latched no endpoints")
+	var mesh: Dictionary = _build(context, 4, 0, true)
+	context.equal(mesh.peers[0].peer_ids().size(), 1, "a live two-handle remote keeps one peer id")
+	context.equal(mesh.peers[0].peer_ids()[0], _id(1), "the live remote id is the sender identity")
+	context.equal(mesh.peers[0]._slots_by_peer[0], PackedInt32Array([2, 3]), "live remote slots stay ascending")
+	context.equal(mesh.peers[1]._slots_by_peer[0], PackedInt32Array([0, 1]), "the local set is the remote view")
+	context.equal(mesh.peers[0].network_status().peers.size(), 1, "network status groups handles by address")
+	mesh.now += 1000
+	_tick(context, mesh)
+	_deliver(context, mesh, _drain(mesh))
+	_deliver(context, mesh, _drain(mesh))
+	var received: PackedInt64Array = mesh.peers[0]._core.received_frames()
+	context.equal(received[2], 0, "the first remote slot receives the row")
+	context.equal(received[3], 0, "the second remote slot receives the same row")
+	context.bytes_equal(mesh.peers[0]._core.retained_input(2, 0), _sample(2, 0), 0, "the first slot keeps its packed bytes")
+	context.bytes_equal(mesh.peers[0]._core.retained_input(3, 0), _sample(3, 0), 0, "the second slot keeps its packed bytes")
 
 
 func _backpressure(context: RefCounted) -> void:

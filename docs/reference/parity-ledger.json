@@ -3902,8 +3902,75 @@
     "fortress:src/sessions/player_registry.rs": {
       "applicability": "unknown",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
+      "rationale": "The fixed-roster role derivation and address grouping are covered by the scoped player registry audit; the internal Rust helper/debug conveniences and in-session spectator handle table are not applicable to the port's split peer/spectator surfaces. Whole-family semantic audit remains pending.",
       "review": null,
+      "scopes": {
+        "fixed-roster-role-derivation": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_session.gd::role_registry",
+            "res://tests/unit/test_peer_session.gd::multiple_locals",
+            "res://tests/unit/test_peer_session.gd::mesh"
+          ],
+          "rationale": "Pinned classifies every registered player handle by PlayerType: local handles are registered as PlayerType::Local, remote handles map to one endpoint per address, multiple handles can share an address, and queries return ascending handles from the BTreeMap. The port derives local slots by matching the local sender identity against the fixed roster, requires the declared local set to equal the ascending derived set, groups every other sender identity into one endpoint with ascending slots, and returns owned sorted remote sender ids. role_registry pins the declaration matrix, address grouping, sorted ids, rejection atomicity and live row unpack; multiple_locals and mesh cover the running grouped-local path.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-player-registry-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            17,
+            87,
+            162,
+            254,
+            295,
+            339,
+            501,
+            747
+          ],
+          "source_sha256": "413f7fff157486ea62bc80356eeb63a51d9c7be95dd4f0497a7e205e322fa3ca",
+          "status": "covered"
+        },
+        "registry-required-handle-helpers": {
+          "applicability": "excluded",
+          "port_test_ids": [],
+          "rationale": "Pinned exposes local_player_handle_required, remote_player_handle_required, player_type, all_player_handles, role predicates and a Debug view over the registry, with typed NoLocalPlayers, MultipleLocalPlayers, NoRemotePlayers and MultipleRemotePlayers errors. These are Rust convenience accessors over the same role table, not protocol behavior. The port's callers name player slots explicitly, peer_ids() lists remote addresses, input_delay returns -1 for a remote slot and role refusals use typed result codes, so the helpers have no separate behavioral obligation.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-player-registry-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            33,
+            99,
+            122,
+            174,
+            196,
+            419,
+            533
+          ],
+          "source_sha256": "413f7fff157486ea62bc80356eeb63a51d9c7be95dd4f0497a7e205e322fa3ca",
+          "status": "not-applicable"
+        },
+        "spectator-handle-registry": {
+          "applicability": "excluded",
+          "port_test_ids": [],
+          "rationale": "Pinned registers spectator handles above num_players in the same registry and builds a spectator endpoint that receives all players' inputs. The fixed-roster Godot peer has no spectator handles; confirmed-only playback is FortressSpectatorSession and hosted viewers use the SignalFish spectator host/viewer surfaces. There is no in-session spectator handle table to port; spectator membership qualification stays in docs/spectators.md.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-player-registry-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            236,
+            248,
+            263,
+            393
+          ],
+          "source_sha256": "413f7fff157486ea62bc80356eeb63a51d9c7be95dd4f0497a7e205e322fa3ca",
+          "status": "not-applicable"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/sessions/ready_transcripts.rs": {
