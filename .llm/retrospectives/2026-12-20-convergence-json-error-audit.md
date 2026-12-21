@@ -43,7 +43,7 @@
 | 3 | Every scope-referenced case run on both pins, twice per case, receipts kept. | `progress/session-798-triple-audit/*.json` | All passed: e.g. `checksum_report_retention` 220, `bounded_wire_admission` 419, `real_desync` 618, `owned_window` 51 assertions per repeat on 4.3 and 4.7.2 at seed 1701, 0 failures. |
 | 4 | Adversarial fix round + post-fix re-review + bot-review fix, each followed by re-verified tooling. | `8fb09932`, `5540ad54` | inventory/lint/diff-check re-run after each commit; `owned_window` receipts on both pins. |
 | 5 | `make gate` at the audited head selected all 150 unit suites (ledger is an untraced input) and passed. | `.cache/tests/latest.json` | Gate exit 0; CI Gate success at both pushed heads. |
-| 6 | #451 rollout-window measurement collected with the machine-local patient retry shim (script unmodified). | `.cache/tests/iteration-rollout.json` + `progress/session-798-triple-audit/run_iteration_report.py` | (outcome recorded below) |
+| 6 | #451 rollout-window measurement attempted five times; every attempt failed inside GitHub's Actions API (bursty 502/TLS streaks, then the deterministic 100-job-page 502 isolated by direct page probes). The transport fix and a committed per-call retry wrapper ship in this PR; the collection reruns from merged main and the verdict lands on #451. | `scripts/github/iteration_report.py`, `scripts/github/iteration_report_retry.py` | Red/green page probes recorded in the fix commit; the five failure signatures are in the retrospective and session log. |
 
 ## Prune Ledger
 
