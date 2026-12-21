@@ -66,7 +66,8 @@ def retrying_check_output(*args, **kwargs):
             return original_check_output(*args, **kwargs)
         except subprocess.CalledProcessError as error:
             last_error = error
-            stderr = (error.stderr or b"").decode(errors="replace")
+            raw = error.stderr
+            stderr = raw.decode(errors="replace") if isinstance(raw, bytes) else str(raw or "")
             reason = transient_reason(stderr)
             if attempt == MAX_TRIES or reason is None:
                 sys.stderr.write(stderr)
