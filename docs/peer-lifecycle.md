@@ -286,8 +286,10 @@ in the same service turn before a barrier has a digest or certified value share
 the surviving roster: the first barrier drops the jointly departing target from
 its participant set, discards pre-digest reports answered under the old roster
 and retries the corrected prepare, so both departures certify without a partial
-freeze (`test_peer_drop_simultaneous.gd::same_step_multi_drop_majority` and
-`::same_step_stale_answer_race`). Once a barrier has a digest or certificate, or
+freeze (`test_peer_drop_simultaneous.gd::same_step_multi_drop_majority`,
+`::same_step_stale_answer_race` and `::same_step_pre_digest_commit_ack`). A
+pre-digest `COMMITTED` report cannot seed an acknowledgement before a digest
+exists. Once a barrier has a digest or certificate, or
 a target departs in a later turn, two departures that overlap one operation fail
 closed on every survivor that can still observe the lost participant. A survivor whose operation is still pending reports
 `participant_lost`, freezes no slot and ends the match. A survivor that already

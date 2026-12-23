@@ -16,7 +16,9 @@ const BLOCKED_LINKS: Array[Vector2i] = [Vector2i(2, 1), Vector2i(3, 0)]
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["simultaneous_departure", "same_step_multi_drop_majority", "same_step_stale_answer_race", "same_step_lower_targets"])
+	return PackedStringArray(
+		["simultaneous_departure", "same_step_multi_drop_majority", "same_step_stale_answer_race", "same_step_lower_targets", "same_step_pre_digest_commit_ack"]
+	)
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -27,6 +29,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_same_step_stale_answer_race(context)
 		"same_step_lower_targets":
 			_same_step_lower_targets(context)
+		"same_step_pre_digest_commit_ack":
+			_same_step_pre_digest_commit_ack(context)
 		_:
 			_simultaneous_departure(context)
 	context.finish()
@@ -399,6 +403,7 @@ func _same_step_lower_targets(context: RefCounted) -> void:
 			var goodbye: Dictionary = _first_same_step_packet(context, farewells, target, survivor, T.Kind.GOODBYE)
 			context.equal(mesh.peers[survivor].receive(goodbye.bytes, _id(target), turn), I.Code.OK, "lower-slot survivor observes the target goodbye")
 	_service_survivors(context, mesh, 700000, true, LOWER_SURVIVORS, LOWER_TARGETS)
+	var expected_generation: int = int(_id(22).hex_encode().substr(0, 4).hex_to_int())
 	for survivor: int in LOWER_SURVIVORS:
 		var status: Types.Status = mesh.peers[survivor].status()
 		context.equal(status.lifecycle, Types.Lifecycle.RUNNING, "lower-slot survivor %d keeps running" % survivor)
@@ -409,7 +414,105 @@ func _same_step_lower_targets(context: RefCounted) -> void:
 			context.equal(barrier != null and barrier.state == Drop.COMMITTED, true, "lower-slot survivor %d commits target %d" % [survivor, target])
 			if barrier != null:
 				context.equal(barrier.coordinator, LOWER_SURVIVORS[0], "the lowest surviving slot coordinates target %d" % target)
+				context.equal(barrier.coordinator_generation, expected_generation, "the lowest surviving slot era coordinates target %d" % target)
 			context.equal(mesh.peers[survivor]._core.frozen_frame(target) >= 0, true, "lower-slot survivor %d freezes target %d" % [survivor, target])
 			context.equal(mesh.drop_events.get("%d:%d" % [survivor, target], []).size(), 1, "lower-slot survivor %d emits one peer_dropped for target %d" % [survivor, target])
 	context.equal(mesh.unconfirmed, 0, "lower-slot targets leave no unconfirmed reason")
 	context.equal(mesh.reasons, [], "lower-slot targets record no terminal reason")
+
+
+# Value: protects=pre-digest COMMITTED reports cannot seed commit acknowledgement at a role rebuild; fails_when=a forged pre-digest commit_ack suppresses the retried COMMIT;
+# why_new=followers accept early commit reports before a digest exists; seam=none
+func _same_step_pre_digest_commit_ack(context: RefCounted) -> void:
+	var mesh: Dictionary = _build(context, L.Disconnect.CONTINUE, 8, 4, [], 250000, 64, 48)
+	mesh["drop_events"] = { }
+	mesh["reasons_by_peer"] = { }
+	mesh["blocked_drops"] = { }
+	mesh["barrier_wire"] = []
+	mesh["blocked"] = false
+	_play(context, mesh, 6, true)
+	mesh.now += 1000
+	var turn: int = mesh.now
+	for target: int in LOWER_TARGETS:
+		context.equal(mesh.peers[target].close(turn, 7), I.Code.OK, "pre-digest target says goodbye")
+	var farewells: Array[Dictionary] = _drain_same_step(mesh)
+	var g0_2: Dictionary = _first_same_step_packet(context, farewells, 0, 2, T.Kind.GOODBYE)
+	var g1_2: Dictionary = _first_same_step_packet(context, farewells, 1, 2, T.Kind.GOODBYE)
+	var g0_3: Dictionary = _first_same_step_packet(context, farewells, 0, 3, T.Kind.GOODBYE)
+	var g1_3: Dictionary = _first_same_step_packet(context, farewells, 1, 3, T.Kind.GOODBYE)
+	context.equal(mesh.peers[2].receive(g0_2.bytes, _id(0), turn), I.Code.OK, "survivor 2 observes the first lower target")
+	var target0_key: String = _id(0).hex_encode()
+	var target1_key: String = _id(1).hex_encode()
+	var barrier: Drop.Barrier = mesh.peers[2]._drops.barrier(target0_key)
+	context.equal(barrier.role, Drop.Role.FOLLOWER, "the first barrier starts as follower while the lower target owns coordination")
+	var forged: T.Message = T.Message.new()
+	forged.kind = T.Kind.DROP_BARRIER
+	forged.session_id = _id(90, 16)
+	forged.sender_id = _id(3)
+	forged.connection_id = _id(23)
+	forged.phase = Drop.Phase.REPORT
+	forged.stage = Drop.Stage.COMMITTED
+	forged.operation = barrier.operation
+	forged.coordinator = barrier.coordinator
+	forged.coordinator_generation = barrier.coordinator_generation
+	forged.target_set_digest = barrier.target_set_digest
+	forged.participants_digest = barrier.roster_digest
+	forged.cut = barrier.cut
+	forged.cut_digest = 0
+	var era: int = barrier.generations[0]
+	forged.data = PackedByteArray([0, era & 255, (era >> 8) & 255])
+	var encoded: T.Result = Codec.encode(forged, _limits(4))
+	context.equal(encoded.code, T.Code.OK, "the forged pre-digest report encodes")
+	context.equal(mesh.peers[2].receive(encoded.bytes, _id(3), turn), I.Code.OK, "survivor 2 receives the pre-digest report")
+	context.equal(barrier.commit_acks.is_empty(), true, "a pre-digest COMMITTED report is not retained")
+	context.equal(mesh.peers[2].receive(g1_2.bytes, _id(1), turn), I.Code.OK, "survivor 2 observes the second lower target")
+	barrier = mesh.peers[2]._drops.barrier(target0_key)
+	context.equal(barrier.role, Drop.Role.PROPOSER, "the surviving coordinator slot becomes proposer")
+	context.equal(barrier.commit_acks.is_empty(), true, "same-turn rebuild clears stale commit acknowledgements")
+	context.equal(mesh.peers[3].receive(g0_3.bytes, _id(0), turn), I.Code.OK, "survivor 3 observes the first lower target")
+	context.equal(mesh.peers[3].receive(g1_3.bytes, _id(1), turn), I.Code.OK, "survivor 3 observes the second lower target")
+	var withheld_commit: bool = false
+	var retried_commit: bool = false
+	var waited: int = 0
+	while waited < 700000:
+		var terminated: bool = false
+		var complete: bool = true
+		for survivor: int in LOWER_SURVIVORS:
+			if mesh.peers[survivor].status().lifecycle == Types.Lifecycle.TERMINATED:
+				terminated = true
+			for target: int in LOWER_TARGETS:
+				if not mesh.peers[survivor]._drops.is_dropped(_id(target).hex_encode()):
+					complete = false
+		if terminated or complete:
+			break
+		mesh.now += 1000
+		waited += 1000
+		for survivor: int in LOWER_SURVIVORS:
+			context.equal(mesh.peers[survivor].poll(mesh.now), I.Code.OK, "survivor services the pre-digest commit race")
+		for _turn: int in range(3):
+			var deliver: Array[Dictionary] = []
+			for packet: Dictionary in _drain_same_step(mesh):
+				if not LOWER_SURVIVORS.has(int(packet.from)) or not LOWER_SURVIVORS.has(int(packet.to)):
+					continue
+				var decoded: T.Result = Codec.decode(packet.bytes, _limits(4))
+				if (
+					decoded.code == T.Code.OK and decoded.message.kind == T.Kind.DROP_BARRIER and decoded.message.phase == Drop.Phase.COMMIT
+					and decoded.message.data.size() > 0 and decoded.message.data[0] == 0 and int(packet.from) == 2 and int(packet.to) == 3
+				):
+					if not withheld_commit:
+						withheld_commit = true
+						continue
+					retried_commit = true
+				deliver.append(packet)
+			_deliver_same_step(context, mesh, deliver, true)
+	context.equal(withheld_commit, true, "the first target 0 COMMIT was withheld")
+	context.equal(retried_commit, true, "the proposer retried the COMMIT after the withheld copy")
+	for survivor: int in LOWER_SURVIVORS:
+		var status: Types.Status = mesh.peers[survivor].status()
+		context.equal(status.lifecycle, Types.Lifecycle.RUNNING, "survivor %d keeps running after the withheld COMMIT" % survivor)
+		for target: int in LOWER_TARGETS:
+			var key: String = _id(target).hex_encode()
+			var committed: Drop.Barrier = mesh.peers[survivor]._drops.barrier(key)
+			context.equal(committed != null and committed.state == Drop.COMMITTED, true, "survivor %d commits target %d after the retry" % [survivor, target])
+			context.equal(mesh.peers[survivor]._core.frozen_frame(target) >= 0, true, "survivor %d freezes target %d after the retry" % [survivor, target])
+	context.equal(mesh.reasons, [], "the pre-digest commit race records no terminal reason")

@@ -330,9 +330,14 @@ func _exclude_simultaneous_departure(host: Variant, gone: String) -> void:
 		barrier.answers.clear()
 		barrier.certificates.clear()
 		barrier.ready_receipts.clear()
+		barrier.commit_acks.clear()
+		barrier.acknowledged.clear()
+		barrier.confirmation_replies.clear()
 		barrier.chunks.clear()
 		barrier.chunk_count = 0
 		barrier.value = PackedByteArray()
+		barrier.adopted = false
+		barrier.history = History.new()
 		var participants: PackedStringArray = PackedStringArray()
 		for index: int in range(host._ids.size()):
 			var identity: String = host._ids[index].hex_encode()
@@ -646,11 +651,11 @@ func _receive_report(host: Variant, index: int, _key: String, barrier: Barrier, 
 			var duplicate: bool = barrier.acknowledged.has(identity) or barrier.commit_acks.has(identity)
 			if barrier.state == COMMITTED:
 				barrier.acknowledged[identity] = true
-			elif barrier.role == Role.FOLLOWER:
-				# Two followers can commit the same COMMIT in either delivery
-				# order, so a follower retains a peer's earlier confirmation.
-				# The proposer cannot: an honest follower cannot commit before
-				# the proposer's own COMMIT, so an early ACK there is forged.
+			elif barrier.state == PENDING and barrier.role == Role.FOLLOWER and barrier.certified and barrier.digest != 0:
+				# Two certified followers can commit the same COMMIT in either
+				# delivery order, so a follower retains a peer's earlier
+				# confirmation. A pre-digest report cannot seed this state, and
+				# the proposer cannot accept an early ACK before its own COMMIT.
 				barrier.commit_acks[identity] = true
 			var replies: int = int(barrier.confirmation_replies.get(identity, 0))
 			if duplicate and replies < 3 and barrier.state == COMMITTED and barrier.role == Role.FOLLOWER and _commit_confirmed(host, barrier):

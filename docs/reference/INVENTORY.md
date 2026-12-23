@@ -3951,9 +3951,11 @@ Concrete verification added in this slice:
   generation and role. Without the roster rebuild the new case reproduced 57
   assertion failures and two `participant_lost` terminations; without discarding
   stale answers `same_step_stale_answer_race` failed 21 assertions; without
-  coordinator takeover `same_step_lower_targets` failed 14 assertions. All 24
-  drop suites, all `test_peer*.gd` suites and 105 changed unit suites passed on
-  4.7.2.
+  coordinator takeover `same_step_lower_targets` failed 14 assertions; a
+  pre-digest `REPORT/COMMITTED` surviving the rebuild failed 7 assertions in
+  `same_step_pre_digest_commit_ack` because the stale acknowledgement suppressed
+  COMMIT retries. All 24 drop suites, all `test_peer*.gd` suites and 105 changed
+  unit suites passed on 4.7.2.
 - `tests/unit/test_peer_drop_replay.gd::five_player_lossy_graceful_drop`
   (4,321 assertions) adds a bounded five-peer, 20-frame seeded lossy/reordered
   graceful-drop recording/replay case with donor backfill, repeated certified
