@@ -129,7 +129,7 @@ class GDScriptCompileTest(unittest.TestCase):
     # Value: protects=the loader's compile verdict comes from the first load, not the 4.3 crashing reload;
     # fails_when=the reload returns or the inverted validity predicate leaves the loader; why_new=#769 keeps the skip deleted; seam=loader source
     def test_loader_checks_can_instantiate_without_reloading(self):
-        self.assertIn("not (script as GDScript).can_instantiate()", gdscript_compile.LOADER)
+        self.assertIn("if script == null or not (script is GDScript) or not (script as GDScript).can_instantiate():", gdscript_compile.LOADER)
         self.assertNotIn(".reload()", gdscript_compile.LOADER)
 
     # Value: protects=every probe compiles under the name its project preloads; fails_when=two scripts share a staged name or an
