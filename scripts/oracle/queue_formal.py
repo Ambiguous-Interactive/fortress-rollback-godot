@@ -101,6 +101,7 @@ def freeze_scenario(revision):
     operations.extend([
         {'kind': 'freeze_at', 'frame': FREEZE_CUT},
         {'kind': 'reset'},
+        {'kind': 'freeze_at', 'frame': FREEZE_CUT - 1},
         {'kind': 'read', 'frame': FREEZE_CUT},
         {'kind': 'read', 'frame': FREEZE_CUT + 1},
         {'kind': 'delay', 'value': 2},
@@ -162,6 +163,19 @@ def freeze_control(rows):
     return mutant, index
 
 
+def refreeze_control(rows):
+    refreeze = next(index for index, row in enumerate(rows)
+                    if row['kind'] == 'freeze_at' and row['frame'] == FREEZE_CUT - 1)
+    index = refreeze + 1
+    if (index >= len(rows) or rows[index]['kind'] != 'read' or rows[index]['status'] != 'confirmed'
+            or rows[index]['value'] == int(FREEZE_SAMPLES[FREEZE_CUT - 1][1], 16)):
+        raise ValueError(f'{FREEZE_CASE}: refreeze read does not show the original frozen frame')
+    mutant = deepcopy(rows)
+    mutant[index]['status'] = 'disconnected'
+    mutant[index]['value'] = int(FREEZE_SAMPLES[FREEZE_CUT - 1][1], 16)
+    return mutant, index
+
+
 def render_freeze_rows(rows):
     entries = []
     for row in rows:
@@ -175,7 +189,7 @@ def render_freeze_rows(rows):
     return f'---- MODULE QueueFreezeObservedRows ----\nEXTENDS Integers\nRows == <<\n    {body}\n>>\n====\n'
 
 
-def check_tlc_freeze(rows, directory, jar, upstream_model, *, blocked_at=None):
+def check_tlc_freeze(rows, directory, jar, upstream_model, *, blocked_at=None, reason='conflicting frozen value'):
     config = ('INIT TraceInit\nNEXT TraceNext\nCONSTANTS QUEUE_LENGTH = 4\nMAX_FRAME = 5\nNULL_FRAME = 999\n'
               'INVARIANT SafetyInvariant\nCONSTRAINT StateConstraint\n')
     consumed = len(rows) if blocked_at is None else blocked_at
@@ -185,7 +199,7 @@ def check_tlc_freeze(rows, directory, jar, upstream_model, *, blocked_at=None):
     if blocked_at is None:
         print(f'{FREEZE_CASE}: TLC consumed all {consumed} observed transitions ({result["distinct_states"]} distinct states)', flush=True)
     else:
-        print(f'{FREEZE_CASE}: TLC rejected the conflicting frozen value at transition {consumed + 1}', flush=True)
+        print(f'{FREEZE_CASE}: TLC rejected the {reason} at transition {consumed + 1}', flush=True)
     return result
 
 
@@ -247,6 +261,9 @@ def run(args):
     freeze_accepted = check_tlc_freeze(freeze_rows, args.output / 'freeze-observed', jar, upstream)
     freeze_mutant, freeze_index = freeze_control(freeze_rows)
     freeze_rejected = check_tlc_freeze(freeze_mutant, args.output / 'freeze-control', jar, upstream, blocked_at=freeze_index)
+    refreeze_mutant, refreeze_index = refreeze_control(freeze_rows)
+    refreeze_rejected = check_tlc_freeze(refreeze_mutant, args.output / 'freeze-refreeze-control', jar, upstream,
+                                         blocked_at=refreeze_index, reason='refreeze rollback')
     java, java_stderr = execute(['java', '-version'], args.output / 'java-version.log')
     version, _ = execute([str(engine), '--version'], args.output / 'engine-version.log')
     require_unchanged('queue model sources', source_hashes, {str(path.relative_to(ROOT)): digest(path) for path in source_paths})
@@ -259,7 +276,8 @@ def run(args):
                                    'observed': accepted, 'overwrite': rejected,
                                    'freeze_operations': freeze_operations, 'freeze_scenario_sha256': digest(freeze_fixture),
                                    'freeze_godot_trace_sha256': digest(freeze_trace), 'freeze_godot_repeat_equal': True,
-                                   'freeze_observed': freeze_accepted, 'freeze_control': freeze_rejected}, indent=2) + '\n')
+                                   'freeze_observed': freeze_accepted, 'freeze_control': freeze_rejected,
+                                   'freeze_refreeze_control': refreeze_rejected}, indent=2) + '\n')
 
 
 def main():
