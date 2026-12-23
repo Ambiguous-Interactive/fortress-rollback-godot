@@ -480,10 +480,10 @@ or independent trust proof. Review intentional pin updates together with evidenc
 
 ## Primary references
 
-- [Pinned Fortress source](https://github.com/wallstop/fortress-rollback/tree/d124c89080004d96971a629bb0427056ee1805e3)
-- [Upstream session interface](https://github.com/wallstop/fortress-rollback/blob/d124c89080004d96971a629bb0427056ee1805e3/src/sessions/session_trait.rs)
-- [Confirmed-state simulation oracle](https://github.com/wallstop/fortress-rollback/blob/d124c89080004d96971a629bb0427056ee1805e3/tests/simulation/harness/oracle.rs)
-- [Handshake runtime-to-model trace contract](https://github.com/wallstop/fortress-rollback/blob/d124c89080004d96971a629bb0427056ee1805e3/specs/tla/traces/sync-handshake-v1/README.md)
+- [Pinned Fortress source](https://github.com/wallstop/fortress-rollback/tree/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d)
+- [Upstream session interface](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/session_trait.rs)
+- [Confirmed-state simulation oracle](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/simulation/harness/oracle.rs)
+- [Handshake runtime-to-model trace contract](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/specs/tla/traces/sync-handshake-v1/README.md)
 - [Pinned SignalFish Godot SDK manifest](pins.json)
 - [SignalFish transport fallback contract](https://github.com/Ambiguous-Interactive/signal-fish-server/blob/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1/docs/architecture/transport-fallback.md)
 - [SignalFish delivery and incarnation contract](https://github.com/Ambiguous-Interactive/signal-fish-server/blob/3cd1173f6f6ecb758c7f672f00fa65cac4cfa2b1/docs/adr/0006-protocol-v3-delivery-reliability.md)

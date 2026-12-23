@@ -405,16 +405,15 @@ Mutation controls fail. If Godot ignores the operation, it stops at an
 unobserved packet. If Godot drops refusal codes, validation fails at
 `delay change outcome`. Per-frame gap packets fail with `outgoing mismatch`.
 
-One upstream receiver behavior is excluded from the corpus. With a nonzero
-initial delay `D`, a resend whose start frame is `D` arrives after frame `D`.
-Upstream decodes it against frame `D - 1`, which the receiver never stored, so
-it silently drops the packet. A raise before frame zero's flight is
-acknowledged produces such a resend. Upstream ACKs only `D` until a later
-retransmission, while Godot accepts the overlapping frames. The first
-divergence is the ACK frame, then `confirmed_frame`. This is an ordinary
-retransmission difference, not a delay-change rule: any resend from frame `D`
-would show it. The rapid case therefore raises only after frame zero is
-acknowledged.
+Both receivers decode every flight against the row one frame before its
+`start_frame` (see [protocol](protocol.md)). With a nonzero initial delay `D`,
+a resend whose start frame is `D` arrives after frame `D`; its reference row
+`D - 1` was never stored, so both runtimes stage nothing and re-ACK the
+high-water instead of accepting overlapping frames. Godot implements this gate
+in `input_endpoint.gd` and `test_input_endpoint.gd::reference_skip` pins it.
+`mesh_4_delay_change_rapid` still raises only after frame zero's flight is
+acknowledged, so the schedule avoids that retransmission case; this is a corpus
+schedule choice, not a behavior exclusion.
 
 ## Asymmetric recovery across queue wrap
 
