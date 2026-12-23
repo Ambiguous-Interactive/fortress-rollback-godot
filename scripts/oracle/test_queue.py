@@ -39,6 +39,27 @@ class QueueContractTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     validate_bundle(bad)
 
+    def test_freeze_operations_and_disconnected_status_validate(self):
+        valid = {'format': 1, 'upstream_revision': 'd124c89080004d96971a629bb0427056ee1805e3', 'cases': [
+            {'name': 'freeze', 'capacity': 4, 'input_width': 1, 'player': 0, 'operations': [
+                {'kind': 'add', 'frame': 0, 'bytes': '01'},
+                {'kind': 'freeze_at', 'frame': 0},
+                {'kind': 'read', 'frame': 1},
+            ]}]}
+        self.assertEqual(validate_bundle(valid), valid)
+        for bad in ({'kind': 'freeze_at', 'frame': -1}, {'kind': 'freeze_at', 'frame': 0, 'extra': 1},
+                    {'kind': 'freeze_at'}, {'kind': 'freeze_at', 'frame': True}):
+            with self.subTest(operation=bad):
+                changed = copy.deepcopy(valid)
+                changed['cases'][0]['operations'][1] = bad
+                with self.assertRaises(ValueError):
+                    validate_bundle(changed)
+        record = {'index': 0, 'kind': 'read', 'accepted': True, 'frame': 1, 'bytes': '02',
+                  'status': 'disconnected', 'first_incorrect': -1, 'delay': 0}
+        trace = {'format': 1, 'upstream_revision': valid['upstream_revision'], 'complete': True,
+                 'cases': [{'name': 'freeze', 'records': [record]}]}
+        compare(trace, copy.deepcopy(trace), ['freeze'], [1])
+
     def test_observation_hook_preserves_original_and_replaces_stale_copy(self):
         # The observed crate must come from fresh pinned bytes, never an old altered hook.
         with tempfile.TemporaryDirectory() as directory:

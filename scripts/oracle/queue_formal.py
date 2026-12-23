@@ -18,6 +18,10 @@ SAMPLES = ((0, '01'), (1, '02'), (1, '03'), (2, '03'))
 FRAMES = range(3)
 OVERWRITE = 2
 MODEL = ROOT / 'scripts/oracle/tla/QueueObservedTrace.tla'
+FREEZE_CASE = 'frozen-repeat'
+FREEZE_MODEL = ROOT / 'scripts/oracle/tla/QueueFreezeObservedTrace.tla'
+FREEZE_SAMPLES = ((0, '01'), (1, '02'))
+FREEZE_CUT = 1
 
 
 def scenario(revision):
@@ -92,6 +96,96 @@ def check_tlc(rows, directory, jar, upstream_model, *, blocked_at=None):
     return result
 
 
+def freeze_scenario(revision):
+    operations = [{'kind': 'add', 'frame': frame, 'bytes': sample} for frame, sample in FREEZE_SAMPLES]
+    operations.extend([
+        {'kind': 'freeze_at', 'frame': FREEZE_CUT},
+        {'kind': 'read', 'frame': FREEZE_CUT},
+        {'kind': 'read', 'frame': 3},
+        {'kind': 'delay', 'value': 2},
+        {'kind': 'read', 'frame': 0},
+        {'kind': 'read', 'frame': 4},
+    ])
+    return validate_bundle({'format': 1, 'upstream_revision': revision,
+                            'cases': [{'name': FREEZE_CASE, 'capacity': 4, 'input_width': 1, 'player': 0,
+                                       'operations': operations}]}, source_revision=revision)
+
+
+def project_freeze(trace, submitted):
+    operations = submitted['cases'][0]['operations']
+    compare(trace, trace, [FREEZE_CASE], [len(operations)], source_revision=submitted['upstream_revision'])
+    observed = trace['cases'][0]['records']
+    rows = []
+    for index, (operation, record) in enumerate(zip(operations, observed, strict=True)):
+        if record['kind'] != operation['kind'] or record['delay'] != 0 or record['first_incorrect'] != -1:
+            raise ValueError(f'{FREEZE_CASE}: operation {index} outside model scope')
+        row = {'kind': operation['kind'], 'frame': -1, 'value': 0, 'accepted': record['accepted'],
+               'delay': record['delay'], 'clean': record['first_incorrect'] == -1,
+               'status': 'none', 'output_frame': -1}
+        if operation['kind'] == 'add':
+            row.update(frame=operation['frame'], value=int(operation['bytes'], 16))
+            if (record['frame'], record['bytes'], record['status']) != (
+                    operation['frame'] if record['accepted'] else -1, '', 'none'):
+                raise ValueError(f'{FREEZE_CASE}: operation {index} invalid add result')
+        elif operation['kind'] == 'freeze_at':
+            row.update(frame=operation['frame'])
+            if record['frame'] != -1 or record['bytes'] != '' or record['status'] != 'none':
+                raise ValueError(f'{FREEZE_CASE}: operation {index} invalid freeze result')
+        elif operation['kind'] == 'delay':
+            row.update(value=operation['value'])
+            if record['frame'] != -1 or record['bytes'] != '' or record['status'] != 'none':
+                raise ValueError(f'{FREEZE_CASE}: operation {index} invalid delay result')
+        elif operation['kind'] == 'read':
+            if (not record['accepted'] or record['frame'] != operation['frame']
+                    or record['status'] not in ('confirmed', 'disconnected') or record['bytes'] not in ('01', '02')):
+                raise ValueError(f'{FREEZE_CASE}: operation {index} invalid read result')
+            row.update(frame=operation['frame'], value=int(record['bytes'], 16), status=record['status'],
+                       output_frame=record['frame'])
+        else:
+            raise ValueError(f'{FREEZE_CASE}: operation {index} outside model scope')
+        rows.append(row)
+    return rows
+
+
+def freeze_control(rows):
+    index = next(index for index, row in enumerate(rows)
+                 if row['kind'] == 'read' and row['status'] == 'disconnected')
+    row = rows[index]
+    if row['value'] == 1:
+        raise ValueError(f'{FREEZE_CASE}: missing conflicting frozen repeat value')
+    mutant = deepcopy(rows)
+    mutant[index]['value'] = 1
+    return mutant, index
+
+
+def render_freeze_rows(rows):
+    entries = []
+    for row in rows:
+        accepted = 'TRUE' if row['accepted'] else 'FALSE'
+        clean = 'TRUE' if row['clean'] else 'FALSE'
+        entries.append(
+            f'[kind |-> "{row["kind"]}", frame |-> {row["frame"]}, value |-> {row["value"]}, '
+            f'accepted |-> {accepted}, delay |-> {row["delay"]}, clean |-> {clean}, '
+            f'status |-> "{row["status"]}", output_frame |-> {row["output_frame"]}]'
+        )
+    body = ',\n    '.join(entries)
+    return f'---- MODULE QueueFreezeObservedRows ----\nEXTENDS Integers\nRows == <<\n    {body}\n>>\n====\n'
+
+
+def check_tlc_freeze(rows, directory, jar, upstream_model, *, blocked_at=None):
+    config = ('INIT TraceInit\nNEXT TraceNext\nCONSTANTS QUEUE_LENGTH = 4\nMAX_FRAME = 5\nNULL_FRAME = 999\n'
+              'INVARIANT SafetyInvariant\nCONSTRAINT StateConstraint\n')
+    consumed = len(rows) if blocked_at is None else blocked_at
+    result = check_trace(directory, jar, upstream_model, FREEZE_MODEL,
+                         ('QueueFreezeObservedRows.tla', render_freeze_rows(rows)), config,
+                         consumed=consumed, blocked=blocked_at is not None)
+    if blocked_at is None:
+        print(f'{FREEZE_CASE}: TLC consumed all {consumed} observed transitions ({result["distinct_states"]} distinct states)', flush=True)
+    else:
+        print(f'{FREEZE_CASE}: TLC rejected the conflicting frozen value at transition {consumed + 1}', flush=True)
+    return result
+
+
 def run(args):
     receipt = args.output / 'receipt.json'
     receipt.unlink(missing_ok=True)
@@ -107,7 +201,7 @@ def run(args):
     engine = resolve_engine(args.godot)
     oracle = ROOT / 'scripts/oracle'
     reference = ROOT / 'scripts/reference'
-    source_paths = [jar_source, MODEL, ROOT / 'docs/reference/pins.json',
+    source_paths = [jar_source, MODEL, FREEZE_MODEL, ROOT / 'docs/reference/pins.json',
                     ROOT / 'tests/oracle/queue_trace.gd', *(ROOT / 'addons/fortress_rollback/core').glob('input_queue*.gd'),
                     *(oracle / name for name in ('queue_formal.py', 'queue_launch.py', 'queue_contract.py', 'tlc_artifact.py',
                                                  'launch.py', 'contract.py', 'source_wire.py', 'tlc_trace.py')),
@@ -133,6 +227,23 @@ def run(args):
     accepted = check_tlc(rows, args.output / 'observed', jar, upstream)
     mutant = overwrite_control(rows)
     rejected = check_tlc(mutant, args.output / 'overwrite', jar, upstream, blocked_at=OVERWRITE)
+    submitted_freeze = freeze_scenario(revision)
+    freeze_fixture = args.output / 'freeze-scenario.json'
+    freeze_fixture.write_text(json.dumps(submitted_freeze, indent=2) + '\n')
+    freeze_command = [str(engine), '--headless', '--path', str(ROOT), '--script', 'res://tests/oracle/queue_trace.gd',
+                      '--', '--bundle', str(freeze_fixture.resolve()), '--source-revision', revision]
+    freeze_actual = []
+    for run_number in (1, 2):
+        stdout, stderr = execute(freeze_command, args.output / f'freeze-godot-{run_number}.log')
+        freeze_actual.append(parse_godot(stdout, stderr))
+    freeze_operations = len(submitted_freeze['cases'][0]['operations'])
+    compare(freeze_actual[0], freeze_actual[1], [FREEZE_CASE], [freeze_operations], source_revision=revision)
+    freeze_trace = args.output / 'freeze-godot-trace.json'
+    freeze_trace.write_text(json.dumps(freeze_actual[0], indent=2) + '\n')
+    freeze_rows = project_freeze(freeze_actual[0], submitted_freeze)
+    freeze_accepted = check_tlc_freeze(freeze_rows, args.output / 'freeze-observed', jar, upstream)
+    freeze_mutant, freeze_index = freeze_control(freeze_rows)
+    freeze_rejected = check_tlc_freeze(freeze_mutant, args.output / 'freeze-control', jar, upstream, blocked_at=freeze_index)
     java, java_stderr = execute(['java', '-version'], args.output / 'java-version.log')
     version, _ = execute([str(engine), '--version'], args.output / 'engine-version.log')
     require_unchanged('queue model sources', source_hashes, {str(path.relative_to(ROOT)): digest(path) for path in source_paths})
@@ -142,7 +253,10 @@ def run(args):
                                    **tool_hashes, 'engine': version.strip(), 'java': (java + java_stderr).strip(),
                                    'scenario_sha256': digest(fixture), 'godot_trace_sha256': digest(trace),
                                    'operations': operations, 'godot_repeat_equal': True, 'source_sha256': source_hashes,
-                                   'observed': accepted, 'overwrite': rejected}, indent=2) + '\n')
+                                   'observed': accepted, 'overwrite': rejected,
+                                   'freeze_operations': freeze_operations, 'freeze_scenario_sha256': digest(freeze_fixture),
+                                   'freeze_godot_trace_sha256': digest(freeze_trace), 'freeze_godot_repeat_equal': True,
+                                   'freeze_observed': freeze_accepted, 'freeze_control': freeze_rejected}, indent=2) + '\n')
 
 
 def main():

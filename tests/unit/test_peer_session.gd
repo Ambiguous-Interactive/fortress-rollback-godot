@@ -431,6 +431,8 @@ func _multiple(context: RefCounted) -> void:
 		_deliver(context, mesh, _drain(mesh))
 	context.equal(mesh.games[0].game.bytes(), mesh.games[1].game.bytes(), "two local slots retain correct packed order")
 	context.equal(mesh.peers[0].status().confirmed_frame, 6, "multiple local delayed confirmation")
+	context.equal(mesh.peers[0].set_input_delay(0, 3), Types.Code.UNSUPPORTED, "multi-local peer refuses runtime delay change")
+	context.equal(mesh.peers[0].input_delay(0), 2, "refused delay change preserves the peer delay")
 
 
 ## Config and local message for a fixed roster where `owners[slot]` names the machine.

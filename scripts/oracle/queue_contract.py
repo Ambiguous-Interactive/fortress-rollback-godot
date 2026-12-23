@@ -30,7 +30,7 @@ def validate_bundle(value, *, source_revision=REVISION):
             if not isinstance(operation, dict):
                 raise ValueError('invalid queue operation')
             kind = operation.get('kind')
-            if kind in ('read', 'confirmed', 'retained', 'discard'):
+            if kind in ('read', 'confirmed', 'retained', 'discard', 'freeze_at'):
                 fields(operation, 'kind frame', 'queue operation')
                 integer(operation['frame'], 0, 100000, 'queue frame')
             elif kind in ('add', 'add_reclaim'):
@@ -75,8 +75,8 @@ def compare(expected, actual, names, counts, *, source_revision=REVISION):
                 integer(record['delay'], 0, 127, location)
                 if type(record['accepted']) is not bool or not isinstance(record['bytes'], str):
                     raise ValueError(f'{location}: invalid accepted or bytes type')
-                kinds = ('add', 'add_reclaim', 'read', 'confirmed', 'retained', 'delay', 'delay_reclaim', 'discard', 'reset')
-                if record['kind'] not in kinds or record['status'] not in ('none', 'confirmed', 'predicted'):
+                kinds = ('add', 'add_reclaim', 'read', 'confirmed', 'retained', 'delay', 'delay_reclaim', 'discard', 'reset', 'freeze_at')
+                if record['kind'] not in kinds or record['status'] not in ('none', 'confirmed', 'predicted', 'disconnected'):
                     raise ValueError(f'{location}: unknown kind or status')
     for left, right, name in zip(expected['cases'], actual['cases'], names):
         for index, (first, second) in enumerate(zip(left['records'], right['records'])):

@@ -424,7 +424,24 @@ three distinct states. The generated trace has one successor per step and
 uses deadlock checking with a terminal stuttering step. It assumes no fairness.
 
 This checks the tagged bytes read after each add and the accept or reject
-outcome. Hidden queue fields, delay changes, wraparound, prediction, freeze,
-reclamation and rollback stay outside this projection. The upstream
-`Rollback.tla` receive action does not itself guard already confirmed rows.
-The control uses the sequential-add guard in `InputQueue.tla`.
+outcome. Hidden queue fields, delay changes, wraparound and prediction stay
+outside this projection. The upstream `Rollback.tla` receive action does not
+itself guard already confirmed rows. The control uses the sequential-add guard
+in `InputQueue.tla`.
+
+## Frozen queue repeat model check
+
+The same launcher also projects a retained-agreed-frame freeze onto
+`InputQueue.tla` through the separate `QueueFreezeObservedTrace.tla` adapter.
+The scenario adds frames zero and one, freezes at frame one, reads the frozen
+frame and the disconnected tail, attempts a delay change while frozen, and
+reads an earlier retained frame. The adapter maps the freeze to `FreezeAt`, the
+ignored delay to `SetFrameDelay`'s frozen branch, and checks every read against
+`lastConfirmedInput`, `ConfirmedInputAt`, and the frozen frame. A control
+changes a repeated frozen-tail byte to the earlier frame's value; TLC must
+reject that exact transition. Missing agreed cuts, refreeze, pending correction
+markers and hot-join reactivation remain outside this bounded projection.
+
+```sh
+python3 scripts/oracle/queue_formal.py --godot "$editor" --offline
+```

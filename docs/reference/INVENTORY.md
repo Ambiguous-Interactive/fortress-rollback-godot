@@ -3619,6 +3619,76 @@ injection, option geometry, bounded receive and replay/expert parity; the
 reviewed decisions and source hashes are in
 `docs/reference/parity-ledger.json`.
 
+## Scoped verification, simulation and infrastructure audit
+
+The remaining verification, simulation and test-infrastructure families were
+reviewed against the pinned `25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`
+source tree. This slice records reviewed applicability for 25 families and
+adds executable covering evidence for the frozen queue and multi-local delay
+boundaries; it does not complete the whole B2 audit.
+
+Formal and simulation assets:
+
+- `tests/verification/determinism.rs`, `invariants.rs`, `metamorphic.rs` and
+  `property.rs` (233, 1,389, 1,156 and 2,196 lines) are Rust test-only
+  collections, invariant-checker, additive-game metamorphic and proptest
+  suites. The local deterministic runner and independent handlers replace
+  their harness mechanics; the port's queue, snapshot, rollback, replay and
+  integer/checksum cases cover the surviving contracts. Deliberately,
+  additive-game input commutativity is not claimed as a general interacting
+  game property.
+- `tests/simulation/trace_validation.rs` exports real P2PSession handshake
+  events for TLC. Local `scripts/oracle/handshake_formal.py` projects actual
+  Godot matching, mismatch and timeout transitions into the pinned
+  `SyncHandshakeV1Trace`; `scripts/oracle/formal_controls.py` executes the
+  four registered upstream controls.
+- `tests/simulation/differential.rs`, `fleet.rs`,
+  `tests/simulation/partition_sweep.rs`, and
+  `tests/simulation/harness/{oracle,shrink}.rs` cover Rust simulation
+  schedules, fleet seeds, partition verdicts, global oracle invariants and
+  bounded shrinking. Local P2P/queue/rollback/drop-history/replay oracles,
+  sustained 2-8-player meshes, partition and drop cases, and bounded
+  `p2p_shrink.py`/`p2p_topology.py`/`p2p_artifact.py` launchers carry the
+  supported fixed-membership obligations. Above-eight-peer rows, hot join,
+  spectator failover and PCT/parity-set simulator schemas stay deferred or
+  divergent with #48, #49 and #50.
+
+Session, network, fuzz and benchmark assets:
+
+- `tests/sessions/{input_delay,p2p,synctest,spectator,replay_recording,peer_drop}.rs`
+  map to the existing Session/PeerSession/Spectator/Replay/drop unit cases and
+  the queue, rollback, P2P, drop-history and replay oracle launchers. The
+  slice adds a multi-local peer refusal assertion to
+  `test_peer_session.gd::multiple_locals`; Rust generic typing, disabled
+  sync timeout, sparse-save presets, raw UDP and explicit-removal/hot-join
+  APIs are documented divergences or deferred with #47, #48 and #50.
+- `tests/network/{deterministic_ping,in_process_chaos,resilience}.rs` map to
+  endpoint quality/RTT cases, sustained meshes, stalled-gossip and driver
+  observer controls, and the fixed P2P profile corpus. The raw-UDP
+  multi-process, sparse-save and simulator-only chaos axes remain divergent.
+- `fuzz/fuzz_targets/{fuzz_input_queue,fuzz_input_queue_direct,fuzz_message_parsing,fuzz_rle}.rs`
+  are libFuzzer-only harnesses. Their externally observable obligations map
+  to queue unit cases, protocol-codec malformed/truncated/hostile cases and
+  local raw-wire/replay refusal cases; RLE and compression have no local
+  codec by design.
+- `benches/{compression,h16p_mesh}.rs` are Criterion-only cost probes for
+  upstream compression and a 16-player mesh. They do not describe a supported
+  addon workload; local costs are measured by the checked-in session
+  benchmarks and the 2-8-player ownership witnesses.
+
+The same slice extends the nightly `queue_formal.py` projection with a
+`frozen-repeat` scenario and `QueueFreezeObservedTrace.tla`: TLC consumes all
+eight observed transitions (nine distinct states) and the stale-value control
+is rejected at transition 5, while the original `confirmed-overwrite` case
+still consumes four transitions (five states) and rejects its control at
+transition 3. `queue_contract.py` and `queue_trace.gd` accept the bounded
+`freeze_at` operation and return `disconnected` read status, and
+`docs/input-queue.md` documents the projection's bounds (missing agreed cuts,
+refreeze, pending correction markers and hot-join reactivation stay outside).
+Inspected zero-marker model/corpus/tooling files and the unsupported hot-join
+family remain pending for later audit slices rather than being marked
+reviewed here.
+
 ## Regression corpus applicability
 
 The [saved input gap regressions](../input-exchange.md#saved-input-gap-regressions)
