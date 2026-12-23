@@ -1,8 +1,12 @@
 # Upstream source inventory
 
 The [parity ledger](parity-ledger.json) is a reproducible **source-family discovery
-baseline**, advancing [B2 / issue 13](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13).
-It is not a completed semantic applicability audit or evidence of port coverage.
+baseline and reviewed applicability record**, advancing [B2 / issue 13](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13).
+All 401 classified source families carry a reviewed decision (see the
+[completed source applicability audit](#completed-source-applicability-audit));
+55 families remain explicitly deferred to owning issues and still block release.
+Executed port coverage is a separate gate: release certification requires
+passing receipts and coverage bundles, not ledger decisions alone.
 The pinned Fortress revision is `25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`.
 
 The snapshot contains 741 upstream files, including hidden files, and 401 classified
@@ -116,9 +120,10 @@ Godot queue cases. An expert session case checks the rollback floor independentl
 
 The [strategy audit](../input-queue.md#prediction-strategy-applicability)
 records executable repeat-last coverage and reviewed applicability for blank
-prediction, custom strategies and Rust trait behavior. Both family decisions
-remain pending. Other freeze behavior, membership recovery, the rest of the prediction
-lifecycle and formal obligations belong to the wider audit.
+prediction, custom strategies and Rust trait behavior. Both decisions are
+recorded in the ledger; other freeze behavior, membership recovery, the rest of
+the prediction lifecycle and formal obligations remain explicit limits in their
+family decisions.
 
 ## Scoped configuration audit
 
@@ -127,7 +132,7 @@ six configuration sources, their effective builder defaults and feature guards.
 Two native cases bind the Godot defaults and boundaries to actual Rust
 observations. The ledger records the common behavior and the reviewed
 differences in queue headroom, check distance, prediction cap and checksum
-configuration. Other source families still need semantic review.
+configuration. Other source families are reviewed in the completed audit below.
 
 ## Scoped protocol construction preflight audit
 
@@ -2367,8 +2372,9 @@ remains 84/84.
 No production code changed and no production defect was found. Limits: pinned
 `network_stats`/`peer_metrics` RTT gauges, TimeSync windows, message accounting
 and strict timer boundaries remain with their cross-referenced scopes; pinned
-send-quality poll cadence lacks a direct unit test and is source-observed; wider
-B2 audit surfaces stay pending under #13.
+send-quality poll cadence lacks a direct unit test and is source-observed; the
+remaining B2 family decisions are recorded in the completed audit below while
+#13 stays open for executed coverage and deferred gaps.
 
 ## Pinned event surface
 
@@ -2524,7 +2530,7 @@ The pinned [`HandshakeTraceRecorder`](https://github.com/wallstop/fortress-rollb
 
 The GDScript endpoint always records its bounded diagnostic transitions without an activation event or opt-in feature. Its `Options.max_transitions` defaults to 1024 and validates 2 through 4096; `begin` requires two records (`begin_synchronization` then `send_request`). When a planned operation would exceed the bound, [`_commit`](../../addons/fortress_rollback/protocol/handshake.gd) returns `BACKPRESSURE` and preserves state, outbox, events and existing transitions; the caller drains transitions and retries. The [`trace_bounds` case](../../tests/unit/test_handshake.gd) validates both capacity bounds and the copied option, records no activation on configure or pre-begin refusal, pins exact post-transition snapshot dictionaries and order across begin, initial send, final reply and a non-empty mismatch reply, checks exact capacity fill, atomic refusal and queue preservation for one-record and multi-record plans, and recovers after drain. It also pins timeout-only diagnostic commit when one transition slot is free after a refused retry (including pending-token pressure), no duplicate timeout on the next refused poll, and no record for packets rejected before dispatch. Records are owned deep copies consumed by `drain_transitions()`, including non-empty nested mismatch dictionaries; the record field shape is documented in the [handshake contract](../handshake.md#bounds-and-deliberate-differences).
 
-These are reviewed recorder divergences: upstream uses opt-in finite reservation with terminal overflow and activation, while the GDScript backend uses an always-on bounded transition queue with atomic recoverable backpressure. Fixed-membership GDScript endpoints have no hot-join rearm path, so the recorder survival case is outside the supported surface. Other `mod.rs` and `handshake_trace.rs` behavior remains pending.
+These are reviewed recorder divergences: upstream uses opt-in finite reservation with terminal overflow and activation, while the GDScript backend uses an always-on bounded transition queue with atomic recoverable backpressure. Fixed-membership GDScript endpoints have no hot-join rearm path, so the recorder survival case is outside the supported surface. Other `mod.rs` and `handshake_trace.rs` behavior is recorded in the completed applicability audit below.
 
 ### Raw handshake trace event schema
 
@@ -2534,7 +2540,7 @@ Pinned request handling reports `Observed`, `Incompatible` when the request intr
 
 The GDScript endpoint always records its ten-field diagnostic transition (`action`, `token`, `disposition`, `state`, `remaining`, `outstanding_request_count`, `remote_connection`, `timeout_sent`, `mismatch`, `elapsed_ms`). It deliberately omits complete local and remote configuration snapshots: local configuration is immutable after `configure`, and the remote block survives only as the oriented first mismatch and the bound connection, packet limit and input delay. Its 128-bit caller tokens and exact consumed-token set make duplicate versus unknown exhaustive: a consumed token is a duplicate, every other non-live token was never emitted, and a live collision cannot make an id logically ambiguous, so there is no local `ambiguous_request_id_collision` disposition. The [`trace_schema` case](../../tests/unit/test_handshake.gd) pins the exact field names, value types and domains for every action, every local disposition, the elapsed sentinel and timeout value, the lowercase token and connection representations, the mismatch shape, and exact post-transition snapshots across begin, fresh and colliding sends, every request disposition, every reply disposition and a timeout diagnostic with a same-poll retry followed by a quiet poll.
 
-This is a reviewed schema divergence: pinned events are opt-in snapshots with complete configuration copies, while the GDScript backend keeps an always-on bounded accounting record whose configuration evidence is the immutable local input and the oriented first mismatch. Other `handshake_trace.rs` and `mod.rs` behavior remains pending.
+This is a reviewed schema divergence: pinned events are opt-in snapshots with complete configuration copies, while the GDScript backend keeps an always-on bounded accounting record whose configuration evidence is the immutable local input and the oriented first mismatch. Other `handshake_trace.rs` and `mod.rs` behavior is recorded in the completed applicability audit below.
 
 ### Raw handshake wire layout
 
@@ -2639,9 +2645,10 @@ and compares the same running-link thresholds.
 | Default player timeout | Rust's default halt policy publishes remote disconnect and latches a confirmed ceiling. The two-peer `test_driver_lifecycle_parity.gd::interrupted_recovery_expiry` witnesses driver and expert expiry after a resumed rollback and checks that neither starts more game work. The [lifecycle comparison](../oracle-p2p.md#lifecycle-observations) retains the Rust post-expiry projection. [Rust halt dispatch](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L14040-L14047). |
 | Last spectator host goes silent | Rust expires after equality and drains the buffered prefix. Godot expires at equality and stops playback. The buffered-host witness observes both paths, and the Godot clean-tail case preserves completion after authenticated END. [Buffered host timeout](../spectators.md#buffered-host-timeout). |
 
-These scopes cover ordinary running links and a fixed two-peer halt. The
-family decisions stay pending for synchronization, retransmission, coordinated
-drop, redundant spectator hosts and other behavior beyond these scopes.
+These scopes cover ordinary running links and a fixed two-peer halt. Family
+decisions for synchronization, retransmission, coordinated drop, redundant
+spectator hosts and other behavior beyond these scopes are recorded in the
+[completed applicability audit](#completed-source-applicability-audit).
 
 ## Scoped local input submission audit
 
@@ -3611,10 +3618,12 @@ no addon carrier:
   ownership is pinned by the existing state-cell/saved-state scopes and the
   single-owner session tests.
 
-The `fortress:src/sessions/hot_join.rs` family remains pending with
-[#50](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/50);
-no hot-join behavior is claimed. Pending `fortress:src/**` decisions without
-an audit scope drop from 11 to 1 (only `sessions/hot_join.rs`). Mapped existing
+The `fortress:src/sessions/hot_join.rs` family was pending at that slice and is
+recorded deferred with
+[#50](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/50)
+in the completed audit below; no hot-join behavior is claimed. Pending
+`fortress:src/**` decisions without an audit scope dropped from 11 to 1 (only
+`sessions/hot_join.rs`). Mapped existing
 suites cover statistics, event overflow, diagnostic traces, fallback fault
 injection, option geometry, bounded receive and replay/expert parity; the
 reviewed decisions and source hashes are in
@@ -3697,7 +3706,7 @@ Only the 25 families named in this slice were reviewed in that slice. Session
 families, five libFuzzer targets and two network harness families below. Other
 families in adjacent directories (`tests/sessions`, `tests/common`, remaining
 fuzz metadata, benchmarks and browser fixtures) and the unsupported hot-join
-family remain pending for later audit slices.
+family were still pending at that slice; the completed audit below resolves them.
 
 ## Scoped formal and simulation infrastructure audit
 
@@ -3783,13 +3792,17 @@ Simulation corpus and infrastructure (`tests/simulation`):
   known-failure fixture map their supported obligations to local sustained
   mesh, stalled-gossip, drop-history, delay-change, wrap-flood and endpoint
   cases; they are source simulation schedules with their own schema, not
-  imported replay files. Concrete uncovered axes are recorded rather than
-  inferred: mixed reliable-delay/unreliable-loss link classes in one mesh,
-  repeated `PeerStall`/16,384-step endurance, exact D14 five-player replay,
-  same-step two-target graceful removal and Rust-only SimNet bandwidth/
-  fragmentation/sparse-save models. `sometimes_state.rs` is test-artifact-only
-  (not applicable); `baseline_sweep.rs`/`sweep-v3.json`/`pacing_cliff.rs` are
-  Rust cost experiments with separate Godot benchmarks, not shared thresholds.
+  imported replay files. Concrete uncovered axes recorded at that slice were
+  mixed reliable-delay/unreliable-loss link classes in one mesh, repeated
+  `PeerStall`/16,384-step endurance, exact D14 five-player replay, same-step
+  two-target graceful removal and Rust-only SimNet bandwidth/fragmentation/
+  sparse-save models. Bounded local analogues for D14 recording/replay,
+  same-step two-target removal and the default 128-entry pending-output boundary
+  were added in the completed audit below; the exact Rust schedules and the
+  mixed-class/SimNet axes stay explicit limits. `sometimes_state.rs` is
+  test-artifact-only (not applicable); `baseline_sweep.rs`/`sweep-v3.json`/
+  `pacing_cliff.rs` are Rust cost experiments with separate Godot benchmarks,
+  not shared thresholds.
 
 Additional test infrastructure reviewed in this slice:
 
@@ -3870,22 +3883,95 @@ transition evidence. The invalid trace must fail at its duplicate reply.
 [Trace manifest](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/specs/tla/traces/sync-handshake-v1/README.md),
 [Godot comparison](../oracle-handshake.md#bounded-model-projection).
 
+## Completed source applicability audit
+
+Session 804 reviewed the remaining 172 unscoped families and finalized all 64
+pending scoped parents against the pinned
+`25e8020d1a5fd40c4f16b37f97b5ec5329a8566d` tree. Every one of the 401 discovered
+source families now carries a reviewed applicability decision in
+`docs/reference/parity-ledger.json`; no decision remains `pending`. The 236
+added or finalized decisions comprise 11 covered/supported families, 110
+additional intentional divergences (200 total), 112 additional exclusions
+(133 total) and 3 additional deferred families (55 total). The 55 deferred
+families name their owning issues (#20, #24, #25, #27, #30, #31, #33, #34, #42,
+#48, #49, #50) and still block release coverage certification, so
+`semantic_audit_complete` stays false.
+
+- Documentation and policy (`docs/`, `wiki/`, `README.md`, `CHANGELOG.md`):
+  40 families reviewed. `docs/getting-started.md`, `wiki/Getting-Started.md`,
+  `docs/replay.md` and `wiki/Replay.md` map to existing driver/replay cases;
+  26 documents record intentional divergences (including telemetry, migration,
+  architecture, determinism and threat-model prose); 10 navigation or
+  Rust-tooling documents are excluded. Historical pin reviews classify their
+  reviewed socket-metrics hunks; the full-file `docs/telemetry.md` and
+  `wiki/Telemetry.md` decisions are intentional divergences with local
+  diagnostic/statistics carriers.
+- Upstream guidance (`.agents/skills`): 54 families reviewed. 50 general
+  Rust/workflow guides are excluded against local `.llm` skills; 4 behavioral
+  guides (defensive programming, determinism, rollback and zero-copy) are
+  intentional divergences mapped to local carriers and test cases.
+- Test infrastructure (`tests/common`, `tests/sessions`, `tests/godot-emscripten`,
+  `tests/replay-fixture`, `tests/wasm-browser-smoke`, `tests/network-peer`,
+  top-level test harnesses, hooks and hook tests): 55 families reviewed.
+  23 runtime-harness families map as intentional divergences; 30 Rust-only or
+  build-tooling families are excluded; `tests/common/bus_socket.rs` and
+  `tests/sessions/hot_join.rs` stay deferred with #50. The emscripten probe's
+  Godot 4.7.1/Emscripten 4.0.20 pins are recorded as outside the local
+  4.3/4.7.2 pin set; no browser or hot-join claim is added.
+- Examples, benchmarks, manifests and metadata: 23 families reviewed.
+  `examples/request_handling.rs` and `examples/sync_test.rs` map to local
+  driver, session, snapshot and rollback cases; 9 are intentional divergences
+  (including `benches/input_queue.rs`, which benchmarks `Frame`, not
+  `InputQueue`, and the 16-player benchmark row outside the supported roster);
+  11 are excluded tooling/config files; `src/sessions/hot_join.rs` is deferred
+  with #50.
+- Scoped parents: 64 previously pending scoped families now carry finalized
+  parent decisions consistent with their reviewed scopes (5 covered/supported,
+  11 excluded, 48 divergent).
+
+Concrete verification added in this slice:
+
+- `tests/unit/test_input_endpoint.gd::pending_output_boundary` (306 assertions)
+  and `tests/unit/test_peer_session.gd::pending_output_boundary` (788
+  assertions) pin the exact default 128-entry pending-output boundary: 128
+  accepted entries, atomic 129th `BACKPRESSURE`/`NETWORK_BACKPRESSURE`, ACK
+  prefix release and same-byte retry, and real withheld-link recovery. A
+  `>=` to `>` boundary mutant failed 15 endpoint and 7 peer-session assertions.
+- `tests/unit/test_peer_drop_simultaneous.gd::same_step_multi_drop_majority`
+  (1,138 assertions) exercises four peers with asymmetric blocked links 2->1
+  and 3->0, both targets leaving in one service turn, certified cuts/COMMITs
+  for both slots, post-drop confirmed frames and independent original-history
+  comparison. The production fix in
+  `addons/fortress_rollback/core/peer_drop_barrier.gd` rebuilds an unanswered
+  same-turn barrier roster when a jointly departing target is observed; without
+  it the new case reproduced 57 assertion failures and two `participant_lost`
+  terminations. All 24 drop suites, all `test_peer*.gd` suites and 105 changed
+  unit suites passed on 4.7.2.
+- `tests/unit/test_peer_drop_replay.gd::five_player_lossy_graceful_drop`
+  (4,321 assertions) adds a bounded five-peer, 20-frame seeded lossy/reordered
+  graceful-drop recording/replay case with donor backfill, repeated certified
+  cut, byte round-trip, callback and expert playback, and rewrite controls
+  (137 failures from a cut-row replay mutant). `docs/oracle-replay.md` records
+  the witness and `scripts/reference/ownership_probes.py` includes its case.
+
+Limits: the exact Rust D14 fixture, exact 16,384-step/PeerStall schedule,
+mixed reliable-delay/unreliable-loss mesh classes, automatic coordinator
+failover, hot join, browser/mobile packaging and long-run memory soak remain
+explicit deferred or divergent limits owned by their issues; no release
+coverage certification is claimed.
+
 ## Remaining B2 requirements
 
-Issue 13 stays open. The next source audit must:
+Issue 13 stays open for executed coverage and the explicit deferred gaps. The
+applicability decisions are complete; no family remains `pending`. Remaining:
 
-- Split families into stable semantic API/configuration/default/feature and
-  invariant entries, resolve each lexical candidate, and review ownership.
-- Identify passing contracts versus old, intentionally failing or known-failure
-  fixtures; preserve all fixtures with their expected outcome and provenance.
-- Decide applicability for Rust/runtime-specific mechanisms while retaining
-  relevant concurrency, ownership, bounded allocation and error obligations.
-- Map supported behaviors to real Godot port test IDs and reproducible receipts
-  for the existing semantic release gate.
-- Finish the guidance audit for the remaining event, timer, wire and formal paths.
-  The SignalFish roster and binary-signal review uses the separate SDK/server pins.
-  Other SignalFish lifecycle obligations remain on their own task routes.
+- Bind supported scopes to executed coverage receipts with
+  `coverage.py --release` on both pinned editors.
+- Resolve or formally classify the 55 `deferred` families owned by the linked
+  issues (#20, #24, #25, #27, #30, #31, #33, #34, #42, #48, #49, #50).
+- Keep `semantic_audit_complete` false until deferred families and executed
+  coverage receipts satisfy the release contract.
 
-Source families route to their existing milestone tasks; unresolved semantics and
-the guidance audit remain explicitly owned by B2. This snapshot cannot close B2
-or its parent epic.
+Source families route to their existing milestone tasks; deferred decisions and
+executed coverage remain owned by their linked issues. This snapshot cannot
+close B2 or its parent epic.

@@ -167,13 +167,24 @@ and delivers its retry after its successor. Both survivors certify cut eight,
 continue through input eleven, and finalize/capture boundary twelve without a
 new local sample. The game makes disconnected status affect canonical state.
 
+A third case runs five distinct peer endpoints under a fixed seed, 20-frame
+lossy/reordered schedule. The target peer leaves gracefully after frame eleven;
+the initiator misses the target's final input and receives donor backfill while
+all four survivors certify cut eleven, repeat the frozen cut input afterward,
+continue through frame nineteen, and finalize/capture boundary twenty without a
+new local sample. Every survivor's actual serialized recording passes the
+production decoder and byte round-trip; callback and expert playback compare
+every boundary with an independently summed original-input/status history,
+including the disconnected suffix. Pre-cut byte and disconnected-status rewrite
+controls on a decoded survivor recording must fail at their owning boundary.
+
 Each survivor's actual serialized recording passes the production decoder.
 Callback and expert playback compare every boundary with an independently
 summed original-input/status history, including the captured final state.
 Controls corrupt the last input, change a disconnected status while rebuilding
 its input digest, and corrupt the terminal checksum. They must stop at boundaries
 eleven, ten and twelve respectively, with the exact input/state comparison.
-The native runner and ownership inventory include both cases.
+The native runner and ownership inventory include all three cases.
 
 Run `make test-focus SUITE=res://tests/unit/test_peer_drop_replay.gd` with either
 pinned engine. These cases establish scoped Godot recording/playback acceptance

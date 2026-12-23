@@ -104,7 +104,8 @@ EXPECTED.update({
         'checksum_conflict', 'checksum_future', 'checksum_invalid', 'stale_checksum', 'interrupted_resume', 'checksum_capacity',
         'event_capacity', 'statistics', 'pacing_aggregate',
         'lockstep_checksums', 'later_peer_expiry', 'minimum_mesh_checksums'},
-    'res://tests/unit/test_input_endpoint.gd': {'loss_ack', 'input_gap_regressions', 'delayed_start', 'reference_skip', 'retry', 'validation', 'retention', 'capacity', 'ownership',
+    'res://tests/unit/test_input_endpoint.gd': {'loss_ack', 'input_gap_regressions', 'delayed_start', 'reference_skip', 'retry', 'validation', 'retention', 'capacity',
+        'pending_output_boundary', 'ownership',
         'status_nudge', 'status_nudge_transitions', 'input_batch_shape', 'input_ack_admission',
         'input_send_retransmission', 'connect_status_convergence', 'floor_round_admission', 'checksum_report_retention',
         'datagram_budget_accounting', 'construction_geometry', 'decode_preflight'},
@@ -113,7 +114,7 @@ EXPECTED.update({
     'res://tests/unit/test_peer_session.gd': {'mesh', 'loss', 'multiple_locals', 'backpressure', 'ingress',
         'partial_publication', 'reentry', 'begin_preflight', 'long_runtime', 'request_mismatch', 'low_windows', 'packet_service',
         # The heterogeneous construction-delay mesh pins the per-peer schedule fold.
-        'delayed_peers', 'decode_preflight'},
+        'delayed_peers', 'decode_preflight', 'pending_output_boundary'},
     'res://tests/unit/test_peer_checksum_repair.gd': {'pending_repair_is_not_a_loss', 'lost_snapshot_still_fails',
         'lost_snapshot_under_a_repair_still_fails'},
 })
@@ -166,7 +167,8 @@ EXPECTED['res://tests/unit/test_peer_drop_commit.gd'] = {
 EXPECTED['res://tests/unit/test_spectator_demo.gd'].update({'clean_host_end', 'paused_final_tail', 'readable_layout'})
 EXPECTED['res://tests/unit/test_spectator_demo.gd'].update({'single_frame', 'single_frame_end', 'single_frame_control', 'host_loss', 'host_loss_control'})
 EXPECTED['res://tests/unit/test_peer_recovery.gd'] = {'final_mesh', 'guards', 'callbacks', 'timeout', 'idle_confirmation'}
-EXPECTED['res://tests/unit/test_peer_drop_replay.gd'] = {'remote_donor_recording', 'lost_reordered_history_recording'}
+EXPECTED['res://tests/unit/test_peer_drop_replay.gd'] = {
+    'remote_donor_recording', 'lost_reordered_history_recording', 'five_player_lossy_graceful_drop'}
 EXPECTED['res://tests/unit/test_peer_replay_capture.gd'] = {'capture_final', 'capture_guards', 'capture_callbacks', 'capture_cap'}
 EXPECTED['res://tests/unit/test_replay_coverage.gd'] = {'coverage', 'counting', 'unchecked_seek', 'paused_input_integrity', 'selected_state_status'}
 EXPECTED['res://tests/unit/test_driver.gd'].add('input_exhaustion')

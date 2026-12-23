@@ -42,6 +42,7 @@ func cases() -> PackedStringArray:
 			"caller_departure_requests",
 			"gossip_disconnect_fold",
 			"step_service_surface",
+			"pending_output_boundary",
 		]
 	)
 
@@ -97,6 +98,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_gossip_disconnect_fold(context)
 		"step_service_surface":
 			_step_service_surface(context)
+		"pending_output_boundary":
+			_pending_output_boundary(context)
 	context.finish()
 
 
@@ -1543,3 +1546,50 @@ func _step_service_surface(context: RefCounted) -> void:
 		],
 		"every configured attempt reports exactly one completion",
 	)
+
+
+# Value: protects=peer withheld-link 128 pending boundary and recovery; fails_when=held link blocks early or ACK cannot drain; why_new=endpoint case skips mesh; seam=none
+func _pending_output_boundary(context: RefCounted) -> void:
+	# max_prediction 128 needs queue_capacity >= 2 * 128 + 2 for zero input delay.
+	var mesh: Dictionary = _build(context, 2, 0, false, 128, true, false, 128, null, 60, 0, null, 258)
+	var withheld: Array[Dictionary] = []
+	for frame: int in range(128):
+		mesh.now = frame + 1
+		context.equal(mesh.peers[0].step(mesh.now, _inputs(mesh, 0)).code, Types.Code.OK, "sender advances with held link frame %d" % frame)
+		context.equal(mesh.peers[1].step(mesh.now, _inputs(mesh, 1)).code, Types.Code.OK, "receiver advances with held link frame %d" % frame)
+		var packets: Array[Dictionary] = _drain(mesh)
+		for packet: Dictionary in packets:
+			if packet.from == 0:
+				withheld.append(packet)
+			else:
+				context.equal(mesh.peers[packet.to].receive(packet.bytes, _id(packet.from), mesh.now), I.Code.OK, "deliver receiver input to sender")
+		var trailing: Array[Dictionary] = _drain(mesh)
+		for packet: Dictionary in trailing:
+			if packet.from == 0:
+				withheld.append(packet)
+			else:
+				context.equal(mesh.peers[packet.to].receive(packet.bytes, _id(packet.from), mesh.now), I.Code.OK, "deliver trailing receiver input to sender")
+	var key: String = _id(1).hex_encode()
+	var sender: Dictionary = mesh.peers[0].network_status().peers[key]
+	context.equal(sender.pending_frames, 128, "withheld link reaches full 128 pending frames")
+	context.equal(sender.last_submitted_frame, 127, "withheld link submitted frames through 127")
+	mesh.now = 129
+	context.equal(mesh.peers[0].step(mesh.now, _inputs(mesh, 0)).code, Types.Code.NETWORK_BACKPRESSURE, "129th frame blocks while link is withheld")
+	var blocked_status: Dictionary = mesh.peers[0].network_status()
+	context.equal(blocked_status.peers[key].pending_frames, 128, "blocked sender keeps bounded pending queue")
+	context.equal(blocked_status.peers[key].last_submitted_frame, 127, "blocked sender retains submitted frontier")
+	context.equal(mesh.peers[0].status().current_frame, 128, "blocked sender preserves game frame")
+	var pending_before_delivery: Array[Dictionary] = _drain(mesh)
+	for packet: Dictionary in pending_before_delivery:
+		if packet.from == 0:
+			withheld.append(packet)
+		else:
+			context.equal(mesh.peers[packet.to].receive(packet.bytes, _id(packet.from), mesh.now), I.Code.OK, "deliver pending receiver input")
+	_deliver(context, mesh, withheld)
+	var replies: Array[Dictionary] = _drain(mesh)
+	_deliver(context, mesh, replies)
+	context.equal(mesh.peers[0].network_status().peers[key].pending_frames, 0, "withheld delivery ACK drains pending output")
+	var retried: Driver.StepResult = mesh.peers[0].step(mesh.now, _inputs(mesh, 0))
+	context.equal(retried.code, Types.Code.OK, "retained sample advances after withheld delivery")
+	context.equal(mesh.peers[0].status().current_frame, 129, "recovered sender advances exactly once")
+	context.equal(mesh.peers[1].status().current_frame, 128, "held receiver keeps its own frame frontier")
