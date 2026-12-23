@@ -541,7 +541,9 @@ func _observe_probes(now_us: int, probes: Array[Peer.Packet], sent: int) -> void
 		var silent: SilentRoute = _silent_channels[uuid]
 		if not silent.token.is_empty() and now_us - silent.sent_at < _options.direct_silence_us \
 				and _direct.accepted_quality_reply(uuid, silent.channel, silent.token):
-			silent.confirmed_at = now_us
+			# A delayed poll must not extend the proof past one window from its dispatch:
+			# the round trip is only fresh for direct_silence_us after the probe was sent.
+			silent.confirmed_at = silent.sent_at
 			silent.token.clear()
 	for index: int in sent:
 		var probe: Peer.Packet = probes[index]

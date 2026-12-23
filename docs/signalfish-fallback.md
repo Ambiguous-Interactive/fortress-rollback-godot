@@ -198,7 +198,9 @@ A backward clock is refused before servicing queues.
 After receive silence, an original channel needs a matching quality reply
 before it can carry gameplay again. The confirming report and reply must
 both pass through that channel. Ordinary reports continue over relay.
-Optional controls use the remaining direct send budget and expire if they
+The freshness window starts when the confirming report was sent, not when a
+delayed poll processed its reply, so a stalled poll cannot extend a stale
+proof. Optional controls use the remaining direct send budget and expire if they
 cannot send. The channel must also pass the readiness grace and have a fresh
 proof when the destination's relay backlog drains. A one-way outage therefore
 keeps the affected pair on relay.

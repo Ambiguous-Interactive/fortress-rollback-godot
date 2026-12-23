@@ -5,6 +5,8 @@ const U = preload("res://tests/unit/test_signalfish_fallback.gd")
 const F = U.F
 const M = U.M
 const I = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
+const PTypes = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
+const PCodec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
 
 
 func cases() -> PackedStringArray:
@@ -24,6 +26,7 @@ func cases() -> PackedStringArray:
 			"blocked_relay_return",
 			"relay_return_direct_receipts",
 			"local_service_gap",
+			"quality_proof_age",
 		]
 	)
 
@@ -39,6 +42,10 @@ func run_case(name: String, context: RefCounted) -> void:
 		return
 	if name == "local_service_gap":
 		_local_service_gap(context)
+		context.finish()
+		return
+	if name == "quality_proof_age":
+		_quality_proof_age(context)
 		context.finish()
 		return
 	if name == "blocked_relay_return":
@@ -219,6 +226,38 @@ func _all_peer_watch(context: RefCounted) -> void:
 	context.equal(fallback.status().relay_peers, [], "no peer is due before the window")
 	fallback.poll(20)
 	context.equal(fallback.status().relay_peers, [M.V, M.W], "every fixed-roster peer watch fires")
+	U.new().destroy(fixture)
+
+
+# Value: protects=the direct quality proof freshness window; fails_when=a delayed poll anchors the
+# proof at processing time and promotes on a stale round trip; why_new=Nightly 51237078849 rejected
+# the 4.3 mixed suspension room after a late proof; seam=production fallback
+func _quality_proof_age(context: RefCounted) -> void:
+	var fixture: Dictionary = U.new().build(context, false, 0, -1, 100)
+	var fallback: F = fixture.fallback
+	var direct: U.Direct = fixture.direct
+	var uuid: String = M.V
+	var channel: int = direct.channel_instance_id(uuid, fallback._packet_limit)
+	context.equal(channel != 0, true, "direct original channel is available")
+	var token: PackedByteArray = PackedByteArray([9])
+	token.resize(16)
+	var report: PackedByteArray = PackedByteArray([70, 82, 71, 80, PCodec.VERSION, 0, PTypes.Kind.QUALITY_REPORT, 0])
+	report.resize(PCodec.HEADER_BYTES + 2)
+	report.append_array(token)
+	direct._sent_channels[uuid] = channel
+	direct._quality_replies[uuid] = [[channel, token]]
+	var silent: F.SilentRoute = F.SilentRoute.new(channel)
+	fallback._silent_channels[uuid] = silent
+	var probes: Array[U.P.Packet] = [U.P.Packet.new(fixture.membership.identity(uuid), report)]
+	fallback._observe_probes(0, probes, 1)
+	context.equal(silent.token, token, "the direct probe records its report token")
+	fallback._observe_probes(90, [], 0)
+	context.equal(silent.confirmed_at, 0, "reply processing anchors freshness at probe dispatch")
+	fallback._relay_peers[uuid] = true
+	fallback._relay_since[uuid] = 0
+	fallback._ready_since[uuid] = { "since": 0, "channel": channel }
+	fallback._observe_readiness(101)
+	context.equal(fallback.status().relay_peers, [uuid], "a delayed poll cannot extend proof freshness past one window")
 	U.new().destroy(fixture)
 
 
