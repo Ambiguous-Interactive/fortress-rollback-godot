@@ -20,7 +20,7 @@ OVERWRITE = 2
 MODEL = ROOT / 'scripts/oracle/tla/QueueObservedTrace.tla'
 FREEZE_CASE = 'frozen-repeat'
 FREEZE_MODEL = ROOT / 'scripts/oracle/tla/QueueFreezeObservedTrace.tla'
-FREEZE_SAMPLES = ((0, '01'), (1, '02'))
+FREEZE_SAMPLES = ((0, '01'), (1, '02'), (2, '03'))
 FREEZE_CUT = 1
 
 
@@ -100,6 +100,7 @@ def freeze_scenario(revision):
     operations = [{'kind': 'add', 'frame': frame, 'bytes': sample} for frame, sample in FREEZE_SAMPLES]
     operations.extend([
         {'kind': 'freeze_at', 'frame': FREEZE_CUT},
+        {'kind': 'reset'},
         {'kind': 'read', 'frame': FREEZE_CUT},
         {'kind': 'read', 'frame': 3},
         {'kind': 'delay', 'value': 2},
@@ -115,13 +116,13 @@ def project_freeze(trace, submitted):
     operations = submitted['cases'][0]['operations']
     compare(trace, trace, [FREEZE_CASE], [len(operations)], source_revision=submitted['upstream_revision'])
     observed = trace['cases'][0]['records']
+    allowed_reads = {sample for _, sample in FREEZE_SAMPLES}
     rows = []
     for index, (operation, record) in enumerate(zip(operations, observed, strict=True)):
-        if record['kind'] != operation['kind'] or record['delay'] != 0 or record['first_incorrect'] != -1:
+        if record['kind'] != operation['kind'] or record['delay'] != 0:
             raise ValueError(f'{FREEZE_CASE}: operation {index} outside model scope')
         row = {'kind': operation['kind'], 'frame': -1, 'value': 0, 'accepted': record['accepted'],
-               'delay': record['delay'], 'clean': record['first_incorrect'] == -1,
-               'status': 'none', 'output_frame': -1}
+               'delay': record['delay'], 'status': 'none', 'output_frame': -1}
         if operation['kind'] == 'add':
             row.update(frame=operation['frame'], value=int(operation['bytes'], 16))
             if (record['frame'], record['bytes'], record['status']) != (
@@ -131,13 +132,16 @@ def project_freeze(trace, submitted):
             row.update(frame=operation['frame'])
             if record['frame'] != -1 or record['bytes'] != '' or record['status'] != 'none':
                 raise ValueError(f'{FREEZE_CASE}: operation {index} invalid freeze result')
+        elif operation['kind'] == 'reset':
+            if not record['accepted'] or record['frame'] != -1 or record['bytes'] != '' or record['status'] != 'none':
+                raise ValueError(f'{FREEZE_CASE}: operation {index} invalid reset result')
         elif operation['kind'] == 'delay':
             row.update(value=operation['value'])
             if record['frame'] != -1 or record['bytes'] != '' or record['status'] != 'none':
                 raise ValueError(f'{FREEZE_CASE}: operation {index} invalid delay result')
         elif operation['kind'] == 'read':
             if (not record['accepted'] or record['frame'] != operation['frame']
-                    or record['status'] not in ('confirmed', 'disconnected') or record['bytes'] not in ('01', '02')):
+                    or record['status'] not in ('confirmed', 'disconnected') or record['bytes'] not in allowed_reads):
                 raise ValueError(f'{FREEZE_CASE}: operation {index} invalid read result')
             row.update(frame=operation['frame'], value=int(record['bytes'], 16), status=record['status'],
                        output_frame=record['frame'])
@@ -150,11 +154,11 @@ def project_freeze(trace, submitted):
 def freeze_control(rows):
     index = next(index for index, row in enumerate(rows)
                  if row['kind'] == 'read' and row['status'] == 'disconnected')
-    row = rows[index]
-    if row['value'] == 1:
-        raise ValueError(f'{FREEZE_CASE}: missing conflicting frozen repeat value')
+    latest = next(row['value'] for row in reversed(rows) if row['kind'] == 'add' and row['accepted'])
+    if rows[index]['value'] == latest:
+        raise ValueError(f'{FREEZE_CASE}: frozen tail did not roll back from the latest add')
     mutant = deepcopy(rows)
-    mutant[index]['value'] = 1
+    mutant[index]['value'] = latest
     return mutant, index
 
 
@@ -162,10 +166,9 @@ def render_freeze_rows(rows):
     entries = []
     for row in rows:
         accepted = 'TRUE' if row['accepted'] else 'FALSE'
-        clean = 'TRUE' if row['clean'] else 'FALSE'
         entries.append(
             f'[kind |-> "{row["kind"]}", frame |-> {row["frame"]}, value |-> {row["value"]}, '
-            f'accepted |-> {accepted}, delay |-> {row["delay"]}, clean |-> {clean}, '
+            f'accepted |-> {accepted}, delay |-> {row["delay"]}, '
             f'status |-> "{row["status"]}", output_frame |-> {row["output_frame"]}]'
         )
     body = ',\n    '.join(entries)

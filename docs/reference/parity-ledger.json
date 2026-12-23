@@ -6080,7 +6080,7 @@
             "res://tests/unit/test_peer_session.gd::multiple_locals",
             "res://tests/unit/test_driver_peer_parity.gd::runtime_delay"
           ],
-          "rationale": "Pinned tests/sessions/input_delay.rs (739 lines; SHA-256 96a5b97a476e54ee66070395a0f17255293fffaa5ee572d0124a97d9330a94ca) exercises P2P set_input_delay changes, remote/too-large rejection, unaffected peers, mid-session increases/decreases, pending-output handling and multi-local refusal (tests at 46-716). Local Session and Driver tests validate configuration bounds, repeated latest-input gaps and both-peer agreement; PeerSession cases pin scheduled/raised frontiers, runtime-delay peer parity and the reviewed multi-local refusal boundary, while unsupported runtime mutations stay transactional. The Rust generic trait/enum typing and sparse-save helpers are an intentional test-harness divergence.",
+          "rationale": "Pinned tests/sessions/input_delay.rs (739 lines; SHA-256 96a5b97a476e54ee66070395a0f17255293fffaa5ee572d0124a97d9330a94ca) exercises P2P set_input_delay changes, remote/too-large rejection, unaffected peers, mid-session increases/decreases, pending-output handling and multi-local refusal (tests at 46-716). Local Session and Driver tests validate configuration bounds, repeated latest-input gaps and both-peer agreement; PeerSession cases pin scheduled/raised frontiers, runtime-delay peer parity and the reviewed multi-local refusal boundary, while unsupported runtime mutations stay transactional. The Rust generic trait/enum typing is an intentional test-harness divergence.",
           "review": {
             "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
             "reviewer": "OpenCode",
@@ -6130,6 +6130,7 @@
           "applicability": "divergent",
           "port_test_ids": [
             "res://tests/unit/test_peer_session.gd::mesh",
+            "res://tests/unit/test_peer_session.gd::loss",
             "res://tests/unit/test_peer_session.gd::multiple_locals",
             "res://tests/unit/test_peer_session.gd::synchronization_events",
             "res://tests/unit/test_peer_session.gd::synchronization_timeout",
@@ -6141,7 +6142,7 @@
             "res://tests/unit/test_peer_lifecycle.gd::real_desync",
             "res://tests/unit/test_peer_lifecycle.gd::terminal_timeout"
           ],
-          "rationale": "Pinned tests/sessions/p2p.rs (1,464 lines; SHA-256 a108c68f5ddc86f42cd39b078a97507b39aa86804a62de34b163da42230f9517) covers P2P start/add/disconnect, desync detection, multi-player and data-driven sync/desync/timeout cases and handle-required errors (tests from 40-1434). Local peer_session cases pin mesh/loss/multi-local/lifecycle events/timeout/mismatch/scheduled and raised frontiers; peer_lifecycle pins healthy exchange, real desync and terminal timeout. The Rust generic enum/trait API, disabled-by-default sync timeout and absent raw remove/disconnect API are tested divergences documented in docs/session.md; supported P2P behavior is covered by the listed cases and scripts/oracle/p2p_launch.py.",
+          "rationale": "Pinned tests/sessions/p2p.rs (1,464 lines; SHA-256 a108c68f5ddc86f42cd39b078a97507b39aa86804a62de34b163da42230f9517) covers P2P start/add/disconnect, desync detection, multi-player and data-driven sync/desync/timeout cases and handle-required errors (tests from 40-1434). Local peer_session cases pin mesh/loss/multi-local/lifecycle events/timeout/mismatch/scheduled and raised frontiers; peer_lifecycle pins healthy exchange, real desync and terminal timeout. The Rust generic enum/trait API and per-handle remove/disconnect API are tested divergences; Godot's handshake defaults to no timeout while pinned sessions default to a 20 s configurable timeout (docs/handshake.md, docs/reference/session-configuration.md). Supported P2P behavior is covered by the listed cases and scripts/oracle/p2p_launch.py.",
           "review": {
             "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
             "reviewer": "OpenCode",
@@ -6458,7 +6459,7 @@
             "res://tests/unit/test_peer_drop_history.gd::pending_repair_raised_cut",
             "res://tests/unit/test_driver_peer_parity.gd::runtime_delay"
           ],
-          "rationale": "Pinned tests/simulation/differential.rs (3,582 lines; SHA-256 6d722ff70fe1e5c5ebc46539e510dd38249a3c4f6f9301474933a725ae3450e2) drives nominal differential schedules, runtime delay changes, graceful/automatic removals, spectator observations, hot-join schedules and rollback-evidence checks (54-766). Local oracle launchers queue_launch.py, p2p_launch.py, sync_floor_launch.py, drop_history_launch.py, rollback_formal.py and prediction_exhaustive.py compare actual pinned Rust and production Godot behavior; the listed cases pin queue delay/ring, rollback wrap/floor, donor history and runtime delay behavior. Hot join and complete barrier/coordinator parity remain deferred with #50 and #48.",
+          "rationale": "Pinned tests/simulation/differential.rs (3,582 lines; SHA-256 6d722ff70fe1e5c5ebc46539e510dd38249a3c4f6f9301474933a725ae3450e2) drives nominal differential schedules, runtime delay changes, graceful/automatic removals, spectator observations, hot-join schedules and rollback-evidence checks (54-766). Local oracle launchers queue_launch.py, p2p_launch.py, sync_floor_launch.py and drop_history_launch.py compare actual pinned Rust and production Godot behavior; rollback_formal.py projects observed Godot rollback episodes onto the pinned Rollback model and prediction_exhaustive.py exhausts bounded two-slot delivery schedules through the Godot session. The listed cases pin queue delay/ring, rollback wrap/floor, donor history and runtime delay behavior. Hot join and complete barrier/coordinator parity remain deferred with #50 and #48.",
           "review": {
             "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
             "reviewer": "OpenCode",
@@ -6571,7 +6572,7 @@
             "res://tests/unit/test_peer_checksum_repair.gd::pending_repair_is_not_a_loss",
             "res://tests/unit/test_driver_peer_parity.gd::observer_controls"
           ],
-          "rationale": "Pinned tests/simulation/harness/oracle.rs (2,835 lines; SHA-256 422e5e5ea8906f32251c267a77d3d56fcc49ce338404a85c9aead8449071caef) implements global confirmed-prefix agreement, cross-peer state agreement, in-band desync detection, post-heal liveness, freeze convergence, spectator assertions and negative-control verdicts (49-490, tests at 1560-2809). Local sustained mesh compares canonical state and rollback evidence for 2/4/8 peers; peer lifecycle, diagnostic trace and checksum-repair cases pin healthy agreement, real divergence, observer controls and repair behavior, while the P2P oracle and drop-history launcher replay pinned upstream controls. Rust allowlist/PCT/component-report harness details and multi-host spectator comparisons remain divergent (#49).",
+          "rationale": "Pinned tests/simulation/harness/oracle.rs (2,835 lines; SHA-256 422e5e5ea8906f32251c267a77d3d56fcc49ce338404a85c9aead8449071caef) implements global confirmed-prefix agreement, cross-peer state agreement, in-band desync detection, post-heal liveness, freeze convergence, spectator assertions and negative-control verdicts (Oracle type from line 496, tests at 1481-2835). Local sustained mesh compares canonical state and rollback evidence for 2/4/8 peers; peer lifecycle, diagnostic trace and checksum-repair cases pin healthy agreement, real divergence, observer controls and repair behavior, while the P2P oracle and drop-history launcher replay pinned upstream controls. Rust allowlist/PCT/component-report harness details and multi-host spectator comparisons remain divergent (#49).",
           "review": {
             "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
             "reviewer": "OpenCode",
@@ -6613,7 +6614,7 @@
         "bounded-simulation-shrinker": {
           "applicability": "divergent",
           "port_test_ids": [],
-          "rationale": "Pinned tests/simulation/harness/shrink.rs (2,269 lines; SHA-256 412001e8ceba5f8f9885047a36a1aaca3099b38865eeedd46a8dd745cc3958b2) provides explicit bounded deterministic shrinking: default 500 runs, length/step/remap/wrap and heal-preservation caps, peer/event/index remapping, option remapping and failure reproduction (21-604, tests at 960-2201). The Rust shrinker types and event schema are test-harness-only and do not ship; local equivalence is the bounded oracle shriners and topology/artifact launchers scripts/oracle/p2p_shrink.py, p2p_topology.py, p2p_artifact.py and their test modules (test_p2p_shrink.py, test_p2p_topology.py, test_p2p_artifact.py), which validate deterministic minimized receipts and controls. No supported runtime behavior is omitted.",
+          "rationale": "Pinned tests/simulation/harness/shrink.rs (2,269 lines; SHA-256 412001e8ceba5f8f9885047a36a1aaca3099b38865eeedd46a8dd745cc3958b2) provides explicit bounded deterministic shrinking: default 500 runs, length/step/remap/wrap and heal-preservation caps, peer/event/index remapping, option remapping and failure reproduction (implementation from line 21, tests at 1104-2269). The Rust shrinker types and event schema are test-harness-only and do not ship; local equivalence is the bounded oracle shrinkers and topology/artifact launchers scripts/oracle/p2p_shrink.py, p2p_topology.py, p2p_artifact.py and their test modules (test_p2p_shrink.py, test_p2p_topology.py, test_p2p_artifact.py), which validate deterministic minimized receipts and controls. No supported runtime behavior is omitted.",
           "review": {
             "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
             "reviewer": "OpenCode",
@@ -6821,15 +6822,13 @@
             "res://tests/unit/test_input_queue.gd::prediction",
             "res://tests/unit/test_input_queue.gd::ring",
             "res://tests/unit/test_input_queue.gd::reclaim",
-            "res://tests/unit/test_input_queue.gd::frozen_delay",
-            "res://tests/unit/test_input_queue.gd::released_freeze_cut",
             "res://tests/unit/test_snapshot_history.gd::round_trip",
             "res://tests/unit/test_snapshot_history.gd::failures",
             "res://tests/unit/test_snapshot_history.gd::validation",
             "res://tests/unit/test_rollback.gd::global_floor",
             "res://tests/unit/test_rollback.gd::snapshot_failure"
           ],
-          "rationale": "Pinned tests/verification/invariants.rs (1,389 lines; SHA-256 b9664ef539eb3b690e1cb4a69272f166f1009276a74150e24b0814f8ed590e1a) exercises the Rust InvariantChecker trait across InputQueue length/head/tail/frame bounds, delay and freeze transitions, wraparound, SyncLayer SavedStates construction/access/invalid frames, and mutation-detection controls (testing blocks from 77 through 1,364). The port has no public invariant-checker trait or mutable Rust slots; typed bounds, retained-address checks and transactional refusals replace those internal checks. The listed GDScript cases pin queue delay, prediction, ring reuse, reclamation, freeze cuts, snapshot round-trip/failure/validation and rollback-floor recovery equivalent behavior. Internal invariant trait mechanics are an intentional divergence.",
+          "rationale": "Pinned tests/verification/invariants.rs (1,389 lines; SHA-256 b9664ef539eb3b690e1cb4a69272f166f1009276a74150e24b0814f8ed590e1a) exercises the Rust InvariantChecker trait across InputQueue length/head/tail/frame bounds, delay and wraparound transitions, SyncLayer SavedStates construction/access/invalid frames, and mutation-detection controls (tests at 77-1389). The port has no public invariant-checker trait or mutable Rust slots; typed bounds, retained-address checks and transactional refusals replace those internal checks. The listed GDScript cases pin queue delay, prediction, ring reuse, reclamation, snapshot round-trip/failure/validation and rollback-floor recovery equivalent behavior. Internal invariant trait mechanics are an intentional divergence.",
           "review": {
             "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
             "reviewer": "OpenCode",
@@ -6870,7 +6869,7 @@
             "res://tests/unit/test_input_queue.gd::prediction_reentry",
             "res://tests/determinism/test_integer_encoding.gd::checksum"
           ],
-          "rationale": "Pinned tests/verification/metamorphic.rs (1,156 lines; SHA-256 2ff44ed210b7f68ed9e90243a83960cf7649c5bb963ab175d1753ddbc37d4d80) checks replay identity, distinct-input separation, additive input-sum commutativity, frame scaling, delay invariance, prediction-window invariance and save/prediction properties for its synthetic MetaGame (test blocks 211-1085). Its additive game makes input order commutative, but that relation is not general for interacting game inputs. Local canonical replay, corrected-input playback, rollback correction and checksum cases pin the valid replay/restore/rollback equivalences; the synthetic Rust metamorphic algebra is test-harness-only and not claimed as a general input-order property.",
+          "rationale": "Pinned tests/verification/metamorphic.rs (1,156 lines; SHA-256 2ff44ed210b7f68ed9e90243a83960cf7649c5bb963ab175d1753ddbc37d4d80) checks replay identity, distinct-input separation, additive input-sum commutativity, frame scaling, delay invariance, prediction-window invariance and save/prediction properties for its synthetic MetaGame (tests at 210-1107). Its additive game makes input order commutative, but that relation is not general for interacting game inputs. Local canonical replay, corrected-input playback, rollback correction and checksum cases pin the valid replay/restore/rollback equivalences; the synthetic Rust metamorphic algebra is test-harness-only and not claimed as a general input-order property.",
           "review": {
             "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
             "reviewer": "OpenCode",

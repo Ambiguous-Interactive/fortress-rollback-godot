@@ -75,9 +75,31 @@ def compare(expected, actual, names, counts, *, source_revision=REVISION):
                 integer(record['delay'], 0, 127, location)
                 if type(record['accepted']) is not bool or not isinstance(record['bytes'], str):
                     raise ValueError(f'{location}: invalid accepted or bytes type')
+                kind = record['kind']
                 kinds = ('add', 'add_reclaim', 'read', 'confirmed', 'retained', 'delay', 'delay_reclaim', 'discard', 'reset', 'freeze_at')
-                if record['kind'] not in kinds or record['status'] not in ('none', 'confirmed', 'predicted', 'disconnected'):
+                if kind not in kinds or record['status'] not in ('none', 'confirmed', 'predicted', 'disconnected'):
                     raise ValueError(f'{location}: unknown kind or status')
+                if kind in ('add', 'add_reclaim'):
+                    if record['bytes'] != '' or record['status'] != 'none':
+                        raise ValueError(f'{location}: invalid add record payload or status')
+                    if record['accepted']:
+                        if record['frame'] < 0:
+                            raise ValueError(f'{location}: accepted add missing frame')
+                    elif record['frame'] != -1:
+                        raise ValueError(f'{location}: refused add carries a frame')
+                elif kind in ('read', 'confirmed', 'retained'):
+                    if record['accepted']:
+                        if (record['frame'] < 0 or record['status'] not in ('confirmed', 'predicted', 'disconnected')
+                                or not record['bytes'] or len(record['bytes']) % 2
+                                or any(c not in '0123456789abcdef' for c in record['bytes'])):
+                            raise ValueError(f'{location}: invalid accepted read record')
+                    elif (record['frame'], record['bytes'], record['status']) != (-1, '', 'none'):
+                        raise ValueError(f'{location}: refused read carries a payload or status')
+                elif kind == 'reset':
+                    if not record['accepted'] or (record['frame'], record['bytes'], record['status']) != (-1, '', 'none'):
+                        raise ValueError(f'{location}: invalid reset record')
+                elif (record['frame'], record['bytes'], record['status']) != (-1, '', 'none'):
+                    raise ValueError(f'{location}: invalid {kind} record payload or status')
     for left, right, name in zip(expected['cases'], actual['cases'], names):
         for index, (first, second) in enumerate(zip(left['records'], right['records'])):
             if first != second:

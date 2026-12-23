@@ -3659,9 +3659,10 @@ Session, network, fuzz and benchmark assets:
   map to the existing Session/PeerSession/Spectator/Replay/drop unit cases and
   the queue, rollback, P2P, drop-history and replay oracle launchers. The
   slice adds a multi-local peer refusal assertion to
-  `test_peer_session.gd::multiple_locals`; Rust generic typing, disabled
-  sync timeout, sparse-save presets, raw UDP and explicit-removal/hot-join
-  APIs are documented divergences or deferred with #47, #48 and #50.
+  `test_peer_session.gd::multiple_locals`; Rust generic typing, default
+  timeout differences, sparse-save presets, raw UDP and
+  explicit-removal/hot-join APIs are documented divergences or deferred with
+  #47, #48 and #50.
 - `tests/network/{deterministic_ping,in_process_chaos,resilience}.rs` map to
   endpoint quality/RTT cases, sustained meshes, stalled-gossip and driver
   observer controls, and the fixed P2P profile corpus. The raw-UDP
@@ -3678,16 +3679,23 @@ Session, network, fuzz and benchmark assets:
 
 The same slice extends the nightly `queue_formal.py` projection with a
 `frozen-repeat` scenario and `QueueFreezeObservedTrace.tla`: TLC consumes all
-eight observed transitions (nine distinct states) and the stale-value control
-is rejected at transition 5, while the original `confirmed-overwrite` case
+ten observed transitions (eleven distinct states) and the latest-value control
+is rejected at transition 7, while the original `confirmed-overwrite` case
 still consumes four transitions (five states) and rejects its control at
-transition 3. `queue_contract.py` and `queue_trace.gd` accept the bounded
-`freeze_at` operation and return `disconnected` read status, and
-`docs/input-queue.md` documents the projection's bounds (missing agreed cuts,
-refreeze, pending correction markers and hot-join reactivation stay outside).
-Inspected zero-marker model/corpus/tooling files and the unsupported hot-join
+transition 3. `queue_contract.py` and `queue_trace.gd` validate per-kind
+record shapes and accept the bounded `freeze_at` operation and `disconnected`
+read status; `docs/input-queue.md` documents the projection's bounds (missing
+agreed cuts, refreeze, production correction-marker side effects beyond reset
+and hot-join reactivation stay outside).
+
+Only the 25 families named in this slice were reviewed here; other
+non-zero-marker families in the same directories (for example
+`tests/simulation/harness/mod.rs`, `tests/simulation/harness/schedule.rs`,
+`tests/network/multi_process.rs`, `tests/sessions/desync_harvest.rs`,
+`fuzz/fuzz_targets/fuzz_compression.rs` and `benches/p2p_session.rs`),
+inspected zero-marker model/corpus/tooling files and the unsupported hot-join
 family remain pending for later audit slices rather than being marked
-reviewed here.
+reviewed.
 
 ## Regression corpus applicability
 

@@ -20,6 +20,11 @@ ObservedStep(row) ==
             THEN FreezeAt(row.frame)
             ELSE /\ ~ENABLED FreezeAt(row.frame)
                  /\ UNCHANGED vars
+      [] row.kind = "reset" ->
+            /\ row.accepted
+            /\ IF firstIncorrectFrame = NULL_FRAME
+               THEN UNCHANGED vars
+               ELSE ResetPrediction
       [] row.kind = "delay" ->
             IF row.accepted
             THEN SetFrameDelay(row.value)
@@ -44,7 +49,6 @@ ReadMatches(row) ==
 
 ObservedChecks(row) ==
     /\ row.delay = frameDelay'
-    /\ row.clean = (firstIncorrectFrame' = NULL_FRAME)
     /\ ReadMatches(row)
 
 TraceNext ==

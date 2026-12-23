@@ -28,7 +28,10 @@ func _initialize() -> void:
 	var bundle: Dictionary = parser.data
 	var cases: Array[Dictionary] = []
 	for case: Dictionary in bundle["cases"]:
-		cases.append(_execute(case))
+		var executed: Dictionary = _execute(case)
+		if executed.is_empty():
+			return
+		cases.append(executed)
 	print(PREFIX + JSON.stringify({ "format": 1, "upstream_revision": revision, "complete": true, "cases": cases }))
 	quit(0)
 
@@ -71,8 +74,11 @@ func _execute(case: Dictionary) -> Dictionary:
 						status = "confirmed"
 					elif result.status == Queue.Status.DISCONNECTED:
 						status = "disconnected"
-					else:
+					elif result.status == Queue.Status.PREDICTED:
 						status = "predicted"
+					else:
+						_fail("unknown queue status")
+						return { }
 			"freeze_at":
 				accepted = queue.freeze_at(int(operation["frame"])) == Queue.Code.OK
 			"delay", "delay_reclaim":

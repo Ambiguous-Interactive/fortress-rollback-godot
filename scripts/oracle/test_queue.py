@@ -60,6 +60,34 @@ class QueueContractTests(unittest.TestCase):
                  'cases': [{'name': 'freeze', 'records': [record]}]}
         compare(trace, copy.deepcopy(trace), ['freeze'], [1])
 
+    def test_record_shape_validation_is_kind_specific(self):
+        base = {'index': 0, 'kind': 'read', 'accepted': True, 'frame': 1, 'bytes': '02',
+                'status': 'disconnected', 'first_incorrect': -1, 'delay': 0}
+        valid = {'format': 1, 'upstream_revision': 'd124c89080004d96971a629bb0427056ee1805e3', 'complete': True,
+                 'cases': [{'name': 'shape', 'records': [base]}]}
+        compare(valid, copy.deepcopy(valid), ['shape'], [1])
+        invalid = [
+            {'kind': 'add', 'accepted': False, 'frame': -1, 'bytes': 'zz', 'status': 'disconnected'},
+            {'kind': 'add', 'accepted': True, 'frame': -1, 'bytes': '', 'status': 'none'},
+            {'kind': 'add', 'accepted': False, 'frame': 0, 'bytes': '', 'status': 'none'},
+            {'kind': 'freeze_at', 'accepted': True, 'frame': -1, 'bytes': '', 'status': 'predicted'},
+            {'kind': 'freeze_at', 'accepted': True, 'frame': -1, 'bytes': '02', 'status': 'none'},
+            {'kind': 'read', 'accepted': False, 'frame': -1, 'bytes': '02', 'status': 'none'},
+            {'kind': 'read', 'accepted': True, 'frame': -1, 'bytes': '02', 'status': 'confirmed'},
+            {'kind': 'read', 'accepted': True, 'frame': 1, 'bytes': '', 'status': 'confirmed'},
+            {'kind': 'read', 'accepted': True, 'frame': 1, 'bytes': '0', 'status': 'confirmed'},
+            {'kind': 'read', 'accepted': True, 'frame': 1, 'bytes': 'GG', 'status': 'confirmed'},
+            {'kind': 'read', 'accepted': True, 'frame': 1, 'bytes': '02', 'status': 'none'},
+            {'kind': 'reset', 'accepted': False, 'frame': -1, 'bytes': '', 'status': 'none'},
+            {'kind': 'delay', 'accepted': True, 'frame': 0, 'bytes': '', 'status': 'none'},
+        ]
+        for change in invalid:
+            with self.subTest(record=change):
+                bad = copy.deepcopy(valid)
+                bad['cases'][0]['records'][0].update(change)
+                with self.assertRaisesRegex(ValueError, 'shape: operation 0'):
+                    compare(bad, copy.deepcopy(bad), ['shape'], [1])
+
     def test_observation_hook_preserves_original_and_replaces_stale_copy(self):
         # The observed crate must come from fresh pinned bytes, never an old altered hook.
         with tempfile.TemporaryDirectory() as directory:
