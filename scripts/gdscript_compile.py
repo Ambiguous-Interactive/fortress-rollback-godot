@@ -73,24 +73,17 @@ KNOWN_FAILURES = {
                                                    NO_TYPE.format("game"), NO_TYPE.format("session"), NO_TYPE.format("status")}),
     "tests/runner-controls/parse_error.gd": ("is the runner's parse-error fixture", {"Parse Error: Expected parameter name."}),
 }
-# Godot 4.3 crashes intermittently while it reloads this script (#769): 8 of 10 direct load-and-reload runs crashed on
-# 2026-12-15, and 8 of 8 did on 2026-12-08. A load without the reload and a preload as another script's dependency never
-# crashed, and --check-only parsed it 50 of 50 times. Both 4.3 sweeps skip its direct load; the check parses it alone in the
-# main project, and scripts that preload it compile it in both projects.
-SKIPPED = {"4.3": {"scripts/reference/browser/webrtc_physical.gd": "Godot 4.3 crashes when it reloads it"}}
-ENGINE_CRASH = "handle_crash: Program crashed with signal 11"
+# ResourceLoader.load already parses and compiles each script. can_instantiate() reports the compile verdict without the
+# second GDScript reload pass that crashes Godot 4.3 intermittently on scripts/reference/browser/webrtc_physical.gd (#769).
 ERROR = re.compile(r"SCRIPT ERROR: ([^\n]*)\n\s*at: GDScript::reload \(res://([^:\n]+):\d+\)")
 LOADER = """extends SceneTree
 
 func _init() -> void:
-\tvar skipped: PackedStringArray = OS.get_environment("COMPILE_SKIP").split(",", false)
 \tvar failed: PackedStringArray = []
 \tfor path: String in FileAccess.get_file_as_string(OS.get_environment("COMPILE_LIST")).split("\\n", false):
-\t\tif skipped.has(path):
-\t\t\tcontinue
 \t\tprint("COMPILE-LOADING " + path)
 \t\tvar script: Resource = ResourceLoader.load("res://" + path, "", ResourceLoader.CACHE_MODE_IGNORE)
-\t\tif script == null or not (script is GDScript) or (script as GDScript).reload() != OK:
+\t\tif script == null or not (script is GDScript) or not (script as GDScript).can_instantiate():
 \t\t\tfailed.append(path)
 \tfor path: String in failed:
 \t\tprint("COMPILE-FAILED " + path)
@@ -164,23 +157,28 @@ def stage_probe_project(root: Path, project: Path, files: list[str]) -> dict[str
     return staged
 
 
-def sweep(editor: Path, root: Path, files: list[str], skipped: list[str]) -> tuple[set[str], dict[str, list[str]]]:
+def sweep(editor: Path, root: Path, files: list[str]) -> tuple[set[str], dict[str, list[str]]]:
     """Load each script in one headless process; return the failed paths and each path's own errors."""
     with tempfile.TemporaryDirectory(prefix="gdscript-compile-") as scratch:
         loader, listing = Path(scratch) / "loader.gd", Path(scratch) / "files.txt"
         loader.write_text(LOADER, encoding="utf-8")
         listing.write_text("\n".join(files), encoding="utf-8")
-        environment = {**os.environ, "COMPILE_LIST": str(listing), "COMPILE_SKIP": ",".join(skipped)}
+        environment = {**os.environ, "COMPILE_LIST": str(listing)}
         result = subprocess.run([str(editor), "--headless", "--path", str(root), "-s", str(loader)], env=environment,
                                 capture_output=True, text=True, errors="replace", timeout=900, check=False)
     output = result.stdout + "\n" + result.stderr
     done = re.search(r"^COMPILE-DONE (\d+)$", output, re.MULTILINE)
     failed = set(re.findall(r"^COMPILE-FAILED (\S+)$", output, re.MULTILINE))
+    loading = re.findall(r"^COMPILE-LOADING (\S+)$", output, re.MULTILINE)
     if not done or int(done[1]) != len(failed):
-        loading = re.findall(r"^COMPILE-LOADING (\S+)$", output, re.MULTILINE)
         tail = "\n".join(output.strip().splitlines()[-20:])
         raise RuntimeError(f"{editor.name} stopped in {root.name} while loading {loading[-1] if loading else 'nothing yet'} "
                            f"(exit {result.returncode}):\n{tail}")
+    if loading != files:
+        missing = sorted(set(files) - set(loading))
+        extra = sorted(set(loading) - set(files))
+        detail = f"missing {missing}" if missing else f"unexpected {extra}" if extra else "out of order"
+        raise RuntimeError(f"{editor.name} loaded the wrong script list in {root.name} ({detail})")
     errors = collections.defaultdict(list)
     for match in ERROR.finditer(output):
         errors[match[2]].append(match[1])
@@ -216,33 +214,8 @@ def probe_problems(failed: set[str], errors: dict[str, list[str]], staged: dict[
     return [f"Godot {version}: {problem}" for problem in found]
 
 
-def probe_skips(staged: dict[str, str], version: str) -> list[str]:
-    """The staged names of the scripts SKIPPED lists for this version."""
-    return sorted(name for name, source in staged.items() if source in SKIPPED.get(version, {}))
-
-
-def check_only(editor: Path, project: Path, name: str) -> tuple[bool, str, list[str]]:
-    """Parse one script as the entry script; return whether it parsed, the output and its own errors."""
-    result = subprocess.run([str(editor), "--headless", "--path", str(project), "--check-only", "--script", f"res://{name}"],
-                            capture_output=True, text=True, errors="replace", timeout=900, check=False)
-    output = result.stdout + "\n" + result.stderr
-    return result.returncode == 0, output, [match[1] for match in ERROR.finditer(output) if match[2] == name]
-
-
-def skip_problems(editor: Path, project: Path, version: str) -> list[str]:
-    """A skipped script still has to parse. The engine crash is the reason for the skip, so a crash here is accepted too."""
-    found = []
-    for name in sorted(SKIPPED.get(version, {})):
-        parsed, output, errors = check_only(editor, project, name)
-        if parsed or (ENGINE_CRASH in output and not errors):
-            continue
-        found.append(f"Godot {version}: {name} no longer compiles: {'; '.join(errors[:3]) or 'no error reported'}")
-    return found
-
-
 def stale_entries(files: list[str]) -> list[str]:
     listed = {*KNOWN_FAILURES, *PROBE_SCRIPTS, *PROBE_ALIASES.values(), *MAIN_PROJECT_PROBES}
-    listed.update(name for skipped in SKIPPED.values() for name in skipped)
     return [f"{name} is not in the project; remove it from this script's lists" for name in sorted(listed - set(files))]
 
 
@@ -265,15 +238,12 @@ def main(argv: list[str] | None = None) -> int:
                 subprocess.run([str(editors[versions[0]]), "--headless", "--path", str(project), "--import"],
                                capture_output=True, timeout=900, check=False)
             for version in versions:
-                skipped = sorted(SKIPPED.get(version, {}))
-                failed, errors = sweep(editors[version], main_project, main_files, skipped)
+                failed, errors = sweep(editors[version], main_project, main_files)
                 version_problems = problems(failed, errors, main_files, version)
-                probes = {name: source for name, source in staged.items() if name not in probe_skips(staged, version)}
-                probe_failed, probe_errors = sweep(editors[version], probe_project, sorted(probes), [])
-                version_problems += probe_problems(probe_failed, probe_errors, probes, version)
-                version_problems += skip_problems(editors[version], main_project, version)
+                probe_failed, probe_errors = sweep(editors[version], probe_project, sorted(staged))
+                version_problems += probe_problems(probe_failed, probe_errors, staged, version)
                 found += version_problems
-                print(f"Godot {version}: loaded {len(main_files) - len(skipped)} scripts in the project and {len(probes)} in a probe "
+                print(f"Godot {version}: loaded {len(main_files)} scripts in the project and {len(staged)} in a probe "
                       f"project; {len(failed) + len(probe_failed)} failed; {len(version_problems)} unexpected", flush=True)
     except RuntimeError as error:
         found.append(str(error))
