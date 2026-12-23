@@ -3571,7 +3571,7 @@ changed. The scopes record the supported behavior that survives in GDScript
 and the Rust/runtime mechanisms that have no addon carrier:
 
 - `src/metrics.rs` (1,689 lines) -> `pull-based-metrics-surface`: six-field
-  `FortressSessionStatistics` plus endpoint gauges and diagnostics replace the
+  `FortressSessionTypes.Statistics` plus endpoint gauges and diagnostics replace the
   Copy snapshot/JSON metric structs, histogram buckets, per-message-kind,
   socket and event-discard counters and hot-join metrics. Event overflow is a
   terminal `event_capacity_exceeded` cause rather than discard counting.
