@@ -166,9 +166,10 @@ def freeze_control(rows):
 def refreeze_control(rows):
     refreeze = next(index for index, row in enumerate(rows)
                     if row['kind'] == 'freeze_at' and row['frame'] == FREEZE_CUT - 1)
-    index = refreeze + 1
-    if (index >= len(rows) or rows[index]['kind'] != 'read' or rows[index]['status'] != 'confirmed'
-            or rows[index]['value'] == int(FREEZE_SAMPLES[FREEZE_CUT - 1][1], 16)):
+    frozen_sample = int(FREEZE_SAMPLES[FREEZE_CUT][1], 16)
+    index = next(index for index in range(refreeze + 1, len(rows))
+                 if rows[index]['kind'] == 'read' and rows[index]['frame'] == FREEZE_CUT)
+    if rows[index]['status'] != 'confirmed' or rows[index]['value'] != frozen_sample:
         raise ValueError(f'{FREEZE_CASE}: refreeze read does not show the original frozen frame')
     mutant = deepcopy(rows)
     mutant[index]['status'] = 'disconnected'

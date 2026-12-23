@@ -3713,17 +3713,21 @@ or intentionally divergent rather than claimed as ported.
 
 Formal models and configurations (`specs/tla`):
 
-- **Port-projected or controlled models.** `SyncHandshakeV1` (and its
-  fair/mismatch companions and trace README), `InputQueue` and `Rollback`
-  already have bounded local projections in `handshake_formal.py`,
-  `queue_formal.py` and `rollback_formal.py`; `formal_controls.py` executes the
-  registered handler-disabled, basis-blind, immediate-minimum and
-  provisional-count controls with positive companions. `SpectatorSession.tla`
-  and `.cfg` run through `spectator_model.py`/`spectator_launch.py` with an
-  unsafe advance mutant. The session-803 queue projection adds the idempotent
-  refreeze row and refreeze-rollback control described above; `frozen-repeat`
-  consumes 11 transitions (12 states) and rejects stale-value and refreeze
-  rollbacks at transitions 8 and 7 on both pins.
+- **Port-projected or controlled models.** `SyncHandshakeV1` (base safety and
+  trace projection in `handshake_formal.py`, including matching, mismatch and
+  timeout traces), `InputQueue` and `Rollback` already have bounded local
+  projections in `handshake_formal.py`, `queue_formal.py` and
+  `rollback_formal.py`; `formal_controls.py` executes the registered
+  handler-disabled, basis-blind, immediate-minimum and provisional-count
+  controls with positive companions. `SyncHandshakeV1Fair` and
+  `SyncHandshakeV1Mismatch` remain deferred because fair liveness is
+  upstream-only, and the trace-contract README is excluded documentation.
+  `SpectatorSession.tla` and `.cfg` run through
+  `spectator_model.py`/`spectator_launch.py` with an unsafe advance mutant. The
+  session-803 queue projection adds the idempotent refreeze row and
+  refreeze-rollback control described above; `frozen-repeat` consumes 11
+  transitions (12 states) and rejects stale-value and refreeze rollbacks at
+  transitions 8 and 7 on both pins.
 - **Intentional divergences with runtime evidence.** `ChecksumBasis` (three
   files; the Godot FRGP v3 report has no basis-token carrier) and
   `ChecksumExchange` map to the bounded eager tracker and terminal

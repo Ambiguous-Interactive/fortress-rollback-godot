@@ -956,7 +956,7 @@
         "res://tests/unit/test_replay_terminal.gd::terminal_validation",
         "res://tests/unit/test_replay_terminal.gd::capture_refusals"
       ],
-      "rationale": "Pinned fuzz_replay_decode.rs (31 lines) calls Replay::<u32>::from_bytes on arbitrary bytes and re-serializes any accepted replay, requiring no panic, abort, over-allocation or round-trip failure. Godot uses the independent FRRP format rather than the Rust Replay layout; rejects_malformed_files now sweeps every v4 truncation, 512 seeded byte mutations/resizes with accepted round-trip, and 26 field bombs, while status_integrity and terminal/recording cases cover v5/v6 and bounds. No libFuzzer harness is ported.",
+      "rationale": "Pinned fuzz_replay_decode.rs (32 lines) calls Replay::<u32>::from_bytes on arbitrary bytes and re-serializes any accepted replay, requiring no panic, abort, over-allocation or round-trip failure. Godot uses the independent FRRP format rather than the Rust Replay layout; rejects_malformed_files now sweeps every v4 truncation, 512 seeded byte mutations/resizes with accepted round-trip, and 26 field bombs, while status_integrity and terminal/recording cases cover v5/v6 and bounds. No libFuzzer harness is ported.",
       "review": {
         "reviewer": "OpenCode",
         "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
@@ -1003,20 +1003,33 @@
     },
     "fortress:fuzz/fuzz_targets/fuzz_session_config.rs": {
       "applicability": "divergent",
-      "port_test_ids": [
-        "res://tests/unit/test_session_config.gd::bounds",
-        "res://tests/unit/test_session_config.gd::defaults",
-        "res://tests/unit/test_protocol_codec.gd::limits",
-        "res://tests/unit/test_protocol_codec.gd::types",
-        "res://tests/unit/test_protocol_codec.gd::semantics"
-      ],
-      "rationale": "Pinned fuzz_session_config.rs (107 lines) clamps queue length to 2-1024, exercises preset/default and delay validation, and builds sessions with arbitrary player/prediction/delay/timeout/save-mode values without starting them (36-98). The addon has no libFuzzer wrapper; test_session_config.gd::bounds/defaults and protocol codec limit/type/semantics cases pin configuration rejection, bounds and defaults.",
+      "port_test_ids": [],
+      "rationale": "Pinned fuzz_session_config.rs (107 lines) clamps queue length to 2-1024, exercises preset/default and delay validation, and builds sessions with arbitrary player/prediction/delay/timeout/save-mode values without starting them (36-98). The addon has no libFuzzer wrapper; the preserved bounded-configuration-rejection scope binds res://tests/unit/test_session_config.gd::bounds, while defaults and codec limit/type/semantics cases pin the remaining configuration behavior.",
       "review": {
         "reviewer": "OpenCode",
         "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
         "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
       },
-      "status": "intentional-divergence"
+      "status": "intentional-divergence",
+      "scopes": {
+        "bounded-configuration-rejection": {
+          "applicability": "supported",
+          "port_test_ids": [
+            "res://tests/unit/test_session_config.gd::bounds"
+          ],
+          "rationale": "The fuzz wrapper clamps queue and builder delay and skips startup. The native boundary case checks the resulting safe-error obligation on exact edges.",
+          "review": {
+            "evidence": "docs/reference/session-configuration.md#reviewed-source-identities",
+            "reviewer": "Codex",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            36
+          ],
+          "source_sha256": "606bc54e1a73341a7ff38abddbb7c0396fb49da7718098e8b628c046f43bbc3e",
+          "status": "covered"
+        }
+      }
     },
     "fortress:fuzz/fuzz_targets/fuzz_sync_layer_direct.rs": {
       "applicability": "divergent",
@@ -1039,7 +1052,7 @@
         "res://tests/unit/test_session_network_seams.gd::mesh_stall_save",
         "res://tests/unit/test_session_network_seams.gd::delayed_peer_start"
       ],
-      "rationale": "Pinned fuzz_sync_layer_direct.rs (106 lines) exercises SavedStates construction, get/save/load cell operations and invariant checking through __internal with clamped prediction windows and at most 500 operations. Godot exposes no SavedStates/__internal API; snapshot-history, rollback, buffer-ownership and session seam cases pin bounded ring storage, ownership, refusal and wrap behavior instead.",
+      "rationale": "Pinned fuzz_sync_layer_direct.rs (106 lines) exercises SavedStates construction and get/save/load cell operations through __internal with clamped prediction windows and at most 500 operations (the invariant-checker references are stale comments only). Godot exposes no SavedStates/__internal API; snapshot-history, rollback, buffer-ownership and session seam cases pin bounded ring storage, ownership, refusal and wrap behavior instead.",
       "review": {
         "reviewer": "OpenCode",
         "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
@@ -1306,7 +1319,7 @@
     "fortress:scripts/verification/lean-varint-pilot/smoke/Cargo.toml": {
       "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Manifest for the standalone Lean pilot smoke crate; smoke/src/lib.rs includes the upstream Rust varint file unchanged and the package is outside CI and rejected (README.md:10-18,65-86). No addon runtime depends on it.",
+      "rationale": "Manifest for the standalone Lean pilot smoke crate; smoke/src/lib.rs includes the upstream Rust varint file unchanged and the package is outside CI and rejected (README.md:10-18,55-75). No addon runtime depends on it.",
       "review": {
         "reviewer": "OpenCode",
         "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
@@ -1546,9 +1559,10 @@
       "applicability": "divergent",
       "port_test_ids": [
         "res://tests/unit/test_peer_drop_history.gd::pending_repair_raised_cut",
+        "res://tests/unit/test_peer_drop_barrier.gd::unconfirmed_fallback",
         "res://tests/unit/test_peer_drop_barrier.gd::agreed_frame"
       ],
-      "rationale": "Fair companion for CoordinatedPeerDrop requires receipt-raised resolution and bounded abort on arbitrary loss. Godot operators bound the same wait with drop_barrier_timeout_us and end the match with peer_drop_unconfirmed when the barrier cannot certify (test_peer_drop_barrier.gd::held_match, ::conflicting_certificate); the source fairness model is upstream evidence, not a GDScript liveness proof.",
+      "rationale": "Fair companion for CoordinatedPeerDrop requires receipt-raised resolution and bounded abort on arbitrary loss. Godot bounds the wait with drop_barrier_timeout_us; pending_repair_raised_cut pins the receipt-raised cut, agreed_frame pins survivor agreement, and unconfirmed_fallback pins that an unconfirmed barrier ends the match with peer_drop_unconfirmed and no freeze (test_peer_drop_barrier.gd). The source fairness model is upstream evidence, not a GDScript liveness proof.",
       "review": {
         "reviewer": "OpenCode",
         "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
@@ -1560,10 +1574,10 @@
       "applicability": "divergent",
       "port_test_ids": [
         "res://tests/unit/test_peer_drop_participant_loss.gd::coordinator_lost_before_commit",
-        "res://tests/unit/test_peer_drop_barrier.gd::held_match",
+        "res://tests/unit/test_peer_drop_barrier.gd::unconfirmed_fallback",
         "res://tests/unit/test_peer_drop_simultaneous.gd::simultaneous_departure"
       ],
-      "rationale": "Arbitrary-loss fault companion for CoordinatedPeerDrop requires prepared pre-commit operations to fail closed. Godot terminates the match on participant loss or an unconfirmable barrier and refuses partial freezes (test_peer_drop_participant_loss.gd, test_peer_drop_simultaneous.gd); the fault model is upstream evidence only.",
+      "rationale": "Arbitrary-loss fault companion for CoordinatedPeerDrop requires prepared pre-commit operations to fail closed. Godot terminates the match on participant loss, simultaneous incomplete participation or an unconfirmable barrier timeout and refuses partial freezes (test_peer_drop_participant_loss.gd, test_peer_drop_barrier.gd::unconfirmed_fallback, test_peer_drop_simultaneous.gd); the fault model is upstream evidence only.",
       "review": {
         "reviewer": "OpenCode",
         "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
@@ -6495,7 +6509,7 @@
         "res://tests/integration/test_peer_sustained_mesh.gd::peers_7",
         "res://tests/integration/test_peer_sustained_mesh.gd::peers_8"
       ],
-      "rationale": "Pinned tests/network/multi_process.rs (1,414 lines) runs a headless raw-UDP child-process peer harness with process timeouts and smoke/tier guards (991-1055, 1194-1414). Godot ships no raw-UDP peer executable; supported fixed-roster fault, partition, heal, delay and handshake behavior is covered by the deterministic P2P oracle profiles (scripts/oracle/p2p_launch.py, p2p_fleet.py, p2p_mixed.py, p2p_lifecycle_corpus.py; docs/reference/p2p-profiles.md) and the listed in-process/sustained-mesh cases.",
+      "rationale": "Pinned tests/network/multi_process.rs (6,290 lines) runs a headless raw-UDP child-process peer harness with peer-binary discovery, process timeouts, nightly host-stall tolerance and smoke-tier guards (991-1055, 1194-1414). Godot ships no raw-UDP peer executable; supported fixed-roster fault, partition, heal, delay and handshake behavior is covered by the deterministic P2P oracle profiles (scripts/oracle/p2p_launch.py, p2p_fleet.py, p2p_mixed.py, p2p_lifecycle_corpus.py; docs/reference/p2p-profiles.md) and the listed in-process/sustained-mesh cases.",
       "review": {
         "reviewer": "OpenCode",
         "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
@@ -7343,9 +7357,9 @@
         "res://tests/unit/test_input_queue.gd::validation",
         "res://tests/unit/test_session_config.gd::defaults",
         "res://tests/unit/test_session_config.gd::bounds",
-        "scripts/oracle/test_p2p.py::test_lifecycle_settings_strict",
-        "scripts/oracle/test_p2p.py::test_wrap_width_guards",
-        "scripts/oracle/test_p2p_schedule.py::test_tracked_hints_cover_the_current_corpus"
+        "scripts/oracle/test_p2p.py::P2PContractTests.test_lifecycle_settings_strict",
+        "scripts/oracle/test_p2p.py::P2PContractTests.test_wrap_width_guards",
+        "scripts/oracle/test_p2p_schedule.py::ScheduleHintTests.test_tracked_hints_cover_the_current_corpus"
       ],
       "rationale": "Pinned tests/simulation/harness/schedule.rs (3,750 lines) is the test-only schedule schema v20/generator/validator (policies 36-371, events 439-601, validator 793-1344, generator 1550-1751). Godot owns independent strict scenario grammars and validators in scripts/oracle/p2p_contract.py, queue_contract.py and sync_floor_contract.py plus config/queue tests; Rust GE/fragmentation/bandwidth policies, lifecycle event schema and generators are not ported.",
       "review": {
@@ -7358,7 +7372,7 @@
     "fortress:tests/simulation/harness/shrink.rs": {
       "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Pinned tests/simulation/harness/shrink.rs (2,269 lines) is a test-only bounded shrinker with deterministic attempt order, component remapping and truncation/ddmin (DEFAULT_MAX_RUNS=500 line 27; tests 1104-2269). It ships no runtime behavior. The existing bounded-simulation-shrinker scope records the test-harness-only divergence; local minimization/confirmation is owned by scripts/oracle/p2p_shrink.py, p2p_topology.py, p2p_artifact.py and their unittest suites.",
+      "rationale": "Pinned tests/simulation/harness/shrink.rs (2,269 lines) is a test-only bounded shrinker with deterministic attempt order, component remapping and truncation/ddmin (DEFAULT_MAX_RUNS=500 at line 21; tests 1104-2269). It ships no runtime behavior. The existing bounded-simulation-shrinker scope records the test-harness-only divergence; local minimization/confirmation is owned by scripts/oracle/p2p_shrink.py, p2p_topology.py, p2p_artifact.py and their unittest suites.",
       "review": {
         "reviewer": "OpenCode",
         "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",

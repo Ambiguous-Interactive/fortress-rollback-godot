@@ -224,6 +224,13 @@ class PortTestBindingTests(unittest.TestCase):
         errors = self.bound_errors(ledger, [self.bundle()])
         self.assertTrue(any("has no implemented receipt binding" in e for e in errors), errors)
 
+    def test_python_unittest_identity_requires_class_method(self):
+        self.assertIsNone(inventory.identity_error("scripts/oracle/test_p2p.py::P2PContractTests.test_lifecycle_settings_strict"))
+        self.assertIsNone(inventory.identity_error("scripts/oracle/test_spectator_runtime.py"))
+        self.assertIsNone(inventory.identity_error("scripts/oracle/spectator_runtime.py::check"))
+        error = inventory.identity_error("scripts/oracle/test_p2p.py::test_lifecycle_settings_strict")
+        self.assertIn("Class.method", error)
+
     def test_suite_mapping_needs_one_receipt_with_all_cases(self):
         second = "pressured_handshake_expiry"
         first_receipt, second_receipt = self.bundle(), self.bundle(case=second)

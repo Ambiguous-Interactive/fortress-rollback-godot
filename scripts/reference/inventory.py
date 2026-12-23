@@ -162,6 +162,7 @@ def new_ledger(inventory: dict) -> dict:
 
 
 IDENTITY_PATTERN = re.compile(r"^(?:res://(?P<suite>\S+?)(?:::(?P<case>\S+))?|(?P<script>\S+\.py)(?:::(?P<qualname>\S+))?)$")
+PYTHON_UNITTEST_FILE = re.compile(r"^scripts/(?:oracle|reference|tests)/test_[a-zA-Z0-9_]+\.py$")
 
 
 def identity_error(identity) -> str | None:
@@ -181,6 +182,8 @@ def identity_error(identity) -> str | None:
         return f"port test identity names a missing repository file: {identity}"
     if match.group("suite") and (target.suffix != ".gd" or not target.is_relative_to(REPO / "tests")):
         return f"port test identity does not name a repository test suite: {identity}"
+    if match.group("script") and PYTHON_UNITTEST_FILE.fullmatch(relative) and match.group("qualname") and "." not in match.group("qualname"):
+        return f"Python unittest identity must name Class.method: {identity}"
     return None
 
 

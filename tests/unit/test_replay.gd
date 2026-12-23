@@ -287,8 +287,12 @@ func _rejects_malformed_files(context: RefCounted) -> void:
 	for size: int in range(golden.size()):
 		truncated += int(Replay.new().decode(golden.slice(0, size)) != Replay.DecodeCode.MALFORMED)
 	context.equal(truncated, 0, "every truncation is malformed")
-	# Seeded arbitrary-byte mutations must fail cleanly or round-trip exactly.
+	# Seeded arbitrary-byte mutations must fail cleanly or round-trip exactly,
+	# and a refused decode must leave the previously loaded replay unchanged.
 	var state: int = 1701
+	var candidate: Replay = Replay.new()
+	context.equal(candidate.decode(golden), Replay.DecodeCode.OK, "load the golden replay before seeded mutations")
+	var expected: PackedByteArray = golden
 	for iteration: int in range(512):
 		var changed: PackedByteArray = golden.duplicate()
 		state = (state * 1664525 + 1013904223) & 4294967295
@@ -299,7 +303,6 @@ func _rejects_malformed_files(context: RefCounted) -> void:
 				break
 			state = (state * 1664525 + 1013904223) & 4294967295
 			changed[state % changed.size()] = (state >> 16) & 255
-		var candidate: Replay = Replay.new()
 		var result: int = candidate.decode(changed)
 		context.equal(
 			result in [Replay.DecodeCode.OK, Replay.DecodeCode.MALFORMED, Replay.DecodeCode.UNSUPPORTED_VERSION],
@@ -307,7 +310,8 @@ func _rejects_malformed_files(context: RefCounted) -> void:
 			"seeded mutation %d returns a typed result" % iteration,
 		)
 		if result == Replay.DecodeCode.OK:
-			context.bytes_equal(candidate.to_bytes(), changed, iteration, "accepted seeded mutation round-trips")
+			expected = changed
+		context.bytes_equal(candidate.to_bytes(), expected, iteration, "seeded mutation preserves or round-trips state")
 	const MALFORMED: int = Replay.DecodeCode.MALFORMED
 	const UNSUPPORTED: int = Replay.DecodeCode.UNSUPPORTED_VERSION
 	# Golden frames: 4 input bytes, a flag and an input digest each; frames 0 and 3 add a checksum.
