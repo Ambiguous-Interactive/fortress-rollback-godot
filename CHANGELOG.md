@@ -52,8 +52,6 @@
 
 ### Fixed
 
-- Verify the frozen input queue repeats its agreed value through the pinned TLA+ queue model, with a rejected stale-value control. [Input queue oracle](docs/input-queue.md#frozen-queue-repeat-model-check)
-
 - Anchor restored-channel quality-proof freshness at the later of probe dispatch and the last direct poll that drained the socket, so a delayed or backed-up poll cannot extend a stale proof into a promotion. [Fallback guide](docs/signalfish-fallback.md#routing-and-limits)
 
 - Refuse handshake, endpoint and peer-session configuration when the encoded local message fails to decode, and leave the instance reconfigure-able. [Handshake guide](docs/handshake.md#api)
