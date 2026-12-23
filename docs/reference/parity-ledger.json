@@ -2465,6 +2465,39 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "socket-buffer-allocation-invariants": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_signalfish_relay.gd::buffer_limits",
+            "res://tests/unit/test_input_endpoint.gd::construction_geometry"
+          ],
+          "rationale": "Pinned src/network/buffer.rs (121 lines; SHA-256 55176647c3530c80251532a295b40f29ef769242e43c97e30c6f2b9876787d33) rejects zero-sized socket buffers as InvalidInput (37-56), reserves via try_reserve_exact and maps failure to OutOfMemory (57-67), zero-fills (66) and warns with a fallback allocation when a reused send buffer is too small (26-35); inline tests pin zero/one-byte boundaries and the warning (80-120). The port has no raw buffer allocator: it enforces non-zero bounded options in input_endpoint_types.gd:62-82, handshake_types.gd:30-41, signalfish_relay_types.gd:97-126, signalfish_webrtc_types.gd:19-40 and signalfish_spectator_relay.gd:504-508, and reports capacity pressure through BACKPRESSURE (signalfish_relay.gd:342-346; signalfish_webrtc.gd:344-345). The audit added buffer_limits pinning the Relay and Direct option minima and zero-budget configure refusal (26 assertions); construction_geometry pins the endpoint option/retained boundaries. Fallible allocation and warning fallback have no GDScript counterpart, a reviewed divergence.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-runtime-utility-surface-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            1,
+            27,
+            31,
+            38,
+            47,
+            48,
+            80,
+            81,
+            86,
+            87,
+            93,
+            94,
+            101,
+            102
+          ],
+          "source_sha256": "55176647c3530c80251532a295b40f29ef769242e43c97e30c6f2b9876787d33",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/network/chaos_socket.rs": {
@@ -2561,6 +2594,47 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "xor-delta-rle-compression": {
+          "applicability": "excluded",
+          "port_test_ids": [
+            "res://tests/unit/test_input_endpoint.gd::input_send_retransmission"
+          ],
+          "rationale": "Pinned src/network/compression.rs (1,313 lines; SHA-256 393e0e763a3173f5c067e204aaf8384364b7050168b76d7ed1c286e9f8f8a45d) composes XOR-delta encoding against a reference frame with RLE (91-120,152-303), bounds decoded frames at 4096 (26,342-357), carries typed CompressionError/reason mapping and fallible allocation (43-83,171-234,250-272,305-409), and pins round-trips, bombs, malformed streams and properties (457-1313). The port deliberately has no compression codec: input_endpoint.gd:432-460,481-566, protocol_codec.gd:292-319 and protocol_validation.gd:72-92 send, frame and validate uncompressed fixed-width rows, and test_input_endpoint.gd::input_send_retransmission pins literal raw bytes and INVALID_PACKET for RLE-shaped bodies. This is the same intentional raw-wire divergence recorded by rle.rs::input-wire-compression; the compression error variants are covered as absent by error.rs::typed-failure-taxonomy.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-runtime-utility-surface-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            26,
+            44,
+            58,
+            73,
+            91,
+            112,
+            128,
+            152,
+            171,
+            241,
+            254,
+            285,
+            293,
+            313,
+            544,
+            874,
+            909,
+            964,
+            996,
+            1097,
+            1137,
+            1192,
+            1286
+          ],
+          "source_sha256": "393e0e763a3173f5c067e204aaf8384364b7050168b76d7ed1c286e9f8f8a45d",
+          "status": "not-applicable"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/network/messages.rs": {
@@ -3333,6 +3407,44 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "protocol-state-variant-surface": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_endpoint_lifecycle.gd::disconnect_shutdown",
+            "res://tests/unit/test_handshake.gd::roundtrips",
+            "res://tests/unit/test_peer_session.gd::synchronization_events"
+          ],
+          "rationale": "Pinned src/network/protocol/state.rs (531 lines; SHA-256 45b511e30788f2d21642af95eaf1ded724b694fbbe95ea28ebe8641066f2e960) defines the five-variant ProtocolState enum (92-146), exact PascalCase as_str (148-162) and Display (164-168), exhaustive equality/Debug/Display tests (170-310) and Kani variant/index proofs (330-531). The port has no enum or Display/index helper: lifecycle status travels as lowercase strings 'initializing', 'synchronizing', 'running', 'terminated' and peer-level 'unconfigured' (handshake.gd:51-53,75,148-153,215,316-327,345-346; input_endpoint.gd:316-327; peer_session.gd:715-724), and Disconnected/Shutdown collapse into immediate 'terminated' as already dispositioned by disconnect-goodbye-shutdown (endpoint_lifecycle.gd:45-68,78-129). Tests pin the status strings, timing and immediate terminal behavior; Rust traits, Display and Kani index surfaces have no local carrier.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-runtime-utility-surface-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            92,
+            153,
+            165,
+            184,
+            219,
+            229,
+            273,
+            290,
+            298,
+            299,
+            330,
+            372,
+            393,
+            418,
+            436,
+            459,
+            485,
+            512
+          ],
+          "source_sha256": "45b511e30788f2d21642af95eaf1ded724b694fbbe95ea28ebe8641066f2e960",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/network/socket_receive.rs": {
@@ -3340,6 +3452,64 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "bounded-receive-poll": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_signalfish_relay.gd::receive_budget",
+            "res://tests/unit/test_signalfish_relay_pressure.gd::recoverable",
+            "res://tests/unit/test_signalfish_webrtc.gd::receive"
+          ],
+          "rationale": "Pinned src/network/socket_receive.rs (314 lines; SHA-256 7c1325d51c4e0afc1438a802ed4d897aec6b3ccc91d3e51574608abf46164895) drains raw datagrams with a 256 raw-attempt cap (11-42; src/lib.rs:306), skips empty buffers, lazily sizes the batch, validates and decodes each datagram (44-96), reports parse errors continuing to drain (97-112), and handles WouldBlock/ConnectionReset/other socket errors (115-131). The port has no raw UDP socket; bounded receive service lives in signalfish_relay.gd:252-306, signalfish_webrtc.gd:232-319, signalfish_fallback.gd:205-355 and the endpoint codec gate input_endpoint.gd:166-220. The reviewed divergence is policy: malformed inner packets latch PEER_FAILURE instead of being dropped and continuing (docs/signalfish-relay.md:290, docs/signalfish-webrtc.md:51-54). Tests pin the bounded receive budget, retained backpressure head, attribution and malformed-packet refusal.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-runtime-utility-surface-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            11,
+            151,
+            167,
+            168,
+            214,
+            215,
+            269,
+            270,
+            298,
+            299
+          ],
+          "source_sha256": "7c1325d51c4e0afc1438a802ed4d897aec6b3ccc91d3e51574608abf46164895",
+          "status": "intentional-divergence"
+        },
+        "receive-metrics-and-reject-throttling": {
+          "applicability": "excluded",
+          "port_test_ids": [
+            "res://tests/unit/test_signalfish_relay.gd::ingress",
+            "res://tests/unit/test_signalfish_webrtc.gd::receive"
+          ],
+          "rationale": "Pinned socket_receive.rs records SocketMetrics counters (21,45-60,69-95), saturates a per-poll raw attempt cap (28-42) and rate-limits one Warning violation per WireRejectKind family per poll via a resetting bitmask (97-112; codec.rs:261-345), with inline coverage of counter, rate-limit and error branches (167-313). The port has no SocketMetrics, violation observer, raw socket adapter or reject-family classifier; its closest analog is the integer status().rejected counter and specific refusal codes (signalfish_relay.gd:414-425; signalfish_webrtc.gd:366-374), pinned by ingress and receive. Rust metrics and violation telemetry have no GDScript carrier and stay excluded.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-runtime-utility-surface-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            11,
+            136,
+            151,
+            167,
+            168,
+            214,
+            215,
+            269,
+            270,
+            298,
+            299
+          ],
+          "source_sha256": "7c1325d51c4e0afc1438a802ed4d897aec6b3ccc91d3e51574608abf46164895",
+          "status": "not-applicable"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/network/tokio_socket.rs": {
@@ -3430,6 +3600,35 @@
         "evidence": "docs/reference/INVENTORY.md#scoped-wire-fixture-audit",
         "reviewer": "Codex scoped source inspection",
         "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "scopes": {
+        "pinned-v6-wire-fixtures": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_protocol_codec.gd::bounded_wire_admission",
+            "res://tests/unit/test_handshake.gd::wire_layout"
+          ],
+          "rationale": "Pinned src/network/wire_golden_v6.rs (404 lines; SHA-256 7e1b97f26bfc25cd6293813ccbe936fbd6bad5dcdfdd17d1f667905961e324e9) freezes exact bytes for all 23 protocol-v6 message variants and their operation header (16-141), maps every body variant through fixtures/name/expected (143-376), runs the immutable exact-byte suite (378-381) and pins disabled-hot-join recognition (383-404). The GDScript codec deliberately uses its own FRGP v3 layout (protocol_codec.gd:8-10,44-76; protocol_validation.gd:61-147; protocol_types.gd:11-24) and refuses every pinned v6 packet; tests/fixtures/protocol/pinned_v6.json archives the 23 arrays with source digest and content digest, checked by scripts/reference/test_pinned_v6_fixture.py:61-86 (2/2 passed), while test_protocol_codec.gd::bounded_wire_admission and test_handshake.gd::wire_layout pin refusal, local layout and endpoint atomicity. This complements codec.rs::bounded-wire-admission and messages.rs::handshake-wire-layout; the disabled-hot-join error text has no local analogue because FRGP rejects those kinds as unsupported.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-runtime-utility-surface-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            16,
+            132,
+            143,
+            322,
+            350,
+            378,
+            379,
+            383,
+            384,
+            385
+          ],
+          "source_sha256": "7e1b97f26bfc25cd6293813ccbe936fbd6bad5dcdfdd17d1f667905961e324e9",
+          "status": "intentional-divergence"
+        }
       },
       "status": "pending"
     },
@@ -3549,6 +3748,43 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "deterministic-rng-surface": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/determinism/test_integer_encoding.gd::rng",
+            "res://tests/unit/test_handshake.gd::tokens"
+          ],
+          "rationale": "Pinned src/rng.rs (1,269 lines; SHA-256 74e5e09fedb78de25987ea53ec37ec7f50abc648c7056048455e196f6cbd3685) defines the PCG32 XSH-RR generator (41-96), SeedableRng/Rng range and byte helpers (101-292), RandomValue conversions (294-378), the thread-local entropy RNG and random() (380-433) and timing_entropy_seed (435-488), with inline and property suites (526-1269). The addon carries no PCG32 or thread RNG: handshake tokens are caller-supplied 16-byte values validated, collision-fenced and consumed by handshake.gd:69-79,241-255 (already dispositioned by handshake-request-id-representation), game simulation owns its PRNG state in snapshots (docs/contracts.md:202-204; INVENTORY.md:3436-3443), and the deterministic sample contract is pinned by test_integer_encoding.gd::rng against known xorshift values, save/load resume and 53-bit [0,1) floats. The audit fixed the sample's old division by 2^62 (values reached 2.0) to the upper-53-bit / 2^53 form; thread-local and wall-clock entropy have no deterministic GDScript counterpart.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-runtime-utility-surface-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            41,
+            60,
+            76,
+            91,
+            101,
+            117,
+            129,
+            145,
+            172,
+            211,
+            249,
+            265,
+            295,
+            367,
+            375,
+            390,
+            411,
+            430
+          ],
+          "source_sha256": "74e5e09fedb78de25987ea53ec37ec7f50abc648c7056048455e196f6cbd3685",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/serialization_golden_bincode_2_0_1.rs": {
@@ -4309,6 +4545,44 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "drop-ready-digest-admission": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_drop_barrier.gd::conflicting_certificate",
+            "res://tests/unit/test_peer_drop_barrier.gd::unreported_window_certificate_is_refused",
+            "res://tests/unit/test_peer_drop_barrier.gd::mismatched_attestation_aborts",
+            "res://tests/unit/test_peer_drop_barrier.gd::stale_messages",
+            "res://tests/unit/test_peer_drop_commit.gd::contradictory_ready_digest"
+          ],
+          "rationale": "Pinned src/sessions/ready_transcripts.rs (608 lines; SHA-256 621aad3988619b5f86eac3cf59ad4127b79c362efc9d81e20067594b21c135a7) keeps Ready reports in Provisional/Locked typestates (22-56), admits Count only for an authority or matching lock and Provisional otherwise (58-85), locks and promotes only matching cut/digest transcripts (104-230), rejects conflicting reports/cuts (232-314), resyncs counted sets (316-337), and proves those rules with Kani (376-471). The port preserves the safety result through its barrier certificate: the proposer locks a digest from retained frozen bytes and rejects any certificate with a different cut/digest (peer_drop_barrier.gd:455-475); a follower validates its own retained bytes against the coordinator digest before certifying (501-531); READY requires a prior inventory answer, valid receipts/bound/coverage and matching witness, with identical retries idempotent (651-680); an uncertified commit is refused (713-730). It has no provisional typestate/queue and fails closed on any conflicting READY, including non-authority artifacts (471-474,676-678,969-976; docs/peer-lifecycle.md:278-279,318-320), whereas the pinned caller discards non-authority conflicts (p2p_session.rs:3890-3905). That stricter policy is the reviewed intentional divergence; the listed cases pin digest/cut conflicts, unreported windows, mismatched attestation and stale messages.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-runtime-utility-surface-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            24,
+            32,
+            60,
+            74,
+            89,
+            104,
+            182,
+            193,
+            215,
+            238,
+            281,
+            321,
+            341,
+            376,
+            404,
+            436
+          ],
+          "source_sha256": "621aad3988619b5f86eac3cf59ad4127b79c362efc9d81e20067594b21c135a7",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/sessions/replay_session.rs": {
@@ -4462,6 +4736,50 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "drop-operation-identity-replay": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_drop_identity.gd::operation_sequence_derivation",
+            "res://tests/unit/test_peer_drop_identity.gd::report_identity",
+            "res://tests/unit/test_peer_drop_identity.gd::future_prepare",
+            "res://tests/unit/test_peer_drop_barrier.gd::replayed_operation_is_refused",
+            "res://tests/unit/test_peer_drop_barrier.gd::stale_messages"
+          ],
+          "rationale": "Pinned src/sessions/terminal_epoch.rs (944 lines; SHA-256 eb4ccced13218f1a81037ddb33d51351a33449523043d35c4df5445d57d88ef2) defines monotone terminal-attempt epochs with bounded fallback adoption (26-51,230-271), canonical target-set/authority keys (75-198), and a bounded two-generation-per-target table that prunes only stale spaces and refuses rather than evicting a live epoch (202-409), backed by Kani and unit suites (411-943). The port's Godot-scoped drop wire has no terminal_epoch field; instead it derives coordinator, coordinator generation from the connection era, operation = highest target era + 1, target-set digest and roster digest (peer_drop_barrier.gd:280-302,788-828,1130-1166; pinned base sequence p2p_session.rs:2867-2872), and refuses replayed PREPARE/BACKFILL for closed identities through a bounded closed-operation journal (359-376,820-828). The terminal schedule is absent because fixed membership never retries an operation for one target set or takes over coordination (docs/supported.md:43,47,88-90; docs/peer-session.md:163-166; no acting fallback, issue #48), so a table entry can never be evicted or reused in supported scope; the divergence must be revisited if #50/#38/#48 land. The audit added operation_sequence_derivation pinning the era, coordinator and sequence formula (2,574 assertions); the identity/replay cases pin foreign-field, future-prepare and closed-operation rejection.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-runtime-utility-surface-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            32,
+            36,
+            45,
+            60,
+            81,
+            97,
+            147,
+            181,
+            202,
+            211,
+            228,
+            232,
+            249,
+            279,
+            290,
+            306,
+            326,
+            381,
+            405,
+            453,
+            492,
+            546
+          ],
+          "source_sha256": "eb4ccced13218f1a81037ddb33d51351a33449523043d35c4df5445d57d88ef2",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/sync.rs": {
