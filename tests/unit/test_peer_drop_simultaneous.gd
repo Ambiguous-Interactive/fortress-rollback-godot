@@ -10,18 +10,25 @@ const TARGETS: Array[int] = [3, 4]
 const SURVIVORS: Array[int] = [0, 1, 2]
 const SAME_STEP_SURVIVORS: Array[int] = [0, 1]
 const SAME_STEP_TARGETS: Array[int] = [2, 3]
+const LOWER_SURVIVORS: Array[int] = [2, 3]
+const LOWER_TARGETS: Array[int] = [0, 1]
 const BLOCKED_LINKS: Array[Vector2i] = [Vector2i(2, 1), Vector2i(3, 0)]
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["simultaneous_departure", "same_step_multi_drop_majority"])
+	return PackedStringArray(["simultaneous_departure", "same_step_multi_drop_majority", "same_step_stale_answer_race", "same_step_lower_targets"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
-	if name == "same_step_multi_drop_majority":
-		_same_step_multi_drop(context)
-	else:
-		_simultaneous_departure(context)
+	match name:
+		"same_step_multi_drop_majority":
+			_same_step_multi_drop(context)
+		"same_step_stale_answer_race":
+			_same_step_stale_answer_race(context)
+		"same_step_lower_targets":
+			_same_step_lower_targets(context)
+		_:
+			_simultaneous_departure(context)
 	context.finish()
 
 
@@ -204,15 +211,22 @@ func _play_same_step(context: RefCounted, mesh: Dictionary, frames: int, active:
 			_deliver_same_step(context, mesh, _drain_same_step(mesh), true)
 
 
-func _service_survivors(context: RefCounted, mesh: Dictionary, elapsed: int, stop_on_drop: bool) -> void:
+func _service_survivors(
+	context: RefCounted,
+	mesh: Dictionary,
+	elapsed: int,
+	stop_on_drop: bool,
+	survivors: Array[int] = SAME_STEP_SURVIVORS,
+	targets: Array[int] = SAME_STEP_TARGETS,
+) -> void:
 	var waited: int = 0
 	while waited < elapsed:
 		var terminated: bool = false
 		var complete: bool = true
-		for survivor: int in SAME_STEP_SURVIVORS:
+		for survivor: int in survivors:
 			if mesh.peers[survivor].status().lifecycle == Types.Lifecycle.TERMINATED:
 				terminated = true
-			for target: int in SAME_STEP_TARGETS:
+			for target: int in targets:
 				if not mesh.peers[survivor]._drops.is_dropped(_id(target).hex_encode()):
 					complete = false
 		if terminated or (stop_on_drop and complete):
@@ -222,7 +236,7 @@ func _service_survivors(context: RefCounted, mesh: Dictionary, elapsed: int, sto
 			return
 		mesh.now += 1000
 		waited += 1000
-		for survivor: int in SAME_STEP_SURVIVORS:
+		for survivor: int in survivors:
 			var polled: int = mesh.peers[survivor].poll(mesh.now)
 			if polled != I.Code.OK:
 				context.equal(polled, I.Code.TERMINATED, "a same-step survivor stops only by its own refusal")
@@ -274,3 +288,128 @@ func _deliver_same_step(context: RefCounted, mesh: Dictionary, packets: Array[Di
 		if terminated and code == I.Code.TERMINATED:
 			continue
 		context.equal(code, I.Code.OK, "deliver same-step encoded packet from %d to %d" % [packet.from, packet.to])
+
+
+# Value: protects=an unanswered barrier rebuilt for a joint departure discards stale pre-digest answers; fails_when=an old-roster report blocks the roster correction;
+# why_new=a prepare sent before the second departure can return an old-roster answer; seam=none
+func _same_step_stale_answer_race(context: RefCounted) -> void:
+	var mesh: Dictionary = _build(context, L.Disconnect.CONTINUE, 8, 4, [], 250000, 64, 48)
+	mesh["drop_events"] = { }
+	mesh["reasons_by_peer"] = { }
+	mesh["blocked_drops"] = { }
+	mesh["barrier_wire"] = []
+	mesh["blocked"] = false
+	_play(context, mesh, 6, true)
+	mesh.now += 1000
+	var turn: int = mesh.now
+	for target: int in SAME_STEP_TARGETS:
+		context.equal(mesh.peers[target].close(turn, 7), I.Code.OK, "old-roster target says goodbye")
+	var farewells: Array[Dictionary] = _drain_same_step(mesh)
+	var g2_0: Dictionary = _first_same_step_packet(context, farewells, 2, 0, T.Kind.GOODBYE)
+	var g2_1: Dictionary = _first_same_step_packet(context, farewells, 2, 1, T.Kind.GOODBYE)
+	var g3_0: Dictionary = _first_same_step_packet(context, farewells, 3, 0, T.Kind.GOODBYE)
+	var g3_1: Dictionary = _first_same_step_packet(context, farewells, 3, 1, T.Kind.GOODBYE)
+	context.equal(mesh.peers[0].receive(g2_0.bytes, _id(2), turn), I.Code.OK, "survivor 0 observes the first target")
+	var stale_prepare: Dictionary = _first_same_step_packet(context, _drain_same_step(mesh), 0, 1, T.Kind.DROP_BARRIER, Drop.Phase.PREPARE)
+	context.equal(mesh.peers[1].receive(stale_prepare.bytes, _id(0), turn), I.Code.OK, "survivor 1 buffers the stale prepare before any observation")
+	context.equal(mesh.peers[1].receive(g2_1.bytes, _id(2), turn), I.Code.OK, "survivor 1 observes only the first target")
+	var old_report: Dictionary = _first_same_step_packet(context, _drain_same_step(mesh), 1, 0, T.Kind.DROP_BARRIER, Drop.Phase.REPORT, Drop.Stage.INVENTORY)
+	context.equal(mesh.peers[0].receive(old_report.bytes, _id(1), turn), I.Code.OK, "survivor 0 accepts the old-roster report")
+	var key2: String = _id(2).hex_encode()
+	var key3: String = _id(3).hex_encode()
+	var first_barrier: Drop.Barrier = mesh.peers[0]._drops.barrier(key2)
+	context.equal(first_barrier.answers.size(), 1, "old-roster report reached the unanswered barrier")
+	_drain_same_step(mesh)
+	context.equal(mesh.peers[0].receive(g3_0.bytes, _id(3), turn), I.Code.OK, "survivor 0 observes the second target in the same turn")
+	first_barrier = mesh.peers[0]._drops.barrier(key2)
+	context.equal(first_barrier.answers.is_empty(), true, "same-turn rebuild discards the stale pre-digest answer")
+	context.equal(first_barrier.state, Drop.PENDING, "stale answer does not fail the target barrier")
+	var rebuilt_wire: Array[Dictionary] = _drain_same_step(mesh)
+	_first_same_step_packet(context, rebuilt_wire, 0, 1, T.Kind.DROP_BARRIER, Drop.Phase.PREPARE, -1, 2, first_barrier.roster_digest)
+	context.equal(mesh.peers[1].receive(g3_1.bytes, _id(3), turn), I.Code.OK, "survivor 1 observes the second target in the same turn")
+	var second_barrier: Drop.Barrier = mesh.peers[1]._drops.barrier(key2)
+	context.equal(second_barrier.roster_digest, first_barrier.roster_digest, "both survivors derive the same rebuilt roster digest")
+	context.equal(mesh.peers[0]._drops.barrier(key3) != null, true, "the second target barrier opened")
+	for packet: Dictionary in rebuilt_wire:
+		if SAME_STEP_SURVIVORS.has(int(packet.from)) and SAME_STEP_SURVIVORS.has(int(packet.to)):
+			context.equal(mesh.peers[packet.to].receive(packet.bytes, _id(packet.from), turn), I.Code.OK, "deliver the rebuilt same-turn prepare")
+	_service_survivors(context, mesh, 700000, true)
+	for survivor: int in SAME_STEP_SURVIVORS:
+		var status: Types.Status = mesh.peers[survivor].status()
+		context.equal(status.lifecycle, Types.Lifecycle.RUNNING, "survivor %d keeps running after the stale-answer race" % survivor)
+		context.equal(status.reason, Types.Code.OK, "survivor %d reports no terminal cause" % survivor)
+		for target: int in SAME_STEP_TARGETS:
+			var key: String = _id(target).hex_encode()
+			var barrier: Drop.Barrier = mesh.peers[survivor]._drops.barrier(key)
+			context.equal(barrier != null and barrier.state == Drop.COMMITTED, true, "survivor %d commits target %d after the stale answer" % [survivor, target])
+			context.equal(mesh.peers[survivor]._core.frozen_frame(target) >= 0, true, "survivor %d freezes target %d" % [survivor, target])
+			context.equal(mesh.drop_events.get("%d:%d" % [survivor, target], []).size(), 1, "survivor %d emits one peer_dropped for target %d" % [survivor, target])
+	context.equal(mesh.unconfirmed, 0, "the stale answer race leaves no unconfirmed reason")
+	context.equal(mesh.reasons, [], "the stale answer race records no terminal reason")
+
+
+func _first_same_step_packet(
+	context: RefCounted,
+	packets: Array[Dictionary],
+	from_peer: int,
+	to_peer: int,
+	kind: int,
+	phase: int = -1,
+	stage: int = -1,
+	target_slot: int = -1,
+	roster_digest: int = -1,
+) -> Dictionary:
+	for packet: Dictionary in packets:
+		if int(packet.from) != from_peer or int(packet.to) != to_peer:
+			continue
+		var decoded: T.Result = Codec.decode(packet.bytes, _limits(4))
+		context.equal(decoded.code, T.Code.OK, "race wire packet decodes")
+		if decoded.code != T.Code.OK or decoded.message.kind != kind:
+			continue
+		if phase >= 0 and decoded.message.phase != phase:
+			continue
+		if stage >= 0 and decoded.message.stage != stage:
+			continue
+		if target_slot >= 0 and (decoded.message.data.is_empty() or decoded.message.data[0] != target_slot):
+			continue
+		if roster_digest >= 0 and decoded.message.participants_digest != roster_digest:
+			continue
+		return packet
+	context.equal(false, true, "expected race packet from %d to %d kind %d" % [from_peer, to_peer, kind])
+	return { "from": -1, "to": -1, "bytes": PackedByteArray() }
+
+
+# Value: protects=lowest-slot departing targets hand coordination to a surviving proposer; fails_when=a departed slot stays coordinator and the barrier never proposes;
+# why_new=the primary layout keeps survivors in the lowest slots; seam=none
+func _same_step_lower_targets(context: RefCounted) -> void:
+	var mesh: Dictionary = _build(context, L.Disconnect.CONTINUE, 8, 4, [], 250000, 64, 48)
+	mesh["drop_events"] = { }
+	mesh["reasons_by_peer"] = { }
+	mesh["blocked_drops"] = { }
+	mesh["barrier_wire"] = []
+	mesh["blocked"] = false
+	_play(context, mesh, 6, true)
+	mesh.now += 1000
+	var turn: int = mesh.now
+	for target: int in LOWER_TARGETS:
+		context.equal(mesh.peers[target].close(turn, 7), I.Code.OK, "lower-slot target says goodbye")
+	var farewells: Array[Dictionary] = _drain_same_step(mesh)
+	for target: int in LOWER_TARGETS:
+		for survivor: int in LOWER_SURVIVORS:
+			var goodbye: Dictionary = _first_same_step_packet(context, farewells, target, survivor, T.Kind.GOODBYE)
+			context.equal(mesh.peers[survivor].receive(goodbye.bytes, _id(target), turn), I.Code.OK, "lower-slot survivor observes the target goodbye")
+	_service_survivors(context, mesh, 700000, true, LOWER_SURVIVORS, LOWER_TARGETS)
+	for survivor: int in LOWER_SURVIVORS:
+		var status: Types.Status = mesh.peers[survivor].status()
+		context.equal(status.lifecycle, Types.Lifecycle.RUNNING, "lower-slot survivor %d keeps running" % survivor)
+		context.equal(status.reason, Types.Code.OK, "lower-slot survivor %d has no terminal cause" % survivor)
+		for target: int in LOWER_TARGETS:
+			var key: String = _id(target).hex_encode()
+			var barrier: Drop.Barrier = mesh.peers[survivor]._drops.barrier(key)
+			context.equal(barrier != null and barrier.state == Drop.COMMITTED, true, "lower-slot survivor %d commits target %d" % [survivor, target])
+			if barrier != null:
+				context.equal(barrier.coordinator, LOWER_SURVIVORS[0], "the lowest surviving slot coordinates target %d" % target)
+			context.equal(mesh.peers[survivor]._core.frozen_frame(target) >= 0, true, "lower-slot survivor %d freezes target %d" % [survivor, target])
+			context.equal(mesh.drop_events.get("%d:%d" % [survivor, target], []).size(), 1, "lower-slot survivor %d emits one peer_dropped for target %d" % [survivor, target])
+	context.equal(mesh.unconfirmed, 0, "lower-slot targets leave no unconfirmed reason")
+	context.equal(mesh.reasons, [], "lower-slot targets record no terminal reason")

@@ -7192,7 +7192,7 @@
     "fortress:tests/godot-emscripten/godot/export_presets.cfg": {
       "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Pinned preset file (24 lines) defines Web Threaded (thread_support=true) and Web Non-Threaded (thread_support=false) exports for the upstream Rust probe with extensions_support enabled. Local GDScript projects and experiments/gdextension/export.py generate their own single-threaded Web preset (extensions_support=true, thread_support=false), matching docs/native-launch-contract.md. Threaded Web remains outside the advertised native profile and browser/mobile release matrix (#39/#44); no local preset file carries the upstream threaded variant.",
+      "rationale": "Pinned preset file (31 lines) defines Web Threaded (thread_support=true) and Web Non-Threaded (thread_support=false) exports for the upstream Rust probe with extensions_support enabled. Local GDScript projects and experiments/gdextension/export.py generate their own single-threaded Web preset (extensions_support=true, thread_support=false), matching docs/native-launch-contract.md. Threaded Web remains outside the advertised native profile and browser/mobile release matrix (#39/#44); no local preset file carries the upstream threaded variant.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#completed-source-applicability-audit",
         "reviewer": "OpenCode",
@@ -7203,7 +7203,7 @@
     "fortress:tests/godot-emscripten/godot/main.gd": {
       "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Pinned main.gd (63 lines) is probe glue that checks ClassDB for FortressEmscriptenProbe, calls run_probe(), adds thread/version fields and publishes the result dictionary through JavaScriptBridge (1-63). Local exported Web witnesses use their own GDScript scenes and test controller; no local class or probe dictionary consumes this schema. Upstream probe-only adapter, excluded.",
+      "rationale": "Pinned main.gd (53 lines) is probe glue that checks ClassDB for FortressEmscriptenProbe, calls run_probe(), adds thread/version fields and publishes the result dictionary through JavaScriptBridge (1-53). Local exported Web witnesses use their own GDScript scenes and test controller; no local class or probe dictionary consumes this schema. Upstream probe-only adapter, excluded.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#completed-source-applicability-audit",
         "reviewer": "OpenCode",
@@ -7258,7 +7258,7 @@
     "fortress:tests/godot-emscripten/godot/project.godot": {
       "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Pinned project config (17 lines) names Fortress Emscripten Probe and sets main scene and gl_compatibility for the upstream probe. Local projects and experiments/gdextension/project use their own configuration. Probe scaffold, excluded.",
+      "rationale": "Pinned project config (19 lines) names Fortress Emscripten Probe and sets main scene and gl_compatibility for the upstream probe. Local projects and experiments/gdextension/project use their own configuration. Probe scaffold, excluded.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#completed-source-applicability-audit",
         "reviewer": "OpenCode",
@@ -7614,7 +7614,7 @@
     "fortress:tests/replay-fixture/Cargo.toml": {
       "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Pinned manifest (25 lines) defines the test-only fortress-replay-fixture crate with optional capture/hot-join features and wasip1 binary. Local GDScript addon uses independent FRRP replay files and does not link or distribute this crate. Pure Rust fixture build wrapper, excluded.",
+      "rationale": "Pinned manifest (28 lines) defines the test-only fortress-replay-fixture crate with optional capture/hot-join features and wasip1 binary. Local GDScript addon uses independent FRRP replay files and does not link or distribute this crate. Pure Rust fixture build wrapper, excluded.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#completed-source-applicability-audit",
         "reviewer": "OpenCode",

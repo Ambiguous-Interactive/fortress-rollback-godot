@@ -620,6 +620,22 @@ func _capacity(context: RefCounted) -> void:
 func _pending_output_boundary(context: RefCounted) -> void:
 	var default_options: I.Options = I.Options.new()
 	context.equal(default_options.max_pending_frames, 128, "default pending-output boundary is 128")
+	var batch_sink: Sink = Sink.new()
+	var batch_endpoint: E = _ready(batch_sink)
+	context.equal(batch_endpoint.can_submit_frames(0, 128), I.Code.OK, "exact-fill pending batch is admitted")
+	context.equal(batch_endpoint.can_submit_frames(0, 129), I.Code.BACKPRESSURE, "over-fill pending batch is refused before change")
+	var batch_rows: Array[PackedByteArray] = []
+	for frame: int in range(128):
+		batch_rows.append(PackedByteArray([frame + 1]))
+	var over_rows: Array[PackedByteArray] = batch_rows.duplicate()
+	over_rows.append(PackedByteArray([129]))
+	var empty_batch: Dictionary = batch_endpoint.status()
+	context.equal(batch_endpoint.submit_frames(0, over_rows, _statuses(), 2, 128), I.Code.BACKPRESSURE, "over-fill submit_frames is refused atomically")
+	context.equal(batch_endpoint.status(), empty_batch, "refused over-fill batch preserves empty pending state")
+	context.equal(batch_endpoint.submit_frames(0, batch_rows, _statuses(), 2, 128), I.Code.OK, "exact-fill submit_frames admits 128 rows")
+	context.equal(batch_endpoint.status().pending_frames, 128, "exact-fill batch reaches the pending boundary")
+	context.equal(batch_endpoint.status().last_submitted_frame, 127, "exact-fill batch advances to frame 127")
+	batch_endpoint.drain_outbox()
 	var sink: Sink = Sink.new()
 	var endpoint: E = _ready(sink, I.Options.new(), [], 0, 65536, 65536, -1, 0, L.Options.new())
 	context.equal(endpoint.receive(_encode(_input(0, PackedByteArray([7]))), _id(2), 2), I.Code.OK, "boundary fixture stages a remote frame")

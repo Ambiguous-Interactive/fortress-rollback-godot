@@ -70,16 +70,16 @@ No marker is counted as a passing test or individually reviewed contract.
 
 `decisions` is keyed by source identity and includes status, applicability,
 rationale, port test IDs and review evidence. Allowed statuses are `pending`,
-`covered`, `deferred`, `not-applicable` and `intentional-divergence`. Every generated
-decision is `pending` with `unknown` applicability and no mapped port test IDs.
-The ledger maps executable scopes for queues, configuration, saved state,
-sync-test, handshake wire/token representation, request admission, configuration agreement, retry/timeout diagnostics, trace recorder bounds and trace event schema, input frame byte shape, input and ACK admission, protocol event variants, running peer liveness and spectator startup. Pending family
-decisions keep `unknown` applicability until their other obligations are audited.
+`covered`, `deferred`, `not-applicable` and `intentional-divergence`. The generator
+starts every decision as `pending` with `unknown` applicability and no mapped port
+test IDs; the completed audit replaces those unreviewed defaults with reviewed
+decisions. The ledger maps executable scopes for queues, configuration, saved state,
+sync-test, handshake wire/token representation, request admission, configuration agreement, retry/timeout diagnostics, trace recorder bounds and trace event schema, input frame byte shape, input and ACK admission, protocol event variants, running peer liveness and spectator startup.
 Owning tasks are conservative routing suggestions, explicitly provisional; unknown
 sources stay assigned to B2 instead of disappearing. Known-failure, legacy-wire,
-regression and witness artifacts remain pending evidence, including Loom/Kani/SMT
-and allocation-related assets. Rust-specific execution mechanisms are not grounds
-for discarding behavioral obligations.
+regression and witness artifacts keep reviewed status and provenance, including
+Loom/Kani/SMT and allocation-related assets. Rust-specific execution mechanisms
+are not grounds for discarding behavioral obligations.
 
 A family decision can include a `scopes` object keyed by stable behavior
 names. Each scope has its own decision, the pinned family SHA-256 and the
@@ -413,7 +413,7 @@ producer and verifier bind it to the pinned `load_frame` source and the
 executed receipt. A narrow negative control uses the modulo slot directly
 in `begin_load`. It exposes a LOAD for the stale slot and fails
 `stale slot exposes no LOAD callback` in both fresh processes on Godot 4.3.
-The complete sync-layer and session families remain pending.
+The complete sync-layer and session family decisions are recorded in the completed audit below.
 
 ### Distance-one comparison
 
@@ -3898,10 +3898,10 @@ families name their owning issues (#20, #24, #25, #27, #30, #31, #33, #34, #42,
 `semantic_audit_complete` stays false.
 
 - Documentation and policy (`docs/`, `wiki/`, `README.md`, `CHANGELOG.md`):
-  40 families reviewed. `docs/getting-started.md`, `wiki/Getting-Started.md`,
+  39 families reviewed. `docs/getting-started.md`, `wiki/Getting-Started.md`,
   `docs/replay.md` and `wiki/Replay.md` map to existing driver/replay cases;
   26 documents record intentional divergences (including telemetry, migration,
-  architecture, determinism and threat-model prose); 10 navigation or
+  architecture, determinism and threat-model prose); 9 navigation or
   Rust-tooling documents are excluded. Historical pin reviews classify their
   reviewed socket-metrics hunks; the full-file `docs/telemetry.md` and
   `wiki/Telemetry.md` decisions are intentional divergences with local
@@ -3918,12 +3918,13 @@ families name their owning issues (#20, #24, #25, #27, #30, #31, #33, #34, #42,
   `tests/sessions/hot_join.rs` stay deferred with #50. The emscripten probe's
   Godot 4.7.1/Emscripten 4.0.20 pins are recorded as outside the local
   4.3/4.7.2 pin set; no browser or hot-join claim is added.
-- Examples, benchmarks, manifests and metadata: 23 families reviewed.
+- Examples, benchmarks, manifests and metadata (including `docker/README.md`
+  and `.devcontainer/README.md`): 24 families reviewed.
   `examples/request_handling.rs` and `examples/sync_test.rs` map to local
   driver, session, snapshot and rollback cases; 9 are intentional divergences
   (including `benches/input_queue.rs`, which benchmarks `Frame`, not
   `InputQueue`, and the 16-player benchmark row outside the supported roster);
-  11 are excluded tooling/config files; `src/sessions/hot_join.rs` is deferred
+  12 are excluded tooling/config files; `src/sessions/hot_join.rs` is deferred
   with #50.
 - Scoped parents: 64 previously pending scoped families now carry finalized
   parent decisions consistent with their reviewed scopes (5 covered/supported,
@@ -3931,22 +3932,28 @@ families name their owning issues (#20, #24, #25, #27, #30, #31, #33, #34, #42,
 
 Concrete verification added in this slice:
 
-- `tests/unit/test_input_endpoint.gd::pending_output_boundary` (306 assertions)
+- `tests/unit/test_input_endpoint.gd::pending_output_boundary` (313 assertions)
   and `tests/unit/test_peer_session.gd::pending_output_boundary` (788
   assertions) pin the exact default 128-entry pending-output boundary: 128
-  accepted entries, atomic 129th `BACKPRESSURE`/`NETWORK_BACKPRESSURE`, ACK
-  prefix release and same-byte retry, and real withheld-link recovery. A
-  `>=` to `>` boundary mutant failed 15 endpoint and 7 peer-session assertions.
+  accepted entries, atomic 129th `BACKPRESSURE`/`NETWORK_BACKPRESSURE`, exact-fill
+  `submit_frames`/`can_submit_frames` admission, ACK prefix release and
+  same-byte retry, and real withheld-link recovery. A `>=` to `>` single-submit
+  mutant failed 15 endpoint and 7 peer-session assertions; a `>` to `>=`
+  exact-fill batch mutant fails the added batch assertions.
 - `tests/unit/test_peer_drop_simultaneous.gd::same_step_multi_drop_majority`
   (1,138 assertions) exercises four peers with asymmetric blocked links 2->1
   and 3->0, both targets leaving in one service turn, certified cuts/COMMITs
   for both slots, post-drop confirmed frames and independent original-history
   comparison. The production fix in
-  `addons/fortress_rollback/core/peer_drop_barrier.gd` rebuilds an unanswered
-  same-turn barrier roster when a jointly departing target is observed; without
-  it the new case reproduced 57 assertion failures and two `participant_lost`
-  terminations. All 24 drop suites, all `test_peer*.gd` suites and 105 changed
-  unit suites passed on 4.7.2.
+  `addons/fortress_rollback/core/peer_drop_barrier.gd` rebuilds a same-turn
+  barrier roster when a jointly departing target is observed, discards
+  pre-digest answers sent under the old roster, and recomputes coordinator,
+  generation and role. Without the roster rebuild the new case reproduced 57
+  assertion failures and two `participant_lost` terminations; without discarding
+  stale answers `same_step_stale_answer_race` failed 21 assertions; without
+  coordinator takeover `same_step_lower_targets` failed 14 assertions. All 24
+  drop suites, all `test_peer*.gd` suites and 105 changed unit suites passed on
+  4.7.2.
 - `tests/unit/test_peer_drop_replay.gd::five_player_lossy_graceful_drop`
   (4,321 assertions) adds a bounded five-peer, 20-frame seeded lossy/reordered
   graceful-drop recording/replay case with donor backfill, repeated certified

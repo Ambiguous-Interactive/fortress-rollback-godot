@@ -312,8 +312,10 @@ func observed(host: Variant, index: int, reason: Variant = 0) -> bool:
 
 ## Two targets observed gone in one service turn cannot certify a roster that
 ## still names the other target: neither target could have answered before the
-## turn ended. Rebuild an unanswered barrier opened in this same turn so joint
-## barriers derive the surviving roster; a late lost participant still fails closed.
+## turn ended. Rebuild a barrier opened in this same turn before a digest or
+## certified value exists, discarding pre-digest responses sent under the old
+## roster, so joint barriers derive the surviving roster; a late lost participant
+## still fails closed.
 func _exclude_simultaneous_departure(host: Variant, gone: String) -> void:
 	for barrier_key: String in _barriers.keys():
 		var barrier: Barrier = _barriers[barrier_key]
@@ -321,8 +323,16 @@ func _exclude_simultaneous_departure(host: Variant, gone: String) -> void:
 			continue
 		if not barrier.participants.has(gone):
 			continue
-		if barrier.certified or barrier.digest != 0 or not barrier.answers.is_empty() or not barrier.certificates.is_empty():
+		if barrier.certified or barrier.digest != 0:
 			continue
+		# A prepare can already have been sent and answered under the old roster.
+		# Discard every pre-digest response so the corrected roster re-collects it.
+		barrier.answers.clear()
+		barrier.certificates.clear()
+		barrier.ready_receipts.clear()
+		barrier.chunks.clear()
+		barrier.chunk_count = 0
+		barrier.value = PackedByteArray()
 		var participants: PackedStringArray = PackedStringArray()
 		for index: int in range(host._ids.size()):
 			var identity: String = host._ids[index].hex_encode()
@@ -330,6 +340,9 @@ func _exclude_simultaneous_departure(host: Variant, gone: String) -> void:
 				participants.append(identity)
 		barrier.participants = participants
 		barrier.roster_digest = live_roster_digest(host)
+		barrier.coordinator = _lowest_slot(host, barrier.index)
+		barrier.coordinator_generation = _era_of_slot(host, barrier.coordinator)
+		barrier.role = Role.PROPOSER if _proposes(host, barrier.index) else Role.FOLLOWER
 		# A retry with the old roster is refused; resend the corrected prepare now.
 		barrier.sent_to.clear()
 

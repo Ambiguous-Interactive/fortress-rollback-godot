@@ -52,7 +52,7 @@
 
 ### Fixed
 
-- Fix two peers leaving in the same service turn from failing closed at a coordinated drop. The pending barrier now excludes the jointly departing target before certifying both cuts. [Peer lifecycle](docs/peer-lifecycle.md)
+- Fix two peers leaving in the same service turn from failing closed at a coordinated drop. A pending barrier now excludes the jointly departing target and discards pre-digest reports from the old roster before certifying both cuts. [Peer lifecycle](docs/peer-lifecycle.md)
 
 - Anchor restored-channel quality-proof freshness at the later of probe dispatch and the last direct poll that drained the socket, so a delayed or backed-up poll cannot extend a stale proof into a promotion. [Fallback guide](docs/signalfish-fallback.md#routing-and-limits)
 
