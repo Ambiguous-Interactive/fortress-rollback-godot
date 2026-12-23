@@ -162,6 +162,7 @@ def new_ledger(inventory: dict) -> dict:
 
 
 IDENTITY_PATTERN = re.compile(r"^(?:res://(?P<suite>\S+?)(?:::(?P<case>\S+))?|(?P<script>\S+\.py)(?:::(?P<qualname>\S+))?)$")
+PYTHON_UNITTEST_FILE = re.compile(r"^scripts/(?:oracle|reference|tests)/test_[a-zA-Z0-9_]+\.py$")
 
 
 def identity_error(identity) -> str | None:
@@ -184,13 +185,23 @@ def identity_error(identity) -> str | None:
     return None
 
 
+def python_identity_error(identity: str) -> str | None:
+    """Require exactly Class.method for Python unittest case identities."""
+    match = IDENTITY_PATTERN.fullmatch(identity)
+    if match and match.group("script") and PYTHON_UNITTEST_FILE.fullmatch(match.group("script")):
+        qualname = match.group("qualname")
+        if qualname is not None and (len(qualname.split(".")) != 2 or any(not part for part in qualname.split("."))):
+            return f"Python unittest identity must name Class.method: {identity}"
+    return None
+
+
 def identity_errors(ledger: dict) -> list[str]:
     errors = []
     for name, item in ledger.get("decisions", {}).items():
         if not isinstance(item, dict):
             continue
         for identity in item.get("port_test_ids") or []:
-            if problem := identity_error(identity):
+            if problem := identity_error(identity) or python_identity_error(identity):
                 errors.append(f"{name}: {problem}")
     return errors
 
@@ -429,6 +440,9 @@ def scoped_decisions(ledger: dict, inventory: dict, *, release=False) -> tuple[d
             lines = scope.get("source_markers")
             if not isinstance(lines, list) or not lines or any(type(line) is not int or line not in marker_lines for line in lines):
                 scope_errors.append(f"{identity}: scope source markers are absent from the discovered family")
+            for test_id in scope.get("port_test_ids") or []:
+                if problem := python_identity_error(test_id):
+                    scope_errors.append(f"{identity}: {problem}")
             if scope_errors:
                 errors.extend(scope_errors)
             else:

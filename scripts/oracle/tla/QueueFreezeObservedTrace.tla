@@ -17,7 +17,9 @@ ObservedStep(row) ==
                  /\ UNCHANGED vars
       [] row.kind = "freeze_at" ->
             IF row.accepted
-            THEN FreezeAt(row.frame)
+            THEN IF frozen
+                 THEN UNCHANGED vars
+                 ELSE FreezeAt(row.frame)
             ELSE /\ ~ENABLED FreezeAt(row.frame)
                  /\ UNCHANGED vars
       [] row.kind = "reset" ->

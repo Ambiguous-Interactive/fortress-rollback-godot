@@ -93,6 +93,9 @@ func _frozen_delay(context: RefCounted) -> void:
 			context.equal(queue.retained_confirmed_input(2).bytes, PackedByteArray([8]), "preserve the previously accepted later row")
 			context.equal(queue.input(3).bytes, PackedByteArray([7]), "repeat only the original frozen value")
 			context.equal(queue.first_incorrect_frame(), -1, "the ignored change cannot create a new correction")
+		context.equal(queue.freeze_at(0), Queue.Code.OK, "a second freeze is an idempotent no-op")
+		context.equal(queue.first_incorrect_frame(), -1, "the refreeze creates no correction")
+		context.equal(queue.input(3).bytes, PackedByteArray([7]), "the refreeze preserves the original frozen value")
 
 
 # Value: protects=retained freeze cuts; fails_when=an old physical tag authorizes a rollback operation;

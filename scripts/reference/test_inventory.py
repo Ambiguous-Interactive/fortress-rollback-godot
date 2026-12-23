@@ -224,6 +224,16 @@ class PortTestBindingTests(unittest.TestCase):
         errors = self.bound_errors(ledger, [self.bundle()])
         self.assertTrue(any("has no implemented receipt binding" in e for e in errors), errors)
 
+    def test_python_unittest_identity_requires_class_method(self):
+        valid = {"decisions": {"fortress:src/queue.rs": {"port_test_ids": [
+            "scripts/oracle/test_p2p.py::P2PContractTests.test_lifecycle_settings_strict",
+            "scripts/oracle/test_spectator_runtime.py", "scripts/oracle/spectator_runtime.py::check"]}}}
+        self.assertEqual([], inventory.identity_errors(valid))
+        for bad in ("scripts/oracle/test_p2p.py::test_lifecycle_settings_strict",
+                    "scripts/oracle/test_p2p.py::NotATest.method.extra"):
+            invalid = {"decisions": {"fortress:src/queue.rs": {"port_test_ids": [bad]}}}
+            self.assertIn("Class.method", inventory.identity_errors(invalid)[0])
+
     def test_suite_mapping_needs_one_receipt_with_all_cases(self):
         second = "pressured_handshake_expiry"
         first_receipt, second_receipt = self.bundle(), self.bundle(case=second)

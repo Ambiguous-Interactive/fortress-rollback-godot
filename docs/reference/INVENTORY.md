@@ -2899,9 +2899,10 @@ the reopened-pending close-first taxonomy
 ([40596-40700](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L40596-L40700)),
 the committed-drop retransmission family that builds caller-removed meshes
 ([50537-50800](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/p2p_session.rs#L50537-L50800))
-and the fleet/soak convergence corpora
-([fleet.rs](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/simulation/fleet.rs#L2069-L2140),
-[soak.rs](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/network/soak.rs#L417)).
+the fleet convergence corpora
+([fleet.rs](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/simulation/fleet.rs#L2069-L2140))
+and the soak container bounds and ignored 4M-frame suite
+([soak.rs](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/network/soak.rs#L65-L126)).
 Source-observed only: the `disconnect_behavior()` getter (tests mutate the
 field directly), `DisconnectStatusNotFound` as a reachable invariant guard, and
 the doc-stated removal during initial synchronization.
@@ -3678,24 +3679,141 @@ Session, network, fuzz and benchmark assets:
   benchmarks and the 2-8-player ownership witnesses.
 
 The same slice extends the nightly `queue_formal.py` projection with a
-`frozen-repeat` scenario and `QueueFreezeObservedTrace.tla`: TLC consumes all
-ten observed transitions (eleven distinct states) and the latest-value control
-is rejected at transition 7, while the original `confirmed-overwrite` case
-still consumes four transitions (five states) and rejects its control at
-transition 3. `queue_contract.py` and `queue_trace.gd` validate per-kind
-record shapes and accept the bounded `freeze_at` operation and `disconnected`
-read status; `docs/input-queue.md` documents the projection's bounds (missing
-agreed cuts, refreeze, production correction-marker side effects beyond reset
-and hot-join reactivation stay outside).
+`frozen-repeat` scenario and `QueueFreezeObservedTrace.tla`; session 803 added
+an idempotent refreeze with refreeze-rollback and confirmed-read-value controls.
+TLC consumes all eleven observed transitions (twelve distinct states); the
+stale-value control is rejected at transition 8 and the refreeze-rollback and
+confirmed-read-value controls at transition 7, while the original
+`confirmed-overwrite` case still consumes four transitions (five states) and
+rejects its control at transition 3. `queue_contract.py` and
+`queue_trace.gd` validate per-kind record shapes and accept the bounded
+`freeze_at` operation and `disconnected` read status; `docs/input-queue.md`
+documents the projection's bounds (missing agreed cuts, production
+correction-marker side effects beyond reset and hot-join reactivation stay
+outside).
 
-Only the 25 families named in this slice were reviewed here; other
-non-zero-marker families in the same directories (for example
-`tests/simulation/harness/mod.rs`, `tests/simulation/harness/schedule.rs`,
-`tests/network/multi_process.rs`, `tests/sessions/desync_harvest.rs`,
-`fuzz/fuzz_targets/fuzz_compression.rs` and `benches/p2p_session.rs`),
-inspected zero-marker model/corpus/tooling files and the unsupported hot-join
-family remain pending for later audit slices rather than being marked
-reviewed.
+Only the 25 families named in this slice were reviewed in that slice. Session
+803 reviews the remaining formal models, verification tooling, simulation
+families, five libFuzzer targets and two network harness families below. Other
+families in adjacent directories (`tests/sessions`, `tests/common`, remaining
+fuzz metadata, benchmarks and browser fixtures) and the unsupported hot-join
+family remain pending for later audit slices.
+
+## Scoped formal and simulation infrastructure audit
+
+Session 803 reviewed the remaining 110 source families under `specs/tla`
+(66), `scripts/verification` (17), `tests/simulation` (20), five remaining
+libFuzzer targets and two `tests/network` harness families against the pinned
+`25e8020d1a5fd40c4f16b37f97b5ec5329a8566d` tree. The ledger records a reviewed
+applicability decision for every one of those families, including the 37 files
+that carry no lexical markers (TLA modules, trace fixtures and JSON corpus
+schedules). This clears the whole formal and simulation directory set; pending
+unscoped families fall from 275 to 172 and pending decisions from 346 to 236.
+No runtime behavior changed, and unsupported advanced features remain deferred
+or intentionally divergent rather than claimed as ported.
+
+Formal models and configurations (`specs/tla`):
+
+- **Port-projected or controlled models.** `SyncHandshakeV1` (base safety and
+  trace projection in `handshake_formal.py`, including matching, mismatch and
+  timeout traces), `InputQueue` and `Rollback` already have bounded local
+  projections in `handshake_formal.py`, `queue_formal.py` and
+  `rollback_formal.py`; `formal_controls.py` executes the registered
+  handler-disabled, basis-blind, immediate-minimum and provisional-count
+  controls with positive companions. `SyncHandshakeV1Fair` and
+  `SyncHandshakeV1Mismatch` remain deferred because fair liveness is
+  upstream-only, and the trace-contract README is excluded documentation.
+  `SpectatorSession.tla` and `.cfg` run through
+  `spectator_model.py`/`spectator_launch.py` with an unsafe advance mutant. The
+  session-803 queue projection adds the idempotent refreeze row and
+  refreeze-rollback and confirmed-read-value controls described above;
+  `frozen-repeat` consumes 11 transitions (12 states) and rejects stale-value,
+  refreeze-rollback and confirmed-value reads at transitions 8 and 7 on both
+  pins.
+- **Intentional divergences with runtime evidence.** `ChecksumBasis` (three
+  files; the Godot FRGP v3 report has no basis-token carrier) and
+  `ChecksumExchange` map to the bounded eager tracker and terminal
+  invalid/future/conflict/capacity cases in `test_peer_lifecycle.gd` and
+  `test_input_endpoint.gd`; `formal_controls.py` still runs the pinned
+  basis-blind control. `CoordinatedPeerDrop`/`CoordinatedReadyDigest` map to
+  the stricter all-survivor certified barrier, conflict refusal and
+  receipt-raised cut cases in `test_peer_drop_{barrier,history,survivors,commit,identity}.gd`;
+  `CoordinatorSplitView` maps to split/roster refusal cases; `FreezeConvergence`
+  maps to pre-freeze certified-cut and `test_input_queue.gd::frozen_delay`/
+  `::released_freeze_cut`; `PeerDrop` maps to the Halt/CONTINUE policy cases
+  in `test_peer_drop.gd`. `DoubleFailureRelay` (23 files) maps its N>=4 relay
+  floor residual to local fixed-membership refusal of floor kinds
+  (`test_input_endpoint.gd::floor_round_admission`, `test_protocol_codec.gd`).
+- **Deferred or source-only advanced models.** `CoordinatorFailover`/
+  `CoordinatorFailoverCompeting` (automatic coordinator takeover is excluded
+  by `docs/supported.md` and #48; Godot fails closed on missing quorum),
+  `NPeerReactivation`/`NPeerServeFreezeConvergence` (7 files: hot join #50),
+  `SpectatorFailover`/`SpectatorReactivationEpoch` (6 files: multi-host
+  failover #49) and the fair handshake companion modules stay `deferred`;
+  their obligations are explicit limits rather than passing port gates.
+  `specs/tla/README.md` and the trace-contract README are documentation-only
+  and excluded; per-model decisions remain in the ledger.
+
+Verification tooling (`scripts/verification`):
+
+- `check-kani-coverage.{py,sh}` and `check-kani-violation-cost.sh` are Rust
+  proof-maintenance scans with no local proof-tier carrier and are excluded.
+  The rejected Lean varint pilot (9 files, outside CI) is likewise not
+  applicable because no Lean, Hax/Aeneas or varint runtime ships.
+- `verify-tla.sh`, `verify-kani.sh`, `verify-all.sh` and `model-impact.py` are
+  recorded as intentional tooling divergences: the port runs its reviewed
+  bounded subset through `formal_controls.py`, `handshake_formal.py` and the
+  projection launchers, and uses its own inventory/coverage ledger.
+  `verify-sync-handshake-traces.py` is deferred because the local handshake
+  launcher passes six explicit generated trace paths; the source default
+  manifest, runtime producer and duplicate-reply fixture are not executed.
+
+Simulation corpus and infrastructure (`tests/simulation`):
+
+- Six families already carrying reviewed scopes (`differential.rs`, `fleet.rs`,
+  `partition_sweep.rs`, `harness/oracle.rs`, `harness/shrink.rs`,
+  `trace_validation.rs`) now have finalized parent decisions. Their scopes keep
+  the fixed 2-8 roster mappings to `test_peer_sustained_mesh.gd::peers_2..8`,
+  the queue/rollback/drop-history oracles and the handshake projections, while
+  above-eight fleets, PCT/parity-set schemas, hot join and spectator failover
+  remain explicit limits.
+- Fourteen newly reviewed families cover the remaining simulator harness,
+  failure artifacts, component classifier, schedule schema, premise census,
+  cost/pacing sweeps and four checked-in fixtures. The JSON corpora and D14
+  known-failure fixture map their supported obligations to local sustained
+  mesh, stalled-gossip, drop-history, delay-change, wrap-flood and endpoint
+  cases; they are source simulation schedules with their own schema, not
+  imported replay files. Concrete uncovered axes are recorded rather than
+  inferred: mixed reliable-delay/unreliable-loss link classes in one mesh,
+  repeated `PeerStall`/16,384-step endurance, exact D14 five-player replay,
+  same-step two-target graceful removal and Rust-only SimNet bandwidth/
+  fragmentation/sparse-save models. `sometimes_state.rs` is test-artifact-only
+  (not applicable); `baseline_sweep.rs`/`sweep-v3.json`/`pacing_cliff.rs` are
+  Rust cost experiments with separate Godot benchmarks, not shared thresholds.
+
+Additional test infrastructure reviewed in this slice:
+
+- `fuzz/fuzz_targets/{fuzz_replay_decode,fuzz_protocol_input_packet,fuzz_session_config,fuzz_sync_layer_direct,fuzz_compression}.rs`
+  are libFuzzer-only wrappers with no addon carrier; each maps its no-crash,
+  bounded-decode, typed-rejection and round-trip obligations to local
+  deterministic replay, protocol, configuration, snapshot and raw-wire cases.
+- `tests/network/multi_process.rs` is the raw-UDP child-process peer harness;
+  supported fixed-roster fault and handshake behavior maps to the deterministic
+  P2P oracle profiles and sustained-mesh cases. `tests/network/soak.rs` is the
+  real remaining gap: its 4,000,000-frame/virtual-hour live-heap and high-water
+  soak plus periodic hot-join target has no local equivalent (local evidence
+  stops at 400 frames/three ring wraps and manual memory sampling), so it is
+  recorded as `deferred` with #24/#43 and release-tier R3.
+
+The session also corrected `docs/oracle-p2p.md`'s stale statement that Godot
+accepted overlapping flights past a missing reference. `input_endpoint.gd`
+implements the pinned missing-reference gate and
+`test_input_endpoint.gd::reference_skip` pins it (also recorded in
+`docs/protocol.md`); the rapid delay-change schedule now explains its ordering
+as a schedule choice rather than a behavior exclusion. The seeded replay
+mutation assertions added to `test_replay.gd::rejects_malformed_files` (512
+deterministic mutations, typed result and canonical round-trip when accepted)
+map the upstream `fuzz_replay_decode` no-panic/round-trip obligation.
 
 ## Regression corpus applicability
 
@@ -3727,8 +3845,8 @@ trace checks and specific expected counterexamples. [Verification manifest](http
 
 | Assets | Reusable contract and remaining qualification |
 | --- | --- |
-| `SyncHandshakeV1` configs and traces | The [Godot matching-trace refinement](../oracle-handshake.md#bounded-model-projection) covers request handling and exact token decrement under its trace bound. Sticky mismatch, fair liveness, and timeout remain separate decisions. Keep the handler-disabled and duplicate-decrement controls as counterexamples. |
-| `InputQueue`, `Rollback` | The [oracle](../oracle.md) projects shipped queue and rollback state into the pinned models, including the bounded retained-cut freeze repeat and its stale-value control (`queue_formal.py`). Request ownership, freeze cuts missing from the ring, refreeze/pending correction markers and other conditions outside those projections still need their own matches. |
+| `SyncHandshakeV1` configs and traces | The [Godot bounded projection](../oracle-handshake.md#bounded-model-projection) covers matching, sticky mismatch and timeout transitions plus duplicate-reply and event-counter reject controls. Fair liveness remains upstream-only; keep the handler-disabled, basis-blind, immediate-minimum and provisional-count controls as counterexamples. |
+| `InputQueue`, `Rollback` | The [oracle](../oracle.md) projects shipped queue and rollback state into the pinned models, including the bounded retained-cut freeze repeat, idempotent refreeze and stale-value/refreeze/confirmed-value controls (`queue_formal.py`). Request ownership, freeze cuts missing from the ring, production correction-marker side effects and other conditions outside those projections still need their own matches. |
 | `Concurrency` and the Loom crate | Rust `GameStateCell`, `SavedStates` and telemetry run under the Rust lock and thread scheduler. Godot's contract relies on single-owner request processing, coherent saved bytes and metadata, exact frame tags on ring reuse and owned diagnostics across drains. [Session ADR](../contracts.md), [Loom suites](https://github.com/wallstop/fortress-rollback/tree/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/loom-tests/tests). |
 | Solver verification and Kani | Solver classifications are part of source provenance. The Z3 runner uses handwritten relations and witnesses with no code-linked entries at this pin. Kani invokes bounded Rust harnesses, including frame arithmetic, index safety, protocol event transitions and decode bounds. Those outcomes require port-specific proofs or executable cases for supported paths. [Z3 classifications](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/docs/specs/verification-manifest.toml#L174-L251), [Kani entry points](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/scripts/verification/verify-kani.sh). |
 | Allocator integration contract | The warmed Rust suite checks both allocation operations and bytes with sensitivity controls. It distinguishes 2/4-player inline cases from the 16-player input spill and caps network send/receive and spectator paths independently. Godot must demonstrate its own bounded steady memory and costs in the applicable configurations. [Rust checks](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/allocation_contract.rs#L615-L867), [R3](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/24). |

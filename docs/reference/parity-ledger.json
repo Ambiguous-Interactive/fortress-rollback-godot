@@ -795,11 +795,23 @@
       "status": "pending"
     },
     "fortress:fuzz/fuzz_targets/fuzz_compression.rs": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::input_send_retransmission",
+        "res://tests/unit/test_protocol_codec.gd::malformed",
+        "res://tests/unit/test_protocol_codec.gd::truncation",
+        "res://tests/unit/test_protocol_codec.gd::bounded_wire_admission",
+        "res://tests/unit/test_protocol_codec.gd::decode_gate",
+        "res://tests/unit/test_replay.gd::rejects_malformed_files",
+        "res://tests/unit/test_replay.gd::bounds_recording"
+      ],
+      "rationale": "Pinned fuzz_compression.rs (117 lines) fuzzes XOR-delta/RLE round trips and arbitrary decode with the default and configured decoded-byte/frame caps. The addon deliberately ships no compression codec: its wire uses uncompressed fixed-width rows and rejects RLE-shaped bodies (input_send_retransmission; docs/input-exchange.md), while codec and replay malformed/truncation/bounds cases pin the bounded raw-wire refusal obligations.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:fuzz/fuzz_targets/fuzz_input_queue.rs": {
       "applicability": "unknown",
@@ -910,18 +922,47 @@
       "status": "pending"
     },
     "fortress:fuzz/fuzz_targets/fuzz_protocol_input_packet.rs": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_protocol_codec.gd::malformed",
+        "res://tests/unit/test_protocol_codec.gd::truncation",
+        "res://tests/unit/test_protocol_codec.gd::limits",
+        "res://tests/unit/test_protocol_codec.gd::hostile_bytes",
+        "res://tests/unit/test_protocol_codec.gd::bounded_wire_admission",
+        "res://tests/unit/test_protocol_codec.gd::decode_gate",
+        "res://tests/unit/test_input_endpoint.gd::loss_ack",
+        "res://tests/unit/test_input_endpoint.gd::retry",
+        "res://tests/unit/test_input_endpoint.gd::validation",
+        "res://tests/unit/test_input_endpoint.gd::input_ack_admission",
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission"
+      ],
+      "rationale": "Pinned fuzz_protocol_input_packet.rs (46 lines) feeds arbitrary start/ack frames, status lists, bytes and pending frames to UdpProtocol::on_input and requires no panic, bounded decode/history and clean rejection. The Godot FRGP v3 endpoint/codec is independent; its seeded hostile-byte, truncation, malformed, limit, admission, ACK and floor-refusal cases pin the equivalent no-crash/atomic-refusal obligations. No libFuzzer wrapper is shipped.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:fuzz/fuzz_targets/fuzz_replay_decode.rs": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_replay.gd::rejects_malformed_files",
+        "res://tests/unit/test_replay.gd::golden",
+        "res://tests/unit/test_replay.gd::bounds_recording",
+        "res://tests/unit/test_replay.gd::status_integrity",
+        "res://tests/unit/test_replay.gd::refuses_foreign_recording",
+        "res://tests/unit/test_replay_terminal.gd::terminal_golden",
+        "res://tests/unit/test_replay_terminal.gd::terminal_validation",
+        "res://tests/unit/test_replay_terminal.gd::capture_refusals"
+      ],
+      "rationale": "Pinned fuzz_replay_decode.rs (32 lines) calls Replay::<u32>::from_bytes on arbitrary bytes and re-serializes any accepted replay, requiring no panic, abort, over-allocation or round-trip failure. Godot uses the independent FRRP format rather than the Rust Replay layout; rejects_malformed_files now sweeps every v4 truncation, 512 seeded byte mutations/resizes with accepted round-trip, and 26 field bombs, while status_integrity and terminal/recording cases cover v5/v6 and bounds. No libFuzzer harness is ported.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:fuzz/fuzz_targets/fuzz_rle.rs": {
       "applicability": "unknown",
@@ -961,10 +1002,15 @@
       "status": "pending"
     },
     "fortress:fuzz/fuzz_targets/fuzz_session_config.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "Pinned fuzz_session_config.rs (107 lines) clamps queue length to 2-1024, exercises preset/default and delay validation, and builds sessions with arbitrary player/prediction/delay/timeout/save-mode values without starting them (36-98). The addon has no libFuzzer wrapper; the preserved bounded-configuration-rejection scope binds res://tests/unit/test_session_config.gd::bounds, while defaults and codec limit/type/semantics cases pin the remaining configuration behavior.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence",
       "scopes": {
         "bounded-configuration-rejection": {
           "applicability": "supported",
@@ -983,15 +1029,36 @@
           "source_sha256": "606bc54e1a73341a7ff38abddbb7c0396fb49da7718098e8b628c046f43bbc3e",
           "status": "covered"
         }
-      },
-      "status": "pending"
+      }
     },
     "fortress:fuzz/fuzz_targets/fuzz_sync_layer_direct.rs": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_rollback.gd::sync_wrap",
+        "res://tests/unit/test_rollback.gd::snapshot_omissions",
+        "res://tests/unit/test_rollback.gd::external_corrections",
+        "res://tests/unit/test_rollback.gd::snapshot_failure",
+        "res://tests/unit/test_snapshot_history.gd::round_trip",
+        "res://tests/unit/test_snapshot_history.gd::failures",
+        "res://tests/unit/test_snapshot_history.gd::ownership",
+        "res://tests/unit/test_snapshot_history.gd::validation",
+        "res://tests/unit/test_snapshot_history.gd::misuse",
+        "res://tests/unit/test_snapshot_history.gd::wide_writes",
+        "res://tests/unit/test_snapshot_history.gd::reusable_reads",
+        "res://tests/determinism/test_buffer_ownership.gd::engine_boundaries",
+        "res://tests/determinism/test_buffer_ownership.gd::owned_input",
+        "res://tests/determinism/test_buffer_ownership.gd::snapshot_wraps",
+        "res://tests/determinism/test_buffer_ownership.gd::snapshot_bounds",
+        "res://tests/unit/test_session_network_seams.gd::mesh_stall_save",
+        "res://tests/unit/test_session_network_seams.gd::delayed_peer_start"
+      ],
+      "rationale": "Pinned fuzz_sync_layer_direct.rs (106 lines) exercises SavedStates construction and get/save/load cell operations through __internal with clamped prediction windows and at most 500 operations (the invariant-checker references are stale comments only). Godot exposes no SavedStates/__internal API; snapshot-history, rollback, buffer-ownership and session seam cases pin bounded ring storage, ownership, refusal and wrap behavior instead.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:loom-tests/Cargo.lock": {
       "applicability": "excluded",
@@ -1140,137 +1207,233 @@
       "status": "pending"
     },
     "fortress:scripts/verification/check-kani-coverage.py": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Pinned scripts/verification/check-kani-coverage.py (306 lines) validates that Rust #[kani::proof] functions are listed in verify-kani.sh tier arrays (42, 264). The addon ships no Rust, Kani harness or proof-tier registry; local verifiable behavior is covered by the deterministic suite and the GDScript/TLA projections in scripts/oracle/formal_controls.py and handshake_formal.py. This is a Rust proof-maintenance tool with no runtime carrier.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:scripts/verification/check-kani-coverage.sh": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Pinned check-kani-coverage.sh (357 lines) is the shell predecessor that finds #[kani::proof] names and compares them with TIER*_PROOFS in verify-kani.sh (45-65, 157-245). The GDScript addon has no Kani proofs or tier list; no port behavior depends on this Rust proof coverage file.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:scripts/verification/check-kani-violation-cost.sh": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Pinned check-kani-violation-cost.sh (141 lines) is an advisory scan for report_violation! callsites with format arguments inside files containing #[kani::proof]; it always exits 0 (1-28). The addon has no Kani, CBMC, report_violation! macro or Rust telemetry carrier; no runtime or proof gate obligation survives.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:scripts/verification/lean-varint-pilot/.gitignore": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Part of the rejected opt-in Lean varint pilot (README.md:55-75 records that it is not wired into CI and was rejected because Kani already proves the varint contract). The addon has no Lean toolchain, Python extraction or generated pilot artifacts to ship.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:scripts/verification/lean-varint-pilot/Audit.lean": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Part of the rejected Lean varint pilot; Audit.lean prints the axioms of encoded_len_zero and is not wired into CI per README.md:55-75. The addon has no Lean runtime or proof artifact; GDScript wire bounds are covered by protocol_codec/input_endpoint suites.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:scripts/verification/lean-varint-pilot/Contracts.lean": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Part of the rejected Lean varint pilot; Contracts.lean states the minimal encoded_len_zero theorem for the source-linked experiment (README.md:55-75). The addon has no Lean carrier and its codec contract is raw fixed-width bytes pinned by test_protocol_codec.gd and test_input_endpoint.gd.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:scripts/verification/lean-varint-pilot/MANIFEST.sha256": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Digest manifest for generated Lean extraction artifacts in the rejected opt-in varint pilot (README.md:20-40; not wired into CI). No generated Lean package or varint module is shipped by the Godot addon, so there is no local artifact to verify.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:scripts/verification/lean-varint-pilot/README.md": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "README for the rejected opt-in Lean varint pilot documents pins, 7.8 GB dependency cache, measured cost and the explicit rejection decision (README.md:1-75). The addon ships no Lean, Hax, Aeneas or varint implementation; local wire bounds are verified by deterministic Godot suites and the Rust oracle.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:scripts/verification/lean-varint-pilot/run.sh": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Runner for the rejected opt-in Lean varint pilot; it removes generated directories, extracts via cargo hax into Lean and checks MANIFEST.sha256 (README.md:20-40). The addon has no Lean toolchain or production varint module, so this maintenance script has no local carrier.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:scripts/verification/lean-varint-pilot/smoke/Cargo.lock": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Dependency lock for the standalone Lean pilot smoke crate (README.md:12-17); the pilot is not wired into CI and is rejected. The addon ships no Lean pilot crate or dependencies.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:scripts/verification/lean-varint-pilot/smoke/Cargo.toml": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Manifest for the standalone Lean pilot smoke crate; smoke/src/lib.rs includes the upstream Rust varint file unchanged and the package is outside CI and rejected (README.md:10-18,55-75). No addon runtime depends on it.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:scripts/verification/lean-varint-pilot/smoke/src/lib.rs": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Smoke crate embeds the production Rust varint file via #[path] for the rejected Lean extraction pilot (README.md:10-18). GDScript has no Rust varint or Lean extraction; its raw packet framing is pinned by test_protocol_codec.gd and test_input_endpoint.gd.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:scripts/verification/model-impact.py": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Pinned model-impact.py (1,503 lines) validates docs/specs/verification-manifest.toml, maps git diffs to upstream proof components and renders the source spec-divergence table (37-39, 813-858, 1300). The GDScript port uses its own scripts/reference/inventory.py, coverage.py and drift.py with docs/reference/parity-ledger.json; the upstream Rust proof manifest stays source provenance and is not a shipped carrier.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:scripts/verification/verify-all.sh": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Pinned verify-all.sh (363 lines) orchestrates upstream TLA+, Kani and Z3 suites (58-110). The port replaces it with the Makefile oracle targets, scripts/oracle/formal_controls.py and the formal projection launchers on both pinned engines (.github/workflows/nightly.yml); the script is developer tooling with no runtime behavior.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:scripts/verification/verify-kani.sh": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Pinned verify-kani.sh (1,697 lines) runs tiered Kani proofs with memory watchdogs (410-580, 1199+). The addon ships no Kani or Rust proof harnesses; its deterministic unit/differential suites and bounded TLA projections replace that verification role for supported GDScript paths, while the source model checks remain upstream provenance.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:scripts/verification/verify-sync-handshake-traces.py": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Pinned verify-sync-handshake-traces.py (971 lines) validates the upstream NDJSON handshake manifest and raw SimNet traces through TLC (909-945). Local handshake_formal.py invokes this checker with six explicit generated matching/mismatch/timeout trace paths and derived reject controls, so the default manifest, runtime producer and duplicate-reply fixture are not executed locally; source trace binding remains deferred with the trace fixtures and SyncHandshakeV1Trace.tla.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:scripts/verification/verify-tla.sh": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Pinned verify-tla.sh (833 lines) orchestrates the full upstream TLA+ sweep, expected-failure mutations and trace contracts with a 900-second per-spec timeout (65-116, 389-833). The port runs only its reviewed bounded subset through scripts/oracle/formal_controls.py and the projection launchers (handshake_formal.py, queue_formal.py, rollback_formal.py, spectator_launch.py), with both pinned engines; unported advanced models remain explicitly deferred rather than claimed as a full sweep.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/ChecksumBasis.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_lifecycle.gd::healthy_exchange",
+        "res://tests/unit/test_peer_lifecycle.gd::real_desync",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_conflict",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_future",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_invalid",
+        "res://tests/unit/test_peer_lifecycle.gd::stale_checksum",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_capacity",
+        "res://tests/unit/test_peer_lifecycle.gd::minimum_mesh_checksums",
+        "res://tests/unit/test_input_endpoint.gd::checksum_report_retention"
+      ],
+      "rationale": "Positive bounded ChecksumBasis configuration checks NoPermanentFalseNegative over two peers, two frames and one slot. The Godot FRGP v3 checksum report deliberately has no basis-token accumulator or wire field (peer_checksums.gd; protocol_types.gd); scripts/oracle/formal_controls.py still executes the pinned BasisBlind and positive controls in Nightly, and the listed Godot cases pin basis-free report retention, comparison and terminal invalid/conflict refusal. Source basis-token parity is not claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/ChecksumBasis.tla": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_lifecycle.gd::healthy_exchange",
+        "res://tests/unit/test_peer_lifecycle.gd::real_desync",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_conflict",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_future",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_invalid",
+        "res://tests/unit/test_peer_lifecycle.gd::stale_checksum",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_capacity",
+        "res://tests/unit/test_peer_lifecycle.gd::minimum_mesh_checksums",
+        "res://tests/unit/test_input_endpoint.gd::checksum_report_retention"
+      ],
+      "rationale": "Pinned ChecksumBasis model defines per-slot converged freeze-boundary tokens and latch clearing. The Godot protocol deliberately has no basis-token carrier or basis-aware checksum comparison; FortressPeerChecksums retains bounded per-peer 16-byte reports by frame and terminates on invalid/conflict/capacity/mismatch (peer_checksums.gd; docs/input-exchange.md). The mapped lifecycle and endpoint cases pin that behavior; the source token lattice and control are upstream verification evidence only.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/ChecksumBasis_BasisBlind.cfg": {
       "applicability": "deferred",
@@ -1284,25 +1447,60 @@
       "status": "deferred"
     },
     "fortress:specs/tla/ChecksumBasis_Witness.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_lifecycle.gd::healthy_exchange",
+        "res://tests/unit/test_peer_lifecycle.gd::real_desync",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_conflict",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_future",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_invalid",
+        "res://tests/unit/test_peer_lifecycle.gd::stale_checksum",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_capacity",
+        "res://tests/unit/test_peer_lifecycle.gd::minimum_mesh_checksums",
+        "res://tests/unit/test_input_endpoint.gd::checksum_report_retention"
+      ],
+      "rationale": "Non-vacuity witness for the source ChecksumBasis model. Godot has no basis-token carrier; its retained-history checksum behavior is pinned by the listed lifecycle and endpoint cases, while scripts/oracle/formal_controls.py runs the pinned positive/control configurations. This is an explicit basis-layout divergence, not a ported token proof.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/ChecksumExchange.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_lifecycle.gd::healthy_exchange",
+        "res://tests/unit/test_peer_lifecycle.gd::real_desync",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_capacity",
+        "res://tests/unit/test_peer_lifecycle.gd::stale_checksum",
+        "res://tests/unit/test_input_endpoint.gd::checksum_report_retention"
+      ],
+      "rationale": "Positive N=3 checksum-exchange configuration checks pair-keyed verdicts and terminal DesyncDetected. The Godot port has no basis-token field and an eager bounded tracker (peer_checksums.gd) that terminates on capacity, conflict, invalid or future reports and ignores stale reports outside retained history; the mapped lifecycle and endpoint cases pin exchange, real mismatch, capacity and stale-report behavior. Full per-pair model verdict retention is not claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/ChecksumExchange.tla": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_lifecycle.gd::healthy_exchange",
+        "res://tests/unit/test_peer_lifecycle.gd::real_desync",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_conflict",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_future",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_invalid",
+        "res://tests/unit/test_input_endpoint.gd::checksum_report_retention"
+      ],
+      "rationale": "Pinned ChecksumExchange model uses pair-keyed latched verdicts and source pending maps with basis tokens. The Godot peer keeps bounded per-remote comparison inventories and terminates on invalid, future, conflicting, capacity or mismatching reports (peer_checksums.gd; docs/input-exchange.md); the listed cases pin healthy comparison, real desync, conflict, future, invalid and retained-report behavior. Source eviction/latch semantics and basis-token parity remain intentionally divergent.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/Concurrency.cfg": {
       "applicability": "deferred",
@@ -1327,32 +1525,65 @@
       "status": "deferred"
     },
     "fortress:specs/tla/CoordinatedPeerDrop.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop_survivors.gd::agreed_frame",
+        "res://tests/unit/test_peer_drop_history.gd::pending_repair_raised_cut",
+        "res://tests/unit/test_peer_drop_barrier.gd::conflicting_certificate"
+      ],
+      "rationale": "Positive CoordinatedPeerDrop barrier configuration checks cut maximization over exposed confirmation/target receipts and irreversible certified commit for one target/two fixed survivors. The Godot barrier implements an all-survivor certificate, authorized coordinator, certifying retained history and receipt-raised cut (peer_drop_barrier.gd; docs/peer-lifecycle.md); the mapped cases pin agreed cut, receipt-raised cut and conflicting-certificate refusal. Multi-slot/multi-endpoint and relay compositions remain separately tested rather than claimed by this bounded model.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/CoordinatedPeerDrop.tla": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop_survivors.gd::agreed_frame",
+        "res://tests/unit/test_peer_drop_survivors.gd::one_history",
+        "res://tests/unit/test_peer_drop_history.gd::unequal_exposed_frontiers",
+        "res://tests/unit/test_peer_drop_barrier.gd::conflicting_certificate"
+      ],
+      "rationale": "Pinned CoordinatedPeerDrop model covers one input stream and two fixed survivors with prepare/backfill/ready/commit operations. The Godot peer uses a stricter all-survivor certificate and certified retained bytes (peer_drop_barrier.gd), with tests pinning survivor agreement, one confirmed history, receipt-raised cuts and conflicting-certificate refusal; design/cardinality limits remain explicit and no full TLC refinement is claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/CoordinatedPeerDrop_Fair.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop_history.gd::pending_repair_raised_cut",
+        "res://tests/unit/test_peer_drop_barrier.gd::unconfirmed_fallback",
+        "res://tests/unit/test_peer_drop_barrier.gd::agreed_frame"
+      ],
+      "rationale": "Fair companion for CoordinatedPeerDrop requires receipt-raised resolution and bounded abort on arbitrary loss. Godot bounds the wait with drop_barrier_timeout_us; pending_repair_raised_cut pins the receipt-raised cut, agreed_frame pins survivor agreement, and unconfirmed_fallback pins that an unconfirmed barrier ends the match with peer_drop_unconfirmed and no freeze (test_peer_drop_barrier.gd). The source fairness model is upstream evidence, not a GDScript liveness proof.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/CoordinatedPeerDrop_Faults.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop_participant_loss.gd::coordinator_lost_before_commit",
+        "res://tests/unit/test_peer_drop_barrier.gd::unconfirmed_fallback",
+        "res://tests/unit/test_peer_drop_simultaneous.gd::simultaneous_departure"
+      ],
+      "rationale": "Arbitrary-loss fault companion for CoordinatedPeerDrop requires prepared pre-commit operations to fail closed. Godot terminates the match on participant loss, simultaneous incomplete participation or an unconfirmable barrier timeout and refuses partial freezes (test_peer_drop_participant_loss.gd, test_peer_drop_barrier.gd::unconfirmed_fallback, test_peer_drop_simultaneous.gd); the fault model is upstream evidence only.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/CoordinatedPeerDrop_ImmediateMin.cfg": {
       "applicability": "deferred",
@@ -1366,18 +1597,34 @@
       "status": "deferred"
     },
     "fortress:specs/tla/CoordinatedReadyDigest.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop_barrier.gd::conflicting_certificate",
+        "res://tests/unit/test_peer_drop_barrier.gd::unreported_window_certificate_is_refused",
+        "res://tests/unit/test_peer_drop_commit.gd::contradictory_ready_digest"
+      ],
+      "rationale": "Positive CoordinatedReadyDigest configuration checks authority/digest-locked Ready admission for three participants. The Godot barrier has no provisional Ready typestate: it requires a prior inventory answer, verifies retained history and rejects conflicting or unauthorized READY/COMMIT bodies (peer_drop_barrier.gd); the mapped cases pin unreported-window, conflicting-digest and contradictory-ready refusal. This is the stricter local divergence.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/CoordinatedReadyDigest.tla": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop_barrier.gd::conflicting_certificate",
+        "res://tests/unit/test_peer_drop_barrier.gd::unreported_window_certificate_is_refused",
+        "res://tests/unit/test_peer_drop_commit.gd::contradictory_ready_digest"
+      ],
+      "rationale": "Pinned CoordinatedReadyDigest model promotes provisional pre-digest Ready reports and locks a cut digest from an authority or verified local history. The Godot barrier replaces that typestate with an all-survivor certificate over the explicitly proposed cut/digest and rejects mismatching retries (peer_drop_barrier.gd; docs/peer-lifecycle.md); the mapped cases pin refusal of unreported-window and contradictory digests. The source provisional-count optimization is intentionally not present locally.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/CoordinatedReadyDigest_ProvisionalCounts.cfg": {
       "applicability": "deferred",
@@ -1391,228 +1638,462 @@
       "status": "deferred"
     },
     "fortress:specs/tla/CoordinatedReadyDigest_ProvisionalCountsSafety.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop_barrier.gd::conflicting_certificate",
+        "res://tests/unit/test_peer_drop_commit.gd::contradictory_ready_digest"
+      ],
+      "rationale": "Safety companion configuration for CoordinatedReadyDigest. Godot certifies only matching cuts/digests from the recorded barrier and rejects conflicts (peer_drop_barrier.gd; test_peer_drop_commit.gd::contradictory_ready_digest); the source provisional-count state space is not claimed as ported.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/CoordinatedReadyDigest_Witness.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop_barrier.gd::mismatched_attestation_aborts",
+        "res://tests/unit/test_peer_drop_barrier.gd::unreported_window_certificate_is_refused"
+      ],
+      "rationale": "Non-vacuity witness for CoordinatedReadyDigest. Godot evidence is independent runtime assertion of matching attestation/digest and refusal of unreported cuts; the source witness is upstream evidence, not a ported trace.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/CoordinatorFailover.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Positive coordinator-failover liveness configuration. Automatic coordinator takeover is explicitly excluded from the supported surface (docs/supported.md); the Godot barrier derives the lowest surviving slot and fails closed on missing quorum (peer_drop_barrier.gd; test_peer_drop_barrier.gd::even_split_fails_closed, ::minority_split_continues). Fallback authority remains deferred under #48, not claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/CoordinatorFailover.tla": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Pinned CoordinatorFailover model elects a deterministic fallback candidate after coordinator silence. The Godot barrier always derives the lowest surviving slot and ends the pending drop on missing quorum rather than electing another authority (docs/supported.md; peer_drop_barrier.gd); automatic coordinator takeover is excluded from the supported surface and tracked with #48.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/CoordinatorFailoverCompeting.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Competing-cut safety configuration for CoordinatorFailover. Godot has no fallback authority and fails closed when quorum is missing (docs/supported.md; test_peer_drop_barrier.gd::even_split_fails_closed); the excluded coordinator-takeover path stays deferred with #48.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/CoordinatorFailoverCompeting.tla": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Pinned competing-authority model proves at most one cut commits when coordinator and fallback both act. The Godot fixed-membership design excludes automatic coordinator takeover (docs/supported.md; peer_drop_barrier.gd) and records the policy limit under #48; no local model refinement is claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/CoordinatorSplitView.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop_barrier.gd::even_split_fails_closed",
+        "res://tests/unit/test_peer_drop_barrier.gd::minority_split_continues",
+        "res://tests/unit/test_peer_drop_barrier.gd::skewed_roster_proposal_is_refused"
+      ],
+      "rationale": "Positive split-view configuration checks strict-majority participant derivation over an agreed membership epoch. Godot uses its frozen roster, rejected roster-digest alterations and all-survivor certification after an automatic majority check (peer_drop_barrier.gd; docs/peer-lifecycle.md); the mapped cases pin even-split refusal, minority continuation and skewed-roster refusal.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/CoordinatorSplitView.tla": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop_barrier.gd::even_split_fails_closed",
+        "res://tests/unit/test_peer_drop_barrier.gd::minority_split_continues",
+        "res://tests/unit/test_peer_drop_barrier.gd::skewed_roster_proposal_is_refused"
+      ],
+      "rationale": "Pinned CoordinatorSplitView model derives participant sets from a shared agreed membership epoch so disjoint requester groups cannot both commit. The Godot barrier rejects roster drift and requires all-survivor certification after the local majority check; the mapped cases pin the resulting safety behavior without claiming the source topology/epoch state space.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/CoordinatorSplitViewLocal.cfg": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Manual demo-fail local-view configuration for CoordinatorSplitView (not auto-run upstream). Godot never derives participants from a local view; it rejects altered roster digests and requires all-survivor certification (peer_drop_barrier.gd; test_peer_drop_barrier.gd::skewed_roster_proposal_is_refused). No local counterexample run is claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay.tla": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay module covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_AsyncAckGossip.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_AsyncAckSound.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_AsyncAckSoundEpoch_Reorder.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_AsyncAckSoundFresh_Cold.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_AsyncAckSoundFresh_Cold_Witness.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_AsyncAckSoundFresh_Live.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_AsyncAckSoundFresh_Reorder.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_AsyncAckSoundRoundSeq_Reorder.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_AsyncAckSoundRoundSeq_Reorder_Live.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_AsyncAckSoundRoundSeq_Reorder_Witness.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_AsyncAckSoundRound_Reorder.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_AsyncAckSoundRound_Reorder_Live.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_AsyncAckSoundRound_Reorder_Witness.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_AsyncAckSound_Cold.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_AsyncAckSound_Witness.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_AsyncAckStale.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_AsyncAckTwoPhase.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_Baseline.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_InheritedFloor.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_Tombstone.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/DoubleFailureRelay_Witness.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_protocol_codec.gd::golden",
+        "res://tests/unit/test_protocol_codec.gd::malformed"
+      ],
+      "rationale": "Upstream DoubleFailureRelay configuration covers N>=4 relay floor residual arbitration via floor request/reply. The Godot fixed-membership wire carries only fixed floor shapes and input_endpoint.gd rejects floor kinds (docs/input-exchange.md; docs/peer-session.md); test_input_endpoint.gd::floor_round_admission and test_protocol_codec.gd::golden/::malformed pin that intentional divergence. All DoubleFailureRelay configurations are upstream source-side proof/demo evidence and are not local gates.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/FrameAdvantageAggregation.cfg": {
       "applicability": "deferred",
@@ -1637,18 +2118,37 @@
       "status": "deferred"
     },
     "fortress:specs/tla/FreezeConvergence.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop_survivors.gd::agreed_frame",
+        "res://tests/unit/test_peer_drop_history.gd::unequal_exposed_frontiers",
+        "res://tests/unit/test_input_queue.gd::frozen_delay",
+        "res://tests/unit/test_input_queue.gd::released_freeze_cut"
+      ],
+      "rationale": "Positive FreezeConvergence configuration checks survivors converging a dropped slot down to a global-min frame. Godot converges earlier: the coordinated barrier waits for a certified all-survivor cut before freezing and InputQueue.freeze_at/freeze_with_value require retained or certified history (peer_drop_barrier.gd; test_peer_drop_survivors.gd; test_input_queue.gd). The stronger barrier/pre-freeze requirement is the reviewed local divergence; the stalled-freeze convergence path is not claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/FreezeConvergence.tla": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop_survivors.gd::agreed_frame",
+        "res://tests/unit/test_peer_drop_survivors.gd::one_history",
+        "res://tests/unit/test_peer_drop_history.gd::pending_repair_raised_cut",
+        "res://tests/unit/test_input_queue.gd::frozen_delay",
+        "res://tests/unit/test_input_queue.gd::released_freeze_cut"
+      ],
+      "rationale": "Pinned FreezeConvergence model lets survivors freeze at different local frames and re-roll down a gossip minimum. The Godot peer instead commits one certified all-survivor cut and installs the agreed/certified frozen value (peer_drop_barrier.gd; peer_drop_history.gd; test_peer_drop_survivors.gd::one_history), while freeze_at requires an exact retained cut and freeze_with_value requires a received certified cut (test_input_queue.gd). This is a stricter intentional divergence; the source staggered-convergence path is not exercised.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/InputQueue.cfg": {
       "applicability": "deferred",
@@ -1673,74 +2173,127 @@
       "status": "deferred"
     },
     "fortress:specs/tla/NPeerReactivation.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Positive N-peer reconnection activation-frame configuration for hot join/rejoin. The Godot addon has no reserved-slot hot join, activation-frame agreement or rejoin admission (#50; docs/supported.md); no local behavior claims Agreement C or its two-attempt retry lifecycle.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/NPeerReactivation.tla": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Pinned NPeerReactivation model specifies activation-frame agreement and survivor abort/restore for reserved-slot hot join. The addon fixed-membership peer never admits a returning joiner or reopens a slot (#50); no TLA trace projection or runtime carrier exists locally.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/NPeerReactivation_NoPA.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Negative NPeerReactivation configuration dropping precondition P-A to show independent frozen values break Agreement. Hot join/reactivation is not implemented in the addon (#50), so this source-only counterexample has no local runtime mapping.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/NPeerServeFreezeConvergence.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Positive hot-join SERVE GATE/freeze-convergence configuration. The Godot addon has no joiner snapshot serving, owed freeze re-adjust or serve gate (#50); no local behavior maps to this source-only model.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/NPeerServeFreezeConvergence.tla": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Pinned NPeerServeFreezeConvergence model ties per-survivor freeze frames to the SERVE gate during N-peer reactivation. Reserved-slot hot join and snapshot serving are unimplemented (#50), so no local runtime refinement exists.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/NPeerServeFreezeConvergence_GateBlind.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Manual demo-fail GateBlind configuration for NPeerServeFreezeConvergence. Hot-join serve/freeze convergence is not implemented in the Godot addon (#50); no local counterexample or runtime gate is claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/NPeerServeFreezeConvergence_Witness.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Non-vacuity witness for NPeerServeFreezeConvergence. The model covers hot-join serve/freeze behavior absent from the fixed-membership addon (#50); no local witness or trace projection is claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/PeerDrop.cfg": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop.gd::continue",
+        "res://tests/unit/test_peer_drop.gd::halt",
+        "res://tests/unit/test_peer_drop.gd::frozen_value",
+        "res://tests/unit/test_peer_drop.gd::lockstep"
+      ],
+      "rationale": "Positive PeerDrop policy configuration checks Halt vs ContinueWithout freeze/event/rollback invariants. The Godot peer implements the same policy split with deliberate semantics: HALT terminates the fixed-membership match as PROTOCOL_FAILED, CONTINUE keeps survivors and freezes the departed slot only after an agreed cut (docs/peer-session.md; test_peer_drop.gd::halt, ::continue, ::frozen_value, ::lockstep). The source modeling of Halt as Synchronizing with a capped ceiling differs from the Godot terminal policy.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/PeerDrop.tla": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop.gd::continue",
+        "res://tests/unit/test_peer_drop.gd::halt",
+        "res://tests/unit/test_peer_drop.gd::frozen_value",
+        "res://tests/unit/test_peer_drop.gd::exported_row",
+        "res://tests/unit/test_peer_drop.gd::confirmed_row",
+        "res://tests/unit/test_peer_drop.gd::lockstep",
+        "res://tests/unit/test_peer_drop.gd::delay"
+      ],
+      "rationale": "Pinned PeerDrop model specifies Halt confirmation ceiling/events and ContinueWithout freezing. The Godot peer implements HALT as explicit terminal match failure and CONTINUE as certified coordinated freeze keeping survivors running and excluding the dropped slot (docs/peer-session.md; peer_drop_barrier.gd); test_peer_drop.gd::* pins the policy outcomes and pre/post-freeze boundaries. The source Halt-synchronizing representation is not copied.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/README.md": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Development-only TLA+ runbook and model catalogue (upstream verification commands and model notes). It adds no shipped runtime behavior; local formal entry points are scripts/oracle/formal_controls.py, queue_formal.py, rollback_formal.py, pacing_formal.py, handshake_formal.py and spectator_launch.py. Per-model decisions are in this audit and docs/oracle.md.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:specs/tla/Rollback.cfg": {
       "applicability": "deferred",
@@ -1765,71 +2318,109 @@
       "status": "deferred"
     },
     "fortress:specs/tla/SpectatorFailover.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Positive multi-host spectator failover/connect-status merge configuration. The Godot spectator access is single-host; redundant spectator hosts and failover remain deferred under #49 and docs/spectators.md.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/SpectatorFailover.tla": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Pinned SpectatorFailover model specifies multi-host connect-status convergence and provenance-gated reactivation. Redundant spectator hosts/failover are unimplemented in the addon (#49; docs/spectators.md); no local runtime refinement or TLC projection is claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/SpectatorReactivationEpoch.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Positive host-to-spectator reactivation-epoch configuration for multi-host failover. The addon has no multi-host spectator failover or epoch provenance field (#49); single-host playback is covered separately by SpectatorSession.tla and test_spectator_model.gd.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/SpectatorReactivationEpoch.tla": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Pinned SpectatorReactivationEpoch model requires per-slot connection-status epoch provenance across reactivation cycles. Multi-host spectator failover is not implemented (#49; docs/spectators.md), so no local runtime carrier exists.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/SpectatorReactivationEpoch_EpochBlind.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Manual demo-fail EpochBlind configuration for SpectatorReactivationEpoch. The Godot addon has no multi-host spectator reactivation epoch (#49); no local counterexample or runtime gate is claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/SpectatorReactivationEpoch_EpochProvOnly.cfg": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Manual mode-isolation companion for SpectatorReactivationEpoch. Multi-host spectator reactivation is not implemented in the addon (#49); this source-only configuration has no local runtime mapping.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/SpectatorSession.cfg": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [
-        "scripts/oracle/spectator_runtime.py::check",
-        "scripts/oracle/test_spectator_runtime.py"
+        "res://tests/unit/test_spectator_model.gd::bounded_delivery_model",
+        "res://tests/unit/test_spectator_model.gd::loss_and_conflict_model",
+        "res://tests/unit/test_spectator_session.gd::buffering",
+        "res://tests/unit/test_spectator_session.gd::delay_and_loss"
       ],
-      "rationale": "Scoped startup relation audited in #203: actual pinned Rust/Godot delivery, backlog and catch-up cycles agree for capacities 2/3 and speeds 1/2. Original NULL-frame model counterexample retained; two anchored predicates repaired only in a derived model. Whole-family semantic audit remains pending; see docs/spectators.md.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Positive SpectatorSession configuration checks bounded frame delivery, buffer bounds and catch-up. The Godot addon runs the pinned model and its unsafe advance mutant through scripts/oracle/spectator_model.py and spectator_launch.py, and pins runtime playback/buffering/loss behavior in test_spectator_model.gd and test_spectator_session.gd. The local single-host spectator architecture and delay/catch-up bounds are the reviewed divergence; multi-host failover stays #49.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/SpectatorSession.tla": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [
-        "scripts/oracle/spectator_runtime.py::check",
-        "scripts/oracle/test_spectator_runtime.py"
+        "res://tests/unit/test_spectator_model.gd::bounded_delivery_model",
+        "res://tests/unit/test_spectator_model.gd::loss_and_conflict_model",
+        "res://tests/unit/test_spectator_session.gd::configuration",
+        "res://tests/unit/test_spectator_session.gd::confirmed_playback",
+        "res://tests/unit/test_spectator_session.gd::buffering",
+        "res://tests/unit/test_spectator_session.gd::delay_bounds"
       ],
-      "rationale": "Scoped startup relation audited in #203: actual pinned Rust/Godot delivery, backlog and catch-up cycles agree for capacities 2/3 and speeds 1/2. Original NULL-frame model counterexample retained; two anchored predicates repaired only in a derived model. Whole-family semantic audit remains pending; see docs/spectators.md.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Pinned SpectatorSession model defines single-host spectator frame delay, bounded buffer access and catch-up. Godot runs the reviewed TLC model plus an unsafe advance mutant via scripts/oracle/spectator_model.py/spectator_runtime.py/spectator_launch.py, and pins actual playback, delay bounds, buffering and loss conflict behavior in test_spectator_model.gd/test_spectator_session.gd; local stream/auth architecture is a separate product extension.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/SyncHandshakeV1.cfg": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "This positive two-peer configuration permits matching and mismatching configurations under arbitrary loss. It checks exact token handling, mismatch reporting and timeout safety. The Godot matching trace is narrower.",
+      "rationale": "This positive two-peer configuration permits matching and mismatching configurations under arbitrary loss and checks exact token handling, mismatch reporting and timeout safety. The Godot handshake projection covers matching, mismatch and timeout traces, but fair arbitrary-loss configuration coverage and release receipt binding remain deferred.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
         "reviewer": "Codex",
@@ -1840,7 +2431,7 @@
     "fortress:specs/tla/SyncHandshakeV1.tla": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "The two-peer safety model checks agreement, exact matched tokens, event-only timeout and sticky mismatch. The Godot trace proof covers the matching projection only; whole-family evidence remains deferred.",
+      "rationale": "The two-peer safety model checks agreement, exact matched tokens, event-only timeout and sticky mismatch. The Godot trace proof in handshake_formal.py projects matching, mismatch and timeout traces; fair-liveness and whole-family safety evidence remain deferred.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
         "reviewer": "Codex",
@@ -1851,7 +2442,7 @@
     "fortress:specs/tla/SyncHandshakeV1Fair.cfg": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "This positive companion requires both peers to synchronize under fair delivery. The Godot matching trace is finite and does not establish that temporal property.",
+      "rationale": "This positive companion requires both peers to synchronize under fair delivery. The Godot matching, mismatch and timeout traces are finite and do not establish that temporal property.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
         "reviewer": "Codex",
@@ -1860,16 +2451,20 @@
       "status": "deferred"
     },
     "fortress:specs/tla/SyncHandshakeV1Fair.tla": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Upstream fair-delivery companion module proving both matching peers eventually synchronize. The Godot port projects matching/mismatch/timeout traces through handshake_formal.py and tests recorder/timing cases, but has not bound a fair-liveness refinement or complete source differential; source fair liveness stays deferred with SyncHandshakeV1Fair.cfg.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/SyncHandshakeV1Mismatch.cfg": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "This positive companion requires both peers to reach sticky oriented incompatibility under fair delivery. The Godot matching projection does not exercise this companion.",
+      "rationale": "This positive companion requires both peers to reach sticky oriented incompatibility under fair delivery. The Godot mismatch projection covers the oriented sticky path but does not exercise this fair-liveness companion temporal property.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
         "reviewer": "Codex",
@@ -1878,11 +2473,15 @@
       "status": "deferred"
     },
     "fortress:specs/tla/SyncHandshakeV1Mismatch.tla": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Upstream fair-delivery mismatch companion proving both peers reach sticky oriented incompatibility. Godot pins oriented mismatch fields and sticky refusal in test_peer_session.gd::request_mismatch/reply_mismatch and the source differential, but a complete fair-liveness model refinement remains deferred with SyncHandshakeV1Mismatch.cfg.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:specs/tla/SyncHandshakeV1Trace.tla": {
       "applicability": "deferred",
@@ -1929,11 +2528,15 @@
       "status": "deferred"
     },
     "fortress:specs/tla/traces/sync-handshake-v1/README.md": {
-      "applicability": "unknown",
+      "applicability": "excluded",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Documentation of the upstream NDJSON handshake trace contract and Rust SimNet refinement boundary. It adds no runtime behavior; the actual trace fixtures and SyncHandshakeV1Trace.tla have separate deferred decisions and the local bounded projection is documented in docs/oracle-handshake.md#bounded-model-projection.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:specs/tla/traces/sync-handshake-v1/duplicate-reply-decrement.ndjson": {
       "applicability": "deferred",
@@ -5892,11 +6495,27 @@
       "status": "pending"
     },
     "fortress:tests/network/multi_process.rs": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_session.gd::mesh",
+        "res://tests/unit/test_peer_session.gd::loss",
+        "res://tests/unit/test_peer_session.gd::request_mismatch",
+        "res://tests/unit/test_peer_session.gd::reply_mismatch",
+        "res://tests/integration/test_peer_sustained_mesh.gd::peers_2",
+        "res://tests/integration/test_peer_sustained_mesh.gd::peers_3",
+        "res://tests/integration/test_peer_sustained_mesh.gd::peers_4",
+        "res://tests/integration/test_peer_sustained_mesh.gd::peers_5",
+        "res://tests/integration/test_peer_sustained_mesh.gd::peers_6",
+        "res://tests/integration/test_peer_sustained_mesh.gd::peers_7",
+        "res://tests/integration/test_peer_sustained_mesh.gd::peers_8"
+      ],
+      "rationale": "Pinned tests/network/multi_process.rs (6,290 lines) runs a headless raw-UDP child-process peer harness with peer-binary discovery, process timeouts, nightly host-stall tolerance and smoke-tier guards (991-1055, 1194-1414). Godot ships no raw-UDP peer executable; supported fixed-roster fault, partition, heal, delay and handshake behavior is covered by the deterministic P2P oracle profiles (scripts/oracle/p2p_launch.py, p2p_fleet.py, p2p_mixed.py, p2p_lifecycle_corpus.py; docs/reference/p2p-profiles.md) and the listed in-process/sustained-mesh cases.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:tests/network/peer_metrics.rs": {
       "applicability": "unknown",
@@ -5979,11 +6598,15 @@
       "status": "pending"
     },
     "fortress:tests/network/soak.rs": {
-      "applicability": "unknown",
+      "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "rationale": "Pinned tests/network/soak.rs (623 lines) specifies a 4,000,000-frame deterministic soak with 50k checkpoints, 1M-frame warm-up, 216k-frame virtual-hour windows, bounded event/checksum/pending/outbox high-water assertions, a 262,144 B/hour live-heap ceiling and an ignored periodic hot-join target (37-54, 65-126, 373-399, 405-422, 555-560). Local evidence stops at 400 confirmed frames / three ring wraps (test_peer_session.gd::long_runtime, test_peer_sustained_mesh.gd::peers_2..8) and the manual benchmark_session_memory.gd has no growth-threshold assertion. The long-run bounded-memory release qualification remains deferred with #24/#43 and release-tier R3.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "deferred"
     },
     "fortress:tests/network/wire_golden_legacy_0_9.rs": {
       "applicability": "divergent",
@@ -6395,59 +7018,148 @@
       "status": "pending"
     },
     "fortress:tests/simulation/baseline_sweep.rs": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_session_statistics.gd::completed_work",
+        "res://tests/unit/test_session_statistics.gd::stalls_and_repair",
+        "res://tests/unit/test_session_statistics.gd::failure_and_reset",
+        "res://tests/unit/test_peer_lifecycle.gd::statistics",
+        "res://tests/unit/test_peer_lifecycle.gd::pacing_aggregate",
+        "res://tests/integration/test_peer_sustained_mesh.gd::peers_4"
+      ],
+      "rationale": "Pinned tests/simulation/baseline_sweep.rs (895 lines) is a virtual-time Rust cost/rollback sweep over a loss x RTT x jitter grid (CellParams 35-113, CellReport 122-168, baseline thresholds 522-638, gate cells 639-895). It is measurement infrastructure, not shipped behavior; the Godot port publishes its own measured workloads in scripts/benchmark_session_hot_path.gd/benchmark_session_memory.gd and docs/experiments/session-hot-path-performance.md, with statistics cases listed here. No parity with the Rust sweep values or thresholds is claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/baselines/sweep-v3.json": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_session_statistics.gd::completed_work",
+        "res://tests/unit/test_peer_lifecycle.gd::statistics"
+      ],
+      "rationale": "Pinned tests/simulation/baselines/sweep-v3.json (212 lines) records ten Rust sweep cells (2/4 players, 4/32-byte inputs and LAN/Wi-Fi/mobile/loss conditions) consumed only by baseline_sweep.rs check_or_bless_baseline (469-638). Godot owns separate canonical checksum baselines in scripts/benchmark_session_hot_path.gd and docs/experiments/session-hot-path-performance.md; importing these Rust numbers as port thresholds would misstate the measured workload.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/census.rs": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop_barrier.gd::even_split_fails_closed",
+        "res://tests/unit/test_peer_drop_barrier.gd::minority_split_continues",
+        "res://tests/unit/test_peer_drop_barrier.gd::false_witness_fails_closed",
+        "res://tests/unit/test_peer_drop_simultaneous.gd::simultaneous_departure",
+        "res://tests/unit/test_peer_drop_survivors.gd::agreed_frame",
+        "res://tests/unit/test_peer_drop_survivors.gd::one_history",
+        "res://tests/unit/test_peer_drop_history.gd::pending_repair_raised_cut",
+        "res://tests/unit/test_peer_drop_history.gd::released_cut_refused",
+        "res://tests/unit/test_peer_drop_eviction.gd::unequal_retained_history",
+        "res://tests/unit/test_peer_drop_eviction.gd::journal_after_ring_wrap",
+        "res://tests/unit/test_peer_session.gd::gossip_disconnect_fold",
+        "res://tests/unit/test_stalled_gossip.gd::drained",
+        "res://tests/unit/test_peer_lifecycle.gd::interrupted_resume",
+        "res://tests/unit/test_peer_lifecycle.gd::later_peer_expiry",
+        "res://tests/unit/test_input_endpoint.gd::capacity",
+        "res://tests/unit/test_input_endpoint.gd::status_nudge"
+      ],
+      "rationale": "Pinned tests/simulation/census.rs (2,808 lines) asserts twenty Rust premise rows including hot join, Gilbert-Elliott burst loss, bandwidth/fragmentation, 128-row redundancy cap, NAT rebind, hostile gossip, sparse saves and same-step multi-drop cases (504-2651). The mapped Godot cases cover the supported fixed-roster drop/partition/gossip/ring/liveness obligations; hot join (#50), sparse SaveMode (no GDScript switch), Rust-only SimNet GE/fragmentation/poll-cap/NAT models and exact same-step two-target commit are not locally reproduced and remain explicit limits.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/corpus/001-d8-cold-start-gossip-stall.json": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/integration/test_peer_sustained_mesh.gd::peers_4",
+        "res://tests/unit/test_stalled_gossip.gd::drained",
+        "res://tests/unit/test_stalled_gossip.gd::dropped_reordered",
+        "res://tests/unit/test_stalled_gossip.gd::missing_receipt",
+        "res://tests/unit/test_peer_session.gd::loss",
+        "res://tests/unit/test_peer_session.gd::delayed_peers",
+        "res://tests/unit/test_peer_session.gd::packet_service",
+        "res://tests/unit/test_peer_session.gd::long_runtime"
+      ],
+      "rationale": "Pinned simulation corpus 001 (334 lines) is a seed-1 four-player 600-step Mild/Halt schedule: heterogeneous 5-30ms links with small loss/dup, delay 1, window 8, checksum interval 30, transient Block 0->3 (79-89), Hold 3->1 (195-224) and HealAll 350 (287-333). Local sustained-mesh peers_4 covers heterogeneous starts/lags, rotating directed loss, duplicate bursts, reordering, directed cuts/heals and three ring wraps; stalled gossip and session cases cover drain/reorder/loss/delayed peers; p2p delay/profile fixtures cover explicit schedules. The exact 600-step Mild fixture and upstream Hold capture/flush are not replayed, so no trace-hash parity is claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/corpus/002-mixed-transport-quorum.json": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/integration/test_peer_sustained_mesh.gd::peers_4",
+        "res://tests/unit/test_stalled_gossip.gd::drained",
+        "res://tests/unit/test_peer_drop_barrier.gd::even_split_fails_closed",
+        "res://tests/unit/test_peer_session.gd::loss",
+        "res://tests/unit/test_peer_session.gd::packet_service",
+        "res://tests/unit/test_input_endpoint.gd::retry",
+        "res://tests/unit/test_input_endpoint.gd::loss_ack",
+        "res://tests/unit/test_input_endpoint.gd::status_nudge"
+      ],
+      "rationale": "Pinned simulation corpus 002 (336 lines) is a seed-424242 four-player 1000-step Lockstep/NetworkOnly/Halt schedule mixing two transport classes on distinct links: 0/2 outbound drop-all with 40ms retransmit delay and 1/3 outbound 2% loss/1% dup/25ms delay, with Hold 0->1 (200-260), Block 2->3 (300-340) and HealAll 700 (17-335). Local endpoint retry/loss/ACK cases and sustained-mesh loss/dup/reorder/cut profiles cover the separate obligations; the local p2p scenario grammar has no per-link retransmit-delay class and no local 4-player single-mesh mixed-class replay exists. That missing combined schedule remains a concrete gap.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/corpus/003-extended-ring-recycling.json": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/integration/test_peer_sustained_mesh.gd::peers_4",
+        "res://tests/unit/test_peer_session.gd::long_runtime",
+        "res://tests/unit/test_peer_session.gd::delayed_peers",
+        "res://tests/unit/test_peer_session.gd::raised_frontier",
+        "res://tests/unit/test_driver_peer_parity.gd::runtime_delay",
+        "res://tests/unit/test_input_delay.gd::peers_agree_after_changes",
+        "res://tests/unit/test_stalled_gossip.gd::drained",
+        "res://tests/unit/test_peer_lifecycle.gd::lockstep_checksums"
+      ],
+      "rationale": "Pinned simulation corpus 003 (1,116 lines) is a seed-90210 four-player 16,384-step mixed-transport schedule with 85 repeated Hold/Block/PeerStall/SetInputDelay events and terminal HealAll (289-1110). Local sustained mesh and session long_runtime cases wrap the 128-row ring three times in 400 frames; p2p wrap-flood fixtures cover counts 2-8, capacity 9/32, window 8, widths 1/32 and couch layouts with bounded floods; delay-change and stalled-gossip cases cover runtime raises and stalls. The exact 16,384-step schedule, PeerStall operation and mixed reliable/unreliable class schedule are not locally replayed; no 16k endurance or trace-hash parity is claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/corpus_replay.rs": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_diagnostic_trace.gd::bounds",
+        "res://tests/unit/test_protocol_codec.gd::hostile_bytes"
+      ],
+      "rationale": "Pinned tests/simulation/corpus_replay.rs (946 lines) replays the checked-in simulation corpora, validates and promotes failure artifacts and rejects mutated evidence (194-946). The Godot repository uses its own independent corpus/trace/artifact tooling (scripts/oracle/p2p_launch.py, p2p_validate.py, p2p_artifact.py, p2p_shrink.py, p2p_topology.py and their unittest suites) and its own replay bundle gates; no Rust artifact envelope, promotion helper or hot-join corpus is imported. Diagnostic trace bounds and hostile-byte parsing cases pin local bounded evidence handling.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/differential.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "Pinned tests/simulation/differential.rs (3,582 lines) is a Rust differential harness over nominal delay/drive order, queue boundaries, ring wrap, graceful/automatic removal, spectator and hot-join matrices (832-3582). The existing differential-nominal-reference scope maps supported fixed-roster obligations to the queue, rollback, drop-history and driver cases; hot join (#50), full coordinator/barrier parity (#48) and host-crash spectator failover remain unsupported/deferred. This audit records that scope as the reviewed applicability without claiming the Rust harness is executed locally.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
       "scopes": {
         "differential-nominal-reference": {
           "applicability": "divergent",
@@ -6483,13 +7195,17 @@
           "status": "intentional-divergence"
         }
       },
-      "status": "pending"
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/fleet.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "Pinned tests/simulation/fleet.rs (5,666 lines) seeds whole-mesh fleets, smoke/nightly shards, removals, hitch/PCT/clock-skew/CPU-feedback/WaitRecommendation and spectator axes (tests 364-5623). The existing fleet-seeded-mesh-census scope maps the fixed 2-8 roster to test_peer_sustained_mesh.gd::peers_2..8, test_peer_session.gd::long_runtime and drop-history cases. Above-eight counts, rare nightly census axes, hot join and spectator failover remain deferred/divergent (#49/#50); the 400-frame local mesh is not a 5,666-line fleet replay.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
       "scopes": {
         "fleet-seeded-mesh-census": {
           "applicability": "divergent",
@@ -6530,34 +7246,69 @@
           "status": "intentional-divergence"
         }
       },
-      "status": "pending"
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/harness/artifact.rs": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_diagnostic_trace.gd::bounds",
+        "res://tests/unit/test_replay.gd::rejects_malformed_files"
+      ],
+      "rationale": "Pinned tests/simulation/harness/artifact.rs (2,023 lines) defines the Rust simulation failure-artifact schema 9 with an 8 MiB file bound, failure-count/detail caps and mutation/legacy round-trip tests (14-230, 917-1990). It is harness-only. Godot trace and replay artifacts use independent bounded schemas with strict duplicate-key, size and mutation controls in scripts/oracle/p2p_artifact.py and test_p2p_artifact.py plus local diagnostic/replay tests; no Rust schema-9 compatibility is claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/harness/components.rs": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop_barrier.gd::even_split_fails_closed",
+        "res://tests/unit/test_peer_drop_barrier.gd::minority_split_continues",
+        "res://tests/unit/test_peer_drop_simultaneous.gd::simultaneous_departure",
+        "res://tests/unit/test_peer_drop_survivors.gd::agreed_frame",
+        "res://tests/unit/test_peer_drop_survivors.gd::one_history",
+        "res://tests/unit/test_peer_drop_history.gd::pending_repair_raised_cut"
+      ],
+      "rationale": "Pinned tests/simulation/harness/components.rs (774 lines) is a test-only component-scope classifier for declared confirmed histories (FailedClosed/ContinuedTogether/SplitMatch/SplitTail/Forked/InternalDivergence/Invalid; 20-230, tests 538-774). Godot enforces partition/drop policy directly in production barriers and has no generic trace-tail classifier; the mapped barrier/drop cases pin the supported safety outcomes and no Rust classifier parity is claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/harness/mod.rs": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/integration/test_peer_sustained_mesh.gd::peers_4",
+        "res://tests/unit/test_peer_session.gd::packet_service",
+        "res://tests/unit/test_peer_session.gd::backpressure",
+        "res://tests/unit/test_stalled_gossip.gd::drained",
+        "res://tests/unit/test_peer_drop_survivors.gd::agreed_frame",
+        "res://tests/unit/test_driver_peer_parity.gd::observer_controls",
+        "res://tests/unit/test_driver_peer_parity.gd::multiple_local_slots",
+        "res://tests/unit/test_driver_peer_parity.gd::eight_peers"
+      ],
+      "rationale": "Pinned tests/simulation/harness/mod.rs (7,273 lines) is the test-only whole-mesh simulation driver with StubInput/WideStubInput, PCT drive order, hostile-gossip socket, snapshots, hot join/spectator/rebind models and meta-harness tests (63-268, 271-1212, 1943-7252). The mapped Godot deterministic meshes/oracles cover supported fixed-roster lifecycle, width, observer and replay obligations; PCT, CPU-feedback, H-OSC, receipt-range probes, hot join and spectator-host-kill axes remain divergent/deferred (#48/#49/#50).",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/harness/oracle.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "Pinned tests/simulation/harness/oracle.rs (2,835 lines) is the simulation oracle for global confirmed-prefix and canonical-state agreement, freeze convergence, post-heal liveness and violation caps (tests 1482-2835). The existing deterministic-mesh-oracle scope maps supported 2-8 mesh, liveness, desync and diagnostic cases; Rust allowlist/violation-census details and multi-host spectator comparisons have no local schema and remain deferred (#49).",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
       "scopes": {
         "deterministic-mesh-oracle": {
           "applicability": "divergent",
@@ -6596,20 +7347,37 @@
           "status": "intentional-divergence"
         }
       },
-      "status": "pending"
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/harness/schedule.rs": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_session.gd::delayed_peers",
+        "res://tests/unit/test_peer_session.gd::low_windows",
+        "res://tests/unit/test_input_queue.gd::validation",
+        "res://tests/unit/test_session_config.gd::defaults",
+        "res://tests/unit/test_session_config.gd::bounds",
+        "scripts/oracle/test_p2p.py::P2PContractTests.test_lifecycle_settings_strict",
+        "scripts/oracle/test_p2p.py::P2PContractTests.test_wrap_width_guards",
+        "scripts/oracle/test_p2p_schedule.py::ScheduleHintTests.test_tracked_hints_cover_the_current_corpus"
+      ],
+      "rationale": "Pinned tests/simulation/harness/schedule.rs (3,750 lines) is the test-only schedule schema v20/generator/validator (policies 36-371, events 439-601, validator 793-1344, generator 1550-1751). Godot owns independent strict scenario grammars and validators in scripts/oracle/p2p_contract.py, queue_contract.py and sync_floor_contract.py plus config/queue tests; Rust GE/fragmentation/bandwidth policies, lifecycle event schema and generators are not ported.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/harness/shrink.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "Pinned tests/simulation/harness/shrink.rs (2,269 lines) is a test-only bounded shrinker with deterministic attempt order, component remapping and truncation/ddmin (DEFAULT_MAX_RUNS=500 at line 21; tests 1104-2269). It ships no runtime behavior. The existing bounded-simulation-shrinker scope records the test-harness-only divergence; local minimization/confirmation is owned by scripts/oracle/p2p_shrink.py, p2p_topology.py, p2p_artifact.py and their unittest suites.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
       "scopes": {
         "bounded-simulation-shrinker": {
           "applicability": "divergent",
@@ -6638,27 +7406,63 @@
           "status": "intentional-divergence"
         }
       },
-      "status": "pending"
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/known_failures/d14-lossy-graceful-remove.json": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop_history.gd::retained_below_confirmation",
+        "res://tests/unit/test_peer_drop_history.gd::certified_below_confirmation",
+        "res://tests/unit/test_peer_drop_history.gd::unequal_exposed_frontiers",
+        "res://tests/unit/test_peer_drop_history.gd::missing_actual_rows",
+        "res://tests/unit/test_peer_drop_history.gd::pending_repair_raised_cut",
+        "res://tests/unit/test_peer_drop_history.gd::pending_drop_holds_gossip_confirmation",
+        "res://tests/unit/test_peer_drop_history.gd::matching_frozen_backfill",
+        "res://tests/unit/test_peer_drop_history.gd::conflicting_frozen_backfill",
+        "res://tests/unit/test_peer_drop_history.gd::last_survivor_receipts",
+        "res://tests/unit/test_peer_drop_history.gd::released_cut_refused",
+        "res://tests/unit/test_peer_drop_survivors.gd::agreed_frame",
+        "res://tests/unit/test_driver_drop_parity.gd::confirmed_departure",
+        "res://tests/unit/test_driver_drop_parity.gd::predicted_departure",
+        "res://tests/unit/test_driver_drop_parity.gd::repair_control",
+        "res://tests/unit/test_driver_drop_parity.gd::certification_control",
+        "res://tests/unit/test_driver_drop_parity.gd::withheld_certificate"
+      ],
+      "rationale": "Pinned known-failure fixture d14 (480 lines) is a seed-91001018 five-player 650-step Rough ContinueWithout lifecycle schedule with GracefulRemove {by:3,target:4} at 618 and HealAll 649; upstream fleet.rs:553-579 requires no rewrite of already-confirmed frame 327. Local drop-history, barrier, survivor, eviction and driver drop-parity cases plus scripts/oracle/drop_history_launch.py cover retained/frozen/receipt-raised cuts, conflicting backfill and withheld certificates; the overlapping-departure policy is deliberately stricter (fail closed). The exact 5-player Rough fixture is not replayed, and no frame-327 trace parity is claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/pacing_cliff.rs": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_lifecycle.gd::pacing_aggregate",
+        "res://tests/unit/test_peer_lifecycle.gd::statistics",
+        "res://tests/unit/test_endpoint_lifecycle.gd::pacing",
+        "res://tests/unit/test_input_delay_recommendation.gd::converts_round_trip",
+        "res://tests/unit/test_input_delay.gd::peers_agree_after_changes",
+        "res://tests/integration/test_peer_sustained_mesh.gd::peers_4"
+      ],
+      "rationale": "Pinned tests/simulation/pacing_cliff.rs (327 lines) is a virtual-time Rust cost ablation over prediction headroom, input delay, loss and wait obedience (cells 92-121; assertions 124-292). Local pacing advice is advisory and its supported behavior is pinned by lifecycle/statistics, endpoint pacing, input-delay recommendation and delay-change cases; local cost baselines live in scripts/benchmark_session_hot_path.gd/benchmark_session_memory.gd. No cross-runtime pacing-curve or stall-threshold parity is claimed.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/partition_sweep.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "Pinned tests/simulation/partition_sweep.rs (4,843 lines) classifies declared symmetric/asymmetric partition splits, majority components, coordinator fallback and skew gates (tests 1739-4715; base cases 216-403). The existing declared-partition-splits scope maps barrier/drop/lifecycle cases and local p2p partition/heal profiles; the full failure-verdict schema and coordinator-failover matrix remain divergent/deferred (#48).",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
       "scopes": {
         "declared-partition-splits": {
           "applicability": "divergent",
@@ -6694,20 +7498,33 @@
           "status": "intentional-divergence"
         }
       },
-      "status": "pending"
+      "status": "intentional-divergence"
     },
     "fortress:tests/simulation/sometimes_state.rs": {
-      "applicability": "unknown",
-      "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
-      "status": "pending"
+      "applicability": "excluded",
+      "port_test_ids": [
+        "res://tests/unit/test_stalled_gossip.gd::drained",
+        "res://tests/unit/test_input_endpoint.gd::floor_round_admission",
+        "res://tests/unit/test_input_queue.gd::ring",
+        "res://tests/unit/test_peer_drop_eviction.gd::journal_after_ring_wrap"
+      ],
+      "rationale": "Pinned tests/simulation/sometimes_state.rs (1,959 lines) is the Rust nightly artifact/ratchet registry for five sometimes-state IDs, organic eligibility, seven-window/three-ID ratchet and atomic shard writers (10-55, 58-1943). It records fleet-census policy, not shipped runtime behavior, and the Godot project has no corresponding nightly artifact schema or sparse-save mode; the listed unit cases pin the supported runtime conditions.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
+      "status": "not-applicable"
     },
     "fortress:tests/simulation/trace_validation.rs": {
-      "applicability": "unknown",
+      "applicability": "divergent",
       "port_test_ids": [],
-      "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
-      "review": null,
+      "rationale": "Pinned tests/simulation/trace_validation.rs (795 lines) exports real P2PSession handshake traces for TLC (export test 676; scenarios 108-233). The existing runtime-handshake-trace-projection scope maps matching, duplicate/reordered replies, mismatch and timeout/retry to handshake_formal.py, formal_controls.py and the handshake/peer-session cases; the Rust NDJSON export driver is test-only and not shipped.",
+      "review": {
+        "reviewer": "OpenCode",
+        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+      },
       "scopes": {
         "runtime-handshake-trace-projection": {
           "applicability": "divergent",
@@ -6741,7 +7558,7 @@
           "status": "intentional-divergence"
         }
       },
-      "status": "pending"
+      "status": "intentional-divergence"
     },
     "fortress:tests/stats_alloc_contract.rs": {
       "applicability": "excluded",
