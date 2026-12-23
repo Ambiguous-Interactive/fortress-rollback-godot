@@ -182,7 +182,14 @@ def identity_error(identity) -> str | None:
         return f"port test identity names a missing repository file: {identity}"
     if match.group("suite") and (target.suffix != ".gd" or not target.is_relative_to(REPO / "tests")):
         return f"port test identity does not name a repository test suite: {identity}"
-    if match.group("script") and PYTHON_UNITTEST_FILE.fullmatch(relative) and match.group("qualname") and "." not in match.group("qualname"):
+    return None
+
+
+def python_identity_error(identity: str) -> str | None:
+    """Require a Class.method qualifier for Python unittest case identities."""
+    match = IDENTITY_PATTERN.fullmatch(identity)
+    if (match and match.group("script") and PYTHON_UNITTEST_FILE.fullmatch(match.group("script"))
+            and match.group("qualname") and "." not in match.group("qualname")):
         return f"Python unittest identity must name Class.method: {identity}"
     return None
 
@@ -193,7 +200,7 @@ def identity_errors(ledger: dict) -> list[str]:
         if not isinstance(item, dict):
             continue
         for identity in item.get("port_test_ids") or []:
-            if problem := identity_error(identity):
+            if problem := identity_error(identity) or python_identity_error(identity):
                 errors.append(f"{name}: {problem}")
     return errors
 
@@ -432,6 +439,9 @@ def scoped_decisions(ledger: dict, inventory: dict, *, release=False) -> tuple[d
             lines = scope.get("source_markers")
             if not isinstance(lines, list) or not lines or any(type(line) is not int or line not in marker_lines for line in lines):
                 scope_errors.append(f"{identity}: scope source markers are absent from the discovered family")
+            for test_id in scope.get("port_test_ids") or []:
+                if problem := python_identity_error(test_id):
+                    scope_errors.append(f"{identity}: {problem}")
             if scope_errors:
                 errors.extend(scope_errors)
             else:

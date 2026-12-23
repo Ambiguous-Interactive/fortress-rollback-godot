@@ -2420,7 +2420,7 @@
     "fortress:specs/tla/SyncHandshakeV1.cfg": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "This positive two-peer configuration permits matching and mismatching configurations under arbitrary loss. It checks exact token handling, mismatch reporting and timeout safety. The Godot matching trace is narrower.",
+      "rationale": "This positive two-peer configuration permits matching and mismatching configurations under arbitrary loss and checks exact token handling, mismatch reporting and timeout safety. The Godot handshake projection covers matching, mismatch and timeout traces, but fair arbitrary-loss configuration coverage and release receipt binding remain deferred.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
         "reviewer": "Codex",
@@ -2431,7 +2431,7 @@
     "fortress:specs/tla/SyncHandshakeV1.tla": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "The two-peer safety model checks agreement, exact matched tokens, event-only timeout and sticky mismatch. The Godot trace proof covers the matching projection only; whole-family evidence remains deferred.",
+      "rationale": "The two-peer safety model checks agreement, exact matched tokens, event-only timeout and sticky mismatch. The Godot trace proof in handshake_formal.py projects matching, mismatch and timeout traces; fair-liveness and whole-family safety evidence remain deferred.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
         "reviewer": "Codex",
@@ -2442,7 +2442,7 @@
     "fortress:specs/tla/SyncHandshakeV1Fair.cfg": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "This positive companion requires both peers to synchronize under fair delivery. The Godot matching trace is finite and does not establish that temporal property.",
+      "rationale": "This positive companion requires both peers to synchronize under fair delivery. The Godot matching, mismatch and timeout traces are finite and do not establish that temporal property.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
         "reviewer": "Codex",
@@ -2464,7 +2464,7 @@
     "fortress:specs/tla/SyncHandshakeV1Mismatch.cfg": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "This positive companion requires both peers to reach sticky oriented incompatibility under fair delivery. The Godot matching projection does not exercise this companion.",
+      "rationale": "This positive companion requires both peers to reach sticky oriented incompatibility under fair delivery. The Godot mismatch projection covers the oriented sticky path but does not exercise this fair-liveness companion temporal property.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
         "reviewer": "Codex",
