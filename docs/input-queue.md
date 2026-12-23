@@ -280,7 +280,7 @@ not close C3 rollback/history, C4 sync-test, event parity, or session lifecycle.
 Upstream unit tests, property tests, fuzz regressions, allocation checks and
 formal models remain source obligations until mapped to executable evidence.
 The [ledger](reference/parity-ledger.json) records scoped coverage.
-Whole-family applicability and release certification remain pending.
+The completed source audit records whole-family applicability; release certification remains pending.
 
 ## Reproduce the current implementation
 

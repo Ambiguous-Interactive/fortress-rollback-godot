@@ -124,6 +124,7 @@ func cases() -> PackedStringArray:
 			"validation",
 			"retention",
 			"capacity",
+			"pending_output_boundary",
 			"ownership",
 			"status_nudge",
 			"status_nudge_transitions",
@@ -158,6 +159,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_retention(context)
 		"capacity":
 			_capacity(context)
+		"pending_output_boundary":
+			_pending_output_boundary(context)
 		"ownership":
 			_ownership(context)
 		"status_nudge":
@@ -611,6 +614,137 @@ func _capacity(context: RefCounted) -> void:
 		context.equal(endpoint.status().pending_frames, 53, "packet-cap suffix protected")
 		endpoint.receive(_ack_packet(51), _id(2), 59)
 		context.equal(endpoint.status().pending.keys(), [52], "inclusive transmitted prefix removed")
+
+
+# Value: protects=default 128 pending boundary and ACK recovery; fails_when=cap shifts or refusal mutates/partial-samples state; why_new=capacity uses small caps; seam=none
+func _pending_output_boundary(context: RefCounted) -> void:
+	var default_options: I.Options = I.Options.new()
+	context.equal(default_options.max_pending_frames, 128, "default pending-output boundary is 128")
+	var batch_sink: Sink = Sink.new()
+	var batch_endpoint: E = _ready(batch_sink)
+	context.equal(batch_endpoint.can_submit_frames(0, 128), I.Code.OK, "exact-fill pending batch is admitted")
+	context.equal(batch_endpoint.can_submit_frames(0, 129), I.Code.BACKPRESSURE, "over-fill pending batch is refused before change")
+	var batch_rows: Array[PackedByteArray] = []
+	for frame: int in range(128):
+		batch_rows.append(PackedByteArray([frame + 1]))
+	var over_rows: Array[PackedByteArray] = batch_rows.duplicate()
+	over_rows.append(PackedByteArray([129]))
+	var empty_batch: Dictionary = batch_endpoint.status()
+	context.equal(batch_endpoint.submit_frames(0, over_rows, _statuses(), 2, 128), I.Code.BACKPRESSURE, "over-fill submit_frames is refused atomically")
+	context.equal(batch_endpoint.status(), empty_batch, "refused over-fill batch preserves empty pending state")
+	context.equal(batch_endpoint.submit_frames(0, batch_rows, _statuses(), 2, 128), I.Code.OK, "exact-fill submit_frames admits 128 rows")
+	context.equal(batch_endpoint.status().pending_frames, 128, "exact-fill batch reaches the pending boundary")
+	context.equal(batch_endpoint.status().last_submitted_frame, 127, "exact-fill batch advances to frame 127")
+	batch_endpoint.drain_outbox()
+	var sink: Sink = Sink.new()
+	var endpoint: E = _ready(sink, I.Options.new(), [], 0, 65536, 65536, -1, 0, L.Options.new())
+	context.equal(endpoint.receive(_encode(_input(0, PackedByteArray([7]))), _id(2), 2), I.Code.OK, "boundary fixture stages a remote frame")
+	endpoint.drain_outbox()
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	context.equal(endpoint.update_local_frame_advantage(10), I.Code.OK, "boundary fixture sets a nonzero lifecycle advantage")
+	var sink_calls: int = sink.calls
+	var retained: Dictionary = { }
+	var expected_keys: Array[int] = []
+	var expected_data: PackedByteArray = PackedByteArray()
+	var last_batch: Array[PackedByteArray] = []
+	for frame: int in range(128):
+		var sample: PackedByteArray = PackedByteArray([frame + 1])
+		retained[frame] = sample.duplicate()
+		expected_keys.append(frame)
+		expected_data.append(frame + 1)
+		var submitted: int = endpoint.submit(frame, sample, _statuses(), 3 + frame)
+		sample.fill(255)
+		last_batch = endpoint.drain_outbox()
+		context.equal(submitted, I.Code.OK, "default boundary accepts frame %d" % frame)
+		context.equal(endpoint.status().pending_frames, frame + 1, "default boundary pending frames after frame %d" % frame)
+	var boundary: Dictionary = endpoint.status()
+	context.equal(boundary.pending_frames, 128, "default boundary retains exactly 128 pending frames")
+	context.equal(boundary.last_submitted_frame, 127, "default boundary last submitted frame is 127")
+	context.equal(boundary.last_acked_frame, -1, "default boundary starts with no acknowledged prefix")
+	context.equal(boundary.pending.keys(), expected_keys, "default boundary pending keys are contiguous frames 0..127")
+	context.equal(boundary.pending, retained, "default boundary retains exact owned bytes for every frame")
+	var copied: Dictionary = endpoint.status()
+	copied.pending[0].fill(99)
+	copied.pending[127].fill(99)
+	context.equal(endpoint.status().pending, retained, "status copies cannot rewrite retained boundary bytes")
+	context.equal(last_batch.size(), 1, "frame 127 publishes one boundary input packet")
+	if last_batch.size() == 1:
+		var boundary_message: T.Message = _decoded(last_batch[0])
+		context.equal(boundary_message.start_frame, 0, "boundary packet starts at frame 0")
+		context.equal(boundary_message.frame_count, 128, "boundary packet carries all 128 rows")
+		context.equal(boundary_message.data, expected_data, "boundary packet carries every owned row")
+	context.equal(endpoint.status().local_advantages[0], -10, "boundary submits sample the lifecycle advantage")
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	var refusal_bytes: PackedByteArray = PackedByteArray([129])
+	# Change the live advantage so a refused 129th sample would be observable in status.
+	context.equal(endpoint.update_local_frame_advantage(20), I.Code.OK, "boundary fixture advances lifecycle advantage before refusal")
+	var refusal_before: Dictionary = endpoint.status()
+	context.equal(endpoint.submit(128, refusal_bytes, _statuses(), 200), I.Code.BACKPRESSURE, "frame 128 beyond default 128 pending entries refused")
+	_assert_preserved(context, endpoint, sink, refusal_before, "boundary refusal preserves status, queues and lifecycle samples", sink_calls)
+	context.equal(refusal_bytes, PackedByteArray([129]), "boundary refusal leaves caller bytes intact")
+	context.equal(endpoint.status().pending, retained, "boundary refusal preserves the exact retained prefix")
+	var overflow_batch: Array[PackedByteArray] = [PackedByteArray([129]), PackedByteArray([130])]
+	var batch_before: Dictionary = endpoint.status()
+	context.equal(endpoint.submit_frames(128, overflow_batch, _statuses(), 201, 128), I.Code.BACKPRESSURE, "batch crossing pending boundary refused")
+	_assert_preserved(context, endpoint, sink, batch_before, "boundary batch refusal preserves prefix and lifecycle samples", sink_calls)
+	var ack_code: int = endpoint.receive(_ack_packet(0), _id(2), 202)
+	context.equal(ack_code, I.Code.OK, "boundary standalone ACK frame 0 admitted")
+	var after_ack: Dictionary = endpoint.status()
+	var remaining: Dictionary = retained.duplicate(true)
+	remaining.erase(0)
+	var remaining_keys: Array[int] = []
+	for frame: int in range(1, 128):
+		remaining_keys.append(frame)
+	context.equal(after_ack.pending_frames, 127, "boundary ACK frame 0 removes one prefix row")
+	context.equal(after_ack.pending.keys(), remaining_keys, "boundary ACK frame 0 preserves frames 1..127")
+	context.equal(after_ack.pending, remaining, "boundary ACK frame 0 preserves remaining owned bytes")
+	context.equal(after_ack.last_acked_frame, 0, "boundary ACK frame 0 advances acknowledged floor")
+	context.equal(after_ack.last_acked_input, PackedByteArray([1]), "boundary ACK frame 0 stores released row")
+	context.equal(after_ack.last_submitted_frame, 127, "boundary ACK frame 0 preserves submitted frontier")
+	context.equal(endpoint.drain_outbox(), [], "boundary standalone ACK emits no packet")
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	var over_batch: Array[PackedByteArray] = [refusal_bytes, PackedByteArray([130])]
+	var over_before: Dictionary = endpoint.status()
+	context.equal(endpoint.submit_frames(128, over_batch, _statuses(), 203, 128), I.Code.BACKPRESSURE, "batch exceeding one freed boundary slot refused")
+	_assert_preserved(context, endpoint, sink, over_before, "partial batch refusal preserves prefix and lifecycle samples", sink_calls)
+	context.equal(endpoint.status().pending, remaining, "partial batch refusal keeps no frame 128 sample")
+	context.equal(refusal_bytes, PackedByteArray([129]), "partial batch refusal leaves refused frame bytes intact")
+	var recovered_code: int = endpoint.submit(128, refusal_bytes, _statuses(), 204)
+	context.equal(recovered_code, I.Code.OK, "previously refused frame 128 accepted after boundary ACK")
+	refusal_bytes.fill(255)
+	var recovered: Dictionary = endpoint.status()
+	var recovered_pending: Dictionary = remaining.duplicate(true)
+	recovered_pending[128] = PackedByteArray([129])
+	var recovered_keys: Array[int] = []
+	for frame: int in range(1, 129):
+		recovered_keys.append(frame)
+	context.equal(recovered.pending_frames, 128, "ACK and retry restore the full 128-entry pending boundary")
+	context.equal(recovered.last_submitted_frame, 128, "retry advances submitted frontier to frame 128")
+	context.equal(recovered.pending.keys(), recovered_keys, "retry keeps frames 1..128 contiguous")
+	context.equal(recovered.pending, recovered_pending, "retry retains the exact previously refused frame bytes")
+	context.equal(recovered.last_acked_frame, 0, "retry preserves acknowledged prefix floor")
+	context.equal(recovered.local_advantages[8], -20, "retry samples the frame 128 lifecycle advantage")
+	context.equal(recovered.local_advantage_sum, -310, "retry updates the lifecycle sample sum once")
+	var recovered_packets: Array[PackedByteArray] = endpoint.drain_outbox()
+	context.equal(recovered_packets.size(), 1, "retry publishes one refilled boundary packet")
+	if recovered_packets.size() == 1:
+		var recovered_message: T.Message = _decoded(recovered_packets[0])
+		var expected_recovered: PackedByteArray = expected_data.slice(1)
+		expected_recovered.append(129)
+		context.equal(recovered_message.start_frame, 1, "refilled packet starts at the remaining prefix")
+		context.equal(recovered_message.frame_count, 128, "refilled packet carries frames 1..128")
+		context.equal(recovered_message.data, expected_recovered, "refilled packet carries the refused frame at its tail")
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	context.equal(endpoint.receive(_ack_packet(128), _id(2), 205), I.Code.OK, "boundary ACK frame 128 admitted after recovery")
+	context.equal(endpoint.status().pending_frames, 0, "inclusive frame 128 ACK releases the full refilled boundary")
+	context.equal(endpoint.status().pending.keys(), [], "inclusive frame 128 ACK empties pending output")
+	context.equal(endpoint.status().last_acked_frame, 128, "inclusive frame 128 ACK advances floor")
+	context.equal(endpoint.status().last_acked_input, PackedByteArray([129]), "inclusive frame 128 ACK stores recovered row")
+	context.state(0, JSON.stringify(endpoint.status()).to_utf8_buffer())
 
 
 func _ownership(context: RefCounted) -> void:

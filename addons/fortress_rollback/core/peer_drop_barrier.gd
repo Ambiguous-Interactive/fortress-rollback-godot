@@ -237,6 +237,7 @@ func observed(host: Variant, index: int, reason: Variant = 0) -> bool:
 			_break_commit(host, barrier)
 		return false
 	_departed[key] = true
+	_exclude_simultaneous_departure(host, key)
 	var slots: PackedInt32Array = host._slots_by_peer[index]
 	var upper: int = host._core.status().confirmed_frame
 	var lower: int = host._core.rollback_floor()
@@ -307,6 +308,48 @@ func observed(host: Variant, index: int, reason: Variant = 0) -> bool:
 		_prepares.erase(key)
 		_receive_prepare(host, int(stored["sender"]), key, barrier, stored["event"])
 	return true
+
+
+## Two targets observed gone in one service turn cannot certify a roster that
+## still names the other target: neither target could have answered before the
+## turn ended. Rebuild a barrier opened in this same turn before a digest or
+## certified value exists, discarding pre-digest responses sent under the old
+## roster, so joint barriers derive the surviving roster; a late lost participant
+## still fails closed.
+func _exclude_simultaneous_departure(host: Variant, gone: String) -> void:
+	for barrier_key: String in _barriers.keys():
+		var barrier: Barrier = _barriers[barrier_key]
+		if barrier.state != PENDING or barrier.broken or barrier.started_us != host._now:
+			continue
+		if not barrier.participants.has(gone):
+			continue
+		if barrier.certified or barrier.digest != 0:
+			continue
+		# A prepare can already have been sent and answered under the old roster.
+		# Discard every pre-digest response so the corrected roster re-collects it.
+		barrier.answers.clear()
+		barrier.certificates.clear()
+		barrier.ready_receipts.clear()
+		barrier.commit_acks.clear()
+		barrier.acknowledged.clear()
+		barrier.confirmation_replies.clear()
+		barrier.chunks.clear()
+		barrier.chunk_count = 0
+		barrier.value = PackedByteArray()
+		barrier.adopted = false
+		barrier.history = History.new()
+		var participants: PackedStringArray = PackedStringArray()
+		for index: int in range(host._ids.size()):
+			var identity: String = host._ids[index].hex_encode()
+			if not is_gone(identity):
+				participants.append(identity)
+		barrier.participants = participants
+		barrier.roster_digest = live_roster_digest(host)
+		barrier.coordinator = _lowest_slot(host, barrier.index)
+		barrier.coordinator_generation = _era_of_slot(host, barrier.coordinator)
+		barrier.role = Role.PROPOSER if _proposes(host, barrier.index) else Role.FOLLOWER
+		# A retry with the old roster is refused; resend the corrected prepare now.
+		barrier.sent_to.clear()
 
 
 ## Drive the coordinated drops: propose, collect the survivor windows, certify and commit.
@@ -608,11 +651,11 @@ func _receive_report(host: Variant, index: int, _key: String, barrier: Barrier, 
 			var duplicate: bool = barrier.acknowledged.has(identity) or barrier.commit_acks.has(identity)
 			if barrier.state == COMMITTED:
 				barrier.acknowledged[identity] = true
-			elif barrier.role == Role.FOLLOWER:
-				# Two followers can commit the same COMMIT in either delivery
-				# order, so a follower retains a peer's earlier confirmation.
-				# The proposer cannot: an honest follower cannot commit before
-				# the proposer's own COMMIT, so an early ACK there is forged.
+			elif barrier.state == PENDING and barrier.role == Role.FOLLOWER and barrier.certified and barrier.digest != 0:
+				# Two certified followers can commit the same COMMIT in either
+				# delivery order, so a follower retains a peer's earlier
+				# confirmation. A pre-digest report cannot seed this state, and
+				# the proposer cannot accept an early ACK before its own COMMIT.
 				barrier.commit_acks[identity] = true
 			var replies: int = int(barrier.confirmation_replies.get(identity, 0))
 			if duplicate and replies < 3 and barrier.state == COMMITTED and barrier.role == Role.FOLLOWER and _commit_confirmed(host, barrier):

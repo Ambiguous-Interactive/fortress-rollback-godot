@@ -281,9 +281,17 @@ The survivor set is fixed when a local barrier opens. If a member
 of that set disappears before commit, the barrier reports
 `peer_drop_unconfirmed` with `participant_lost` and ends the match. It cannot
 reduce the certificate requirement by omitting that survivor. A departure
-after a confirmed commit does not undo the decision. Two departures that
-overlap one operation fail closed on every survivor that can still observe the
-lost participant. A survivor whose operation is still pending reports
+after a confirmed commit does not undo the decision. Two targets observed gone
+in the same service turn before a barrier has a digest or certified value share
+the surviving roster: the first barrier drops the jointly departing target from
+its participant set, discards pre-digest reports answered under the old roster
+and retries the corrected prepare, so both departures certify without a partial
+freeze (`test_peer_drop_simultaneous.gd::same_step_multi_drop_majority`,
+`::same_step_stale_answer_race` and `::same_step_pre_digest_commit_ack`). A
+pre-digest `COMMITTED` report cannot seed an acknowledgement before a digest
+exists. Once a barrier has a digest or certificate, or
+a target departs in a later turn, two departures that overlap one operation fail
+closed on every survivor that can still observe the lost participant. A survivor whose operation is still pending reports
 `participant_lost`, freezes no slot and ends the match. A survivor that already
 committed keeps its certified freeze, which no abort can rewrite, but also ends
 the match when the departed member belongs to that operation's fixed
