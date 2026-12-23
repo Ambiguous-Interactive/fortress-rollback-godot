@@ -3566,9 +3566,11 @@ scope drop from 19 to 11.
 
 The remaining non-hot-join runtime and test infrastructure families were
 reviewed against the pinned `25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`
-source tree. This slice is audit-and-ledger only; no production behavior
-changed. The scopes record the supported behavior that survives in GDScript
-and the Rust/runtime mechanisms that have no addon carrier:
+source tree. This audit slice changes only the parity ledger and this
+inventory; no production behavior changed here (the separate fallback
+freshness repair is recorded under #38). The scopes record the supported
+behavior that survives in GDScript and the Rust/runtime mechanisms that have
+no addon carrier:
 
 - `src/metrics.rs` (1,689 lines) -> `pull-based-metrics-surface`: six-field
   `FortressSessionTypes.Statistics` plus endpoint gauges and diagnostics replace the

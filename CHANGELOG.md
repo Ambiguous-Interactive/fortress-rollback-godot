@@ -52,7 +52,7 @@
 
 ### Fixed
 
-- Anchor a restored direct channel's quality-proof freshness at probe dispatch, so a delayed poll cannot extend a stale proof into a promotion and reject the mixed-browser suspension room. [Fallback guide](docs/signalfish-fallback.md#routing-and-limits)
+- Anchor restored-channel quality-proof freshness at the last drained direct poll before the reply, so a delayed or backed-up poll cannot extend a stale proof into a promotion. [Fallback guide](docs/signalfish-fallback.md#routing-and-limits)
 
 - Refuse handshake, endpoint and peer-session configuration when the encoded local message fails to decode, and leave the instance reconfigure-able. [Handshake guide](docs/handshake.md#api)
 

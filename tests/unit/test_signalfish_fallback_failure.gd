@@ -229,36 +229,67 @@ func _all_peer_watch(context: RefCounted) -> void:
 	U.new().destroy(fixture)
 
 
-# Value: protects=the direct quality proof freshness window; fails_when=a delayed poll anchors the
-# proof at processing time and promotes on a stale round trip; why_new=Nightly 51237078849 rejected
-# the 4.3 mixed suspension room after a late proof; seam=production fallback
+# Value: protects=the direct quality proof freshness window; fails_when=a delayed poll lets a stale
+# proof promote past the reply-receipt limit or a dispatch anchor rejects an oracle-accepted reply;
+# why_new=Nightly 51237078849 rejected a stale promoted proof; seam=production poll path
 func _quality_proof_age(context: RefCounted) -> void:
-	var fixture: Dictionary = U.new().build(context, false, 0, -1, 100)
+	for mode: String in ["within_window", "delayed_poll"]:
+		var fixture: Dictionary = _proof_fixture(context)
+		var fallback: F = fixture.fallback
+		var direct: ProofDirect = fixture.direct
+		var uuid: String = M.V
+		context.equal(fallback.poll(0).code, F.Code.OK, "arm the direct watch")
+		context.equal(fallback.poll(100).code, F.Code.OK, "a local service gap selects relay")
+		context.equal(fallback.status().relay_peers, [uuid], "resume holds relay for the fixed peer")
+		var first_token: PackedByteArray = PackedByteArray([1])
+		first_token.resize(16)
+		var second_token: PackedByteArray = PackedByteArray([2])
+		second_token.resize(16)
+		var first: U.P.Packet = U.P.Packet.new(fixture.membership.identity(uuid), _proof_report(first_token))
+		context.equal(fallback.enqueue_batch([first]), F.Code.OK, "own the first quality report")
+		context.equal(fallback.poll(120).code, F.Code.OK, "first report stays on relay")
+		context.equal(fixture.client.sent.size(), 1, "relay carried the first report")
+		var second: U.P.Packet = U.P.Packet.new(fixture.membership.identity(uuid), _proof_report(second_token))
+		context.equal(fallback.enqueue_batch([second]), F.Code.OK, "own the direct probe report")
+		context.equal(fallback.poll(140).code, F.Code.OK, "second report probes the original channel")
+		context.equal(direct.probe_packets_sent, 1, "direct probe used the original channel")
+		context.equal(fallback.poll(160).code, F.Code.OK, "drain the channel before reply receipt")
+		direct.deliver_reply(second_token, 230)
+		context.equal(fallback.poll(234).code, F.Code.OK, "a delayed poll processes the reply")
+		context.equal(fallback.status().relay_peers, [uuid], "reply processing alone does not promote")
+		var promotion_us: int = 250 if mode == "within_window" else 330
+		context.equal(fallback.poll(promotion_us).code, F.Code.OK, "service the promotion poll")
+		var expected: Array = [] if mode == "within_window" else [uuid]
+		context.equal(fallback.status().relay_peers, expected, "promotion respects both independent oracle age limits")
+		U.new().destroy(fixture)
+
+
+func _proof_fixture(context: RefCounted) -> Dictionary:
+	var fixture: Dictionary = U.new().build(context)
 	var fallback: F = fixture.fallback
-	var direct: U.Direct = fixture.direct
-	var uuid: String = M.V
-	var channel: int = direct.channel_instance_id(uuid, fallback._packet_limit)
-	context.equal(channel != 0, true, "direct original channel is available")
-	var token: PackedByteArray = PackedByteArray([9])
-	token.resize(16)
+	fallback.detach()
+	fixture.direct.detach()
+	fixture.relay.detach()
+	var relay: U.Relay = fixture.relay
+	var relay_options: U.Relay.Options = U.Relay.Options.new()
+	relay_options.max_packet_bytes = 512
+	var relay_code: int = relay.configure(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, fixture.peer, relay_options)
+	context.equal(relay_code, F.Code.OK, "configure the relay for the proof fixture")
+	var direct: ProofDirect = ProofDirect.new()
+	var options: F.Options = F.Options.new()
+	options.direct_silence_us = 100
+	options.restore_after_us = 0
+	options.probe_silent_channels = true
+	context.equal(fallback.configure(direct, relay, fixture.membership, fixture.adapter, fixture.peer, options), F.Code.OK, "configure the scripted proof fixture")
+	fixture.direct = direct
+	return fixture
+
+
+func _proof_report(token: PackedByteArray) -> PackedByteArray:
 	var report: PackedByteArray = PackedByteArray([70, 82, 71, 80, PCodec.VERSION, 0, PTypes.Kind.QUALITY_REPORT, 0])
 	report.resize(PCodec.HEADER_BYTES + 2)
 	report.append_array(token)
-	direct._sent_channels[uuid] = channel
-	direct._quality_replies[uuid] = [[channel, token]]
-	var silent: F.SilentRoute = F.SilentRoute.new(channel)
-	fallback._silent_channels[uuid] = silent
-	var probes: Array[U.P.Packet] = [U.P.Packet.new(fixture.membership.identity(uuid), report)]
-	fallback._observe_probes(0, probes, 1)
-	context.equal(silent.token, token, "the direct probe records its report token")
-	fallback._observe_probes(90, [], 0)
-	context.equal(silent.confirmed_at, 0, "reply processing anchors freshness at probe dispatch")
-	fallback._relay_peers[uuid] = true
-	fallback._relay_since[uuid] = 0
-	fallback._ready_since[uuid] = { "since": 0, "channel": channel }
-	fallback._observe_readiness(101)
-	context.equal(fallback.status().relay_peers, [uuid], "a delayed poll cannot extend proof freshness past one window")
-	U.new().destroy(fixture)
+	return report
 
 
 # Value: protects=the paused page's own post-resume route; fails_when=a buffered direct receipt makes the
@@ -500,6 +531,96 @@ func _large_window_boundary(context: RefCounted) -> void:
 	fallback.poll(3_000_001)
 	context.equal(fallback.status().relay_peers, [M.V], "the reciprocal half fires at its exact large-room boundary")
 	U.new().destroy(fixture)
+
+
+class ProofDirect:
+	extends U.Direct
+	var channel_id: int = 7
+	var reply_token: PackedByteArray = PackedByteArray()
+	var reply_at_us: int = -1
+	var reply_consumed: bool = false
+	var observed_reply: bool = false
+	var primary_sends: int = 0
+	var probe_sends: int = 0
+	var probe_packets_sent: int = 0
+
+
+	func matches_session(_membership, _adapter, _peer) -> bool:
+		return true
+
+
+	func status() -> Dictionary:
+		return { "code": U.Direct.Code.OK, "pending_packets": 0, "pending_bytes": 0, "received_packets": 0, "received_bytes": 0, "rejected": 0 }
+
+
+	func packet_limit() -> int:
+		return 512
+
+
+	func send_readiness(_identity: PackedByteArray, size: int) -> int:
+		return U.Direct.Code.OK if size >= 1 and size <= 512 else U.Direct.Code.TOO_LARGE
+
+
+	func channel_instance_id(_uuid: String, _ready_for_bytes: int = 0) -> int:
+		return channel_id
+
+
+	func sent_channel_instance_id(_uuid: String) -> int:
+		return channel_id
+
+
+	func enqueue_batch(packets: Array[U.P.Packet]) -> int:
+		primary_sends += packets.size()
+		return U.Direct.Code.OK
+
+
+	func enqueue_probe_batch(packets: Array[U.P.Packet]) -> int:
+		probe_sends += packets.size()
+		probe_packets_sent += packets.size()
+		return U.Direct.Code.OK
+
+
+	func poll(now_us: int, _next_token_factory: Callable = Callable()) -> U.Direct.Result:
+		var result: U.Direct.Result = U.Direct.Result.new()
+		observed_reply = not reply_consumed and reply_at_us >= 0 and now_us >= reply_at_us
+		result.sent = primary_sends + probe_sends
+		primary_sends = 0
+		probe_sends = 0
+		return result
+
+
+	func accepted_quality_reply(_uuid: String, channel: int, token: PackedByteArray) -> bool:
+		if observed_reply and channel == channel_id and token == reply_token:
+			observed_reply = false
+			reply_consumed = true
+			return true
+		return false
+
+
+	func deliver_reply(token: PackedByteArray, at_us: int) -> void:
+		reply_token = token.duplicate()
+		reply_at_us = at_us
+		reply_consumed = false
+
+
+	func last_received_us(_uuid: String) -> int:
+		return -1
+
+
+	func receive_blocked() -> bool:
+		return false
+
+
+	func receive_drained() -> bool:
+		return true
+
+
+	func idle() -> bool:
+		return true
+
+
+	func detach() -> void:
+		pass
 
 
 class FailedTransport:

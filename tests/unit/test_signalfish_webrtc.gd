@@ -173,8 +173,10 @@ func _receive(context: RefCounted, fixture: Dictionary) -> void:
 	transport.incoming.append({ "source": remote_membership.uuid_to_peer_id(V), "channel": 0, "mode": 0, "bytes": bytes })
 	context.equal(fixture.direct.poll(0).received, 0, "unknown peer refused before decoding")
 	context.equal(transport.incoming.size(), 1, "bad ingress also consumes bounded work")
+	context.equal(fixture.direct.receive_drained(), false, "receive cap stop is not drained")
 	context.equal(fixture.direct.poll(1).received, 1, "attribution captured before PacketPeer advances")
 	context.equal(fixture.direct.status().rejected, 1, "one rejected identity")
+	context.equal(fixture.direct.receive_drained(), true, "empty socket marks the receive path drained")
 	for row: Dictionary in [
 		{ "source": remote_membership.uuid_to_peer_id(V), "channel": 1, "mode": 0, "bytes": bytes },
 		{ "source": remote_membership.uuid_to_peer_id(V), "channel": 0, "mode": 2, "bytes": bytes },
