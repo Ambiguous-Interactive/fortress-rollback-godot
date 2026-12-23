@@ -37,10 +37,10 @@ func next_int_below(bound: int) -> int:
 	return int(next_u63() % bound)
 
 
-## Uniform float in [0, 1). Division of ints by a power-of-two float is
-## IEEE-exact, so the result is bit-identical across platforms.
+## Uniform float in [0, 1). The upper 53 bits divided by 2^53 is IEEE-exact,
+## so the result is bit-identical across platforms.
 func next_unit_float() -> float:
-	return float(next_u63()) / float(1 << 62)
+	return float(next_u63() >> 10) / float(1 << 53)
 
 
 ## Snapshot support: the full RNG state is one int.

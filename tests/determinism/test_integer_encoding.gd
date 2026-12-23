@@ -5,11 +5,12 @@ extends RefCounted
 const Codec = preload("res://tests/determinism/integer_codec.gd")
 const Context = preload("res://tests/runner/test_context.gd")
 const Checksum = preload("res://.llm/code-samples/state_checksum.gd")
+const Rng = preload("res://.llm/code-samples/deterministic_rng.gd")
 const VECTORS: String = "res://tests/determinism/integer_vectors.json"
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["arithmetic", "binary", "bounds", "checksum"])
+	return PackedStringArray(["arithmetic", "binary", "bounds", "checksum", "rng"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -25,6 +26,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_bounds(context)
 		"checksum":
 			_checksum(document["checksums"], context)
+		"rng":
+			_rng(context)
 	context.finish()
 
 
@@ -169,3 +172,28 @@ func _checksum(rows: Array, context: RefCounted) -> void:
 			checksum.update_int(input.decode_s64(0))
 			context.equal(checksum.digest(), expected, "signed64 LE update")
 		context.state(index, bytes)
+
+
+# Value: protects=deterministic RNG sample sequence, snapshot restore and unit float range;
+# fails_when=the xorshift sequence, state round-trip or 53-bit float scaling drifts; why_new=rng.rs audit; seam=none
+func _rng(context: RefCounted) -> void:
+	var rng: RefCounted = Rng.new(1)
+	var expected: Array[int] = [1082269761, 1152992998833853505, 1954144627577988649, 8454651795147161637, 435758107144589925, 8552426964279040001]
+	for index: int in expected.size():
+		context.equal(rng.next_u63(), expected[index], "seed 1 draw %d" % index)
+	var saved: int = rng.save_state()
+	var resumed: int = rng.next_u63()
+	rng.load_state(saved)
+	context.equal(rng.next_u63(), resumed, "save/load resumes the exact sequence")
+	rng.load_state(0x4000000000000000)
+	context.equal(rng.next_unit_float(), 0.50390625, "loaded high-bit state maps into [0,1)")
+	var zero: RefCounted = Rng.new(1)
+	zero.load_state(0)
+	context.equal(zero.save_state(), 1, "zero state normalizes to one")
+	for seed_value: int in [1, 2, 0x7FFFFFFFFFFFFFFF]:
+		var unit: RefCounted = Rng.new(seed_value)
+		for draw: int in range(64):
+			var value: float = unit.next_unit_float()
+			context.equal(value >= 0.0 and value < 1.0, true, "seed %d draw %d stays in [0, 1)" % [seed_value, draw])
+			var scaled: float = value * float(1 << 53)
+			context.equal(floorf(scaled), scaled, "seed %d draw %d uses the 53-bit grid" % [seed_value, draw])
