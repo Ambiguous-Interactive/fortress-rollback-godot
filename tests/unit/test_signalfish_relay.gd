@@ -141,7 +141,6 @@ func _buffer_limits(context: RefCounted) -> void:
 	context.equal(Relay.Types.valid_options(relay_options), true, "minimal relay buffer geometry")
 	for row: Array in [
 		["max_packet_bytes", 43],
-		["max_packet_bytes", 65480],
 		["max_pending_packets", 0],
 		["max_received_packets", 0],
 		["max_pending_bytes", 100],
@@ -153,6 +152,14 @@ func _buffer_limits(context: RefCounted) -> void:
 		var invalid: Relay.Options = Relay.Types.copy_options(relay_options)
 		invalid.set(row[0], row[1])
 		context.equal(Relay.Types.valid_options(invalid), false, "relay rejects %s=%d" % [row[0], row[1]])
+	var relay_ceiling: Relay.Options = Relay.Types.copy_options(relay_options)
+	relay_ceiling.max_packet_bytes = 65479
+	relay_ceiling.max_pending_bytes = 65537
+	relay_ceiling.max_received_bytes = 65537
+	relay_ceiling.max_socket_buffered_bytes = 65537
+	context.equal(Relay.Types.valid_options(relay_ceiling), true, "relay accepts the maximum packet size")
+	relay_ceiling.max_packet_bytes = 65480
+	context.equal(Relay.Types.valid_options(relay_ceiling), false, "relay rejects a packet size above the ceiling")
 	var direct_options: Direct.Options = Direct.Options.new()
 	direct_options.max_packet_bytes = 44
 	direct_options.max_pending_packets = 1
@@ -163,7 +170,6 @@ func _buffer_limits(context: RefCounted) -> void:
 	context.equal(Direct.Types.valid_options(direct_options), true, "minimal direct buffer geometry")
 	for row: Array in [
 		["max_packet_bytes", 43],
-		["max_packet_bytes", 1201],
 		["max_pending_packets", 0],
 		["max_pending_bytes", 43],
 		["max_sends_per_poll", 0],
@@ -173,6 +179,13 @@ func _buffer_limits(context: RefCounted) -> void:
 		var invalid_direct: Direct.Options = Direct.Types.copy_options(direct_options)
 		invalid_direct.set(row[0], row[1])
 		context.equal(Direct.Types.valid_options(invalid_direct), false, "direct rejects %s=%d" % [row[0], row[1]])
+	var direct_ceiling: Direct.Options = Direct.Types.copy_options(direct_options)
+	direct_ceiling.max_packet_bytes = 1200
+	direct_ceiling.max_pending_bytes = 1200
+	direct_ceiling.max_socket_buffered_bytes = 1200
+	context.equal(Direct.Types.valid_options(direct_ceiling), true, "direct accepts the maximum packet size")
+	direct_ceiling.max_packet_bytes = 1201
+	context.equal(Direct.Types.valid_options(direct_ceiling), false, "direct rejects a packet size above the ceiling")
 	var fixture: Dictionary = _build(context)
 	fixture.relay.detach()
 	var zero: Relay.Options = Relay.Options.new()

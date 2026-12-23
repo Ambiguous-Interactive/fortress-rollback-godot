@@ -2739,7 +2739,7 @@ mixing, terminal limits and the SAVE-to-ADVANCE release boundary;
 [`staged_sample`](../../tests/unit/test_driver_recovery.gd) covers
 pending-rollback recovery, and [`scheduled_inputs`](../../tests/unit/test_peer_session.gd)
 covers the peer facade. On Godot 4.3 and 4.7.2 at seed 1701 the focused case
-passed 126 assertions in each of two fresh processes per invocation, and
+passed 128 assertions in each of two fresh processes per invocation, and
 the full `test_driver.gd` suite passed 13 cases and 735 assertions per fresh
 process (1,470 across two).
 Ten targeted production mutants fail named assertions
@@ -3497,7 +3497,7 @@ port has no raw buffer allocator: nonzero bounded options are enforced in the
 endpoint, handshake, relay, WebRTC and spectator option validators, and
 capacity pressure is reported as `BACKPRESSURE`. The new `buffer_limits` case
 pins the Relay and Direct option minima and zero-budget configuration refusal
-(26 assertions); `construction_geometry` pins the endpoint option and retained
+(28 assertions); `construction_geometry` pins the endpoint option and retained
 boundaries. Fallible allocation and warning fallback have no GDScript
 counterpart, a reviewed divergence recorded as
 `socket-buffer-allocation-invariants`.
@@ -3556,7 +3556,7 @@ pin foreign-field, future-prepare and closed-operation rejection. Recorded as
 This slice is test-and-ledger plus the guidance-sample fix: the new
 `test_integer_encoding.gd::rng` and `test_signalfish_relay.gd::buffer_limits`
 cases and the new `test_peer_drop_identity.gd::operation_sequence_derivation`
-case run with 393, 26 and 2,574 assertions per fresh run at seed 1701 on both
+case run with 393, 28 and 2,574 assertions per fresh run at seed 1701 on both
 Godot 4.3 and 4.7.2. The pending `fortress:src/**` decisions without an audit
 scope drop from 19 to 11.
 
