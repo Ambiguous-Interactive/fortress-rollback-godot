@@ -3680,11 +3680,12 @@ Session, network, fuzz and benchmark assets:
 
 The same slice extends the nightly `queue_formal.py` projection with a
 `frozen-repeat` scenario and `QueueFreezeObservedTrace.tla`; session 803 added
-an idempotent refreeze and its rollback control. TLC consumes all eleven
-observed transitions (twelve distinct states); the stale-value control is
-rejected at transition 8 and the refreeze-rollback control at transition 7,
-while the original `confirmed-overwrite` case still consumes four transitions
-(five states) and rejects its control at transition 3. `queue_contract.py` and
+an idempotent refreeze with refreeze-rollback and confirmed-read-value controls.
+TLC consumes all eleven observed transitions (twelve distinct states); the
+stale-value control is rejected at transition 8 and the refreeze-rollback and
+confirmed-read-value controls at transition 7, while the original
+`confirmed-overwrite` case still consumes four transitions (five states) and
+rejects its control at transition 3. `queue_contract.py` and
 `queue_trace.gd` validate per-kind record shapes and accept the bounded
 `freeze_at` operation and `disconnected` read status; `docs/input-queue.md`
 documents the projection's bounds (missing agreed cuts, production
@@ -3725,9 +3726,10 @@ Formal models and configurations (`specs/tla`):
   `SpectatorSession.tla` and `.cfg` run through
   `spectator_model.py`/`spectator_launch.py` with an unsafe advance mutant. The
   session-803 queue projection adds the idempotent refreeze row and
-  refreeze-rollback control described above; `frozen-repeat` consumes 11
-  transitions (12 states) and rejects stale-value and refreeze rollbacks at
-  transitions 8 and 7 on both pins.
+  refreeze-rollback and confirmed-read-value controls described above;
+  `frozen-repeat` consumes 11 transitions (12 states) and rejects stale-value,
+  refreeze-rollback and confirmed-value reads at transitions 8 and 7 on both
+  pins.
 - **Intentional divergences with runtime evidence.** `ChecksumBasis` (three
   files; the Godot FRGP v3 report has no basis-token carrier) and
   `ChecksumExchange` map to the bounded eager tracker and terminal
@@ -3844,7 +3846,7 @@ trace checks and specific expected counterexamples. [Verification manifest](http
 | Assets | Reusable contract and remaining qualification |
 | --- | --- |
 | `SyncHandshakeV1` configs and traces | The [Godot bounded projection](../oracle-handshake.md#bounded-model-projection) covers matching, sticky mismatch and timeout transitions plus duplicate-reply and event-counter reject controls. Fair liveness remains upstream-only; keep the handler-disabled, basis-blind, immediate-minimum and provisional-count controls as counterexamples. |
-| `InputQueue`, `Rollback` | The [oracle](../oracle.md) projects shipped queue and rollback state into the pinned models, including the bounded retained-cut freeze repeat, idempotent refreeze and their stale-value/refreeze controls (`queue_formal.py`). Request ownership, freeze cuts missing from the ring, production correction-marker side effects and other conditions outside those projections still need their own matches. |
+| `InputQueue`, `Rollback` | The [oracle](../oracle.md) projects shipped queue and rollback state into the pinned models, including the bounded retained-cut freeze repeat, idempotent refreeze and stale-value/refreeze/confirmed-value controls (`queue_formal.py`). Request ownership, freeze cuts missing from the ring, production correction-marker side effects and other conditions outside those projections still need their own matches. |
 | `Concurrency` and the Loom crate | Rust `GameStateCell`, `SavedStates` and telemetry run under the Rust lock and thread scheduler. Godot's contract relies on single-owner request processing, coherent saved bytes and metadata, exact frame tags on ring reuse and owned diagnostics across drains. [Session ADR](../contracts.md), [Loom suites](https://github.com/wallstop/fortress-rollback/tree/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/loom-tests/tests). |
 | Solver verification and Kani | Solver classifications are part of source provenance. The Z3 runner uses handwritten relations and witnesses with no code-linked entries at this pin. Kani invokes bounded Rust harnesses, including frame arithmetic, index safety, protocol event transitions and decode bounds. Those outcomes require port-specific proofs or executable cases for supported paths. [Z3 classifications](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/docs/specs/verification-manifest.toml#L174-L251), [Kani entry points](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/scripts/verification/verify-kani.sh). |
 | Allocator integration contract | The warmed Rust suite checks both allocation operations and bytes with sensitivity controls. It distinguishes 2/4-player inline cases from the 16-player input spill and caps network send/receive and spectator paths independently. Godot must demonstrate its own bounded steady memory and costs in the applicable configurations. [Rust checks](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/allocation_contract.rs#L615-L867), [R3](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/24). |

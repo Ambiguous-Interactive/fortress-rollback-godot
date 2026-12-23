@@ -447,16 +447,18 @@ to no state change, and maps `reset` to `ResetPrediction` when the model has
 a pending mismatch and to no state change otherwise. Read checks compare every
 byte and status against `lastConfirmedInput`, `ConfirmedInputAt` and the frozen
 frame. A control changes the first disconnected-tail read to the latest added
-value `03`; another treats the refreeze as re-seeding the value at frame zero.
-TLC must reject each at its exact transition.
+value `03`; another treats the refreeze as re-seeding the value at frame zero;
+a value-only control keeps the confirmed read status and substitutes the
+earlier frame's sample. TLC must reject each at its exact transition.
 
 The generated trace has eleven operations. TLC consumes all eleven observed
 transitions (twelve distinct states), rejects the stale-value control at
-transition eight, and rejects the refreeze-rollback control at transition
-seven. Missing agreed cuts, production correction-marker side effects beyond
-reset and hot-join reactivation remain outside this bounded projection. The
-unit cases `test_input_queue.gd::frozen_delay` and `::released_freeze_cut`
-additionally pin local earlier-cut, refreeze and released-cut behavior.
+transition eight, and rejects the refreeze-rollback and confirmed-read-value
+controls at transition seven. Missing agreed cuts, production correction-marker
+side effects beyond reset and hot-join reactivation remain outside this bounded
+projection. The unit cases `test_input_queue.gd::frozen_delay` and
+`::released_freeze_cut` additionally pin local earlier-cut, refreeze and
+released-cut behavior.
 
 ```sh
 python3 scripts/oracle/queue_formal.py --godot "$editor" --offline

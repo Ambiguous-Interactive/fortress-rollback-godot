@@ -177,6 +177,17 @@ def refreeze_control(rows):
     return mutant, index
 
 
+def confirmed_value_control(rows):
+    frozen_sample = int(FREEZE_SAMPLES[FREEZE_CUT][1], 16)
+    index = next(index for index, row in enumerate(rows)
+                 if row['kind'] == 'read' and row['status'] == 'confirmed' and row['frame'] == FREEZE_CUT)
+    if rows[index]['value'] != frozen_sample:
+        raise ValueError(f'{FREEZE_CASE}: confirmed read does not show the frozen sample')
+    mutant = deepcopy(rows)
+    mutant[index]['value'] = int(FREEZE_SAMPLES[FREEZE_CUT - 1][1], 16)
+    return mutant, index
+
+
 def render_freeze_rows(rows):
     entries = []
     for row in rows:
@@ -265,6 +276,9 @@ def run(args):
     refreeze_mutant, refreeze_index = refreeze_control(freeze_rows)
     refreeze_rejected = check_tlc_freeze(refreeze_mutant, args.output / 'freeze-refreeze-control', jar, upstream,
                                          blocked_at=refreeze_index, reason='refreeze rollback')
+    value_mutant, value_index = confirmed_value_control(freeze_rows)
+    value_rejected = check_tlc_freeze(value_mutant, args.output / 'freeze-confirmed-value-control', jar, upstream,
+                                      blocked_at=value_index, reason='confirmed-read value')
     java, java_stderr = execute(['java', '-version'], args.output / 'java-version.log')
     version, _ = execute([str(engine), '--version'], args.output / 'engine-version.log')
     require_unchanged('queue model sources', source_hashes, {str(path.relative_to(ROOT)): digest(path) for path in source_paths})
@@ -278,7 +292,8 @@ def run(args):
                                    'freeze_operations': freeze_operations, 'freeze_scenario_sha256': digest(freeze_fixture),
                                    'freeze_godot_trace_sha256': digest(freeze_trace), 'freeze_godot_repeat_equal': True,
                                    'freeze_observed': freeze_accepted, 'freeze_control': freeze_rejected,
-                                   'freeze_refreeze_control': refreeze_rejected}, indent=2) + '\n')
+                                   'freeze_refreeze_control': refreeze_rejected,
+                                   'freeze_confirmed_value_control': value_rejected}, indent=2) + '\n')
 
 
 def main():

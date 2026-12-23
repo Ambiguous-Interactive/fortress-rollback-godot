@@ -229,8 +229,10 @@ class PortTestBindingTests(unittest.TestCase):
             "scripts/oracle/test_p2p.py::P2PContractTests.test_lifecycle_settings_strict",
             "scripts/oracle/test_spectator_runtime.py", "scripts/oracle/spectator_runtime.py::check"]}}}
         self.assertEqual([], inventory.identity_errors(valid))
-        invalid = {"decisions": {"fortress:src/queue.rs": {"port_test_ids": ["scripts/oracle/test_p2p.py::test_lifecycle_settings_strict"]}}}
-        self.assertIn("Class.method", inventory.identity_errors(invalid)[0])
+        for bad in ("scripts/oracle/test_p2p.py::test_lifecycle_settings_strict",
+                    "scripts/oracle/test_p2p.py::NotATest.method.extra"):
+            invalid = {"decisions": {"fortress:src/queue.rs": {"port_test_ids": [bad]}}}
+            self.assertIn("Class.method", inventory.identity_errors(invalid)[0])
 
     def test_suite_mapping_needs_one_receipt_with_all_cases(self):
         second = "pressured_handshake_expiry"

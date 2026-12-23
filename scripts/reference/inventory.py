@@ -186,11 +186,12 @@ def identity_error(identity) -> str | None:
 
 
 def python_identity_error(identity: str) -> str | None:
-    """Require a Class.method qualifier for Python unittest case identities."""
+    """Require exactly Class.method for Python unittest case identities."""
     match = IDENTITY_PATTERN.fullmatch(identity)
-    if (match and match.group("script") and PYTHON_UNITTEST_FILE.fullmatch(match.group("script"))
-            and match.group("qualname") and "." not in match.group("qualname")):
-        return f"Python unittest identity must name Class.method: {identity}"
+    if match and match.group("script") and PYTHON_UNITTEST_FILE.fullmatch(match.group("script")):
+        qualname = match.group("qualname")
+        if qualname is not None and (len(qualname.split(".")) != 2 or any(not part for part in qualname.split("."))):
+            return f"Python unittest identity must name Class.method: {identity}"
     return None
 
 
