@@ -2739,7 +2739,7 @@ mixing, terminal limits and the SAVE-to-ADVANCE release boundary;
 [`staged_sample`](../../tests/unit/test_driver_recovery.gd) covers
 pending-rollback recovery, and [`scheduled_inputs`](../../tests/unit/test_peer_session.gd)
 covers the peer facade. On Godot 4.3 and 4.7.2 at seed 1701 the focused case
-passed 128 assertions in each of two fresh processes per invocation, and
+passed 126 assertions in each of two fresh processes per invocation, and
 the full `test_driver.gd` suite passed 13 cases and 735 assertions per fresh
 process (1,470 across two).
 Ten targeted production mutants fail named assertions
@@ -3448,7 +3448,9 @@ Pinned `rng.rs` defines the PCG32 XSH-RR generator, the
 `RandomValue` conversions, the thread-local `random()` wrapper and
 `timing_entropy_seed`. The addon carries no PCG32 or thread RNG: handshake
 tokens are caller-supplied 16-byte values validated and collision-fenced by
-[`handshake.gd`](../../addons/fortress_rollback/protocol/handshake.gd#L69-L79)
+[`handshake.gd`](../../addons/fortress_rollback/protocol/handshake.gd#L241-L255),
+consumed by the reply path
+([`handshake.gd`](../../addons/fortress_rollback/protocol/handshake.gd#L189-L230))
 and already dispositioned by `handshake-request-id-representation`; game
 simulation owns its PRNG state, and the deterministic sample contract is pinned
 by the new [`rng`](../../tests/determinism/test_integer_encoding.gd) case with
@@ -3556,7 +3558,7 @@ pin foreign-field, future-prepare and closed-operation rejection. Recorded as
 This slice is test-and-ledger plus the guidance-sample fix: the new
 `test_integer_encoding.gd::rng` and `test_signalfish_relay.gd::buffer_limits`
 cases and the new `test_peer_drop_identity.gd::operation_sequence_derivation`
-case run with 393, 28 and 2,574 assertions per fresh run at seed 1701 on both
+case run with 394, 28 and 2,574 assertions per fresh run at seed 1701 on both
 Godot 4.3 and 4.7.2. The pending `fortress:src/**` decisions without an audit
 scope drop from 19 to 11.
 

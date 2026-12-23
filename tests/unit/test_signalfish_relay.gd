@@ -185,6 +185,8 @@ func _buffer_limits(context: RefCounted) -> void:
 	direct_ceiling.max_socket_buffered_bytes = 1200
 	context.equal(Direct.Types.valid_options(direct_ceiling), true, "direct accepts the maximum packet size")
 	direct_ceiling.max_packet_bytes = 1201
+	direct_ceiling.max_pending_bytes = 1201
+	direct_ceiling.max_socket_buffered_bytes = 1201
 	context.equal(Direct.Types.valid_options(direct_ceiling), false, "direct rejects a packet size above the ceiling")
 	var fixture: Dictionary = _build(context)
 	fixture.relay.detach()
