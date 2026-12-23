@@ -4,7 +4,7 @@ extends "res://tests/unit/test_peer_drop_barrier.gd"
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["report_identity", "abort_identity", "future_prepare", "backfill_identity"])
+	return PackedStringArray(["report_identity", "abort_identity", "future_prepare", "backfill_identity", "operation_sequence_derivation"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -17,7 +17,30 @@ func run_case(name: String, context: RefCounted) -> void:
 			_future_prepare(context)
 		"backfill_identity":
 			_backfill_identity(context)
+		"operation_sequence_derivation":
+			_operation_sequence_derivation(context)
 	context.finish()
+
+
+# Value: protects=pinned coordinator era, target era and operation sequence derivation;
+# fails_when=an era or the highest-target-era-plus-one formula drifts; why_new=terminal_epoch audit; seam=none
+func _operation_sequence_derivation(context: RefCounted) -> void:
+	var mesh: Dictionary = _build(context, L.Disconnect.CONTINUE)
+	_play(context, mesh, 6, true)
+	_leave(context, mesh, 2)
+	_detect(context, mesh, [0, 1], 600000)
+	var expected_era: int = int(_id(22).hex_encode().substr(0, 4).hex_to_int())
+	var expected_generation: int = int(_id(20).hex_encode().substr(0, 4).hex_to_int())
+	for survivor: int in [0, 1]:
+		var barrier: Variant = mesh.peers[survivor]._drops.barrier(_id(2).hex_encode())
+		context.equal(barrier.generations, PackedInt32Array([expected_era]), "target era is the departed connection prefix")
+		context.equal(barrier.operation, expected_era + 1, "operation is the highest target era plus one")
+		context.equal(barrier.coordinator, 0, "the lowest surviving slot coordinates")
+		context.equal(barrier.coordinator_generation, expected_generation, "coordinator generation is its connection era")
+	var first: Variant = mesh.peers[0]._drops.barrier(_id(2).hex_encode())
+	var second: Variant = mesh.peers[1]._drops.barrier(_id(2).hex_encode())
+	context.equal(first.target_set_digest, second.target_set_digest, "survivors derive one target digest")
+	context.equal(first.roster_digest, second.roster_digest, "survivors derive one roster digest")
 
 
 func _wrong_fields(mesh: Dictionary) -> Array[Dictionary]:

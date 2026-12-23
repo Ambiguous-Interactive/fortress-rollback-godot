@@ -38,6 +38,7 @@ func cases() -> PackedStringArray:
 			"addressed_reentry",
 			"addressed_replans",
 			"setup_ownership",
+			"buffer_limits",
 		]
 	)
 
@@ -82,6 +83,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_addressed_replans(context)
 		"setup_ownership":
 			_setup_ownership(context)
+		"buffer_limits":
+			_buffer_limits(context)
 	context.finish()
 
 
@@ -122,6 +125,66 @@ func _destroy(fixture: Dictionary) -> void:
 
 func _packet(fixture: Dictionary, value: int) -> Peer.Packet:
 	return Peer.Packet.new(fixture.membership.identity(V), PackedByteArray([value]))
+
+
+# Value: protects=non-zero bounded relay/direct buffer options; fails_when=zero or undersized caps are admitted; why_new=buffer.rs audit; seam=public options
+func _buffer_limits(context: RefCounted) -> void:
+	var relay_options: Relay.Options = Relay.Options.new()
+	relay_options.max_packet_bytes = 44
+	relay_options.max_pending_packets = 1
+	relay_options.max_received_packets = 1
+	relay_options.max_pending_bytes = 101
+	relay_options.max_received_bytes = 101
+	relay_options.max_sends_per_poll = 1
+	relay_options.max_receives_per_poll = 1
+	relay_options.max_socket_buffered_bytes = 101
+	context.equal(Relay.Types.valid_options(relay_options), true, "minimal relay buffer geometry")
+	for row: Array in [
+		["max_packet_bytes", 43],
+		["max_packet_bytes", 65480],
+		["max_pending_packets", 0],
+		["max_received_packets", 0],
+		["max_pending_bytes", 100],
+		["max_received_bytes", 100],
+		["max_sends_per_poll", 0],
+		["max_receives_per_poll", 0],
+		["max_socket_buffered_bytes", 100],
+	]:
+		var invalid: Relay.Options = Relay.Types.copy_options(relay_options)
+		invalid.set(row[0], row[1])
+		context.equal(Relay.Types.valid_options(invalid), false, "relay rejects %s=%d" % [row[0], row[1]])
+	var direct_options: Direct.Options = Direct.Options.new()
+	direct_options.max_packet_bytes = 44
+	direct_options.max_pending_packets = 1
+	direct_options.max_pending_bytes = 44
+	direct_options.max_sends_per_poll = 1
+	direct_options.max_receives_per_poll = 1
+	direct_options.max_socket_buffered_bytes = 44
+	context.equal(Direct.Types.valid_options(direct_options), true, "minimal direct buffer geometry")
+	for row: Array in [
+		["max_packet_bytes", 43],
+		["max_packet_bytes", 1201],
+		["max_pending_packets", 0],
+		["max_pending_bytes", 43],
+		["max_sends_per_poll", 0],
+		["max_receives_per_poll", 0],
+		["max_socket_buffered_bytes", 43],
+	]:
+		var invalid_direct: Direct.Options = Direct.Types.copy_options(direct_options)
+		invalid_direct.set(row[0], row[1])
+		context.equal(Direct.Types.valid_options(invalid_direct), false, "direct rejects %s=%d" % [row[0], row[1]])
+	var fixture: Dictionary = _build(context)
+	fixture.relay.detach()
+	var zero: Relay.Options = Relay.Options.new()
+	zero.max_packet_bytes = 512
+	zero.max_receives_per_poll = 0
+	context.equal(
+		fixture.relay.configure(fixture.client, fixture.config, fixture.info, fixture.membership, fixture.adapter, fixture.peer, zero),
+		Relay.Code.INVALID_ARGUMENT,
+		"zero receive budget refuses configuration",
+	)
+	context.equal(fixture.client.get_signal_connection_list("game_data_binary_received").size(), 0, "refused zero budget installs no ingress observer")
+	_destroy(fixture)
 
 
 func _golden(context: RefCounted) -> void:
