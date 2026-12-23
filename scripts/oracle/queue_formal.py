@@ -102,7 +102,7 @@ def freeze_scenario(revision):
         {'kind': 'freeze_at', 'frame': FREEZE_CUT},
         {'kind': 'reset'},
         {'kind': 'read', 'frame': FREEZE_CUT},
-        {'kind': 'read', 'frame': 3},
+        {'kind': 'read', 'frame': FREEZE_CUT + 1},
         {'kind': 'delay', 'value': 2},
         {'kind': 'read', 'frame': 0},
         {'kind': 'read', 'frame': 4},

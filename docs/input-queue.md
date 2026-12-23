@@ -435,11 +435,12 @@ The same launcher also projects a retained-agreed-frame freeze onto
 `InputQueue.tla` through the separate `QueueFreezeObservedTrace.tla` adapter.
 The scenario adds frames zero through two (`01`, `02`, `03`), freezes at the
 earlier frame one, clears the production correction marker with `reset`, reads
-frame one and the disconnected tail, applies a delay change while frozen, and
-reads earlier retained frame zero and later tail frame four. Freezing before
-the latest added frame makes the frozen repeat distinguish the agreed frame's
-`02` from the latest added `03`; production sets a tail correction marker on
-this path, so the reset precedes the reads. The adapter maps add, freeze and
+frame one and the first disconnected frame after the cut (frame two), applies
+a delay change while frozen, and reads earlier retained frame zero and later
+tail frame four. Freezing before the latest added frame makes the frozen
+repeat distinguish the agreed frame's `02` from the latest added `03`;
+production sets a tail correction marker on this path, so the reset precedes
+the reads. The adapter maps add, freeze and
 delay to `AddInput`, `FreezeAt` and `SetFrameDelay`'s frozen branch, and maps
 `reset` to `ResetPrediction` when the model has a pending mismatch and to no
 state change otherwise. Read checks compare every byte and status against
