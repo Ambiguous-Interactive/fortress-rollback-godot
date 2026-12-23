@@ -25,6 +25,7 @@ var _revision: int = -1
 var _pending: Array[Peer.Packet] = []
 var _pending_bytes: int = 0
 var _probe_tail: int = 0
+var _receive_drained: bool = false
 var _incoming: PackedByteArray = PackedByteArray()
 var _incoming_reply: PackedByteArray = PackedByteArray()
 var _incoming_reply_channel: int = 0
@@ -155,6 +156,7 @@ func enqueue_probe_batch(packets: Array[Peer.Packet]) -> int:
 ## SDK mesh.poll handles signaling; this pumps the actual MultiplayerPeer once.
 ## Work and socket backlog are independently bounded; refusal retains each FIFO head.
 func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Result:
+	_receive_drained = false
 	if _busy or now_us < 0:
 		return Types.Result.new(Code.INVALID_ARGUMENT)
 	_refused_destination.clear()
@@ -236,6 +238,7 @@ func _receive(transport: Object, now_us: int, factory: Callable, result: Types.R
 			return
 		if _incoming.is_empty():
 			if transport.call("get_available_packet_count") <= 0:
+				_receive_drained = true
 				return
 			# Engine attribution addresses the NEXT packet, so capture before get_packet advances it.
 			_source = transport.call("get_packet_peer")
@@ -317,6 +320,8 @@ func _receive(transport: Object, now_us: int, factory: Callable, result: Types.R
 		_token = null
 		_token_ready = false
 		result.received += 1
+	if _incoming.is_empty() and transport.call("get_available_packet_count") <= 0:
+		_receive_drained = true
 
 
 func _peer_entry(transport: Object, destination: int) -> Dictionary:
@@ -404,6 +409,7 @@ func detach() -> void:
 	_last_received_us.clear()
 	_sent_channels.clear()
 	_quality_replies.clear()
+	_receive_drained = false
 
 
 ## Return unsent packets to their owner, including after a transport lifetime ends.
@@ -459,6 +465,11 @@ func last_received_us(uuid: String) -> int:
 ## The socket is not read at all in this state, so no peer's silence is observable.
 func receive_blocked() -> bool:
 	return not _incoming.is_empty()
+
+
+## True when the last poll found the socket drained rather than stopping at its receive cap or pressure.
+func receive_drained() -> bool:
+	return _receive_drained
 
 
 ## Only replies accepted by the legacy peer during the last direct poll qualify.

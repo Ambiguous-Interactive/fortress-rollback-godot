@@ -2458,6 +2458,43 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "pull-based-metrics-surface": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_session_statistics.gd::completed_work",
+            "res://tests/unit/test_session_statistics.gd::stalls_and_repair",
+            "res://tests/unit/test_session_statistics.gd::failure_and_reset",
+            "res://tests/unit/test_peer_lifecycle.gd::statistics",
+            "res://tests/unit/test_peer_lifecycle.gd::pacing_aggregate",
+            "res://tests/unit/test_peer_lifecycle.gd::event_capacity",
+            "res://tests/unit/test_online_example.gd::scheduling_gaps",
+            "res://tests/unit/test_online_example.gd::delay_actions"
+          ],
+          "rationale": "Pinned src/metrics.rs (1,689 lines; SHA-256 353ae49a655d83c3f6ec40908bf7becc6b637115e4fa67cd5623cdee8927c041) is the always-on, pull-based Copy metrics surface: EventKind with 13 non-hot-join or 15 hot-join categories and fixed-array saturating EventKindCounts (49-243), RollbackDepthHistogram with 16 depth buckets plus 17_plus (245-326), ten-field SocketMetrics (328-429), SessionMetrics work/rollback/pacing/checksum/event-discard counters and JSON methods (445-712), hot-join timing metrics (724-798), 23-variant MessageKind and MessageKindCounts (800-1000), and per-peer byte/packet/kind/compression/risk counters plus pending/ping/advantage gauges and JSON methods (1060-1190); inline tests cover every counter, saturation, gauge and JSON shape. The GDScript port exposes owned Types.Statistics only for completed rollback/resimulation/advance/stall/depth work (session.gd:634-703; driver.gd:293-296; native_driver.gd:191-198), with endpoint gauges pending_frames, last_received_frame, last_acked_frame, round_trip_time_ms and average_frame_advantage in diagnostics() (peer_session.gd:640-679) and network_status() (peer_session.gd:715-724). It deliberately has no per-message-kind counters, histogram bucket array, socket poll/cap/rejection counters, input compression totals (the wire is raw), event-discard counters (overflow is terminal event_capacity_exceeded, peer_session.gd:1105-1112) or hot-join timings (#50); structured diagnostics are bounded dictionaries and FortressDiagnosticTrace JSON rather than per-snapshot metric serializers. This is the reviewed fixed-membership, game-owned-simulation divergence; the listed cases pin completed-work accounting, actual quality RTT/pacing gauges and terminal event overflow.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-test-and-runtime-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            6,
+            49,
+            198,
+            245,
+            328,
+            445,
+            673,
+            724,
+            800,
+            957,
+            1060,
+            1148
+          ],
+          "source_sha256": "353ae49a655d83c3f6ec40908bf7becc6b637115e4fa67cd5623cdee8927c041",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/network/buffer.rs": {
@@ -2505,6 +2542,47 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "seeded-network-chaos-simulator": {
+          "applicability": "excluded",
+          "port_test_ids": [
+            "res://tests/unit/test_signalfish_fallback_mesh.gd::mixed_restore",
+            "res://tests/unit/test_signalfish_fallback_mesh.gd::silent_link",
+            "res://tests/unit/test_signalfish_fallback.gd::overlap",
+            "res://tests/unit/test_online_startup.gd::early_validation",
+            "res://tests/unit/test_online_startup.gd::asymmetric_direct",
+            "res://tests/unit/test_online_startup.gd::asymmetric_relay",
+            "res://tests/unit/test_online_lifecycle.gd::short_suspend"
+          ],
+          "rationale": "Pinned src/network/chaos_socket.rs (2,667 lines; SHA-256 dc9d9afc53147c5bdd61081415859c956c4c5cb8183d2a6f65d536b2f10f0e35) is a Rust-only NonBlockingSocket wrapper that injects deterministic seeded latency/jitter, send/receive loss, duplication, reordering buffers and burst loss through ChaosConfig/ChaosConfigBuilder, plus socket-metrics queue gauges and a custom clock (58-453,506-960). It is a test/development transport utility, not an advertised addon feature, and its RNG/duration/Instant mechanics rely on Rust socket abstractions and the excluded violation telemetry. The port's fault evidence uses its own bounded deterministic fixtures: the selective fake transport and directed delivery in fallback/recovery tests, direct/relay dual delivery and overlap in the mesh fixture, reversed handshake delivery in online startup, and the browser/SignalFish UDP/TURN fault controls. No ChaosSocket carrier or public API is claimed; the listed cases prove the supported injected and live fault obligations remain qualified without it.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-test-and-runtime-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            58,
+            93,
+            145,
+            306,
+            422,
+            453,
+            506,
+            555,
+            560,
+            565,
+            607,
+            622,
+            684,
+            737,
+            816,
+            873,
+            900
+          ],
+          "source_sha256": "dc9d9afc53147c5bdd61081415859c956c4c5cb8183d2a6f65d536b2f10f0e35",
+          "status": "not-applicable"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/network/codec.rs": {
@@ -3520,6 +3598,39 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "tokio-async-udp-socket-adapter": {
+          "applicability": "excluded",
+          "port_test_ids": [
+            "res://tests/unit/test_input_endpoint.gd::construction_geometry",
+            "res://tests/unit/test_signalfish_relay.gd::buffer_limits",
+            "res://tests/unit/test_signalfish_webrtc.gd::configuration",
+            "res://tests/unit/test_signalfish_relay.gd::receive_budget",
+            "res://tests/unit/test_signalfish_relay_pressure.gd::recoverable"
+          ],
+          "rationale": "Pinned src/network/tokio_socket.rs (971 lines; SHA-256 b3bcc357556fb3bb550a36e52b285c950f0b862c38c2f9712ba2aca2fc5b4a3e) adapts a Tokio async UdpSocket to the NonBlockingSocket trait with 4 KiB receive and 1 KiB send buffers, bounded try_recv_from/try_send_to paths, async recv_all/wait_readable/wait_writable/send_to_async helpers, per-adapter SocketMetrics counters, and a fallible default_socket_buffer degrade path (160-663); its tests are Tokio async runtime cases. The addon is synchronous GDScript with no raw UDP socket, Tokio runtime or async executor: direct bytes use WebRTCMultiplayerPeer datachannels and relay bytes use SignalFish WebSocketPeer with bounded per-poll receive/send budgets and buffer-size option minima validated by the same preflight geometry (input_endpoint_types.gd:62-82, signalfish_relay_types.gd:97-126, signalfish_webrtc_types.gd:19-40). The listed cases pin construction preflight, zero-budget refusal, bounded receive & pressure behavior; async socket APIs and adapter counters have no local carrier.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-test-and-runtime-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            160,
+            189,
+            217,
+            260,
+            299,
+            334,
+            382,
+            416,
+            444,
+            526,
+            644
+          ],
+          "source_sha256": "b3bcc357556fb3bb550a36e52b285c950f0b862c38c2f9712ba2aca2fc5b4a3e",
+          "status": "not-applicable"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/network/udp_socket.rs": {
@@ -3527,6 +3638,37 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "std-udp-socket-adapter": {
+          "applicability": "excluded",
+          "port_test_ids": [
+            "res://tests/unit/test_input_endpoint.gd::construction_geometry",
+            "res://tests/unit/test_signalfish_relay.gd::buffer_limits",
+            "res://tests/unit/test_signalfish_webrtc.gd::configuration",
+            "res://tests/unit/test_signalfish_relay.gd::receive_budget",
+            "res://tests/unit/test_signalfish_fallback.gd::unready"
+          ],
+          "rationale": "Pinned src/network/udp_socket.rs (666 lines; SHA-256 b135c358a693166fcf76b7e8d08d9a84745dd86b073ed44f2fb2780c038ec464) is the std UdpNonBlockingSocket adapter: 4 KiB receive and 1 KiB send reusable buffers, zero-size buffer InvalidInput rejection, non-blocking send_to with serialization-buffer fallback and >508-byte warning, receive_all_messages, and SocketMetrics counters (11-225). It is the Rust crate's optional raw UDP path, not an addon transport: the port has no raw socket API and uses WebRTC datachannels and SignalFish relay WebSockets with explicit bounded queue/option validation; zero-budget and minimum-size rejection is shared across endpoint, relay, WebRTC and spectator option types and pinned by the listed cases. Socket metrics remain excluded with the bounded-receive-poll/receive-metrics scopes and the addon status counters.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-test-and-runtime-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            25,
+            30,
+            42,
+            57,
+            75,
+            110,
+            161,
+            180,
+            227
+          ],
+          "source_sha256": "b135c358a693166fcf76b7e8d08d9a84745dd86b073ed44f2fb2780c038ec464",
+          "status": "not-applicable"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/network/wire_golden_legacy_0_9.rs": {
@@ -3640,6 +3782,38 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "rust-prelude-reexports": {
+          "applicability": "excluded",
+          "port_test_ids": [],
+          "rationale": "Pinned src/prelude.rs (110 lines; SHA-256 988e37a6b761b5e14c5fef96e38068a3b78b033d38cef77f059b731f0a60b036) contains only documentation and pub use re-exports of session types, Config/NonBlockingSocket/Session, UdpNonBlockingSocket, frames, player handles, request/event/error/prelude helpers, state cells, vectors, NetworkStats, telemetry and config types; it adds no runtime behavior beyond importing symbols whose behavior is owned by their source-family decisions. GDScript has no Rust-style prelude module: callers preload the concrete script or use the global class_name facade (FortressDriver, FortressPeerSession, FortressSession, FortressReplayPlayer, FortressSpectatorSession, transport adapters) documented in docs/integration.md and docs/online-example.md. This is an API-packaging exclusion, not a supported behavior gap.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-test-and-runtime-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            8,
+            30,
+            59,
+            69,
+            72,
+            75,
+            78,
+            81,
+            87,
+            90,
+            93,
+            96,
+            99,
+            102,
+            107,
+            110
+          ],
+          "source_sha256": "988e37a6b761b5e14c5fef96e38068a3b78b033d38cef77f059b731f0a60b036",
+          "status": "not-applicable"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/proof_vec.rs": {
@@ -3647,6 +3821,40 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "kani-inline-vector-container": {
+          "applicability": "excluded",
+          "port_test_ids": [],
+          "rationale": "Pinned src/proof_vec.rs (185 lines; SHA-256 7c44432d4a51af693d1bbb9d7d7020a8fe89e07104c206abee970320b55ff134) is a compile-time proof aid: ProofVec is Vec<T> in every production and test build, and the cfg(kani)-gated InlineVec stack array replaces heap Vec only under Kani to bound CBMC state space while preserving push/get/get_mut/len/first/iter/iter_mut behavior (37-185). It is never compiled into a normal build and has no runtime surface. GDScript cannot compile under Kani and its Rust allocation/solver concerns do not apply; the port's equivalent bounded storage obligations are the explicit ring/snapshot/queue capacities and their deterministic boundary/wrap tests recorded by the queue, snapshot and buffer-ownership scopes.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-test-and-runtime-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            37,
+            43,
+            44,
+            46,
+            47,
+            61,
+            62,
+            68,
+            73,
+            75,
+            108,
+            121,
+            136,
+            148,
+            154,
+            164,
+            173,
+            179
+          ],
+          "source_sha256": "7c44432d4a51af693d1bbb9d7d7020a8fe89e07104c206abee970320b55ff134",
+          "status": "not-applicable"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/replay.rs": {
@@ -3795,6 +4003,38 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "bincode-historical-golden-fixtures": {
+          "applicability": "excluded",
+          "port_test_ids": [
+            "res://tests/unit/test_replay.gd::golden",
+            "res://tests/unit/test_replay.gd::checksum_settlement_and_boundaries",
+            "res://tests/determinism/test_integer_encoding.gd::checksum",
+            "res://tests/unit/test_protocol_codec.gd::golden",
+            "res://tests/unit/test_handshake.gd::wire_layout"
+          ],
+          "rationale": "Pinned src/serialization_golden_bincode_2_0_1.rs (262 lines; SHA-256 6657c44efd755a72be1eb0ef9dbe208dbf1e8cdf7ca4fc98aacf767769981abe) is a historical test-only fixture suite freezing bincode 2.0.1 bytes for fixed-width inputs, rich state, replay envelope, FNV-1a/Fletcher16 state checksums and cfg(hot-join) payloads; it checks encode/encode_into/encode_append/decode/decode_bounded round trips and immutable literals (24-262). GDScript has no serde/bincode dependency; the port ships its own versioned FRRP replay container with golden bytes and deterministic checksum evidence (replay.gd/replay_player.gd; test_replay.gd::golden and checksum_settlement_and_boundaries), a documented FNV-1a sample checked against Rust vectors (test_integer_encoding.gd::checksum) and FRGP v3 wire goldens (protocol_codec.gd; test_protocol_codec.gd::golden). Preserving bincode literals is a Rust-format provenance obligation only and does not require an addon carrier; hot-join fixtures remain excluded with #50.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-test-and-runtime-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            17,
+            73,
+            123,
+            163,
+            191,
+            205,
+            212,
+            217,
+            225,
+            237
+          ],
+          "source_sha256": "6657c44efd755a72be1eb0ef9dbe208dbf1e8cdf7ca4fc98aacf767769981abe",
+          "status": "not-applicable"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/sessions/builder.rs": {
@@ -4649,6 +4889,37 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "unified-session-trait-defaults": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_driver.gd::parity",
+            "res://tests/unit/test_driver.gd::client_status",
+            "res://tests/unit/test_spectator_session.gd::mesh_mutators",
+            "res://tests/unit/test_replay_expert.gd::canonical_parity",
+            "res://tests/unit/test_replay_expert.gd::request_lifetime"
+          ],
+          "rationale": "Pinned src/sessions/session_trait.rs (146 lines; SHA-256 7c0a5c0cd11c64136562e3e6ed03e3e19358fc8faafbca7eefdfad9053c63f6c) defines the object-safe Session<T: Config> Rust trait: advance_frame, local_player_handle_required, default add_local_input returning NotSupported, default empty EventDrain, default current_state Running and default no-op poll_remote_clients, with a compile-time object-safety assertion (47-146). The GDScript port has no generic trait/protocol inheritance; it exposes concrete script classes (FortressDriver, FortressPeerSession, FortressSession, FortressReplayPlayer, FortressSpectatorSession) over one shared ordered request engine. Session types without local input (spectator/replay) return explicit UNSUPPORTED codes instead of inheriting add_local_input; driver/replay/spectator status and event drains are concrete typed APIs; callback validation/termination follows the driver and replay scopes. The listed cases pin shared driver/expert parity, explicit unsupported spectator operations, replay expert parity and request lifetime.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-test-and-runtime-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            29,
+            47,
+            60,
+            75,
+            89,
+            106,
+            115,
+            123,
+            145
+          ],
+          "source_sha256": "7c0a5c0cd11c64136562e3e6ed03e3e19358fc8faafbca7eefdfad9053c63f6c",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/sessions/sync_health.rs": {
@@ -4790,6 +5061,36 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "loom-and-parking-lot-sync-primitives": {
+          "applicability": "excluded",
+          "port_test_ids": [],
+          "rationale": "Pinned src/sync.rs (241 lines; SHA-256 b13c0e0a03d768d858e52aa784d9afc284ea39b7f9232fb60076985c807c4743) abstracts parking_lot Mutex/MappedMutexGuard/Arc/yield under normal builds and loom::sync equivalents under cfg(loom), with model()/model_with_config() running a closure once in production or exploring interleavings under loom plus loom/non-loom self-tests (41-241). GDScript execution is single-threaded with explicit request/ownership ordering and has no shared mutex, lock poisoning, loom scheduler, Arc or thread yield surface. The corresponding multi-owner state-cell and saved-state contracts are already reviewed by the sync_layer/game_state_cell.rs shared-cell-representation scope and the single-owner session tests; no runtime obligation from this abstraction survives in the addon.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-test-and-runtime-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            11,
+            41,
+            42,
+            54,
+            89,
+            90,
+            108,
+            114,
+            124,
+            134,
+            148,
+            158,
+            169,
+            219
+          ],
+          "source_sha256": "b13c0e0a03d768d858e52aa784d9afc284ea39b7f9232fb60076985c807c4743",
+          "status": "not-applicable"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/sync_layer/game_state_cell.rs": {
@@ -4970,6 +5271,49 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "diagnostic-event-and-violation-observer": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_protocol_events.gd::event_surface",
+            "res://tests/unit/test_endpoint_lifecycle.gd::liveness",
+            "res://tests/unit/test_peer_lifecycle.gd::event_capacity",
+            "res://tests/unit/test_peer_diagnostic_trace.gd::real_divergence",
+            "res://tests/unit/test_peer_diagnostic_trace.gd::healthy_equality",
+            "res://tests/unit/test_diagnostic_trace.gd::driver_export",
+            "res://tests/unit/test_online_diagnostics.gd::capture",
+            "res://tests/unit/test_online_example.gd::scheduling_gaps"
+          ],
+          "rationale": "Pinned src/telemetry.rs (4,105 lines; SHA-256 1075bf30e5fc0c2e51641861e368ec1ea6a3f7bf9ff94b38a31946f9e6301944) defines the Rust observability layer: the violation-census diagnostic hook (45-246), ViolationSeverity/ViolationKind/SpecViolation with JSON methods (248-586), ViolationObserver, TracingObserver, CollectingObserver and CompositeObserver (588-980), report_violation!/report_violation_to!/invariant-check macros and thread-local scoped observer stack (1004-1518), InvariantViolation/InvariantChecker (1520-1780), and SessionTelemetry/TelemetryEvent/CollectingTelemetry with inline concurrency/json/filter tests (1944-4105). The GDScript port has no logging, observer, census, macro or runtime-panic layer: the shared protocol/endpoint/peer pipeline publishes owned event dictionaries with exact keys and bounded publication; overflow latches a fatal event_capacity_exceeded terminal cause instead of discarding and counting (peer_session.gd:1042-1123), diagnostics() returns a bounded safe failure/trace report (peer_session.gd:640-705), and DiagnosticTrace owns bounded JSON evidence with canonical control escaping (diagnostic_trace.gd:19-44; scripts/reference/diagnostic_json.py). Single-threaded GDScript needs no thread-local scoping or Sync/Send observers; runtime invariant obligations are pinned by deterministic executable cases rather than release-time panics. The listed cases pin event keys/types, resume-before-overflow ordering, terminal capacity evidence and safe diagnostic trace exports.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-test-and-runtime-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            45,
+            248,
+            287,
+            408,
+            508,
+            589,
+            602,
+            631,
+            735,
+            911,
+            1011,
+            1414,
+            1463,
+            1520,
+            1718,
+            1944,
+            2023,
+            2090
+          ],
+          "source_sha256": "1075bf30e5fc0c2e51641861e368ec1ea6a3f7bf9ff94b38a31946f9e6301944",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:src/test_config.rs": {

@@ -52,6 +52,8 @@
 
 ### Fixed
 
+- Anchor restored-channel quality-proof freshness at the later of probe dispatch and the last direct poll that drained the socket, so a delayed or backed-up poll cannot extend a stale proof into a promotion. [Fallback guide](docs/signalfish-fallback.md#routing-and-limits)
+
 - Refuse handshake, endpoint and peer-session configuration when the encoded local message fails to decode, and leave the instance reconfigure-able. [Handshake guide](docs/handshake.md#api)
 
 - Fix four-seat GDScript WebRTC rooms not falling back on peers that had no pending send when another page paused. Every fixed-roster peer now starts its receive-silence clock at route setup, so all pages use relay during the pause. A paused page whose direct receive head is retained now measures the return route from the first relay receipt after the watch lost the direct socket, so continuous relay traffic cannot keep the return clock fresh and leave the page direct. A page that receives relay gameplay also arms the return route for that peer while direct packets still arrive. Direct restoration waits for the peer's relay output to be quiet for one silence window or for the route to have been active for three windows, then holds the route for four more windows after promotion so a draining peer cannot toggle it back on. [Fallback guide](docs/signalfish-fallback.md#routing-and-limits)
