@@ -233,7 +233,7 @@ func _all_peer_watch(context: RefCounted) -> void:
 # proof promote past the reply-receipt limit or a dispatch anchor rejects an oracle-accepted reply;
 # why_new=Nightly 51237078849 rejected a stale promoted proof; seam=production poll path
 func _quality_proof_age(context: RefCounted) -> void:
-	for mode: String in ["within_window", "delayed_poll"]:
+	for mode: String in ["within_window", "delayed_poll", "backed_up", "expired_probe"]:
 		var fixture: Dictionary = _proof_fixture(context)
 		var fallback: F = fixture.fallback
 		var direct: ProofDirect = fixture.direct
@@ -253,14 +253,17 @@ func _quality_proof_age(context: RefCounted) -> void:
 		context.equal(fallback.enqueue_batch([second]), F.Code.OK, "own the direct probe report")
 		context.equal(fallback.poll(140).code, F.Code.OK, "second report probes the original channel")
 		context.equal(direct.probe_packets_sent, 1, "direct probe used the original channel")
+		direct.drained = mode != "backed_up"
 		context.equal(fallback.poll(160).code, F.Code.OK, "drain the channel before reply receipt")
+		direct.drained = true
 		direct.deliver_reply(second_token, 230)
-		context.equal(fallback.poll(234).code, F.Code.OK, "a delayed poll processes the reply")
+		var receipt_poll_us: int = 240 if mode == "expired_probe" else 234
+		context.equal(fallback.poll(receipt_poll_us).code, F.Code.OK, "poll receipt processes the reply")
 		context.equal(fallback.status().relay_peers, [uuid], "reply processing alone does not promote")
-		var promotion_us: int = 250 if mode == "within_window" else 330
+		var promotion_us: int = 250 if mode == "within_window" else (330 if mode == "delayed_poll" else 250)
 		context.equal(fallback.poll(promotion_us).code, F.Code.OK, "service the promotion poll")
 		var expected: Array = [] if mode == "within_window" else [uuid]
-		context.equal(fallback.status().relay_peers, expected, "promotion respects both independent oracle age limits")
+		context.equal(fallback.status().relay_peers, expected, "promotion respects the drained-poll freshness anchor")
 		U.new().destroy(fixture)
 
 
@@ -543,6 +546,7 @@ class ProofDirect:
 	var primary_sends: int = 0
 	var probe_sends: int = 0
 	var probe_packets_sent: int = 0
+	var drained: bool = true
 
 
 	func matches_session(_membership, _adapter, _peer) -> bool:
@@ -612,7 +616,7 @@ class ProofDirect:
 
 
 	func receive_drained() -> bool:
-		return true
+		return drained
 
 
 	func idle() -> bool:

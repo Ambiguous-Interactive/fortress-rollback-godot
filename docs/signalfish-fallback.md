@@ -200,8 +200,12 @@ before it can carry gameplay again. The confirming report and reply must
 both pass through that channel. Ordinary reports continue over relay.
 Freshness anchors at the later of the probe dispatch and the last direct poll
 that drained the socket before the reply, so a delayed or backed-up poll cannot
-extend a stale proof past one silence window from reply receipt. Optional
-controls use the remaining direct send budget and expire if they cannot send.
+extend a stale proof past one silence window from reply receipt. Godot's
+multiplayer transport exposes no per-packet arrival timestamp, so that lower
+bound can be at most one receive poll older than the reply; a proof that lands
+near the end of a silence window across a poll gap waits for the next direct
+probe instead of promoting. Optional controls use the remaining direct send
+budget and expire if they cannot send.
 The channel must also pass the readiness grace and have a fresh proof when the
 destination's relay backlog drains. A one-way outage therefore keeps the
 affected pair on relay.

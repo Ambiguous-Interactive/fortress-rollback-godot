@@ -177,6 +177,8 @@ func _receive(context: RefCounted, fixture: Dictionary) -> void:
 	context.equal(fixture.direct.poll(1).received, 1, "attribution captured before PacketPeer advances")
 	context.equal(fixture.direct.status().rejected, 1, "one rejected identity")
 	context.equal(fixture.direct.receive_drained(), true, "empty socket marks the receive path drained")
+	context.equal(fixture.direct.poll(-1).code, W.Code.INVALID_ARGUMENT, "negative clock refused")
+	context.equal(fixture.direct.receive_drained(), false, "invalid poll resets the drained predicate")
 	for row: Dictionary in [
 		{ "source": remote_membership.uuid_to_peer_id(V), "channel": 1, "mode": 0, "bytes": bytes },
 		{ "source": remote_membership.uuid_to_peer_id(V), "channel": 0, "mode": 2, "bytes": bytes },

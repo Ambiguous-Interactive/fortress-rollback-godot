@@ -156,12 +156,12 @@ func enqueue_probe_batch(packets: Array[Peer.Packet]) -> int:
 ## SDK mesh.poll handles signaling; this pumps the actual MultiplayerPeer once.
 ## Work and socket backlog are independently bounded; refusal retains each FIFO head.
 func poll(now_us: int, next_token_factory: Callable = Callable()) -> Types.Result:
+	_receive_drained = false
 	if _busy or now_us < 0:
 		return Types.Result.new(Code.INVALID_ARGUMENT)
 	_refused_destination.clear()
 	_sent_channels.clear()
 	_quality_replies.clear()
-	_receive_drained = false
 	var gate: int = _gate()
 	if gate != Code.OK:
 		return Types.Result.new(gate)
