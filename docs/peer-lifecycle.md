@@ -281,7 +281,13 @@ The survivor set is fixed when a local barrier opens. If a member
 of that set disappears before commit, the barrier reports
 `peer_drop_unconfirmed` with `participant_lost` and ends the match. It cannot
 reduce the certificate requirement by omitting that survivor. A departure
-after a confirmed commit does not undo the decision. Two departures that
+after a confirmed commit does not undo the decision. Two targets observed gone
+in the same service turn before an unanswered barrier has received a report,
+digest or certificate share the surviving roster: the first barrier drops the
+jointly departing target from its participant set and retries the corrected
+prepare, so both departures certify without a partial freeze
+(`test_peer_drop_simultaneous.gd::same_step_multi_drop_majority`). Once a
+barrier has progress or a target departs in a later turn, two departures that
 overlap one operation fail closed on every survivor that can still observe the
 lost participant. A survivor whose operation is still pending reports
 `participant_lost`, freezes no slot and ends the match. A survivor that already

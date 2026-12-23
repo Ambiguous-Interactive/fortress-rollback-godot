@@ -237,6 +237,7 @@ func observed(host: Variant, index: int, reason: Variant = 0) -> bool:
 			_break_commit(host, barrier)
 		return false
 	_departed[key] = true
+	_exclude_simultaneous_departure(host, key)
 	var slots: PackedInt32Array = host._slots_by_peer[index]
 	var upper: int = host._core.status().confirmed_frame
 	var lower: int = host._core.rollback_floor()
@@ -307,6 +308,30 @@ func observed(host: Variant, index: int, reason: Variant = 0) -> bool:
 		_prepares.erase(key)
 		_receive_prepare(host, int(stored["sender"]), key, barrier, stored["event"])
 	return true
+
+
+## Two targets observed gone in one service turn cannot certify a roster that
+## still names the other target: neither target could have answered before the
+## turn ended. Rebuild an unanswered barrier opened in this same turn so joint
+## barriers derive the surviving roster; a late lost participant still fails closed.
+func _exclude_simultaneous_departure(host: Variant, gone: String) -> void:
+	for barrier_key: String in _barriers.keys():
+		var barrier: Barrier = _barriers[barrier_key]
+		if barrier.state != PENDING or barrier.broken or barrier.started_us != host._now:
+			continue
+		if not barrier.participants.has(gone):
+			continue
+		if barrier.certified or barrier.digest != 0 or not barrier.answers.is_empty() or not barrier.certificates.is_empty():
+			continue
+		var participants: PackedStringArray = PackedStringArray()
+		for index: int in range(host._ids.size()):
+			var identity: String = host._ids[index].hex_encode()
+			if not is_gone(identity):
+				participants.append(identity)
+		barrier.participants = participants
+		barrier.roster_digest = live_roster_digest(host)
+		# A retry with the old roster is refused; resend the corrected prepare now.
+		barrier.sent_to.clear()
 
 
 ## Drive the coordinated drops: propose, collect the survivor windows, certify and commit.
