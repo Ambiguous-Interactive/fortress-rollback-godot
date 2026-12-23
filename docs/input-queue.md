@@ -424,7 +424,38 @@ three distinct states. The generated trace has one successor per step and
 uses deadlock checking with a terminal stuttering step. It assumes no fairness.
 
 This checks the tagged bytes read after each add and the accept or reject
-outcome. Hidden queue fields, delay changes, wraparound, prediction, freeze,
-reclamation and rollback stay outside this projection. The upstream
-`Rollback.tla` receive action does not itself guard already confirmed rows.
-The control uses the sequential-add guard in `InputQueue.tla`.
+outcome. Hidden queue fields, unfrozen delay changes, wraparound, prediction,
+reclamation and rollback stay outside the confirmed-overwrite projection. The
+upstream `Rollback.tla` receive action does not itself guard already confirmed
+rows. The control uses the sequential-add guard in `InputQueue.tla`.
+
+## Frozen queue repeat model check
+
+The same launcher also projects a retained-agreed-frame freeze onto
+`InputQueue.tla` through the separate `QueueFreezeObservedTrace.tla` adapter.
+The scenario adds frames zero through two (`01`, `02`, `03`), freezes at the
+earlier frame one, clears the production correction marker with `reset`, reads
+frame one and the first disconnected frame after the cut (frame two), applies
+a delay change while frozen, and reads earlier retained frame zero and later
+tail frame four. Freezing before the latest added frame makes the frozen
+repeat distinguish the agreed frame's `02` from the latest added `03`;
+production sets a tail correction marker on this path, so the reset precedes
+the reads. The adapter maps add, freeze and
+delay to `AddInput`, `FreezeAt` and `SetFrameDelay`'s frozen branch, and maps
+`reset` to `ResetPrediction` when the model has a pending mismatch and to no
+state change otherwise. Read checks compare every byte and status against
+`lastConfirmedInput`, `ConfirmedInputAt` and the frozen frame. A control
+changes the first disconnected-tail read to the latest added value `03`; TLC
+must reject that exact transition.
+
+The generated trace has ten operations. TLC consumes all ten observed
+transitions (eleven distinct states) and rejects the conflicting rollback
+control at transition seven. Missing agreed cuts, refreeze, production
+correction-marker side effects beyond reset and hot-join reactivation remain
+outside this bounded projection. The unit cases
+`test_input_queue.gd::frozen_delay` and `::released_freeze_cut` additionally
+pin local earlier-cut and released-cut behavior.
+
+```sh
+python3 scripts/oracle/queue_formal.py --godot "$editor" --offline
+```

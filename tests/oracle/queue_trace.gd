@@ -28,7 +28,10 @@ func _initialize() -> void:
 	var bundle: Dictionary = parser.data
 	var cases: Array[Dictionary] = []
 	for case: Dictionary in bundle["cases"]:
-		cases.append(_execute(case))
+		var executed: Dictionary = _execute(case)
+		if executed.is_empty():
+			return
+		cases.append(executed)
 	print(PREFIX + JSON.stringify({ "format": 1, "upstream_revision": revision, "complete": true, "cases": cases }))
 	quit(0)
 
@@ -67,7 +70,17 @@ func _execute(case: Dictionary) -> Dictionary:
 				if accepted:
 					frame = result.frame
 					bytes = result.bytes.hex_encode()
-					status = "confirmed" if result.status == Queue.Status.CONFIRMED else "predicted"
+					if result.status == Queue.Status.CONFIRMED:
+						status = "confirmed"
+					elif result.status == Queue.Status.DISCONNECTED:
+						status = "disconnected"
+					elif result.status == Queue.Status.PREDICTED:
+						status = "predicted"
+					else:
+						_fail("unknown queue status")
+						return { }
+			"freeze_at":
+				accepted = queue.freeze_at(int(operation["frame"])) == Queue.Code.OK
 			"delay", "delay_reclaim":
 				if kind == "delay":
 					accepted = queue.set_frame_delay(int(operation["value"])) == Queue.Code.OK
@@ -127,7 +140,7 @@ func _valid_operation(value: Variant, width: int) -> bool:
 	if not value is Dictionary or not value.has("kind") or not value["kind"] is String:
 		return false
 	match value["kind"]:
-		"read", "confirmed", "retained", "discard":
+		"read", "confirmed", "retained", "discard", "freeze_at":
 			return _fields(value, ["kind", "frame"]) and _integer(value["frame"], 0, 100000)
 		"add":
 			return _fields(value, ["kind", "frame", "bytes"]) and _integer(value["frame"], 0, 100000) and _hex(value["bytes"], width)

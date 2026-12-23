@@ -450,6 +450,35 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "criterion-compression-benchmark-divergence": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_protocol_codec.gd::golden",
+            "res://tests/unit/test_protocol_codec.gd::limits"
+          ],
+          "rationale": "Pinned benches/compression.rs (244 lines; SHA-256 cd266c8849e6c57a353a4ac3c1fb91798d6570f0f52f6fde44023ea752f2f2c8) is a Criterion benchmark over idle/active/fighting/analog input patterns for XOR/RLE delta encode/decode pipelines (23-237). The addon has no compression codec; local supported wire cost is measured by scripts/benchmark_session_hot_path.gd (codec workload) and related session benchmarks, while protocol_codec golden/limits pin byte correctness and bounds. The upstream Criterion compression benchmark is an intentional benchmark-only divergence; no local compression throughput claim is made.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            23,
+            29,
+            43,
+            61,
+            77,
+            88,
+            101,
+            123,
+            138,
+            195
+          ],
+          "source_sha256": "cd266c8849e6c57a353a4ac3c1fb91798d6570f0f52f6fde44023ea752f2f2c8",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:benches/h16p_mesh.rs": {
@@ -457,6 +486,35 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "sixteen-player-mesh-benchmark-divergence": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_driver_peer_parity.gd::eight_peers",
+            "res://tests/unit/test_peer_session.gd::mesh"
+          ],
+          "rationale": "Pinned benches/h16p_mesh.rs (306 lines; SHA-256 354ec13f3d85b67d739e78679fc72b0fb370a98d0d6907df47c50ed28cd76733) is an isolated release-mode Criterion probe for synchronized 2/4/8/16-player meshes and confirmed-frame folds (27-267). The supported addon roster is fixed 2-8 players (docs/supported.md); local benchmark_session_hot_path.gd/session_benchmark.py and ownership_probes.py cover the supported session shapes, while driver_peer_parity::eight_peers and peer_session::mesh pin 2-8 peer correctness. The 16-player row and Criterion timing ledger are an intentional out-of-scope benchmark divergence.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            55,
+            63,
+            78,
+            87,
+            93,
+            104,
+            111,
+            127,
+            236,
+            267
+          ],
+          "source_sha256": "354ec13f3d85b67d739e78679fc72b0fb370a98d0d6907df47c50ed28cd76733",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:benches/input_queue.rs": {
@@ -748,6 +806,40 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "sync-test-operation-fuzz-safety": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::delay",
+            "res://tests/unit/test_input_queue.gd::insertion",
+            "res://tests/unit/test_input_queue.gd::prediction",
+            "res://tests/unit/test_input_queue.gd::prediction_reentry",
+            "res://tests/unit/test_input_queue.gd::repeat_last_after_prune",
+            "res://tests/unit/test_input_queue.gd::ring",
+            "res://tests/unit/test_input_queue.gd::validation",
+            "res://tests/unit/test_input_queue.gd::ownership",
+            "res://tests/unit/test_input_queue.gd::reclaim",
+            "res://tests/unit/test_input_queue.gd::reclaim_delay",
+            "res://tests/unit/test_input_queue.gd::frozen_delay",
+            "res://tests/unit/test_input_queue.gd::released_freeze_cut",
+            "res://tests/unit/test_session.gd::first_tick",
+            "res://tests/unit/test_session.gd::validation",
+            "res://tests/unit/test_session.gd::prediction",
+            "res://tests/unit/test_session.gd::wrapped_load"
+          ],
+          "rationale": "Pinned fuzz/fuzz_targets/fuzz_input_queue.rs (149 lines; SHA-256 7b62a3da6211a4ebd58080c8e30f1b17c083a5e660b826cdb812ba583584a394) fuzzes SessionBuilder configuration and mixed AddLocalInput/AdvanceFrame/GetState operation sequences, clamping player/queue parameters before running real sessions (lines 21-146). The libFuzzer driver itself has no GDScript carrier, but the exposed operations and invariants are covered by the full test_input_queue suite (delay, insertion, prediction, reentry, repeat-last, ring, validation, ownership, reclaim, reclaim_delay, frozen_delay, released_freeze_cut) and Session first_tick/validation/prediction/wrapped_load cases, plus make queue-probes for differential queue evidence. Fuzzer-only generated operation mixes and builder clamping mechanics are an intentional tooling divergence.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            57
+          ],
+          "source_sha256": "7b62a3da6211a4ebd58080c8e30f1b17c083a5e660b826cdb812ba583584a394",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:fuzz/fuzz_targets/fuzz_input_queue_direct.rs": {
@@ -755,6 +847,33 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "direct-queue-operation-fuzz-safety": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::delay",
+            "res://tests/unit/test_input_queue.gd::insertion",
+            "res://tests/unit/test_input_queue.gd::prediction",
+            "res://tests/unit/test_input_queue.gd::ring",
+            "res://tests/unit/test_input_queue.gd::reclaim",
+            "res://tests/unit/test_input_queue.gd::reclaim_delay",
+            "res://tests/unit/test_input_queue.gd::frozen_delay",
+            "res://tests/unit/test_input_queue.gd::released_freeze_cut",
+            "res://tests/unit/test_session.gd::wrapped_load"
+          ],
+          "rationale": "Pinned fuzz/fuzz_targets/fuzz_input_queue_direct.rs (263 lines; SHA-256 4efdda2bb82e3be43f6cc9b11e6112b59c4b1eb4bff716c9aa2b72bb68f52584) directly fuzzes the internal InputQueue with add/get/confirmed/discard/delay/freeze/reset operations, asserting frozen pre-freeze rows, reset mismatch boundaries and length/invariant retention (operations 105-262). The port exposes its own queue API and has no Rust invariant-checker harness; the listed queue and session cases exercise the exposed behavior including delay, prediction, reclamation, frozen delivery, retained freeze cuts and wrapped loads, while make queue-probes provides differential queue evidence. Direct Rust-field/internal-invariant fuzzing is an intentional test-only divergence.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            82
+          ],
+          "source_sha256": "4efdda2bb82e3be43f6cc9b11e6112b59c4b1eb4bff716c9aa2b72bb68f52584",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:fuzz/fuzz_targets/fuzz_message_parsing.rs": {
@@ -762,6 +881,32 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "message-parsing-fuzz-safety": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_protocol_codec.gd::truncation",
+            "res://tests/unit/test_protocol_codec.gd::malformed",
+            "res://tests/unit/test_protocol_codec.gd::limits",
+            "res://tests/unit/test_protocol_codec.gd::types",
+            "res://tests/unit/test_protocol_codec.gd::hostile_bytes",
+            "res://tests/unit/test_protocol_codec.gd::bounded_wire_admission",
+            "res://tests/unit/test_input_endpoint.gd::validation"
+          ],
+          "rationale": "Pinned fuzz/fuzz_targets/fuzz_message_parsing.rs (30 lines; SHA-256 a793a6f93e62ca9b2b8c1a8d4da8664ea4f317f57b2b6512ebc56a3739505030) decodes arbitrary bytes as a protocol Message and re-encodes accepted messages without allocation blow-up (lines 9-29). Local test_protocol_codec cases truncation, malformed, limits, types and hostile_bytes pin malformed/truncated/hostile wire refusal and bounded behavior, bounded_wire_admission pins local wire admission, and test_input_endpoint::validation pins endpoint refusal atomicity. The libFuzzer arbitrary-byte driver is a Rust-only tooling mechanism; its mutation corpus and malformed-input obligations map to these deterministic cases (fuzzer-generated arbitrary byte runs remain an acknowledged tooling limit).",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            9,
+            20
+          ],
+          "source_sha256": "a793a6f93e62ca9b2b8c1a8d4da8664ea4f317f57b2b6512ebc56a3739505030",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:fuzz/fuzz_targets/fuzz_protocol_input_packet.rs": {
@@ -783,6 +928,36 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "rle-fuzz-raw-wire-divergence": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_input_endpoint.gd::input_send_retransmission",
+            "res://tests/unit/test_protocol_codec.gd::malformed",
+            "res://tests/unit/test_protocol_codec.gd::truncation",
+            "res://tests/unit/test_replay.gd::rejects_malformed_files",
+            "res://tests/unit/test_replay.gd::bounds_recording"
+          ],
+          "rationale": "Pinned fuzz/fuzz_targets/fuzz_rle.rs (165 lines; SHA-256 0f4c49ebed59934dde29663f3bcf61ae2d2de903f931e8053f7759c4797a615f) fuzzes XOR/RLE encode/decode round trips, arbitrary decode and stress patterns while asserting DEFAULT_MAX_DECODED_LEN and bounded allocation (lines 20-164). The GDScript port intentionally uses a raw fixed-width wire with no RLE codec; input_send_retransmission pins literal raw rows and RLE-shaped refusal, protocol_codec malformed/truncation pin malformed wire refusal, and replay cases pin malformed/short replay bounds. The Rust RLE codec and its fuzz harness are an intentional reviewed divergence, not a missing addon path.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            20,
+            69,
+            77,
+            96,
+            98,
+            99,
+            101,
+            124
+          ],
+          "source_sha256": "0f4c49ebed59934dde29663f3bcf61ae2d2de903f931e8053f7759c4797a615f",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:fuzz/fuzz_targets/fuzz_session_config.rs": {
@@ -5647,6 +5822,30 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "injected-clock-rtt-determinism": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_endpoint_lifecycle.gd::quality",
+            "res://tests/unit/test_endpoint_lifecycle.gd::quality_rtt_advantage"
+          ],
+          "rationale": "Pinned tests/network/deterministic_ping.rs (106 lines; SHA-256 ab85ccedd73f2fd17e255abb8f6412b0ab10d79be80191fb878374d4e2ea1816) measures RTT over a fixed schedule with an injected TestClock and requires identical results across runs (tests at 78 and 97). Local endpoint_lifecycle quality and quality_rtt_advantage cases pin signed quality reports/replies, exact floored microsecond RTT arithmetic, saturation, strict timer boundaries and timer precedence using the injected endpoint clock. The Rust test-clock/UDP harness is a test-only carrier; the supported timing contract is covered by local deterministic cases.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            37,
+            77,
+            78,
+            96,
+            97
+          ],
+          "source_sha256": "ab85ccedd73f2fd17e255abb8f6412b0ab10d79be80191fb878374d4e2ea1816",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/network/in_process_chaos.rs": {
@@ -5654,6 +5853,42 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "fault-recovery-mesh-profiles": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/integration/test_peer_sustained_mesh.gd::peers_2",
+            "res://tests/integration/test_peer_sustained_mesh.gd::peers_4",
+            "res://tests/integration/test_peer_sustained_mesh.gd::peers_8",
+            "res://tests/unit/test_peer_session.gd::loss",
+            "res://tests/unit/test_stalled_gossip.gd::drained",
+            "res://tests/unit/test_stalled_gossip.gd::dropped_reordered",
+            "res://tests/unit/test_driver_peer_parity.gd::observer_controls"
+          ],
+          "rationale": "Pinned tests/network/in_process_chaos.rs (1,709 lines; SHA-256 567cbf6517f88c9707378c530f040e815e9bfc926fb3e789cdaded39b545d268) exercises deterministic in-process chaos tables across loss, latency, jitter, duplication, burst and reorder profiles plus perfect-link determinism, N-peer tables and oracle divergence controls (tests at 900, 933 and later). Local sustained-mesh peers_2/4/8 certify repeated wraps/faults with canonical comparison, stalled_gossip cases pin drained/dropped-reordered recovery, peer_session::loss and driver_peer_parity::observer_controls pin loss handling and oracle controls, and the P2P oracle replays the fixed profile corpus. Raw UDP child-process and simulator-only chaos extents stay divergent; no runtime obligation is dropped.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            78,
+            106,
+            162,
+            723,
+            818,
+            899,
+            933,
+            1236,
+            1311,
+            1428,
+            1540,
+            1573
+          ],
+          "source_sha256": "567cbf6517f88c9707378c530f040e815e9bfc926fb3e789cdaded39b545d268",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/network/multi_process.rs": {
@@ -5706,6 +5941,41 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "network-resilience-fault-profiles": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_session.gd::loss",
+            "res://tests/unit/test_peer_session.gd::backpressure",
+            "res://tests/unit/test_peer_diagnostic_trace.gd::real_divergence",
+            "res://tests/unit/test_stalled_gossip.gd::drained",
+            "res://tests/unit/test_stalled_gossip.gd::dropped_reordered",
+            "res://tests/integration/test_peer_sustained_mesh.gd::peers_8"
+          ],
+          "rationale": "Pinned tests/network/resilience.rs (4,471 lines; SHA-256 b13b12e3a2ddc9c4930aacb7bafae948d634d15c7ced6b7fbd2ba6c4abc6b0c1) runs a broad chaos resilience matrix covering 5%/15% loss, 30-500 ms latency, jitter, burst/reorder/duplication, flapping, sparse saving and preset profiles. Supported fixed-membership loss/reorder/stall/retry/delay/partition/wrap obligations are covered by the P2P oracle profile corpus, test_peer_session loss/backpressure, stalled_gossip drained/dropped_reordered, driver diagnostic divergence controls and sustained mesh peers_8; browser/fallback fault witnesses cover live routes. Sparse-saving profiles and always-ACK/raw-UDP simulator experiments are intentional Rust-tooling divergences; exact upstream scenario matrix replay is not imported.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            29,
+            152,
+            499,
+            743,
+            1207,
+            1615,
+            2011,
+            2478,
+            2909,
+            3452,
+            4001,
+            4257
+          ],
+          "source_sha256": "b13b12e3a2ddc9c4930aacb7bafae948d634d15c7ced6b7fbd2ba6c4abc6b0c1",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/network/soak.rs": {
@@ -5794,6 +6064,46 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "runtime-input-delay-api": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_input_delay.gd::validates_changes",
+            "res://tests/unit/test_input_delay.gd::repeats_latest_input",
+            "res://tests/unit/test_input_delay.gd::peers_agree_after_changes",
+            "res://tests/unit/test_input_delay.gd::raise_sends_one_packet",
+            "res://tests/unit/test_input_delay.gd::refused_raise_keeps_the_match",
+            "res://tests/unit/test_driver_input_policy.gd::delay_policy",
+            "res://tests/unit/test_driver_input_policy.gd::stalled_retry",
+            "res://tests/unit/test_peer_session.gd::scheduled_inputs",
+            "res://tests/unit/test_peer_session.gd::raised_frontier",
+            "res://tests/unit/test_peer_session.gd::multiple_locals",
+            "res://tests/unit/test_driver_peer_parity.gd::runtime_delay"
+          ],
+          "rationale": "Pinned tests/sessions/input_delay.rs (739 lines; SHA-256 96a5b97a476e54ee66070395a0f17255293fffaa5ee572d0124a97d9330a94ca) exercises P2P set_input_delay changes, remote/too-large rejection, unaffected peers, mid-session increases/decreases, pending-output handling and multi-local refusal (tests at 46-716). Local Session and Driver tests validate configuration bounds, repeated latest-input gaps and both-peer agreement; PeerSession cases pin scheduled/raised frontiers, runtime-delay peer parity and the reviewed multi-local refusal boundary, while unsupported runtime mutations stay transactional. The Rust generic trait/enum typing is an intentional test-harness divergence.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            39,
+            46,
+            47,
+            72,
+            73,
+            250,
+            251,
+            504,
+            505,
+            648,
+            649,
+            715
+          ],
+          "source_sha256": "96a5b97a476e54ee66070395a0f17255293fffaa5ee572d0124a97d9330a94ca",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/sessions/macro_tests.rs": {
@@ -5815,6 +6125,47 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "p2p-session-lifecycle-desync": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_session.gd::mesh",
+            "res://tests/unit/test_peer_session.gd::loss",
+            "res://tests/unit/test_peer_session.gd::multiple_locals",
+            "res://tests/unit/test_peer_session.gd::synchronization_events",
+            "res://tests/unit/test_peer_session.gd::synchronization_timeout",
+            "res://tests/unit/test_peer_session.gd::request_mismatch",
+            "res://tests/unit/test_peer_session.gd::reply_mismatch",
+            "res://tests/unit/test_peer_session.gd::scheduled_inputs",
+            "res://tests/unit/test_peer_session.gd::raised_frontier",
+            "res://tests/unit/test_peer_lifecycle.gd::healthy_exchange",
+            "res://tests/unit/test_peer_lifecycle.gd::real_desync",
+            "res://tests/unit/test_peer_lifecycle.gd::terminal_timeout"
+          ],
+          "rationale": "Pinned tests/sessions/p2p.rs (1,464 lines; SHA-256 a108c68f5ddc86f42cd39b078a97507b39aa86804a62de34b163da42230f9517) covers P2P start/add/disconnect, desync detection, multi-player and data-driven sync/desync/timeout cases and handle-required errors (tests from 40-1434). Local peer_session cases pin mesh/loss/multi-local/lifecycle events/timeout/mismatch/scheduled and raised frontiers; peer_lifecycle pins healthy exchange, real desync and terminal timeout. The Rust generic enum/trait API and per-handle remove/disconnect API are tested divergences; Godot's handshake defaults to no timeout while pinned sessions default to a 20 s configurable timeout (docs/handshake.md, docs/reference/session-configuration.md). Supported P2P behavior is covered by the listed cases and scripts/oracle/p2p_launch.py.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            39,
+            64,
+            123,
+            147,
+            214,
+            400,
+            501,
+            881,
+            1171,
+            1322,
+            1353,
+            1405
+          ],
+          "source_sha256": "a108c68f5ddc86f42cd39b078a97507b39aa86804a62de34b163da42230f9517",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/sessions/p2p_enum.rs": {
@@ -5829,6 +6180,50 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "graceful-drop-continue-fail-closed": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_drop.gd::continue",
+            "res://tests/unit/test_peer_drop.gd::halt",
+            "res://tests/unit/test_peer_drop.gd::frozen_value",
+            "res://tests/unit/test_peer_drop.gd::exported_row",
+            "res://tests/unit/test_peer_drop.gd::confirmed_row",
+            "res://tests/unit/test_peer_drop.gd::lockstep",
+            "res://tests/unit/test_peer_drop.gd::delay",
+            "res://tests/unit/test_peer_drop_history.gd::unequal_exposed_frontiers",
+            "res://tests/unit/test_peer_drop_history.gd::missing_actual_rows",
+            "res://tests/unit/test_peer_drop_history.gd::pending_repair_raised_cut",
+            "res://tests/unit/test_peer_drop_history.gd::last_survivor_receipts",
+            "res://tests/unit/test_peer_drop_survivors.gd::agreed_frame",
+            "res://tests/unit/test_peer_drop_survivors.gd::one_history",
+            "res://tests/unit/test_driver_drop_parity.gd::confirmed_departure",
+            "res://tests/unit/test_driver_drop_parity.gd::predicted_departure"
+          ],
+          "rationale": "Pinned tests/sessions/peer_drop.rs (8,249 lines; SHA-256 093863eb673b6719d6dc5be82a9e3ddfd573a80741d30e960f4a1139554ca27a) covers Continue/Halt policies, frozen/late rows, Goodbye, witnessless timeout, multi-handle cases, asymmetric loss and staggered/multi-drop sequences (tests from 180 through 7,130; hot-join tail excluded with #50). Local peer_drop cases pin Continue/Halt/frozen/exported/confirmed/lockstep/delay behavior; peer_drop_history/survivors pin unequal exposed frontiers, missing rows, pending-repair cuts, last-survivor receipts and agreement; driver_drop_parity pins driven/expert departure parity and controls. Rust-specific explicit remove APIs, coordinator failover and hot join are documented divergences or deferred with #48/#50.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            100,
+            283,
+            516,
+            611,
+            882,
+            1520,
+            1823,
+            2002,
+            4302,
+            5313,
+            6081,
+            6594
+          ],
+          "source_sha256": "093863eb673b6719d6dc5be82a9e3ddfd573a80741d30e960f4a1139554ca27a",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/sessions/replay_recording.rs": {
@@ -5836,6 +6231,45 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "replay-recording-recovery": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_replay.gd::records_corrected_match",
+            "res://tests/unit/test_replay.gd::detects_changed_rules",
+            "res://tests/unit/test_replay.gd::checksum_settlement_and_boundaries",
+            "res://tests/unit/test_replay_terminal_recovery.gd::corrected_terminal",
+            "res://tests/unit/test_replay_terminal_recovery.gd::certified_drop_terminal",
+            "res://tests/unit/test_replay_terminal_recovery.gd::certified_cut_requires_receipts",
+            "res://tests/unit/test_peer_replay_capture.gd::capture_final",
+            "res://tests/unit/test_peer_replay_capture.gd::capture_guards",
+            "res://tests/unit/test_replay_drop.gd::retained_freeze",
+            "res://tests/unit/test_replay_drop.gd::certified_freeze"
+          ],
+          "rationale": "Pinned tests/sessions/replay_recording.rs (633 lines; SHA-256 c061fe1d4f0778bc2919fef44ae314bbcaf64ed2070c84847332bb3f9bbb9f2e) checks corrected replay playback, correction bursts without desync reports, recovery finalization of withheld frames, withheld-row non-invention and prediction-matching rows (tests at 165-561). Local replay cases pin corrected-row playback, changed-rule detection, checksum/boundary settlement, terminal/recovery capture, drop freeze/certified states and capture guards; scripts/oracle/replay_launch.py compares actual upstream and production Godot replay behavior. Broader remote/browser replay qualification remains deferred under #45.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            34,
+            41,
+            63,
+            164,
+            165,
+            209,
+            326,
+            327,
+            470,
+            471,
+            510,
+            560
+          ],
+          "source_sha256": "c061fe1d4f0778bc2919fef44ae314bbcaf64ed2070c84847332bb3f9bbb9f2e",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/sessions/session_trait.rs": {
@@ -5850,6 +6284,54 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "spectator-single-host-playback": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_spectator_session.gd::configuration",
+            "res://tests/unit/test_spectator_session.gd::confirmed_playback",
+            "res://tests/unit/test_spectator_session.gd::buffering",
+            "res://tests/unit/test_spectator_session.gd::delay_and_loss",
+            "res://tests/unit/test_spectator_session.gd::expert_parity",
+            "res://tests/unit/test_spectator_session.gd::host_export",
+            "res://tests/unit/test_spectator_session.gd::retained_row",
+            "res://tests/unit/test_spectator_session.gd::delay_bounds",
+            "res://tests/unit/test_spectator_session.gd::mesh_mutators",
+            "res://tests/unit/test_spectator_policy.gd::confirmation_policy",
+            "res://tests/unit/test_spectator_policy.gd::playback_events",
+            "res://tests/unit/test_spectator_policy.gd::failure_events",
+            "res://tests/unit/test_spectator_stream.gd::byte_delivery",
+            "res://tests/unit/test_spectator_stream.gd::authentication",
+            "res://tests/unit/test_spectator_stream.gd::negotiation",
+            "res://tests/unit/test_spectator_stream.gd::keepalive",
+            "res://tests/unit/test_spectator_stream.gd::clean_tail",
+            "res://tests/unit/test_spectator_model.gd::bounded_delivery_model",
+            "res://tests/unit/test_spectator_model.gd::loss_and_conflict_model"
+          ],
+          "rationale": "Pinned tests/sessions/spectator.rs (2,284 lines; SHA-256 accb4938c67f5a37e818aacdd038f03cb3f0d0a4e49221107e84fdcd17a10b24) covers single-host sync/events/stream delay/catch-up and status flows plus multi-host/rewind scenarios (tests 75-2195). Local spectator session, policy, stream and model cases pin configuration, confirmed playback, buffering, delay/loss, callback/lifetime boundaries, authenticated stream negotiation/keepalive and the pinned SpectatorSession model positive/mutant controls; spectator_launch.py and spectator_model.py bind runtime projections. Multi-host failover (#49), rewind/seek (#47), live upstream handshake/events (#47) and the separate per-viewer stream architecture remain deferred/divergent.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            75,
+            88,
+            211,
+            287,
+            315,
+            347,
+            381,
+            435,
+            496,
+            803,
+            929,
+            1020
+          ],
+          "source_sha256": "accb4938c67f5a37e818aacdd038f03cb3f0d0a4e49221107e84fdcd17a10b24",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/sessions/synctest.rs": {
@@ -5857,6 +6339,45 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "synctest-callback-oracle": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_session.gd::first_tick",
+            "res://tests/unit/test_session.gd::validation",
+            "res://tests/unit/test_session.gd::prediction",
+            "res://tests/unit/test_session.gd::remote_gap",
+            "res://tests/unit/test_session.gd::input_view",
+            "res://tests/unit/test_session.gd::wrapped_load",
+            "res://tests/unit/test_driver.gd::stall",
+            "res://tests/unit/test_driver.gd::missing_samples",
+            "res://tests/unit/test_driver.gd::validation",
+            "res://tests/unit/test_rollback.gd::global_floor"
+          ],
+          "rationale": "Pinned tests/sessions/synctest.rs (221 lines; SHA-256 a53313ac86a74c0738a57da54525afa54b3cdb77b08b330bf742ad9710a56a4c) covers sync-test creation, no-rollback and check-distance rollbacks, delayed input, random checksums and deep/frequent rollback with varying delay (tests at 14-195). Local Session and Driver cases pin first-tick request ordering, validation, prediction/stall, missing samples, remote gaps and wrapped loads; rollback tests pin global-floor recovery, and the queue/rollback/prediction-exhaustive oracle launchers compare actual pinned behavior. Rust enum-input typing is a test-harness-only divergence.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            14,
+            15,
+            21,
+            41,
+            42,
+            77,
+            89,
+            91,
+            112,
+            158,
+            159,
+            194
+          ],
+          "source_sha256": "a53313ac86a74c0738a57da54525afa54b3cdb77b08b330bf742ad9710a56a4c",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/sessions/synctest_enum.rs": {
@@ -5927,6 +6448,41 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "differential-nominal-reference": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::delay",
+            "res://tests/unit/test_input_queue.gd::ring",
+            "res://tests/unit/test_rollback.gd::sync_wrap",
+            "res://tests/unit/test_rollback.gd::global_floor",
+            "res://tests/unit/test_peer_drop_history.gd::pending_repair_raised_cut",
+            "res://tests/unit/test_driver_peer_parity.gd::runtime_delay"
+          ],
+          "rationale": "Pinned tests/simulation/differential.rs (3,582 lines; SHA-256 6d722ff70fe1e5c5ebc46539e510dd38249a3c4f6f9301474933a725ae3450e2) drives nominal differential schedules, runtime delay changes, graceful/automatic removals, spectator observations, hot-join schedules and rollback-evidence checks (54-766). Local oracle launchers queue_launch.py, p2p_launch.py, sync_floor_launch.py and drop_history_launch.py compare actual pinned Rust and production Godot behavior; rollback_formal.py projects observed Godot rollback episodes onto the pinned Rollback model and prediction_exhaustive.py exhausts bounded two-slot delivery schedules through the Godot session. The listed cases pin queue delay/ring, rollback wrap/floor, donor history and runtime delay behavior. Hot join and complete barrier/coordinator parity remain deferred with #50 and #48.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            21,
+            54,
+            136,
+            205,
+            211,
+            268,
+            295,
+            313,
+            442,
+            514,
+            687,
+            713
+          ],
+          "source_sha256": "6d722ff70fe1e5c5ebc46539e510dd38249a3c4f6f9301474933a725ae3450e2",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/simulation/fleet.rs": {
@@ -5934,6 +6490,46 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "fleet-seeded-mesh-census": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/integration/test_peer_sustained_mesh.gd::peers_2",
+            "res://tests/integration/test_peer_sustained_mesh.gd::peers_3",
+            "res://tests/integration/test_peer_sustained_mesh.gd::peers_4",
+            "res://tests/integration/test_peer_sustained_mesh.gd::peers_5",
+            "res://tests/integration/test_peer_sustained_mesh.gd::peers_6",
+            "res://tests/integration/test_peer_sustained_mesh.gd::peers_7",
+            "res://tests/integration/test_peer_sustained_mesh.gd::peers_8",
+            "res://tests/unit/test_peer_session.gd::long_runtime",
+            "res://tests/unit/test_peer_drop_history.gd::unequal_exposed_frontiers",
+            "res://tests/unit/test_peer_drop_history.gd::matching_frozen_backfill",
+            "res://tests/unit/test_peer_drop_history.gd::last_survivor_receipts"
+          ],
+          "rationale": "Pinned tests/simulation/fleet.rs (5,666 lines; SHA-256 96532f138450d6495a1fa1fdefe32647cfacaf1f735456d6f042f2f778ccb0fe) runs seeded whole-mesh fleets, smoke/nightly shards, graceful/crash removal sweeps and oracle self-controls across player counts (tests at 342-932 and later). Local integration test_peer_sustained_mesh.gd certifies every independent player count 2 through 8 with directed faults and ring wraps; test_peer_session.gd::long_runtime and the donor-history cases pin long-running canonical agreement and freeze/backfill retention. Counts above 8, parity/rare-state nightly census extensions, hot join and spectator failover remain outside this fixed 2-8 roster slice (#49/#50).",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            43,
+            103,
+            363,
+            582,
+            698,
+            932,
+            995,
+            1285,
+            1374,
+            1455,
+            1559,
+            1627
+          ],
+          "source_sha256": "96532f138450d6495a1fa1fdefe32647cfacaf1f735456d6f042f2f778ccb0fe",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/simulation/harness/artifact.rs": {
@@ -5962,6 +6558,44 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "deterministic-mesh-oracle": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/integration/test_peer_sustained_mesh.gd::peers_2",
+            "res://tests/integration/test_peer_sustained_mesh.gd::peers_4",
+            "res://tests/integration/test_peer_sustained_mesh.gd::peers_8",
+            "res://tests/unit/test_peer_lifecycle.gd::healthy_exchange",
+            "res://tests/unit/test_peer_lifecycle.gd::real_desync",
+            "res://tests/unit/test_peer_diagnostic_trace.gd::real_divergence",
+            "res://tests/unit/test_peer_diagnostic_trace.gd::healthy_equality",
+            "res://tests/unit/test_peer_checksum_repair.gd::pending_repair_is_not_a_loss",
+            "res://tests/unit/test_driver_peer_parity.gd::observer_controls"
+          ],
+          "rationale": "Pinned tests/simulation/harness/oracle.rs (2,835 lines; SHA-256 422e5e5ea8906f32251c267a77d3d56fcc49ce338404a85c9aead8449071caef) implements global confirmed-prefix agreement, cross-peer state agreement, in-band desync detection, post-heal liveness, freeze convergence, spectator assertions and negative-control verdicts (Oracle type from line 496, tests at 1481-2835). Local sustained mesh compares canonical state and rollback evidence for 2/4/8 peers; peer lifecycle, diagnostic trace and checksum-repair cases pin healthy agreement, real divergence, observer controls and repair behavior, while the P2P oracle and drop-history launcher replay pinned upstream controls. Rust allowlist/PCT/component-report harness details and multi-host spectator comparisons remain divergent (#49).",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            49,
+            260,
+            312,
+            428,
+            556,
+            594,
+            1618,
+            1662,
+            1752,
+            1856,
+            1957,
+            2023
+          ],
+          "source_sha256": "422e5e5ea8906f32251c267a77d3d56fcc49ce338404a85c9aead8449071caef",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/simulation/harness/schedule.rs": {
@@ -5976,6 +6610,34 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "bounded-simulation-shrinker": {
+          "applicability": "divergent",
+          "port_test_ids": [],
+          "rationale": "Pinned tests/simulation/harness/shrink.rs (2,269 lines; SHA-256 412001e8ceba5f8f9885047a36a1aaca3099b38865eeedd46a8dd745cc3958b2) provides explicit bounded deterministic shrinking: default 500 runs, length/step/remap/wrap and heal-preservation caps, peer/event/index remapping, option remapping and failure reproduction (implementation from line 21, tests at 1104-2269). The Rust shrinker types and event schema are test-harness-only and do not ship; local equivalence is the bounded oracle shrinkers and topology/artifact launchers scripts/oracle/p2p_shrink.py, p2p_topology.py, p2p_artifact.py and their test modules (test_p2p_shrink.py, test_p2p_topology.py, test_p2p_artifact.py), which validate deterministic minimized receipts and controls. No supported runtime behavior is omitted.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            21,
+            45,
+            200,
+            407,
+            540,
+            975,
+            1104,
+            1187,
+            1404,
+            1467,
+            1547,
+            1660
+          ],
+          "source_sha256": "412001e8ceba5f8f9885047a36a1aaca3099b38865eeedd46a8dd745cc3958b2",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/simulation/known_failures/d14-lossy-graceful-remove.json": {
@@ -5997,6 +6659,41 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "declared-partition-splits": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_peer_drop_barrier.gd::even_split_fails_closed",
+            "res://tests/unit/test_peer_drop_barrier.gd::minority_split_continues",
+            "res://tests/unit/test_peer_drop_barrier.gd::false_witness_fails_closed",
+            "res://tests/unit/test_peer_drop_simultaneous.gd::simultaneous_departure",
+            "res://tests/unit/test_peer_lifecycle.gd::interrupted_resume",
+            "res://tests/unit/test_peer_lifecycle.gd::later_peer_expiry"
+          ],
+          "rationale": "Pinned tests/simulation/partition_sweep.rs (4,843 lines; SHA-256 ec5c147ccc9e6aac8a7734460143eee6211711301659ffbd18a2ee4dcf1cd98b) materializes expectation-aware symmetric partition and directed-fault sweeps, majority/minority split premises, component classifications, coordinator fallback and skew-gated rows (base cases 216-403, first divergence 649). Local barrier cases pin fail-closed even splits, continuing minority splits and false-witness refusal; simultaneous_departure, interrupted_resume and later_peer_expiry pin the supported membership/partition terminal and recovery boundaries. Coordinator failover and the full Rust partition matrix remain deferred with #48; the simulation-only expectation schema is divergent.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            216,
+            278,
+            322,
+            349,
+            365,
+            395,
+            577,
+            631,
+            1738,
+            1747,
+            1754,
+            2023
+          ],
+          "source_sha256": "ec5c147ccc9e6aac8a7734460143eee6211711301659ffbd18a2ee4dcf1cd98b",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/simulation/sometimes_state.rs": {
@@ -6011,6 +6708,39 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "runtime-handshake-trace-projection": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_handshake.gd::roundtrips",
+            "res://tests/unit/test_handshake.gd::mismatch",
+            "res://tests/unit/test_handshake.gd::timers",
+            "res://tests/unit/test_handshake.gd::trace_schema",
+            "res://tests/unit/test_peer_session.gd::request_mismatch",
+            "res://tests/unit/test_peer_session.gd::reply_mismatch"
+          ],
+          "rationale": "Pinned tests/simulation/trace_validation.rs (795 lines; SHA-256 3ddc7b57aa952437baacad059a78a31512df26617f9c776a6b7918130c132b70) drives real P2PSession handshake matching, mismatch and timeout events over SimNet and exports NDJSON traces (108-233, export test at 676). Local scripts/oracle/handshake_formal.py projects actual Godot matching, mismatch and timeout transitions into pinned SyncHandshakeV1Trace and rejects duplicate-decrement, missing-incompatibility and missing-timeout controls; scripts/oracle/formal_controls.py executes the four registered upstream TLC controls. The listed handshake/peer cases back the observable matching, mismatch, timeout and diagnostic trace contracts. The Rust export driver is a test harness not shipped in the addon.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            108,
+            185,
+            213,
+            249,
+            362,
+            416,
+            430,
+            666,
+            675,
+            676
+          ],
+          "source_sha256": "3ddc7b57aa952437baacad059a78a31512df26617f9c776a6b7918130c132b70",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/stats_alloc_contract.rs": {
@@ -6043,6 +6773,40 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "verification-determinism-properties": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/determinism/test_integer_encoding.gd::arithmetic",
+            "res://tests/determinism/test_integer_encoding.gd::binary",
+            "res://tests/determinism/test_integer_encoding.gd::checksum",
+            "res://tests/determinism/test_integer_encoding.gd::rng",
+            "res://tests/unit/test_rollback.gd::sync_wrap",
+            "res://tests/unit/test_rollback.gd::external_corrections",
+            "res://tests/unit/test_replay_expert.gd::canonical_parity"
+          ],
+          "rationale": "Pinned tests/verification/determinism.rs (233 lines; SHA-256 39de76dc7dd2c571c3b72bd9df8d1442668516401b61935b8c1b33b6d739b2b1) checks deterministic BTreeMap iteration, SyncTest input iteration, checksum history order, P2P player-handle iteration and frame-map order (tests at 45, 74, 128, 177, 211). GDScript is single-threaded and uses owned arrays and sorted roster slots instead of Rust collections and trait handles; the listed cases pin integer encoding, rollback/save-restore equivalence, canonical replay playback and deterministic state bytes. The Rust collection-type checks are an intentional test-harness divergence; no runtime behavior is dropped.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            44,
+            45,
+            73,
+            74,
+            127,
+            128,
+            176,
+            177,
+            210,
+            211
+          ],
+          "source_sha256": "39de76dc7dd2c571c3b72bd9df8d1442668516401b61935b8c1b33b6d739b2b1",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/verification/invariants.rs": {
@@ -6050,6 +6814,44 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "verification-queue-layer-invariants": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::delay",
+            "res://tests/unit/test_input_queue.gd::prediction",
+            "res://tests/unit/test_input_queue.gd::ring",
+            "res://tests/unit/test_input_queue.gd::reclaim",
+            "res://tests/unit/test_snapshot_history.gd::round_trip",
+            "res://tests/unit/test_snapshot_history.gd::failures",
+            "res://tests/unit/test_snapshot_history.gd::validation",
+            "res://tests/unit/test_rollback.gd::global_floor",
+            "res://tests/unit/test_rollback.gd::snapshot_failure"
+          ],
+          "rationale": "Pinned tests/verification/invariants.rs (1,389 lines; SHA-256 b9664ef539eb3b690e1cb4a69272f166f1009276a74150e24b0814f8ed590e1a) exercises the Rust InvariantChecker trait across InputQueue length/head/tail/frame bounds, delay and wraparound transitions, SyncLayer SavedStates construction/access/invalid frames, and mutation-detection controls (tests at 77-1389). The port has no public invariant-checker trait or mutable Rust slots; typed bounds, retained-address checks and transactional refusals replace those internal checks. The listed GDScript cases pin queue delay, prediction, ring reuse, reclamation, snapshot round-trip/failure/validation and rollback-floor recovery equivalent behavior. Internal invariant trait mechanics are an intentional divergence.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            77,
+            146,
+            263,
+            352,
+            437,
+            564,
+            690,
+            842,
+            948,
+            1064,
+            1172,
+            1311
+          ],
+          "source_sha256": "b9664ef539eb3b690e1cb4a69272f166f1009276a74150e24b0814f8ed590e1a",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/verification/metamorphic.rs": {
@@ -6057,6 +6859,40 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "verification-metamorphic-properties": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_replay_expert.gd::canonical_parity",
+            "res://tests/unit/test_replay.gd::records_corrected_match",
+            "res://tests/unit/test_rollback.gd::external_corrections",
+            "res://tests/unit/test_input_queue.gd::prediction_reentry",
+            "res://tests/determinism/test_integer_encoding.gd::checksum"
+          ],
+          "rationale": "Pinned tests/verification/metamorphic.rs (1,156 lines; SHA-256 2ff44ed210b7f68ed9e90243a83960cf7649c5bb963ab175d1753ddbc37d4d80) checks replay identity, distinct-input separation, additive input-sum commutativity, frame scaling, delay invariance, prediction-window invariance and save/prediction properties for its synthetic MetaGame (tests at 210-1107). Its additive game makes input order commutative, but that relation is not general for interacting game inputs. Local canonical replay, corrected-input playback, rollback correction and checksum cases pin the valid replay/restore/rollback equivalences; the synthetic Rust metamorphic algebra is test-harness-only and not claimed as a general input-order property.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            210,
+            241,
+            300,
+            429,
+            552,
+            588,
+            642,
+            676,
+            726,
+            783,
+            804,
+            822
+          ],
+          "source_sha256": "2ff44ed210b7f68ed9e90243a83960cf7649c5bb963ab175d1753ddbc37d4d80",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/verification/property.rs": {
@@ -6064,6 +6900,51 @@
       "port_test_ids": [],
       "rationale": "Source-family discovery only; semantic contracts and runtime-specific obligations remain unaudited.",
       "review": null,
+      "scopes": {
+        "verification-bounded-property-suite": {
+          "applicability": "divergent",
+          "port_test_ids": [
+            "res://tests/unit/test_input_queue.gd::delay",
+            "res://tests/unit/test_input_queue.gd::insertion",
+            "res://tests/unit/test_input_queue.gd::prediction",
+            "res://tests/unit/test_input_queue.gd::prediction_reentry",
+            "res://tests/unit/test_input_queue.gd::frozen_delay",
+            "res://tests/unit/test_input_queue.gd::released_freeze_cut",
+            "res://tests/unit/test_input_queue.gd::reclaim",
+            "res://tests/unit/test_input_queue.gd::reclaim_delay",
+            "res://tests/unit/test_rollback.gd::sync_wrap",
+            "res://tests/unit/test_rollback.gd::global_floor",
+            "res://tests/unit/test_rollback.gd::snapshot_failure",
+            "res://tests/unit/test_snapshot_history.gd::round_trip",
+            "res://tests/unit/test_snapshot_history.gd::failures",
+            "res://tests/unit/test_snapshot_history.gd::validation",
+            "res://tests/unit/test_snapshot_history.gd::reusable_reads",
+            "res://tests/determinism/test_integer_encoding.gd::rng"
+          ],
+          "rationale": "Pinned tests/verification/property.rs (2,196 lines; SHA-256 101cce91954a7d85a49f945e26a38bfef1644b681b54648f57d627cbce5d6a44) is a proptest suite over queue length, sequential frames, prediction determinism, first-incorrect tracking, runtime delay increases/decreases, freeze handling, saved-state/index wraparound, checksum preservation and multi-player invariant retention (properties at 95-2052). The GDScript port uses deterministic table and exhaustive-bounded cases plus the queue, rollback, prediction-exhaustive, pacing and handshake oracles rather than a Rust proptest runtime. The listed cases and oracle launchers pin the supported queue, snapshot, rollback and deterministic sample boundaries; the proptest framework itself is an intentional tooling divergence.",
+          "review": {
+            "evidence": "docs/reference/INVENTORY.md#scoped-verification-simulation-and-infrastructure-audit",
+            "reviewer": "OpenCode",
+            "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
+          },
+          "source_markers": [
+            93,
+            127,
+            195,
+            235,
+            323,
+            371,
+            464,
+            567,
+            613,
+            695,
+            716,
+            764
+          ],
+          "source_sha256": "101cce91954a7d85a49f945e26a38bfef1644b681b54648f57d627cbce5d6a44",
+          "status": "intentional-divergence"
+        }
+      },
       "status": "pending"
     },
     "fortress:tests/verification/z3.rs": {

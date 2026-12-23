@@ -3619,6 +3619,84 @@ injection, option geometry, bounded receive and replay/expert parity; the
 reviewed decisions and source hashes are in
 `docs/reference/parity-ledger.json`.
 
+## Scoped verification, simulation and infrastructure audit
+
+The remaining verification, simulation and test-infrastructure families were
+reviewed against the pinned `25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`
+source tree. This slice records reviewed applicability for 25 families and
+adds executable covering evidence for the frozen queue and multi-local delay
+boundaries; it does not complete the whole B2 audit.
+
+Formal and simulation assets:
+
+- `tests/verification/determinism.rs`, `invariants.rs`, `metamorphic.rs` and
+  `property.rs` (233, 1,389, 1,156 and 2,196 lines) are Rust test-only
+  collections, invariant-checker, additive-game metamorphic and proptest
+  suites. The local deterministic runner and independent handlers replace
+  their harness mechanics; the port's queue, snapshot, rollback, replay and
+  integer/checksum cases cover the surviving contracts. Deliberately,
+  additive-game input commutativity is not claimed as a general interacting
+  game property.
+- `tests/simulation/trace_validation.rs` exports real P2PSession handshake
+  events for TLC. Local `scripts/oracle/handshake_formal.py` projects actual
+  Godot matching, mismatch and timeout transitions into the pinned
+  `SyncHandshakeV1Trace`; `scripts/oracle/formal_controls.py` executes the
+  four registered upstream controls.
+- `tests/simulation/differential.rs`, `fleet.rs`,
+  `tests/simulation/partition_sweep.rs`, and
+  `tests/simulation/harness/{oracle,shrink}.rs` cover Rust simulation
+  schedules, fleet seeds, partition verdicts, global oracle invariants and
+  bounded shrinking. Local P2P/queue/rollback/drop-history/replay oracles,
+  sustained 2-8-player meshes, partition and drop cases, and bounded
+  `p2p_shrink.py`/`p2p_topology.py`/`p2p_artifact.py` launchers carry the
+  supported fixed-membership obligations. Above-eight-peer rows, hot join,
+  spectator failover and PCT/parity-set simulator schemas stay deferred or
+  divergent with #48, #49 and #50.
+
+Session, network, fuzz and benchmark assets:
+
+- `tests/sessions/{input_delay,p2p,synctest,spectator,replay_recording,peer_drop}.rs`
+  map to the existing Session/PeerSession/Spectator/Replay/drop unit cases and
+  the queue, rollback, P2P, drop-history and replay oracle launchers. The
+  slice adds a multi-local peer refusal assertion to
+  `test_peer_session.gd::multiple_locals`; Rust generic typing, default
+  timeout differences, sparse-save presets, raw UDP and
+  explicit-removal/hot-join APIs are documented divergences or deferred with
+  #47, #48 and #50.
+- `tests/network/{deterministic_ping,in_process_chaos,resilience}.rs` map to
+  endpoint quality/RTT cases, sustained meshes, stalled-gossip and driver
+  observer controls, and the fixed P2P profile corpus. The raw-UDP
+  multi-process, sparse-save and simulator-only chaos axes remain divergent.
+- `fuzz/fuzz_targets/{fuzz_input_queue,fuzz_input_queue_direct,fuzz_message_parsing,fuzz_rle}.rs`
+  are libFuzzer-only harnesses. Their externally observable obligations map
+  to queue unit cases, protocol-codec malformed/truncated/hostile cases and
+  local raw-wire/replay refusal cases; RLE and compression have no local
+  codec by design.
+- `benches/{compression,h16p_mesh}.rs` are Criterion-only cost probes for
+  upstream compression and a 16-player mesh. They do not describe a supported
+  addon workload; local costs are measured by the checked-in session
+  benchmarks and the 2-8-player ownership witnesses.
+
+The same slice extends the nightly `queue_formal.py` projection with a
+`frozen-repeat` scenario and `QueueFreezeObservedTrace.tla`: TLC consumes all
+ten observed transitions (eleven distinct states) and the latest-value control
+is rejected at transition 7, while the original `confirmed-overwrite` case
+still consumes four transitions (five states) and rejects its control at
+transition 3. `queue_contract.py` and `queue_trace.gd` validate per-kind
+record shapes and accept the bounded `freeze_at` operation and `disconnected`
+read status; `docs/input-queue.md` documents the projection's bounds (missing
+agreed cuts, refreeze, production correction-marker side effects beyond reset
+and hot-join reactivation stay outside).
+
+Only the 25 families named in this slice were reviewed here; other
+non-zero-marker families in the same directories (for example
+`tests/simulation/harness/mod.rs`, `tests/simulation/harness/schedule.rs`,
+`tests/network/multi_process.rs`, `tests/sessions/desync_harvest.rs`,
+`fuzz/fuzz_targets/fuzz_compression.rs` and `benches/p2p_session.rs`),
+inspected zero-marker model/corpus/tooling files and the unsupported hot-join
+family remain pending for later audit slices rather than being marked
+reviewed.
+
 ## Regression corpus applicability
 
 The [saved input gap regressions](../input-exchange.md#saved-input-gap-regressions)
@@ -3650,7 +3728,7 @@ trace checks and specific expected counterexamples. [Verification manifest](http
 | Assets | Reusable contract and remaining qualification |
 | --- | --- |
 | `SyncHandshakeV1` configs and traces | The [Godot matching-trace refinement](../oracle-handshake.md#bounded-model-projection) covers request handling and exact token decrement under its trace bound. Sticky mismatch, fair liveness, and timeout remain separate decisions. Keep the handler-disabled and duplicate-decrement controls as counterexamples. |
-| `InputQueue`, `Rollback` | The [oracle](../oracle.md) projects shipped queue and rollback state into the pinned models. Freeze, request ownership and other conditions outside those projections still need their own matches. |
+| `InputQueue`, `Rollback` | The [oracle](../oracle.md) projects shipped queue and rollback state into the pinned models, including the bounded retained-cut freeze repeat and its stale-value control (`queue_formal.py`). Request ownership, freeze cuts missing from the ring, refreeze/pending correction markers and other conditions outside those projections still need their own matches. |
 | `Concurrency` and the Loom crate | Rust `GameStateCell`, `SavedStates` and telemetry run under the Rust lock and thread scheduler. Godot's contract relies on single-owner request processing, coherent saved bytes and metadata, exact frame tags on ring reuse and owned diagnostics across drains. [Session ADR](../contracts.md), [Loom suites](https://github.com/wallstop/fortress-rollback/tree/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/loom-tests/tests). |
 | Solver verification and Kani | Solver classifications are part of source provenance. The Z3 runner uses handwritten relations and witnesses with no code-linked entries at this pin. Kani invokes bounded Rust harnesses, including frame arithmetic, index safety, protocol event transitions and decode bounds. Those outcomes require port-specific proofs or executable cases for supported paths. [Z3 classifications](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/docs/specs/verification-manifest.toml#L174-L251), [Kani entry points](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/scripts/verification/verify-kani.sh). |
 | Allocator integration contract | The warmed Rust suite checks both allocation operations and bytes with sensitivity controls. It distinguishes 2/4-player inline cases from the 16-player input spill and caps network send/receive and spectator paths independently. Godot must demonstrate its own bounded steady memory and costs in the applicable configurations. [Rust checks](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/allocation_contract.rs#L615-L867), [R3](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/24). |
