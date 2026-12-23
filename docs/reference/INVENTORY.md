@@ -3562,6 +3562,61 @@ case run with 394, 28 and 2,574 assertions per fresh run at seed 1701 on both
 Godot 4.3 and 4.7.2. The pending `fortress:src/**` decisions without an audit
 scope drop from 19 to 11.
 
+## Scoped test and runtime infrastructure audit
+
+The remaining non-hot-join runtime and test infrastructure families were
+reviewed against the pinned `25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`
+source tree. This slice is audit-and-ledger only; no production behavior
+changed. The scopes record the supported behavior that survives in GDScript
+and the Rust/runtime mechanisms that have no addon carrier:
+
+- `src/metrics.rs` (1,689 lines) -> `pull-based-metrics-surface`: six-field
+  `FortressSessionStatistics` plus endpoint gauges and diagnostics replace the
+  Copy snapshot/JSON metric structs, histogram buckets, per-message-kind,
+  socket and event-discard counters and hot-join metrics. Event overflow is a
+  terminal `event_capacity_exceeded` cause rather than discard counting.
+- `src/telemetry.rs` (4,105 lines) -> `diagnostic-event-and-violation-observer`:
+  owned event dictionaries, bounded diagnostics, the fatal event slot and
+  `FortressDiagnosticTrace` cover structured observability; tracing,
+  violation-observer scopes, census artifacts, runtime invariant macros and
+  session telemetry callbacks have no GDScript carrier.
+- `src/network/chaos_socket.rs` (2,667 lines) ->
+  `seeded-network-chaos-simulator`: deterministic fault injection is provided
+  by the bounded fake transports, directed delivery fixtures and browser/SDK
+  fault controls, never by a shipped socket wrapper.
+- `src/network/udp_socket.rs` (666 lines) -> `std-udp-socket-adapter` and
+  `src/network/tokio_socket.rs` (971 lines) ->
+  `tokio-async-udp-socket-adapter`: the addon has no raw UDP or Tokio socket;
+  WebRTC datachannels and SignalFish WebSockets enforce the corresponding
+  nonzero buffer minima, bounded receive/send budgets and pressure outcomes.
+- `src/prelude.rs` (110 lines) -> `rust-prelude-reexports` and
+  `src/proof_vec.rs` (185 lines) -> `kani-inline-vector-container`: re-export
+  assembly and the Kani-only inline vector have no runtime behavior; GDScript
+  preloads/global classes and explicit bounded storage tests carry the public
+  or proof obligations.
+- `src/serialization_golden_bincode_2_0_1.rs` (262 lines) ->
+  `bincode-historical-golden-fixtures`: the historical bincode literals stay a
+  Rust-format provenance obligation; the port's versioned replay container,
+  FRGP v3 wire goldens and deterministic checksum vectors pin its own bytes.
+- `src/sessions/session_trait.rs` (146 lines) ->
+  `unified-session-trait-defaults`: concrete GDScript driver/peer/spectator/
+  replay facades replace the generic Rust trait; unsupported local-player
+  operations return explicit `UNSUPPORTED` codes and share the ordered request
+  engine.
+- `src/sync.rs` (241 lines) -> `loom-and-parking-lot-sync-primitives`: the
+  port is single-threaded and has no mutex, Arc, yield or loom scheduler;
+  ownership is pinned by the existing state-cell/saved-state scopes and the
+  single-owner session tests.
+
+The `fortress:src/sessions/hot_join.rs` family remains pending with
+[#50](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/50);
+no hot-join behavior is claimed. Pending `fortress:src/**` decisions without
+an audit scope drop from 11 to 1 (only `sessions/hot_join.rs`). Mapped existing
+suites cover statistics, event overflow, diagnostic traces, fallback fault
+injection, option geometry, bounded receive and replay/expert parity; the
+reviewed decisions and source hashes are in
+`docs/reference/parity-ledger.json`.
+
 ## Regression corpus applicability
 
 The [saved input gap regressions](../input-exchange.md#saved-input-gap-regressions)
