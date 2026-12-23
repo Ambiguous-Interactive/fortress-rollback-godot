@@ -3422,6 +3422,146 @@ integers need no overflow code because the `FRAME_MAX` fences refuse
 This slice is test-and-ledger only: no production file changes, and the pending
 `fortress:src/**` decisions without an audit scope drop from 22 to 19.
 
+## Scoped runtime utility surface audit
+
+The pinned sources are
+[`src/rng.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/rng.rs)
+(SHA-256 `74e5e09fedb78de25987ea53ec37ec7f50abc648c7056048455e196f6cbd3685`),
+[`src/network/wire_golden_v6.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/wire_golden_v6.rs)
+(SHA-256 `7e1b97f26bfc25cd6293813ccbe936fbd6bad5dcdfdd17d1f667905961e324e9`),
+[`src/network/socket_receive.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/socket_receive.rs)
+(SHA-256 `7c1325d51c4e0afc1438a802ed4d897aec6b3ccc91d3e51574608abf46164895`),
+[`src/network/buffer.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/buffer.rs)
+(SHA-256 `55176647c3530c80251532a295b40f29ef769242e43c97e30c6f2b9876787d33`),
+[`src/network/protocol/state.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/protocol/state.rs)
+(SHA-256 `45b511e30788f2d21642af95eaf1ded724b694fbbe95ea28ebe8641066f2e960`),
+[`src/network/compression.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/network/compression.rs)
+(SHA-256 `393e0e763a3173f5c067e204aaf8384364b7050168b76d7ed1c286e9f8f8a45d`),
+[`src/sessions/ready_transcripts.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/ready_transcripts.rs)
+(SHA-256 `621aad3988619b5f86eac3cf59ad4127b79c362efc9d81e20067594b21c135a7`)
+and
+[`src/sessions/terminal_epoch.rs`](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/sessions/terminal_epoch.rs)
+(SHA-256 `eb4ccced13218f1a81037ddb33d51351a33449523043d35c4df5445d57d88ef2`).
+
+Pinned `rng.rs` defines the PCG32 XSH-RR generator, the
+[`SeedableRng`/`Rng` helpers](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/rng.rs#L101-L292),
+`RandomValue` conversions, the thread-local `random()` wrapper and
+`timing_entropy_seed`. The addon carries no PCG32 or thread RNG: handshake
+tokens are caller-supplied 16-byte values validated and collision-fenced by
+[`handshake.gd`](../../addons/fortress_rollback/protocol/handshake.gd#L241-L255),
+consumed by the reply path
+([`handshake.gd`](../../addons/fortress_rollback/protocol/handshake.gd#L189-L230))
+and already dispositioned by `handshake-request-id-representation`; game
+simulation owns its PRNG state, and the deterministic sample contract is pinned
+by the new [`rng`](../../tests/determinism/test_integer_encoding.gd) case with
+known xorshift answers, save/load resume and 53-bit `[0, 1)` floats. The audit
+fixed the sample's division by `2^62` (which returned values up to `2.0`) to the
+upper-53-bit `2^53` form; thread-local timing entropy has no deterministic
+GDScript counterpart. Recorded as `deterministic-rng-surface`.
+
+Pinned `wire_golden_v6.rs` freezes exact bytes for all 23 protocol-v6 variants
+and pins exact-byte decoding, including the disabled hot-join branch. The
+GDScript codec deliberately uses its own FRGP v3 layout
+([`protocol_codec.gd`](../../addons/fortress_rollback/protocol/protocol_codec.gd#L8-L10))
+and refuses every pinned v6 packet; the archived
+[`pinned_v6.json`](../../tests/fixtures/protocol/pinned_v6.json) carries the
+source and content digests checked by
+[`test_pinned_v6_fixture.py`](../../scripts/reference/test_pinned_v6_fixture.py#L61-L86)
+(2/2 tests passed), and `bounded_wire_admission` plus `wire_layout` pin refusal,
+local layout and endpoint atomicity. This complements
+`codec.rs::bounded-wire-admission` and `messages.rs::handshake-wire-layout`.
+Recorded as `pinned-v6-wire-fixtures`.
+
+Pinned `socket_receive.rs` bounds raw datagram receive attempts at 256
+(`src/lib.rs:306`), lazily sizes decoded batches, rejects malformed datagrams
+while continuing to drain, and handles `WouldBlock`/`ConnectionReset` and other
+socket errors. The port has no raw UDP socket; bounded receive service lives in
+[`signalfish_relay.gd`](../../addons/fortress_rollback/transport/signalfish_relay.gd#L252-L306),
+[`signalfish_webrtc.gd`](../../addons/fortress_rollback/transport/signalfish_webrtc.gd#L232-L319),
+[`signalfish_fallback.gd`](../../addons/fortress_rollback/transport/signalfish_fallback.gd#L205-L355)
+and the endpoint codec gate. The reviewed divergence is policy: malformed
+inner packets latch `PEER_FAILURE` instead of being dropped and continuing.
+Tests pin the bounded receive budget, retained backpressure head, attribution
+and malformed-packet refusal. Recorded as `bounded-receive-poll`.
+
+Pinned `socket_receive.rs` also maintains `SocketMetrics` counters and
+rate-limits one Warning violation per reject family per poll through a resetting
+bitmask and wire-reject classifier. The port has no `SocketMetrics`, violation
+observer, raw socket adapter or reject-family classifier; its closest analog is
+the integer `status().rejected` counter and specific refusal codes pinned by
+`ingress` and `receive`. These Rust diagnostics stay excluded as
+`receive-metrics-and-reject-throttling`.
+
+Pinned `buffer.rs` rejects zero-sized socket buffers as `InvalidInput`, reserves
+fallibly with `try_reserve_exact` (`OutOfMemory` on failure), zero-fills, and
+warns with a fallback allocation when a reused send buffer is too small. The
+port has no raw buffer allocator: nonzero bounded options are enforced in the
+endpoint, handshake, relay, WebRTC and spectator option validators, and
+capacity pressure is reported as `BACKPRESSURE`. The new `buffer_limits` case
+pins the Relay and Direct option minima and zero-budget configuration refusal
+(28 assertions); `construction_geometry` pins the endpoint option and retained
+boundaries. Fallible allocation and warning fallback have no GDScript
+counterpart, a reviewed divergence recorded as
+`socket-buffer-allocation-invariants`.
+
+Pinned `protocol/state.rs` defines the five-variant `ProtocolState` enum, exact
+PascalCase `as_str` and `Display`, exhaustive equality/Debug/Display tests and
+Kani variant/index proofs. The port has no enum or Display/index helper; status
+travels as lowercase strings (`initializing`, `synchronizing`, `running`,
+`terminated`, `unconfigured`), and `Disconnected`/`Shutdown` collapse into
+immediate `terminated` as already dispositioned by `disconnect-goodbye-shutdown`.
+Tests pin the status strings, timing and immediate terminal behavior. Recorded
+as `protocol-state-variant-surface`.
+
+Pinned `compression.rs` composes XOR-delta encoding with RLE, bounds decoded
+frames at 4096, carries typed `CompressionError`/reason mapping and fallible
+allocation, and pins round-trips, bombs, malformed streams and properties. The
+port deliberately has no compression codec:
+[`input_endpoint.gd`](../../addons/fortress_rollback/protocol/input_endpoint.gd#L432-L460),
+[`protocol_codec.gd`](../../addons/fortress_rollback/protocol/protocol_codec.gd#L292-L319)
+and
+[`protocol_validation.gd`](../../addons/fortress_rollback/protocol/protocol_validation.gd#L72-L92)
+send, frame and validate uncompressed fixed-width rows; `input_send_retransmission`
+pins literal raw bytes and `INVALID_PACKET` for RLE-shaped bodies. This is the
+same intentional raw-wire divergence recorded by
+`rle.rs::input-wire-compression`; compression error variants stay absent with
+`error.rs::typed-failure-taxonomy`. Recorded as `xor-delta-rle-compression`.
+
+Pinned `ready_transcripts.rs` keeps Ready reports in `Provisional`/`Locked`
+typestates, counts only an authority or matching locked digest, promotes only
+matching cut/digest transcripts and proves those rules with Kani. The port
+preserves the safety result through its barrier certificate: the proposer locks
+a digest from retained frozen bytes and rejects any certificate with a different
+cut/digest; a follower validates its own retained bytes before certifying;
+READY requires a prior inventory answer, valid receipts/bound/coverage and a
+matching witness. It has no provisional queue and fails closed on any
+conflicting READY, including non-authority artifacts, whereas the pinned caller
+discards non-authority conflicts. That stricter policy is the reviewed
+intentional divergence; the listed cases pin digest/cut conflicts, unreported
+windows, mismatched attestation and stale messages. Recorded as
+`drop-ready-digest-admission`.
+
+Pinned `terminal_epoch.rs` defines monotone terminal-attempt epochs, bounded
+fallback adoption, canonical target-set/authority keys and a bounded
+two-generation-per-target table that never evicts a live epoch. The port's
+Godot-scoped drop wire has no `terminal_epoch` field; it derives the coordinator,
+coordinator generation from the connection era, operation as the highest target
+era plus one, target-set digest and roster digest locally, and refuses replayed
+PREPARE/BACKFILL for closed identities through a bounded closed-operation
+journal. The epoch table is absent because fixed membership never retries one
+target set or takes over coordination; the divergence must be revisited if
+#50/#38/#48 land. The new `operation_sequence_derivation` case pins the era,
+coordinator and sequence formula (2,574 assertions); the identity/replay cases
+pin foreign-field, future-prepare and closed-operation rejection. Recorded as
+`drop-operation-identity-replay`.
+
+This slice is test-and-ledger plus the guidance-sample fix: the new
+`test_integer_encoding.gd::rng` and `test_signalfish_relay.gd::buffer_limits`
+cases and the new `test_peer_drop_identity.gd::operation_sequence_derivation`
+case run with 394, 28 and 2,574 assertions per fresh run at seed 1701 on both
+Godot 4.3 and 4.7.2. The pending `fortress:src/**` decisions without an audit
+scope drop from 19 to 11.
+
 ## Regression corpus applicability
 
 The [saved input gap regressions](../input-exchange.md#saved-input-gap-regressions)

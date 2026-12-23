@@ -35,6 +35,7 @@ Operational facts learned while building this repo's devcontainer
 | Fact | Evidence | Verified |
 | --- | --- | --- |
 | A recycled container layer can silently lose apt packages that the image originally installed; Godot then prints `libfontconfig.so.1: cannot open shared object file` to stderr while still running, and any stderr-emptiness gate (e.g. `p2p_controls`' game-input control) fails with an unrelated-looking error. Re-install the package locally (`sudo apt-get update && sudo apt-get install -y libfontconfig1`); CI containers are unaffected when Devcontainer Verify is green. | Local run: stderr 122 bytes before the install, 0 bytes after, exit 0 both times; `p2p_launch.py` control previously failed with `game input control process output`. | 2026-11-13 |
+| Pointing `TMPDIR` at a workspace scratch directory changes the hostile-journal fixture's expected permissions in `scripts/tests/test_native_cli_install.py`, so `make gate` fails unrelated harness tests; run `make gate` with the default system temp directory. Other scratch artifacts can still live under `.cache/scratch/`. | `TMPDIR=$PWD/.cache/scratch make gate` failed `test_hostile_journal_path_disables_journaling_without_failing_the_install` (journal enabled where disabled was expected) and `test_journal_tail_bounds_a_pathological_journal_and_survives_an_unreadable_file`; `make gate` with default TMPDIR passed 25/25 harness files and 150/150 unit suites. | 2026-12-23 |
 
 ## npm global packages
 

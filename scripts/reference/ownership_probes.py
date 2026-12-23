@@ -95,7 +95,7 @@ EXPECTED = {
         'trace_bounds', 'trace_schema', 'identity', 'backpressure', 'timeout_pressure', 'ownership', 'identity_preflight',
         'decode_preflight'},
     'res://tests/determinism/test_buffer_ownership.gd': {'engine_boundaries', 'owned_input', 'snapshot_wraps', 'snapshot_bounds'},
-    'res://tests/determinism/test_integer_encoding.gd': {'arithmetic', 'binary', 'bounds', 'checksum'},
+    'res://tests/determinism/test_integer_encoding.gd': {'arithmetic', 'binary', 'bounds', 'checksum', 'rng'},
 }
 EXPECTED.update({
     'res://tests/unit/test_endpoint_lifecycle.gd': {'control_receive', 'strict_timers', 'liveness', 'quality', 'quality_rtt_advantage',
@@ -234,7 +234,7 @@ EXPECTED['res://tests/unit/test_replay_viewer.gd'].update({
 EXPECTED['res://tests/unit/test_signalfish_relay.gd'] = {
     'golden', 'negotiation', 'pressure', 'atomic', 'ingress', 'receive_budget', 'fences', 'overflow', 'traffic',
     'sdk_socket_budget', 'web_socket_budget', 'poll_pressure_causes', 'addressed_plan', 'addressed_gdscript', 'addressed_wire_caps',
-    'addressed_fences', 'addressed_reentry', 'addressed_replans', 'setup_ownership'}
+    'addressed_fences', 'addressed_reentry', 'addressed_replans', 'setup_ownership', 'buffer_limits'}
 EXPECTED['res://tests/unit/test_signalfish_relay_limits.gd'] = {'server_payload_allowance'}
 EXPECTED['res://tests/unit/test_signalfish_spectator_relay.gd'] = {
     'startup', 'playback', 'refusal', 'queue_pressure', 'expiry', 'lifetimes', 'configuration', 'busy',
@@ -308,6 +308,7 @@ FILES = [
     'tests/determinism/test_buffer_ownership.gd', 'tests/determinism/ownership_slots.gd',
     'tests/determinism/test_integer_encoding.gd', 'tests/determinism/integer_codec.gd', 'tests/determinism/integer_vectors.json',
     '.llm/code-samples/state_checksum.gd',
+    '.llm/code-samples/deterministic_rng.gd',
     'tests/unit/test_protocol_codec.gd', 'tests/unit/test_protocol_handshake_fields.gd', 'tests/unit/test_protocol_events.gd',
     'tests/fixtures/protocol/golden.json', 'tests/fixtures/protocol/pinned_v6.json',
     'addons/fortress_rollback/protocol/protocol_codec.gd', 'addons/fortress_rollback/protocol/protocol_types.gd',
@@ -1222,21 +1223,25 @@ def run_probes(args, results):
                 if digest(target) != frozen_sources[filename]:
                     raise ValueError(f'ownership copied source changed before execution: {filename}')
             # Godot exports exclude hidden .llm directories: relocate identical
-            # sample bytes and adapt only the preload resource path in both hosts.
-            checksum_source = '.llm/code-samples/state_checksum.gd'
-            checksum_target = 'tests/determinism/reference_checksum.gd'
-            shutil.copyfile(project / checksum_source, project / checksum_target)
-            if digest(project / checksum_target) != frozen_sources[checksum_source]:
-                raise ValueError(f'ownership copied source changed before execution: {checksum_target}')
+            # sample bytes and adapt only the preload resource paths in both hosts.
+            samples = {
+                '.llm/code-samples/state_checksum.gd': 'tests/determinism/reference_checksum.gd',
+                '.llm/code-samples/deterministic_rng.gd': 'tests/determinism/reference_rng.gd',
+            }
             integers_source = 'tests/determinism/test_integer_encoding.gd'
             integers = project / integers_source
             if digest(integers) != frozen_sources[integers_source]:
                 raise ValueError(f'ownership copied source changed before adaptation: {integers_source}')
-            preload = ('res://' + checksum_source).encode('utf-8')
             original_integers = integers.read_bytes()
-            if original_integers.count(preload) != 1:
-                raise ValueError('checksum preload adaptation no longer applicable')
-            adapted_integers = original_integers.replace(preload, ('res://' + checksum_target).encode('utf-8'))
+            adapted_integers = original_integers
+            for sample_source, sample_target in samples.items():
+                shutil.copyfile(project / sample_source, project / sample_target)
+                if digest(project / sample_target) != frozen_sources[sample_source]:
+                    raise ValueError(f'ownership copied source changed before execution: {sample_target}')
+                preload = ('res://' + sample_source).encode('utf-8')
+                if adapted_integers.count(preload) != 1:
+                    raise ValueError(f'{sample_source} preload adaptation no longer applicable')
+                adapted_integers = adapted_integers.replace(preload, ('res://' + sample_target).encode('utf-8'))
             integers.write_bytes(adapted_integers)
             if integers.read_bytes() != adapted_integers:
                 raise ValueError(f'ownership copied source changed after adaptation: {integers_source}')

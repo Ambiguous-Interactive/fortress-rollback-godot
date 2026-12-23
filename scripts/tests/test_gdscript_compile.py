@@ -16,31 +16,16 @@ sys.path.insert(0, str(SCRIPTS))
 import gdscript_compile  # noqa: E402
 from git_test_environment import fixture_environment  # noqa: E402
 
-# A stand-in editor. It logs each path it loads, prints Godot's error format for the paths FAKE_ERRORS names,
-# and stops before its summary when FAKE_CRASH names a path it reaches, from that path's FAKE_CRASH_FROM-th load on.
-# In --check-only mode it parses one script as the entry script, prints FAKE_ERRORS for it and exits 1 when they exist,
-# exits 1 without output when FAKE_FAIL names it, and crashes after the errors when FAKE_CRASH names it.
+# A stand-in editor. It logs each path it loads, skips FAKE_OMIT, prints Godot's error format for the paths FAKE_ERRORS
+# names, and stops before its summary when FAKE_CRASH names a path it reaches, from that path's FAKE_CRASH_FROM-th load on.
 FAKE = """#!/usr/bin/env python3
 import json, os, sys
 errors = json.loads(os.environ.get("FAKE_ERRORS", "{}"))
-if "--check-only" in sys.argv:
-    target = sys.argv[sys.argv.index("--script") + 1].removeprefix("res://")
-    print("COMPILE-CHECK " + target)
-    print("COMPILE-PATH " + sys.argv[sys.argv.index("--path") + 1])
-    for message in errors.get(target, []):
-        print(f"SCRIPT ERROR: {message}\\n          at: GDScript::reload (res://{target}:3)", file=sys.stderr)
-    if target == os.environ.get("FAKE_CRASH"):
-        print("handle_crash: Program crashed with signal 11", file=sys.stderr)
-        sys.exit(134)
-    if target == os.environ.get("FAKE_FAIL"):
-        sys.exit(1)
-    sys.exit(1 if target in errors else 0)
-skipped = os.environ["COMPILE_SKIP"].split(",")
 failed = []
 earlier = open(os.environ["FAKE_LOG"], encoding="utf-8").read().split()
 with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as log:
     for path in open(os.environ["COMPILE_LIST"], encoding="utf-8").read().split("\\n"):
-        if path in skipped:
+        if path == os.environ.get("FAKE_OMIT"):
             continue
         print("COMPILE-LOADING " + path)
         log.write(path + "\\n")
@@ -63,8 +48,8 @@ BRIDGE = "scripts/reference/browser/online_bridge.gd"
 
 
 def expected_failures() -> dict[str, list[str]]:
-    """Each known failure's own errors, reported twice as Godot does."""
-    return {name: sorted(expected) * 2 for name, (_, expected) in gdscript_compile.KNOWN_FAILURES.items()}
+    """Each known failure's own errors, reported once by the single load."""
+    return {name: sorted(expected) for name, (_, expected) in gdscript_compile.KNOWN_FAILURES.items()}
 
 
 class GDScriptCompileTest(unittest.TestCase):
@@ -72,20 +57,20 @@ class GDScriptCompileTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        self.files = sorted({*gdscript_compile.KNOWN_FAILURES, *gdscript_compile.SKIPPED["4.3"], "addons/core.gd", "tests/unit/test_core.gd"})
+        self.files = sorted({*gdscript_compile.KNOWN_FAILURES, PHYSICAL, "addons/core.gd", "tests/unit/test_core.gd"})
         self.fake = self.root / "fake-godot"
         self.fake.write_text(FAKE, encoding="utf-8")
         self.fake.chmod(0o755)
         self.log = self.root / "loaded.log"
 
-    def fake_environment(self, errors: dict[str, list[str]], crash: str = "", crash_from: int = 0, fail: str = ""):
+    def fake_environment(self, errors: dict[str, list[str]], crash: str = "", crash_from: int = 0, omit: str = ""):
         self.log.write_text("", encoding="utf-8")
         return mock.patch.dict(os.environ, {"FAKE_ERRORS": json.dumps(errors), "FAKE_LOG": str(self.log), "FAKE_CRASH": crash,
-                                            "FAKE_CRASH_FROM": str(crash_from), "FAKE_FAIL": fail})
+                                            "FAKE_CRASH_FROM": str(crash_from), "FAKE_OMIT": omit})
 
-    def sweep(self, errors: dict[str, list[str]], skipped=(), crash: str = "", files=None) -> tuple[set[str], dict, list[str]]:
+    def sweep(self, errors: dict[str, list[str]], crash: str = "", files=None) -> tuple[set[str], dict, list[str]]:
         with self.fake_environment(errors, crash):
-            failed, found = gdscript_compile.sweep(self.fake, self.root, self.files if files is None else files, list(skipped))
+            failed, found = gdscript_compile.sweep(self.fake, self.root, self.files if files is None else files)
         return failed, found, self.log.read_text(encoding="utf-8").split()
 
     # Value: protects=the verdict on every script; fails_when=a new failure, an extra or missing error in a known failure, or a
@@ -124,43 +109,28 @@ class GDScriptCompileTest(unittest.TestCase):
         self.assertEqual(gdscript_compile.probe_problems(failed, errors, staged, "4.3"),
                          [f"Godot 4.3: {BRIDGE} compiles in a probe project; remove it from MAIN_PROJECT_PROBES"])
 
-    # Value: protects=a crash or a skip cannot pass as clean; fails_when=a partial run counts or a skip loads;
-    # why_new=Godot 4.3 crashes on one probe; seam=fake editor
-    def test_skips_are_not_loaded_and_a_crash_fails(self):
-        skipped = sorted(gdscript_compile.SKIPPED["4.3"])
-        failed, errors, loaded = self.sweep(expected_failures(), skipped=skipped)
-        self.assertFalse(set(skipped) & set(loaded))
+    # Value: protects=every script, including the former 4.3 skip, loads in the sweep and a crash still fails;
+    # fails_when=a script is skipped or a partial run counts; why_new=the sweep avoids the 4.3 reload crash; seam=fake editor
+    def test_every_script_loads_and_a_crash_fails(self):
+        failed, errors, loaded = self.sweep(expected_failures())
+        self.assertEqual(loaded, self.files)
+        self.assertIn(PHYSICAL, loaded)
         self.assertEqual(gdscript_compile.problems(failed, errors, self.files, "4.3"), [])
-        with self.assertRaisesRegex(RuntimeError, f"(?s)stopped in {self.root.name} while loading tests/unit/test_core.gd .*signal 11"):
-            self.sweep(expected_failures(), crash="tests/unit/test_core.gd")
+        for target in ("tests/unit/test_core.gd", PHYSICAL):
+            with self.subTest(target), self.assertRaisesRegex(RuntimeError, f"(?s)stopped in {self.root.name} while loading {target} .*signal 11"):
+                self.sweep(expected_failures(), crash=target)
         layout = gdscript_compile.probe_layout(gdscript_compile.gdscript_files(SCRIPTS.parent))
-        self.assertEqual(gdscript_compile.probe_skips(layout, "4.3"), ["webrtc_physical.gd"])
-        self.assertEqual(gdscript_compile.probe_skips(layout, "4.7.2"), [])
-
-    # Value: protects=the skipped file still parses, without waiting for the intermittent engine crash; fails_when=a real parse
-    # error, a silent nonzero exit or an error before the crash passes; why_new=PR #754 flaked when three loads all finished;
-    # seam=fake editor
-    def test_skip_problems_parse_the_file_without_expecting_the_crash(self):
-        with self.fake_environment({}):
-            parsed, output, errors = gdscript_compile.check_only(self.fake, self.root, PHYSICAL)
-            self.assertTrue(parsed)
-            self.assertEqual(errors, [])
-            self.assertEqual(output.count(f"COMPILE-CHECK {PHYSICAL}"), 1)
-            self.assertIn(f"COMPILE-PATH {self.root}", output)
-            self.assertEqual(gdscript_compile.skip_problems(self.fake, self.root, "4.3"), [])
-        for label, errors, fail, crash in (
-            ("parse error", {PHYSICAL: [SYNTAX]}, "", ""),
-            ("silent failure", {}, PHYSICAL, ""),
-            ("error before the engine crash", {PHYSICAL: [SYNTAX]}, "", PHYSICAL),
+        self.assertEqual(layout.get("webrtc_physical.gd"), PHYSICAL)
+        with self.fake_environment(expected_failures(), omit=PHYSICAL), self.assertRaisesRegex(
+            RuntimeError, f"loaded the wrong script list .*missing \\['{PHYSICAL}'\\]"
         ):
-            with self.subTest(label), self.fake_environment(errors, crash=crash, fail=fail):
-                self.assertEqual(gdscript_compile.skip_problems(self.fake, self.root, "4.3"),
-                                 [f"Godot 4.3: {PHYSICAL} no longer compiles: {SYNTAX}" if errors else
-                                  f"Godot 4.3: {PHYSICAL} no longer compiles: no error reported"])
-        with self.fake_environment({}, crash=PHYSICAL):
-            self.assertEqual(gdscript_compile.skip_problems(self.fake, self.root, "4.3"), [])
-        with self.fake_environment({}):
-            self.assertEqual(gdscript_compile.skip_problems(self.fake, self.root, "4.7.2"), [])
+            gdscript_compile.sweep(self.fake, self.root, self.files)
+
+    # Value: protects=the loader's compile verdict comes from the first load, not the 4.3 crashing reload;
+    # fails_when=the reload returns or the inverted validity predicate leaves the loader; why_new=#769 keeps the skip deleted; seam=loader source
+    def test_loader_checks_can_instantiate_without_reloading(self):
+        self.assertIn("if script == null or not (script is GDScript) or not (script as GDScript).can_instantiate():", gdscript_compile.LOADER)
+        self.assertNotIn(".reload()", gdscript_compile.LOADER)
 
     # Value: protects=every probe compiles under the name its project preloads; fails_when=two scripts share a staged name or an
     # alias, a list entry outlives its file, or the SDK root is not checked; why_new=a probe hid a broken await; seam=fake SDK
