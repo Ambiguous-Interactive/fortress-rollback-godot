@@ -1,7 +1,10 @@
 """Project observed Godot handshake states into the pinned bounded TLA trace checker."""
+import hashlib
 import json
 from copy import deepcopy
 from pathlib import Path
+import math
+import os
 import re
 import subprocess
 import sys
@@ -10,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'reference'))
 from fetch import digest
 from launch import require_unchanged
 from handshake_contract import strict_match
+from run import rust_environment
 
 def project_matching(actual, scheduler):
     rows = deepcopy(scheduler[:13])
@@ -339,16 +343,197 @@ def control_plan(matching_timing, mismatch_rows, timeout_timing):
     }
 
 
-def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output, jar, *, upstream, jar_digest):
+SOURCE_TRACE_FIXTURES = {
+    'matching.ndjson': ('matching', 'accept'),
+    'mismatch.ndjson': ('mismatch', 'accept'),
+    'timeout.ndjson': ('timeout', 'accept'),
+    'duplicate-reply-decrement.ndjson': ('duplicate-reply-decrement', 'reject'),
+}
+SOURCE_TRACE_VERDICTS = (
+    ('matching', 'accepted', 18),
+    ('mismatch', 'accepted', 4),
+    ('timeout', 'accepted', 4),
+    ('runtime-matching', 'accepted', 17),
+    ('runtime-mismatch', 'accepted', 7),
+    ('runtime-timeout', 'accepted', 6),
+    ('duplicate-reply-decrement', 'rejected as required', 18),
+    ('runtime-duplicate-reply-decrement', 'rejected as required', 17),
+)
+SOURCE_VERDICT = re.compile(
+    r'^PASS (?P<name>[a-z0-9]+(?:-[a-z0-9]+)*): '
+    r'(?P<disposition>accepted|rejected as required) '
+    r'\((?P<rows>[0-9]+) trace rows, (?P<duration>[0-9]+(?:\.[0-9]+)?)s\)$')
+TRACE_CONTRACT_ERROR_MARKERS = (
+    'Parsing or semantic analysis failed',
+    'Unable to access jarfile',
+    'Exception in thread',
+    'TLC threw',
+    'TLC timed out',
+    'runtime trace producer failed',
+    'Traceback (most recent call last)',
+    'TraceError:',
+)
+TRACE_CONTRACT_MODELS = ('specs/tla/SyncHandshakeV1.tla', 'specs/tla/SyncHandshakeV1Trace.tla')
+TRACE_CONTRACT_CHECKER = 'scripts/verification/verify-sync-handshake-traces.py'
+TRACE_CONTRACT_LOG = 'source-trace-contract.log'
+
+
+def upstream_tree_inventory(upstream):
+    """Hash every file in the pinned upstream tree so no mutation can hide."""
+    return {str(path.relative_to(upstream)): digest(path)
+            for path in sorted(upstream.rglob('*')) if path.is_file()}
+
+
+def tree_inventory_digest(inventory):
+    encoded = json.dumps(inventory, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def verify_upstream_tree(upstream, before):
+    """Fail if any pinned upstream file changed or appeared during execution."""
+    after = upstream_tree_inventory(upstream)
+    changed = sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
+    if changed:
+        raise ValueError('evidence identity changed: pinned upstream tree: ' + ', '.join(changed))
+    return after
+
+
+def source_trace_environment(rust_version):
+    """Pin the offline Rust environment needed by the upstream runtime-trace producer."""
+    if not isinstance(rust_version, str) or not rust_version.strip():
+        raise ValueError('pinned Rust version is missing')
+    environment = rust_environment()
+    environment.update(
+        PATH=str(Path(environment['CARGO_HOME']) / 'bin') + os.pathsep + environment.get('PATH', ''),
+        RUSTUP_TOOLCHAIN=rust_version,
+        CARGO_NET_OFFLINE='true',
+        CARGO_TERM_COLOR='never',
+    )
+    return environment
+
+
+def source_trace_verdicts(transcript):
+    """Strictly parse the default-manifest checker transcript into bound verdict rows."""
+    for marker in TRACE_CONTRACT_ERROR_MARKERS:
+        if marker in transcript:
+            raise ValueError(f'formal trace contract reported a tool/parse/timeout error: {marker}')
+    expected = {name: (disposition, rows) for name, disposition, rows in SOURCE_TRACE_VERDICTS}
+    verdicts = {}
+    order = []
+    for number, line in enumerate(transcript.splitlines(), start=1):
+        stripped = line.lstrip(' \t')
+        if not (stripped == 'PASS' or stripped.startswith(('PASS ', 'PASS\t'))):
+            continue
+        match = SOURCE_VERDICT.fullmatch(line)
+        if match is None:
+            raise ValueError(f'formal trace contract unrecognized PASS line {number}: {line!r}')
+        name = match.group('name')
+        if name in verdicts:
+            raise ValueError(f'formal trace contract verdict for {name} appears twice')
+        if name not in expected:
+            raise ValueError(f'formal trace contract unrecognized verdict name: {name}')
+        disposition, rows = expected[name]
+        observed_disposition = match.group('disposition')
+        observed_rows = int(match.group('rows'))
+        duration = float(match.group('duration'))
+        if not math.isfinite(duration) or duration < 0:
+            raise ValueError(f'formal trace contract invalid duration for {name}')
+        if observed_disposition != disposition:
+            raise ValueError(f'formal trace contract {name} disposition {observed_disposition!r} != {disposition!r}')
+        if observed_rows != rows:
+            raise ValueError(f'formal trace contract {name} trace rows {observed_rows} != {rows}')
+        verdicts[name] = {'name': name, 'disposition': disposition, 'trace_rows': observed_rows,
+                          'duration_seconds': duration}
+        order.append(name)
+    missing = sorted(set(expected) - set(verdicts))
+    if missing:
+        raise ValueError(f'formal trace contract missing verdicts: {missing}')
+    return [verdicts[name] for name in order]
+
+
+def validate_source_trace_result(returncode, stdout, stderr):
+    """Validate one default-manifest checker result and return its bound verdict rows."""
+    if returncode != 0:
+        raise ValueError(f'formal trace contract checker failed ({returncode}); inspect {TRACE_CONTRACT_LOG}')
+    if stderr:
+        raise ValueError(f'formal trace contract checker wrote unexpected stderr; inspect {TRACE_CONTRACT_LOG}')
+    for marker in TRACE_CONTRACT_ERROR_MARKERS:
+        if marker in stdout:
+            raise ValueError(f'formal trace contract reported a tool/parse/timeout error: {marker}')
+    return source_trace_verdicts(stdout)
+
+
+def _stream_text(value):
+    # TimeoutExpired streams can be bytes even when subprocess used text=True.
+    return value.decode('utf-8', errors='replace') if isinstance(value, bytes) else value or ''
+
+
+def run_source_trace_contract(upstream, jar, jar_digest, output, *, rust_version=None, tree_before=None):
+    """Execute the pinned upstream default trace-contract manifest and bind its evidence."""
     if digest(jar) != jar_digest:
         raise ValueError('TLC artifact hash mismatch')
+    if rust_version is None:
+        repository = Path(__file__).resolve().parents[2]
+        pins = json.loads((repository / 'docs/reference/pins.json').read_text(encoding='utf-8'))
+        rust_version = pins['rust']['version']
+    if tree_before is None:
+        tree_before = upstream_tree_inventory(upstream)
+    if TRACE_CONTRACT_CHECKER not in tree_before:
+        raise ValueError(f'pinned upstream trace-contract checker is missing: {TRACE_CONTRACT_CHECKER}')
+    missing_models = [name for name in TRACE_CONTRACT_MODELS if name not in tree_before]
+    if missing_models:
+        raise ValueError(f'pinned upstream trace-contract models are missing: {missing_models}')
+    fixtures = {}
+    for filename, (trace, expect) in SOURCE_TRACE_FIXTURES.items():
+        relative = f'specs/tla/traces/sync-handshake-v1/{filename}'
+        if relative not in tree_before:
+            raise ValueError(f'pinned source trace fixture is missing: {filename}')
+        fixtures[filename] = {'trace': trace, 'expect': expect, 'sha256': tree_before[relative]}
+    checker = upstream / TRACE_CONTRACT_CHECKER
+    command = ['python3', str(checker), '--jar', str(jar), '--verbose']
+    log = output / TRACE_CONTRACT_LOG
+    environment = source_trace_environment(rust_version)
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8',
+                                timeout=300, env=environment)
+    except subprocess.TimeoutExpired as error:
+        partial = _stream_text(error.stdout) + _stream_text(error.stderr)
+        log.write_text(partial + 'TIMEOUT: source trace contract exceeded 300 seconds\n', encoding='utf-8')
+        raise ValueError(f'formal trace contract checker timed out; inspect {TRACE_CONTRACT_LOG}') from error
+    except OSError as error:
+        log.write_text(f'TOOL_FAILURE: {error}\n', encoding='utf-8')
+        raise ValueError(f'formal trace contract checker could not start: {error}') from error
+    log.write_text(result.stdout + result.stderr, encoding='utf-8')
+    verdicts = validate_source_trace_result(result.returncode, result.stdout, result.stderr)
+    if digest(jar) != jar_digest:
+        raise ValueError('evidence identity changed: TLC artifact')
+    verify_upstream_tree(upstream, tree_before)
+    return {
+        'manifest': 'default',
+        'checker_name': TRACE_CONTRACT_CHECKER,
+        'checker_sha256': tree_before[TRACE_CONTRACT_CHECKER],
+        'source_trace_fixtures': fixtures,
+        'model_sha256': {name: tree_before[name] for name in TRACE_CONTRACT_MODELS},
+        'verdicts': verdicts,
+        'log_name': log.name,
+        'log_sha256': digest(log),
+        'upstream_tree_sha256': tree_inventory_digest(tree_before),
+        'tree_unchanged': True,
+    }
+
+
+def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output, jar, *, upstream, jar_digest,
+          rust_version=None):
+    if digest(jar) != jar_digest:
+        raise ValueError('TLC artifact hash mismatch')
+    tree_before = upstream_tree_inventory(upstream)
     traces = upstream / 'specs/tla/traces/sync-handshake-v1'
     matching_source = traces / 'matching.ndjson'
     mismatch_source = traces / 'mismatch.ndjson'
     timeout_source = traces / 'timeout.ndjson'
-    checker = upstream / 'scripts/verification/verify-sync-handshake-traces.py'
+    checker = upstream / TRACE_CONTRACT_CHECKER
     models = [upstream / name for name in ('specs/tla/SyncHandshakeV1.tla', 'specs/tla/SyncHandshakeV1Trace.tla')]
-    dependencies = [matching_source, mismatch_source, timeout_source, checker, *models]
+    dependencies = [*(traces / filename for filename in SOURCE_TRACE_FIXTURES), checker, *models]
     before = {path: digest(path) for path in dependencies}
     matching_scheduler = [json.loads(line) for line in matching_source.read_text(encoding='utf-8').splitlines()]
     rows, bindings, matching_timing = project_matching(matching, matching_scheduler)
@@ -394,6 +579,12 @@ def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output
     java = subprocess.run(['java', '-version'], capture_output=True, text=True, encoding='utf-8', timeout=20)
     if java.returncode:
         raise ValueError('Java version probe failed')
+    verify_upstream_tree(upstream, tree_before)
+    source_contract = run_source_trace_contract(upstream, jar, jar_digest, output,
+                                                rust_version=rust_version, tree_before=tree_before)
+    for row in source_contract['verdicts']:
+        print(f"PASS {row['name']}: {row['disposition']} ({row['trace_rows']} trace rows, {row['duration_seconds']:.3f}s)",
+              flush=True)
     require_unchanged('handshake formal sources', before, {path: digest(path) for path in dependencies})
     return {'complete': True, 'java_version': java.stdout + java.stderr,
             'model_sha256': {str(path.relative_to(upstream)): before[path] for path in models},
@@ -401,6 +592,7 @@ def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output
             'raw_token_mapping': bindings, 'scheduler_sha256': before[matching_source],
             'checker_sha256': before[checker], 'invalid_begin_rejected': True,
             'transcript_sha256': digest(transcript), 'control_prefixes': consumed,
+            'source_trace_contract': source_contract,
             'mismatch': {'positive_sha256': digest(mismatch_positive), 'negative_sha256': digest(mismatch_negative),
                          'scheduler_sha256': before[mismatch_source], 'raw_token_mapping': mismatch_bindings,
                          'consumed_prefix': consumed[mismatch_negative.stem]},
