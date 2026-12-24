@@ -2678,7 +2678,7 @@
     "fortress:specs/tla/FrameAdvantageAggregation.cfg": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "The bounded model checks three remotes and two handles on its first endpoint. Its invariant suite checks fold equivalence, idempotence, empty-set fallback and recommendation threshold. Runtime evidence does not replay the modeled transitions.",
+      "rationale": "The pinned configuration checks three remotes with one two-handle endpoint, advantage -4..4 and recommendation threshold 3; its invariants cover fold equivalence, idempotence, fallback, bounding and positive recommendations. pacing_formal.py executes the unmodified module+config on both pins (26,244 distinct states, 900,877 generated, 0 queued, exit 0) and rejects a fold mutant that includes disconnected endpoints with exit 12 at FoldMatchesMaxSemantic. The runtime adapter projects observed two-remote pacing rows through the pinned fold and checks FoldMatchesMaxSemantic (69 transitions, 70 states). Remains deferred: runtime evidence does not replay the model's own Next relation or its three-remote/partial-handle states; the model abstracts windows to averages and omits cooldown.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#scoped-pacing-and-network-statistics-audit",
         "reviewer": "Codex",
@@ -2689,7 +2689,7 @@
     "fortress:specs/tla/FrameAdvantageAggregation.tla": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "The model abstracts per-endpoint averages, models per-handle disconnection, and omits recommendation cooldown. Signed-max and final-departure witnesses exercise production Godot separately. Port model refinement remains open.",
+      "rationale": "The model abstracts per-endpoint averages, allows subsets of a multi-handle endpoint's handles to disconnect and omits recommendation cooldown. pacing_formal.py now runs the pinned module+config positive (26,244 distinct states, 0 queued, exit 0) and rejects a fold mutant that includes disconnected endpoints with exit 12 at FoldMatchesMaxSemantic; PacingObservedTrace.tla instances the pinned fold for a real five-player/two-remote Godot trace (69 transitions, 70 states) with retirement, floor and cooldown controls. Remains deferred: runtime projection checks the fold and FoldMatchesMaxSemantic but not the model's SetAverage/SetConnectedCount/RecommendWait transitions, partial-handle disconnection, or the full three-remote state graph; the adapter uses NULL_REC=0 outside the configured 3..16 recommendation range.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#scoped-pacing-and-network-statistics-audit",
         "reviewer": "Codex",
