@@ -6,6 +6,7 @@ from pathlib import Path
 import math
 import os
 import re
+import signal
 import subprocess
 import sys
 
@@ -468,6 +469,34 @@ def _stream_text(value):
     return value.decode('utf-8', errors='replace') if isinstance(value, bytes) else value or ''
 
 
+def _run_trace_contract_checker(command, environment, log, timeout=300):
+    """Run the checker in a new process group and remove the whole group on timeout."""
+    try:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, encoding='utf-8', env=environment, start_new_session=True)
+    except OSError as error:
+        log.write_text(f'TOOL_FAILURE: {error}\n', encoding='utf-8')
+        raise ValueError(f'formal trace contract checker could not start: {error}') from error
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        if process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                process.kill()
+        try:
+            remaining_output, remaining_error = process.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            remaining_output, remaining_error = process.communicate()
+        partial = (_stream_text(error.stdout) + _stream_text(error.stderr)
+                   + _stream_text(remaining_output) + _stream_text(remaining_error))
+        log.write_text(partial + 'TIMEOUT: source trace contract exceeded 300 seconds\n', encoding='utf-8')
+        raise ValueError(f'formal trace contract checker timed out; inspect {TRACE_CONTRACT_LOG}') from error
+    return process.returncode, stdout or '', stderr or ''
+
+
 def run_source_trace_contract(upstream, jar, jar_digest, output, *, rust_version=None, tree_before=None):
     """Execute the pinned upstream default trace-contract manifest and bind its evidence."""
     if digest(jar) != jar_digest:
@@ -493,18 +522,9 @@ def run_source_trace_contract(upstream, jar, jar_digest, output, *, rust_version
     command = ['python3', str(checker), '--jar', str(jar), '--verbose']
     log = output / TRACE_CONTRACT_LOG
     environment = source_trace_environment(rust_version)
-    try:
-        result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8',
-                                timeout=300, env=environment)
-    except subprocess.TimeoutExpired as error:
-        partial = _stream_text(error.stdout) + _stream_text(error.stderr)
-        log.write_text(partial + 'TIMEOUT: source trace contract exceeded 300 seconds\n', encoding='utf-8')
-        raise ValueError(f'formal trace contract checker timed out; inspect {TRACE_CONTRACT_LOG}') from error
-    except OSError as error:
-        log.write_text(f'TOOL_FAILURE: {error}\n', encoding='utf-8')
-        raise ValueError(f'formal trace contract checker could not start: {error}') from error
-    log.write_text(result.stdout + result.stderr, encoding='utf-8')
-    verdicts = validate_source_trace_result(result.returncode, result.stdout, result.stderr)
+    returncode, stdout, stderr = _run_trace_contract_checker(command, environment, log)
+    log.write_text(stdout + stderr, encoding='utf-8')
+    verdicts = validate_source_trace_result(returncode, stdout, stderr)
     if digest(jar) != jar_digest:
         raise ValueError('evidence identity changed: TLC artifact')
     verify_upstream_tree(upstream, tree_before)

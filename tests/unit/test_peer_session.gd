@@ -1183,6 +1183,7 @@ func _soak_drain_observations(
 			for slot: int in range(mesh.peers.size()):
 				var input: Types.InputResult = row.read(slot)
 				if input.code != Types.Code.OK or input.status != Queue.Status.CONFIRMED:
+					context.equal(input.code, Types.Code.OK, "confirmed input read peer=%d frame=%d slot=%d" % [index, next_frame, slot])
 					context.equal(input.status, Queue.Status.CONFIRMED, "confirmed input status peer=%d frame=%d slot=%d" % [index, next_frame, slot])
 					return false
 				actual.append_array(input.bytes)

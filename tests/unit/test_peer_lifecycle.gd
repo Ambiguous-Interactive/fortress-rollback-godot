@@ -984,6 +984,7 @@ class MixedLinkNet:
 				"held": [],
 				"retransmit_until": -1,
 				"clean": healed,
+				"last_reliable_delivery_at": -1,
 				"last_delivered_seq": -1,
 				"sent": 0,
 				"delivered": 0,
@@ -999,6 +1000,8 @@ class MixedLinkNet:
 
 	func _schedule(link: Dictionary, bytes: PackedByteArray, deliver_at: int, tag: String) -> void:
 		seq += 1
+		if bool(link.reliable):
+			link.last_reliable_delivery_at = maxi(int(link.last_reliable_delivery_at), deliver_at)
 		inflight.append({ "deliver_at": deliver_at, "seq": seq, "from": int(link.from), "to": int(link.to), "key": str(link.key), "class": tag, "bytes": bytes.duplicate() })
 		if inflight.size() > int(stats.max_inflight):
 			stats.max_inflight = inflight.size()
@@ -1050,7 +1053,8 @@ class MixedLinkNet:
 			link.held.append(bytes.duplicate())
 			return
 		if link.clean:
-			_schedule(link, bytes, now, "clean")
+			var clean_at: int = maxi(now, int(link.last_reliable_delivery_at)) if bool(link.reliable) else now
+			_schedule(link, bytes, clean_at, "clean")
 			return
 		if link.reliable:
 			# Mirror the pinned schedule's reliable class (drop_rate 1.0 with a

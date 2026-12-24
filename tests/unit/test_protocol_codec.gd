@@ -512,21 +512,79 @@ func _arbitrary_bytes(context: RefCounted) -> void:
 	var mismatch: Types.Result = Codec.decode(_fixtures().packets["8"].hex_decode(), identity_limits)
 	context.equal(mismatch.code, Types.Code.IDENTITY_MISMATCH, "identity mismatch stays a typed rejection")
 	context.equal(mismatch.message == null, true, "identity mismatch owns no message")
-	var endpoint: Endpoint = _running_endpoint(context)
-	if endpoint == null:
+	var endpoint_fixture: RefCounted = EndpointFixture.new()
+	var endpoint_sink: RefCounted = EndpointFixture.Sink.new()
+	var endpoint: Endpoint = Endpoint.new()
+	var handshake: HandshakeTypes.Options = HandshakeTypes.Options.new()
+	handshake.roundtrips = 1
+	var configured: int = endpoint.configure(
+		endpoint_fixture._local(),
+		endpoint_fixture._id(2),
+		handshake,
+		EndpointTypes.Options.new(),
+		endpoint_sink.accept,
+		LifecycleTypes.Options.new(),
+	)
+	context.equal(configured, EndpointTypes.Code.OK, "arbitrary-byte endpoint configures")
+	if configured != EndpointTypes.Code.OK:
 		return
+	context.equal(endpoint.begin(0, endpoint_fixture._id(1, 16)), EndpointTypes.Code.OK, "arbitrary-byte endpoint begins")
 	endpoint.drain_outbox()
+	var sync_reply: Types.Message = endpoint_fixture._local(2)
+	sync_reply.kind = Types.Kind.SYNC_REPLY
+	sync_reply.token = endpoint_fixture._id(1, 16)
+	context.equal(endpoint.receive(endpoint_fixture._encode(sync_reply), endpoint_fixture._id(2), 1), EndpointTypes.Code.OK, "arbitrary-byte endpoint syncs")
 	endpoint.drain_events()
 	endpoint.drain_transitions()
+	endpoint.drain_outbox()
 	context.equal(endpoint.status().get("state", ""), "running", "arbitrary-byte endpoint is running")
 	var before: String = JSON.stringify(endpoint.status(), "", true)
 	for sample: PackedByteArray in endpoint_samples:
-		context.equal(endpoint.receive(sample, _id(2), 2), EndpointTypes.Code.INVALID_PACKET, "endpoint rejects malformed sample")
+		context.equal(endpoint.receive(sample, endpoint_fixture._id(2), 2), EndpointTypes.Code.INVALID_PACKET, "endpoint rejects malformed sample")
 		context.equal(JSON.stringify(endpoint.status(), "", true), before, "rejected sample leaves endpoint status unchanged")
 		context.equal(endpoint.drain_outbox().is_empty(), true, "rejected sample queues no output")
 		context.equal(endpoint.drain_events().is_empty(), true, "rejected sample publishes no event")
 		context.equal(endpoint.drain_transitions().is_empty(), true, "rejected sample records no transition")
 	context.equal(endpoint_samples.size() > 0, true, "endpoint rejection samples exercised")
+	var admission_limits: Types.Limits = Types.Limits.new()
+	admission_limits.max_packet_bytes = 512
+	admission_limits.player_count = 2
+	admission_limits.input_width = 1
+	var wrong_players: Types.Message = endpoint_fixture._input(0, PackedByteArray([7]), -1, PackedByteArray([0]))
+	var wrong_connection: Types.Message = endpoint_fixture._input(0, PackedByteArray([7]))
+	wrong_connection.connection_id = endpoint_fixture._id(99)
+	var unsupported_status: Types.Message = endpoint_fixture._input(0, PackedByteArray([7]))
+	unsupported_status.statuses[0].disconnected = true
+	var admission_samples: Array[Dictionary] = [
+		{ "label": "wrong players", "message": wrong_players, "code": EndpointTypes.Code.INVALID_PACKET },
+		{ "label": "wrong connection", "message": wrong_connection, "code": EndpointTypes.Code.WRONG_CONNECTION },
+		{ "label": "unsupported status", "message": unsupported_status, "code": EndpointTypes.Code.UNSUPPORTED_KIND },
+	]
+	var admission_time: int = 2
+	for row: Dictionary in admission_samples:
+		var sample_packet: PackedByteArray = endpoint_fixture._encode(row.message)
+		context.equal(Codec.decode(sample_packet, admission_limits).code, Types.Code.OK, "decoded INPUT admission sample: " + str(row.label))
+		var admission_before: String = JSON.stringify(endpoint.status(), "", true)
+		context.equal(endpoint.receive(sample_packet, endpoint_fixture._id(2), admission_time), int(row.code), "decoded INPUT admission refused: " + str(row.label))
+		context.equal(JSON.stringify(endpoint.status(), "", true), admission_before, "decoded INPUT refusal leaves state unchanged: " + str(row.label))
+		context.equal(endpoint.drain_outbox().is_empty(), true, "decoded INPUT refusal queues no output: " + str(row.label))
+		context.equal(endpoint.drain_events().is_empty(), true, "decoded INPUT refusal publishes no event: " + str(row.label))
+		context.equal(endpoint.drain_transitions().is_empty(), true, "decoded INPUT refusal records no transition: " + str(row.label))
+		admission_time += 1
+	var accepted_input: PackedByteArray = endpoint_fixture._encode(endpoint_fixture._input(0, PackedByteArray([7])))
+	context.equal(Codec.decode(accepted_input, admission_limits).code, Types.Code.OK, "decoded accepted INPUT sample")
+	context.equal(endpoint.receive(accepted_input, endpoint_fixture._id(2), admission_time), EndpointTypes.Code.OK, "valid decoded INPUT admitted")
+	endpoint.drain_outbox()
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	var conflict_before: String = JSON.stringify(endpoint.status(), "", true)
+	var conflict_input: PackedByteArray = endpoint_fixture._encode(endpoint_fixture._input(0, PackedByteArray([8])))
+	context.equal(Codec.decode(conflict_input, admission_limits).code, Types.Code.OK, "decoded conflicting INPUT sample")
+	context.equal(endpoint.receive(conflict_input, endpoint_fixture._id(2), admission_time + 1), EndpointTypes.Code.CONFLICT, "decoded conflicting INPUT refused")
+	context.equal(JSON.stringify(endpoint.status(), "", true), conflict_before, "conflicting INPUT refusal leaves state unchanged")
+	context.equal(endpoint.drain_outbox().is_empty(), true, "conflicting INPUT refusal queues no output")
+	context.equal(endpoint.drain_events().is_empty(), true, "conflicting INPUT refusal publishes no event")
+	context.equal(endpoint.drain_transitions().is_empty(), true, "conflicting INPUT refusal records no transition")
 
 
 func _assert_canonical_packet(context: RefCounted, packet: PackedByteArray) -> void:
