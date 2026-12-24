@@ -3793,8 +3793,12 @@ Formal models and configurations (`specs/tla`):
   `rollback_formal.py`; `formal_controls.py` executes the registered
   handler-disabled, basis-blind, immediate-minimum and provisional-count
   controls with positive companions. `SyncHandshakeV1Fair` and
-  `SyncHandshakeV1Mismatch` remain deferred because fair liveness is
-  upstream-only, and the trace-contract README is excluded documentation.
+  `SyncHandshakeV1Mismatch` remain deferred as full fair-liveness refinements,
+  but their pinned configurations now execute: `SyncHandshakeV1Fair.cfg` is
+  the handlers-disabled positive companion and `formal_controls.py` verifies
+  `SyncHandshakeV1Mismatch.cfg` against `SyncHandshakeV1.tla` over a non-empty
+  complete graph (session 808 below). The trace-contract README is excluded
+  documentation.
   `SpectatorSession.tla` and `.cfg` run through
   `spectator_model.py`/`spectator_launch.py` with an unsafe advance mutant. The
   session-803 queue projection adds the idempotent refreeze row and
@@ -3821,8 +3825,10 @@ Formal models and configurations (`specs/tla`):
   by `docs/supported.md` and #48; Godot fails closed on missing quorum),
   `NPeerReactivation`/`NPeerServeFreezeConvergence` (7 files: hot join #50),
   `SpectatorFailover`/`SpectatorReactivationEpoch` (6 files: multi-host
-  failover #49) and the fair handshake companion modules stay `deferred`;
-  their obligations are explicit limits rather than passing port gates.
+  failover #49) and the fair handshake companion wrapper modules stay
+  `deferred` for a full refinement; their registered configurations and bounded
+  runtime witness are in session 808 below, and their remaining obligations are
+  explicit limits rather than passing port gates.
   `specs/tla/README.md` and the trace-contract README are documentation-only
   and excluded; per-model decisions remain in the ledger.
 
@@ -3925,7 +3931,7 @@ trace checks and specific expected counterexamples. [Verification manifest](http
 
 | Assets | Reusable contract and remaining qualification |
 | --- | --- |
-| `SyncHandshakeV1` configs and traces | The [Godot bounded projection](../oracle-handshake.md#bounded-model-projection) covers matching, sticky mismatch and timeout transitions plus duplicate-reply and event-counter reject controls. Fair liveness remains upstream-only; keep the handler-disabled, basis-blind, immediate-minimum and provisional-count controls as counterexamples. |
+| `SyncHandshakeV1` configs and traces | The [Godot bounded projection](../oracle-handshake.md#bounded-model-projection) covers matching, sticky mismatch and timeout transitions plus duplicate-reply and event-counter reject controls. The [fair-delivery runtime witness](../oracle-handshake.md#fair-delivery-runtime-witness) pins bounded retry/loss completion and sticky oriented mismatch. `formal_controls.py` executes the handler-disabled, basis-blind, immediate-minimum and provisional-count controls with positive companions and verifies `SyncHandshakeV1Mismatch.cfg` over 4,320 distinct states (8,508 generated, zero queued). A fair-liveness refinement of the Godot implementation, transport fairness and release coverage remain deferred. |
 | `InputQueue`, `Rollback` | The [oracle](../oracle.md) projects shipped queue and rollback state into the pinned models, including the bounded retained-cut freeze repeat, idempotent refreeze and stale-value/refreeze/confirmed-value controls (`queue_formal.py`). Request ownership, freeze cuts missing from the ring, production correction-marker side effects and other conditions outside those projections still need their own matches. |
 | `Concurrency` and the Loom crate | Rust `GameStateCell`, `SavedStates` and telemetry run under the Rust lock and thread scheduler. Godot's contract relies on single-owner request processing, coherent saved bytes and metadata, exact frame tags on ring reuse and owned diagnostics across drains. [Session ADR](../contracts.md), [Loom suites](https://github.com/wallstop/fortress-rollback/tree/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/loom-tests/tests). |
 | Solver verification and Kani | Solver classifications are part of source provenance. The Z3 runner uses handwritten relations and witnesses with no code-linked entries at this pin. Kani invokes bounded Rust harnesses, including frame arithmetic, index safety, protocol event transitions and decode bounds. Those outcomes require port-specific proofs or executable cases for supported paths. [Z3 classifications](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/docs/specs/verification-manifest.toml#L174-L251), [Kani entry points](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/scripts/verification/verify-kani.sh). |
@@ -3935,7 +3941,11 @@ Four registered TLA+ controls are preserved with their named expected
 outcomes. `scripts/oracle/formal_controls.py` executes every row and requires
 that exact counterexample, with a positive companion on the same module
 proving the state graph is still exhaustible. A control that stops failing is a
-gate error, not a pass. [Controls gate](../oracle.md#registered-upstream-controls).
+gate error, not a pass. The launcher also verifies the registered positive
+`SyncHandshakeV1Mismatch.cfg` fair-delivery model against `SyncHandshakeV1.tla`;
+it must complete cleanly over a non-empty graph and its verdict, state count and
+config, module and transcript digests are recorded under `positive_models` in
+the receipt. [Controls gate](../oracle.md#registered-upstream-controls).
 
 | Archived configuration | Expected counterexample |
 | --- | --- |
@@ -4073,8 +4083,10 @@ runtime behavior:
   are `runtime-matching` 17, `runtime-mismatch` 7, `runtime-timeout` 6 and
   `runtime-duplicate-reply-decrement` rejected 17 rows.
   `test_handshake_trace_contract.py` pins 10 focused parser/invocation/pre-build/
-  tree-mutation test methods. Fair-liveness companions and whole-protocol
-  refinement remain deferred or divergent.
+  tree-mutation test methods. Fair-liveness refinement of the port and
+  whole-protocol refinement remain deferred or divergent; session 808 below
+  executes the positive mismatch model and bounded runtime witness without
+  claiming that refinement.
 - **Bounded long-run soak.** `test_peer_session.gd::bounded_soak` runs a real
   two-peer encoded mesh for 2048 fixed-time frames (16 full 128-row queue
   wraps), crosses four 32-tick silence windows with bounded recovery, applies
@@ -4120,6 +4132,38 @@ runtime behavior:
   assertions per repetition on both pins; an endpoint received-history trim
   `+64` mutant fails nine bounds assertions. Exact upstream corpus schedules
   and trace hashes remain unclaimed.
+
+## Session 808 formal evidence
+
+Session 808 adds execution evidence without changing production runtime
+behavior:
+
+- **Positive fair-delivery mismatch model.** `scripts/oracle/formal_controls.py`
+  now also runs pinned `specs/tla/SyncHandshakeV1Mismatch.cfg` against
+  `specs/tla/SyncHandshakeV1.tla` with the verified TLC jar in its own output
+  and metadir directory. It completed cleanly with exit 0, 8,508 states
+  generated, 4,320 distinct states and zero queued states. The receipt's
+  `positive_models` row records the `verified` verdict, exit code, distinct
+  state count and config, module and transcript digests. The reviewed parity
+  ledger digests cover the new config and module, and mutated, missing,
+  parse, tool, timeout, violation and zero-state outcomes fail closed before or
+  without a passing result. The four registered negative controls and their
+  positive companions keep their behavior.
+- **Fair-delivery runtime witness.** `test_peer_session.gd::handshake_fair_delivery`
+  drives two real encoded Godot peers with fixed injected time and a bounded
+  deterministic transport that drops, duplicates, reorders and retries traffic.
+  Matching peers reach `running` within the tick and retry bounds. Mismatched
+  fps 60/61 peers never reach `running`; each publishes one oriented
+  `incompatible` event, retains sanitized failure diagnostics, and keeps
+  refusing late packets and polls after termination. The case passed 203
+  assertions per repetition in two runs on Godot 4.3 and 4.7.2 at seed 1701.
+  `scripts/reference/ownership_probes.py` includes the case in suite inventory.
+
+Remaining limits: `SyncHandshakeV1Fair` and `SyncHandshakeV1Mismatch` stay
+`deferred` for a fair-liveness refinement of the Godot implementation; the
+runtime witness covers one bounded deterministic schedule and does not claim
+arbitrary transport fairness, whole-protocol safety or release coverage.
+Issue #20 and #13 remain open and no coverage receipt is claimed here.
 
 ## Session 808 verification evidence
 

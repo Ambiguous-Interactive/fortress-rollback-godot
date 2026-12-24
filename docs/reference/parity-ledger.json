@@ -3028,10 +3028,10 @@
     "fortress:specs/tla/SyncHandshakeV1Fair.cfg": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "This positive companion requires both peers to synchronize under fair delivery. The Godot matching, mismatch and timeout traces are finite and do not establish that temporal property.",
+      "rationale": "This positive companion requires both peers to synchronize under fair delivery. formal_controls.py executes it against SyncHandshakeV1.tla as the handlers-disabled control's positive companion (46,224 distinct states, zero queued). The bounded Godot traces and runtime witness do not establish a fair-liveness refinement of the port, so source fair liveness stays deferred.",
       "review": {
-        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
-        "reviewer": "Codex",
+        "evidence": "docs/reference/INVENTORY.md#session-808-formal-evidence",
+        "reviewer": "OpenCode",
         "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
       },
       "status": "deferred"
@@ -3039,9 +3039,9 @@
     "fortress:specs/tla/SyncHandshakeV1Fair.tla": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Upstream fair-delivery companion module proving both matching peers eventually synchronize. The Godot port projects matching/mismatch/timeout traces through handshake_formal.py and tests recorder/timing cases, but has not bound a fair-liveness refinement or complete source differential; source fair liveness stays deferred with SyncHandshakeV1Fair.cfg.",
+      "rationale": "Upstream fair-delivery companion wrapper module proving both matching peers eventually synchronize. SyncHandshakeV1Fair.cfg executes as the handlers-disabled positive companion in formal_controls.py, while the bounded Godot traces and runtime witness do not bind a fair-liveness refinement or complete source differential; source fair liveness stays deferred.",
       "review": {
-        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "evidence": "docs/reference/INVENTORY.md#session-808-formal-evidence",
         "reviewer": "OpenCode",
         "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
       },
@@ -3050,10 +3050,10 @@
     "fortress:specs/tla/SyncHandshakeV1Mismatch.cfg": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "This positive companion requires both peers to reach sticky oriented incompatibility under fair delivery. The Godot mismatch projection covers the oriented sticky path but does not exercise this fair-liveness companion temporal property.",
+      "rationale": "This positive companion requires both peers to reach sticky oriented incompatibility under fair delivery. formal_controls.py executes SyncHandshakeV1Mismatch.cfg against SyncHandshakeV1.tla: TLC exited 0 with 8,508 generated states, 4,320 distinct states and zero queued. test_peer_session.gd::handshake_fair_delivery adds a bounded runtime drop/duplicate/reorder/retry witness with oriented sticky mismatch; a fair-liveness refinement of the Godot implementation and release coverage remain deferred.",
       "review": {
-        "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
-        "reviewer": "Codex",
+        "evidence": "docs/reference/INVENTORY.md#session-808-formal-evidence",
+        "reviewer": "OpenCode",
         "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
       },
       "status": "deferred"
@@ -3061,9 +3061,9 @@
     "fortress:specs/tla/SyncHandshakeV1Mismatch.tla": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Upstream fair-delivery mismatch companion proving both peers reach sticky oriented incompatibility. Godot pins oriented mismatch fields and sticky refusal in test_peer_session.gd::request_mismatch/reply_mismatch and the source differential, but a complete fair-liveness model refinement remains deferred with SyncHandshakeV1Mismatch.cfg.",
+      "rationale": "Upstream fair-delivery mismatch companion wrapper proving both peers reach sticky oriented incompatibility. SyncHandshakeV1Mismatch.cfg executes in formal_controls.py over a clean non-empty graph, and test_peer_session.gd::handshake_fair_delivery plus request_mismatch/reply_mismatch pin oriented mismatch and sticky refusal at runtime; a complete fair-liveness model refinement remains deferred.",
       "review": {
-        "evidence": "docs/reference/INVENTORY.md#scoped-formal-and-simulation-infrastructure-audit",
+        "evidence": "docs/reference/INVENTORY.md#session-808-formal-evidence",
         "reviewer": "OpenCode",
         "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
       },
