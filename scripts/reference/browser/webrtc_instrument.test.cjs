@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 const { pauseElapsed, registerOnlineInit, collectDiagnostics, measured } = require('./online.cjs');
 const { runAsymmetric } = require('./webrtc_asymmetric.cjs');
-const { instrumentWideMesh } = require('./online_wide_mesh.cjs');
+const { instrumentWideMesh, runWideMeshForTest, WIDE_MESH_RECOVERY } = require('./online_wide_mesh.cjs');
 const { interruptIce } = require('./webrtc_ice.cjs');
 const { capturePhysicalFailure, createPhysicalReceipt, runPhysical } = require('./webrtc_physical.cjs');
 
@@ -1790,4 +1790,74 @@ test('wide mesh keeps first activations and orders the fault even at equal clock
     ],
     fault: { local_slot: 2, remote_slot: 3, action: 'close', page_us: 1000, order: 2, channel: { id: 1, state: 'open' } },
   });
+});
+
+// Value: protects=the post-release direct restoration wait and room deadline; fails_when=the wait
+// omits recovery attempts, retry gaps or restore grace, or the wrapper stops using the room deadline;
+// why_new=Nightly 51499928931 held replacement signaling past the first 30 s SDK attempt and the old
+// 30 s post-release wait expired while slot 6 was still on relay; seam=live wide-mesh wait budget
+test('wide mesh post-release wait covers every large-room recovery attempt', async () => {
+  const cases = [
+    { pages: 8, minimum: 3 * (30000 + 500) + 1000, expected: WIDE_MESH_RECOVERY.release_wait_ms },
+    { pages: 4, minimum: 30000, expected: WIDE_MESH_RECOVERY.four_seat_wait_ms },
+  ];
+  for (const { pages: count, minimum, expected } of cases) {
+    const sentinel = new Error('captured final wide-mesh wait');
+    let capturedTimeout = null;
+    const pages = Array.from({ length: count }, (_, index) => ({
+      index,
+      keyboard: { down() {}, up() {} },
+      async evaluate(operation) {
+        const source = operation.toString();
+        if (source.includes('selected peer must still be predicting')) {
+          return { index: 0, missing: 2, predicted: 4, wire: '', confirmed: 2, restores: 0 };
+        }
+        if (source.includes('window.fortressWideMesh.sample()')) {
+          return {
+            slot: index, uuid: `player-${index}`, confirmed: 10, frame: 10,
+            mesh_observation: { relay_peers: [], predicted_inputs: {} },
+          };
+        }
+        if (source.includes('window.fortressOnline.room')) return 'room';
+        if (source.includes('window.fortressOnline.slot')) return index;
+        return undefined;
+      },
+    }));
+    const wait = (page, expression, timeout) => {
+      const source = expression.toString();
+      if (source.includes('expected.count - 1') && source.includes('mesh_observation.relay_peers.length === 0')
+          && source.includes('expected.confirmed')) {
+        capturedTimeout = timeout;
+        return Promise.reject(sentinel);
+      }
+      return Promise.resolve(true);
+    };
+    await assert.rejects(runWideMeshForTest({
+      pages, socketEndpoint: 'ws://127.0.0.1:1/v3/ws', command: async () => {},
+      wait, resourceCounts: () => ({}), silent: false, receiver: 0, exactRepair: false,
+    }), error => error === sentinel);
+    assert.equal(capturedTimeout, expected);
+    assert.ok(capturedTimeout >= minimum,
+      'post-release wait covers the replacement attempts, retry gaps and restore grace');
+  }
+  const modulePath = require.resolve('./online_wide_mesh.cjs');
+  const watchdogPath = require.resolve('./webrtc_watchdog.cjs');
+  const cachedModule = require.cache[modulePath];
+  const cachedWatchdog = require.cache[watchdogPath];
+  const deadline = new Error('captured bounded room deadline');
+  let captured = null;
+  require.cache[watchdogPath] = { id: watchdogPath, filename: watchdogPath, loaded: true, exports: {
+    boundedRoom(operation, timeout, label) { captured = { timeout, label }; return Promise.reject(deadline); },
+  } };
+  delete require.cache[modulePath];
+  try {
+    const wrapped = require('./online_wide_mesh.cjs');
+    await assert.rejects(wrapped.runWideMesh({}), error => error === deadline);
+    assert.equal(captured.timeout, wrapped.WIDE_MESH_RECOVERY.room_timeout_ms);
+    assert.ok(captured.timeout >= wrapped.WIDE_MESH_RECOVERY.release_wait_ms + 60000,
+      'absolute room deadline covers the large-room recovery wait plus setup headroom');
+  } finally {
+    require.cache[modulePath] = cachedModule;
+    require.cache[watchdogPath] = cachedWatchdog;
+  }
 });
