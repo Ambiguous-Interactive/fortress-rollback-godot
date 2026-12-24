@@ -201,6 +201,33 @@ class SourceTraceInvocationTests(unittest.TestCase):
             self.assertTrue(evidence['tree_unchanged'])
             self.assertEqual(len(evidence['upstream_tree_sha256']), 64)
 
+    def test_relative_upstream_and_jar_paths_resolve_before_invocation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            upstream, jar, jar_digest = build_upstream(root)
+            output = root / 'output'
+            output.mkdir()
+            transcript = manifest_transcript()
+            run_split, calls = self.scripted([(0, '', ''), (0, transcript, '')])
+            original = os.getcwd()
+            os.chdir(root)
+            try:
+                with patch.object(formal.owned_process, 'run_split', side_effect=run_split):
+                    formal.run_source_trace_contract(
+                        Path('upstream'), Path('tlc2tools.jar'), jar_digest, output,
+                        rust_version='1.99.1', offline=True)
+            finally:
+                os.chdir(original)
+            self.assertEqual(len(calls), 2)
+            build_call, checker_call = calls
+            absolute_upstream = upstream.resolve()
+            self.assertEqual(build_call['cwd'], absolute_upstream)
+            self.assertEqual(checker_call['cwd'], absolute_upstream)
+            self.assertIn(str((absolute_upstream / 'Cargo.toml').resolve()), build_call['command'])
+            self.assertEqual(checker_call['command'], [
+                'python3', str((absolute_upstream / formal.TRACE_CONTRACT_CHECKER).resolve()),
+                '--jar', str(jar.resolve()), '--verbose'])
+
     def test_online_contract_clears_offline_override_and_prebuild_failure_fails_closed(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

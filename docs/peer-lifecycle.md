@@ -132,8 +132,8 @@ windows, mild deterministic loss/duplication/reordering, independent
 original-input canonical checkpoints, pre-drain high-water assertions for
 pending, receive, checksum, during-gameplay snapshot slots/payloads, plan,
 event, transition, outbox and in-flight storage, and a bounded pressure phase
-that reaches configured caps and checks their documented refusal or fatal
-overflow. The
+with distinguishable entries that reaches configured caps and checks exact
+queued-entry preservation on refusal or fatal overflow. The
 [`mixed_transport_mesh`](../tests/unit/test_peer_lifecycle.gd)
 case runs a four-peer mesh with distinct directed reliable-delay and
 unreliable-loss links, changing inputs through Hold/Block/Heal windows,

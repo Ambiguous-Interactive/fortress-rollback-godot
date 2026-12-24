@@ -1162,20 +1162,29 @@ func _soak_pressure(context: RefCounted, fixture: RefCounted) -> void:
 	var outbox_packets: Array[Dictionary] = fixture._drain(outbox_mesh)
 	var quality: T.Message = Codec.decode(outbox_packets[0].bytes, limits).message
 	quality.kind = T.Kind.QUALITY_REPORT
-	quality.token.resize(16)
-	var quality_bytes: PackedByteArray = Codec.encode(quality, limits).bytes
 	var outbox_peer: RefCounted = outbox_mesh.peers[0]
+	var outbox_endpoint: RefCounted = outbox_peer._endpoint(0)
 	outbox_peer.drain_outbox()
 	outbox_peer.drain_events()
 	outbox_peer.drain_transitions()
+	var expected_outbox: Array[PackedByteArray] = []
 	for count: int in range(4):
+		quality.token = _id(count + 1, 16)
+		var quality_bytes: PackedByteArray = Codec.encode(quality, limits).bytes
 		context.equal(outbox_peer.receive(quality_bytes, fixture._id(1), 1), I.Code.OK, "outbox pressure fills reply %d" % count)
+		expected_outbox.append(outbox_endpoint._outbox[-1].duplicate())
 		outbox_peer.drain_events()
 		outbox_peer.drain_transitions()
+	context.equal(expected_outbox[0] != expected_outbox[1], true, "outbox pressure entries are distinguishable")
 	var outbox_before: Array = _status_snapshot(outbox_peer)
-	context.equal(outbox_peer.receive(quality_bytes, fixture._id(1), 1), I.Code.BACKPRESSURE, "fifth outbox reply hits configured cap")
+	quality.token = _id(5, 16)
+	var fifth_quality: PackedByteArray = Codec.encode(quality, limits).bytes
+	context.equal(outbox_peer.receive(fifth_quality, fixture._id(1), 1), I.Code.BACKPRESSURE, "fifth outbox reply hits configured cap")
 	context.equal(_status_snapshot(outbox_peer), outbox_before, "outbox cap refusal preserves peer state")
-	context.equal(outbox_peer.drain_outbox().size(), 4, "outbox cap retains exactly four owned packets")
+	var retained_outbox: Array[PackedByteArray] = outbox_endpoint.drain_outbox()
+	context.equal(retained_outbox.size(), 4, "outbox cap retains exactly four owned packets")
+	for count: int in range(4):
+		context.bytes_equal(retained_outbox[count], expected_outbox[count], count, "outbox cap refusal preserves queued reply order")
 	var transition_caps: I.Options = I.Options.new()
 	transition_caps.max_outbox = 64
 	transition_caps.max_events = 64
@@ -1186,19 +1195,34 @@ func _soak_pressure(context: RefCounted, fixture: RefCounted) -> void:
 	var ack: T.Message = Codec.decode(transition_packets[0].bytes, limits).message
 	ack.kind = T.Kind.INPUT_ACK
 	ack.token.resize(16)
-	var ack_bytes: PackedByteArray = Codec.encode(ack, limits).bytes
 	var transition_peer: RefCounted = transition_mesh.peers[0]
-	transition_peer.drain_outbox()
-	transition_peer.drain_events()
-	transition_peer.drain_transitions()
+	var transition_endpoint: RefCounted = transition_peer._endpoint(0)
+	for frame: int in range(5):
+		transition_mesh.now = 10 + frame
+		context.equal(transition_peer.step(transition_mesh.now, fixture._inputs(transition_mesh, 0)).code, Types.Code.OK, "transition pressure queues local frame %d" % frame)
+		transition_peer.drain_outbox()
+		transition_peer.drain_events()
+		transition_peer.drain_transitions()
+	var expected_transitions: Array[Dictionary] = []
+	var transition_time: int = 100
 	for count: int in range(4):
-		context.equal(transition_peer.receive(ack_bytes, fixture._id(1), 1), I.Code.OK, "transition pressure fills receipt %d" % count)
+		ack.ack_frame = count
+		var ack_bytes: PackedByteArray = Codec.encode(ack, limits).bytes
+		context.equal(transition_peer.receive(ack_bytes, fixture._id(1), transition_time), I.Code.OK, "transition pressure fills receipt %d" % count)
+		expected_transitions.append(transition_endpoint._transitions[-1].duplicate(true))
 		transition_peer.drain_events()
 		transition_peer.drain_outbox()
+		transition_time += 1
+	context.equal(expected_transitions[0] != expected_transitions[1], true, "transition pressure entries are distinguishable")
 	var transition_before: Array = _status_snapshot(transition_peer)
-	context.equal(transition_peer.receive(ack_bytes, fixture._id(1), 1), I.Code.BACKPRESSURE, "fifth transition receipt hits configured cap")
+	ack.ack_frame = 4
+	var fifth_ack: PackedByteArray = Codec.encode(ack, limits).bytes
+	context.equal(transition_peer.receive(fifth_ack, fixture._id(1), transition_time), I.Code.BACKPRESSURE, "fifth transition receipt hits configured cap")
 	context.equal(_status_snapshot(transition_peer), transition_before, "transition cap refusal preserves peer state")
-	context.equal(transition_peer.drain_transitions().size(), 4, "transition cap retains exactly four owned transitions")
+	var retained_transitions: Array[Dictionary] = transition_endpoint.drain_transitions()
+	context.equal(retained_transitions.size(), 4, "transition cap retains exactly four owned transitions")
+	for count: int in range(4):
+		context.equal(retained_transitions[count], expected_transitions[count], "transition cap refusal preserves queued transition order %d" % count)
 	var event_options: L.Options = L.Options.new()
 	event_options.max_events = 2
 	var event_mesh: Dictionary = fixture._build(context, 2, 0, false, 128, true, false, 8, event_options, 1)

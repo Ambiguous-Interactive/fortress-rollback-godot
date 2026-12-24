@@ -506,6 +506,8 @@ def prepare_source_trace_test_target(upstream, environment, rust_version, output
 
 def run_source_trace_contract(upstream, jar, jar_digest, output, *, rust_version=None, tree_before=None, offline=False):
     """Execute the pinned upstream default trace-contract manifest and bind its evidence."""
+    upstream = Path(upstream).resolve()
+    jar = Path(jar).resolve()
     if digest(jar) != jar_digest:
         raise ValueError('TLC artifact hash mismatch')
     if rust_version is None:

@@ -4024,14 +4024,15 @@ runtime behavior:
   --test simulation --features trace-validation --no-run --locked`, output in
   `source-trace-build.log`), then runs the checker from the same directory
   through the same owned runner with the requested offline or online Cargo
-  environment; timeout terminates Cargo/TLC descendants. It requires exit 0, empty stderr, exactly eight bound verdicts
+  environment after resolving relative upstream and jar paths before the cwd
+  change; timeout terminates Cargo/TLC descendants. It requires exit 0, empty stderr, exactly eight bound verdicts
   and unchanged upstream-tree bytes, then records checker, fixture, model,
   checker/build transcript and tree digests under `formal.source_trace_contract`. On both pinned engines the
   source verdicts are `matching` 18, `mismatch` 4, `timeout` 4 and
   `duplicate-reply-decrement` rejected 18 rows; the ephemeral runtime verdicts
   are `runtime-matching` 17, `runtime-mismatch` 7, `runtime-timeout` 6 and
   `runtime-duplicate-reply-decrement` rejected 17 rows.
-  `test_handshake_trace_contract.py` pins 9 focused parser/invocation/pre-build/
+  `test_handshake_trace_contract.py` pins 10 focused parser/invocation/pre-build/
   tree-mutation test methods. Fair-liveness companions and whole-protocol
   refinement remain deferred or divergent.
 - **Bounded long-run soak.** `test_peer_session.gd::bounded_soak` runs a real
@@ -4044,9 +4045,10 @@ runtime behavior:
   receive history, local/remote checksum maps (with observed remote reports),
   during-gameplay snapshot slot counts and payload sizes, callback plans,
   event/transition/outbox storage (with a nonzero pre-drain outbox peak) and
-  in-flight transport; a bounded pressure phase reaches configured outbox,
-  transition and lifecycle-event caps and checks their documented refusal or
-  fatal overflow behavior. It passes 510 assertions per repetition on Godot
+  in-flight transport; a bounded pressure phase uses distinguishable entries to
+  reach configured outbox, transition and lifecycle-event caps and checks exact
+  queued-entry preservation on refusal or fatal overflow behavior. It passes
+  525 assertions per repetition on Godot
   4.3 and 4.7.2; targeted checksum-cap, received-cap and confirmed-ring mutants
   fail named assertions. The exact 4,000,000-frame/live-heap and hot-join soak
   remains deferred with #24/#43 and #13.
