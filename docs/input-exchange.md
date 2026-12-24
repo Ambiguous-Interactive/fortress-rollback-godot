@@ -1286,10 +1286,10 @@ strict_timers, capacity}`, `test_peer_lifecycle.gd::{statistics,
 pacing_aggregate}` and `test_protocol_codec.gd::{golden, truncation}`;
 `malformed` does not patch kinds 5/6 and is not mapped. Focused and mapped runs
 at seed 1701 pass twice per pin at two fresh processes: focused
-`quality_rtt_advantage = 517`. The three mapped suites run 38 suite-case
-records (12 endpoint, 17 peer, 9 codec) with all cases (including unmapped ones
-such as `malformed`), totaling 11959 assertions per repeat with 0 failures
-(endpoint 4128, peer 5790, codec 2041); the nine ledger-mapped `port_test_ids`
+`quality_rtt_advantage = 517`. The three mapped suites run 44 suite-case
+records (13 endpoint, 19 peer, 12 codec) with all cases (including unmapped ones
+such as `malformed`), totaling 30233 assertions per repeat with 0 failures
+(endpoint 4252, peer 19868, codec 6113); the nine ledger-mapped `port_test_ids`
 are a subset totaling 1935 assertions per repeat. Thirty-six targeted
 production mutants across `endpoint_lifecycle.gd`, `input_endpoint.gd`,
 `protocol_codec.gd` and `protocol_validation.gd` fail named assertions

@@ -386,7 +386,7 @@ generation after ten writes. It checks each payload and checksum. The
 verifies a save and load at frame zero, replaces it with an empty snapshot at
 the largest valid frame, and checks rejection outside the signed 32-bit frame
 domain. The `failures` and `ownership` cases protect
-atomic publication and owned results. The `metadata_queries` case (164
+atomic publication and owned results. The `metadata_queries` case (181
 assertions per repetition on both pins) pins query-only metadata without
 opening a view: `has_snapshot` rejects unconfigured, out-of-range (negative and
 2147483648), unwritten, overwritten and active-view frames and accepts
@@ -395,11 +395,12 @@ owned bytes/checksum copies with typed `NOT_CONFIGURED`, `FRAME_RANGE`, `BUSY`,
 `HISTORY_UNAVAILABLE` and `OK` codes. `retained_checksums` sorts frame entries
 after ring wrap, returns owned 16-byte checksum copies, omits checksum-free
 entries when checksums are disabled, returns empty while a save or load view is
-active, drops overwritten entries, and clears on reconfigure while generations
-stay monotonic. Mutating returned arrays, dictionaries, bytes or checksums
-cannot alter retained history. Snapshot slots remain capped at 65,536,
-snapshots at 16,777,216 bytes (16 MiB) and storage budgets at 67,108,864 bytes
-(64 MiB).
+active, drops overwritten entries, and clears on reconfigure while every
+prior generation is refused. Mutating returned arrays, dictionaries, bytes or
+checksums cannot alter retained history. The same case pins exact cap
+boundaries: 65,536 slots accepted, 65,537 refused; 16,777,216 snapshot bytes
+(16 MiB) accepted, 16,777,217 refused; and a 67,108,864-byte (64 MiB) storage
+budget accepted, 67,108,865 refused.
 
 From the pinned source, the normal library suite reports
 `19 passed; 0 failed` for the storage container:
@@ -2410,9 +2411,9 @@ named assertions respectively; restore check clean. Focused runs pass 124
 assertions per repeat on both pins at seed 1701. The pinned send-quality poll
 cadence remains source-observed upstream; this local deterministic case closes
 the local counterpart without claiming pinned direct unit coverage. The three
-mapped suites run 38 suite-case records (12 endpoint, 17 peer, 9 codec) with all cases
-(including unmapped ones such as `malformed`), totaling 11959 assertions per
-repeat with 0 failures (endpoint 4128, peer 5790, codec 2041). The nine
+mapped suites run 44 suite-case records (13 endpoint, 19 peer, 12 codec)
+with all cases (including unmapped ones such as `malformed`), totaling 30233
+assertions per repeat with 0 failures (endpoint 4252, peer 19868, codec 6113). The nine
 ledger-mapped `port_test_ids` are a subset whose assertion sum is 1935 per
 repeat (endpoint 517+7+9+23+80, peer 35+49, codec 78+1137; relevant cases
 `quality=7`, `pacing=9`, `strict_timers=23`, `capacity=80`, `statistics=35`,
@@ -4170,7 +4171,7 @@ behavior:
   Matching peers reach `running` within the tick and retry bounds. Mismatched
   fps 60/61 peers never reach `running`; each publishes one oriented
   `incompatible` event, retains sanitized failure diagnostics, and keeps
-  refusing late packets and polls after termination. The case passed 203
+  refusing late packets and polls after termination. The case passed 209
   assertions per repetition in two runs on Godot 4.3 and 4.7.2 at seed 1701.
   `scripts/reference/ownership_probes.py` includes the case in suite inventory.
 
@@ -4186,10 +4187,10 @@ Session 808 closes three recorded local test-evidence gaps without production
 code changes or a production defect: the local checksum-disabled receive
 counterpart, the local deterministic quality poll cadence, and the direct
 interval-zero tracker API. Both pinned editors pass the focused suites at seed
-1701 (two fresh processes per invocation, two repetitions each). The changes
-are test-only plus the ownership case declaration inventory; no deferred
-decision, applicability status, ledger port-test mapping or release coverage
-claim changes (#13, #34 and #48 stay open for the recorded limits).
+1701 (two fresh processes per invocation, two repetitions each). This
+checksum/quality slice is test-only plus ownership case declarations; it changes
+no deferred decision, applicability status, ledger port-test mapping or release
+coverage claim (#13, #34 and #48 stay open for the recorded limits).
 
 - **Checksum-disabled receive stays inert.**
   `test_peer_checksum_repair.gd::disabled_tracker_is_inert` passes 13
@@ -4239,7 +4240,7 @@ Session 808 adds deterministic local evidence for snapshot metadata queries and
 an eight-player drop recording/replay analogue without changing production
 behavior:
 
-- `tests/unit/test_snapshot_history.gd::metadata_queries` (164 assertions per
+- `tests/unit/test_snapshot_history.gd::metadata_queries` (181 assertions per
   repetition) pins `has_snapshot`, `inspect`, `generation_for` and
   `retained_checksums` across unconfigured, empty, out-of-range, unwritten,
   overwritten, active-view, checksum-disabled and reconfigured states. It

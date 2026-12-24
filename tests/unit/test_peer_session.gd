@@ -387,6 +387,9 @@ func _fair_handshake_case(context: RefCounted, mismatching: bool) -> void:
 	context.equal(int(transport.duplicated) > 0, true, "fair transport duplicates at least one encoded reply")
 	context.equal(int(transport.reordered) > 0, true, "fair transport reorders at least one delivery")
 	context.equal(int(transport.retries) > 0, true, "fair handshake poll emits retries")
+	context.equal(int(transport.lost) <= FAIR_HANDSHAKE_RETRY_BOUND, true, "fair transport loss stays bounded")
+	context.equal(int(transport.duplicated) <= FAIR_HANDSHAKE_RETRY_BOUND, true, "fair transport duplication stays bounded")
+	context.equal(int(transport.reordered) <= FAIR_HANDSHAKE_RETRY_BOUND, true, "fair transport reordering stays bounded")
 	context.equal(int(transport.retries) <= FAIR_HANDSHAKE_RETRY_BOUND, true, "fair handshake retries stay bounded")
 	context.equal(int(transport.delivered) > 0, true, "fair transport delivers encoded packets")
 	if not mismatching:

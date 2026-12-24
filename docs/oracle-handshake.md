@@ -165,15 +165,15 @@ encoded `FortressPeerSession` handshakes with a fixed 1,000 Âµs tick and 1,000 Â
 retry interval, two roundtrips and disabled lifecycle controls. A deterministic
 bounded transport drops the first request on each link, duplicates the first
 reply on each link, and delays the first retry so a later retry arrives first;
-the case asserts that loss, duplication, reordering and poll-driven retries all
-occurred within the retry bound. The matching configuration reaches `running`
+the case asserts that loss, duplication and reordering all occurred, and that
+their counts and the poll-driven retries stayed within the retry bound. The matching configuration reaches `running`
 with progress and completion events and no diagnostic failure. The mismatching
 configuration (peer fps 60 versus 61) never reaches `running`; both peers
 terminate with one oriented `incompatible` event each, `reason`
 `{field: fps, ours: 60, theirs: 61}` mirrored for the other peer, and retained
 `{kind: incompatible, field: fps, peer_index: 0}` diagnostics. Late packets
 return `TERMINATED`, later polls are refused, and the mismatch remains sticky.
-The case passed 203 assertions per repetition in two runs on Godot 4.3 and
+The case passed 209 assertions per repetition in two runs on Godot 4.3 and
 4.7.2 at seed 1701.
 
 `formal_controls.py` also executes the pinned positive fair-delivery model
