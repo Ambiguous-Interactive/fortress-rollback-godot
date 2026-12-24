@@ -3962,12 +3962,25 @@ Concrete verification added in this slice:
   cut, byte round-trip, callback and expert playback, and rewrite controls
   (137 failures from a cut-row replay mutant). `docs/oracle-replay.md` records
   the witness and `scripts/reference/ownership_probes.py` includes its case.
+- `tests/unit/test_peer_session.gd::max_width_record_replay` (379 assertions)
+  runs a real two-peer 65536-byte input session with a 131200-byte packet cap,
+  input delay 1, an 8-frame prediction window and bounded 16 MiB queue/storage
+  limits. It verifies handshake/config agreement, withheld and reordered actual
+  inputs that force a real rollback, every confirmed frame against an
+  independent original-input reference, terminal capture, byte-identical v6
+  re-encode and callback/expert playback canonical state equality. A
+  `MAX_INPUT_WIDTH` 65535 mutant failed config validation/configure assertions;
+  a production replay row mutation failed 60 named input-preservation assertions
+  per run. This pins the width-65536 P2P recording/replay boundary for #34/#45
+  on the deterministic Linux fixture.
 
 Limits: the exact Rust D14 fixture, exact 16,384-step/PeerStall schedule,
 mixed reliable-delay/unreliable-loss mesh classes, automatic coordinator
 failover, hot join, browser/mobile packaging and long-run memory soak remain
 explicit deferred or divergent limits owned by their issues; no release
-coverage certification is claimed.
+coverage certification is claimed. The maximum-width case is a bounded
+two-peer local fixture; browser/native build replay comparison and 2-8-peer
+scale/long-run qualification stay open under #34/#45.
 
 ## Remaining B2 requirements
 

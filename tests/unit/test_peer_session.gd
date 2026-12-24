@@ -13,6 +13,8 @@ const L = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
 const Game = preload("res://tests/oracle/p2p_game.gd")
 const Reference = preload("res://tests/oracle/reference_game.gd")
 const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
+const Replay = preload("res://addons/fortress_rollback/core/replay.gd")
+const Player = preload("res://addons/fortress_rollback/core/replay_player.gd")
 
 
 func cases() -> PackedStringArray:
@@ -43,6 +45,7 @@ func cases() -> PackedStringArray:
 			"gossip_disconnect_fold",
 			"step_service_surface",
 			"pending_output_boundary",
+			"max_width_record_replay",
 		]
 	)
 
@@ -100,6 +103,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_step_service_surface(context)
 		"pending_output_boundary":
 			_pending_output_boundary(context)
+		"max_width_record_replay":
+			_max_width_record_replay(context)
 	context.finish()
 
 
@@ -1593,3 +1598,311 @@ func _pending_output_boundary(context: RefCounted) -> void:
 	context.equal(retried.code, Types.Code.OK, "retained sample advances after withheld delivery")
 	context.equal(mesh.peers[0].status().current_frame, 129, "recovered sender advances exactly once")
 	context.equal(mesh.peers[1].status().current_frame, 128, "held receiver keeps its own frame frontier")
+
+
+# Value: protects=maximum-width two-peer sessions, confirmed history and replay round-trip;
+# fails_when=65536-byte configs fail, withheld/reordered inputs miss correction, or replay bytes/states differ;
+# why_new=width-65536 tests cover only config/endpoint geometry and replay suites use width 4; seam=none
+func _max_width_record_replay(context: RefCounted) -> void:
+	const COUNT: int = 2
+	const WIDTH: int = 65536
+	const FRAMES: int = 10
+	const WINDOW: int = 8
+	const DELAY: int = 1
+	const QUEUE_CAPACITY: int = 24
+	const HISTORY_SLOTS: int = 12
+	const PACKET_BYTES: int = 131200
+	const SNAPSHOT_BYTES: int = 20
+	const MEMORY_CAP: int = 16777216
+	var neutral: PackedByteArray = PackedByteArray()
+	neutral.resize(WIDTH)
+	neutral.fill(0)
+	var lifecycle: L.Options = L.Options.new()
+	var handshake: H.Options = H.Options.new()
+	handshake.roundtrips = 1
+	handshake.max_packet_bytes = PACKET_BYTES
+	var input_options: I.Options = I.Options.new()
+	input_options.max_pending_frames = 16
+	input_options.max_received_frames = 16
+	input_options.max_input_frames = 8
+	input_options.max_outbox = 16
+	input_options.max_events = 64
+	input_options.max_transitions = 256
+	input_options.max_buffer_bytes = (input_options.max_pending_frames + 1 + input_options.max_received_frames) * WIDTH
+	context.equal(input_options.max_buffer_bytes <= MEMORY_CAP, true, "maximum-width endpoint buffer stays within 16 MiB")
+	var peers: Array[Peer] = []
+	var games: Array[RefCounted] = []
+	var configs: Array[Config] = []
+	for player: int in range(COUNT):
+		var config: Config = Config.new()
+		config.player_count = COUNT
+		config.local_players = PackedInt32Array([player])
+		config.input_width = WIDTH
+		config.neutral_input = neutral.duplicate()
+		config.input_delay = DELAY
+		config.max_prediction_frames = WINDOW
+		config.queue_capacity = QUEUE_CAPACITY
+		config.history_slots = HISTORY_SLOTS
+		config.check_distance = 0
+		config.sync_test = false
+		config.max_snapshot_bytes = SNAPSHOT_BYTES
+		config.replay_max_frames = FRAMES
+		config.storage_budget_bytes = config.required_storage_bytes()
+		config.diagnostic_seed = "2"
+		config.diagnostic_version = "p2p-max-width-v1"
+		context.equal(config.validate(), Types.Code.OK, "maximum-width config validates")
+		context.equal(config.storage_budget_bytes <= MEMORY_CAP, true, "maximum-width session storage stays within 16 MiB")
+		context.equal((config.queue_capacity + 1) * WIDTH <= MEMORY_CAP, true, "maximum-width queue bytes stay within 16 MiB")
+		var local: T.Message = T.Message.new()
+		local.kind = T.Kind.SYNC_REQUEST
+		local.sender_id = _id(player)
+		local.connection_id = _id(player + 20)
+		local.session_id = _id(90, 16)
+		local.config.player_count = COUNT
+		local.config.input_width = WIDTH
+		local.config.input_delay = DELAY
+		local.config.max_prediction = WINDOW
+		local.config.queue_capacity = QUEUE_CAPACITY
+		local.config.desync_interval = 60
+		local.config.neutral_input = neutral.duplicate()
+		local.config.roster.clear()
+		local.config.roster.append(_id(0))
+		local.config.roster.append(_id(1))
+		var game: RefCounted = Game.new(COUNT, WIDTH)
+		var peer: Peer = Peer.new()
+		var configured: int = peer.configure(config, local, game, handshake, input_options, lifecycle)
+		context.equal(configured, I.Code.OK, "maximum-width peer configures")
+		if configured != I.Code.OK:
+			return
+		peers.append(peer)
+		games.append(game)
+		configs.append(config)
+	for player: int in range(COUNT):
+		var tokens: Array[PackedByteArray] = []
+		for remote: PackedByteArray in peers[player].peer_ids():
+			tokens.append(_id(remote[0] + player * 8, 16))
+		context.equal(peers[player].begin(0, tokens), I.Code.OK, "maximum-width handshake begins")
+	var mesh: Dictionary = { "peers": peers, "games": games, "now": 0 }
+	var handshake_limits: T.Limits = T.Limits.new()
+	handshake_limits.player_count = COUNT
+	handshake_limits.input_width = WIDTH
+	handshake_limits.max_packet_bytes = PACKET_BYTES
+	for iteration: int in range(6):
+		var handshake_packets: Array[Dictionary] = _drain(mesh)
+		if iteration == 0:
+			context.equal(handshake_packets.size(), COUNT, "maximum-width handshake emits one request per peer")
+			for packet: Dictionary in handshake_packets:
+				var decoded_request: T.Result = Codec.decode(packet.bytes, handshake_limits)
+				context.equal(decoded_request.code, T.Code.OK, "maximum-width handshake request decodes")
+				if decoded_request.code == T.Code.OK:
+					context.equal(decoded_request.message.config.input_width, WIDTH, "maximum-width handshake preserves config width")
+					context.equal(decoded_request.message.config.neutral_input.size(), WIDTH, "maximum-width handshake preserves neutral input")
+					context.equal(decoded_request.message.config.neutral_input, neutral, "maximum-width handshake preserves neutral bytes")
+					context.equal(decoded_request.message.max_packet_bytes, PACKET_BYTES, "maximum-width handshake advertises the packet cap")
+		_deliver(context, mesh, handshake_packets)
+	for player: int in range(COUNT):
+		var peer: Peer = peers[player]
+		context.equal(peer.network_status().state, "running", "maximum-width handshake reaches running")
+		var remote_key: String = _id(1 - player).hex_encode()
+		var observed_handshake: Dictionary = peer.network_status().peers[remote_key].handshake
+		context.equal(observed_handshake.state, "running", "maximum-width endpoint handshake agrees")
+		context.equal(observed_handshake.remote_packet_bytes, PACKET_BYTES, "maximum-width handshake retains the packet cap")
+		context.equal(observed_handshake.remote_input_delay, DELAY, "maximum-width handshake binds the declared input delay")
+		context.equal(peer.status().current_frame, 0, "maximum-width session starts at frame zero")
+		peer.drain_events()
+	var samples: Array[PackedByteArray] = []
+	for frame: int in range(FRAMES):
+		for slot: int in range(COUNT):
+			samples.append(_wide_sample(slot, frame, WIDTH))
+	var reference: RefCounted = Reference.new(COUNT, 2, WIDTH)
+	var reference_states: Array[PackedByteArray] = [reference.bytes()]
+	for frame: int in range(FRAMES):
+		var row: Array[Dictionary] = []
+		for slot: int in range(COUNT):
+			var expected: PackedByteArray = neutral if frame < DELAY else samples[(frame - DELAY) * COUNT + slot]
+			row.append({ "player": slot, "bytes": expected.hex_encode(), "status": "confirmed" })
+		context.equal(reference.advance(row), "", "independent maximum-width reference advances frame %d" % frame)
+		reference_states.append(reference.bytes())
+	var withheld: Array[Dictionary] = []
+	var held_count: int = 0
+	var reordered_count: int = 0
+	for frame: int in range(FRAMES):
+		mesh.now = (frame + 1) * 1000
+		for player: int in range(COUNT):
+			var peer: Peer = peers[player]
+			var sample_frame: int = peer.status().current_frame
+			context.equal(sample_frame, frame, "maximum-width peer %d reaches frame %d" % [player, frame])
+			var sample: PackedByteArray = samples[sample_frame * COUNT + player]
+			var result: Driver.StepResult = peer.step(mesh.now, [Driver.LocalInput.new(player, sample_frame, sample)])
+			context.equal(result.code, Types.Code.OK, "maximum-width peer %d advances frame %d" % [player, frame])
+			if result.code != Types.Code.OK:
+				return
+		var packets: Array[Dictionary] = _drain(mesh)
+		var held_direction: int = 0 if frame == 2 else (1 if frame == 5 else -1)
+		var release_direction: int = 0 if frame == 3 else (1 if frame == 6 else -1)
+		if held_direction >= 0:
+			for packet: Dictionary in packets:
+				if packet.from == held_direction:
+					withheld.append(packet)
+					held_count += 1
+				else:
+					context.equal(peers[packet.to].receive(packet.bytes, _id(packet.from), mesh.now), I.Code.OK, "deliver opposite maximum-width packet")
+			_deliver(context, mesh, _drain(mesh))
+		elif release_direction >= 0:
+			_deliver(context, mesh, packets)
+			_deliver(context, mesh, _drain(mesh))
+			for packet: Dictionary in withheld:
+				if packet.from != release_direction:
+					continue
+				context.equal(peers[packet.to].receive(packet.bytes, _id(packet.from), mesh.now), I.Code.OK, "deliver older maximum-width packet after newer input")
+				reordered_count += 1
+			withheld.clear()
+			_deliver(context, mesh, _drain(mesh))
+		else:
+			_deliver(context, mesh, packets)
+			_deliver(context, mesh, _drain(mesh))
+		if frame == 2:
+			for player: int in range(COUNT):
+				context.equal(peers[player].statistics().rollback_count, 0, "timely maximum-width delivery predicts without correction")
+	var rounds: int = 0
+	while rounds < 16:
+		var ready: bool = true
+		for peer: Peer in peers:
+			var progress: Types.RecordingStatus = peer.recording_status()
+			if progress.finalized_frames != FRAMES or progress.pending_frames != 0 or peer.status().pending_rollback_frame != -1:
+				ready = false
+		if ready:
+			break
+		rounds += 1
+		mesh.now += 1000
+		for peer: Peer in peers:
+			context.equal(peer.recover(mesh.now).code, Types.Code.OK, "maximum-width recovery finalizes confirmed history")
+		_deliver(context, mesh, _drain(mesh))
+		_deliver(context, mesh, _drain(mesh))
+	context.equal(rounds < 16, true, "maximum-width peers settle within bounded recovery rounds")
+	context.equal(withheld.is_empty(), true, "every withheld maximum-width packet is delivered")
+	context.equal(held_count > 0, true, "withheld actual maximum-width packets")
+	context.equal(reordered_count > 0, true, "older maximum-width packets arrived after newer input")
+	for player: int in range(COUNT):
+		var peer: Peer = peers[player]
+		var observed: Types.Status = peer.status()
+		context.equal(observed.current_frame, FRAMES, "maximum-width peer %d finishes every frame" % player)
+		context.equal(observed.confirmed_frame >= FRAMES - 1, true, "maximum-width peer %d confirms the full prefix" % player)
+		context.equal(observed.pending_rollback_frame, -1, "maximum-width peer %d has no pending correction" % player)
+		var statistics: Types.Statistics = peer.statistics()
+		context.equal(statistics.rollback_count > 0, true, "maximum-width peer %d performs a real rollback" % player)
+		context.equal(statistics.resimulated_frames > 0, true, "maximum-width peer %d resimulates corrected history" % player)
+		var progress: Types.RecordingStatus = peer.recording_status()
+		context.equal(progress.finalized_frames, FRAMES, "maximum-width peer %d finalizes every recorded frame" % player)
+		context.equal(progress.omitted_frames, 0, "maximum-width peer %d omits no recorded frames" % player)
+		context.equal(games[player].game.bytes(), reference_states[FRAMES], "maximum-width peer %d canonical bytes match the independent reference" % player)
+		context.equal(games[player].game.bytes(), games[0].game.bytes(), "maximum-width peers converge on canonical bytes")
+	for frame: int in range(FRAMES):
+		for player: int in range(COUNT):
+			var row: Types.FrameInputs = peers[player].confirmed_inputs(frame)
+			context.equal(row != null, true, "maximum-width peer %d exposes confirmed frame %d" % [player, frame])
+			if row == null:
+				continue
+			for slot: int in range(COUNT):
+				var expected: PackedByteArray = neutral if frame < DELAY else samples[(frame - DELAY) * COUNT + slot]
+				var actual: Types.InputResult = row.read(slot)
+				context.equal(actual.status, Queue.Status.CONFIRMED, "maximum-width confirmed frame %d slot %d is confirmed" % [frame, slot])
+				context.equal(actual.bytes, expected, "maximum-width confirmed frame %d slot %d keeps original input" % [frame, slot])
+	var capture: Driver.StepResult = peers[0].capture_replay_boundary()
+	context.equal(capture.code, Types.Code.OK, "maximum-width peer captures the terminal replay boundary")
+	context.equal(capture.frame_before, FRAMES, "maximum-width capture starts at the final frame")
+	context.equal(capture.frame_after, FRAMES, "maximum-width capture adds no frame")
+	var recorded: RefCounted = peers[0].replay()
+	context.equal(recorded.input_width(), WIDTH, "maximum-width replay records the width")
+	context.equal(recorded.player_count(), COUNT, "maximum-width replay records the roster")
+	context.equal(recorded.frame_count(), FRAMES, "maximum-width replay records every frame")
+	context.equal(recorded.skipped_frames(), 0, "maximum-width replay skips no frame")
+	context.equal(recorded.input_delay(), DELAY, "maximum-width replay records the input delay")
+	context.equal(recorded.max_prediction_frames(), WINDOW, "maximum-width replay records the prediction window")
+	context.equal(recorded.neutral_input(), neutral, "maximum-width replay records the neutral input")
+	context.equal(recorded.matches_config(configs[0]), true, "maximum-width replay matches its session config")
+	var bytes: PackedByteArray = recorded.to_bytes()
+	context.equal(bytes.is_empty(), false, "maximum-width replay serializes bytes")
+	context.equal(bytes.size() > WIDTH * FRAMES, true, "maximum-width replay carries full-width rows")
+	var decoded: Replay = Replay.new()
+	context.equal(decoded.decode(bytes), Replay.DecodeCode.OK, "maximum-width replay decodes")
+	context.equal(decoded.frame_count(), FRAMES, "decoded maximum-width replay keeps every frame")
+	context.equal(decoded.input_width(), WIDTH, "decoded maximum-width replay keeps the width")
+	context.equal(decoded.to_bytes() == bytes, true, "maximum-width replay re-encodes byte-identically")
+	context.equal(decoded.to_bytes().size(), bytes.size(), "re-encoded maximum-width replay preserves its byte length")
+	context.equal(decoded.checksum(FRAMES).size(), Replay.CHECKSUM_BYTES, "maximum-width replay carries terminal checksum evidence")
+	for frame: int in range(FRAMES):
+		var row: Types.FrameInputs = decoded.inputs(frame)
+		context.equal(row != null, true, "decoded maximum-width replay exposes frame %d" % frame)
+		if row == null:
+			continue
+		for slot: int in range(COUNT):
+			var expected: PackedByteArray = neutral if frame < DELAY else samples[(frame - DELAY) * COUNT + slot]
+			var actual: Types.InputResult = row.read(slot)
+			context.equal(actual.status, Queue.Status.CONFIRMED, "decoded maximum-width frame %d slot %d is confirmed" % [frame, slot])
+			context.equal(actual.bytes, expected, "decoded maximum-width frame %d slot %d preserves original input" % [frame, slot])
+	var playback_game: RefCounted = Game.new(COUNT, WIDTH)
+	var callback_player: Player = Player.new()
+	context.equal(callback_player.configure(decoded, playback_game, SNAPSHOT_BYTES), Types.Code.OK, "maximum-width callback replay configures")
+	for frame: int in range(FRAMES):
+		context.equal(callback_player.step(), Types.Code.OK, "maximum-width callback replay advances frame %d" % frame)
+		context.equal(playback_game.game.bytes(), reference_states[frame + 1], "maximum-width callback replay matches canonical frame %d" % frame)
+	context.equal(callback_player.step(), Types.Code.OK, "maximum-width callback replay validates the terminal boundary")
+	context.equal(callback_player.is_final_state_validated(), true, "maximum-width callback replay validates terminal state")
+	context.equal(callback_player.step(), Types.Code.FRAME_EXHAUSTED, "maximum-width callback replay completes")
+	context.equal(callback_player.is_complete(), true, "maximum-width callback replay reports completion")
+	context.equal(playback_game.game.bytes(), games[0].game.bytes(), "maximum-width callback replay matches the uninterrupted confirmed run")
+	context.equal(playback_game.game.bytes(), reference_states[FRAMES], "maximum-width callback replay matches the independent reference")
+	var expert_game: RefCounted = Game.new(COUNT, WIDTH)
+	var expert_player: Player = Player.new()
+	context.equal(expert_player.configure_expert(decoded, SNAPSHOT_BYTES), Types.Code.OK, "maximum-width expert replay configures")
+	for frame: int in range(FRAMES):
+		context.equal(_dispatch_replay(expert_player, expert_game), Types.Code.OK, "maximum-width expert replay advances frame %d" % frame)
+		context.equal(expert_game.game.bytes(), reference_states[frame + 1], "maximum-width expert replay matches canonical frame %d" % frame)
+	context.equal(_dispatch_replay(expert_player, expert_game), Types.Code.OK, "maximum-width expert replay validates the terminal boundary")
+	context.equal(expert_player.is_final_state_validated(), true, "maximum-width expert replay validates terminal state")
+	context.equal(_dispatch_replay(expert_player, expert_game), Types.Code.FRAME_EXHAUSTED, "maximum-width expert replay completes")
+	context.equal(expert_player.is_complete(), true, "maximum-width expert replay reports completion")
+	context.equal(expert_game.game.bytes(), games[0].game.bytes(), "maximum-width expert replay matches the uninterrupted confirmed run")
+	context.equal(expert_game.game.bytes(), reference_states[FRAMES], "maximum-width expert replay matches the independent reference")
+	context.state(FRAMES, games[0].game.bytes())
+	var close_time: int = mesh.now + 1000
+	for player: int in range(COUNT):
+		context.equal(peers[player].close(close_time, 0), I.Code.OK, "maximum-width peer %d closes cleanly" % player)
+		context.equal(peers[player].status().lifecycle, Types.Lifecycle.TERMINATED, "closed maximum-width peer %d terminates" % player)
+		context.equal(peers[player].status().reason, Types.Code.TERMINATED, "closed maximum-width peer %d retains clean termination" % player)
+
+
+func _wide_sample(slot: int, frame: int, width: int) -> PackedByteArray:
+	var change_frame: int = 2 if slot == 0 else 5
+	var phase: int = 1 if frame >= change_frame else 0
+	var fill: int = 17 + slot * 61 + phase * 103
+	var bytes: PackedByteArray = PackedByteArray()
+	bytes.resize(width)
+	bytes.fill(fill)
+	bytes[0] = (fill + 1) & 255
+	bytes[width / 2] = (fill + 2) & 255
+	bytes[width - 1] = (fill + 3) & 255
+	return bytes
+
+
+func _dispatch_replay(player: Player, game: RefCounted) -> int:
+	var result: Types.Result = player.begin_advance()
+	if result.code != Types.Code.READY:
+		return result.code
+	while true:
+		var request: Types.Request = result.batch.next_request()
+		if request == null:
+			return Types.Code.OK
+		var checksum: PackedByteArray = PackedByteArray()
+		var ok: bool = false
+		if request.kind == Types.Kind.SAVE:
+			var saved: Driver.SaveResult = game.save_state(request.frame, request.writer)
+			ok = saved.ok
+			checksum = saved.checksum
+		else:
+			ok = game.simulate_frame(request.frame, request.inputs)
+		var code: int = player.complete_request(request.batch_id, request.request_id, ok, checksum).code
+		if code != Types.Code.OK:
+			return code
+	return Types.Code.OK
