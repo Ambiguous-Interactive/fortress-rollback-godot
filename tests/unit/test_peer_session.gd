@@ -29,6 +29,7 @@ func cases() -> PackedStringArray:
 			"reentry",
 			"begin_preflight",
 			"long_runtime",
+			"bounded_soak",
 			"request_mismatch",
 			"reply_mismatch",
 			"low_windows",
@@ -71,6 +72,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_begin_preflight(context)
 		"long_runtime":
 			_long_runtime(context)
+		"bounded_soak":
+			_bounded_soak(context)
 		"request_mismatch":
 			_request_mismatch(context)
 		"reply_mismatch":
@@ -133,6 +136,8 @@ func _build(
 	expert: bool = false,
 	delays: Variant = null,
 	handshake: H.Options = null,
+	game_script: Script = null,
+	input_options: I.Options = null,
 ) -> Dictionary:
 	# Existing P3 fixtures isolate input/ACK traffic; lifecycle fixtures opt in.
 	if lifecycle_options == null:
@@ -187,9 +192,11 @@ func _build(
 		local.config.roster.clear()
 		for owner: int in owners:
 			local.config.roster.append(_id(owner))
-		var input: I.Options = I.Options.new()
+		var input: I.Options = input_options if input_options != null else I.Options.new()
 		input.max_pending_frames = pending
 		var game: RefCounted = ReentryGame.new(count) if reentry else Game.new(count)
+		if not reentry and game_script != null:
+			game = game_script.new(count)
 		if player == 0 and game_override != null:
 			game = game_override
 		var peer: Peer = Peer.new()
@@ -740,6 +747,742 @@ func _long_runtime(context: RefCounted) -> void:
 	context.equal(observed > 1024, true, "crossed default transition capacity without freezing")
 	context.equal(mesh.games[0].game.bytes(), mesh.games[1].game.bytes(), "long-running canonical gameplay remains identical")
 	context.equal(mesh.peers[0].status().current_frame, 400, "long-running game completes every frame")
+
+
+# Value: protects=long-run bounded mesh storage and original confirmed history;
+# fails_when=pending/checksum/history/event/transition/outbox/snapshot containers grow past bounds,
+# silence recovery stalls, or confirmed state/history diverges;
+# why_new=long_runtime stops at 400 frames/three ring wraps without faults, stalls or high-water assertions; seam=none
+func _bounded_soak(context: RefCounted) -> void:
+	const COUNT: int = 2
+	const FRAMES: int = 2048
+	const CHECKPOINT_FRAMES: int = 512
+	const WINDOW: int = 8
+	const DELAY: int = 1
+	const QUEUE_CAPACITY: int = 128
+	const CHECKSUM_INTERVAL: int = 12
+	const CHECKSUM_CAP: int = 128
+	const TICK_US: int = 16667
+	const SILENCE_FIRST_FRAME: int = 192
+	const SILENCE_FRAME_PERIOD: int = 512
+	const SILENCE_TICKS: int = 32
+	const MAX_PENDING: int = 128
+	const MAX_RECEIVED: int = 128
+	const MAX_SNAPSHOT_SLOTS: int = WINDOW + 1
+	const MAX_SNAPSHOT_BYTES: int = 4 * (COUNT + 3)
+	const MAX_OUTBOX: int = 128
+	const MAX_EVENTS: int = 1024
+	const MAX_TRANSITIONS: int = 1024
+	const MAX_IN_FLIGHT: int = 64
+	const MAX_OUTBOX_BATCH: int = 32
+	const MAX_PLAN: int = 2 * WINDOW + 2
+	const LOSS_PERIOD: int = 37
+	const RECOVERY_BOUND: int = 64
+	const RETAINED_RECHECK: int = WINDOW / 2
+	const DRAIN_STRIDE: int = 4
+	const MAX_TICKS: int = FRAMES * 4
+	var seed_value: int = context.seed
+	var lifecycle: L.Options = L.Options.new()
+	lifecycle.enabled = true
+	lifecycle.max_checksum_frames = CHECKSUM_CAP
+	var mesh: Dictionary = _build(context, COUNT, DELAY, false, 128, true, false, WINDOW, lifecycle, CHECKSUM_INTERVAL, 0, null, 128, 0, false, null, null, SoakGame)
+	var peers: Array[Peer] = mesh.peers
+	var reference: RefCounted = Reference.new(COUNT, 2)
+	var reference_rows: Array[PackedByteArray] = []
+	var reference_states: Array[PackedByteArray] = [reference.bytes()]
+	for frame: int in range(FRAMES):
+		var row: PackedByteArray = PackedByteArray()
+		var inputs: Array[Dictionary] = []
+		for slot: int in range(COUNT):
+			var sample_frame: int = frame - DELAY
+			var bytes: PackedByteArray = _soak_sample(slot, sample_frame, seed_value)
+			row.append_array(bytes)
+			inputs.append({ "player": slot, "bytes": bytes.hex_encode(), "status": "confirmed" })
+		var error: String = reference.advance(inputs)
+		if not error.is_empty():
+			context.equal(error, "", "independent soak reference advances frame %d" % frame)
+			return
+		reference_rows.append(row)
+		reference_states.append(reference.bytes())
+	var counters: SoakCounters = SoakCounters.new()
+	var ids: Array[PackedByteArray] = [_id(0), _id(1)]
+	var in_flight: Array[Dictionary] = []
+	var last_delivered_sent: Dictionary = { }
+	var silence_until: int = 0
+	var next_silence_frame: int = SILENCE_FIRST_FRAME
+	var next_checkpoint: int = CHECKPOINT_FRAMES
+	while next_checkpoint <= FRAMES:
+		while peers[0].status().current_frame < next_checkpoint or peers[1].status().current_frame < next_checkpoint:
+			if counters.ticks >= MAX_TICKS:
+				context.equal(counters.ticks < MAX_TICKS, true, "soak reaches checkpoint %d within bounded ticks" % next_checkpoint)
+				return
+			counters.ticks += 1
+			mesh.now = counters.ticks * TICK_US
+			var min_frame: int = mini(peers[0].status().current_frame, peers[1].status().current_frame)
+			if min_frame >= next_silence_frame and counters.ticks >= silence_until:
+				silence_until = counters.ticks + SILENCE_TICKS
+				next_silence_frame += SILENCE_FRAME_PERIOD
+				counters.silence_windows += 1
+			var silenced: bool = counters.ticks < silence_until
+			if silenced and not counters.silence_active:
+				counters.silence_active = true
+				counters.silence_drops += in_flight.size()
+				in_flight.clear()
+			elif not silenced and counters.silence_active:
+				counters.silence_active = false
+				counters.recovery_pending = true
+				counters.recovery_start_frame = min_frame
+				counters.recovery_deadline = counters.ticks + RECOVERY_BOUND
+			if silenced:
+				counters.silence_ticks += 1
+			for index: int in range(COUNT):
+				var peer: Peer = peers[index]
+				if peer.status().current_frame >= next_checkpoint:
+					var polled: int = peer.poll(mesh.now)
+					if polled != I.Code.OK:
+						context.equal(polled, I.Code.OK, "checkpoint leader poll peer=%d tick=%d" % [index, counters.ticks])
+						return
+					continue
+				var frame: int = peer.status().current_frame
+				var inputs: Array[Driver.LocalInput] = [Driver.LocalInput.new(index, frame, _soak_sample(index, frame, seed_value))]
+				var result: Driver.StepResult = peer.step(mesh.now, inputs)
+				if result.code == Types.Code.OK:
+					counters.steps_ok += 1
+				elif result.code == Types.Code.PREDICTION_STALL:
+					counters.steps_stalled += 1
+				elif result.code == Types.Code.NETWORK_BACKPRESSURE:
+					counters.steps_backpressure += 1
+				else:
+					context.equal(result.code, Types.Code.OK, "bounded soak step peer=%d tick=%d" % [index, counters.ticks])
+					return
+			for index: int in range(COUNT):
+				_soak_sample_high_water(peers[index], counters)
+			var drained: Array[Dictionary] = _drain(mesh)
+			counters.max_outbox_batch = maxi(counters.max_outbox_batch, drained.size())
+			if drained.size() > MAX_OUTBOX_BATCH:
+				context.equal(drained.size() <= MAX_OUTBOX_BATCH, true, "drain size stays bounded tick=%d" % counters.ticks)
+				return
+			for packet: Dictionary in drained:
+				if silenced:
+					counters.silence_drops += 1
+					continue
+				var from: int = packet.from
+				var to: int = packet.to
+				var loss_phase: int = (seed_value + from * 13 + to * 7) % LOSS_PERIOD
+				if (counters.ticks + loss_phase) % LOSS_PERIOD == 0:
+					counters.lost += 1
+					continue
+				counters.sequence += 1
+				var entropy: int = _soak_hash(counters.ticks * 131 + from * 17 + to * 31 + counters.sequence * 7 + seed_value, seed_value)
+				var copies: int = 2 if entropy % 23 == 0 else 1
+				var lag: int = 2 if entropy % 17 == 0 else (1 if entropy % 5 == 0 else 0)
+				if copies == 2:
+					counters.duplicated += 1
+				for copy: int in range(copies):
+					in_flight.append({ "from": from, "to": to, "bytes": packet.bytes, "sent": counters.ticks, "due": counters.ticks + 1 + lag + copy })
+			counters.max_in_flight = maxi(counters.max_in_flight, in_flight.size())
+			if in_flight.size() > MAX_IN_FLIGHT:
+				context.equal(in_flight.size() <= MAX_IN_FLIGHT, true, "transport in-flight stays bounded tick=%d" % counters.ticks)
+				return
+			if not silenced:
+				var kept: Array[Dictionary] = []
+				for entry: Dictionary in in_flight:
+					if int(entry.due) > counters.ticks:
+						kept.append(entry)
+						continue
+					var link: String = "%d>%d" % [entry.from, entry.to]
+					var prior_sent: int = int(last_delivered_sent.get(link, -1))
+					if int(entry.sent) < prior_sent:
+						counters.reordered += 1
+					elif int(entry.sent) > prior_sent:
+						last_delivered_sent[link] = int(entry.sent)
+					var code: int = peers[entry.to].receive(entry.bytes, ids[entry.from], mesh.now)
+					if code != I.Code.OK:
+						context.equal(code, I.Code.OK, "deliver soak packet tick=%d" % counters.ticks)
+						return
+					counters.delivered += 1
+				in_flight = kept
+			for index: int in range(COUNT):
+				_soak_sample_high_water(peers[index], counters)
+			if not _soak_drain_observations(
+				context,
+				mesh,
+				counters,
+				reference_rows,
+				reference_states,
+				next_checkpoint,
+				MAX_EVENTS,
+				MAX_TRANSITIONS,
+				counters.ticks % DRAIN_STRIDE == 0,
+			):
+				return
+			if counters.recovery_pending and not silenced:
+				var min_after: int = mini(peers[0].status().current_frame, peers[1].status().current_frame)
+				if min_after > counters.recovery_start_frame:
+					var elapsed: int = counters.ticks - (counters.recovery_deadline - RECOVERY_BOUND)
+					counters.max_recovery_ticks = maxi(counters.max_recovery_ticks, elapsed)
+					counters.recovered_windows += 1
+					counters.recovery_pending = false
+				elif counters.ticks > counters.recovery_deadline:
+					context.equal(min_after > counters.recovery_start_frame, true, "silence window %d recovers within %d ticks" % [counters.silence_windows, RECOVERY_BOUND])
+					return
+		# Heal and settle both peers exactly at the checkpoint before comparing canonical state.
+		var flushed: bool = false
+		for flush_round: int in range(RECOVERY_BOUND):
+			counters.ticks += 1
+			mesh.now = counters.ticks * TICK_US
+			in_flight.clear()
+			for index: int in range(COUNT):
+				var result: Driver.StepResult = peers[index].recover(mesh.now)
+				if result.code != Types.Code.OK:
+					context.equal(result.code, Types.Code.OK, "soak checkpoint recovery peer=%d frame=%d" % [index, next_checkpoint])
+					return
+			for iteration: int in range(4):
+				for index: int in range(COUNT):
+					_soak_sample_high_water(peers[index], counters)
+				var drained: Array[Dictionary] = _drain(mesh)
+				if drained.is_empty():
+					break
+				counters.max_outbox_batch = maxi(counters.max_outbox_batch, drained.size())
+				for packet: Dictionary in drained:
+					var code: int = peers[packet.to].receive(packet.bytes, ids[packet.from], mesh.now)
+					if code != I.Code.OK:
+						context.equal(code, I.Code.OK, "deliver checkpoint packet peer=%d frame=%d" % [packet.to, next_checkpoint])
+						return
+					counters.delivered += 1
+			for index: int in range(COUNT):
+				_soak_sample_high_water(peers[index], counters)
+			if not _soak_drain_observations(context, mesh, counters, reference_rows, reference_states, next_checkpoint, MAX_EVENTS, MAX_TRANSITIONS, true):
+				return
+			var ready: bool = true
+			for index: int in range(COUNT):
+				var observed: Types.Status = peers[index].status()
+				if observed.current_frame != next_checkpoint or observed.confirmed_frame < next_checkpoint - 1 or observed.pending_rollback_frame != -1:
+					ready = false
+				var endpoint_rows: Dictionary = peers[index].network_status().peers
+				for endpoint: Dictionary in endpoint_rows.values():
+					if int(endpoint.pending_frames) != 0:
+						ready = false
+			if ready:
+				flushed = true
+				break
+		context.equal(flushed, true, "checkpoint %d settles within bounded recovery" % next_checkpoint)
+		if not flushed:
+			return
+		if not _soak_checkpoint(
+			context,
+			mesh,
+			counters,
+			next_checkpoint,
+			reference_rows,
+			reference_states,
+			WINDOW,
+			QUEUE_CAPACITY,
+			CHECKSUM_CAP,
+			MAX_PENDING,
+			MAX_RECEIVED,
+			MAX_OUTBOX,
+			MAX_EVENTS,
+			MAX_TRANSITIONS,
+			MAX_PLAN,
+			RETAINED_RECHECK,
+			FRAMES,
+		):
+			return
+		context.state(next_checkpoint, mesh.games[0].game.bytes())
+		next_checkpoint += CHECKPOINT_FRAMES
+	context.equal(counters.silence_windows >= 4, true, "soak crossed periodic silence windows")
+	context.equal(counters.silence_ticks >= SILENCE_TICKS * counters.silence_windows, true, "silence windows lasted their configured ticks")
+	context.equal(counters.silence_drops > 0, true, "silence windows dropped encoded traffic")
+	context.equal(counters.recovered_windows, counters.silence_windows, "every silence window recovered")
+	context.equal(counters.max_recovery_ticks > 0 and counters.max_recovery_ticks <= RECOVERY_BOUND, true, "silence recovery stays within bound")
+	context.equal(counters.steps_stalled > 0, true, "silence windows reached prediction stall")
+	context.equal(counters.steps_ok > 0, true, "soak advances healthy frames outside stalls")
+	context.equal(counters.lost > 0 and counters.lost < counters.delivered / 4, true, "mild loss dropped encoded packets")
+	context.equal(counters.duplicated > 0 and counters.duplicated < counters.delivered / 4, true, "mild duplication repeated encoded packets")
+	context.equal(counters.reordered > 0 and counters.reordered < counters.delivered / 4, true, "variable delay reordered encoded packets")
+	context.equal(counters.retained_rechecks, RETAINED_RECHECK * COUNT * (FRAMES / CHECKPOINT_FRAMES - 1), "retained confirmed history rechecked across every checkpoint wrap")
+	context.equal(counters.sealed_loads, 0, "confirmed frontier never loads a sealed snapshot")
+	context.equal(counters.network_interrupted > 0, true, "silence windows publish bounded lifecycle interruption")
+	context.equal(counters.network_resumed > 0, true, "delivery resumes lifecycle after silence")
+	context.equal(counters.max_in_flight <= MAX_IN_FLIGHT, true, "transport in-flight high-water stays bounded")
+	context.equal(counters.max_in_flight > 0, true, "transport in-flight high-water was observed")
+	context.equal(counters.max_outbox_batch <= MAX_OUTBOX_BATCH, true, "per-tick outbox drain stays bounded")
+	context.equal(counters.max_outbox_batch > 0, true, "outbox drain high-water was observed")
+	context.equal(counters.max_outbox <= MAX_OUTBOX, true, "endpoint outbox pre-drain high-water stays bounded")
+	context.equal(counters.max_outbox > 0, true, "endpoint outbox pre-drain high-water was observed")
+	context.equal(counters.max_events <= MAX_EVENTS, true, "event drain high-water stays bounded")
+	context.equal(counters.max_events > 0, true, "event drain high-water was observed")
+	context.equal(counters.max_transitions <= MAX_TRANSITIONS, true, "transition drain high-water stays bounded")
+	context.equal(counters.max_transitions > 0, true, "transition drain high-water was observed")
+	context.equal(counters.max_pending <= MAX_PENDING, true, "pending output high-water stays bounded")
+	context.equal(counters.max_pending > 0, true, "pending output high-water was observed")
+	context.equal(counters.max_received <= MAX_RECEIVED, true, "received input high-water stays bounded")
+	context.equal(counters.max_received > 0, true, "received input high-water was observed")
+	context.equal(counters.max_snapshot_slots <= MAX_SNAPSHOT_SLOTS, true, "snapshot slot high-water stays bounded")
+	context.equal(counters.max_snapshot_slots > 0, true, "snapshot slot high-water was observed")
+	context.equal(counters.max_snapshot_bytes <= MAX_SNAPSHOT_BYTES, true, "snapshot payload high-water stays bounded")
+	context.equal(counters.max_snapshot_bytes > 0, true, "snapshot payload high-water was observed")
+	context.equal(counters.max_checksum_local <= CHECKSUM_CAP, true, "checksum local storage stays bounded")
+	context.equal(counters.max_checksum_local == CHECKSUM_CAP, true, "checksum local ring reaches capacity and evicts")
+	context.equal(counters.max_checksum_remote <= CHECKSUM_CAP, true, "checksum remote storage stays bounded")
+	context.equal(counters.max_checksum_remote > 0, true, "checksum remote storage observed reports")
+	context.equal(counters.max_plan <= MAX_PLAN, true, "callback plan high-water stays bounded")
+	context.equal(counters.max_plan > 0, true, "callback plan high-water was observed")
+	context.equal(counters.ticks <= FRAMES * 2, true, "endurance schedule completes within bounded ticks")
+	for index: int in range(COUNT):
+		var stats: Types.Statistics = peers[index].statistics()
+		context.equal(stats.rollback_count > 0, true, "soak performs real rollback peer=%d" % index)
+		context.equal(stats.resimulated_frames > 0, true, "soak resimulates corrected frames peer=%d" % index)
+		context.equal(stats.advanced_frames, FRAMES, "soak advances every frame once peer=%d" % index)
+		context.equal(stats.prediction_stalls > 0, true, "soak observes prediction stalls peer=%d" % index)
+		context.equal(stats.max_rollback_depth <= WINDOW, true, "rollback depth stays within prediction window peer=%d" % index)
+		context.equal(peers[index].status().current_frame, FRAMES, "soak finishes every frame peer=%d" % index)
+		context.equal(peers[index].status().confirmed_frame >= FRAMES - 1, true, "soak confirms final prefix peer=%d" % index)
+		context.equal(mesh.games[index].game.bytes(), reference_states[FRAMES], "soak canonical state matches reference peer=%d" % index)
+		var final_checksums: Dictionary = peers[index].network_status().checksums
+		context.equal(int(final_checksums.next_frame) > CHECKSUM_CAP * CHECKSUM_INTERVAL, true, "checksum schedule wraps local storage peer=%d" % index)
+	_soak_pressure(context, self)
+	var target: int = (FRAMES + 1) * 4 + QUEUE_CAPACITY
+	var summary: PackedInt32Array = PackedInt32Array(
+		[
+			FRAMES,
+			counters.ticks,
+			counters.silence_windows,
+			counters.max_recovery_ticks,
+			counters.steps_stalled,
+			counters.lost,
+			counters.duplicated,
+			counters.reordered,
+			counters.delivered,
+			counters.max_pending,
+			counters.max_received,
+			counters.max_checksum_local,
+			counters.max_checksum_remote,
+			counters.immutable_checks,
+			counters.network_interrupted,
+			counters.network_resumed,
+		]
+	)
+	context.state(target, summary.to_byte_array())
+
+
+class SoakGame:
+	extends Game
+	func _record(kind: String, frame: int, inputs: Array[Dictionary]) -> void:
+		requests.append({ "kind": kind, "frame": frame, "inputs": inputs, "state_bytes": game.bytes() })
+
+
+class SoakCounters:
+	extends RefCounted
+	var ticks: int = 0
+	var steps_ok: int = 0
+	var steps_stalled: int = 0
+	var steps_backpressure: int = 0
+	var silence_windows: int = 0
+	var silence_ticks: int = 0
+	var silence_active: bool = false
+	var silence_drops: int = 0
+	var recovery_pending: bool = false
+	var recovery_start_frame: int = 0
+	var recovery_deadline: int = 0
+	var recovered_windows: int = 0
+	var max_recovery_ticks: int = 0
+	var lost: int = 0
+	var duplicated: int = 0
+	var reordered: int = 0
+	var delivered: int = 0
+	var sequence: int = 0
+	var max_in_flight: int = 0
+	var max_outbox: int = 0
+	var max_outbox_batch: int = 0
+	var max_events: int = 0
+	var max_transitions: int = 0
+	var max_pending: int = 0
+	var max_received: int = 0
+	var max_snapshot_slots: int = 0
+	var max_snapshot_bytes: int = 0
+	var max_checksum_local: int = 0
+	var max_checksum_remote: int = 0
+	var max_plan: int = 0
+	var immutable_checks: int = 0
+	var retained_rechecks: int = 0
+	var sealed_loads: int = 0
+	var network_interrupted: int = 0
+	var network_resumed: int = 0
+	var verified_frames: PackedInt32Array = PackedInt32Array([0, 0])
+	var sealed: PackedInt32Array = PackedInt32Array([-1, -1])
+	var recheck_checkpoint: PackedInt32Array = PackedInt32Array([-1, -1])
+	var recheck_rows: Array[Dictionary] = [{ }, { }]
+
+
+func _soak_sample(slot: int, frame: int, seed_value: int) -> PackedByteArray:
+	var bytes: PackedByteArray = PackedByteArray([0, 0, 0, 0])
+	if frame < 0:
+		return bytes
+	# Hold each deterministic input for eight frames so rollback happens at block
+	# boundaries instead of on every late packet, keeping the long run bounded.
+	var block: int = frame / 8
+	var value: int = ((block + 1) * (9317 + 137 * slot) + (slot + 1) * 377 + (seed_value & 65535)) & 0xffffffff
+	bytes.encode_u32(0, value)
+	return bytes
+
+
+func _soak_sample_high_water(peer: Peer, counters: SoakCounters) -> void:
+	counters.max_events = maxi(counters.max_events, peer._events.size())
+	for endpoint_index: int in range(peer._ids.size()):
+		var endpoint: RefCounted = peer._endpoint(endpoint_index)
+		counters.max_pending = maxi(counters.max_pending, endpoint._state.pending.size())
+		counters.max_received = maxi(counters.max_received, endpoint._state.received.size())
+		counters.max_outbox = maxi(counters.max_outbox, endpoint._outbox.size())
+		counters.max_events = maxi(counters.max_events, endpoint._events.size())
+		counters.max_transitions = maxi(counters.max_transitions, endpoint._transitions.size())
+	counters.max_checksum_local = maxi(counters.max_checksum_local, peer._checksums._local.size())
+	for reports: Dictionary in peer._checksums._remote.values():
+		counters.max_checksum_remote = maxi(counters.max_checksum_remote, reports.size())
+	if peer._core != null:
+		counters.max_plan = maxi(counters.max_plan, peer._core._plan.size())
+		if peer._core._history != null:
+			var history: RefCounted = peer._core._history
+			counters.max_snapshot_slots = maxi(counters.max_snapshot_slots, history._slots.size())
+			for slot: RefCounted in history._slots:
+				counters.max_snapshot_bytes = maxi(counters.max_snapshot_bytes, slot.bytes.size())
+
+
+func _soak_pressure(context: RefCounted, fixture: RefCounted) -> void:
+	var limits: T.Limits = T.Limits.new()
+	limits.player_count = 2
+	limits.input_width = 4
+	var outbox_caps: I.Options = I.Options.new()
+	outbox_caps.max_outbox = 4
+	outbox_caps.max_events = 64
+	outbox_caps.max_transitions = 64
+	var outbox_mesh: Dictionary = fixture._build(context, 2, 0, false, 128, true, false, 8, L.Options.new(), 60, 0, null, 128, 0, false, null, null, null, outbox_caps)
+	context.equal(outbox_mesh.peers[1].step(1, fixture._inputs(outbox_mesh, 1)).code, Types.Code.OK, "outbox pressure peer supplies negotiated headers")
+	var outbox_packets: Array[Dictionary] = fixture._drain(outbox_mesh)
+	var quality: T.Message = Codec.decode(outbox_packets[0].bytes, limits).message
+	quality.kind = T.Kind.QUALITY_REPORT
+	var outbox_peer: RefCounted = outbox_mesh.peers[0]
+	var outbox_endpoint: RefCounted = outbox_peer._endpoint(0)
+	outbox_peer.drain_outbox()
+	outbox_peer.drain_events()
+	outbox_peer.drain_transitions()
+	var expected_outbox: Array[PackedByteArray] = []
+	for count: int in range(4):
+		quality.token = _id(count + 1, 16)
+		var quality_bytes: PackedByteArray = Codec.encode(quality, limits).bytes
+		context.equal(outbox_peer.receive(quality_bytes, fixture._id(1), 1), I.Code.OK, "outbox pressure fills reply %d" % count)
+		expected_outbox.append(outbox_endpoint._outbox[-1].duplicate())
+		outbox_peer.drain_events()
+		outbox_peer.drain_transitions()
+	context.equal(expected_outbox[0] != expected_outbox[1], true, "outbox pressure entries are distinguishable")
+	var outbox_before: Array = _status_snapshot(outbox_peer)
+	quality.token = _id(5, 16)
+	var fifth_quality: PackedByteArray = Codec.encode(quality, limits).bytes
+	context.equal(outbox_peer.receive(fifth_quality, fixture._id(1), 1), I.Code.BACKPRESSURE, "fifth outbox reply hits configured cap")
+	context.equal(_status_snapshot(outbox_peer), outbox_before, "outbox cap refusal preserves peer state")
+	var retained_outbox: Array[PackedByteArray] = outbox_endpoint.drain_outbox()
+	context.equal(retained_outbox.size(), 4, "outbox cap retains exactly four owned packets")
+	for count: int in range(4):
+		context.bytes_equal(retained_outbox[count], expected_outbox[count], count, "outbox cap refusal preserves queued reply order")
+	var transition_caps: I.Options = I.Options.new()
+	transition_caps.max_outbox = 64
+	transition_caps.max_events = 64
+	transition_caps.max_transitions = 4
+	var transition_mesh: Dictionary = fixture._build(context, 2, 0, false, 128, true, false, 8, L.Options.new(), 60, 0, null, 128, 0, false, null, null, null, transition_caps)
+	context.equal(transition_mesh.peers[1].step(1, fixture._inputs(transition_mesh, 1)).code, Types.Code.OK, "transition pressure peer supplies negotiated headers")
+	var transition_packets: Array[Dictionary] = fixture._drain(transition_mesh)
+	var ack: T.Message = Codec.decode(transition_packets[0].bytes, limits).message
+	ack.kind = T.Kind.INPUT_ACK
+	ack.token.resize(16)
+	var transition_peer: RefCounted = transition_mesh.peers[0]
+	var transition_endpoint: RefCounted = transition_peer._endpoint(0)
+	for frame: int in range(5):
+		transition_mesh.now = 10 + frame
+		context.equal(transition_peer.step(transition_mesh.now, fixture._inputs(transition_mesh, 0)).code, Types.Code.OK, "transition pressure queues local frame %d" % frame)
+		transition_peer.drain_outbox()
+		transition_peer.drain_events()
+		transition_peer.drain_transitions()
+	var expected_transitions: Array[Dictionary] = []
+	var transition_time: int = 100
+	for count: int in range(4):
+		ack.ack_frame = count
+		var ack_bytes: PackedByteArray = Codec.encode(ack, limits).bytes
+		context.equal(transition_peer.receive(ack_bytes, fixture._id(1), transition_time), I.Code.OK, "transition pressure fills receipt %d" % count)
+		expected_transitions.append(transition_endpoint._transitions[-1].duplicate(true))
+		transition_peer.drain_events()
+		transition_peer.drain_outbox()
+		transition_time += 1
+	context.equal(expected_transitions[0] != expected_transitions[1], true, "transition pressure entries are distinguishable")
+	var transition_before: Array = _status_snapshot(transition_peer)
+	ack.ack_frame = 4
+	var fifth_ack: PackedByteArray = Codec.encode(ack, limits).bytes
+	context.equal(transition_peer.receive(fifth_ack, fixture._id(1), transition_time), I.Code.BACKPRESSURE, "fifth transition receipt hits configured cap")
+	context.equal(_status_snapshot(transition_peer), transition_before, "transition cap refusal preserves peer state")
+	var retained_transitions: Array[Dictionary] = transition_endpoint.drain_transitions()
+	context.equal(retained_transitions.size(), 4, "transition cap retains exactly four owned transitions")
+	for count: int in range(4):
+		context.equal(retained_transitions[count], expected_transitions[count], "transition cap refusal preserves queued transition order %d" % count)
+	var event_options: L.Options = L.Options.new()
+	event_options.max_events = 2
+	var event_mesh: Dictionary = fixture._build(context, 2, 0, false, 128, true, false, 8, event_options, 1)
+	context.equal(event_mesh.peers[0].poll(500001), I.Code.OK, "event pressure observes interruption")
+	context.equal(event_mesh.peers[1].poll(500001), I.Code.OK, "event pressure peer sends keepalive")
+	event_mesh.now = 500001
+	for packet: Dictionary in fixture._drain(event_mesh):
+		if packet.from == 1:
+			context.equal(event_mesh.peers[0].receive(packet.bytes, fixture._id(1), 500001), I.Code.OK, "event pressure delivers contact")
+	event_mesh.peers[0].drain_outbox()
+	event_mesh.peers[0].poll(1000003)
+	var overflow: Array[Dictionary] = event_mesh.peers[0].drain_events()
+	context.equal(
+		overflow.map(
+			func(event: Dictionary) -> String:
+				return event.kind,
+		),
+		["network_interrupted", "network_resumed", "event_capacity_exceeded"],
+		"event capacity reaches cap and keeps the reserved overflow diagnostic",
+	)
+	context.equal(event_mesh.peers[0].status().reason, Types.Code.PROTOCOL_FAILED, "event overflow terminates explicitly")
+
+
+func _status_snapshot(peer: RefCounted) -> Array:
+	var observed: Types.Status = peer.status()
+	var endpoint: RefCounted = peer._endpoint(0)
+	return [
+		observed.current_frame,
+		observed.confirmed_frame,
+		observed.pending_rollback_frame,
+		observed.lifecycle,
+		observed.reason,
+		endpoint._outbox.size(),
+		endpoint._events.size(),
+		endpoint._transitions.size(),
+		endpoint._state.pending.size(),
+		endpoint._state.received.size(),
+	]
+
+
+func _soak_hash(value: int, seed_value: int) -> int:
+	var state: int = (value ^ (seed_value * 2654435761)) & 0xffffffff
+	state = ((state ^ (state >> 16)) * 1103515245 + 12345) & 0xffffffff
+	state = ((state ^ (state >> 16)) * 1103515245 + 12345) & 0xffffffff
+	return state & 0x7fffffff
+
+
+func _soak_drain_observations(
+	context: RefCounted,
+	mesh: Dictionary,
+	counters: SoakCounters,
+	reference_rows: Array[PackedByteArray],
+	reference_states: Array[PackedByteArray],
+	limit: int,
+	max_events: int,
+	max_transitions: int,
+	drain_queues: bool,
+) -> bool:
+	for index: int in range(mesh.peers.size()):
+		var peer: Peer = mesh.peers[index]
+		var frozen: int = counters.sealed[index]
+		var game: RefCounted = mesh.games[index]
+		for row: Dictionary in game.requests:
+			var kind: String = str(row.get("kind", ""))
+			var frame: int = int(row.get("frame", -1))
+			if frame < 0 or frame > frozen:
+				continue
+			if kind == "advance":
+				if frame + 1 >= reference_states.size():
+					continue
+				var observed_row: PackedByteArray = PackedByteArray()
+				for input: Dictionary in row.get("inputs", []):
+					observed_row.append_array(str(input.get("bytes", "")).hex_decode())
+				var state_bytes: PackedByteArray = row.get("state_bytes", PackedByteArray())
+				if observed_row != reference_rows[frame] or state_bytes != reference_states[frame + 1]:
+					context.bytes_equal(observed_row, reference_rows[frame], frame, "sealed confirmed row peer=%d" % index)
+					context.bytes_equal(state_bytes, reference_states[frame + 1], frame, "sealed confirmed state peer=%d" % index)
+					return false
+				counters.immutable_checks += 1
+			elif kind in ["save", "load"]:
+				var state_bytes: PackedByteArray = row.get("state_bytes", PackedByteArray())
+				if state_bytes != reference_states[frame]:
+					context.bytes_equal(state_bytes, reference_states[frame], frame, "sealed snapshot state peer=%d" % index)
+					return false
+				counters.immutable_checks += 1
+				if kind == "load":
+					counters.sealed_loads += 1
+		game.requests.clear()
+		var observed: Types.Status = peer.status()
+		var next_frame: int = counters.verified_frames[index]
+		while next_frame < limit and next_frame < observed.current_frame and next_frame <= observed.confirmed_frame:
+			var row: Types.FrameInputs = peer.confirmed_inputs(next_frame)
+			if row == null:
+				break
+			var actual: PackedByteArray = PackedByteArray()
+			for slot: int in range(mesh.peers.size()):
+				var input: Types.InputResult = row.read(slot)
+				if input.code != Types.Code.OK or input.status != Queue.Status.CONFIRMED:
+					context.equal(input.code, Types.Code.OK, "confirmed input read peer=%d frame=%d slot=%d" % [index, next_frame, slot])
+					context.equal(input.status, Queue.Status.CONFIRMED, "confirmed input status peer=%d frame=%d slot=%d" % [index, next_frame, slot])
+					return false
+				actual.append_array(input.bytes)
+			if actual != reference_rows[next_frame]:
+				context.bytes_equal(actual, reference_rows[next_frame], next_frame, "confirmed original input peer=%d" % index)
+				return false
+			counters.verified_frames[index] = next_frame + 1
+			counters.sealed[index] = next_frame
+			next_frame += 1
+		if counters.recheck_checkpoint[index] >= 0 and observed.current_frame > counters.recheck_checkpoint[index]:
+			var copies: Dictionary = counters.recheck_rows[index]
+			var frames: Array = copies.keys()
+			frames.sort()
+			for frame_value: Variant in frames:
+				var frame: int = int(frame_value)
+				var prior: PackedByteArray = copies[frame_value]
+				var retained: Types.FrameInputs = peer.confirmed_inputs(frame)
+				if retained == null:
+					context.equal(retained != null, true, "retained confirmed frame %d stays readable peer=%d" % [frame, index])
+					return false
+				var actual: PackedByteArray = PackedByteArray()
+				for slot: int in range(mesh.peers.size()):
+					actual.append_array(retained.read(slot).bytes)
+				if actual != prior or actual != reference_rows[frame]:
+					context.bytes_equal(actual, reference_rows[frame], frame, "retained confirmed history peer=%d" % index)
+					return false
+				counters.retained_rechecks += 1
+			counters.recheck_rows[index] = { }
+			counters.recheck_checkpoint[index] = -1
+		if drain_queues:
+			var events: Array[Dictionary] = peer.drain_events()
+			counters.max_events = maxi(counters.max_events, events.size())
+			for event: Dictionary in events:
+				if event.get("kind") == "network_interrupted":
+					counters.network_interrupted += 1
+				elif event.get("kind") == "network_resumed":
+					counters.network_resumed += 1
+			if events.size() > max_events:
+				context.equal(events.size() <= max_events, true, "event drain stays bounded peer=%d" % index)
+				return false
+			var transitions: Array[Dictionary] = peer.drain_transitions()
+			counters.max_transitions = maxi(counters.max_transitions, transitions.size())
+			if transitions.size() > max_transitions:
+				context.equal(transitions.size() <= max_transitions, true, "transition drain stays bounded peer=%d" % index)
+				return false
+	return true
+
+
+func _soak_checkpoint(
+	context: RefCounted,
+	mesh: Dictionary,
+	counters: SoakCounters,
+	checkpoint: int,
+	reference_rows: Array[PackedByteArray],
+	reference_states: Array[PackedByteArray],
+	window: int,
+	queue_capacity: int,
+	checksum_cap: int,
+	max_pending: int,
+	max_received: int,
+	max_outbox: int,
+	max_events: int,
+	max_transitions: int,
+	max_plan: int,
+	retained_recheck: int,
+	total_frames: int,
+) -> bool:
+	var trailing: Array[Dictionary] = _drain(mesh)
+	if not trailing.is_empty():
+		context.equal(trailing.is_empty(), true, "checkpoint has no undrained outbox frame=%d" % checkpoint)
+		return false
+	for index: int in range(mesh.peers.size()):
+		var peer: Peer = mesh.peers[index]
+		var observed: Types.Status = peer.status()
+		if observed.current_frame != checkpoint or observed.confirmed_frame < checkpoint - 1 or observed.pending_rollback_frame != -1:
+			context.equal(
+				[observed.current_frame, observed.confirmed_frame, observed.pending_rollback_frame],
+				[checkpoint, checkpoint - 1, -1],
+				"checkpoint status peer=%d frame=%d" % [index, checkpoint],
+			)
+			return false
+		context.equal(observed.lifecycle, Types.Lifecycle.RUNNING, "checkpoint remains running peer=%d frame=%d" % [index, checkpoint])
+		context.equal(observed.reason, Types.Code.OK, "checkpoint has no failure peer=%d frame=%d" % [index, checkpoint])
+		context.equal(counters.verified_frames[index], checkpoint, "every confirmed frame verified peer=%d frame=%d" % [index, checkpoint])
+		var report: Dictionary = peer.diagnostics()
+		var report_size: int = JSON.stringify(report).length()
+		context.equal(report_size < 8192, true, "diagnostics report stays bounded peer=%d frame=%d" % [index, checkpoint])
+		context.equal(report.failure, { }, "diagnostics carry no failure peer=%d frame=%d" % [index, checkpoint])
+		var network: Dictionary = peer.network_status()
+		for endpoint: Dictionary in network.peers.values():
+			var pending_size: int = endpoint.pending.size()
+			var received_size: int = endpoint.received.size()
+			counters.max_pending = maxi(counters.max_pending, maxi(int(endpoint.pending_frames), pending_size))
+			counters.max_received = maxi(counters.max_received, received_size)
+			context.equal(int(endpoint.pending_frames) == pending_size, true, "pending frame count matches storage peer=%d frame=%d" % [index, checkpoint])
+			context.equal(pending_size <= max_pending, true, "pending output storage bounded peer=%d frame=%d" % [index, checkpoint])
+			context.equal(received_size <= max_received, true, "received input storage bounded peer=%d frame=%d" % [index, checkpoint])
+		var checksums: Dictionary = network.checksums
+		var local_frames: int = int(checksums.local_frames)
+		counters.max_checksum_local = maxi(counters.max_checksum_local, local_frames)
+		context.equal(local_frames <= checksum_cap, true, "local checksum storage bounded peer=%d frame=%d" % [index, checkpoint])
+		for remote_count: Variant in checksums.remote_frames.values():
+			var remote_frames: int = int(remote_count)
+			counters.max_checksum_remote = maxi(counters.max_checksum_remote, remote_frames)
+			context.equal(remote_frames <= checksum_cap, true, "remote checksum storage bounded peer=%d frame=%d" % [index, checkpoint])
+		var core: RefCounted = peer._core
+		var history: RefCounted = core._history
+		context.equal(history._slots.size(), window + 1, "snapshot history keeps fixed slot count peer=%d frame=%d" % [index, checkpoint])
+		context.equal(history._writer == null, true, "no drafted snapshot writer remains peer=%d frame=%d" % [index, checkpoint])
+		context.equal(history._reader == null, true, "no drafted snapshot reader remains peer=%d frame=%d" % [index, checkpoint])
+		context.equal(core._batch == null, true, "no drafted callback batch remains peer=%d frame=%d" % [index, checkpoint])
+		context.equal(core._originals.is_empty(), true, "no unbounded original snapshot map peer=%d frame=%d" % [index, checkpoint])
+		counters.max_plan = maxi(counters.max_plan, core._plan.size())
+		context.equal(core._plan.size() <= max_plan, true, "callback plan remains bounded peer=%d frame=%d" % [index, checkpoint])
+		for slot: RefCounted in history._slots:
+			context.equal(slot.bytes.size() <= 4 * (mesh.peers.size() + 3), true, "snapshot slot payload bounded peer=%d frame=%d" % [index, checkpoint])
+		context.equal(core._queues.size(), mesh.peers.size(), "input queue count matches roster peer=%d frame=%d" % [index, checkpoint])
+		for queue_slot: int in range(core._queues.size()):
+			var queue: RefCounted = core._queues[queue_slot]
+			context.equal(queue._capacity, queue_capacity, "input ring capacity fixed peer=%d slot=%d frame=%d" % [index, queue_slot, checkpoint])
+			context.equal(queue._frames.size(), queue_capacity, "input frame ring fixed peer=%d slot=%d frame=%d" % [index, queue_slot, checkpoint])
+			context.equal(queue._slots.size(), queue_capacity, "input byte ring fixed peer=%d slot=%d frame=%d" % [index, queue_slot, checkpoint])
+			context.equal(queue._length <= queue_capacity, true, "input ring logical length bounded peer=%d slot=%d frame=%d" % [index, queue_slot, checkpoint])
+			var retained: PackedInt64Array = core.retained_input_range(queue_slot)
+			if retained.size() == 2:
+				context.equal(retained[1] - retained[0] + 1 <= queue_capacity + 1, true, "retained input span bounded peer=%d slot=%d frame=%d" % [index, queue_slot, checkpoint])
+		context.equal(peer._events.is_empty(), true, "peer event storage drained peer=%d frame=%d" % [index, checkpoint])
+		for endpoint_index: int in range(peer._ids.size()):
+			var endpoint: RefCounted = peer._endpoint(endpoint_index)
+			context.equal(endpoint._outbox.is_empty(), true, "endpoint outbox drained peer=%d frame=%d" % [index, checkpoint])
+			context.equal(endpoint._events.is_empty(), true, "endpoint event storage drained peer=%d frame=%d" % [index, checkpoint])
+			context.equal(endpoint._transitions.is_empty(), true, "endpoint transition storage drained peer=%d frame=%d" % [index, checkpoint])
+			context.equal(endpoint._outbox.size() <= max_outbox, true, "endpoint outbox bounded peer=%d frame=%d" % [index, checkpoint])
+			context.equal(endpoint._events.size() <= max_events, true, "endpoint events bounded peer=%d frame=%d" % [index, checkpoint])
+			context.equal(endpoint._transitions.size() <= max_transitions, true, "endpoint transitions bounded peer=%d frame=%d" % [index, checkpoint])
+			context.equal(endpoint._state.pending.size() <= max_pending, true, "endpoint pending storage bounded peer=%d frame=%d" % [index, checkpoint])
+			context.equal(endpoint._state.received.size() <= max_received, true, "endpoint received storage bounded peer=%d frame=%d" % [index, checkpoint])
+		var peer_checksums: RefCounted = peer._checksums
+		context.equal(peer_checksums._local.size() <= checksum_cap, true, "checksum local map bounded peer=%d frame=%d" % [index, checkpoint])
+		for reports: Dictionary in peer_checksums._remote.values():
+			context.equal(reports.size() <= checksum_cap, true, "checksum remote map bounded peer=%d frame=%d" % [index, checkpoint])
+		context.equal(mesh.games[index].game.bytes(), reference_states[checkpoint], "canonical state matches reference peer=%d frame=%d" % [index, checkpoint])
+		if checkpoint < total_frames:
+			var copies: Dictionary = { }
+			for offset: int in range(retained_recheck, 0, -1):
+				var frame: int = checkpoint - offset
+				var row: Types.FrameInputs = peer.confirmed_inputs(frame)
+				if row == null:
+					context.equal(row != null, true, "checkpoint captures retained frame %d peer=%d" % [frame, index])
+					return false
+				var bytes: PackedByteArray = PackedByteArray()
+				for slot: int in range(mesh.peers.size()):
+					bytes.append_array(row.read(slot).bytes)
+				if bytes != reference_rows[frame]:
+					context.bytes_equal(bytes, reference_rows[frame], frame, "checkpoint confirmed row peer=%d" % index)
+					return false
+				copies[frame] = bytes.duplicate()
+			counters.recheck_rows[index] = copies
+			counters.recheck_checkpoint[index] = checkpoint
+	context.equal(mesh.games[0].game.bytes(), mesh.games[1].game.bytes(), "checkpoint peers agree frame=%d" % checkpoint)
+	return true
 
 
 # Value: protects=owned finalized rows; fails_when=repair or retention leaks rows; why_new=mesh checks state rather than lookup boundaries; seam=none

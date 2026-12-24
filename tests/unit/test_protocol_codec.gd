@@ -12,7 +12,20 @@ const EndpointFixture = preload("res://tests/unit/test_input_endpoint.gd")
 
 func cases() -> PackedStringArray:
 	return PackedStringArray(
-		["golden", "barrier_golden", "truncation", "malformed", "limits", "types", "ownership", "semantics", "hostile_bytes", "bounded_wire_admission", "decode_gate"]
+		[
+			"golden",
+			"barrier_golden",
+			"truncation",
+			"malformed",
+			"limits",
+			"types",
+			"ownership",
+			"semantics",
+			"hostile_bytes",
+			"bounded_wire_admission",
+			"decode_gate",
+			"arbitrary_bytes",
+		]
 	)
 
 
@@ -40,6 +53,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_bounded_wire_admission(context)
 		"decode_gate":
 			_decode_gate(context)
+		"arbitrary_bytes":
+			_arbitrary_bytes(context)
 	context.finish()
 
 
@@ -353,6 +368,272 @@ func _hostile_bytes(context: RefCounted) -> void:
 		context.equal(decoded.code >= 0 and decoded.code <= Types.Code.IDENTITY_MISMATCH, true, "hostile parser typed result")
 		if decoded.code == 0:
 			context.bytes_equal(Codec.encode(decoded.message, Types.Limits.new()).bytes, packet, iteration, "accepted hostile bytes canonical")
+
+
+class FuzzSource:
+	extends RefCounted
+	var state: int = 0
+
+
+	func _init(initial_state: int) -> void:
+		state = initial_state & 4294967295
+
+
+	func next() -> int:
+		state = (state * 1664525 + 1013904223) & 4294967295
+		return state
+
+
+	func byte() -> int:
+		return (next() >> 24) & 255
+
+
+	func bytes(size: int) -> PackedByteArray:
+		var result: PackedByteArray = PackedByteArray()
+		result.resize(size)
+		for index: int in range(size):
+			result[index] = byte()
+		return result
+
+
+	func below(bound: int) -> int:
+		return next() % bound
+
+
+# Value: protects=arbitrary-byte codec refusal, canonical accepted round-trip and atomic endpoint rejection;
+# fails_when=any decode returns an untyped or out-of-range code, an accepted packet re-encodes differently,
+# or a rejected packet mutates the caller bytes or a running endpoint; why_new=hostile_bytes only mutates
+# known golden fixtures; seam=production Codec decode/encode and a running FortressInputEndpoint
+func _arbitrary_bytes(context: RefCounted) -> void:
+	# Upstream obligation map:
+	# - fuzz_message_parsing: arbitrary bytes decode without panic or unbounded allocation, and accepted
+	#   messages re-encode; every raw/protocol-shaped packet below decodes and accepted bytes round-trip.
+	# - fuzz_protocol_input_packet: arbitrary raw/INPUT-shaped bodies cover decode refusal, and codec-valid
+	#   INPUT envelopes exercise wrong-slot, wrong-connection, unsupported-status and conflict admission
+	#   refusals without state mutation; broader accepted-field history bounds stay in the endpoint and
+	#   mixed-transport suites.
+	const FUZZ_SEED: int = 1701
+	var source: FuzzSource = FuzzSource.new(FUZZ_SEED)
+	var limits: Types.Limits = Types.Limits.new()
+	limits.max_packet_bytes = 512
+	limits.player_count = 2
+	limits.input_width = 1
+	limits.max_input_frames = 8
+	var corpus: Array[PackedByteArray] = []
+	for size: int in [0, 1, 2, 4, 43, 44, 45, 46, 47, 48, 63, 64, 128, 511, 512, 513]:
+		corpus.append(source.bytes(size))
+	for count: int in range(192):
+		corpus.append(source.bytes(source.below(514)))
+	for count: int in range(48):
+		var prefixed: PackedByteArray = PackedByteArray(Codec.MAGIC)
+		prefixed.append_array(source.bytes(4 + source.below(256)))
+		corpus.append(prefixed)
+	var versions: Array[int] = [Codec.VERSION, Codec.VERSION + 1, 0, 255]
+	var kinds: Array[int] = [0, 1, 3, 8, 12, 13, 255]
+	for count: int in range(96):
+		var body: PackedByteArray = source.bytes(source.below(192))
+		var version: int = versions[count % versions.size()]
+		var kind: int = kinds[(count / versions.size()) % kinds.size()]
+		var flags: int = 0 if count % 5 != 0 else 1 + source.below(3)
+		var declared: int = body.size()
+		var mode: int = (count / (versions.size() * kinds.size())) % 4
+		if mode == 1:
+			declared = body.size() + 1
+		elif mode == 2:
+			declared = maxi(0, body.size() - 1)
+		elif mode == 3:
+			declared = 0xffffffff
+		corpus.append(_envelope(kind, body, version, flags, declared))
+	var malformed_lengths: Array[Dictionary] = []
+	var malformed_input_samples: Array[PackedByteArray] = []
+	for kind: int in [Types.Kind.SYNC_REQUEST, Types.Kind.INPUT, Types.Kind.INPUT_ACK, Types.Kind.KEEP_ALIVE]:
+		for mode: int in [1, 2, 3]:
+			var length_body: PackedByteArray = source.bytes(16 + source.below(16))
+			var length_declared: int = length_body.size() + 1 if mode == 1 else (length_body.size() - 1 if mode == 2 else 0xffffffff)
+			var length_packet: PackedByteArray = _envelope(kind, length_body, Codec.VERSION, 0, length_declared)
+			corpus.append(length_packet)
+			malformed_lengths.append({ "kind": kind, "mode": mode, "packet": length_packet })
+			if kind == Types.Kind.INPUT:
+				malformed_input_samples.append(length_packet)
+	for count: int in range(32):
+		corpus.append(_envelope(Types.Kind.INPUT, source.bytes(source.below(160))))
+	for kind: int in range(Types.Kind.SYNC_REQUEST, Types.Kind.FLOOR_REPLY + 1):
+		var encoded_message: Types.Result = Codec.encode(_message(kind), limits)
+		if encoded_message.code == Types.Code.OK:
+			corpus.append(encoded_message.bytes)
+	var fixture_packets: Dictionary = _fixtures().packets
+	var keys: Array = fixture_packets.keys()
+	keys.sort()
+	for key: String in keys:
+		var canonical: PackedByteArray = fixture_packets[key].hex_decode()
+		corpus.append(canonical)
+		for size: int in [0, 1, 4, 43, 44, 45, canonical.size() - 1]:
+			if size >= 0 and size < canonical.size():
+				corpus.append(canonical.slice(0, size))
+		var trailing: PackedByteArray = canonical.duplicate()
+		trailing.append(0)
+		corpus.append(trailing)
+		for mutation: Dictionary in [
+			{ "offset": 0, "bytes": PackedByteArray([0]) },
+			{ "offset": 4, "bytes": PackedByteArray([Codec.VERSION + 1, 0]) },
+			{ "offset": 6, "bytes": PackedByteArray([0]) },
+			{ "offset": 6, "bytes": PackedByteArray([13]) },
+			{ "offset": 7, "bytes": PackedByteArray([1]) },
+			{ "offset": 40, "bytes": PackedByteArray([0, 0, 0, 0]) },
+			{ "offset": 40, "bytes": PackedByteArray([255, 255, 255, 255]) },
+		]:
+			corpus.append(_mutated_packet(canonical, mutation.offset, mutation.bytes))
+		for count: int in range(6):
+			var mutated: PackedByteArray = canonical.duplicate()
+			var offset: int = source.below(mutated.size())
+			mutated[offset] = source.byte()
+			corpus.append(mutated)
+	var seen: Dictionary = { }
+	var accepted: int = 0
+	var rejected: int = 0
+	var endpoint_raw_samples: Array[PackedByteArray] = []
+	for packet: PackedByteArray in corpus:
+		var snapshot: PackedByteArray = packet.duplicate()
+		var decoded: Types.Result = Codec.decode(packet, limits)
+		context.equal(decoded.code >= Types.Code.OK and decoded.code <= Types.Code.IDENTITY_MISMATCH, true, "arbitrary bytes return a typed decode code")
+		seen[decoded.code] = true
+		context.equal(packet, snapshot, "decode leaves caller bytes unchanged")
+		if decoded.code == Types.Code.OK:
+			accepted += 1
+			context.equal(decoded.message != null, true, "accepted packet owns a message")
+			if decoded.message == null:
+				continue
+			context.equal(decoded.message.kind, packet[6], "accepted kind matches header")
+			_assert_canonical_packet(context, packet)
+			var encoded: Types.Result = Codec.encode(decoded.message, limits)
+			context.equal(encoded.code, Types.Code.OK, "accepted packet re-encodes")
+			if encoded.code == Types.Code.OK:
+				context.bytes_equal(encoded.bytes, packet, 0, "accepted packet re-encodes canonically")
+		else:
+			rejected += 1
+			context.equal(decoded.message == null, true, "rejected decode owns no message")
+			context.equal(decoded.bytes.is_empty(), true, "rejected decode owns no bytes")
+			if decoded.code == Types.Code.INVALID_PACKET and endpoint_raw_samples.size() < 24 and packet.size() <= 256:
+				endpoint_raw_samples.append(packet.duplicate())
+	context.equal(accepted > 0, true, "corpus decodes accepted packets")
+	context.equal(rejected > 0, true, "corpus decodes rejected packets")
+	for sample: Dictionary in malformed_lengths:
+		var length_result: Types.Result = Codec.decode(sample.packet, limits)
+		context.equal(
+			length_result.code in [Types.Code.INVALID_PACKET, Types.Code.LIMIT_EXCEEDED],
+			true,
+			"supported-version malformed length mode %d kind %d refused" % [int(sample.mode), int(sample.kind)],
+		)
+	context.equal(malformed_input_samples.size(), 3, "supported-version malformed INPUT bodies cover every length mode")
+	var endpoint_samples: Array[PackedByteArray] = []
+	endpoint_samples.append_array(endpoint_raw_samples)
+	endpoint_samples.append_array(malformed_input_samples)
+	for expected_code: int in [Types.Code.OK, Types.Code.INVALID_PACKET, Types.Code.UNSUPPORTED_VERSION, Types.Code.UNSUPPORTED_KIND, Types.Code.LIMIT_EXCEEDED]:
+		context.equal(seen.has(expected_code), true, "corpus reaches decode code %d" % expected_code)
+	var identity_limits: Types.Limits = Types.Limits.new()
+	identity_limits.max_packet_bytes = 512
+	identity_limits.expected_session_id = _id(255, 16)
+	var mismatch: Types.Result = Codec.decode(_fixtures().packets["8"].hex_decode(), identity_limits)
+	context.equal(mismatch.code, Types.Code.IDENTITY_MISMATCH, "identity mismatch stays a typed rejection")
+	context.equal(mismatch.message == null, true, "identity mismatch owns no message")
+	var endpoint_fixture: RefCounted = EndpointFixture.new()
+	var endpoint_sink: RefCounted = EndpointFixture.Sink.new()
+	var endpoint: Endpoint = Endpoint.new()
+	var handshake: HandshakeTypes.Options = HandshakeTypes.Options.new()
+	handshake.roundtrips = 1
+	var configured: int = endpoint.configure(
+		endpoint_fixture._local(),
+		endpoint_fixture._id(2),
+		handshake,
+		EndpointTypes.Options.new(),
+		endpoint_sink.accept,
+		LifecycleTypes.Options.new(),
+	)
+	context.equal(configured, EndpointTypes.Code.OK, "arbitrary-byte endpoint configures")
+	if configured != EndpointTypes.Code.OK:
+		return
+	context.equal(endpoint.begin(0, endpoint_fixture._id(1, 16)), EndpointTypes.Code.OK, "arbitrary-byte endpoint begins")
+	endpoint.drain_outbox()
+	var sync_reply: Types.Message = endpoint_fixture._local(2)
+	sync_reply.kind = Types.Kind.SYNC_REPLY
+	sync_reply.token = endpoint_fixture._id(1, 16)
+	context.equal(endpoint.receive(endpoint_fixture._encode(sync_reply), endpoint_fixture._id(2), 1), EndpointTypes.Code.OK, "arbitrary-byte endpoint syncs")
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	endpoint.drain_outbox()
+	context.equal(endpoint.status().get("state", ""), "running", "arbitrary-byte endpoint is running")
+	var before: String = JSON.stringify(endpoint.status(), "", true)
+	var malformed_input_keys: Dictionary = { }
+	for packet: PackedByteArray in malformed_input_samples:
+		malformed_input_keys[packet.hex_encode()] = true
+	var endpoint_malformed_inputs: int = 0
+	for sample: PackedByteArray in endpoint_samples:
+		var calls_before: int = endpoint_sink.calls
+		context.equal(endpoint.receive(sample, endpoint_fixture._id(2), 2), EndpointTypes.Code.INVALID_PACKET, "endpoint rejects malformed sample")
+		context.equal(endpoint_sink.calls, calls_before, "rejected malformed sample never reaches input sink")
+		context.equal(JSON.stringify(endpoint.status(), "", true), before, "rejected sample leaves endpoint status unchanged")
+		context.equal(endpoint.drain_outbox().is_empty(), true, "rejected sample queues no output")
+		context.equal(endpoint.drain_events().is_empty(), true, "rejected sample publishes no event")
+		context.equal(endpoint.drain_transitions().is_empty(), true, "rejected sample records no transition")
+		if malformed_input_keys.has(sample.hex_encode()):
+			endpoint_malformed_inputs += 1
+	context.equal(endpoint_raw_samples.size() > 0, true, "raw endpoint rejection samples exercised")
+	context.equal(endpoint_malformed_inputs, 3, "supported-version malformed INPUT envelopes reach endpoint refusal checks")
+	var admission_limits: Types.Limits = Types.Limits.new()
+	admission_limits.max_packet_bytes = 512
+	admission_limits.player_count = 2
+	admission_limits.input_width = 1
+	var wrong_players: Types.Message = endpoint_fixture._input(0, PackedByteArray([7]), -1, PackedByteArray([0]))
+	var wrong_connection: Types.Message = endpoint_fixture._input(0, PackedByteArray([7]))
+	wrong_connection.connection_id = endpoint_fixture._id(99)
+	var unsupported_status: Types.Message = endpoint_fixture._input(0, PackedByteArray([7]))
+	unsupported_status.statuses[0].disconnected = true
+	var admission_samples: Array[Dictionary] = [
+		{ "label": "wrong players", "message": wrong_players, "code": EndpointTypes.Code.INVALID_PACKET },
+		{ "label": "wrong connection", "message": wrong_connection, "code": EndpointTypes.Code.WRONG_CONNECTION },
+		{ "label": "unsupported status", "message": unsupported_status, "code": EndpointTypes.Code.UNSUPPORTED_KIND },
+	]
+	var admission_time: int = 2
+	for row: Dictionary in admission_samples:
+		var sample_packet: PackedByteArray = endpoint_fixture._encode(row.message)
+		context.equal(Codec.decode(sample_packet, admission_limits).code, Types.Code.OK, "decoded INPUT admission sample: " + str(row.label))
+		var admission_before: String = JSON.stringify(endpoint.status(), "", true)
+		var admission_sink_calls: int = endpoint_sink.calls
+		context.equal(endpoint.receive(sample_packet, endpoint_fixture._id(2), admission_time), int(row.code), "decoded INPUT admission refused: " + str(row.label))
+		context.equal(endpoint_sink.calls, admission_sink_calls, "decoded INPUT refusal never reaches input sink: " + str(row.label))
+		context.equal(JSON.stringify(endpoint.status(), "", true), admission_before, "decoded INPUT refusal leaves state unchanged: " + str(row.label))
+		context.equal(endpoint.drain_outbox().is_empty(), true, "decoded INPUT refusal queues no output: " + str(row.label))
+		context.equal(endpoint.drain_events().is_empty(), true, "decoded INPUT refusal publishes no event: " + str(row.label))
+		context.equal(endpoint.drain_transitions().is_empty(), true, "decoded INPUT refusal records no transition: " + str(row.label))
+		admission_time += 1
+	var accepted_input: PackedByteArray = endpoint_fixture._encode(endpoint_fixture._input(0, PackedByteArray([7])))
+	context.equal(Codec.decode(accepted_input, admission_limits).code, Types.Code.OK, "decoded accepted INPUT sample")
+	context.equal(endpoint.receive(accepted_input, endpoint_fixture._id(2), admission_time), EndpointTypes.Code.OK, "valid decoded INPUT admitted")
+	context.equal(endpoint_sink.calls, 1, "valid decoded INPUT reaches the registered input sink exactly once")
+	endpoint.drain_outbox()
+	endpoint.drain_events()
+	endpoint.drain_transitions()
+	var conflict_before: String = JSON.stringify(endpoint.status(), "", true)
+	var conflict_sink_calls: int = endpoint_sink.calls
+	var conflict_input: PackedByteArray = endpoint_fixture._encode(endpoint_fixture._input(0, PackedByteArray([8])))
+	context.equal(Codec.decode(conflict_input, admission_limits).code, Types.Code.OK, "decoded conflicting INPUT sample")
+	context.equal(endpoint.receive(conflict_input, endpoint_fixture._id(2), admission_time + 1), EndpointTypes.Code.CONFLICT, "decoded conflicting INPUT refused")
+	context.equal(endpoint_sink.calls, conflict_sink_calls, "conflicting INPUT refusal never reaches input sink")
+	context.equal(JSON.stringify(endpoint.status(), "", true), conflict_before, "conflicting INPUT refusal leaves state unchanged")
+	context.equal(endpoint.drain_outbox().is_empty(), true, "conflicting INPUT refusal queues no output")
+	context.equal(endpoint.drain_events().is_empty(), true, "conflicting INPUT refusal publishes no event")
+	context.equal(endpoint.drain_transitions().is_empty(), true, "conflicting INPUT refusal records no transition")
+
+
+func _assert_canonical_packet(context: RefCounted, packet: PackedByteArray) -> void:
+	context.equal(packet.size() >= Codec.HEADER_BYTES, true, "canonical packet has a header")
+	if packet.size() < Codec.HEADER_BYTES:
+		return
+	context.equal(packet.slice(0, 4), PackedByteArray(Codec.MAGIC), "canonical magic")
+	context.equal(packet.decode_u16(4), Codec.VERSION, "canonical version")
+	context.equal(packet[6] >= Types.Kind.SYNC_REQUEST and packet[6] <= Types.Kind.DROP_BARRIER, true, "canonical kind range")
+	context.equal(packet[7], 0, "canonical reserved flags")
+	context.equal(packet.decode_u32(40), packet.size() - Codec.HEADER_BYTES, "canonical body length")
 
 
 # Variant traverses JSON fixture trees; only known integral fixture numbers convert.

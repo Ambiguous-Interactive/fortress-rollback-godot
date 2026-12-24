@@ -126,6 +126,23 @@ preserves a reserved `event_capacity_exceeded` fatal diagnostic and halts
 advancement; it does not silently discard a failure. Returned byte arrays belong
 to the caller.
 
+The [`bounded_soak`](../tests/unit/test_peer_session.gd) case runs 2048
+fixed-time frames across 16 full 128-row queue wraps with four bounded silence
+windows, mild deterministic loss/duplication/reordering, independent
+original-input canonical checkpoints, pre-drain high-water assertions for
+pending, receive, checksum, during-gameplay snapshot slots/payloads, plan,
+event, transition, outbox and in-flight storage, and a bounded pressure phase
+with distinguishable entries that reaches configured caps and checks exact
+queued-entry preservation on refusal or fatal overflow. The
+[`mixed_transport_mesh`](../tests/unit/test_peer_lifecycle.gd)
+case runs a four-peer mesh with distinct directed reliable-delay and
+unreliable-loss links, changing inputs through Hold/Block/Heal windows,
+recorded withheld frames with delivery-attributed receiver rollback after
+release, production retries, reliable ordering, canonical comparison and
+all-endpoint eviction/history bounds. Both pass on Godot 4.3 and 4.7.2; the 4,000,000-frame live-heap
+soak, exact 16,384-step Rust schedule and trace-hash parity remain open under
+#24/#34/#43.
+
 The default policy ends the match when a peer stops answering: the session
 reports `PROTOCOL_FAILED` and every peer stops. The optional
 `disconnect_behavior = CONTINUE` lifecycle policy instead freezes the departed

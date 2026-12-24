@@ -157,3 +157,61 @@ source/session fencing, most compatibility fields, finite buffer pressure,
 connection reuse, RNG collisions, and exact microsecond time. The source
 differential covers the broader fields and exact timing. The
 [P2P oracle](oracle-p2p.md) covers gameplay and logical packet delivery.
+
+## Upstream default trace-contract manifest
+
+The handshake gate also executes the pinned upstream
+`scripts/verification/verify-sync-handshake-traces.py` in its default-manifest
+mode, with no positional trace paths:
+
+```sh
+python3 <pinned>/scripts/verification/verify-sync-handshake-traces.py --jar <verified-tla2tools-1.8.0.jar> --verbose
+```
+
+This runs the checker's complete default contract: the four checked-in source
+fixtures (`matching`, `mismatch`, `timeout`, `duplicate-reply-decrement`) and,
+through the pinned feature-gated Rust producer
+(`cargo test --test simulation --features trace-validation
+simulation::trace_validation::export_runtime_handshake_traces_for_tlc -- --exact --nocapture`),
+four ephemeral SimNet runtime traces (`runtime-matching`,
+`runtime-mismatch`, `runtime-timeout`, `runtime-duplicate-reply-decrement`).
+The producer runs through `rust_environment()` with the pinned Rust toolchain,
+the shared cache target directory and `CARGO_TERM_COLOR=never`; a `--offline`
+handshake run also sets `CARGO_NET_OFFLINE=true`. Before the checker,
+`handshake_formal.py::prepare_source_trace_test_target` runs
+`cargo +<pin> test --test simulation --features trace-validation --no-run
+--locked --manifest-path <upstream>/Cargo.toml` from the pinned upstream
+working directory through `owned_process.run_split` so its `.cargo` linker and
+rustflags configuration matches the checker and the exact pinned upstream
+test-target crate closure/artifact is cached; its output is retained as
+`source-trace-build.log`. Online runs fetch and build missing
+crates, while offline runs fail closed unless the cache is complete. The
+checker also runs through `owned_process.run_split`; a timeout terminates the
+checker and its Cargo/TLC descendants before the diagnostic log is retained. The checker must exit zero
+with empty stderr, no tool/parse/timeout markers, and exactly eight recognized
+`PASS` verdicts: `matching`/`mismatch`/`timeout` accepted with 18/4/4 rows,
+`runtime-matching`/`runtime-mismatch`/`runtime-timeout` accepted with 17/7/6
+rows, and `duplicate-reply-decrement`/`runtime-duplicate-reply-decrement`
+rejected as required with 18/17 rows. Missing, duplicate, malformed, renamed or
+re-dispositioned verdicts and wrong row counts fail the gate. Per-case
+durations are parsed and recorded but never gated because host load varies.
+The combined stdout/stderr transcript is retained as
+`source-trace-contract.log`.
+
+Before execution the entire pinned upstream tree is inventoried by SHA-256 and
+checked again afterwards, so the checker or cargo cannot mutate the source
+fixtures, checker, models or any other pinned byte (including a leftover TLA
+scratch file). The formal receipt preserves its existing keys and adds
+`source_trace_contract`: the manifest marker, checker name/digest, each source
+fixture's filename, trace name, expected disposition and digest, model digests,
+the eight bound verdict rows with parsed durations, the checker and build log
+names/digests, and the upstream tree inventory digest.
+
+This closes only the pinned trace-contract manifest execution. Source fixtures
+remain hand-authored bounded rows and runtime traces are produced ephemerally
+by the test-only feature-gated SimNet driver; neither is shipped runtime
+behavior. Acceptance is limited to the two-field, two-roundtrip,
+three-request-identity bounded `SyncHandshakeV1`/`SyncHandshakeV1Trace` model
+and the documented projection limits above—not gameplay, transport, byte
+layout, configuration fields outside the model, or any refinement beyond the
+checker's own claims.

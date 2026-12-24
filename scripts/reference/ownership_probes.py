@@ -87,7 +87,7 @@ MAX_ERROR_LENGTH = 200
 EXPECTED = {
     'res://tests/unit/test_protocol_codec.gd': {
         'golden', 'barrier_golden', 'truncation', 'malformed', 'limits', 'types', 'ownership', 'semantics', 'hostile_bytes',
-        'bounded_wire_admission', 'decode_gate'},
+        'bounded_wire_admission', 'decode_gate', 'arbitrary_bytes'},
     'res://tests/unit/test_protocol_handshake_fields.gd': {'compatibility', 'geometry', 'bounds'},
     'res://tests/unit/test_protocol_events.gd': {'event_surface'},
     'res://tests/unit/test_handshake.gd': {
@@ -103,7 +103,7 @@ EXPECTED.update({
     'res://tests/unit/test_peer_lifecycle.gd': {'checksum_export', 'healthy_exchange', 'real_desync', 'terminal_timeout', 'close',
         'checksum_conflict', 'checksum_future', 'checksum_invalid', 'stale_checksum', 'interrupted_resume', 'checksum_capacity',
         'event_capacity', 'statistics', 'pacing_aggregate',
-        'lockstep_checksums', 'later_peer_expiry', 'minimum_mesh_checksums'},
+        'lockstep_checksums', 'later_peer_expiry', 'minimum_mesh_checksums', 'mixed_transport_mesh'},
     'res://tests/unit/test_input_endpoint.gd': {'loss_ack', 'input_gap_regressions', 'delayed_start', 'reference_skip', 'retry', 'validation', 'retention', 'capacity',
         'pending_output_boundary', 'ownership',
         'status_nudge', 'status_nudge_transitions', 'input_batch_shape', 'input_ack_admission',
@@ -249,7 +249,7 @@ EXPECTED['res://tests/unit/test_signalfish_spectator_host.gd'] = {
     'fair_liveness', 'finish_retry', 'callback_lifetimes', 'setup_callbacks', 'web_socket_budget'}
 EXPECTED['res://tests/unit/test_peer_session.gd'].update({
     'scheduled_inputs', 'raised_frontier', 'confirmed_input_lookup', 'synchronization_events', 'synchronization_timeout', 'reply_mismatch',
-    'role_registry', 'caller_departure_requests', 'gossip_disconnect_fold', 'step_service_surface', 'max_width_record_replay'})
+    'role_registry', 'caller_departure_requests', 'gossip_disconnect_fold', 'step_service_surface', 'max_width_record_replay', 'bounded_soak'})
 EXPECTED['res://tests/unit/test_replay_callbacks.gd'].add('failure_kinds')
 EXPECTED['res://tests/unit/test_replay_diagnostics.gd'].update({'failure_download', 'comparison_domains'})
 EXPECTED['res://tests/unit/test_replay_final_coverage.gd'] = {'final_state_coverage', 'viewer_final_coverage', 'selected_state_coverage', 'terminal_checkpoints'}

@@ -345,7 +345,7 @@ jobs:
             .cache/reference/downloads
             .cache/reference/cargo/registry/cache
             .cache/reference/cargo/registry/index
-          key: reference-godot-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('docs/reference/pins.json', 'scripts/oracle/rust/Cargo.lock') }}
+          key: reference-godot-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('docs/reference/pins.json', 'scripts/oracle/rust/Cargo.lock') }}
       - name: Prepare the pinned editor
         run: |
           PYTHONPATH=scripts/reference python3 - <<'PY'
