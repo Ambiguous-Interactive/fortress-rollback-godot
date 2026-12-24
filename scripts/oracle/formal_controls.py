@@ -9,7 +9,9 @@ TLC jar and fails unless TLC reports exactly the registered counterexample.
 
 A control cannot pass by crashing: every entry also model-checks its positive
 companion to the complete state graph, so a parse error, wrong jar or exhausted
-heap fails every case instead of masquerading as a rejection.
+heap fails every case instead of masquerading as a rejection. The registered
+positive fair-delivery mismatch model is checked separately for a clean
+complete non-empty graph.
 """
 import json
 from pathlib import Path
@@ -40,6 +42,13 @@ CONTROLS = (
     {'config': 'CoordinatedReadyDigest_ProvisionalCounts.cfg', 'module': 'CoordinatedReadyDigest.tla',
      'counterexample': 'Error: Invariant LockedDigestAuthorized is violated.',
      'positive': 'CoordinatedReadyDigest.cfg'},
+)
+
+# Positive fair-delivery models that must verify without a counterexample. A
+# clean, non-empty, fully exhausted state graph proves the configuration's
+# temporal property rather than only replaying a bounded trace.
+POSITIVE_MODELS = (
+    {'config': 'SyncHandshakeV1Mismatch.cfg', 'module': 'SyncHandshakeV1.tla'},
 )
 
 COMPLETE = 'Model checking completed. No error has been found.'
@@ -83,6 +92,8 @@ def outcome(returncode, log, label, *, expected):
     """
     if 'Parsing or semantic analysis failed' in log or 'TLC threw' in log:
         raise ValueError(f'{label}: TLC failed to analyse the pinned module')
+    if 'TIMEOUT:' in log or 'TOOL_FAILURE:' in log:
+        raise ValueError(f'{label}: TLC tool or timeout failure')
     violations = VIOLATION.findall(log)
     if expected is None:
         if returncode != 0 or not COMPLETION.search(log):
@@ -168,11 +179,15 @@ def check(output, jar, manifest, *, offline):
     """
     tree = sources(manifest, offline=offline)['fortress'] / 'specs/tla'
     names = {control[key] for control in CONTROLS for key in ('module', 'config', 'positive')}
+    names.update(model[key] for model in POSITIVE_MODELS for key in ('module', 'config'))
     reviewed = reviewed_digests(names)
+    missing_inputs = sorted(name for name in names if not (tree / name).is_file())
+    if missing_inputs:
+        raise ValueError('registered specs/tla inputs missing: ' + ', '.join(missing_inputs))
     # Track the whole pinned tree, not only the registered names: a TLC artefact
     # written next to any other module must fail the run too.
     before = {path: digest(path) for path in sorted(tree.glob('*.tla')) + sorted(tree.glob('*.cfg'))}
-    for name in names:
+    for name in sorted(names):
         if before[tree / name] != reviewed[name]:
             raise ValueError(f'registered specs/tla/{name} differs from the reviewed parity-ledger bytes')
     models = output / 'models'
@@ -203,9 +218,25 @@ def check(output, jar, manifest, *, offline):
                      'log_sha256': digest(directory / 'tlc.log')})
         print(f'{config.stem}: rejected as required ({rejected["counterexample"]!r}, '
               f'positive {verified["distinct_states"]} distinct states)', flush=True)
+    model_rows = []
+    for model in POSITIVE_MODELS:
+        module, config = models / model['module'], models / model['config']
+        for path in (module, config):
+            if not path.is_file():
+                raise ValueError(f'registered positive model input missing: {path.name}')
+        directory = output / config.stem
+        directory.mkdir(parents=True, exist_ok=True)
+        code, log = run_tlc(jar, directory, module, config)
+        verified = outcome(code, log, config.stem + ':model', expected=None)
+        model_rows.append({'config': model['config'], 'module': model['module'], 'verdict': 'verified',
+                           'exit': verified['returncode'], 'distinct_states': verified['distinct_states'],
+                           'config_sha256': before[tree / model['config']],
+                           'module_sha256': before[tree / model['module']],
+                           'log_sha256': digest(directory / 'tlc.log')})
+        print(f'{config.stem}: verified ({verified["distinct_states"]} distinct states)', flush=True)
     require_unchanged('pinned TLA sources', before,
                       {path: digest(path) for path in sorted(tree.glob('*.tla')) + sorted(tree.glob('*.cfg'))})
-    return rows
+    return rows, model_rows
 
 
 def main():
@@ -231,7 +262,7 @@ def run(args):
     probe = subprocess.run(['java', '-version'], capture_output=True, text=True, encoding='utf-8', timeout=20)
     if probe.returncode:
         raise ValueError('Java version probe failed')
-    controls = check(args.output, args.tlc_jar.resolve(), manifest, offline=args.offline)
+    controls, positive_models = check(args.output, args.tlc_jar.resolve(), manifest, offline=args.offline)
     require_unchanged('pin manifest', manifest_bytes, (ROOT / 'docs/reference/pins.json').read_bytes())
     require_unchanged('repository identity', identity, git_identity())
     receipt.write_text(json.dumps({
@@ -240,8 +271,9 @@ def run(args):
         'manifest_sha256': digest(ROOT / 'docs/reference/pins.json'),
         'commit': identity['commit'], 'working_tree_dirty': identity['working_tree_dirty'],
         'java_version': (probe.stdout + probe.stderr).strip(), 'TLC_sha256': jar_digest,
-        'controls': controls}, indent=2) + '\n')
-    print(f'formal controls: {len(controls)} registered counterexamples reproduced', flush=True)
+        'controls': controls, 'positive_models': positive_models}, indent=2) + '\n')
+    print(f'formal controls: {len(controls)} registered counterexamples reproduced, '
+          f'{len(positive_models)} positive models verified', flush=True)
 
 
 if __name__ == '__main__':

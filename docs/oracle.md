@@ -384,11 +384,11 @@ analysis. A companion that reaches no states at all (an unsatisfiable `Init`
 prints a normal clean completion over zero states) is rejected as vacuous rather
 than counted as exhausted. The launcher requires the registered property to be
 the run's only violation line, at column zero, with its own TLC exit code (12 for
-an invariant, 13 for a temporal property), and no parse, analysis or
-clean-completion line. A requirement that merely has to appear somewhere would
-let a second, unrelated failure — or the expected text quoted inside another
-case's counterexample dump — satisfy it. Every registered module and
-configuration must also match the reviewed digest in
+an invariant, 13 for a temporal property), and no parse, analysis, clean-completion,
+tool-failure or timeout line. A requirement that merely has to appear somewhere
+would let a second, unrelated failure — or the expected text quoted inside
+another case's counterexample dump — satisfy it. Every registered module,
+configuration and positive model must also match the reviewed digest in
 `docs/reference/parity-ledger.json#inventory.files`; a neutralized `FIX_MODE`
 that still fails its property would otherwise pass. That binding catches an
 accidental or lone edit, not a change that rewrites the ledger in the same
@@ -397,6 +397,18 @@ is a diff a reviewer sees, not a gate. A control that stops failing fails the
 gate rather than passing silently. The
 pinned `specs/tla` tree is copied to scratch first, so TLC's `_TTrace_`
 exploration artefacts never touch the verified upstream sources.
+
+The launcher also verifies the registered positive fair-delivery model
+`SyncHandshakeV1Mismatch.cfg` against `SyncHandshakeV1.tla` in its own output
+and metadir directory. It must exit 0 with a clean completion, no violation,
+zero queued states and a non-empty state graph; parse, tool, timeout, violation
+and zero-state outcomes fail closed. The verified run generated 8,508 states
+with 4,320 distinct states and zero queued states. The receipt records the
+model's `verified` verdict, exit code, distinct state count and config, module
+and transcript digests under `positive_models`. Deterministic tests in
+`scripts/oracle/test_formal_controls.py` pin the registration, reviewed digest
+binding, unique metadir, missing or mutated input refusal before TLC starts, and
+the fail-closed outcomes without invoking Java.
 
 The check runs in the Nightly model job on both pins, like the other pinned
 model checks. It is not part of `make test-oracle`: that tier is the fast,
