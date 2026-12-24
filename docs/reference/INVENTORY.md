@@ -386,7 +386,20 @@ generation after ten writes. It checks each payload and checksum. The
 verifies a save and load at frame zero, replaces it with an empty snapshot at
 the largest valid frame, and checks rejection outside the signed 32-bit frame
 domain. The `failures` and `ownership` cases protect
-atomic publication and owned results.
+atomic publication and owned results. The `metadata_queries` case (164
+assertions per repetition on both pins) pins query-only metadata without
+opening a view: `has_snapshot` rejects unconfigured, out-of-range (negative and
+2147483648), unwritten, overwritten and active-view frames and accepts
+retained frames; `inspect` and `generation_for` return matching generation and
+owned bytes/checksum copies with typed `NOT_CONFIGURED`, `FRAME_RANGE`, `BUSY`,
+`HISTORY_UNAVAILABLE` and `OK` codes. `retained_checksums` sorts frame entries
+after ring wrap, returns owned 16-byte checksum copies, omits checksum-free
+entries when checksums are disabled, returns empty while a save or load view is
+active, drops overwritten entries, and clears on reconfigure while generations
+stay monotonic. Mutating returned arrays, dictionaries, bytes or checksums
+cannot alter retained history. Snapshot slots remain capped at 65,536,
+snapshots at 16,777,216 bytes (16 MiB) and storage budgets at 67,108,864 bytes
+(64 MiB).
 
 From the pinned source, the normal library suite reports
 `19 passed; 0 failed` for the storage container:
@@ -3868,11 +3881,13 @@ Simulation corpus and infrastructure (`tests/simulation`):
   mixed reliable-delay/unreliable-loss link classes in one mesh, repeated
   `PeerStall`/16,384-step endurance, exact D14 five-player replay, same-step
   two-target graceful removal and Rust-only SimNet bandwidth/fragmentation/
-  sparse-save models. Bounded local analogues for D14 recording/replay,
-  same-step two-target removal, the default 128-entry pending-output boundary,
-  mixed reliable/unreliable link classes and a 2048-frame bounded soak were
-  added in sessions 804 and 806; the exact Rust schedules, 16,384-step
-  `PeerStall` endurance and SimNet axes stay explicit limits. `sometimes_state.rs` is
+  sparse-save models. Bounded local analogues for D14 recording/replay
+  (five- and eight-player lossy graceful-drop recording/replay), same-step
+  two-target removal, the default 128-entry pending-output boundary, mixed
+  reliable/unreliable link classes and a 2048-frame bounded soak were added in
+  sessions 804, 806 and 808; the exact Rust D14 fixtures, 16,384-step
+  `PeerStall` endurance, SimNet axes and 4,000,000-frame live-heap soak stay
+  explicit limits. `sometimes_state.rs` is
   test-artifact-only (not applicable); `baseline_sweep.rs`/`sweep-v3.json`/
   `pacing_cliff.rs` are Rust cost experiments with separate Godot benchmarks,
   not shared thresholds.
@@ -4217,6 +4232,48 @@ python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.7.2/Godot_
   --suite res://tests/unit/test_peer_lifecycle.gd --suite res://tests/unit/test_endpoint_lifecycle.gd \
   --suite res://tests/unit/test_peer_checksum_repair.gd --seed 1701 --jobs 1
 ```
+
+## Session 808 snapshot and replay evidence
+
+Session 808 adds deterministic local evidence for snapshot metadata queries and
+an eight-player drop recording/replay analogue without changing production
+behavior:
+
+- `tests/unit/test_snapshot_history.gd::metadata_queries` (164 assertions per
+  repetition) pins `has_snapshot`, `inspect`, `generation_for` and
+  `retained_checksums` across unconfigured, empty, out-of-range, unwritten,
+  overwritten, active-view, checksum-disabled and reconfigured states. It
+  verifies frame-sorted checksum metadata after ring wrap, owned 16-byte copy
+  isolation, monotonic generations and caller-mutation non-aliasing. A
+  production mutant removing the `checksum.size() == 16` filter in
+  `snapshot_history.gd::retained_checksums` failed the named assertion
+  `checksum-free history omits disabled checksum entries` in all four runs on
+  Godot 4.7.2; restore was clean.
+- `tests/unit/test_peer_drop_replay.gd::eight_player_lossy_graceful_drop`
+  (23,915 assertions per repetition) extends the five-player lossy
+  graceful-drop fixture to the maximum supported eight-player roster: seed
+  91008008, 16 frames, 516-byte inputs, 7% loss and 19% reordering. Target peer
+  seven departs gracefully after frame nine; the initiator misses its final
+  input and receives donor backfill while all seven survivors certify cut nine,
+  repeat the frozen cut input through frame fifteen, capture boundary sixteen
+  without new local input, round-trip decoded v6 recordings byte-identically
+  and match independent canonical state and statuses in callback and expert
+  playback. Pre-cut byte and disconnected-status rewrite controls fail at
+  boundaries nine and eleven. The shared parameterization keeps the
+  five-player case at 4,321 assertions and its original 20-frame canonical
+  state. A deliberate test-control mutation (expecting seven recorded player
+  slots instead of eight) failed the named assertion
+  `the recording keeps every roster player slot` in every run; restore was
+  clean. Both new cases are registered in
+  `scripts/reference/ownership_probes.py` and pass in the focused two-suite
+  command on Godot 4.3 and 4.7.2.
+
+Limits: the exact Rust D14 fixture and frame-327 trace, exact
+16,384-step/PeerStall schedule, 4,000,000-frame/live-heap soak, SimNet
+trace-hash parity, automatic coordinator failover, hot join, browser/mobile
+packaging, native/browser replay comparison and release coverage certification
+remain explicit deferred or divergent limits owned by their issues
+(#13/#24/#27/#34/#45); `semantic_audit_complete` stays false.
 
 ## Remaining B2 requirements
 

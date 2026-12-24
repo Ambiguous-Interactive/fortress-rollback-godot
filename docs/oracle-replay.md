@@ -178,13 +178,25 @@ every boundary with an independently summed original-input/status history,
 including the disconnected suffix. Pre-cut byte and disconnected-status rewrite
 controls on a decoded survivor recording must fail at their owning boundary.
 
+A fourth case runs all eight supported peer endpoints under a fixed seed,
+16-frame lossy/reordered schedule with 516-byte inputs. The target peer leaves
+gracefully after frame nine; the initiator misses the target's final input and
+receives donor backfill while all seven survivors certify cut nine, repeat the
+frozen cut input afterward, continue through frame fifteen, and finalize and
+capture boundary sixteen without a new local sample. Every survivor's actual
+serialized recording passes the production decoder and byte-identical version-6
+round trip; callback and expert playback compare all 17 boundaries with an
+independently summed original-input/status history, including the disconnected
+suffix. Pre-cut byte and disconnected-status rewrite controls on a decoded
+survivor recording fail at boundaries nine and eleven respectively.
+
 Each survivor's actual serialized recording passes the production decoder.
 Callback and expert playback compare every boundary with an independently
 summed original-input/status history, including the captured final state.
 Controls corrupt the last input, change a disconnected status while rebuilding
 its input digest, and corrupt the terminal checksum. They must stop at boundaries
 eleven, ten and twelve respectively, with the exact input/state comparison.
-The native runner and ownership inventory include all three cases.
+The native runner and ownership inventory include all four cases.
 
 Run `make test-focus SUITE=res://tests/unit/test_peer_drop_replay.gd` with either
 pinned engine. These cases establish scoped Godot recording/playback acceptance

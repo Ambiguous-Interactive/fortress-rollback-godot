@@ -6,7 +6,7 @@ const Writer = preload("res://addons/fortress_rollback/core/snapshot_writer.gd")
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["round_trip", "failures", "ownership", "validation", "misuse", "wide_writes", "reusable_reads"])
+	return PackedStringArray(["round_trip", "failures", "ownership", "validation", "misuse", "wide_writes", "reusable_reads", "metadata_queries"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -25,6 +25,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_wide_writes(context)
 		"reusable_reads":
 			_reusable_reads(context)
+		"metadata_queries":
+			_metadata_queries(context)
 	context.finish()
 
 
@@ -273,3 +275,181 @@ func _reusable_reads(context: RefCounted) -> void:
 		history.terminate_views()
 		context.equal(loaded.reader.read_into(sentinel), History.Code.EXPIRED_VIEW, "termination expires reusable reader")
 		context.bytes_equal(sentinel, PackedByteArray([91]), 0, "termination preserves caller bytes")
+
+
+# Value: protects=snapshot metadata queries and owned copies; fails_when=has_snapshot opens a view or metadata aliases history; why_new=other cases open views; seam=none
+func _metadata_queries(context: RefCounted) -> void:
+	var unconfigured: RefCounted = History.new()
+	context.equal(unconfigured.has_snapshot(0), false, "unconfigured history has no snapshot")
+	context.equal(unconfigured.inspect(0).code, History.Code.NOT_CONFIGURED, "unconfigured inspect is typed")
+	context.equal(unconfigured.generation_for(0).code, History.Code.NOT_CONFIGURED, "unconfigured generation_for is typed")
+	context.equal(unconfigured.retained_checksums().is_empty(), true, "unconfigured retained checksums stay empty")
+	var history: RefCounted = _history()
+	for frame: int in [-1, 2147483648]:
+		context.equal(history.has_snapshot(frame), false, "out-of-range has_snapshot refuses")
+		context.equal(history.inspect(frame).code, History.Code.FRAME_RANGE, "inspect refuses out-of-range frame")
+		context.equal(history.generation_for(frame).code, History.Code.FRAME_RANGE, "generation_for refuses out-of-range frame")
+	context.equal(history.has_snapshot(0), false, "empty history has no snapshot")
+	context.equal(history.has_snapshot(2147483647), false, "unwritten max frame has no snapshot")
+	context.equal(history.inspect(0).code, History.Code.HISTORY_UNAVAILABLE, "unwritten inspect refuses")
+	context.equal(history.generation_for(2147483647).code, History.Code.HISTORY_UNAVAILABLE, "unwritten generation_for refuses")
+	context.equal(history.retained_checksums().is_empty(), true, "fresh history exposes no checksums")
+	var generations: Array[int] = []
+	var payloads: Array[PackedByteArray] = []
+	for frame: int in range(5):
+		var payload: PackedByteArray = PackedByteArray([frame, 0, 1, 2])
+		payloads.append(payload)
+		var save: RefCounted = history.begin_save(frame)
+		context.equal(save.code, History.Code.OK, "begin metadata save %d" % frame)
+		generations.append(save.generation)
+		context.equal(save.writer.write_bytes(payload), History.Code.OK, "write metadata payload %d" % frame)
+		context.equal(history.finish_save(save.writer, true, _checksum(frame)), History.Code.OK, "publish metadata payload %d" % frame)
+	for frame: int in [0, 1, 5]:
+		context.equal(history.has_snapshot(frame), false, "evicted or unwritten frame has no snapshot")
+	for frame: int in [2, 3, 4]:
+		context.equal(history.has_snapshot(frame), true, "retained frame reports a snapshot")
+	var entries: Array[Dictionary] = history.retained_checksums()
+	context.equal(entries.size(), 3, "ring wrap retains three checksum entries")
+	for index: int in entries.size():
+		var entry: Dictionary = entries[index]
+		var frame: int = index + 2
+		context.equal(entry.size(), 3, "retained checksum entry has three fields")
+		context.equal(entry.has_all(["frame", "generation", "checksum"]), true, "retained checksum entry names its fields")
+		context.equal(typeof(entry["frame"]), TYPE_INT, "retained frame is an integer")
+		context.equal(typeof(entry["generation"]), TYPE_INT, "retained generation is an integer")
+		context.equal(entry["frame"], frame, "retained checksums sort by frame")
+		context.equal(entry["generation"], generations[frame], "retained checksum reports save generation")
+		context.equal(typeof(entry["checksum"]), TYPE_PACKED_BYTE_ARRAY, "retained checksum is bytes")
+		context.equal(entry["checksum"].size(), 16, "retained checksum has sixteen bytes")
+		context.bytes_equal(entry["checksum"], _checksum(frame), frame, "retained checksum keeps exact bytes")
+	context.equal(history.has_snapshot(2), true, "metadata query finds retained frame")
+	context.equal(history.retained_checksums().size(), 3, "has_snapshot leaves metadata query available")
+	var read_probe: RefCounted = history.begin_load(2)
+	context.equal(read_probe.code, History.Code.OK, "has_snapshot opens no load view")
+	context.bytes_equal(read_probe.reader.read_bytes(4).bytes, payloads[2], 2, "retained load reads original payload")
+	context.equal(history.finish_load(read_probe.reader, true), History.Code.OK, "retained load completes after metadata query")
+	var inspected: RefCounted = history.inspect(2)
+	var generated: RefCounted = history.generation_for(2)
+	context.equal(inspected.code, History.Code.OK, "inspect retained frame")
+	context.equal(generated.code, History.Code.OK, "generation_for retained frame")
+	context.equal(inspected.generation, generations[2], "inspect reports exact generation")
+	context.equal(generated.generation, inspected.generation, "generation_for agrees with inspect")
+	context.bytes_equal(inspected.bytes, payloads[2], 2, "inspect keeps original payload bytes")
+	context.bytes_equal(inspected.checksum, _checksum(2), 2, "inspect keeps original checksum")
+	context.bytes_equal(generated.bytes, payloads[2], 2, "generation_for returns original payload bytes")
+	context.bytes_equal(generated.checksum, _checksum(2), 2, "generation_for returns original checksum")
+	context.equal(history.inspect(2, generations[2]).code, History.Code.OK, "inspect accepts exact generation")
+	context.equal(history.inspect(2, generations[2] + 1).code, History.Code.HISTORY_UNAVAILABLE, "inspect rejects wrong generation")
+	context.equal(history.inspect(0).code, History.Code.HISTORY_UNAVAILABLE, "inspect rejects overwritten frame")
+	context.equal(history.generation_for(1).code, History.Code.HISTORY_UNAVAILABLE, "generation_for rejects overwritten frame")
+	var owned_inspect: RefCounted = history.inspect(2)
+	owned_inspect.bytes[0] = 200
+	owned_inspect.checksum[0] = 200
+	owned_inspect.generation = 999
+	var owned_generation: RefCounted = history.generation_for(2)
+	owned_generation.bytes[0] = 201
+	owned_generation.checksum[0] = 201
+	owned_generation.generation = 1000
+	context.bytes_equal(history.inspect(2).bytes, payloads[2], 2, "inspect bytes are owned copies")
+	context.bytes_equal(history.inspect(2).checksum, _checksum(2), 2, "inspect checksum is owned copy")
+	context.equal(history.inspect(2).generation, generations[2], "inspect generation is independent")
+	context.bytes_equal(history.generation_for(2).bytes, payloads[2], 2, "generation_for bytes are owned copies")
+	context.bytes_equal(history.generation_for(2).checksum, _checksum(2), 2, "generation_for checksum is owned copy")
+	context.equal(history.generation_for(2).generation, generations[2], "generation_for result is independent")
+	var mutable: Array[Dictionary] = history.retained_checksums()
+	var changed_entry: Dictionary = mutable[0]
+	context.equal(changed_entry["frame"], 2, "first retained entry starts at frame two")
+	changed_entry["frame"] = 99
+	changed_entry["generation"] = 99
+	var changed_bytes: PackedByteArray = changed_entry["checksum"]
+	changed_bytes[0] = 99
+	changed_entry["checksum"] = changed_bytes
+	mutable[0] = changed_entry
+	var fresh: Array[Dictionary] = history.retained_checksums()
+	context.equal(fresh[0]["frame"], 2, "mutated metadata dictionary cannot rename a frame")
+	context.equal(fresh[0]["generation"], generations[2], "mutated metadata dictionary cannot change generation")
+	context.bytes_equal(fresh[0]["checksum"], _checksum(2), 2, "mutated metadata bytes cannot alter checksum")
+	mutable.clear()
+	context.equal(history.retained_checksums().size(), 3, "clearing returned array cannot erase retained metadata")
+	context.equal(history.has_snapshot(2), true, "metadata mutation cannot remove snapshot")
+	context.equal(history.inspect(2).code, History.Code.OK, "metadata mutation cannot invalidate inspect")
+	var replacing: RefCounted = history.begin_save(0)
+	context.equal(replacing.code, History.Code.OK, "begin replacement save after metadata queries")
+	context.equal(history.has_snapshot(2), false, "has_snapshot refuses while a save view is active")
+	context.equal(history.inspect(2).code, History.Code.BUSY, "inspect refuses while a save view is active")
+	context.equal(history.generation_for(2).code, History.Code.BUSY, "generation_for refuses while a save view is active")
+	context.equal(history.retained_checksums().is_empty(), true, "save view hides retained checksum metadata")
+	context.equal(history.inspect(-1).code, History.Code.FRAME_RANGE, "frame range outranks busy inspection")
+	context.equal(replacing.writer.write_bytes(payloads[0]), History.Code.OK, "replacement save writes original payload")
+	context.equal(history.finish_save(replacing.writer, true, _checksum(5)), History.Code.OK, "replacement save completes unaffected")
+	var after_replace: Array[Dictionary] = history.retained_checksums()
+	context.equal(after_replace.size(), 3, "replacement keeps three retained checksums")
+	context.equal(after_replace[0]["frame"], 0, "replacement inserts frame zero in sorted position")
+	context.equal(after_replace[0]["generation"], replacing.generation, "replacement records its new generation")
+	context.bytes_equal(after_replace[0]["checksum"], _checksum(5), 0, "replacement records its exact checksum")
+	context.equal(after_replace[1]["frame"], 2, "replacement evicts only the overwritten slot")
+	context.equal(after_replace[2]["frame"], 4, "replacement keeps later retained frame")
+	context.equal(history.has_snapshot(3), false, "replacement overwrites the prior frame three slot")
+	context.equal(history.inspect(3).code, History.Code.HISTORY_UNAVAILABLE, "overwritten frame metadata is unavailable")
+	context.bytes_equal(history.inspect(0).bytes, payloads[0], 0, "replacement saves owned payload bytes")
+	context.equal(history.inspect(0).generation, replacing.generation, "replacement generation is visible")
+	context.bytes_equal(history.inspect(0).checksum, _checksum(5), 0, "replacement checksum is visible")
+	var active_read: RefCounted = history.begin_load(2)
+	context.equal(active_read.code, History.Code.OK, "begin active load after metadata queries")
+	context.equal(history.has_snapshot(2), false, "has_snapshot refuses while a load view is active")
+	context.equal(history.inspect(2).code, History.Code.BUSY, "inspect refuses while a load view is active")
+	context.equal(history.generation_for(2).code, History.Code.BUSY, "generation_for refuses while a load view is active")
+	context.equal(history.retained_checksums().is_empty(), true, "load view hides retained checksum metadata")
+	context.bytes_equal(active_read.reader.read_bytes(4).bytes, payloads[2], 2, "active load still reads retained payload")
+	context.equal(history.finish_load(active_read.reader, true), History.Code.OK, "active load completes despite metadata refusal")
+	context.equal(history.retained_checksums().size(), 3, "load completion restores checksum metadata")
+	context.bytes_equal(history.inspect(2).checksum, _checksum(2), 2, "load view leaves retained checksum intact")
+	var old_generation: int = generations[0]
+	context.equal(history.configure(3, 4, 2, 2, 1000), History.Code.OK, "reconfigure clears history")
+	for frame: int in [0, 2, 4]:
+		context.equal(history.has_snapshot(frame), false, "reconfigured history has no retained snapshot")
+	context.equal(history.inspect(0).code, History.Code.HISTORY_UNAVAILABLE, "reconfigured inspect is unavailable")
+	context.equal(history.generation_for(2).code, History.Code.HISTORY_UNAVAILABLE, "reconfigured generation_for is unavailable")
+	context.equal(history.retained_checksums().is_empty(), true, "reconfigured history exposes no retained checksums")
+	var renewed: RefCounted = history.begin_save(0)
+	context.equal(renewed.code, History.Code.OK, "renewed save after reconfigure")
+	context.equal(renewed.generation > old_generation, true, "reconfigured save keeps generations monotonic")
+	context.equal(renewed.writer.write_bytes(PackedByteArray([9, 8, 7, 6])), History.Code.OK, "renewed save writes payload")
+	context.equal(history.finish_save(renewed.writer, true, _checksum(9)), History.Code.OK, "renewed save publishes")
+	context.equal(history.has_snapshot(0), true, "renewed frame reports snapshot")
+	context.equal(history.has_snapshot(2), false, "reconfigured old frame stays absent")
+	var renewed_entries: Array[Dictionary] = history.retained_checksums()
+	context.equal(renewed_entries.size(), 1, "renewed history exposes only new checksum metadata")
+	context.equal(renewed_entries[0]["frame"], 0, "renewed metadata names frame zero")
+	context.equal(renewed_entries[0]["generation"], renewed.generation, "renewed metadata names new generation")
+	context.bytes_equal(renewed_entries[0]["checksum"], _checksum(9), 0, "renewed metadata keeps exact checksum")
+	context.bytes_equal(history.inspect(0).bytes, PackedByteArray([9, 8, 7, 6]), 0, "renewed inspect returns new bytes")
+	context.equal(history.inspect(0, old_generation).code, History.Code.HISTORY_UNAVAILABLE, "old generation is refused after reconfigure")
+	var disabled: RefCounted = History.new()
+	context.equal(disabled.configure(2, 4, 1, 1, 1000, false), History.Code.OK, "configure checksum-free history")
+	var disabled_save: RefCounted = disabled.begin_save(0)
+	context.equal(disabled_save.code, History.Code.OK, "begin checksum-free save")
+	context.equal(disabled_save.writer.write_bytes(PackedByteArray([5, 5, 5, 5])), History.Code.OK, "write checksum-free payload")
+	context.equal(disabled.finish_save(disabled_save.writer, true, _checksum(7)), History.Code.OK, "checksum-free save ignores caller checksum")
+	context.equal(disabled.has_snapshot(0), true, "checksum-free snapshot is retained")
+	var disabled_inspect: RefCounted = disabled.inspect(0)
+	context.equal(disabled_inspect.code, History.Code.OK, "checksum-free inspect succeeds")
+	context.equal(disabled_inspect.generation, disabled_save.generation, "checksum-free inspect names generation")
+	context.equal(disabled_inspect.checksum.is_empty(), true, "checksum-free inspect carries no checksum")
+	context.bytes_equal(disabled_inspect.bytes, PackedByteArray([5, 5, 5, 5]), 0, "checksum-free inspect returns payload")
+	context.equal(disabled.generation_for(0).checksum.is_empty(), true, "checksum-free generation_for carries no checksum")
+	context.equal(disabled.retained_checksums().is_empty(), true, "checksum-free history omits disabled checksum entries")
+	context.equal(disabled.configure(2, 4, 1, 1, 1000, true), History.Code.OK, "enable checksums on reconfigure")
+	context.equal(disabled.has_snapshot(0), false, "enabled reconfigure clears checksum-free snapshot")
+	context.equal(disabled.retained_checksums().is_empty(), true, "enabled reconfigure starts without metadata")
+	var enabled_save: RefCounted = disabled.begin_save(0)
+	context.equal(enabled_save.code, History.Code.OK, "begin enabled checksum save")
+	context.equal(enabled_save.writer.write_bytes(PackedByteArray([5, 5, 5, 5])), History.Code.OK, "write enabled checksum payload")
+	context.equal(disabled.finish_save(enabled_save.writer, true, _checksum(8)), History.Code.OK, "enabled checksum save publishes")
+	var enabled_entries: Array[Dictionary] = disabled.retained_checksums()
+	context.equal(enabled_entries.size(), 1, "enabled checksum save exposes metadata")
+	context.equal(enabled_entries[0]["frame"], 0, "enabled metadata names its frame")
+	context.equal(enabled_entries[0]["generation"], enabled_save.generation, "enabled metadata names its generation")
+	context.equal(enabled_entries[0]["checksum"].size(), 16, "enabled metadata carries sixteen bytes")
+	context.bytes_equal(enabled_entries[0]["checksum"], _checksum(8), 0, "enabled metadata keeps exact checksum")
+	context.bytes_equal(disabled.inspect(0).checksum, _checksum(8), 0, "enabled inspect returns exact checksum")
