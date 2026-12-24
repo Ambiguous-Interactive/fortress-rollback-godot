@@ -158,6 +158,37 @@ connection reuse, RNG collisions, and exact microsecond time. The source
 differential covers the broader fields and exact timing. The
 [P2P oracle](oracle-p2p.md) covers gameplay and logical packet delivery.
 
+## Fair-delivery runtime witness
+
+`tests/unit/test_peer_session.gd::handshake_fair_delivery` exercises two actual
+encoded `FortressPeerSession` handshakes with a fixed 1,000 µs tick and 1,000 µs
+retry interval, two roundtrips and disabled lifecycle controls. A deterministic
+bounded transport drops the first request on each link, duplicates the first
+reply on each link, and delays the first retry so a later retry arrives first;
+the case asserts that loss, duplication, reordering and poll-driven retries all
+occurred within the retry bound. The matching configuration reaches `running`
+with progress and completion events and no diagnostic failure. The mismatching
+configuration (peer fps 60 versus 61) never reaches `running`; both peers
+terminate with one oriented `incompatible` event each, `reason`
+`{field: fps, ours: 60, theirs: 61}` mirrored for the other peer, and retained
+`{kind: incompatible, field: fps, peer_index: 0}` diagnostics. Late packets
+return `TERMINATED`, later polls are refused, and the mismatch remains sticky.
+The case passed 203 assertions per repetition in two runs on Godot 4.3 and
+4.7.2 at seed 1701.
+
+`formal_controls.py` also executes the pinned positive fair-delivery model
+`specs/tla/SyncHandshakeV1Mismatch.cfg` against `SyncHandshakeV1.tla` with the
+verified TLC jar in its own output and metadir directory. TLC exited 0 with
+`Model checking completed. No error has been found.`, 8,508 generated states,
+4,320 distinct states and zero queued states. The receipt's `positive_models`
+row records the verdict, exit code, distinct state count and config, module and
+transcript digests.
+
+These checks cover the pinned positive configuration and a bounded deterministic
+runtime schedule. They do not establish a fair-liveness refinement of the Godot
+implementation, arbitrary transport fairness, whole-protocol safety or release
+coverage; those obligations remain deferred.
+
 ## Upstream default trace-contract manifest
 
 The handshake gate also executes the pinned upstream
