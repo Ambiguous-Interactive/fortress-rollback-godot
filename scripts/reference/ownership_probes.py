@@ -282,7 +282,7 @@ for _suite in ['host', 'relay']:
 EXPECTED['res://tests/unit/test_signalfish_fallback_failure.gd'] = {
     'send_failure', 'receive_failure', 'latched_failure', 'busy_control', 'failed_configuration', 'healthy_configuration',
     'opaque_overlap', 'opaque_lifetime', 'reciprocal_silence', 'large_window_boundary', 'all_peer_watch', 'blocked_relay_return',
-    'relay_return_direct_receipts', 'local_service_gap', 'quality_proof_age', 'probe_loss_retry'}
+    'relay_return_direct_receipts', 'local_service_gap', 'quality_proof_age'}
 EXPECTED['res://tests/unit/test_replay_viewer_lifetime.gd'] = {
     'replacement', 'callback_controls', 'callback_termination', 'expert_controls', 'scene_busy_controls', 'scene_exit', 'scene_exit_callbacks'}
 EXPECTED['res://tests/unit/test_replay_input_navigation.gd'] = {'status_navigation', 'input_change_navigation', 'input_change_integrity', 'input_change_controls',

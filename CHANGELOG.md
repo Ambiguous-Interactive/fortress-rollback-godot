@@ -52,8 +52,6 @@
 
 ### Fixed
 
-- Retry an unanswered silent-channel quality probe on later quality reports without extending its proof freshness anchor, so a lost direct report or reply does not hold a wide-mesh page on relay for a full silence window. [Fallback guide](docs/signalfish-fallback.md#routing-and-limits)
-
 - Fix two peers leaving in the same service turn from failing closed at a coordinated drop. A pending barrier now excludes the jointly departing target and discards pre-digest reports from the old roster before certifying both cuts. [Peer lifecycle](docs/peer-lifecycle.md)
 
 - Anchor restored-channel quality-proof freshness at the later of probe dispatch and the last direct poll that drained the socket, so a delayed or backed-up poll cannot extend a stale proof into a promotion. [Fallback guide](docs/signalfish-fallback.md#routing-and-limits)
