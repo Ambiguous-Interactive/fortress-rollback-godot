@@ -433,10 +433,10 @@ func _arbitrary_bytes(context: RefCounted) -> void:
 	for count: int in range(96):
 		var body: PackedByteArray = source.bytes(source.below(192))
 		var version: int = versions[count % versions.size()]
-		var kind: int = kinds[(count / 4) % kinds.size()]
+		var kind: int = kinds[(count / versions.size()) % kinds.size()]
 		var flags: int = 0 if count % 5 != 0 else 1 + source.below(3)
 		var declared: int = body.size()
-		var mode: int = count % 4
+		var mode: int = (count / (versions.size() * kinds.size())) % 4
 		if mode == 1:
 			declared = body.size() + 1
 		elif mode == 2:
@@ -444,6 +444,14 @@ func _arbitrary_bytes(context: RefCounted) -> void:
 		elif mode == 3:
 			declared = 0xffffffff
 		corpus.append(_envelope(kind, body, version, flags, declared))
+	var malformed_lengths: Array[Dictionary] = []
+	for kind: int in [Types.Kind.SYNC_REQUEST, Types.Kind.INPUT, Types.Kind.INPUT_ACK, Types.Kind.KEEP_ALIVE]:
+		for mode: int in [1, 2, 3]:
+			var length_body: PackedByteArray = source.bytes(16 + source.below(16))
+			var length_declared: int = length_body.size() + 1 if mode == 1 else (length_body.size() - 1 if mode == 2 else 0xffffffff)
+			var length_packet: PackedByteArray = _envelope(kind, length_body, Codec.VERSION, 0, length_declared)
+			corpus.append(length_packet)
+			malformed_lengths.append({ "kind": kind, "mode": mode, "packet": length_packet })
 	for count: int in range(32):
 		corpus.append(_envelope(Types.Kind.INPUT, source.bytes(source.below(160))))
 	for kind: int in range(Types.Kind.SYNC_REQUEST, Types.Kind.FLOOR_REPLY + 1):
@@ -506,6 +514,13 @@ func _arbitrary_bytes(context: RefCounted) -> void:
 				endpoint_samples.append(packet.duplicate())
 	context.equal(accepted > 0, true, "corpus decodes accepted packets")
 	context.equal(rejected > 0, true, "corpus decodes rejected packets")
+	for sample: Dictionary in malformed_lengths:
+		var length_result: Types.Result = Codec.decode(sample.packet, limits)
+		context.equal(
+			length_result.code in [Types.Code.INVALID_PACKET, Types.Code.LIMIT_EXCEEDED],
+			true,
+			"supported-version malformed length mode %d kind %d refused" % [int(sample.mode), int(sample.kind)],
+		)
 	for expected_code: int in [Types.Code.OK, Types.Code.INVALID_PACKET, Types.Code.UNSUPPORTED_VERSION, Types.Code.UNSUPPORTED_KIND, Types.Code.LIMIT_EXCEEDED]:
 		context.equal(seen.has(expected_code), true, "corpus reaches decode code %d" % expected_code)
 	var identity_limits: Types.Limits = Types.Limits.new()

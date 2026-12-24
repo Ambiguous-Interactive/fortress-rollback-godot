@@ -940,6 +940,10 @@ class MixedLinkNet:
 	var healed: bool = false
 	var links: Dictionary = { }
 	var inflight: Array[Dictionary] = []
+	var hold_frames: Dictionary = { }
+	var block_frames: Dictionary = { }
+	var hold_released: bool = false
+	var block_released: bool = false
 	var stats: Dictionary = {
 		"sent": 0,
 		"delivered": 0,
@@ -1018,20 +1022,37 @@ class MixedLinkNet:
 			_schedule(link, bytes, now, tag)
 
 
+	func _record_withheld(target: Dictionary, bytes: PackedByteArray) -> void:
+		var limits: T.Limits = T.Limits.new()
+		limits.player_count = 4
+		limits.input_width = 4
+		var decoded: T.Result = Codec.decode(bytes, limits)
+		if decoded.code != T.Code.OK or decoded.message.kind != T.Kind.INPUT:
+			return
+		for offset: int in range(decoded.message.frame_count):
+			target[decoded.message.start_frame + offset] = true
+
+
 	func set_holding(from: int, to: int, holding: bool) -> void:
 		var link: Dictionary = _link(from, to)
 		link.holding = holding
 		if not holding:
 			_release_held(link)
+			if str(link.key) == "0:1":
+				hold_released = true
 
 
 	func set_blocked(from: int, to: int, blocked: bool) -> void:
 		var link: Dictionary = _link(from, to)
 		link.blocked = blocked
+		if not blocked and str(link.key) == "2:3":
+			block_released = true
 
 
 	func heal_all() -> void:
 		healed = true
+		hold_released = true
+		block_released = true
 		for key: String in links.keys():
 			var link: Dictionary = links[key]
 			_release_held(link)
@@ -1048,10 +1069,14 @@ class MixedLinkNet:
 		link.sent += 1
 		if link.blocked:
 			stats.blocked_drops += 1
+			if str(link.key) == "2:3":
+				_record_withheld(block_frames, bytes)
 			return
 		if link.holding:
 			stats.held += 1
 			link.held.append(bytes.duplicate())
+			if str(link.key) == "0:1":
+				_record_withheld(hold_frames, bytes)
 			return
 		if link.clean:
 			var clean_at: int = maxi(now, int(link.last_reliable_delivery_at)) if bool(link.reliable) else now
@@ -1163,8 +1188,8 @@ func _mixed_transport_mesh(context: RefCounted) -> void:
 		"outbox_batch": 0,
 		"retries": 0,
 		"pending_mismatch": false,
-		"hold_rollback": false,
-		"block_rollback": false,
+		"hold_rollback_verified": false,
+		"block_rollback_verified": false,
 		"rollback_ticks": 0,
 	}
 	for tick: int in range(1, MIXED_TOTAL_TICKS + 1):
@@ -1183,8 +1208,12 @@ func _mixed_transport_mesh(context: RefCounted) -> void:
 			_mixed_assert_checkpoint(context, mesh, reference_states, maxes, net, "phase-one checkpoint")
 	_mixed_settle_checkpoint(context, mesh, fixture, net, maxes, reference_states, "final checkpoint")
 	context.equal(int(mesh.peers[0].status().current_frame), MIXED_TOTAL_TICKS, "final mesh advances every scheduled frame")
-	context.equal(bool(maxes["hold_rollback"]), true, "hold fault window reports a pending rollback")
-	context.equal(bool(maxes["block_rollback"]), true, "block fault window reports a pending rollback")
+	context.equal(net.hold_released, true, "hold fault window released held packets")
+	context.equal(net.block_released, true, "block fault window ended blocked drops")
+	context.equal(net.hold_frames.is_empty(), false, "hold fault window withheld real input frames")
+	context.equal(net.block_frames.is_empty(), false, "block fault window withheld real input frames")
+	context.equal(bool(maxes["hold_rollback_verified"]), true, "receiver rolls back a frame withheld during hold")
+	context.equal(bool(maxes["block_rollback_verified"]), true, "receiver rolls back a frame withheld during block")
 	context.equal(int(maxes["rollback_ticks"]) > 0, true, "mixed mesh observes pending rollback frames")
 	for index: int in range(mesh.peers.size()):
 		var peer: RefCounted = mesh.peers[index]
@@ -1221,25 +1250,26 @@ func _mixed_step_tick(context: RefCounted, mesh: Dictionary, fixture: RefCounted
 	if tick == MIXED_HEAL_TICK:
 		net.heal_all()
 	net.pump(context, mesh.peers, fixture, mesh.now)
-	_mixed_observe_rollback(mesh, maxes, tick)
+	_mixed_observe_rollback(mesh, maxes, net)
 	for index: int in range(mesh.peers.size()):
 		var permitted: Array[int] = [Types.Code.OK, Types.Code.PREDICTION_STALL, Types.Code.NETWORK_BACKPRESSURE]
 		var result: Driver.StepResult = mesh.peers[index].step(mesh.now, _mixed_inputs(mesh, index))
 		context.equal(result.code in permitted, true, "mixed mesh step advances or yields recoverable pressure")
 	_mixed_flush_rounds(context, mesh, fixture, net, maxes)
-	_mixed_observe_rollback(mesh, maxes, tick)
+	_mixed_observe_rollback(mesh, maxes, net)
 	_mixed_collect_observations(context, mesh, net, maxes)
 
 
-func _mixed_observe_rollback(mesh: Dictionary, maxes: Dictionary, tick: int) -> void:
-	for peer: RefCounted in mesh.peers:
-		if int(peer.status().pending_rollback_frame) == -1:
+func _mixed_observe_rollback(mesh: Dictionary, maxes: Dictionary, net: MixedLinkNet) -> void:
+	for index: int in range(mesh.peers.size()):
+		var pending: int = int(mesh.peers[index].status().pending_rollback_frame)
+		if pending == -1:
 			continue
 		maxes["rollback_ticks"] = int(maxes["rollback_ticks"]) + 1
-		if tick >= MIXED_HOLD_FROM and tick <= MIXED_HOLD_TO:
-			maxes["hold_rollback"] = true
-		if tick >= MIXED_BLOCK_FROM and tick <= MIXED_BLOCK_TO:
-			maxes["block_rollback"] = true
+		if index == 1 and net.hold_released and net.hold_frames.has(pending):
+			maxes["hold_rollback_verified"] = true
+		if index == 3 and net.block_released and net.block_frames.has(pending):
+			maxes["block_rollback_verified"] = true
 
 
 func _mixed_flush_rounds(context: RefCounted, mesh: Dictionary, fixture: RefCounted, net: MixedLinkNet, maxes: Dictionary) -> void:

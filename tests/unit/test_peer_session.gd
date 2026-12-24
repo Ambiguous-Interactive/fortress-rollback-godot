@@ -137,6 +137,7 @@ func _build(
 	delays: Variant = null,
 	handshake: H.Options = null,
 	game_script: Script = null,
+	input_options: I.Options = null,
 ) -> Dictionary:
 	# Existing P3 fixtures isolate input/ACK traffic; lifecycle fixtures opt in.
 	if lifecycle_options == null:
@@ -191,7 +192,7 @@ func _build(
 		local.config.roster.clear()
 		for owner: int in owners:
 			local.config.roster.append(_id(owner))
-		var input: I.Options = I.Options.new()
+		var input: I.Options = input_options if input_options != null else I.Options.new()
 		input.max_pending_frames = pending
 		var game: RefCounted = ReentryGame.new(count) if reentry else Game.new(count)
 		if not reentry and game_script != null:
@@ -1029,6 +1030,7 @@ func _bounded_soak(context: RefCounted) -> void:
 		context.equal(mesh.games[index].game.bytes(), reference_states[FRAMES], "soak canonical state matches reference peer=%d" % index)
 		var final_checksums: Dictionary = peers[index].network_status().checksums
 		context.equal(int(final_checksums.next_frame) > CHECKSUM_CAP * CHECKSUM_INTERVAL, true, "checksum schedule wraps local storage peer=%d" % index)
+	_soak_pressure(context, self)
 	var target: int = (FRAMES + 1) * 4 + QUEUE_CAPACITY
 	var summary: PackedInt32Array = PackedInt32Array(
 		[
@@ -1080,6 +1082,7 @@ class SoakCounters:
 	var delivered: int = 0
 	var sequence: int = 0
 	var max_in_flight: int = 0
+	var max_outbox: int = 0
 	var max_outbox_batch: int = 0
 	var max_events: int = 0
 	var max_transitions: int = 0
@@ -1112,15 +1115,109 @@ func _soak_sample(slot: int, frame: int, seed_value: int) -> PackedByteArray:
 
 
 func _soak_sample_high_water(peer: Peer, counters: SoakCounters) -> void:
+	counters.max_events = maxi(counters.max_events, peer._events.size())
 	for endpoint_index: int in range(peer._ids.size()):
 		var endpoint: RefCounted = peer._endpoint(endpoint_index)
 		counters.max_pending = maxi(counters.max_pending, endpoint._state.pending.size())
 		counters.max_received = maxi(counters.max_received, endpoint._state.received.size())
+		counters.max_outbox = maxi(counters.max_outbox, endpoint._outbox.size())
+		counters.max_events = maxi(counters.max_events, endpoint._events.size())
+		counters.max_transitions = maxi(counters.max_transitions, endpoint._transitions.size())
 	counters.max_checksum_local = maxi(counters.max_checksum_local, peer._checksums._local.size())
 	for reports: Dictionary in peer._checksums._remote.values():
 		counters.max_checksum_remote = maxi(counters.max_checksum_remote, reports.size())
 	if peer._core != null:
 		counters.max_plan = maxi(counters.max_plan, peer._core._plan.size())
+
+
+func _soak_pressure(context: RefCounted, fixture: RefCounted) -> void:
+	var limits: T.Limits = T.Limits.new()
+	limits.player_count = 2
+	limits.input_width = 4
+	var outbox_caps: I.Options = I.Options.new()
+	outbox_caps.max_outbox = 4
+	outbox_caps.max_events = 64
+	outbox_caps.max_transitions = 64
+	var outbox_mesh: Dictionary = fixture._build(context, 2, 0, false, 128, true, false, 8, L.Options.new(), 60, 0, null, 128, 0, false, null, null, null, outbox_caps)
+	context.equal(outbox_mesh.peers[1].step(1, fixture._inputs(outbox_mesh, 1)).code, Types.Code.OK, "outbox pressure peer supplies negotiated headers")
+	var outbox_packets: Array[Dictionary] = fixture._drain(outbox_mesh)
+	var quality: T.Message = Codec.decode(outbox_packets[0].bytes, limits).message
+	quality.kind = T.Kind.QUALITY_REPORT
+	quality.token.resize(16)
+	var quality_bytes: PackedByteArray = Codec.encode(quality, limits).bytes
+	var outbox_peer: RefCounted = outbox_mesh.peers[0]
+	outbox_peer.drain_outbox()
+	outbox_peer.drain_events()
+	outbox_peer.drain_transitions()
+	for count: int in range(4):
+		context.equal(outbox_peer.receive(quality_bytes, fixture._id(1), 1), I.Code.OK, "outbox pressure fills reply %d" % count)
+		outbox_peer.drain_events()
+		outbox_peer.drain_transitions()
+	var outbox_before: Array = _status_snapshot(outbox_peer)
+	context.equal(outbox_peer.receive(quality_bytes, fixture._id(1), 1), I.Code.BACKPRESSURE, "fifth outbox reply hits configured cap")
+	context.equal(_status_snapshot(outbox_peer), outbox_before, "outbox cap refusal preserves peer state")
+	context.equal(outbox_peer.drain_outbox().size(), 4, "outbox cap retains exactly four owned packets")
+	var transition_caps: I.Options = I.Options.new()
+	transition_caps.max_outbox = 64
+	transition_caps.max_events = 64
+	transition_caps.max_transitions = 4
+	var transition_mesh: Dictionary = fixture._build(context, 2, 0, false, 128, true, false, 8, L.Options.new(), 60, 0, null, 128, 0, false, null, null, null, transition_caps)
+	context.equal(transition_mesh.peers[1].step(1, fixture._inputs(transition_mesh, 1)).code, Types.Code.OK, "transition pressure peer supplies negotiated headers")
+	var transition_packets: Array[Dictionary] = fixture._drain(transition_mesh)
+	var ack: T.Message = Codec.decode(transition_packets[0].bytes, limits).message
+	ack.kind = T.Kind.INPUT_ACK
+	ack.token.resize(16)
+	var ack_bytes: PackedByteArray = Codec.encode(ack, limits).bytes
+	var transition_peer: RefCounted = transition_mesh.peers[0]
+	transition_peer.drain_outbox()
+	transition_peer.drain_events()
+	transition_peer.drain_transitions()
+	for count: int in range(4):
+		context.equal(transition_peer.receive(ack_bytes, fixture._id(1), 1), I.Code.OK, "transition pressure fills receipt %d" % count)
+		transition_peer.drain_events()
+		transition_peer.drain_outbox()
+	var transition_before: Array = _status_snapshot(transition_peer)
+	context.equal(transition_peer.receive(ack_bytes, fixture._id(1), 1), I.Code.BACKPRESSURE, "fifth transition receipt hits configured cap")
+	context.equal(_status_snapshot(transition_peer), transition_before, "transition cap refusal preserves peer state")
+	context.equal(transition_peer.drain_transitions().size(), 4, "transition cap retains exactly four owned transitions")
+	var event_options: L.Options = L.Options.new()
+	event_options.max_events = 2
+	var event_mesh: Dictionary = fixture._build(context, 2, 0, false, 128, true, false, 8, event_options, 1)
+	context.equal(event_mesh.peers[0].poll(500001), I.Code.OK, "event pressure observes interruption")
+	context.equal(event_mesh.peers[1].poll(500001), I.Code.OK, "event pressure peer sends keepalive")
+	event_mesh.now = 500001
+	for packet: Dictionary in fixture._drain(event_mesh):
+		if packet.from == 1:
+			context.equal(event_mesh.peers[0].receive(packet.bytes, fixture._id(1), 500001), I.Code.OK, "event pressure delivers contact")
+	event_mesh.peers[0].drain_outbox()
+	event_mesh.peers[0].poll(1000003)
+	var overflow: Array[Dictionary] = event_mesh.peers[0].drain_events()
+	context.equal(
+		overflow.map(
+			func(event: Dictionary) -> String:
+				return event.kind,
+		),
+		["network_interrupted", "network_resumed", "event_capacity_exceeded"],
+		"event capacity reaches cap and keeps the reserved overflow diagnostic",
+	)
+	context.equal(event_mesh.peers[0].status().reason, Types.Code.PROTOCOL_FAILED, "event overflow terminates explicitly")
+
+
+func _status_snapshot(peer: RefCounted) -> Array:
+	var observed: Types.Status = peer.status()
+	var endpoint: RefCounted = peer._endpoint(0)
+	return [
+		observed.current_frame,
+		observed.confirmed_frame,
+		observed.pending_rollback_frame,
+		observed.lifecycle,
+		observed.reason,
+		endpoint._outbox.size(),
+		endpoint._events.size(),
+		endpoint._transitions.size(),
+		endpoint._state.pending.size(),
+		endpoint._state.received.size(),
+	]
 
 
 func _soak_hash(value: int, seed_value: int) -> int:
