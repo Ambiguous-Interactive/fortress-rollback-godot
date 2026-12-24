@@ -853,6 +853,8 @@ func _bounded_soak(context: RefCounted) -> void:
 				else:
 					context.equal(result.code, Types.Code.OK, "bounded soak step peer=%d tick=%d" % [index, counters.ticks])
 					return
+			for index: int in range(COUNT):
+				_soak_sample_high_water(peers[index], counters)
 			var drained: Array[Dictionary] = _drain(mesh)
 			counters.max_outbox_batch = maxi(counters.max_outbox_batch, drained.size())
 			if drained.size() > MAX_OUTBOX_BATCH:
@@ -934,6 +936,8 @@ func _bounded_soak(context: RefCounted) -> void:
 					context.equal(result.code, Types.Code.OK, "soak checkpoint recovery peer=%d frame=%d" % [index, next_checkpoint])
 					return
 			for iteration: int in range(4):
+				for index: int in range(COUNT):
+					_soak_sample_high_water(peers[index], counters)
 				var drained: Array[Dictionary] = _drain(mesh)
 				if drained.is_empty():
 					break
@@ -1003,6 +1007,8 @@ func _bounded_soak(context: RefCounted) -> void:
 	context.equal(counters.max_in_flight > 0, true, "transport in-flight high-water was observed")
 	context.equal(counters.max_outbox_batch <= MAX_OUTBOX_BATCH, true, "per-tick outbox drain stays bounded")
 	context.equal(counters.max_outbox_batch > 0, true, "outbox drain high-water was observed")
+	context.equal(counters.max_outbox <= MAX_OUTBOX, true, "endpoint outbox pre-drain high-water stays bounded")
+	context.equal(counters.max_outbox > 0, true, "endpoint outbox pre-drain high-water was observed")
 	context.equal(counters.max_events <= MAX_EVENTS, true, "event drain high-water stays bounded")
 	context.equal(counters.max_events > 0, true, "event drain high-water was observed")
 	context.equal(counters.max_transitions <= MAX_TRANSITIONS, true, "transition drain high-water stays bounded")

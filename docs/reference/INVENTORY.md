@@ -4042,10 +4042,10 @@ runtime behavior:
   checkpoint plus a dedicated counter pinning all 24 retained confirmed-row
   rechecks. Pre-drain high-water assertions cover pending output, endpoint
   receive history, local/remote checksum maps (with observed remote reports),
-  fixed snapshot slots, callback plans, event/transition/outbox storage and
-  in-flight transport; a bounded pressure phase reaches configured outbox,
-  transition and lifecycle-event caps and checks their documented refusal or
-  fatal overflow behavior. It passes 504 assertions per repetition on Godot
+  fixed snapshot slots, callback plans, event/transition/outbox storage (with
+  a nonzero pre-drain outbox peak) and in-flight transport; a bounded pressure
+  phase reaches configured outbox, transition and lifecycle-event caps and
+  checks their documented refusal or fatal overflow behavior. It passes 506 assertions per repetition on Godot
   4.3 and 4.7.2; targeted checksum-cap, received-cap and confirmed-ring mutants
   fail named assertions. The exact 4,000,000-frame/live-heap and hot-join soak
   remains deferred with #24/#43 and #13.
@@ -4066,9 +4066,10 @@ runtime behavior:
   unreliable-loss links, a changing input sampler, Hold/Block/Heal events and
   production retries. It observes real retransmit-delay, loss, duplication,
   reordering, hold and block traffic, records frames withheld on each faulted
-  link and requires the affected receiver to roll back one of those frames
-  after release, executes real rollbacks/resimulations, preserves reliable-link
-  ordering and compares checkpoint/final canonical state with an independent
+  link and requires delivery from that link after release to schedule the
+  affected receiver's rollback to a withheld frame, executes real
+  rollbacks/resimulations, preserves reliable-link ordering and compares
+  checkpoint/final canonical state with an independent
   original-input reference. All remote endpoints are checked for queue/history
   bounds, retained recent frames and old-frame eviction. It passes 13,437
   assertions per repetition on both pins; an endpoint received-history trim

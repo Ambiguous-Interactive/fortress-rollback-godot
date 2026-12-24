@@ -136,9 +136,9 @@ and checks their documented refusal or fatal overflow. The
 [`mixed_transport_mesh`](../tests/unit/test_peer_lifecycle.gd)
 case runs a four-peer mesh with distinct directed reliable-delay and
 unreliable-loss links, changing inputs through Hold/Block/Heal windows,
-recorded withheld frames with receiver rollback after release, production
-retries, reliable ordering, canonical comparison and all-endpoint eviction/
-history bounds. Both pass on Godot 4.3 and 4.7.2; the 4,000,000-frame live-heap
+recorded withheld frames with delivery-attributed receiver rollback after
+release, production retries, reliable ordering, canonical comparison and
+all-endpoint eviction/history bounds. Both pass on Godot 4.3 and 4.7.2; the 4,000,000-frame live-heap
 soak, exact 16,384-step Rust schedule and trace-hash parity remain open under
 #24/#34/#43.
 
