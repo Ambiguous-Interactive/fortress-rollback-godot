@@ -4,7 +4,7 @@ The [parity ledger](parity-ledger.json) is a reproducible **source-family discov
 baseline and reviewed applicability record**, advancing [B2 / issue 13](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13).
 All 401 classified source families carry a reviewed decision (see the
 [completed source applicability audit](#completed-source-applicability-audit));
-55 families remain explicitly deferred to owning issues and still block release.
+49 families remain explicitly deferred to owning issues and still block release.
 Executed port coverage is a separate gate: release certification requires
 passing receipts and coverage bundles, not ledger decisions alone.
 The pinned Fortress revision is `25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`.
@@ -3796,9 +3796,12 @@ Verification tooling (`scripts/verification`):
   recorded as intentional tooling divergences: the port runs its reviewed
   bounded subset through `formal_controls.py`, `handshake_formal.py` and the
   projection launchers, and uses its own inventory/coverage ledger.
-  `verify-sync-handshake-traces.py` is deferred because the local handshake
-  launcher passes six explicit generated trace paths; the source default
-  manifest, runtime producer and duplicate-reply fixture are not executed.
+  `verify-sync-handshake-traces.py` is executed in its default-manifest mode by
+  `handshake_formal.py::run_source_trace_contract` under `handshake_launch.py`:
+  it runs the four source fixtures and four ephemeral pinned runtime traces
+  through the verified TLC jar, requires the eight exact verdicts and unchanged
+  upstream tree, and binds the transcript and fixture digests in the formal
+  receipt (session 806 below). The checker remains development-only tooling.
 
 Simulation corpus and infrastructure (`tests/simulation`):
 
@@ -3820,9 +3823,10 @@ Simulation corpus and infrastructure (`tests/simulation`):
   `PeerStall`/16,384-step endurance, exact D14 five-player replay, same-step
   two-target graceful removal and Rust-only SimNet bandwidth/fragmentation/
   sparse-save models. Bounded local analogues for D14 recording/replay,
-  same-step two-target removal and the default 128-entry pending-output boundary
-  were added in the completed audit below; the exact Rust schedules and the
-  mixed-class/SimNet axes stay explicit limits. `sometimes_state.rs` is
+  same-step two-target removal, the default 128-entry pending-output boundary,
+  mixed reliable/unreliable link classes and a 2048-frame bounded soak were
+  added in sessions 804 and 806; the exact Rust schedules, 16,384-step
+  `PeerStall` endurance and SimNet axes stay explicit limits. `sometimes_state.rs` is
   test-artifact-only (not applicable); `baseline_sweep.rs`/`sweep-v3.json`/
   `pacing_cliff.rs` are Rust cost experiments with separate Godot benchmarks,
   not shared thresholds.
@@ -3835,11 +3839,11 @@ Additional test infrastructure reviewed in this slice:
   deterministic replay, protocol, configuration, snapshot and raw-wire cases.
 - `tests/network/multi_process.rs` is the raw-UDP child-process peer harness;
   supported fixed-roster fault and handshake behavior maps to the deterministic
-  P2P oracle profiles and sustained-mesh cases. `tests/network/soak.rs` is the
-  real remaining gap: its 4,000,000-frame/virtual-hour live-heap and high-water
-  soak plus periodic hot-join target has no local equivalent (local evidence
-  stops at 400 frames/three ring wraps and manual memory sampling), so it is
-  recorded as `deferred` with #24/#43 and release-tier R3.
+  P2P oracle profiles and sustained-mesh cases. Session 806 adds the bounded
+  `test_peer_session.gd::bounded_soak` analogue (2048 frames, 16 full 128-row
+  wraps, periodic silence/fault recovery and high-water checks), but the
+  4,000,000-frame/virtual-hour live-heap soak and ignored hot-join target remain
+  deferred with #24/#43 and release-tier R3.
 
 The session also corrected `docs/oracle-p2p.md`'s stale statement that Godot
 accepted overlapping flights past a missing reference. `input_endpoint.gd`
@@ -3918,7 +3922,9 @@ additional intentional divergences (200 total), 112 additional exclusions
 (133 total) and 3 additional deferred families (55 total). The 55 deferred
 families name their owning issues (#20, #24, #25, #27, #30, #31, #33, #34, #42,
 #48, #49, #50) and still block release coverage certification, so
-`semantic_audit_complete` stays false.
+`semantic_audit_complete` stays false. Session 806 later reclassified the six
+handshake trace-contract families as intentional divergences, leaving 49
+deferred families.
 
 - Documentation and policy (`docs/`, `wiki/`, `README.md`, `CHANGELOG.md`):
   39 families reviewed. `docs/getting-started.md`, `wiki/Getting-Started.md`,
@@ -3998,12 +4004,60 @@ Concrete verification added in this slice:
   on the deterministic Linux fixture.
 
 Limits: the exact Rust D14 fixture, exact 16,384-step/PeerStall schedule,
-mixed reliable-delay/unreliable-loss mesh classes, automatic coordinator
-failover, hot join, browser/mobile packaging and long-run memory soak remain
+SimNet trace-hash parity, automatic coordinator failover, hot join,
+browser/mobile packaging and the 4,000,000-frame live-heap soak remain
 explicit deferred or divergent limits owned by their issues; no release
-coverage certification is claimed. The maximum-width case is a bounded
-two-peer local fixture; browser/native build replay comparison and 2-8-peer
-scale/long-run qualification stay open under #34/#45.
+coverage certification is claimed. The bounded soak, mixed-transport mesh and
+maximum-width cases are local fixtures; browser/native build replay comparison
+and 2-8-peer scale/long-run qualification stay open under #34/#45.
+
+## Session 806 verification evidence
+
+Session 806 closes four recorded verification gaps without changing production
+runtime behavior:
+
+- **Upstream handshake trace-contract manifest.** `handshake_formal.py::run_source_trace_contract`
+  invokes the pinned `scripts/verification/verify-sync-handshake-traces.py` in
+  default-manifest mode with the verified TLC jar and pinned offline Rust
+  producer. It requires exit 0, empty stderr, exactly eight bound verdicts and
+  unchanged upstream-tree bytes, then records checker, fixture, model,
+  transcript and tree digests under `formal.source_trace_contract`. On both
+  pinned engines the source verdicts are `matching` 18, `mismatch` 4,
+  `timeout` 4 and `duplicate-reply-decrement` rejected 18 rows; the ephemeral
+  runtime verdicts are `runtime-matching` 17, `runtime-mismatch` 7,
+  `runtime-timeout` 6 and `runtime-duplicate-reply-decrement` rejected 17 rows.
+  `test_handshake_trace_contract.py` pins 18 parser/invocation/tree-mutation
+  controls. Fair-liveness companions and whole-protocol refinement remain
+  deferred or divergent.
+- **Bounded long-run soak.** `test_peer_session.gd::bounded_soak` runs a real
+  two-peer encoded mesh for 2048 fixed-time frames (16 full 128-row queue
+  wraps), crosses four 32-tick silence windows with bounded recovery, applies
+  deterministic mild loss/duplication/reordering, and checks canonical state
+  against independent original-input reference history at every 512-frame
+  checkpoint and 24 retained confirmed-row rechecks. High-water assertions cover
+  pending output, endpoint receive history, local/remote checksum maps, fixed
+  snapshot slots, callback plans, event/transition/outbox drains and in-flight
+  transport. It passes 452 assertions per repetition on Godot 4.3 and 4.7.2;
+  targeted checksum-cap, received-cap and confirmed-ring mutants fail named
+  assertions. The exact 4,000,000-frame/live-heap and hot-join soak remains
+  deferred with #24/#43 and #13.
+- **Arbitrary-byte codec corpus.** `test_protocol_codec.gd::arbitrary_bytes`
+  uses a fixed seed to generate 400+ arbitrary raw, header-shaped, length-edge
+  and INPUT-shaped packets under bounded limits. Every decode returns a typed
+  code, accepted messages re-encode byte-identically, rejected packets own no
+  payload and change no caller bytes, and real `FortressInputEndpoint` samples
+  fail atomically. It passes 3,526 assertions per repetition on both pins; a
+  packet-cap `+1` mutant fails the named `LIMIT_EXCEEDED` reachability check.
+  The Rust libFuzzer wrapper remains tooling-only.
+- **Mixed transport mesh.** `test_peer_lifecycle.gd::mixed_transport_mesh`
+  runs a four-peer seeded mesh with distinct directed reliable-delay and
+  unreliable-loss links, Hold/Block/Heal events and production retries. It
+  observes real retransmit-delay, loss, duplication, reordering, hold and block
+  traffic, compares checkpoint/final canonical state with an independent
+  original-input reference, and checks queue/history bounds and eviction. It
+  passes 13,381 assertions per repetition on both pins; an endpoint
+  received-history trim `+64` mutant fails nine bounds assertions. Exact
+  upstream corpus schedules and trace hashes remain unclaimed.
 
 ## Remaining B2 requirements
 
@@ -4012,7 +4066,7 @@ applicability decisions are complete; no family remains `pending`. Remaining:
 
 - Bind supported scopes to executed coverage receipts with
   `coverage.py --release` on both pinned editors.
-- Resolve or formally classify the 55 `deferred` families owned by the linked
+- Resolve or formally classify the 49 `deferred` families owned by the linked
   issues (#20, #24, #25, #27, #30, #31, #33, #34, #42, #48, #49, #50).
 - Keep `semantic_audit_complete` false until deferred families and executed
   coverage receipts satisfy the release contract.
