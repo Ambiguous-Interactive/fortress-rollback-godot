@@ -1,6 +1,19 @@
 const { observeMeshSuspension } = require('./online_mesh_suspension.cjs');
 const { boundedRoom } = require('./webrtc_watchdog.cjs');
 
+// Mirrors Lobby.LARGE_MESH_PAIR_RECOVERY_MS (30 s, three attempts), the SDK
+// pair_recovery_retry_msec (0.5 s before each attempt) and
+// Fallback.Options.restore_after_us (1 s) in the GDScript example.
+const WIDE_MESH_RECOVERY = Object.freeze({
+  attempt_ms: 30000,
+  retry_ms: 500,
+  attempts: 3,
+  restore_grace_ms: 1000,
+  release_wait_ms: (30000 + 500) * 3 + 1000,
+  four_seat_wait_ms: 30000,
+  room_timeout_ms: 180000,
+});
+
 function instrumentWideMesh(players, observeRepair, exactRepair, observeRoutes = false) {
   const probe = { direct: {}, channels: {}, holdSignals: false, heldSignals: [], silentDrops: 0 };
   probe.pageToken = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}:${Math.random()}`;
@@ -304,11 +317,17 @@ async function runWideMesh({ pages, socketEndpoint, command, wait, resourceCount
     && Object.keys(window.fortressWideMesh.direct).length === expected.count - 1
     && (!expected.replacement || (window.fortressWideMesh.channels[window.fortressWideMesh.targetSlot]?.readyState === 'open'
       && window.fortressWideMesh.channels[window.fortressWideMesh.targetSlot] !== window.fortressWideMesh.original))
-    && window.fortressOnline.mesh_observation.relay_peers.length === 0, 30000,
+    && window.fortressOnline.mesh_observation.relay_peers.length === 0,
+    pages.length > 4 ? WIDE_MESH_RECOVERY.release_wait_ms : WIDE_MESH_RECOVERY.four_seat_wait_ms,
   { replacement: exactRepair && (index === receiver || index === donor), count: pages.length, confirmed: Math.max(inputBoundary + 1, during[index].confirmed + 12) }));
   const result = { ...await finish(), correction, during };
   if (silent) result.reuse = await reuseRoom();
   return result;
 }
 
-module.exports = { instrumentWideMesh, runWideMesh: options => boundedRoom(() => runWideMesh(options), 120000, 'online wide mesh') };
+module.exports = {
+  instrumentWideMesh,
+  runWideMesh: options => boundedRoom(() => runWideMesh(options), WIDE_MESH_RECOVERY.room_timeout_ms, 'online wide mesh'),
+  runWideMeshForTest: runWideMesh,
+  WIDE_MESH_RECOVERY,
+};

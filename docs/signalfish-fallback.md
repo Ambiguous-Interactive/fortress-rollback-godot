@@ -328,6 +328,12 @@ The GDScript example gives a three- or four-seat replacement attempt eight
 seconds and a room above four seats thirty seconds; three large-room attempts
 cover the 42 s replacement-signaling hold measured in the 2026-12-09 hosted
 4.3 eight-page role room while relay keeps the pair playing.
+The wide-mesh browser witness waits three full large-room attempts, their
+500 ms retry gaps and the one-second direct restore grace (92.5 s) after
+releasing held signaling. An earlier attempt can expire while the witness
+still holds replacement signals, so the shorter 30 s wait expired on the 4.3
+Chromium role room in Nightly 51499928931 while fallback still listed slot 6.
+Four-seat rooms retain the 30 s post-release wait.
 
 The playable Chromium mesh also drops one direction at the receive callback
 while the original channel stays open. A private relay carrier supplies the
