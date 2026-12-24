@@ -1037,8 +1037,9 @@ class MixedLinkNet:
 		var tag: String = _class_tag(link)
 		var released: Array = link.held
 		link.held = []
-		for bytes: PackedByteArray in released:
-			_schedule(link, bytes, now, tag, _next_datagram_seq())
+		for entry: Dictionary in released:
+			var held_bytes: PackedByteArray = entry["bytes"]
+			_schedule(link, held_bytes, now, tag, int(entry["seq"]))
 
 
 	func _record_withheld(target: Dictionary, bytes: PackedByteArray) -> void:
@@ -1085,15 +1086,16 @@ class MixedLinkNet:
 			if str(link.key) == "2:3":
 				_record_withheld(block_frames, bytes)
 			return
+		var datagram_seq: int = _next_datagram_seq()
 		if link.holding:
 			stats.held += 1
-			link.held.append(bytes.duplicate())
+			link.held.append({ "seq": datagram_seq, "bytes": bytes.duplicate() })
 			if str(link.key) == "0:1":
 				_record_withheld(hold_frames, bytes)
 			return
 		if link.clean:
 			var clean_at: int = maxi(now, int(link.last_reliable_delivery_at)) if bool(link.reliable) else now
-			_schedule(link, bytes, clean_at, "clean", _next_datagram_seq())
+			_schedule(link, bytes, clean_at, "clean", datagram_seq)
 			return
 		if link.reliable:
 			# Mirror the pinned schedule's reliable class (drop_rate 1.0 with a
@@ -1104,7 +1106,7 @@ class MixedLinkNet:
 			if int(link.retransmit_until) < deadline:
 				link.retransmit_until = deadline
 			var deliver_at: int = maxi(now + RELIABLE_BASE_DELAY_US, int(link.retransmit_until))
-			_schedule(link, bytes, deliver_at, "reliable", _next_datagram_seq())
+			_schedule(link, bytes, deliver_at, "reliable", datagram_seq)
 			return
 		# Mirror the pinned schedule's unreliable class: 2% policy loss, 1%
 		# duplication, 25 ms base delay and 0..10 ms per-copy jitter.
@@ -1115,7 +1117,6 @@ class MixedLinkNet:
 		if _roll(10000) < DUP_PER_10000:
 			copies = 2
 			stats.unreliable_duplicates += 1
-		var datagram_seq: int = _next_datagram_seq()
 		for _copy: int in range(copies):
 			var jitter_ms: int = _roll(UNRELIABLE_JITTER_MS + 1)
 			var deliver_at: int = now + UNRELIABLE_BASE_DELAY_US + jitter_ms * 1000

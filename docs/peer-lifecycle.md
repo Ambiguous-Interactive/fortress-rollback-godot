@@ -130,9 +130,10 @@ The [`bounded_soak`](../tests/unit/test_peer_session.gd) case runs 2048
 fixed-time frames across 16 full 128-row queue wraps with four bounded silence
 windows, mild deterministic loss/duplication/reordering, independent
 original-input canonical checkpoints, pre-drain high-water assertions for
-pending, receive, checksum, snapshot, plan, event, transition, outbox and
-in-flight storage, and a bounded pressure phase that reaches configured caps
-and checks their documented refusal or fatal overflow. The
+pending, receive, checksum, during-gameplay snapshot slots/payloads, plan,
+event, transition, outbox and in-flight storage, and a bounded pressure phase
+that reaches configured caps and checks their documented refusal or fatal
+overflow. The
 [`mixed_transport_mesh`](../tests/unit/test_peer_lifecycle.gd)
 case runs a four-peer mesh with distinct directed reliable-delay and
 unreliable-loss links, changing inputs through Hold/Block/Heal windows,

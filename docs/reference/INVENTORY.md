@@ -4042,10 +4042,11 @@ runtime behavior:
   checkpoint plus a dedicated counter pinning all 24 retained confirmed-row
   rechecks. Pre-drain high-water assertions cover pending output, endpoint
   receive history, local/remote checksum maps (with observed remote reports),
-  fixed snapshot slots, callback plans, event/transition/outbox storage (with
-  a nonzero pre-drain outbox peak) and in-flight transport; a bounded pressure
-  phase reaches configured outbox, transition and lifecycle-event caps and
-  checks their documented refusal or fatal overflow behavior. It passes 506 assertions per repetition on Godot
+  during-gameplay snapshot slot counts and payload sizes, callback plans,
+  event/transition/outbox storage (with a nonzero pre-drain outbox peak) and
+  in-flight transport; a bounded pressure phase reaches configured outbox,
+  transition and lifecycle-event caps and checks their documented refusal or
+  fatal overflow behavior. It passes 510 assertions per repetition on Godot
   4.3 and 4.7.2; targeted checksum-cap, received-cap and confirmed-ring mutants
   fail named assertions. The exact 4,000,000-frame/live-heap and hot-join soak
   remains deferred with #24/#43 and #13.

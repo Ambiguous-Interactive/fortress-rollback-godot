@@ -768,6 +768,8 @@ func _bounded_soak(context: RefCounted) -> void:
 	const SILENCE_TICKS: int = 32
 	const MAX_PENDING: int = 128
 	const MAX_RECEIVED: int = 128
+	const MAX_SNAPSHOT_SLOTS: int = WINDOW + 1
+	const MAX_SNAPSHOT_BYTES: int = 4 * (COUNT + 3)
 	const MAX_OUTBOX: int = 128
 	const MAX_EVENTS: int = 1024
 	const MAX_TRANSITIONS: int = 1024
@@ -1017,6 +1019,10 @@ func _bounded_soak(context: RefCounted) -> void:
 	context.equal(counters.max_pending > 0, true, "pending output high-water was observed")
 	context.equal(counters.max_received <= MAX_RECEIVED, true, "received input high-water stays bounded")
 	context.equal(counters.max_received > 0, true, "received input high-water was observed")
+	context.equal(counters.max_snapshot_slots <= MAX_SNAPSHOT_SLOTS, true, "snapshot slot high-water stays bounded")
+	context.equal(counters.max_snapshot_slots > 0, true, "snapshot slot high-water was observed")
+	context.equal(counters.max_snapshot_bytes <= MAX_SNAPSHOT_BYTES, true, "snapshot payload high-water stays bounded")
+	context.equal(counters.max_snapshot_bytes > 0, true, "snapshot payload high-water was observed")
 	context.equal(counters.max_checksum_local <= CHECKSUM_CAP, true, "checksum local storage stays bounded")
 	context.equal(counters.max_checksum_local == CHECKSUM_CAP, true, "checksum local ring reaches capacity and evicts")
 	context.equal(counters.max_checksum_remote <= CHECKSUM_CAP, true, "checksum remote storage stays bounded")
@@ -1094,6 +1100,8 @@ class SoakCounters:
 	var max_transitions: int = 0
 	var max_pending: int = 0
 	var max_received: int = 0
+	var max_snapshot_slots: int = 0
+	var max_snapshot_bytes: int = 0
 	var max_checksum_local: int = 0
 	var max_checksum_remote: int = 0
 	var max_plan: int = 0
@@ -1134,6 +1142,11 @@ func _soak_sample_high_water(peer: Peer, counters: SoakCounters) -> void:
 		counters.max_checksum_remote = maxi(counters.max_checksum_remote, reports.size())
 	if peer._core != null:
 		counters.max_plan = maxi(counters.max_plan, peer._core._plan.size())
+		if peer._core._history != null:
+			var history: RefCounted = peer._core._history
+			counters.max_snapshot_slots = maxi(counters.max_snapshot_slots, history._slots.size())
+			for slot: RefCounted in history._slots:
+				counters.max_snapshot_bytes = maxi(counters.max_snapshot_bytes, slot.bytes.size())
 
 
 func _soak_pressure(context: RefCounted, fixture: RefCounted) -> void:
