@@ -173,7 +173,7 @@ terminate with one oriented `incompatible` event each, `reason`
 `{field: fps, ours: 60, theirs: 61}` mirrored for the other peer, and retained
 `{kind: incompatible, field: fps, peer_index: 0}` diagnostics. Late packets
 return `TERMINATED`, later polls are refused, and the mismatch remains sticky.
-The case passed 209 assertions per repetition in two runs on Godot 4.3 and
+The case passed 216 assertions per repetition in two runs on Godot 4.3 and
 4.7.2 at seed 1701.
 
 `formal_controls.py` also executes the pinned positive fair-delivery model

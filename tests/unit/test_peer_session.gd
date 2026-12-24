@@ -394,21 +394,18 @@ func _fair_handshake_case(context: RefCounted, mismatching: bool) -> void:
 	context.equal(int(transport.delivered) > 0, true, "fair transport delivers encoded packets")
 	if not mismatching:
 		context.equal(reached_tick > 0 and reached_tick <= FAIR_HANDSHAKE_MAX_TICKS, true, "matching peers reach running within bounded ticks")
-		var synchronized: int = 0
-		var progress: int = 0
-		var incompatible: int = 0
-		for record: Dictionary in events:
-			var event: Dictionary = record.event
-			match event.get("kind", ""):
-				"synchronized":
-					synchronized += 1
-				"synchronizing":
-					progress += 1
-				"incompatible":
-					incompatible += 1
-		context.equal(synchronized, 2, "each matching peer publishes one synchronized event")
-		context.equal(progress >= 2, true, "matching handshake reports progress before completion")
-		context.equal(incompatible, 0, "matching handshake publishes no incompatibility")
+		for index: int in range(2):
+			var kinds: Array[String] = []
+			for record: Dictionary in events:
+				if int(record.peer) == index:
+					kinds.append(str(record.event.get("kind", "")))
+			var progress_at: int = kinds.find("synchronizing")
+			var complete_at: int = kinds.find("synchronized")
+			context.equal(progress_at >= 0, true, "matching peer %d reports progress before completion" % index)
+			context.equal(complete_at > progress_at, true, "matching peer %d completes after progress" % index)
+			context.equal(kinds.count("synchronized"), 1, "matching peer %d publishes exactly one synchronized event" % index)
+			context.equal(kinds.count("incompatible"), 0, "matching peer %d publishes no incompatibility" % index)
+			context.equal(kinds.size(), complete_at + 1, "matching peer %d publishes no event after completion" % index)
 		for index: int in range(2):
 			var peer: Peer = mesh.peers[index]
 			context.equal(peer.network_status().state, "running", "matching peer %d reaches running" % index)

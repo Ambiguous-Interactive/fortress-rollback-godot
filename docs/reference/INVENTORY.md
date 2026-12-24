@@ -3839,10 +3839,12 @@ Formal models and configurations (`specs/tla`):
   by `docs/supported.md` and #48; Godot fails closed on missing quorum),
   `NPeerReactivation`/`NPeerServeFreezeConvergence` (7 files: hot join #50),
   `SpectatorFailover`/`SpectatorReactivationEpoch` (6 files: multi-host
-  failover #49) and the fair handshake companion wrapper modules stay
-  `deferred` for a full refinement; their registered configurations and bounded
-  runtime witness are in session 808 below, and their remaining obligations are
-  explicit limits rather than passing port gates.
+  failover #49) stay `deferred` for a full refinement. The fair handshake
+  companion wrapper modules (`SyncHandshakeV1Fair`, `SyncHandshakeV1Mismatch`)
+  also stay `deferred` for a full fair-liveness refinement, but their registered
+  configurations and bounded runtime witness are recorded in session 808
+  below; the remaining obligations are explicit limits rather than passing port
+  gates.
   `specs/tla/README.md` and the trace-contract README are documentation-only
   and excluded; per-model decisions remain in the ledger.
 
@@ -4171,7 +4173,7 @@ behavior:
   Matching peers reach `running` within the tick and retry bounds. Mismatched
   fps 60/61 peers never reach `running`; each publishes one oriented
   `incompatible` event, retains sanitized failure diagnostics, and keeps
-  refusing late packets and polls after termination. The case passed 209
+  refusing late packets and polls after termination. The case passed 216
   assertions per repetition in two runs on Godot 4.3 and 4.7.2 at seed 1701.
   `scripts/reference/ownership_probes.py` includes the case in suite inventory.
 
