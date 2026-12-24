@@ -44,6 +44,7 @@ func cases() -> PackedStringArray:
 			"checksum_future",
 			"checksum_invalid",
 			"stale_checksum",
+			"disabled_checksums",
 			"interrupted_resume",
 			"checksum_capacity",
 			"event_capacity",
@@ -80,6 +81,10 @@ func run_case(name: String, context: RefCounted) -> void:
 		return
 	if name == "statistics":
 		_statistics(context)
+		context.finish()
+		return
+	if name == "disabled_checksums":
+		_disabled_checksums(context)
 		context.finish()
 		return
 	if name in ["checksum_conflict", "checksum_future", "checksum_invalid", "stale_checksum", "interrupted_resume", "checksum_capacity", "event_capacity"]:
@@ -475,6 +480,174 @@ func _minimum_checksum_case(context: RefCounted, players: int, window: int, dela
 						context.equal(count > prior, true, label + " again after stale release")
 					else:
 						context.equal(count > 0, true, label + " before eviction")
+
+
+# Value: protects=disabled-checksum meshes treat authenticated reports as inert;
+# fails_when=disabled tracking stores reports, ends the session or schedules sends;
+# why_new=existing lifecycle cases all enable checksum cadence; seam=real encoded mesh
+func _disabled_checksums(context: RefCounted) -> void:
+	var rows: Array[Dictionary] = [
+		{ "label": "config checksums disabled", "players": 2, "interval": 60, "enabled": false },
+		{ "label": "desync interval zero", "players": 3, "interval": 0, "enabled": true },
+	]
+	for row: Dictionary in rows:
+		_disabled_checksum_mesh(context, int(row.players), int(row.interval), bool(row.enabled), str(row.label))
+
+
+func _disabled_checksum_mesh(context: RefCounted, players: int, interval: int, checksums_enabled: bool, label: String) -> void:
+	var fixture: RefCounted = Fixture.new()
+	var mesh: Dictionary = fixture._build(
+		context,
+		players,
+		0,
+		false,
+		128,
+		true,
+		false,
+		8,
+		L.Options.new(),
+		interval,
+		0,
+		null,
+		128,
+		0,
+		false,
+		null,
+		null,
+		null,
+		null,
+		checksums_enabled,
+	)
+	var limits: T.Limits = T.Limits.new()
+	limits.input_width = 4
+	limits.player_count = players
+	for peer: RefCounted in mesh.peers:
+		peer.drain_outbox()
+		peer.drain_events()
+		peer.drain_transitions()
+		var initial: Dictionary = peer.network_status().checksums
+		context.equal(initial.next_frame, 0, label + " disabled tracker leaves next frame unset")
+		context.equal(initial.local_frames, 0, label + " disabled tracker stores no local frames")
+		context.equal(initial.remote_frames.size(), players - 1, label + " disabled tracker reports each remote slot")
+		context.equal(initial.verified_reports.size(), players - 1, label + " disabled tracker reports each verification slot")
+		for count: Variant in initial.remote_frames.values():
+			context.equal(int(count), 0, label + " disabled tracker starts with no remote reports")
+		for count: Variant in initial.verified_reports.values():
+			context.equal(int(count), 0, label + " disabled tracker starts with no verified reports")
+	var warmup_reports: int = 0
+	for tick: int in range(12):
+		mesh.now += 1000
+		for index: int in range(players):
+			var advanced: RefCounted = mesh.peers[index].step(mesh.now, fixture._inputs(mesh, index))
+			context.equal(advanced.code, Types.Code.OK, label + " warmup step %d advances" % tick)
+		for packet: Dictionary in fixture._drain(mesh):
+			var decoded: T.Result = Codec.decode(packet.bytes, limits)
+			context.equal(decoded.code, T.Code.OK, label + " warmup packet decodes")
+			if decoded.code == T.Code.OK and decoded.message.kind == T.Kind.CHECKSUM_REPORT:
+				warmup_reports += 1
+			context.equal(mesh.peers[packet.to].receive(packet.bytes, fixture._id(packet.from), mesh.now), I.Code.OK, label + " warmup packet delivered")
+		for peer: RefCounted in mesh.peers:
+			peer.drain_events()
+			peer.drain_transitions()
+	context.equal(warmup_reports, 0, label + " disabled mesh emits no checksum reports during gameplay")
+	var statuses: Array[Dictionary] = []
+	var trackers: Array[Dictionary] = []
+	var canonical: Array[PackedByteArray] = []
+	var request_counts: Array[int] = []
+	for index: int in range(players):
+		var peer: RefCounted = mesh.peers[index]
+		peer.drain_outbox()
+		var observed: Types.Status = peer.status()
+		statuses.append(
+			{
+				"lifecycle": observed.lifecycle,
+				"reason": observed.reason,
+				"current_frame": observed.current_frame,
+				"confirmed_frame": observed.confirmed_frame,
+				"pending_rollback_frame": observed.pending_rollback_frame,
+				"failure_frame": observed.failure_frame,
+				"failure_kind": observed.failure_kind,
+			}
+		)
+		trackers.append(peer.network_status().checksums)
+		canonical.append(mesh.games[index].game.bytes().duplicate())
+		request_counts.append(mesh.games[index].requests.size())
+		context.equal(observed.confirmed_frame > 0, true, label + " warmup exposes a confirmed frontier")
+	var sender: RefCounted = mesh.peers[0]
+	var target: RefCounted = mesh.peers[1]
+	var frame: int = target.status().confirmed_frame
+	var checksum: PackedByteArray = PackedByteArray([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+	context.equal(sender._endpoint(0).send_checksum(frame, checksum, mesh.now), I.Code.OK, label + " constructs a real authenticated checksum report")
+	var report_packets: Array[PackedByteArray] = sender._endpoint(0).drain_outbox()
+	context.equal(report_packets.size(), 1, label + " construction queues exactly one report packet")
+	if report_packets.is_empty():
+		return
+	var report: T.Result = Codec.decode(report_packets[0], limits)
+	context.equal(report.code, T.Code.OK, label + " constructed report is valid encoded wire")
+	if report.code == T.Code.OK:
+		context.equal(report.message.kind, T.Kind.CHECKSUM_REPORT, label + " constructed wire kind")
+		context.equal(report.message.frame, frame, label + " constructed wire frame")
+		context.equal(report.message.checksum, checksum, label + " constructed wire checksum")
+	context.equal(target.receive(report_packets[0], fixture._id(0), mesh.now), I.Code.OK, label + " disabled target accepts the valid report")
+	for index: int in range(players):
+		var peer: RefCounted = mesh.peers[index]
+		var observed: Types.Status = peer.status()
+		var snapshot: Dictionary = statuses[index]
+		context.equal(observed.lifecycle, Types.Lifecycle.RUNNING, label + " peer %d remains running" % index)
+		context.equal(observed.lifecycle, snapshot.lifecycle, label + " peer %d keeps its lifecycle" % index)
+		context.equal(observed.reason, snapshot.reason, label + " peer %d keeps its OK reason" % index)
+		context.equal(observed.current_frame, int(snapshot.current_frame), label + " peer %d keeps its current frame" % index)
+		context.equal(observed.confirmed_frame, int(snapshot.confirmed_frame), label + " peer %d keeps its confirmed frontier" % index)
+		context.equal(observed.pending_rollback_frame, int(snapshot.pending_rollback_frame), label + " peer %d keeps no pending rollback" % index)
+		context.equal(observed.failure_frame, int(snapshot.failure_frame), label + " peer %d keeps failure frame absent" % index)
+		context.equal(observed.failure_kind, int(snapshot.failure_kind), label + " peer %d keeps failure kind clear" % index)
+		context.equal(peer.network_status().checksums, trackers[index], label + " peer %d tracker stays unchanged" % index)
+		context.bytes_equal(mesh.games[index].game.bytes(), canonical[index], int(observed.current_frame), label + " peer %d canonical bytes unchanged" % index)
+		context.equal(mesh.games[index].requests.size(), request_counts[index], label + " peer %d callback requests unchanged" % index)
+		var events: Array[Dictionary] = peer.drain_events()
+		context.equal(events, [], label + " peer %d publishes no event for the inert report" % index)
+		context.equal(peer.drain_transitions(), [], label + " peer %d records no transition for the inert report" % index)
+	mesh.now += 1000
+	var poll_reports: int = 0
+	for index: int in range(players):
+		context.equal(mesh.peers[index].poll(mesh.now), I.Code.OK, label + " post-report poll accepted")
+	for packet: Dictionary in fixture._drain(mesh):
+		var decoded: T.Result = Codec.decode(packet.bytes, limits)
+		context.equal(decoded.code, T.Code.OK, label + " post-report poll packet decodes")
+		if decoded.code == T.Code.OK and decoded.message.kind == T.Kind.CHECKSUM_REPORT:
+			poll_reports += 1
+		context.equal(mesh.peers[packet.to].receive(packet.bytes, fixture._id(packet.from), mesh.now), I.Code.OK, label + " post-report poll packet accepted")
+	context.equal(poll_reports, 0, label + " disabled mesh emits no checksum reports after polling")
+	for index: int in range(players):
+		var observed: Types.Status = mesh.peers[index].status()
+		context.equal(observed.lifecycle, Types.Lifecycle.RUNNING, label + " peer %d stays running after poll" % index)
+		context.equal(observed.confirmed_frame >= int(statuses[index].confirmed_frame), true, label + " peer %d confirmation does not regress" % index)
+		context.equal(observed.current_frame >= int(statuses[index].current_frame), true, label + " peer %d state does not regress" % index)
+	mesh.now += 1000
+	var step_reports: int = 0
+	for index: int in range(players):
+		var stepped: RefCounted = mesh.peers[index].step(mesh.now, fixture._inputs(mesh, index))
+		context.equal(stepped.code in [Types.Code.OK, Types.Code.PREDICTION_STALL], true, label + " post-report step remains playable")
+	for packet: Dictionary in fixture._drain(mesh):
+		var decoded: T.Result = Codec.decode(packet.bytes, limits)
+		context.equal(decoded.code, T.Code.OK, label + " post-report step packet decodes")
+		if decoded.code == T.Code.OK and decoded.message.kind == T.Kind.CHECKSUM_REPORT:
+			step_reports += 1
+		context.equal(mesh.peers[packet.to].receive(packet.bytes, fixture._id(packet.from), mesh.now), I.Code.OK, label + " post-report step packet accepted")
+	context.equal(step_reports, 0, label + " disabled mesh emits no checksum reports after stepping")
+	for index: int in range(players):
+		var peer: RefCounted = mesh.peers[index]
+		var events: Array[Dictionary] = peer.drain_events()
+		context.equal(
+			events.any(
+				func(event: Dictionary) -> bool:
+					return event.kind == "desync_detected",
+			),
+			false,
+			label + " peer %d never detects a desync" % index,
+		)
+		peer.drain_transitions()
+		context.equal(peer.status().lifecycle, Types.Lifecycle.RUNNING, label + " peer %d keeps running after stepping" % index)
 
 
 # Value: protects=known mismatch under report send pressure; fails_when=backpressure hides retained divergence; why_new=minimum test drains every outbox; seam=none

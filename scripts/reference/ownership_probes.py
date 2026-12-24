@@ -98,11 +98,12 @@ EXPECTED = {
     'res://tests/determinism/test_integer_encoding.gd': {'arithmetic', 'binary', 'bounds', 'checksum', 'rng'},
 }
 EXPECTED.update({
-    'res://tests/unit/test_endpoint_lifecycle.gd': {'control_receive', 'strict_timers', 'liveness', 'quality', 'quality_rtt_advantage',
-        'checksum_goodbye', 'capacity', 'pacing', 'long_running', 'retention_failure', 'status_nudge_capacity', 'disconnect_shutdown'},
+    'res://tests/unit/test_endpoint_lifecycle.gd': {'control_receive', 'strict_timers', 'liveness', 'quality', 'quality_cadence',
+        'quality_rtt_advantage', 'checksum_goodbye', 'capacity', 'pacing', 'long_running', 'retention_failure',
+        'status_nudge_capacity', 'disconnect_shutdown'},
     'res://tests/unit/test_peer_lifecycle.gd': {'checksum_export', 'healthy_exchange', 'real_desync', 'terminal_timeout', 'close',
-        'checksum_conflict', 'checksum_future', 'checksum_invalid', 'stale_checksum', 'interrupted_resume', 'checksum_capacity',
-        'event_capacity', 'statistics', 'pacing_aggregate',
+        'checksum_conflict', 'checksum_future', 'checksum_invalid', 'stale_checksum', 'disabled_checksums', 'interrupted_resume',
+        'checksum_capacity', 'event_capacity', 'statistics', 'pacing_aggregate',
         'lockstep_checksums', 'later_peer_expiry', 'minimum_mesh_checksums', 'mixed_transport_mesh'},
     'res://tests/unit/test_input_endpoint.gd': {'loss_ack', 'input_gap_regressions', 'delayed_start', 'reference_skip', 'retry', 'validation', 'retention', 'capacity',
         'pending_output_boundary', 'ownership',
@@ -116,7 +117,7 @@ EXPECTED.update({
         # The heterogeneous construction-delay mesh pins the per-peer schedule fold.
         'delayed_peers', 'decode_preflight', 'pending_output_boundary'},
     'res://tests/unit/test_peer_checksum_repair.gd': {'pending_repair_is_not_a_loss', 'lost_snapshot_still_fails',
-        'lost_snapshot_under_a_repair_still_fails'},
+        'lost_snapshot_under_a_repair_still_fails', 'disabled_tracker_is_inert'},
 })
 EXPECTED.update({
     'res://tests/unit/test_diagnostic_trace.gd': {'owned_window', 'disabled_equality', 'bounds', 'failed_callback', 'local_divergence', 'distance_one',
@@ -168,7 +169,7 @@ EXPECTED['res://tests/unit/test_spectator_demo.gd'].update({'clean_host_end', 'p
 EXPECTED['res://tests/unit/test_spectator_demo.gd'].update({'single_frame', 'single_frame_end', 'single_frame_control', 'host_loss', 'host_loss_control'})
 EXPECTED['res://tests/unit/test_peer_recovery.gd'] = {'final_mesh', 'guards', 'callbacks', 'timeout', 'idle_confirmation'}
 EXPECTED['res://tests/unit/test_peer_drop_replay.gd'] = {
-    'remote_donor_recording', 'lost_reordered_history_recording', 'five_player_lossy_graceful_drop'}
+    'remote_donor_recording', 'lost_reordered_history_recording', 'five_player_lossy_graceful_drop', 'eight_player_lossy_graceful_drop'}
 EXPECTED['res://tests/unit/test_peer_replay_capture.gd'] = {'capture_final', 'capture_guards', 'capture_callbacks', 'capture_cap'}
 EXPECTED['res://tests/unit/test_replay_coverage.gd'] = {'coverage', 'counting', 'unchecked_seek', 'paused_input_integrity', 'selected_state_status'}
 EXPECTED['res://tests/unit/test_driver.gd'].add('input_exhaustion')
@@ -249,7 +250,8 @@ EXPECTED['res://tests/unit/test_signalfish_spectator_host.gd'] = {
     'fair_liveness', 'finish_retry', 'callback_lifetimes', 'setup_callbacks', 'web_socket_budget'}
 EXPECTED['res://tests/unit/test_peer_session.gd'].update({
     'scheduled_inputs', 'raised_frontier', 'confirmed_input_lookup', 'synchronization_events', 'synchronization_timeout', 'reply_mismatch',
-    'role_registry', 'caller_departure_requests', 'gossip_disconnect_fold', 'step_service_surface', 'max_width_record_replay', 'bounded_soak'})
+    'role_registry', 'caller_departure_requests', 'gossip_disconnect_fold', 'step_service_surface', 'max_width_record_replay', 'bounded_soak',
+    'handshake_fair_delivery'})
 EXPECTED['res://tests/unit/test_replay_callbacks.gd'].add('failure_kinds')
 EXPECTED['res://tests/unit/test_replay_diagnostics.gd'].update({'failure_download', 'comparison_domains'})
 EXPECTED['res://tests/unit/test_replay_final_coverage.gd'] = {'final_state_coverage', 'viewer_final_coverage', 'selected_state_coverage', 'terminal_checkpoints'}
@@ -265,7 +267,7 @@ EXPECTED['res://tests/unit/test_signalfish_spectator_host.gd'].add('viewer_depar
 EXPECTED['res://tests/unit/test_replay_configuration.gd'] = {
     'malformed_storage', 'malformed_metadata', 'valid_recording_ownership', 'invalid_config_type', 'recording_accessors'}
 EXPECTED['res://tests/unit/test_peer_expert.gd'] = {'public_api', 'batch_ownership', 'callback_failures', 'recovery', 'pressure', 'capture'}
-EXPECTED['res://tests/unit/test_snapshot_history.gd'] = {'round_trip', 'failures', 'ownership', 'validation', 'misuse', 'wide_writes', 'reusable_reads'}
+EXPECTED['res://tests/unit/test_snapshot_history.gd'] = {'round_trip', 'failures', 'ownership', 'validation', 'misuse', 'wide_writes', 'reusable_reads', 'metadata_queries'}
 EXPECTED['res://tests/unit/test_spectator_demo.gd'].update({'restart_lifetimes', 'restart_busy', 'service_busy'})
 EXPECTED['res://tests/unit/test_spectator_demo.gd'].update({'playback_feedback', 'terminal_feedback', 'host_delay_controls'})
 EXPECTED['res://tests/unit/test_integration_controls.gd'] = {'live_controls', 'replay_controls', 'stopped_controls'}

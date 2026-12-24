@@ -386,7 +386,21 @@ generation after ten writes. It checks each payload and checksum. The
 verifies a save and load at frame zero, replaces it with an empty snapshot at
 the largest valid frame, and checks rejection outside the signed 32-bit frame
 domain. The `failures` and `ownership` cases protect
-atomic publication and owned results.
+atomic publication and owned results. The `metadata_queries` case (181
+assertions per repetition on both pins) pins query-only metadata without
+opening a view: `has_snapshot` rejects unconfigured, out-of-range (negative and
+2147483648), unwritten, overwritten and active-view frames and accepts
+retained frames; `inspect` and `generation_for` return matching generation and
+owned bytes/checksum copies with typed `NOT_CONFIGURED`, `FRAME_RANGE`, `BUSY`,
+`HISTORY_UNAVAILABLE` and `OK` codes. `retained_checksums` sorts frame entries
+after ring wrap, returns owned 16-byte checksum copies, omits checksum-free
+entries when checksums are disabled, returns empty while a save or load view is
+active, drops overwritten entries, and clears on reconfigure while every
+prior generation is refused. Mutating returned arrays, dictionaries, bytes or
+checksums cannot alter retained history. The same case pins exact cap
+boundaries: 65,536 slots accepted, 65,537 refused; 16,777,216 snapshot bytes
+(16 MiB) accepted, 16,777,217 refused; and a 67,108,864-byte (64 MiB) storage
+budget accepted, 67,108,865 refused.
 
 From the pinned source, the normal library suite reports
 `19 passed; 0 failed` for the storage container:
@@ -1469,9 +1483,10 @@ maps at 521-529, initialized empty at 1071-1074 and hard-capped at
 exposes `pending_checksums_len` in `PeerMetrics`. `on_checksum_report`
 (3419-3464) uses `DesyncDetection::On` interval or reports one
 `Warning`/`Configuration` violation with interval `1` when desync detection is
-off; that warning branch at 3423-3427 is source-observed and untested, and the
-pinned test comment at 6845 explicitly says the warning cannot be tested
-there. On saturation at `max_history` the handler computes
+off; that pinned warning branch at 3423-3427 remains source-observed and
+untested upstream, and the pinned test comment at 6845 explicitly says the
+warning cannot be tested there. The local interval-zero disabled counterpart
+is pinned below. On saturation at `max_history` the handler computes
 `frames_to_subtract = history_frames.saturating_sub(1).saturating_mul(interval_frames)`
 with saturating `i32` conversion, retains entries `>= safe_frame_sub!(body.frame,
 frames_to_subtract, ...)` in both maps, inserts `body.frame -> checksum` and
@@ -1613,7 +1628,26 @@ this tracker for scheduled cadence and comparison (context:
 `test_peer_lifecycle.gd` cases `healthy_exchange`, `real_desync`,
 `checksum_conflict`, `checksum_future`, `checksum_invalid`, `stale_checksum`
 and `checksum_capacity` pass 1823, 618, 56, 54, 72, 278 and 58 assertions per
-repeat.
+repeat. The new 13-assertion `test_peer_checksum_repair.gd::disabled_tracker_is_inert`
+case configures two remote slots at interval 0 and pins direct disabled
+`receive` returning `OK` without storage for valid, conflicting, frame-zero,
+wrong-width and far-future reports, `scheduled` returning `{}` without failure,
+`compare` returning `OK`, and unchanged `next_frame`, `local_frames`,
+`remote_frames` and `verified_reports` status count maps. The new
+636-assertion `test_peer_lifecycle.gd::disabled_checksums` case builds real
+encoded 2-peer `checksums_enabled = false` and 3-peer `desync_interval = 0`
+meshes, runs warmup gameplay, constructs a valid authenticated
+`CHECKSUM_REPORT` through the sender endpoint, and delivers it to a running
+target: every peer keeps running/`OK`, lifecycle, current/confirmed/pending/
+failure fields, tracker status, canonical game bytes and callback-request
+counts are unchanged, no event or transition is published, warmup/poll/step
+traffic emits no `CHECKSUM_REPORT`, and confirmation never regresses. Both
+cases pass 13 and 636 assertions per repeat on both pins at seed 1701. Two
+targeted `peer_checksums.gd` mutants (interval-0 receive returning failure and
+removing the scheduled interval-0 guard) fail named assertions (5 direct and
+37 mesh assertions, and 2 direct assertions, respectively) with restore clean.
+The pinned warning branch at 3423-3427 remains source-observed upstream; this
+local disabled counterpart does not claim pinned warning coverage.
 
 The reviewed divergence is `intentional-divergence`/`divergent`: pinned wire
 body is 28 bytes at discriminant 6 with basis token; local body is 20 bytes at
@@ -2232,7 +2266,8 @@ statelessly as `ping_millis().saturating_sub(body.pong)`; pinned
 ms as 75 and `on_quality_reply_with_future_pong_saturates_to_zero` (9310-9325)
 pins `u128::MAX` as zero. There is no pinned direct unit test for
 `send_quality_report`'s poll cadence or the receive-side state filter beyond
-the tests named above; those paths are source-observed. Pinned
+the tests named above; those pinned paths remain source-observed upstream. The
+local poll cadence counterpart is pinned by `quality_cadence` below. Pinned
 `network_stats` (1161-1203) and `peer_metrics` (1205-1229) expose RTT and
 skew gauges (1191, 1195, 1225-1227); public status/diagnostic RTT exposure stays
 with the [network statistics scope](#scoped-pacing-and-network-statistics-audit)
@@ -2357,10 +2392,28 @@ strict_timers, capacity}`, `test_peer_lifecycle.gd::{statistics,
 pacing_aggregate}`, and `test_protocol_codec.gd::{golden, truncation}`;
 `malformed` does not patch kinds 5/6 and is not mapped. Focused and mapped runs
 at seed 1701 pass twice per pin (two fresh processes per invocation): focused
-`quality_rtt_advantage = 517` assertions per repeat. The three mapped suites
-run 38 suite-case records (12 endpoint, 17 peer, 9 codec) with all cases
-(including unmapped ones such as `malformed`), totaling 11959 assertions per
-repeat with 0 failures (endpoint 4128, peer 5790, codec 2041). The nine
+`quality_rtt_advantage = 517` assertions per repeat. The new 124-assertion
+[`quality_cadence`](../../tests/unit/test_endpoint_lifecycle.gd) case runs
+three steady-state quality intervals from a nonzero injected origin: each
+strict equality poll sends nothing and preserves `last_quality_us`/
+`last_send_us`, each +1 us poll sends exactly one quality report, and the send
+refreshes both timers so the next due edge moves with it; each report carries
+the floored `(now_us - origin) / 1000` token with zero high half and clamps
+advantage at +36000 to 32767 and -64000 to -32768 while status keeps the raw
+value; a separate configuration pins strict keepalive cadence, quality
+suppression of an overdue keepalive, and keepalive resumption after the
+quality send; options validation rejects quality intervals 0, -1 and 999 and
+accepts 1000, while lifecycle-disabled and synchronizing endpoints emit no
+quality or keepalive controls and the synchronizing endpoint leaves
+`last_quality_us` at 0. Two targeted `endpoint_lifecycle.gd` cadence mutants
+(strict `>` to `>=` and removing the `last_quality_us` refresh) fail 18 and 15
+named assertions respectively; restore check clean. Focused runs pass 124
+assertions per repeat on both pins at seed 1701. The pinned send-quality poll
+cadence remains source-observed upstream; this local deterministic case closes
+the local counterpart without claiming pinned direct unit coverage. The three
+mapped suites run 44 suite-case records (13 endpoint, 19 peer, 12 codec)
+with all cases (including unmapped ones such as `malformed`), totaling 30233
+assertions per repeat with 0 failures (endpoint 4252, peer 19868, codec 6113). The nine
 ledger-mapped `port_test_ids` are a subset whose assertion sum is 1935 per
 repeat (endpoint 517+7+9+23+80, peer 35+49, codec 78+1137; relevant cases
 `quality=7`, `pacing=9`, `strict_timers=23`, `capacity=80`, `statistics=35`,
@@ -2395,7 +2448,8 @@ remains 84/84.
 No production code changed and no production defect was found. Limits: pinned
 `network_stats`/`peer_metrics` RTT gauges, TimeSync windows, message accounting
 and strict timer boundaries remain with their cross-referenced scopes; pinned
-send-quality poll cadence lacks a direct unit test and is source-observed; the
+send-quality poll cadence lacks an upstream direct unit test and remains
+source-observed; its local counterpart is pinned by `quality_cadence`; the
 remaining B2 family decisions are recorded in the completed audit below while
 #13 stays open for executed coverage and deferred gaps.
 
@@ -3753,8 +3807,12 @@ Formal models and configurations (`specs/tla`):
   `rollback_formal.py`; `formal_controls.py` executes the registered
   handler-disabled, basis-blind, immediate-minimum and provisional-count
   controls with positive companions. `SyncHandshakeV1Fair` and
-  `SyncHandshakeV1Mismatch` remain deferred because fair liveness is
-  upstream-only, and the trace-contract README is excluded documentation.
+  `SyncHandshakeV1Mismatch` remain deferred as full fair-liveness refinements,
+  but their pinned configurations now execute: `SyncHandshakeV1Fair.cfg` is
+  the handlers-disabled positive companion and `formal_controls.py` verifies
+  `SyncHandshakeV1Mismatch.cfg` against `SyncHandshakeV1.tla` over a non-empty
+  complete graph (session 808 below). The trace-contract README is excluded
+  documentation.
   `SpectatorSession.tla` and `.cfg` run through
   `spectator_model.py`/`spectator_launch.py` with an unsafe advance mutant. The
   session-803 queue projection adds the idempotent refreeze row and
@@ -3781,8 +3839,12 @@ Formal models and configurations (`specs/tla`):
   by `docs/supported.md` and #48; Godot fails closed on missing quorum),
   `NPeerReactivation`/`NPeerServeFreezeConvergence` (7 files: hot join #50),
   `SpectatorFailover`/`SpectatorReactivationEpoch` (6 files: multi-host
-  failover #49) and the fair handshake companion modules stay `deferred`;
-  their obligations are explicit limits rather than passing port gates.
+  failover #49) stay `deferred` for a full refinement. The fair handshake
+  companion wrapper modules (`SyncHandshakeV1Fair`, `SyncHandshakeV1Mismatch`)
+  also stay `deferred` for a full fair-liveness refinement, but their registered
+  configurations and bounded runtime witness are recorded in session 808
+  below; the remaining obligations are explicit limits rather than passing port
+  gates.
   `specs/tla/README.md` and the trace-contract README are documentation-only
   and excluded; per-model decisions remain in the ledger.
 
@@ -3822,11 +3884,13 @@ Simulation corpus and infrastructure (`tests/simulation`):
   mixed reliable-delay/unreliable-loss link classes in one mesh, repeated
   `PeerStall`/16,384-step endurance, exact D14 five-player replay, same-step
   two-target graceful removal and Rust-only SimNet bandwidth/fragmentation/
-  sparse-save models. Bounded local analogues for D14 recording/replay,
-  same-step two-target removal, the default 128-entry pending-output boundary,
-  mixed reliable/unreliable link classes and a 2048-frame bounded soak were
-  added in sessions 804 and 806; the exact Rust schedules, 16,384-step
-  `PeerStall` endurance and SimNet axes stay explicit limits. `sometimes_state.rs` is
+  sparse-save models. Bounded local analogues for D14 recording/replay
+  (five- and eight-player lossy graceful-drop recording/replay), same-step
+  two-target removal, the default 128-entry pending-output boundary, mixed
+  reliable/unreliable link classes and a 2048-frame bounded soak were added in
+  sessions 804, 806 and 808; the exact Rust D14 fixtures, 16,384-step
+  `PeerStall` endurance, SimNet axes and 4,000,000-frame live-heap soak stay
+  explicit limits. `sometimes_state.rs` is
   test-artifact-only (not applicable); `baseline_sweep.rs`/`sweep-v3.json`/
   `pacing_cliff.rs` are Rust cost experiments with separate Godot benchmarks,
   not shared thresholds.
@@ -3885,7 +3949,7 @@ trace checks and specific expected counterexamples. [Verification manifest](http
 
 | Assets | Reusable contract and remaining qualification |
 | --- | --- |
-| `SyncHandshakeV1` configs and traces | The [Godot bounded projection](../oracle-handshake.md#bounded-model-projection) covers matching, sticky mismatch and timeout transitions plus duplicate-reply and event-counter reject controls. Fair liveness remains upstream-only; keep the handler-disabled, basis-blind, immediate-minimum and provisional-count controls as counterexamples. |
+| `SyncHandshakeV1` configs and traces | The [Godot bounded projection](../oracle-handshake.md#bounded-model-projection) covers matching, sticky mismatch and timeout transitions plus duplicate-reply and event-counter reject controls. The [fair-delivery runtime witness](../oracle-handshake.md#fair-delivery-runtime-witness) pins bounded retry/loss completion and sticky oriented mismatch. `formal_controls.py` executes the handler-disabled, basis-blind, immediate-minimum and provisional-count controls with positive companions and verifies `SyncHandshakeV1Mismatch.cfg` over 4,320 distinct states (8,508 generated, zero queued). A fair-liveness refinement of the Godot implementation, transport fairness and release coverage remain deferred. |
 | `InputQueue`, `Rollback` | The [oracle](../oracle.md) projects shipped queue and rollback state into the pinned models, including the bounded retained-cut freeze repeat, idempotent refreeze and stale-value/refreeze/confirmed-value controls (`queue_formal.py`). Request ownership, freeze cuts missing from the ring, production correction-marker side effects and other conditions outside those projections still need their own matches. |
 | `Concurrency` and the Loom crate | Rust `GameStateCell`, `SavedStates` and telemetry run under the Rust lock and thread scheduler. Godot's contract relies on single-owner request processing, coherent saved bytes and metadata, exact frame tags on ring reuse and owned diagnostics across drains. [Session ADR](../contracts.md), [Loom suites](https://github.com/wallstop/fortress-rollback/tree/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/loom-tests/tests). |
 | Solver verification and Kani | Solver classifications are part of source provenance. The Z3 runner uses handwritten relations and witnesses with no code-linked entries at this pin. Kani invokes bounded Rust harnesses, including frame arithmetic, index safety, protocol event transitions and decode bounds. Those outcomes require port-specific proofs or executable cases for supported paths. [Z3 classifications](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/docs/specs/verification-manifest.toml#L174-L251), [Kani entry points](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/scripts/verification/verify-kani.sh). |
@@ -3895,7 +3959,11 @@ Four registered TLA+ controls are preserved with their named expected
 outcomes. `scripts/oracle/formal_controls.py` executes every row and requires
 that exact counterexample, with a positive companion on the same module
 proving the state graph is still exhaustible. A control that stops failing is a
-gate error, not a pass. [Controls gate](../oracle.md#registered-upstream-controls).
+gate error, not a pass. The launcher also verifies the registered positive
+`SyncHandshakeV1Mismatch.cfg` fair-delivery model against `SyncHandshakeV1.tla`;
+it must complete cleanly over a non-empty graph and its verdict, state count and
+config, module and transcript digests are recorded under `positive_models` in
+the receipt. [Controls gate](../oracle.md#registered-upstream-controls).
 
 | Archived configuration | Expected counterexample |
 | --- | --- |
@@ -4033,8 +4101,10 @@ runtime behavior:
   are `runtime-matching` 17, `runtime-mismatch` 7, `runtime-timeout` 6 and
   `runtime-duplicate-reply-decrement` rejected 17 rows.
   `test_handshake_trace_contract.py` pins 10 focused parser/invocation/pre-build/
-  tree-mutation test methods. Fair-liveness companions and whole-protocol
-  refinement remain deferred or divergent.
+  tree-mutation test methods. Fair-liveness refinement of the port and
+  whole-protocol refinement remain deferred or divergent; session 808 below
+  executes the positive mismatch model and bounded runtime witness without
+  claiming that refinement.
 - **Bounded long-run soak.** `test_peer_session.gd::bounded_soak` runs a real
   two-peer encoded mesh for 2048 fixed-time frames (16 full 128-row queue
   wraps), crosses four 32-tick silence windows with bounded recovery, applies
@@ -4080,6 +4150,133 @@ runtime behavior:
   assertions per repetition on both pins; an endpoint received-history trim
   `+64` mutant fails nine bounds assertions. Exact upstream corpus schedules
   and trace hashes remain unclaimed.
+
+## Session 808 formal evidence
+
+Session 808 adds execution evidence without changing production runtime
+behavior:
+
+- **Positive fair-delivery mismatch model.** `scripts/oracle/formal_controls.py`
+  now also runs pinned `specs/tla/SyncHandshakeV1Mismatch.cfg` against
+  `specs/tla/SyncHandshakeV1.tla` with the verified TLC jar in its own output
+  and metadir directory. It completed cleanly with exit 0, 8,508 states
+  generated, 4,320 distinct states and zero queued states. The receipt's
+  `positive_models` row records the `verified` verdict, exit code, distinct
+  state count and config, module and transcript digests. The reviewed parity
+  ledger digests cover the new config and module, and mutated, missing,
+  parse, tool, timeout, violation and zero-state outcomes fail closed before or
+  without a passing result. The four registered negative controls and their
+  positive companions keep their behavior.
+- **Fair-delivery runtime witness.** `test_peer_session.gd::handshake_fair_delivery`
+  drives two real encoded Godot peers with fixed injected time and a bounded
+  deterministic transport that drops, duplicates, reorders and retries traffic.
+  Matching peers reach `running` within the tick and retry bounds. Mismatched
+  fps 60/61 peers never reach `running`; each publishes one oriented
+  `incompatible` event, retains sanitized failure diagnostics, and keeps
+  refusing late packets and polls after termination. The case passed 216
+  assertions per repetition in two runs on Godot 4.3 and 4.7.2 at seed 1701.
+  `scripts/reference/ownership_probes.py` includes the case in suite inventory.
+
+Remaining limits: `SyncHandshakeV1Fair` and `SyncHandshakeV1Mismatch` stay
+`deferred` for a fair-liveness refinement of the Godot implementation; the
+runtime witness covers one bounded deterministic schedule and does not claim
+arbitrary transport fairness, whole-protocol safety or release coverage.
+Issue #20 and #13 remain open and no coverage receipt is claimed here.
+
+## Session 808 verification evidence
+
+Session 808 closes three recorded local test-evidence gaps without production
+code changes or a production defect: the local checksum-disabled receive
+counterpart, the local deterministic quality poll cadence, and the direct
+interval-zero tracker API. Both pinned editors pass the focused suites at seed
+1701 (two fresh processes per invocation, two repetitions each). This
+checksum/quality slice is test-only plus ownership case declarations; it changes
+no deferred decision, applicability status, ledger port-test mapping or release
+coverage claim (#13, #34 and #48 stay open for the recorded limits).
+
+- **Checksum-disabled receive stays inert.**
+  `test_peer_checksum_repair.gd::disabled_tracker_is_inert` passes 13
+  assertions per repeat: interval-0 `configure` yields empty bounded status
+  maps, `receive` returns `OK` without storage for valid, conflicting,
+  frame-zero, wrong-width and far-future reports, `scheduled` returns `{}`
+  without failure and `compare` returns `OK`.
+  `test_peer_lifecycle.gd::disabled_checksums` passes 636 assertions per repeat
+  across real encoded 2-peer `checksums_enabled = false` and 3-peer
+  `desync_interval = 0` meshes: after warmup gameplay, a valid authenticated
+  `CHECKSUM_REPORT` constructed through the sender endpoint and delivered to a
+  running target leaves lifecycle, reason, current/confirmed/pending/failure
+  fields, tracker status, canonical game bytes and callback-request counts
+  unchanged, publishes no event or transition, emits no `CHECKSUM_REPORT`
+  during warmup/poll/step, detects no desync and does not regress confirmation.
+  The pinned `DesyncDetection::Off` warning branch at `mod.rs:3423-3427`
+  remains source-observed upstream.
+- **Quality poll cadence.** `test_endpoint_lifecycle.gd::quality_cadence`
+  passes 124 assertions per repeat: three steady-state intervals with strict
+  equality silence and +1 us sends, send-refreshed quality/send timers moving
+  the next due edge, floored millisecond tokens with zero high half, upper and
+  lower advantage clamps with raw status retained, independent keepalive
+  equality/+1 us cadence, due-quality suppression of an overdue keepalive and
+  later keepalive resumption, rejection of quality intervals 0/-1/999 and
+  acceptance of 1000, and no lifecycle controls from disabled or synchronizing
+  endpoints. The pinned `send_quality_report` poll cadence remains
+  source-observed upstream.
+- **Mutation evidence and verification.** Four targeted production mutants
+  failed named assertions before restore: `endpoint_lifecycle.gd` strict `>`
+  to `>=` (18 failures), quality-timer refresh removal (15),
+  `peer_checksums.gd` disabled receive returning `PROTOCOL_FAILED` (5 direct +
+  37 mesh), and removing the scheduled interval-0 guard (2 direct). Files were
+  restored clean and the focused suites rerun green on both pins.
+
+```sh
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.3/Godot_v4.3-stable_linux.arm64 \
+  --suite res://tests/unit/test_peer_lifecycle.gd --suite res://tests/unit/test_endpoint_lifecycle.gd \
+  --suite res://tests/unit/test_peer_checksum_repair.gd --seed 1701 --jobs 1
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.7.2/Godot_v4.7.2-stable_linux.arm64 \
+  --suite res://tests/unit/test_peer_lifecycle.gd --suite res://tests/unit/test_endpoint_lifecycle.gd \
+  --suite res://tests/unit/test_peer_checksum_repair.gd --seed 1701 --jobs 1
+```
+
+## Session 808 snapshot and replay evidence
+
+Session 808 adds deterministic local evidence for snapshot metadata queries and
+an eight-player drop recording/replay analogue without changing production
+behavior:
+
+- `tests/unit/test_snapshot_history.gd::metadata_queries` (181 assertions per
+  repetition) pins `has_snapshot`, `inspect`, `generation_for` and
+  `retained_checksums` across unconfigured, empty, out-of-range, unwritten,
+  overwritten, active-view, checksum-disabled and reconfigured states. It
+  verifies frame-sorted checksum metadata after ring wrap, owned 16-byte copy
+  isolation, monotonic generations and caller-mutation non-aliasing. A
+  production mutant removing the `checksum.size() == 16` filter in
+  `snapshot_history.gd::retained_checksums` failed the named assertion
+  `checksum-free history omits disabled checksum entries` in all four runs on
+  Godot 4.7.2; restore was clean.
+- `tests/unit/test_peer_drop_replay.gd::eight_player_lossy_graceful_drop`
+  (23,915 assertions per repetition) extends the five-player lossy
+  graceful-drop fixture to the maximum supported eight-player roster: seed
+  91008008, 16 frames, 516-byte inputs, 7% loss and 19% reordering. Target peer
+  seven departs gracefully after frame nine; the initiator misses its final
+  input and receives donor backfill while all seven survivors certify cut nine,
+  repeat the frozen cut input through frame fifteen, capture boundary sixteen
+  without new local input, round-trip decoded v6 recordings byte-identically
+  and match independent canonical state and statuses in callback and expert
+  playback. Pre-cut byte and disconnected-status rewrite controls fail at
+  boundaries nine and eleven. The shared parameterization keeps the
+  five-player case at 4,321 assertions and its original 20-frame canonical
+  state. A deliberate test-control mutation (expecting seven recorded player
+  slots instead of eight) failed the named assertion
+  `the recording keeps every roster player slot` in every run; restore was
+  clean. Both new cases are registered in
+  `scripts/reference/ownership_probes.py` and pass in the focused two-suite
+  command on Godot 4.3 and 4.7.2.
+
+Limits: the exact Rust D14 fixture and frame-327 trace, exact
+16,384-step/PeerStall schedule, 4,000,000-frame/live-heap soak, SimNet
+trace-hash parity, automatic coordinator failover, hot join, browser/mobile
+packaging, native/browser replay comparison and release coverage certification
+remain explicit deferred or divergent limits owned by their issues
+(#13/#24/#27/#34/#45); `semantic_audit_complete` stays false.
 
 ## Remaining B2 requirements
 

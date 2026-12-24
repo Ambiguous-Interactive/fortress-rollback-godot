@@ -15,6 +15,11 @@ const Reference = preload("res://tests/oracle/reference_game.gd")
 const Queue = preload("res://addons/fortress_rollback/core/input_queue.gd")
 const Replay = preload("res://addons/fortress_rollback/core/replay.gd")
 const Player = preload("res://addons/fortress_rollback/core/replay_player.gd")
+const FAIR_HANDSHAKE_RETRY_US: int = 1000
+const FAIR_HANDSHAKE_TICK_US: int = 1000
+const FAIR_HANDSHAKE_ROUNDTRIPS: int = 2
+const FAIR_HANDSHAKE_MAX_TICKS: int = 24
+const FAIR_HANDSHAKE_RETRY_BOUND: int = 8
 
 
 func cases() -> PackedStringArray:
@@ -41,6 +46,7 @@ func cases() -> PackedStringArray:
 			"confirmed_input_lookup",
 			"synchronization_events",
 			"synchronization_timeout",
+			"handshake_fair_delivery",
 			"decode_preflight",
 			"caller_departure_requests",
 			"gossip_disconnect_fold",
@@ -96,6 +102,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_synchronization_events(context)
 		"synchronization_timeout":
 			_synchronization_timeout(context)
+		"handshake_fair_delivery":
+			_handshake_fair_delivery(context)
 		"decode_preflight":
 			_decode_preflight(context)
 		"caller_departure_requests":
@@ -138,6 +146,7 @@ func _build(
 	handshake: H.Options = null,
 	game_script: Script = null,
 	input_options: I.Options = null,
+	checksums_enabled: bool = true,
 ) -> Dictionary:
 	# Existing P3 fixtures isolate input/ACK traffic; lifecycle fixtures opt in.
 	if lifecycle_options == null:
@@ -170,6 +179,7 @@ func _build(
 		config.history_slots = window + 1
 		config.check_distance = 0
 		config.sync_test = false
+		config.checksums_enabled = checksums_enabled
 		config.max_snapshot_bytes = 4 * (count + 3)
 		config.replay_max_frames = replay_frames
 		config.storage_budget_bytes = 1048576
@@ -310,6 +320,265 @@ func _synchronization_timeout(context: RefCounted) -> void:
 	# The second deadline crosses a millisecond boundary on the first late poll.
 	_timeout_exchange(context, 37500, 37)
 	_timeout_exchange(context, 37999, 38)
+
+
+# Value: protects=bounded fair handshake/sticky mismatch; fails_when=no retry/loss or mismatch reaches running/unoriented; why_new=no fair-delivery witness; seam=none
+func _handshake_fair_delivery(context: RefCounted) -> void:
+	_fair_handshake_case(context, false)
+	_fair_handshake_case(context, true)
+
+
+func _fair_handshake_case(context: RefCounted, mismatching: bool) -> void:
+	var mesh: Dictionary = _fair_handshake_mesh(context, mismatching)
+	if mesh.is_empty():
+		return
+	var transport: Dictionary = {
+		"limits": mesh.limits,
+		"in_flight": [],
+		"orders": { },
+		"replies": { },
+		"last_delivered": { },
+		"token_counter": 0,
+		"sequence": 0,
+		"lost": 0,
+		"duplicated": 0,
+		"reordered": 0,
+		"retries": 0,
+		"delivered": 0,
+		"post_terminal": 0,
+		"terminal_polls": 0,
+		"ever_running": false,
+		"mismatching": mismatching,
+		"ticks": 0,
+	}
+	for index: int in range(2):
+		var token: PackedByteArray = _fair_token(transport)
+		context.equal(mesh.peers[index].begin(0, [token]), I.Code.OK, "fair handshake begins peer %d" % index)
+		_fair_emit(context, mesh, transport, index, 0, "begin")
+	var events: Array[Dictionary] = []
+	var reached_tick: int = -1
+	var first_incompatible_tick: int = -1
+	for tick: int in range(1, FAIR_HANDSHAKE_MAX_TICKS + 1):
+		transport.ticks = tick
+		var now: int = tick * FAIR_HANDSHAKE_TICK_US
+		for index: int in range(2):
+			var peer: Peer = mesh.peers[index]
+			var poll_token: PackedByteArray = _fair_token(transport)
+			var code: int = peer.poll(now, [poll_token])
+			if mismatching and peer.network_status().state == "terminated":
+				transport.terminal_polls = int(transport.terminal_polls) + 1
+				context.equal(code, I.Code.TERMINATED, "terminated mismatch peer refuses later poll")
+			else:
+				context.equal(code, I.Code.OK, "fair handshake poll succeeds tick %d" % tick)
+			_fair_emit(context, mesh, transport, index, tick, "poll")
+		_fair_deliver(context, mesh, transport, tick)
+		for index: int in range(2):
+			var peer: Peer = mesh.peers[index]
+			if peer.network_status().state == "running":
+				transport.ever_running = true
+			for event: Dictionary in peer.drain_events():
+				events.append({ "peer": index, "event": event })
+				if event.get("kind", "") == "incompatible" and first_incompatible_tick < 0:
+					first_incompatible_tick = tick
+		if not mismatching and mesh.peers[0].network_status().state == "running" and mesh.peers[1].network_status().state == "running":
+			reached_tick = tick
+			break
+	context.equal(int(transport.lost) > 0, true, "fair transport drops at least one encoded request")
+	context.equal(int(transport.duplicated) > 0, true, "fair transport duplicates at least one encoded reply")
+	context.equal(int(transport.reordered) > 0, true, "fair transport reorders at least one delivery")
+	context.equal(int(transport.retries) > 0, true, "fair handshake poll emits retries")
+	context.equal(int(transport.lost) <= FAIR_HANDSHAKE_RETRY_BOUND, true, "fair transport loss stays bounded")
+	context.equal(int(transport.duplicated) <= FAIR_HANDSHAKE_RETRY_BOUND, true, "fair transport duplication stays bounded")
+	context.equal(int(transport.reordered) <= FAIR_HANDSHAKE_RETRY_BOUND, true, "fair transport reordering stays bounded")
+	context.equal(int(transport.retries) <= FAIR_HANDSHAKE_RETRY_BOUND, true, "fair handshake retries stay bounded")
+	context.equal(int(transport.delivered) > 0, true, "fair transport delivers encoded packets")
+	if not mismatching:
+		context.equal(reached_tick > 0 and reached_tick <= FAIR_HANDSHAKE_MAX_TICKS, true, "matching peers reach running within bounded ticks")
+		for index: int in range(2):
+			var kinds: Array[String] = []
+			for record: Dictionary in events:
+				if int(record.peer) == index:
+					kinds.append(str(record.event.get("kind", "")))
+			var progress_at: int = kinds.find("synchronizing")
+			var complete_at: int = kinds.find("synchronized")
+			context.equal(progress_at >= 0, true, "matching peer %d reports progress before completion" % index)
+			context.equal(complete_at > progress_at, true, "matching peer %d completes after progress" % index)
+			context.equal(kinds.count("synchronized"), 1, "matching peer %d publishes exactly one synchronized event" % index)
+			context.equal(kinds.count("incompatible"), 0, "matching peer %d publishes no incompatibility" % index)
+			context.equal(kinds.size(), complete_at + 1, "matching peer %d publishes no event after completion" % index)
+		for index: int in range(2):
+			var peer: Peer = mesh.peers[index]
+			context.equal(peer.network_status().state, "running", "matching peer %d reaches running" % index)
+			context.equal(peer.status().reason, Types.Code.OK, "matching peer %d has no failure" % index)
+			context.equal(peer.diagnostics().failure, { }, "matching peer %d diagnostics carry no failure" % index)
+		return
+	context.equal(int(transport.ever_running), 0, "mismatched peers never reach running")
+	context.equal(int(transport.post_terminal) > 0, true, "late mismatch traffic targets terminated peers")
+	context.equal(int(transport.terminal_polls) > 0, true, "terminated mismatch peers refuse later polls")
+	context.equal(first_incompatible_tick > 0 and first_incompatible_tick < int(transport.ticks), true, "mismatch stays sticky through later ticks")
+	context.equal(int(transport.ticks), FAIR_HANDSHAKE_MAX_TICKS, "mismatch runs through the bounded sticky tail")
+	for index: int in range(2):
+		var peer: Peer = mesh.peers[index]
+		context.equal(peer.network_status().state, "terminated", "mismatching peer %d terminates" % index)
+		context.equal(peer.network_status().state == "running", false, "mismatching peer %d stays out of running" % index)
+		context.equal(peer.status().reason, Types.Code.PROTOCOL_FAILED, "mismatching peer %d reports protocol failure" % index)
+		var expected_reason: Dictionary = { "field": "fps", "ours": 60 if index == 0 else 61, "theirs": 61 if index == 0 else 60 }
+		var incompatible_events: Array[Dictionary] = []
+		var other_events: int = 0
+		for record: Dictionary in events:
+			if int(record.peer) != index:
+				continue
+			var event: Dictionary = record.event
+			if event.get("kind", "") == "incompatible":
+				incompatible_events.append(event)
+			else:
+				other_events += 1
+		context.equal(incompatible_events.size(), 1, "mismatching peer %d publishes one incompatibility" % index)
+		if incompatible_events.size() == 1:
+			context.equal(incompatible_events[0].get("peer"), _id(1 - index), "incompatibility identifies the remote peer")
+			context.equal(incompatible_events[0].get("reason"), expected_reason, "incompatibility reason preserves orientation")
+		context.equal(other_events, 0, "mismatch publishes no other handshake events")
+		context.equal(peer.diagnostics().failure, { "kind": "incompatible", "field": "fps", "peer_index": 0 }, "mismatching peer %d retains sanitized failure diagnostics" % index)
+
+
+func _fair_handshake_mesh(context: RefCounted, mismatching: bool) -> Dictionary:
+	var peers: Array[Peer] = []
+	var lifecycle: L.Options = L.Options.new()
+	lifecycle.enabled = false
+	var limits: T.Limits = T.Limits.new()
+	limits.player_count = 2
+	limits.input_width = 4
+	limits.max_packet_bytes = 65536
+	for player: int in range(2):
+		var config: Config = Config.new()
+		config.player_count = 2
+		config.local_players = PackedInt32Array([player])
+		config.input_width = 4
+		config.neutral_input = PackedByteArray([0, 0, 0, 0])
+		config.input_delay = 0
+		config.queue_capacity = 128
+		config.max_prediction_frames = 8
+		config.history_slots = 9
+		config.check_distance = 0
+		config.sync_test = false
+		config.max_snapshot_bytes = 20
+		config.storage_budget_bytes = 1048576
+		var local: T.Message = T.Message.new()
+		local.kind = T.Kind.SYNC_REQUEST
+		local.sender_id = _id(player)
+		local.connection_id = _id(player + 20)
+		local.session_id = _id(90, 16)
+		local.config.player_count = 2
+		local.config.input_width = 4
+		local.config.input_delay = 0
+		local.config.max_prediction = 8
+		local.config.queue_capacity = 128
+		local.config.desync_interval = 60
+		local.config.neutral_input = PackedByteArray([0, 0, 0, 0])
+		local.config.fps = 61 if mismatching and player == 1 else 60
+		local.config.roster.clear()
+		local.config.roster.append(_id(0))
+		local.config.roster.append(_id(1))
+		var handshake: H.Options = H.Options.new()
+		handshake.roundtrips = FAIR_HANDSHAKE_ROUNDTRIPS
+		handshake.retry_interval_us = FAIR_HANDSHAKE_RETRY_US
+		handshake.timeout_us = -1
+		var peer: Peer = Peer.new()
+		var code: int = peer.configure(config, local, Game.new(2), handshake, I.Options.new(), lifecycle)
+		context.equal(code, I.Code.OK, "configure fair handshake peer %d" % player)
+		if code != I.Code.OK:
+			return { }
+		peers.append(peer)
+	return { "peers": peers, "limits": limits }
+
+
+func _fair_token(transport: Dictionary) -> PackedByteArray:
+	var value: int = int(transport.token_counter)
+	transport.token_counter = value + 1
+	return _id(10 + value, 16)
+
+
+func _fair_emit(context: RefCounted, mesh: Dictionary, transport: Dictionary, from: int, tick: int, origin: String) -> void:
+	var peer: Peer = mesh.peers[from]
+	var packets: Array[Peer.Packet] = peer.drain_outbox()
+	var to: int = 1 - from
+	var link: String = "%d>%d" % [from, to]
+	for packet: Peer.Packet in packets:
+		var decoded: T.Result = Codec.decode(packet.bytes, transport.limits)
+		context.equal(decoded.code, T.Code.OK, "fair handshake decodes emitted packet")
+		if decoded.code != T.Code.OK:
+			return
+		var message: T.Message = decoded.message
+		context.equal(packet.to, _id(to), "fair handshake packet destination")
+		context.equal(message.sender_id, _id(from), "fair handshake packet sender")
+		if origin == "poll":
+			transport.retries = int(transport.retries) + 1
+		var order: int = int(transport.orders.get(link, 0)) + 1
+		transport.orders[link] = order
+		if message.kind == T.Kind.SYNC_REQUEST:
+			if order == 1:
+				transport.lost = int(transport.lost) + 1
+				continue
+		elif message.kind == T.Kind.SYNC_REPLY:
+			var reply_count: int = int(transport.replies.get(link, 0)) + 1
+			transport.replies[link] = reply_count
+		else:
+			context.equal(false, true, "fair handshake emits only sync messages")
+			return
+		var copies: int = 2 if message.kind == T.Kind.SYNC_REPLY and int(transport.replies[link]) == 1 else 1
+		if copies == 2:
+			transport.duplicated = int(transport.duplicated) + 1
+		for copy: int in range(copies):
+			var delay: int = 1
+			if message.kind == T.Kind.SYNC_REQUEST and order == 2:
+				delay = 5
+			elif copy == 1:
+				delay = 3
+			transport.sequence = int(transport.sequence) + 1
+			transport.in_flight.append({ "from": from, "to": to, "bytes": packet.bytes.duplicate(), "order": order, "due": tick + delay, "sequence": transport.sequence })
+
+
+func _fair_deliver(context: RefCounted, mesh: Dictionary, transport: Dictionary, tick: int) -> void:
+	var now: int = tick * FAIR_HANDSHAKE_TICK_US
+	var due: Array[Dictionary] = []
+	var remaining: Array[Dictionary] = []
+	for entry: Dictionary in transport.in_flight:
+		if int(entry.due) <= tick:
+			due.append(entry)
+		else:
+			remaining.append(entry)
+	transport.in_flight = remaining
+	while not due.is_empty():
+		var best: int = 0
+		for index: int in range(1, due.size()):
+			var left: Dictionary = due[index]
+			var right: Dictionary = due[best]
+			if int(left.due) < int(right.due) or (int(left.due) == int(right.due) and int(left.sequence) < int(right.sequence)):
+				best = index
+		var entry: Dictionary = due[best]
+		due.remove_at(best)
+		var from: int = int(entry.from)
+		var to: int = int(entry.to)
+		var link: String = "%d>%d" % [from, to]
+		if int(entry.order) < int(transport.last_delivered.get(link, 0)):
+			transport.reordered = int(transport.reordered) + 1
+		transport.last_delivered[link] = int(entry.order)
+		transport.delivered = int(transport.delivered) + 1
+		var peer: Peer = mesh.peers[to]
+		var was_terminated: bool = peer.network_status().state == "terminated"
+		if was_terminated:
+			transport.post_terminal = int(transport.post_terminal) + 1
+		var token: PackedByteArray = _fair_token(transport)
+		var code: int = peer.receive(entry.bytes, _id(from), now, token)
+		if peer.network_status().state == "running":
+			transport.ever_running = true
+		if transport.mismatching and was_terminated:
+			context.equal(code, I.Code.TERMINATED, "terminated mismatch peer refuses late packet")
+		elif transport.mismatching:
+			context.equal(code in [I.Code.OK, I.Code.TERMINATED], true, "mismatch delivery returns accepted or terminal")
+		else:
+			context.equal(code, I.Code.OK, "matching fair delivery accepts encoded packet")
+		_fair_emit(context, mesh, transport, to, tick, "receive")
 
 
 func _timeout_exchange(context: RefCounted, timeout_us: int, elapsed_ms: int) -> void:
