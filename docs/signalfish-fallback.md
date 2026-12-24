@@ -201,8 +201,8 @@ both pass through that channel. Ordinary reports continue over relay. While a
 probe is waiting for its reply within one silence window, each later quality
 report also resends that same probe report directly, so a lost dispatch or
 reply does not wait a full silence window before retrying; the retry keeps the
-original dispatch time as the freshness anchor and an expired probe is replaced
-by a new report. Freshness anchors at the later of the probe dispatch and the
+original dispatch time as the freshness anchor. After probe expiry, a relayed
+ordinary report arms the next report as a fresh direct probe. Freshness anchors at the later of the probe dispatch and the
 last direct poll that drained the socket before the reply, so a delayed or
 backed-up poll cannot extend a stale proof past one silence window from reply
 receipt. Godot's multiplayer transport exposes no per-packet arrival timestamp,

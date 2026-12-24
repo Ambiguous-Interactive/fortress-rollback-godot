@@ -41,6 +41,9 @@ class AggregationModelTests(unittest.TestCase):
             (0, POSITIVE_LOG.replace(COMPLETE, COMPLETE + '\nError: Parsing or semantic analysis failed.')),
             (0, POSITIVE_LOG + 'TLC threw an unexpected exception\n'),
             (0, POSITIVE_LOG + '1 states generated, 1 distinct states found, 0 states left on queue.\n'),
+            (0, COMPLETE + '\n0 states generated, 26,244 distinct states found, 0 states left on queue.\n'),
+            (0, POSITIVE_LOG + 'TIMEOUT: TLC exceeded its 900 second bound\n'),
+            (0, POSITIVE_LOG + 'TOOL_FAILURE: java could not start\n'),
         ]
         for code, log in rejected:
             with self.subTest(code=code, log=log.splitlines()[0]), self.assertRaises(ValueError):
@@ -67,6 +70,8 @@ class AggregationModelTests(unittest.TestCase):
             (12, MUTANT_LOG + 'Error: Parsing or semantic analysis failed.\n'),
             (12, MUTANT_LOG + 'TLC threw an unexpected exception\n'),
             (12, MUTANT_LOG.splitlines()[0] + '\n'),
+            (12, MUTANT_LOG + 'TIMEOUT: TLC exceeded its 900 second bound\n'),
+            (12, MUTANT_LOG.replace('471 states generated', '100 states generated')),
         ]
         for code, log in rejected:
             with self.subTest(code=code, log=log.splitlines()[0]), self.assertRaises(ValueError):

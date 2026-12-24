@@ -113,10 +113,14 @@ def aggregation_mutant(source):
 
 def model_outcome(returncode, log, label, *, expected):
     """Read one pinned-model TLC run strictly, with its complete state counts."""
+    if any(marker in log for marker in ('TIMEOUT:', 'TOOL_FAILURE:')):
+        raise ValueError(f'{label}: TLC timeout or tool failure marker present')
     parsed = tlc_outcome(returncode, log, label, expected=expected)
     counts = tlc_summary(log, label)
     if counts['distinct'] == 0:
         raise ValueError(f'{label}: TLC explored no states')
+    if counts['generated'] < counts['distinct']:
+        raise ValueError(f'{label}: TLC distinct states exceed generated states')
     result = {'exit_code': parsed['returncode'], 'generated_states': counts['generated'],
               'distinct_states': counts['distinct'], 'queued_states': counts['queued']}
     if expected is not None:

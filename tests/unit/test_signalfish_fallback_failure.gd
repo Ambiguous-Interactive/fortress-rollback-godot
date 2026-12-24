@@ -333,6 +333,7 @@ func _probe_loss_retry(context: RefCounted) -> void:
 			direct.deliver_reply(second_token, 160)
 		context.equal(fallback.poll(160).code, F.Code.OK, "service the pending report")
 		context.equal(direct.probe_packets_sent, 2, "a lost direct probe is retried before the silence window expires")
+		context.equal(fallback._silent_channels[uuid].sent_at, 140, "a retry keeps the original probe dispatch anchor")
 		context.equal(fixture.client.sent.size(), 2, "ordinary reports continue over relay during the retry")
 		if direct.probe_packets.size() >= 2:
 			var retried: PackedByteArray = PCodec.quality_token(direct.probe_packets[direct.probe_packets.size() - 1], PTypes.Kind.QUALITY_REPORT)

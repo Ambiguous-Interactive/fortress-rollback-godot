@@ -532,9 +532,9 @@ func _queue_relay_or_probe(uuid: String, packet: Peer.Packet, readiness: int, no
 	if not report.is_empty() and pending and not silent.retry_bytes.is_empty():
 		# Retry the outstanding report while ordinary reports keep flowing over relay. The
 		# original dispatch time remains the proof freshness anchor.
-		probes.append(Peer.Packet.new(silent.retry_to.duplicate(), silent.retry_bytes.duplicate()))
 		var retry_code: int = _relay.enqueue_batch([packet])
 		if retry_code == Code.OK:
+			probes.append(Peer.Packet.new(silent.retry_to.duplicate(), silent.retry_bytes.duplicate()))
 			silent.report_on_relay = true
 		return retry_code
 	if not report.is_empty() and silent.report_on_relay and not pending and silent.sent_at != now_us:
