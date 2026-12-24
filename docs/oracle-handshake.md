@@ -178,14 +178,15 @@ four ephemeral SimNet runtime traces (`runtime-matching`,
 The producer runs through `rust_environment()` with the pinned Rust toolchain,
 the shared cache target directory and `CARGO_TERM_COLOR=never`; a `--offline`
 handshake run also sets `CARGO_NET_OFFLINE=true`. Before the checker,
-`handshake_formal.py::prefetch_source_trace_crates` runs
-`cargo +<pin> fetch --locked --manifest-path <upstream>/Cargo.toml` through
-`owned_process.run_split` so the complete pinned upstream test-target crate
-closure is present in the shared cache; its output is retained as
-`source-trace-fetch.log`. Online runs populate missing crates, while offline
-runs fail closed unless the cache is complete. The checker also runs through
-`owned_process.run_split`; a timeout terminates the checker and its Cargo/TLC
-descendants before the diagnostic log is retained. The checker must exit zero
+`handshake_formal.py::prepare_source_trace_test_target` runs
+`cargo +<pin> test --test simulation --features trace-validation --no-run
+--locked --manifest-path <upstream>/Cargo.toml` through
+`owned_process.run_split` so the exact pinned upstream test-target crate
+closure and compiled test artifact are present in the shared cache; its output
+is retained as `source-trace-build.log`. Online runs fetch and build missing
+crates, while offline runs fail closed unless the cache is complete. The
+checker also runs through `owned_process.run_split`; a timeout terminates the
+checker and its Cargo/TLC descendants before the diagnostic log is retained. The checker must exit zero
 with empty stderr, no tool/parse/timeout markers, and exactly eight recognized
 `PASS` verdicts: `matching`/`mismatch`/`timeout` accepted with 18/4/4 rows,
 `runtime-matching`/`runtime-mismatch`/`runtime-timeout` accepted with 17/7/6
@@ -202,7 +203,7 @@ fixtures, checker, models or any other pinned byte (including a leftover TLA
 scratch file). The formal receipt preserves its existing keys and adds
 `source_trace_contract`: the manifest marker, checker name/digest, each source
 fixture's filename, trace name, expected disposition and digest, model digests,
-the eight bound verdict rows with parsed durations, the checker and fetch log
+the eight bound verdict rows with parsed durations, the checker and build log
 names/digests, and the upstream tree inventory digest.
 
 This closes only the pinned trace-contract manifest execution. Source fixtures

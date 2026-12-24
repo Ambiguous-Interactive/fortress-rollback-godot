@@ -4019,13 +4019,14 @@ runtime behavior:
 - **Upstream handshake trace-contract manifest.** `handshake_formal.py::run_source_trace_contract`
   invokes the pinned `scripts/verification/verify-sync-handshake-traces.py` in
   default-manifest mode with the verified TLC jar and pinned Rust producer.
-  It first fetches the locked upstream test-target crate closure through
-  `owned_process.run_split` (`source-trace-fetch.log`), then runs the checker
-  through the same owned runner with the requested offline or online Cargo
-  environment; timeout terminates Cargo/TLC descendants. It requires exit 0,
-  empty stderr, exactly eight bound verdicts and unchanged upstream-tree bytes,
-  then records checker, fixture, model, checker/fetch transcript and tree
-  digests under `formal.source_trace_contract`. On both pinned engines the
+  It first builds the exact locked upstream test target through
+  `owned_process.run_split` (`cargo test --test simulation --features
+  trace-validation --no-run --locked`, output in `source-trace-build.log`),
+  then runs the checker through the same owned runner with the requested
+  offline or online Cargo environment; timeout terminates Cargo/TLC
+  descendants. It requires exit 0, empty stderr, exactly eight bound verdicts
+  and unchanged upstream-tree bytes, then records checker, fixture, model,
+  checker/build transcript and tree digests under `formal.source_trace_contract`. On both pinned engines the
   source verdicts are `matching` 18, `mismatch` 4, `timeout` 4 and
   `duplicate-reply-decrement` rejected 18 rows; the ephemeral runtime verdicts
   are `runtime-matching` 17, `runtime-mismatch` 7, `runtime-timeout` 6 and

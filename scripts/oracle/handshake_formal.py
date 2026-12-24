@@ -377,7 +377,7 @@ TRACE_CONTRACT_ERROR_MARKERS = (
 TRACE_CONTRACT_MODELS = ('specs/tla/SyncHandshakeV1.tla', 'specs/tla/SyncHandshakeV1Trace.tla')
 TRACE_CONTRACT_CHECKER = 'scripts/verification/verify-sync-handshake-traces.py'
 TRACE_CONTRACT_LOG = 'source-trace-contract.log'
-TRACE_CONTRACT_FETCH_LOG = 'source-trace-fetch.log'
+TRACE_CONTRACT_BUILD_LOG = 'source-trace-build.log'
 
 
 def upstream_tree_inventory(upstream):
@@ -489,17 +489,18 @@ def _run_owned_trace_command(command, environment, log, timeout, description):
     return returncode, stdout or '', stderr or ''
 
 
-def prefetch_source_trace_crates(upstream, environment, rust_version, output):
-    """Fetch the pinned upstream test-target crate closure before the offline checker runs."""
-    log = output / TRACE_CONTRACT_FETCH_LOG
+def prepare_source_trace_test_target(upstream, environment, rust_version, output):
+    """Build the pinned upstream simulation test target and its exact crate closure first."""
+    log = output / TRACE_CONTRACT_BUILD_LOG
     cargo = Path(environment['CARGO_HOME']) / 'bin' / 'cargo'
-    command = [str(cargo), '+' + rust_version, 'fetch', '--locked', '--manifest-path',
-               str((upstream / 'Cargo.toml').resolve())]
-    description = 'formal trace crate pre-fetch'
+    command = [str(cargo), '+' + rust_version, 'test', '--test', 'simulation',
+               '--features', 'trace-validation', '--no-run', '--locked',
+               '--manifest-path', str((upstream / 'Cargo.toml').resolve())]
+    description = 'formal trace test-target pre-build'
     returncode, stdout, stderr = _run_owned_trace_command(command, environment, log, 600, description)
     log.write_text(stdout + stderr, encoding='utf-8')
     if returncode != 0:
-        raise ValueError(f'upstream trace crate pre-fetch failed ({returncode}); inspect {log.name}')
+        raise ValueError(f'upstream trace test-target pre-build failed ({returncode}); inspect {log.name}')
     return {'log_name': log.name, 'log_sha256': digest(log)}
 
 
@@ -528,7 +529,7 @@ def run_source_trace_contract(upstream, jar, jar_digest, output, *, rust_version
     command = ['python3', str(checker), '--jar', str(jar), '--verbose']
     log = output / TRACE_CONTRACT_LOG
     environment = source_trace_environment(rust_version, offline=offline)
-    fetch = prefetch_source_trace_crates(upstream, environment, rust_version, output)
+    prepared = prepare_source_trace_test_target(upstream, environment, rust_version, output)
     verify_upstream_tree(upstream, tree_before)
     returncode, stdout, stderr = _run_owned_trace_command(
         command, environment, log, 300, 'formal trace contract checker')
@@ -546,8 +547,8 @@ def run_source_trace_contract(upstream, jar, jar_digest, output, *, rust_version
         'verdicts': verdicts,
         'log_name': log.name,
         'log_sha256': digest(log),
-        'fetch_log_name': fetch['log_name'],
-        'fetch_log_sha256': fetch['log_sha256'],
+        'build_log_name': prepared['log_name'],
+        'build_log_sha256': prepared['log_sha256'],
         'upstream_tree_sha256': tree_inventory_digest(tree_before),
         'tree_unchanged': True,
     }

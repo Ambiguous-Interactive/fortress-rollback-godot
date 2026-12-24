@@ -154,12 +154,13 @@ class SourceTraceInvocationTests(unittest.TestCase):
                 evidence = formal.run_source_trace_contract(
                     upstream, jar, jar_digest, output, rust_version='1.99.1', offline=True)
             self.assertEqual(len(calls), 2)
-            fetch_call, checker_call = calls
+            build_call, checker_call = calls
             cargo = Path(formal.rust_environment()['CARGO_HOME']) / 'bin' / 'cargo'
-            self.assertEqual(fetch_call['command'], [
-                str(cargo), '+1.99.1', 'fetch', '--locked', '--manifest-path', str(upstream / 'Cargo.toml')])
-            self.assertEqual(fetch_call['log'], output / formal.TRACE_CONTRACT_FETCH_LOG)
-            self.assertEqual(fetch_call['timeout'], 600)
+            self.assertEqual(build_call['command'], [
+                str(cargo), '+1.99.1', 'test', '--test', 'simulation', '--features', 'trace-validation',
+                '--no-run', '--locked', '--manifest-path', str(upstream / 'Cargo.toml')])
+            self.assertEqual(build_call['log'], output / formal.TRACE_CONTRACT_BUILD_LOG)
+            self.assertEqual(build_call['timeout'], 600)
             self.assertEqual(checker_call['cwd'], Path(formal.__file__).resolve().parents[2])
             command = checker_call['command']
             environment = checker_call['environment']
@@ -180,14 +181,14 @@ class SourceTraceInvocationTests(unittest.TestCase):
                              str(Path(environment['CARGO_HOME']) / 'bin'))
             log = output / formal.TRACE_CONTRACT_LOG
             self.assertEqual(log.read_text(encoding='utf-8'), transcript)
-            fetch_log = output / formal.TRACE_CONTRACT_FETCH_LOG
+            build_log = output / formal.TRACE_CONTRACT_BUILD_LOG
             self.assertEqual(evidence['manifest'], 'default')
             self.assertEqual(evidence['checker_name'], formal.TRACE_CONTRACT_CHECKER)
             self.assertEqual(evidence['checker_sha256'], hashlib.sha256(checker.read_bytes()).hexdigest())
             self.assertEqual(evidence['log_name'], formal.TRACE_CONTRACT_LOG)
             self.assertEqual(evidence['log_sha256'], hashlib.sha256(log.read_bytes()).hexdigest())
-            self.assertEqual(evidence['fetch_log_name'], formal.TRACE_CONTRACT_FETCH_LOG)
-            self.assertEqual(evidence['fetch_log_sha256'], hashlib.sha256(fetch_log.read_bytes()).hexdigest())
+            self.assertEqual(evidence['build_log_name'], formal.TRACE_CONTRACT_BUILD_LOG)
+            self.assertEqual(evidence['build_log_sha256'], hashlib.sha256(build_log.read_bytes()).hexdigest())
             self.assertEqual(set(evidence['source_trace_fixtures']), set(formal.SOURCE_TRACE_FIXTURES))
             traces = upstream / 'specs/tla/traces/sync-handshake-v1'
             for filename, (trace, expect) in formal.SOURCE_TRACE_FIXTURES.items():
@@ -199,7 +200,7 @@ class SourceTraceInvocationTests(unittest.TestCase):
             self.assertTrue(evidence['tree_unchanged'])
             self.assertEqual(len(evidence['upstream_tree_sha256']), 64)
 
-    def test_online_contract_clears_offline_override_and_prefetch_failure_fails_closed(self):
+    def test_online_contract_clears_offline_override_and_prebuild_failure_fails_closed(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             upstream, jar, jar_digest = build_upstream(root)
@@ -215,10 +216,10 @@ class SourceTraceInvocationTests(unittest.TestCase):
             self.assertNotIn('CARGO_NET_OFFLINE', calls[1]['environment'])
             failed, failed_calls = self.scripted([(1, '', 'missing crate')])
             with patch.object(formal.owned_process, 'run_split', side_effect=failed):
-                with self.assertRaisesRegex(ValueError, 'upstream trace crate pre-fetch failed \\(1\\)'):
+                with self.assertRaisesRegex(ValueError, 'upstream trace test-target pre-build failed \\(1\\)'):
                     formal.run_source_trace_contract(upstream, jar, jar_digest, output, rust_version='1.99.1')
             self.assertEqual(len(failed_calls), 1)
-            self.assertEqual((output / formal.TRACE_CONTRACT_FETCH_LOG).read_text(encoding='utf-8'), 'missing crate')
+            self.assertEqual((output / formal.TRACE_CONTRACT_BUILD_LOG).read_text(encoding='utf-8'), 'missing crate')
 
     def test_pinned_tree_mutations_or_leftovers_fail_the_run(self):
         mutations = {
@@ -240,7 +241,7 @@ class SourceTraceInvocationTests(unittest.TestCase):
                 transcript = manifest_transcript()
 
                 def run_after_mutation(command, environment, log, timeout, cwd):
-                    if log.name == formal.TRACE_CONTRACT_FETCH_LOG:
+                    if log.name == formal.TRACE_CONTRACT_BUILD_LOG:
                         return 0, '', ''
                     mutate(upstream)
                     return 0, transcript, ''
@@ -281,10 +282,10 @@ class SourceTraceInvocationTests(unittest.TestCase):
             self.assertIn('TOOL_FAILURE: missing cargo', log.read_text(encoding='utf-8'))
             run_split, _ = self.scripted([OSError('missing cargo')])
             with patch.object(formal.owned_process, 'run_split', side_effect=run_split):
-                with self.assertRaisesRegex(ValueError, 'formal trace crate pre-fetch could not start'):
+                with self.assertRaisesRegex(ValueError, 'formal trace test-target pre-build could not start'):
                     formal.run_source_trace_contract(upstream, jar, jar_digest, output, rust_version='1.99.1')
-            fetch_log = output / formal.TRACE_CONTRACT_FETCH_LOG
-            self.assertIn('TOOL_FAILURE: missing cargo', fetch_log.read_text(encoding='utf-8'))
+            build_log = output / formal.TRACE_CONTRACT_BUILD_LOG
+            self.assertIn('TOOL_FAILURE: missing cargo', build_log.read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':
