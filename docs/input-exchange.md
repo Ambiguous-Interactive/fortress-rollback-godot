@@ -566,9 +566,10 @@ initializes both empty and 1211-1228 exposes `pending_checksums_len` in
 `PeerMetrics`. `on_checksum_report` (3419-3464) takes `interval` from
 `DesyncDetection::On`; when desync detection is off it reports one
 `ViolationSeverity::Warning`/`ViolationKind::Configuration` violation and uses
-interval `1`. That warning branch at 3423-3427 is source-observed and
-untested: the pinned test at 6834 (comment at 6845) explicitly notes the
-warning cannot be tested there. When `pending_checksums.len() >= max_history`, the handler computes
+interval `1`. That pinned warning branch at 3423-3427 remains source-observed
+and untested upstream: the pinned test at 6834 (comment at 6845) explicitly
+notes the warning cannot be tested there; the local interval-zero disabled
+counterpart is pinned below. When `pending_checksums.len() >= max_history`, the handler computes
 `frames_to_subtract = history_frames.saturating_sub(1).saturating_mul(interval_frames)`
 with `i32::try_from(...).unwrap_or(i32::MAX)`, then
 `oldest_frame_to_keep = safe_frame_sub!(body.frame, frames_to_subtract, ...)`
@@ -740,7 +741,24 @@ the real mesh receive path, asserts endpoint `OK`, session
 `invalid_checksum_report` events. This exercises the local side of the
 divergence observed in pinned `on_checksum_report` at `mod.rs:3449-3451`,
 which stores a valid frame 0 report, while local eager rejection halts the
-fixed-membership session.
+fixed-membership session. The new 13-assertion
+`test_peer_checksum_repair.gd::disabled_tracker_is_inert` case configures two
+remote slots at interval 0 and pins direct `receive` returning `OK` without
+storage for valid, conflicting, frame-zero, wrong-width and far-future
+reports, `scheduled` returning `{}` without failure, `compare` returning `OK`
+and stable empty status maps. The new 636-assertion
+`test_peer_lifecycle.gd::disabled_checksums` case builds real encoded 2-peer
+`checksums_enabled = false` and 3-peer `desync_interval = 0` meshes, warms
+gameplay, constructs a valid authenticated `CHECKSUM_REPORT` through the
+sender endpoint, and delivers it to a running target: lifecycle, reason,
+current/confirmed/pending/failure fields, tracker status, canonical game bytes
+and callback-request counts stay unchanged, no event or transition is
+published, warmup/poll/step packets emit no `CHECKSUM_REPORT`, and
+confirmation never regresses. Both cases pass on both pins at seed 1701; two
+targeted `peer_checksums.gd` mutants (interval-0 receive returning failure and
+removing the scheduled interval-0 guard) fail named assertions (5 direct + 37
+mesh failures, and 2 direct failures, respectively). The pinned desync-off
+warning branch at 3423-3427 remains source-observed upstream.
 
 This is a reviewed intentional divergence: the pinned wire carries a 28-byte
 body with a basis token and the endpoint retains reports in capped pending and
@@ -1141,10 +1159,23 @@ refreshes `last_send_time` and suppresses keepalive. `send_quality_report`
 queues one report. The datagram scope owns `queue_message`'s counters and send
 clock (2439-2496); see
 [the datagram divergence](#datagram-budget-and-message-accounting-divergence).
-No pinned direct unit test targets `send_quality_report`'s poll cadence; that
-ordering is source-observed. `handle_message` admits quality bodies only in
-Running (2609-2637; dispatch 2562-2563), and test 5091-5167 includes report and
-reply with no synchronizing side effects. Admitted receive liveness refresh and
+No pinned direct unit test targets `send_quality_report`'s poll cadence
+upstream; that ordering remains source-observed. Locally the deterministic
+`test_endpoint_lifecycle.gd::quality_cadence` (124 assertions per repeat) pins
+three steady-state intervals from a nonzero injected origin: strict equality
+sends nothing and preserves both timers, +1 us sends exactly one quality
+report and refreshes quality/send clocks so the next due edge moves, tokens
+floor `(now_us - origin) / 1000` with zero high half, advantage clamps at
++36000 to 32767 and -64000 to -32768 while status keeps raw values, keepalive
+cadence stays independent with equality silence and +1 us sends, a due quality
+report suppresses an overdue keepalive and keepalive resumes afterward, quality
+intervals 0/-1/999 are rejected and 1000 accepted, and disabled or
+synchronizing endpoints emit no lifecycle controls. Two targeted
+`endpoint_lifecycle.gd` mutants (strict `>` to `>=` and removing the quality
+timer refresh) fail 18 and 15 named assertions. `handle_message` admits
+quality bodies only in Running (2609-2637; dispatch 2562-2563), and test
+5091-5167 includes report and reply with no synchronizing side effects.
+Admitted receive liveness refresh and
 resume-before-dispatch ordering stay with the
 [running liveness audit](reference/INVENTORY.md#scoped-running-liveness-audit);
 pre-filter receive accounting stays with
@@ -1222,7 +1253,7 @@ reply refusal returns `BACKPRESSURE` atomically and retries after draining.
 The strict timer boundary itself stays with the
 [running liveness audit](reference/INVENTORY.md#scoped-running-liveness-audit)
 and ledger scope `idle-control-timers`; this scope adds the token/clamp/reply
-divergence and quality-specific coverage.
+divergence plus deterministic steady-state cadence coverage.
 
 Local `update_local_frame_advantage` (`input_endpoint.gd:623-637`) returns an
 integer code: BUSY during a receive callback, WRONG_STATE when the lifecycle is

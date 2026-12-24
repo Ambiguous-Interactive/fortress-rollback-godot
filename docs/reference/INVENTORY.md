@@ -1469,9 +1469,10 @@ maps at 521-529, initialized empty at 1071-1074 and hard-capped at
 exposes `pending_checksums_len` in `PeerMetrics`. `on_checksum_report`
 (3419-3464) uses `DesyncDetection::On` interval or reports one
 `Warning`/`Configuration` violation with interval `1` when desync detection is
-off; that warning branch at 3423-3427 is source-observed and untested, and the
-pinned test comment at 6845 explicitly says the warning cannot be tested
-there. On saturation at `max_history` the handler computes
+off; that pinned warning branch at 3423-3427 remains source-observed and
+untested upstream, and the pinned test comment at 6845 explicitly says the
+warning cannot be tested there. The local interval-zero disabled counterpart
+is pinned below. On saturation at `max_history` the handler computes
 `frames_to_subtract = history_frames.saturating_sub(1).saturating_mul(interval_frames)`
 with saturating `i32` conversion, retains entries `>= safe_frame_sub!(body.frame,
 frames_to_subtract, ...)` in both maps, inserts `body.frame -> checksum` and
@@ -1613,7 +1614,26 @@ this tracker for scheduled cadence and comparison (context:
 `test_peer_lifecycle.gd` cases `healthy_exchange`, `real_desync`,
 `checksum_conflict`, `checksum_future`, `checksum_invalid`, `stale_checksum`
 and `checksum_capacity` pass 1823, 618, 56, 54, 72, 278 and 58 assertions per
-repeat.
+repeat. The new 13-assertion `test_peer_checksum_repair.gd::disabled_tracker_is_inert`
+case configures two remote slots at interval 0 and pins direct disabled
+`receive` returning `OK` without storage for valid, conflicting, frame-zero,
+wrong-width and far-future reports, `scheduled` returning `{}` without failure,
+`compare` returning `OK`, and unchanged `next_frame`, `local_frames`,
+`remote_frames` and `verified_reports` status count maps. The new
+636-assertion `test_peer_lifecycle.gd::disabled_checksums` case builds real
+encoded 2-peer `checksums_enabled = false` and 3-peer `desync_interval = 0`
+meshes, runs warmup gameplay, constructs a valid authenticated
+`CHECKSUM_REPORT` through the sender endpoint, and delivers it to a running
+target: every peer keeps running/`OK`, lifecycle, current/confirmed/pending/
+failure fields, tracker status, canonical game bytes and callback-request
+counts are unchanged, no event or transition is published, warmup/poll/step
+traffic emits no `CHECKSUM_REPORT`, and confirmation never regresses. Both
+cases pass 13 and 636 assertions per repeat on both pins at seed 1701. Two
+targeted `peer_checksums.gd` mutants (interval-0 receive returning failure and
+removing the scheduled interval-0 guard) fail named assertions (5 direct and
+37 mesh assertions, and 2 direct assertions, respectively) with restore clean.
+The pinned warning branch at 3423-3427 remains source-observed upstream; this
+local disabled counterpart does not claim pinned warning coverage.
 
 The reviewed divergence is `intentional-divergence`/`divergent`: pinned wire
 body is 28 bytes at discriminant 6 with basis token; local body is 20 bytes at
@@ -2232,7 +2252,8 @@ statelessly as `ping_millis().saturating_sub(body.pong)`; pinned
 ms as 75 and `on_quality_reply_with_future_pong_saturates_to_zero` (9310-9325)
 pins `u128::MAX` as zero. There is no pinned direct unit test for
 `send_quality_report`'s poll cadence or the receive-side state filter beyond
-the tests named above; those paths are source-observed. Pinned
+the tests named above; those pinned paths remain source-observed upstream. The
+local poll cadence counterpart is pinned by `quality_cadence` below. Pinned
 `network_stats` (1161-1203) and `peer_metrics` (1205-1229) expose RTT and
 skew gauges (1191, 1195, 1225-1227); public status/diagnostic RTT exposure stays
 with the [network statistics scope](#scoped-pacing-and-network-statistics-audit)
@@ -2357,8 +2378,26 @@ strict_timers, capacity}`, `test_peer_lifecycle.gd::{statistics,
 pacing_aggregate}`, and `test_protocol_codec.gd::{golden, truncation}`;
 `malformed` does not patch kinds 5/6 and is not mapped. Focused and mapped runs
 at seed 1701 pass twice per pin (two fresh processes per invocation): focused
-`quality_rtt_advantage = 517` assertions per repeat. The three mapped suites
-run 38 suite-case records (12 endpoint, 17 peer, 9 codec) with all cases
+`quality_rtt_advantage = 517` assertions per repeat. The new 124-assertion
+[`quality_cadence`](../../tests/unit/test_endpoint_lifecycle.gd) case runs
+three steady-state quality intervals from a nonzero injected origin: each
+strict equality poll sends nothing and preserves `last_quality_us`/
+`last_send_us`, each +1 us poll sends exactly one quality report, and the send
+refreshes both timers so the next due edge moves with it; each report carries
+the floored `(now_us - origin) / 1000` token with zero high half and clamps
+advantage at +36000 to 32767 and -64000 to -32768 while status keeps the raw
+value; a separate configuration pins strict keepalive cadence, quality
+suppression of an overdue keepalive, and keepalive resumption after the
+quality send; options validation rejects quality intervals 0, -1 and 999 and
+accepts 1000, while lifecycle-disabled and synchronizing endpoints emit no
+quality or keepalive controls and the synchronizing endpoint leaves
+`last_quality_us` at 0. Two targeted `endpoint_lifecycle.gd` cadence mutants
+(strict `>` to `>=` and removing the `last_quality_us` refresh) fail 18 and 15
+named assertions respectively; restore check clean. Focused runs pass 124
+assertions per repeat on both pins at seed 1701. The pinned send-quality poll
+cadence remains source-observed upstream; this local deterministic case closes
+the local counterpart without claiming pinned direct unit coverage. The three
+mapped suites run 38 suite-case records (12 endpoint, 17 peer, 9 codec) with all cases
 (including unmapped ones such as `malformed`), totaling 11959 assertions per
 repeat with 0 failures (endpoint 4128, peer 5790, codec 2041). The nine
 ledger-mapped `port_test_ids` are a subset whose assertion sum is 1935 per
@@ -2395,7 +2434,8 @@ remains 84/84.
 No production code changed and no production defect was found. Limits: pinned
 `network_stats`/`peer_metrics` RTT gauges, TimeSync windows, message accounting
 and strict timer boundaries remain with their cross-referenced scopes; pinned
-send-quality poll cadence lacks a direct unit test and is source-observed; the
+send-quality poll cadence lacks an upstream direct unit test and remains
+source-observed; its local counterpart is pinned by `quality_cadence`; the
 remaining B2 family decisions are recorded in the completed audit below while
 #13 stays open for executed coverage and deferred gaps.
 
@@ -4080,6 +4120,59 @@ runtime behavior:
   assertions per repetition on both pins; an endpoint received-history trim
   `+64` mutant fails nine bounds assertions. Exact upstream corpus schedules
   and trace hashes remain unclaimed.
+
+## Session 808 verification evidence
+
+Session 808 closes three recorded local test-evidence gaps without production
+code changes or a production defect: the local checksum-disabled receive
+counterpart, the local deterministic quality poll cadence, and the direct
+interval-zero tracker API. Both pinned editors pass the focused suites at seed
+1701 (two fresh processes per invocation, two repetitions each). The changes
+are test-only plus the ownership case declaration inventory; no deferred
+decision, applicability status, ledger port-test mapping or release coverage
+claim changes (#13, #34 and #48 stay open for the recorded limits).
+
+- **Checksum-disabled receive stays inert.**
+  `test_peer_checksum_repair.gd::disabled_tracker_is_inert` passes 13
+  assertions per repeat: interval-0 `configure` yields empty bounded status
+  maps, `receive` returns `OK` without storage for valid, conflicting,
+  frame-zero, wrong-width and far-future reports, `scheduled` returns `{}`
+  without failure and `compare` returns `OK`.
+  `test_peer_lifecycle.gd::disabled_checksums` passes 636 assertions per repeat
+  across real encoded 2-peer `checksums_enabled = false` and 3-peer
+  `desync_interval = 0` meshes: after warmup gameplay, a valid authenticated
+  `CHECKSUM_REPORT` constructed through the sender endpoint and delivered to a
+  running target leaves lifecycle, reason, current/confirmed/pending/failure
+  fields, tracker status, canonical game bytes and callback-request counts
+  unchanged, publishes no event or transition, emits no `CHECKSUM_REPORT`
+  during warmup/poll/step, detects no desync and does not regress confirmation.
+  The pinned `DesyncDetection::Off` warning branch at `mod.rs:3423-3427`
+  remains source-observed upstream.
+- **Quality poll cadence.** `test_endpoint_lifecycle.gd::quality_cadence`
+  passes 124 assertions per repeat: three steady-state intervals with strict
+  equality silence and +1 us sends, send-refreshed quality/send timers moving
+  the next due edge, floored millisecond tokens with zero high half, upper and
+  lower advantage clamps with raw status retained, independent keepalive
+  equality/+1 us cadence, due-quality suppression of an overdue keepalive and
+  later keepalive resumption, rejection of quality intervals 0/-1/999 and
+  acceptance of 1000, and no lifecycle controls from disabled or synchronizing
+  endpoints. The pinned `send_quality_report` poll cadence remains
+  source-observed upstream.
+- **Mutation evidence and verification.** Four targeted production mutants
+  failed named assertions before restore: `endpoint_lifecycle.gd` strict `>`
+  to `>=` (18 failures), quality-timer refresh removal (15),
+  `peer_checksums.gd` disabled receive returning `PROTOCOL_FAILED` (5 direct +
+  37 mesh), and removing the scheduled interval-0 guard (2 direct). Files were
+  restored clean and the focused suites rerun green on both pins.
+
+```sh
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.3/Godot_v4.3-stable_linux.arm64 \
+  --suite res://tests/unit/test_peer_lifecycle.gd --suite res://tests/unit/test_endpoint_lifecycle.gd \
+  --suite res://tests/unit/test_peer_checksum_repair.gd --seed 1701 --jobs 1
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.7.2/Godot_v4.7.2-stable_linux.arm64 \
+  --suite res://tests/unit/test_peer_lifecycle.gd --suite res://tests/unit/test_endpoint_lifecycle.gd \
+  --suite res://tests/unit/test_peer_checksum_repair.gd --seed 1701 --jobs 1
+```
 
 ## Remaining B2 requirements
 

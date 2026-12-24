@@ -138,6 +138,7 @@ func _build(
 	handshake: H.Options = null,
 	game_script: Script = null,
 	input_options: I.Options = null,
+	checksums_enabled: bool = true,
 ) -> Dictionary:
 	# Existing P3 fixtures isolate input/ACK traffic; lifecycle fixtures opt in.
 	if lifecycle_options == null:
@@ -170,6 +171,7 @@ func _build(
 		config.history_slots = window + 1
 		config.check_distance = 0
 		config.sync_test = false
+		config.checksums_enabled = checksums_enabled
 		config.max_snapshot_bytes = 4 * (count + 3)
 		config.replay_max_frames = replay_frames
 		config.storage_budget_bytes = 1048576

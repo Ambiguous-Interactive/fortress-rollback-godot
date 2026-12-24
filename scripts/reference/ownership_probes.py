@@ -98,11 +98,12 @@ EXPECTED = {
     'res://tests/determinism/test_integer_encoding.gd': {'arithmetic', 'binary', 'bounds', 'checksum', 'rng'},
 }
 EXPECTED.update({
-    'res://tests/unit/test_endpoint_lifecycle.gd': {'control_receive', 'strict_timers', 'liveness', 'quality', 'quality_rtt_advantage',
-        'checksum_goodbye', 'capacity', 'pacing', 'long_running', 'retention_failure', 'status_nudge_capacity', 'disconnect_shutdown'},
+    'res://tests/unit/test_endpoint_lifecycle.gd': {'control_receive', 'strict_timers', 'liveness', 'quality', 'quality_cadence',
+        'quality_rtt_advantage', 'checksum_goodbye', 'capacity', 'pacing', 'long_running', 'retention_failure',
+        'status_nudge_capacity', 'disconnect_shutdown'},
     'res://tests/unit/test_peer_lifecycle.gd': {'checksum_export', 'healthy_exchange', 'real_desync', 'terminal_timeout', 'close',
-        'checksum_conflict', 'checksum_future', 'checksum_invalid', 'stale_checksum', 'interrupted_resume', 'checksum_capacity',
-        'event_capacity', 'statistics', 'pacing_aggregate',
+        'checksum_conflict', 'checksum_future', 'checksum_invalid', 'stale_checksum', 'disabled_checksums', 'interrupted_resume',
+        'checksum_capacity', 'event_capacity', 'statistics', 'pacing_aggregate',
         'lockstep_checksums', 'later_peer_expiry', 'minimum_mesh_checksums', 'mixed_transport_mesh'},
     'res://tests/unit/test_input_endpoint.gd': {'loss_ack', 'input_gap_regressions', 'delayed_start', 'reference_skip', 'retry', 'validation', 'retention', 'capacity',
         'pending_output_boundary', 'ownership',
@@ -116,7 +117,7 @@ EXPECTED.update({
         # The heterogeneous construction-delay mesh pins the per-peer schedule fold.
         'delayed_peers', 'decode_preflight', 'pending_output_boundary'},
     'res://tests/unit/test_peer_checksum_repair.gd': {'pending_repair_is_not_a_loss', 'lost_snapshot_still_fails',
-        'lost_snapshot_under_a_repair_still_fails'},
+        'lost_snapshot_under_a_repair_still_fails', 'disabled_tracker_is_inert'},
 })
 EXPECTED.update({
     'res://tests/unit/test_diagnostic_trace.gd': {'owned_window', 'disabled_equality', 'bounds', 'failed_callback', 'local_divergence', 'distance_one',

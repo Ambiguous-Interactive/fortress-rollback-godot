@@ -11,7 +11,7 @@ const Game = preload("res://tests/oracle/p2p_game.gd")
 
 
 func cases() -> PackedStringArray:
-	return PackedStringArray(["pending_repair_is_not_a_loss", "lost_snapshot_still_fails", "lost_snapshot_under_a_repair_still_fails"])
+	return PackedStringArray(["pending_repair_is_not_a_loss", "lost_snapshot_still_fails", "lost_snapshot_under_a_repair_still_fails", "disabled_tracker_is_inert"])
 
 
 func run_case(name: String, context: RefCounted) -> void:
@@ -22,6 +22,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_lost_snapshot_still_fails(context)
 		"lost_snapshot_under_a_repair_still_fails":
 			_lost_snapshot_under_a_repair_still_fails(context)
+		"disabled_tracker_is_inert":
+			_disabled_tracker_is_inert(context)
 	context.finish()
 
 
@@ -85,6 +87,40 @@ func _lost_snapshot_under_a_repair_still_fails(context: RefCounted) -> void:
 	context.equal(checksums.scheduled(core, 100), { }, "no checksum is scheduled")
 	context.equal(checksums.failure.get("kind"), "checksum_history_unavailable", "the lost history is reported")
 	context.equal(checksums.failure.get("frame"), 11, "the lost frame is named")
+
+
+# Value: protects=interval-zero checksum tracking stays fully disabled;
+# fails_when=disabled receive, scheduled or compare stores reports or fails the match;
+# why_new=existing cases only exercise enabled intervals; seam=direct tracker API
+func _disabled_tracker_is_inert(context: RefCounted) -> void:
+	var first: PackedByteArray = _peer()
+	var second: PackedByteArray = PackedByteArray([5, 6, 7, 8])
+	var checksums: Checksums = Checksums.new()
+	checksums.configure([first, second], 0, 2, 128)
+	var initial: Dictionary = {
+		"next_frame": 0,
+		"local_frames": 0,
+		"remote_frames": { first.hex_encode(): 0, second.hex_encode(): 0 },
+		"verified_reports": { first.hex_encode(): 0, second.hex_encode(): 0 },
+	}
+	context.equal(checksums.status(), initial, "disabled tracker starts bounded and empty")
+	var checksum: PackedByteArray = PackedByteArray([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+	var conflict: PackedByteArray = checksum.duplicate()
+	conflict[0] = 255
+	var short: PackedByteArray = checksum.slice(0, 15)
+	context.equal(checksums.receive(first, 60, checksum, 60), Types.Code.OK, "disabled tracker accepts a valid report")
+	context.equal(checksums.receive(first, 60, conflict, 60), Types.Code.OK, "disabled tracker ignores a conflicting same-frame report")
+	context.equal(checksums.receive(first, 0, checksum, 0), Types.Code.OK, "disabled tracker ignores frame zero")
+	context.equal(checksums.receive(first, 75, short, 75), Types.Code.OK, "disabled tracker ignores an invalid checksum width")
+	context.equal(checksums.receive(first, 2147483647, checksum, 0), Types.Code.OK, "disabled tracker ignores a future report")
+	context.equal(checksums.failure, { }, "disabled receive records no failure")
+	context.equal(checksums.status(), initial, "disabled receive stores nothing")
+	var core: LostCore = LostCore.new()
+	context.equal(checksums.scheduled(core, 100), { }, "disabled tracker schedules nothing")
+	context.equal(checksums.failure, { }, "disabled scheduled records no missing history")
+	context.equal(checksums.compare(core, [first, second], 100), Types.Code.OK, "disabled compare returns OK")
+	context.equal(checksums.failure, { }, "disabled compare records no failure")
+	context.equal(checksums.status(), initial, "disabled status stays sane after scheduled and compare")
 
 
 # A core whose snapshot at the boundary is gone and no repair will restore it.

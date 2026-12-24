@@ -19,6 +19,7 @@ func cases() -> PackedStringArray:
 			"strict_timers",
 			"liveness",
 			"quality",
+			"quality_cadence",
 			"quality_rtt_advantage",
 			"checksum_goodbye",
 			"capacity",
@@ -856,6 +857,166 @@ func _quality_rtt_advantage(context: RefCounted) -> void:
 	_quality_advantage_guards(context, f)
 	_quality_advantage_math(context, f)
 	_quality_surface_checks(context, f)
+
+
+# Value: protects=steady-state quality cadence, timers, token floor and clamp;
+# fails_when=strict boundary, timer refresh, keepalive suppression or clamp drift;
+# why_new=quality_rtt_advantage polls one due edge per fixture; seam=none
+func _quality_cadence(context: RefCounted) -> void:
+	var f: RefCounted = Fixture.new()
+	var options: L.Options = L.Options.new()
+	options.quality_report_interval_us = 200000
+	options.keepalive_interval_us = 200000
+	options.disconnect_notify_us = 10000000
+	options.disconnect_timeout_us = 20000000
+	var begin_us: int = 123456
+	var endpoint: E = _ready(f, Fixture.Sink.new(), options, null, begin_us)
+	var status: Dictionary = endpoint.status()
+	context.equal(status.clock_origin_us, begin_us, "cadence clock origin")
+	context.equal(status.last_quality_us, begin_us, "cadence quality timer starts at origin")
+	context.equal(status.last_send_us, begin_us, "cadence send timer starts at origin")
+	var zero_tail: PackedByteArray = PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0])
+	var last_due: int = begin_us
+	for round_index: int in range(3):
+		var equality: int = last_due + options.quality_report_interval_us
+		context.equal(endpoint.poll(equality), I.Code.OK, "quality interval %d equality poll" % round_index)
+		context.equal(endpoint.drain_outbox().size(), 0, "quality interval %d equality sends nothing" % round_index)
+		status = endpoint.status()
+		context.equal(status.last_quality_us, last_due, "quality interval %d equality keeps quality timer" % round_index)
+		context.equal(status.last_send_us, last_due, "quality interval %d equality keeps send clock" % round_index)
+		context.equal(endpoint.drain_events().size(), 0, "quality interval %d equality emits no event" % round_index)
+		var due: int = equality + 1
+		context.equal(endpoint.poll(due), I.Code.OK, "quality interval %d due poll" % round_index)
+		var packets: Array[PackedByteArray] = endpoint.drain_outbox()
+		context.equal(packets.size(), 1, "quality interval %d due sends one quality report" % round_index)
+		if packets.size() == 1:
+			var report: T.Message = _decoded_packet(context, packets[0], "quality interval %d report" % round_index)
+			context.equal(report.kind, T.Kind.QUALITY_REPORT, "quality interval %d report kind" % round_index)
+			context.equal(report.frame_advantage, 0, "quality interval %d default advantage" % round_index)
+			context.equal(report.token.size(), 16, "quality interval %d token width" % round_index)
+			context.equal(report.token.decode_s64(0), (due - begin_us) / 1000, "quality interval %d floored millisecond token" % round_index)
+			context.equal(report.token.slice(8, 16), zero_tail, "quality interval %d token high half" % round_index)
+		status = endpoint.status()
+		context.equal(status.last_quality_us, due, "quality interval %d due refreshes quality timer" % round_index)
+		context.equal(status.last_send_us, due, "quality interval %d due refreshes send clock" % round_index)
+		context.equal(status.now_us, due, "quality interval %d due advances operation clock" % round_index)
+		context.equal(endpoint.drain_events().size(), 0, "quality interval %d due emits no event" % round_index)
+		last_due = due
+	var keepalive_options: L.Options = L.Options.new()
+	keepalive_options.quality_report_interval_us = 300000
+	keepalive_options.keepalive_interval_us = 100000
+	keepalive_options.disconnect_notify_us = 10000000
+	keepalive_options.disconnect_timeout_us = 20000000
+	var keepalive: E = _ready(f, Fixture.Sink.new(), keepalive_options)
+	context.equal(keepalive.poll(100000), I.Code.OK, "keepalive equality poll")
+	context.equal(keepalive.drain_outbox().size(), 0, "keepalive equality sends nothing")
+	context.equal(keepalive.poll(100001), I.Code.OK, "first keepalive due poll")
+	var keepalive_packets: Array[PackedByteArray] = keepalive.drain_outbox()
+	context.equal(keepalive_packets.size(), 1, "independent keepalive sends one packet")
+	if keepalive_packets.size() == 1:
+		var keepalive_message: T.Message = _decoded_packet(context, keepalive_packets[0], "first independent keepalive")
+		context.equal(keepalive_message.kind, T.Kind.KEEP_ALIVE, "first independent keepalive kind")
+	context.equal(keepalive.status().last_send_us, 100001, "first keepalive refreshes send clock")
+	context.equal(keepalive.status().last_quality_us, 0, "first keepalive leaves quality timer")
+	context.equal(keepalive.poll(200001), I.Code.OK, "second keepalive equality poll")
+	context.equal(keepalive.drain_outbox().size(), 0, "second keepalive equality sends nothing")
+	context.equal(keepalive.poll(200002), I.Code.OK, "second keepalive due poll")
+	keepalive_packets = keepalive.drain_outbox()
+	context.equal(keepalive_packets.size(), 1, "second independent keepalive sends one packet")
+	if keepalive_packets.size() == 1:
+		var second_keepalive: T.Message = _decoded_packet(context, keepalive_packets[0], "second independent keepalive")
+		context.equal(second_keepalive.kind, T.Kind.KEEP_ALIVE, "second independent keepalive kind")
+	context.equal(keepalive.status().last_send_us, 200002, "second keepalive refreshes send clock")
+	context.equal(keepalive.status().last_quality_us, 0, "second keepalive leaves quality timer")
+	context.equal(keepalive.poll(300003), I.Code.OK, "quality and overdue keepalive poll")
+	keepalive_packets = keepalive.drain_outbox()
+	context.equal(keepalive_packets.size(), 1, "due quality suppresses an overdue keepalive")
+	if keepalive_packets.size() == 1:
+		var due_quality: T.Message = _decoded_packet(context, keepalive_packets[0], "suppressing quality report")
+		context.equal(due_quality.kind, T.Kind.QUALITY_REPORT, "suppressing quality report kind")
+		context.equal(due_quality.token.decode_s64(0), 300, "suppressing quality report token")
+	context.equal(keepalive.status().last_quality_us, 300003, "suppressing quality refreshes quality timer")
+	context.equal(keepalive.status().last_send_us, 300003, "suppressing quality refreshes send clock")
+	context.equal(keepalive.poll(400003), I.Code.OK, "post-quality keepalive equality poll")
+	context.equal(keepalive.drain_outbox().size(), 0, "post-quality keepalive equality sends nothing")
+	context.equal(keepalive.poll(400004), I.Code.OK, "post-quality keepalive due poll")
+	keepalive_packets = keepalive.drain_outbox()
+	context.equal(keepalive_packets.size(), 1, "keepalive cadence resumes after quality")
+	if keepalive_packets.size() == 1:
+		var resumed: T.Message = _decoded_packet(context, keepalive_packets[0], "resumed keepalive")
+		context.equal(resumed.kind, T.Kind.KEEP_ALIVE, "resumed keepalive kind")
+	context.equal(keepalive.status().last_send_us, 400004, "resumed keepalive refreshes send clock")
+	context.equal(keepalive.status().last_quality_us, 300003, "resumed keepalive leaves quality timer")
+	var clamp_sink: RefCounted = Fixture.Sink.new()
+	var clamp: E = _ready(f, clamp_sink)
+	context.equal(clamp.receive(f._encode(f._input(0, PackedByteArray([1]))), f._id(2), 2), I.Code.OK, "clamp fixture retains remote frame")
+	clamp.drain_outbox()
+	clamp.drain_events()
+	clamp.drain_transitions()
+	var pong: T.Message = _message(f, T.Kind.QUALITY_REPLY)
+	pong.token = _token(0)
+	context.equal(clamp.receive(f._encode(pong), f._id(2), 1200000000), I.Code.OK, "clamp fixture measures large RTT")
+	context.equal(clamp.status().round_trip_time_ms, 1200000, "clamp fixture RTT integer milliseconds")
+	context.equal(clamp.update_local_frame_advantage(0), I.Code.OK, "clamp fixture sets high advantage")
+	context.equal(clamp.status().local_frame_advantage, 36000, "clamp fixture stores raw high advantage")
+	context.equal(clamp.poll(1200000000), I.Code.OK, "upper clamp cadence poll")
+	var upper: Array[PackedByteArray] = clamp.drain_outbox()
+	context.equal(upper.size(), 1, "upper clamp cadence sends one report")
+	if upper.size() == 1:
+		var upper_report: T.Message = _decoded_packet(context, upper[0], "upper clamp report")
+		context.equal(upper_report.kind, T.Kind.QUALITY_REPORT, "upper clamp report kind")
+		context.equal(upper_report.frame_advantage, 32767, "upper clamp report advantage")
+		context.equal(upper_report.token.decode_s64(0), 1200000, "upper clamp report floored token")
+	context.equal(clamp.status().last_quality_us, 1200000000, "upper clamp refreshes quality timer")
+	context.equal(clamp.status().last_send_us, 1200000000, "upper clamp refreshes send clock")
+	context.equal(clamp.update_local_frame_advantage(100000), I.Code.OK, "clamp fixture sets low advantage")
+	context.equal(clamp.status().local_frame_advantage, -64000, "clamp fixture stores raw low advantage")
+	context.equal(clamp.poll(1200200001), I.Code.OK, "lower clamp cadence poll")
+	var lower: Array[PackedByteArray] = clamp.drain_outbox()
+	context.equal(lower.size(), 1, "lower clamp cadence sends one report")
+	if lower.size() == 1:
+		var lower_report: T.Message = _decoded_packet(context, lower[0], "lower clamp report")
+		context.equal(lower_report.kind, T.Kind.QUALITY_REPORT, "lower clamp report kind")
+		context.equal(lower_report.frame_advantage, -32768, "lower clamp report advantage")
+		context.equal(lower_report.token.decode_s64(0), 1200200, "lower clamp report floored token")
+	context.equal(clamp.status().last_quality_us, 1200200001, "lower clamp refreshes quality timer")
+	context.equal(clamp.status().last_send_us, 1200200001, "lower clamp refreshes send clock")
+	var invalid_options: L.Options = L.Options.new()
+	for bad_interval: int in [0, -1, 999]:
+		invalid_options.quality_report_interval_us = bad_interval
+		context.equal(L.valid_options(invalid_options), false, "quality interval %d rejected" % bad_interval)
+	invalid_options.quality_report_interval_us = 1000
+	invalid_options.keepalive_interval_us = 1000
+	context.equal(L.valid_options(invalid_options), true, "minimum quality and keepalive intervals accepted")
+	var disabled_sink: RefCounted = Fixture.Sink.new()
+	var disabled: E = f._ready(disabled_sink)
+	context.equal(disabled.status().state, "running", "disabled lifecycle running fixture")
+	disabled.drain_outbox()
+	disabled.drain_events()
+	disabled.drain_transitions()
+	context.equal(disabled.poll(200001), I.Code.OK, "disabled lifecycle poll accepted")
+	context.equal(disabled.drain_outbox().size(), 0, "disabled lifecycle emits no quality or keepalive")
+	context.equal(disabled.status().state, "running", "disabled lifecycle poll stays running")
+	var sync_sink: RefCounted = Fixture.Sink.new()
+	var handshake: H.Options = H.Options.new()
+	handshake.roundtrips = 1
+	var synchronizing: E = E.new()
+	context.equal(
+		synchronizing.configure(f._local(), f._id(2), handshake, I.Options.new(), sync_sink.accept, L.Options.new()),
+		I.Code.OK,
+		"synchronizing cadence fixture configures",
+	)
+	context.equal(synchronizing.begin(0, f._id(1, 16)), I.Code.OK, "synchronizing cadence fixture begins")
+	context.equal(synchronizing.status().state, "synchronizing", "synchronizing cadence fixture state")
+	synchronizing.drain_outbox()
+	synchronizing.drain_events()
+	synchronizing.drain_transitions()
+	context.equal(synchronizing.poll(200001, f._id(7, 16)), I.Code.OK, "synchronizing poll beyond quality interval accepted")
+	for packet: PackedByteArray in synchronizing.drain_outbox():
+		var decoded: T.Message = _decoded_packet(context, packet, "synchronizing cadence packet")
+		context.equal(decoded.kind in [T.Kind.QUALITY_REPORT, T.Kind.QUALITY_REPLY, T.Kind.KEEP_ALIVE], false, "synchronizing poll emits no lifecycle control")
+	context.equal(synchronizing.status().state, "synchronizing", "synchronizing poll keeps handshake state")
+	context.equal(synchronizing.status().last_quality_us, 0, "synchronizing poll leaves quality timer idle")
 
 
 func _checksum_goodbye(context: RefCounted) -> void:
