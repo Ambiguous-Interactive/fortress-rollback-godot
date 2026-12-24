@@ -4019,19 +4019,19 @@ runtime behavior:
 - **Upstream handshake trace-contract manifest.** `handshake_formal.py::run_source_trace_contract`
   invokes the pinned `scripts/verification/verify-sync-handshake-traces.py` in
   default-manifest mode with the verified TLC jar and pinned Rust producer.
-  It first builds the exact locked upstream test target through
-  `owned_process.run_split` (`cargo test --test simulation --features
-  trace-validation --no-run --locked`, output in `source-trace-build.log`),
-  then runs the checker through the same owned runner with the requested
-  offline or online Cargo environment; timeout terminates Cargo/TLC
-  descendants. It requires exit 0, empty stderr, exactly eight bound verdicts
+  It first builds the exact locked upstream test target from the pinned
+  upstream working directory through `owned_process.run_split` (`cargo test
+  --test simulation --features trace-validation --no-run --locked`, output in
+  `source-trace-build.log`), then runs the checker from the same directory
+  through the same owned runner with the requested offline or online Cargo
+  environment; timeout terminates Cargo/TLC descendants. It requires exit 0, empty stderr, exactly eight bound verdicts
   and unchanged upstream-tree bytes, then records checker, fixture, model,
   checker/build transcript and tree digests under `formal.source_trace_contract`. On both pinned engines the
   source verdicts are `matching` 18, `mismatch` 4, `timeout` 4 and
   `duplicate-reply-decrement` rejected 18 rows; the ephemeral runtime verdicts
   are `runtime-matching` 17, `runtime-mismatch` 7, `runtime-timeout` 6 and
   `runtime-duplicate-reply-decrement` rejected 17 rows.
-  `test_handshake_trace_contract.py` pins 9 focused parser/invocation/pre-fetch/
+  `test_handshake_trace_contract.py` pins 9 focused parser/invocation/pre-build/
   tree-mutation test methods. Fair-liveness companions and whole-protocol
   refinement remain deferred or divergent.
 - **Bounded long-run soak.** `test_peer_session.gd::bounded_soak` runs a real
@@ -4070,7 +4070,7 @@ runtime behavior:
   after release, executes real rollbacks/resimulations, preserves reliable-link
   ordering and compares checkpoint/final canonical state with an independent
   original-input reference. All remote endpoints are checked for queue/history
-  bounds, retained recent frames and old-frame eviction. It passes 13,443
+  bounds, retained recent frames and old-frame eviction. It passes 13,437
   assertions per repetition on both pins; an endpoint received-history trim
   `+64` mutant fails nine bounds assertions. Exact upstream corpus schedules
   and trace hashes remain unclaimed.

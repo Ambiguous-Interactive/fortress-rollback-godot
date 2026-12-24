@@ -161,7 +161,8 @@ class SourceTraceInvocationTests(unittest.TestCase):
                 '--no-run', '--locked', '--manifest-path', str(upstream / 'Cargo.toml')])
             self.assertEqual(build_call['log'], output / formal.TRACE_CONTRACT_BUILD_LOG)
             self.assertEqual(build_call['timeout'], 600)
-            self.assertEqual(checker_call['cwd'], Path(formal.__file__).resolve().parents[2])
+            self.assertEqual(build_call['cwd'], upstream)
+            self.assertEqual(checker_call['cwd'], upstream)
             command = checker_call['command']
             environment = checker_call['environment']
             checker = upstream / formal.TRACE_CONTRACT_CHECKER

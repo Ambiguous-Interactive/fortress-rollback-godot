@@ -180,10 +180,11 @@ the shared cache target directory and `CARGO_TERM_COLOR=never`; a `--offline`
 handshake run also sets `CARGO_NET_OFFLINE=true`. Before the checker,
 `handshake_formal.py::prepare_source_trace_test_target` runs
 `cargo +<pin> test --test simulation --features trace-validation --no-run
---locked --manifest-path <upstream>/Cargo.toml` through
-`owned_process.run_split` so the exact pinned upstream test-target crate
-closure and compiled test artifact are present in the shared cache; its output
-is retained as `source-trace-build.log`. Online runs fetch and build missing
+--locked --manifest-path <upstream>/Cargo.toml` from the pinned upstream
+working directory through `owned_process.run_split` so its `.cargo` linker and
+rustflags configuration matches the checker and the exact pinned upstream
+test-target crate closure/artifact is cached; its output is retained as
+`source-trace-build.log`. Online runs fetch and build missing
 crates, while offline runs fail closed unless the cache is complete. The
 checker also runs through `owned_process.run_split`; a timeout terminates the
 checker and its Cargo/TLC descendants before the diagnostic log is retained. The checker must exit zero

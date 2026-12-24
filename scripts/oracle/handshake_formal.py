@@ -473,11 +473,11 @@ def _stream_text(value):
     return value.decode('utf-8', errors='replace') if isinstance(value, bytes) else value or ''
 
 
-def _run_owned_trace_command(command, environment, log, timeout, description):
+def _run_owned_trace_command(command, environment, log, timeout, description, cwd):
     """Run a trace-contract command through the owned-process runner with timeout cleanup."""
     try:
         returncode, stdout, stderr = owned_process.run_split(
-            command, environment, log, timeout, cwd=Path(__file__).resolve().parents[2])
+            command, environment, log, timeout, cwd=cwd)
     except subprocess.TimeoutExpired as error:
         if not log.exists() or 'TIMEOUT' not in log.read_text(encoding='utf-8'):
             log.write_text(_stream_text(error.output) + f'TIMEOUT: {description} exceeded {timeout} seconds\n',
@@ -497,7 +497,7 @@ def prepare_source_trace_test_target(upstream, environment, rust_version, output
                '--features', 'trace-validation', '--no-run', '--locked',
                '--manifest-path', str((upstream / 'Cargo.toml').resolve())]
     description = 'formal trace test-target pre-build'
-    returncode, stdout, stderr = _run_owned_trace_command(command, environment, log, 600, description)
+    returncode, stdout, stderr = _run_owned_trace_command(command, environment, log, 600, description, upstream)
     log.write_text(stdout + stderr, encoding='utf-8')
     if returncode != 0:
         raise ValueError(f'upstream trace test-target pre-build failed ({returncode}); inspect {log.name}')
@@ -532,7 +532,7 @@ def run_source_trace_contract(upstream, jar, jar_digest, output, *, rust_version
     prepared = prepare_source_trace_test_target(upstream, environment, rust_version, output)
     verify_upstream_tree(upstream, tree_before)
     returncode, stdout, stderr = _run_owned_trace_command(
-        command, environment, log, 300, 'formal trace contract checker')
+        command, environment, log, 300, 'formal trace contract checker', upstream)
     log.write_text(stdout + stderr, encoding='utf-8')
     verdicts = validate_source_trace_result(returncode, stdout, stderr)
     if digest(jar) != jar_digest:
