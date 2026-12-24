@@ -200,7 +200,7 @@ def run(args):
         timeout, timeout_fixture = formal_inputs['timeout_report_retry']
         formal = check_formal(formal_inputs['model_matching'][0], mismatch, mismatch_fixture, timeout, timeout_fixture,
                               args.output, args.tlc_jar.resolve(), upstream=trees['fortress'], jar_digest=jar_digest,
-                              rust_version=manifest['rust']['version'])
+                              rust_version=manifest['rust']['version'], offline=args.offline)
         ensure_jar(args.tlc_jar, jar_source, jar_digest)
     require_unchanged('local source inventory', source_hashes, {str(p.relative_to(ROOT)): digest(p) for p in sorted(files)})
     require_unchanged('upstream source inventory', upstream_hashes, upstream_inventory(trees['fortress']))

@@ -950,6 +950,7 @@ class MixedLinkNet:
 		"unreliable_drops": 0,
 		"unreliable_duplicates": 0,
 		"unreliable_reordered": 0,
+		"reliable_reordered": 0,
 		"blocked_drops": 0,
 		"held": 0,
 		"max_inflight": 0,
@@ -1094,8 +1095,11 @@ class MixedLinkNet:
 			var delivery: Dictionary = inflight.pop_front()
 			var link: Dictionary = links[str(delivery.key)]
 			var last_seq: int = int(link.last_delivered_seq)
-			if last_seq >= 0 and int(delivery.seq) < last_seq and str(delivery["class"]) == "unreliable":
-				stats.unreliable_reordered += 1
+			if last_seq >= 0 and int(delivery.seq) < last_seq:
+				if str(delivery["class"]) == "unreliable":
+					stats.unreliable_reordered += 1
+				if bool(link.reliable):
+					stats.reliable_reordered += 1
 			link.last_delivered_seq = maxi(last_seq, int(delivery.seq))
 			link.delivered += 1
 			stats.delivered += 1
@@ -1110,11 +1114,28 @@ class MixedLinkNet:
 			context.equal(code, I.Code.OK, "mixed transport delivered packet accepted")
 
 
+func _mixed_sample(slot: int, frame: int) -> PackedByteArray:
+	var bytes: PackedByteArray = PackedByteArray([0, 0, 0, 0])
+	if frame < 0:
+		return bytes
+	bytes.encode_s32(0, ((frame + 1) * 37 + (slot + 1) * 101) & 0x7fffffff)
+	return bytes
+
+
+func _mixed_inputs(mesh: Dictionary, peer: int) -> Array[Driver.LocalInput]:
+	var result: Array[Driver.LocalInput] = []
+	var frame: int = mesh.peers[peer].status().current_frame
+	for slot: int in range(mesh.owners.size()):
+		if mesh.owners[slot] == peer:
+			result.append(Driver.LocalInput.new(slot, frame, _mixed_sample(slot, frame)))
+	return result
+
+
 # Value: protects=four-peer mixed reliable-delay/unreliable-loss links with production retry, canonical
 # confirmed history and bounded queues; fails_when=either class is unobserved, confirmed state diverges
-# from independent original input history, or endpoint/core history melts down beyond bounds;
-# why_new=pinned corpus 002 has no local four-peer mixed-class mesh replay; seam=real FortressPeerSession
-# mesh with deterministic link scheduler
+# from independent original input history, a fault window skips rollback, or endpoint/core history melts
+# down beyond bounds; why_new=pinned corpus 002 has no local four-peer mixed-class mesh replay; seam=real
+# FortressPeerSession mesh with deterministic link scheduler
 func _mixed_transport_mesh(context: RefCounted) -> void:
 	var fixture: RefCounted = Fixture.new()
 	var lifecycle: L.Options = L.Options.new()
@@ -1131,12 +1152,21 @@ func _mixed_transport_mesh(context: RefCounted) -> void:
 		for slot: int in range(MIXED_PLAYERS):
 			var bytes: PackedByteArray = PackedByteArray([0, 0, 0, 0])
 			if frame >= MIXED_DELAY:
-				bytes = fixture._sample(slot, frame - MIXED_DELAY)
+				bytes = _mixed_sample(slot, frame - MIXED_DELAY)
 			row.append({ "player": slot, "bytes": bytes.hex_encode(), "status": "confirmed" })
 		context.equal(reference.advance(row), "", "mixed independent reference advances frame %d" % frame)
 		reference_states.append(reference.bytes())
 	var net: MixedLinkNet = MixedLinkNet.new(MIXED_SEED)
-	var maxes: Dictionary = { "pending": 0, "received": 0, "outbox_batch": 0, "retries": 0, "pending_mismatch": false }
+	var maxes: Dictionary = {
+		"pending": 0,
+		"received": 0,
+		"outbox_batch": 0,
+		"retries": 0,
+		"pending_mismatch": false,
+		"hold_rollback": false,
+		"block_rollback": false,
+		"rollback_ticks": 0,
+	}
 	for tick: int in range(1, MIXED_TOTAL_TICKS + 1):
 		_mixed_step_tick(context, mesh, fixture, net, maxes, tick)
 		if tick == MIXED_INFLIGHT_CHECKPOINT:
@@ -1146,25 +1176,35 @@ func _mixed_transport_mesh(context: RefCounted) -> void:
 				var peer: RefCounted = mesh.peers[index]
 				var observed: Types.Status = peer.status()
 				context.equal(observed.confirmed_frame >= 0, true, "mixed in-flight peer confirms input history")
-				_mixed_assert_confirmed_row(context, peer, fixture, int(observed.confirmed_frame), "mixed in-flight checkpoint")
+				_mixed_assert_confirmed_row(context, peer, int(observed.confirmed_frame), "mixed in-flight checkpoint")
 		if tick == MIXED_PHASE1_TICKS:
 			var settle_ticks: int = _mixed_settle(context, mesh, fixture, net, maxes)
 			context.equal(settle_ticks < MIXED_SETTLE_LIMIT, true, "phase-one checkpoint settles within its bound")
-			_mixed_assert_checkpoint(context, mesh, fixture, reference_states, maxes, net, "phase-one checkpoint")
+			_mixed_assert_checkpoint(context, mesh, reference_states, maxes, net, "phase-one checkpoint")
 	_mixed_settle_checkpoint(context, mesh, fixture, net, maxes, reference_states, "final checkpoint")
 	context.equal(int(mesh.peers[0].status().current_frame), MIXED_TOTAL_TICKS, "final mesh advances every scheduled frame")
+	context.equal(bool(maxes["hold_rollback"]), true, "hold fault window reports a pending rollback")
+	context.equal(bool(maxes["block_rollback"]), true, "block fault window reports a pending rollback")
+	context.equal(int(maxes["rollback_ticks"]) > 0, true, "mixed mesh observes pending rollback frames")
 	for index: int in range(mesh.peers.size()):
 		var peer: RefCounted = mesh.peers[index]
 		var observed: Types.Status = peer.status()
 		context.equal(int(observed.confirmed_frame) >= MIXED_QUEUE_CAPACITY, true, "final peer confirms past its queue ring")
 		context.equal(peer.confirmed_inputs(0) == null, true, "final peer evicts old confirmed history")
 		context.equal(peer.confirmed_inputs(int(observed.confirmed_frame)) != null, true, "final peer retains newest confirmed row")
-		var received: Dictionary = { }
-		for peer_status: Dictionary in peer.network_status().peers.values():
-			received = peer_status.received
-			break
-		context.equal(received.size() <= 128, true, "final endpoint received history stays capped")
-		context.equal(received.has(1), false, "final endpoint evicts old received frames")
+		context.equal(peer.statistics().rollback_count > 0, true, "final mixed peer executed real rollbacks")
+		context.equal(peer.statistics().resimulated_frames > 0, true, "final mixed peer resimulated corrected frames")
+		var endpoint_rows: Dictionary = peer.network_status().peers
+		context.equal(endpoint_rows.size(), MIXED_PLAYERS - 1, "final peer reports every remote endpoint")
+		for endpoint_status: Dictionary in endpoint_rows.values():
+			var received: Dictionary = endpoint_status.received
+			context.equal(received.size() <= 128, true, "final endpoint received history stays capped")
+			context.equal(received.size() > 0, true, "final endpoint received history is populated")
+			context.equal(received.has(1), false, "final endpoint evicts old received frames")
+			var newest: int = -1
+			for frame_value: Variant in received.keys():
+				newest = maxi(newest, int(frame_value))
+			context.equal(newest >= MIXED_TOTAL_TICKS - MIXED_WINDOW, true, "final endpoint retains recent received frames")
 	context.state(int(mesh.peers[0].status().current_frame), mesh.games[0].game.bytes())
 
 
@@ -1181,12 +1221,25 @@ func _mixed_step_tick(context: RefCounted, mesh: Dictionary, fixture: RefCounted
 	if tick == MIXED_HEAL_TICK:
 		net.heal_all()
 	net.pump(context, mesh.peers, fixture, mesh.now)
+	_mixed_observe_rollback(mesh, maxes, tick)
 	for index: int in range(mesh.peers.size()):
 		var permitted: Array[int] = [Types.Code.OK, Types.Code.PREDICTION_STALL, Types.Code.NETWORK_BACKPRESSURE]
-		var result: Driver.StepResult = mesh.peers[index].step(mesh.now, fixture._inputs(mesh, index))
+		var result: Driver.StepResult = mesh.peers[index].step(mesh.now, _mixed_inputs(mesh, index))
 		context.equal(result.code in permitted, true, "mixed mesh step advances or yields recoverable pressure")
 	_mixed_flush_rounds(context, mesh, fixture, net, maxes)
+	_mixed_observe_rollback(mesh, maxes, tick)
 	_mixed_collect_observations(context, mesh, net, maxes)
+
+
+func _mixed_observe_rollback(mesh: Dictionary, maxes: Dictionary, tick: int) -> void:
+	for peer: RefCounted in mesh.peers:
+		if int(peer.status().pending_rollback_frame) == -1:
+			continue
+		maxes["rollback_ticks"] = int(maxes["rollback_ticks"]) + 1
+		if tick >= MIXED_HOLD_FROM and tick <= MIXED_HOLD_TO:
+			maxes["hold_rollback"] = true
+		if tick >= MIXED_BLOCK_FROM and tick <= MIXED_BLOCK_TO:
+			maxes["block_rollback"] = true
 
 
 func _mixed_flush_rounds(context: RefCounted, mesh: Dictionary, fixture: RefCounted, net: MixedLinkNet, maxes: Dictionary) -> void:
@@ -1267,7 +1320,7 @@ func _mixed_settle_checkpoint(
 ) -> void:
 	var used: int = _mixed_settle(context, mesh, fixture, net, maxes)
 	context.equal(used < MIXED_SETTLE_LIMIT, true, label + " settles within its bound")
-	_mixed_assert_checkpoint(context, mesh, fixture, reference_states, maxes, net, label)
+	_mixed_assert_checkpoint(context, mesh, reference_states, maxes, net, label)
 
 
 func _mixed_assert_bounds(context: RefCounted, net: MixedLinkNet, maxes: Dictionary, label: String) -> void:
@@ -1298,6 +1351,7 @@ func _mixed_assert_class_activity(context: RefCounted, net: MixedLinkNet, label:
 	context.equal(int(net.stats.unreliable_drops) > 0, true, label + " unreliable class dropped packets")
 	context.equal(int(net.stats.unreliable_duplicates) > 0, true, label + " unreliable class duplicated packets")
 	context.equal(int(net.stats.unreliable_reordered) > 0, true, label + " unreliable class reordered deliveries")
+	context.equal(int(net.stats.reliable_reordered), 0, label + " reliable links preserve packet order")
 	context.equal(int(net.stats.unreliable_deliveries) > 0, true, label + " unreliable class delivered copies")
 	context.equal(int(net.stats.held) > 0, true, label + " hold captured real packets")
 	context.equal(int(net.stats.blocked_drops) > 0, true, label + " block dropped real packets")
@@ -1310,7 +1364,7 @@ func _mixed_assert_class_activity(context: RefCounted, net: MixedLinkNet, label:
 		context.equal(int(net.links["1:0"].delivered) > 0, true, label + " 1->0 delivered packets")
 
 
-func _mixed_assert_confirmed_row(context: RefCounted, peer: RefCounted, fixture: RefCounted, frame: int, label: String) -> void:
+func _mixed_assert_confirmed_row(context: RefCounted, peer: RefCounted, frame: int, label: String) -> void:
 	var row: Types.FrameInputs = peer.confirmed_inputs(frame)
 	context.equal(row != null, true, label + " confirmed row %d exists" % frame)
 	if row == null:
@@ -1318,22 +1372,14 @@ func _mixed_assert_confirmed_row(context: RefCounted, peer: RefCounted, fixture:
 	for slot: int in range(MIXED_PLAYERS):
 		var expected: PackedByteArray = PackedByteArray([0, 0, 0, 0])
 		if frame >= MIXED_DELAY:
-			expected = fixture._sample(slot, frame - MIXED_DELAY)
+			expected = _mixed_sample(slot, frame - MIXED_DELAY)
 		var input: Types.InputResult = row.read(slot)
 		context.equal(input.code, Types.Code.OK, label + " confirmed row %d slot %d reads" % [frame, slot])
 		context.equal(input.status, Queue.Status.CONFIRMED, label + " confirmed row %d slot %d status" % [frame, slot])
 		context.bytes_equal(input.bytes, expected, frame, label + " confirmed row %d slot %d original bytes" % [frame, slot])
 
 
-func _mixed_assert_checkpoint(
-	context: RefCounted,
-	mesh: Dictionary,
-	fixture: RefCounted,
-	reference_states: Array[PackedByteArray],
-	maxes: Dictionary,
-	net: MixedLinkNet,
-	label: String,
-) -> void:
+func _mixed_assert_checkpoint(context: RefCounted, mesh: Dictionary, reference_states: Array[PackedByteArray], maxes: Dictionary, net: MixedLinkNet, label: String) -> void:
 	_mixed_assert_bounds(context, net, maxes, label)
 	_mixed_assert_class_activity(context, net, label)
 	var settled_frame: int = -1
@@ -1349,7 +1395,7 @@ func _mixed_assert_checkpoint(
 		context.equal(int(observed.current_frame), settled_frame, label + " peers settle at one canonical frame")
 		context.equal(int(observed.confirmed_frame) >= 0, true, label + " peer has a confirmed frame")
 		if int(observed.confirmed_frame) >= 0:
-			_mixed_assert_confirmed_row(context, peer, fixture, int(observed.confirmed_frame), label)
+			_mixed_assert_confirmed_row(context, peer, int(observed.confirmed_frame), label)
 		context.bytes_equal(mesh.games[index].game.bytes(), reference_states[settled_frame], settled_frame, label + " canonical bytes match independent original inputs")
 	context.equal(settled_frame > 0, true, label + " ran gameplay frames")
 	context.equal(settled_frame >= MIXED_PHASE1_TICKS, true, label + " advanced through the fault phase")

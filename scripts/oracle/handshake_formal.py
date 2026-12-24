@@ -6,11 +6,11 @@ from pathlib import Path
 import math
 import os
 import re
-import signal
 import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'reference'))
+import owned_process
 from fetch import digest
 from launch import require_unchanged
 from handshake_contract import strict_match
@@ -377,6 +377,7 @@ TRACE_CONTRACT_ERROR_MARKERS = (
 TRACE_CONTRACT_MODELS = ('specs/tla/SyncHandshakeV1.tla', 'specs/tla/SyncHandshakeV1Trace.tla')
 TRACE_CONTRACT_CHECKER = 'scripts/verification/verify-sync-handshake-traces.py'
 TRACE_CONTRACT_LOG = 'source-trace-contract.log'
+TRACE_CONTRACT_FETCH_LOG = 'source-trace-fetch.log'
 
 
 def upstream_tree_inventory(upstream):
@@ -399,17 +400,20 @@ def verify_upstream_tree(upstream, before):
     return after
 
 
-def source_trace_environment(rust_version):
-    """Pin the offline Rust environment needed by the upstream runtime-trace producer."""
+def source_trace_environment(rust_version, *, offline=False):
+    """Pin the Rust environment needed by the upstream runtime-trace producer."""
     if not isinstance(rust_version, str) or not rust_version.strip():
         raise ValueError('pinned Rust version is missing')
     environment = rust_environment()
     environment.update(
         PATH=str(Path(environment['CARGO_HOME']) / 'bin') + os.pathsep + environment.get('PATH', ''),
         RUSTUP_TOOLCHAIN=rust_version,
-        CARGO_NET_OFFLINE='true',
         CARGO_TERM_COLOR='never',
     )
+    if offline:
+        environment['CARGO_NET_OFFLINE'] = 'true'
+    else:
+        environment.pop('CARGO_NET_OFFLINE', None)
     return environment
 
 
@@ -469,35 +473,37 @@ def _stream_text(value):
     return value.decode('utf-8', errors='replace') if isinstance(value, bytes) else value or ''
 
 
-def _run_trace_contract_checker(command, environment, log, timeout=300):
-    """Run the checker in a new process group and remove the whole group on timeout."""
+def _run_owned_trace_command(command, environment, log, timeout, description):
+    """Run a trace-contract command through the owned-process runner with timeout cleanup."""
     try:
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   text=True, encoding='utf-8', env=environment, start_new_session=True)
+        returncode, stdout, stderr = owned_process.run_split(
+            command, environment, log, timeout, cwd=Path(__file__).resolve().parents[2])
+    except subprocess.TimeoutExpired as error:
+        if not log.exists() or 'TIMEOUT' not in log.read_text(encoding='utf-8'):
+            log.write_text(_stream_text(error.output) + f'TIMEOUT: {description} exceeded {timeout} seconds\n',
+                           encoding='utf-8')
+        raise ValueError(f'{description} timed out; inspect {log.name}') from error
     except OSError as error:
         log.write_text(f'TOOL_FAILURE: {error}\n', encoding='utf-8')
-        raise ValueError(f'formal trace contract checker could not start: {error}') from error
-    try:
-        stdout, stderr = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired as error:
-        if process.poll() is None:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                process.kill()
-        try:
-            remaining_output, remaining_error = process.communicate(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            remaining_output, remaining_error = process.communicate()
-        partial = (_stream_text(error.stdout) + _stream_text(error.stderr)
-                   + _stream_text(remaining_output) + _stream_text(remaining_error))
-        log.write_text(partial + 'TIMEOUT: source trace contract exceeded 300 seconds\n', encoding='utf-8')
-        raise ValueError(f'formal trace contract checker timed out; inspect {TRACE_CONTRACT_LOG}') from error
-    return process.returncode, stdout or '', stderr or ''
+        raise ValueError(f'{description} could not start: {error}') from error
+    return returncode, stdout or '', stderr or ''
 
 
-def run_source_trace_contract(upstream, jar, jar_digest, output, *, rust_version=None, tree_before=None):
+def prefetch_source_trace_crates(upstream, environment, rust_version, output):
+    """Fetch the pinned upstream test-target crate closure before the offline checker runs."""
+    log = output / TRACE_CONTRACT_FETCH_LOG
+    cargo = Path(environment['CARGO_HOME']) / 'bin' / 'cargo'
+    command = [str(cargo), '+' + rust_version, 'fetch', '--locked', '--manifest-path',
+               str((upstream / 'Cargo.toml').resolve())]
+    description = 'formal trace crate pre-fetch'
+    returncode, stdout, stderr = _run_owned_trace_command(command, environment, log, 600, description)
+    log.write_text(stdout + stderr, encoding='utf-8')
+    if returncode != 0:
+        raise ValueError(f'upstream trace crate pre-fetch failed ({returncode}); inspect {log.name}')
+    return {'log_name': log.name, 'log_sha256': digest(log)}
+
+
+def run_source_trace_contract(upstream, jar, jar_digest, output, *, rust_version=None, tree_before=None, offline=False):
     """Execute the pinned upstream default trace-contract manifest and bind its evidence."""
     if digest(jar) != jar_digest:
         raise ValueError('TLC artifact hash mismatch')
@@ -521,8 +527,11 @@ def run_source_trace_contract(upstream, jar, jar_digest, output, *, rust_version
     checker = upstream / TRACE_CONTRACT_CHECKER
     command = ['python3', str(checker), '--jar', str(jar), '--verbose']
     log = output / TRACE_CONTRACT_LOG
-    environment = source_trace_environment(rust_version)
-    returncode, stdout, stderr = _run_trace_contract_checker(command, environment, log)
+    environment = source_trace_environment(rust_version, offline=offline)
+    fetch = prefetch_source_trace_crates(upstream, environment, rust_version, output)
+    verify_upstream_tree(upstream, tree_before)
+    returncode, stdout, stderr = _run_owned_trace_command(
+        command, environment, log, 300, 'formal trace contract checker')
     log.write_text(stdout + stderr, encoding='utf-8')
     verdicts = validate_source_trace_result(returncode, stdout, stderr)
     if digest(jar) != jar_digest:
@@ -537,13 +546,15 @@ def run_source_trace_contract(upstream, jar, jar_digest, output, *, rust_version
         'verdicts': verdicts,
         'log_name': log.name,
         'log_sha256': digest(log),
+        'fetch_log_name': fetch['log_name'],
+        'fetch_log_sha256': fetch['log_sha256'],
         'upstream_tree_sha256': tree_inventory_digest(tree_before),
         'tree_unchanged': True,
     }
 
 
 def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output, jar, *, upstream, jar_digest,
-          rust_version=None):
+          rust_version=None, offline=False):
     if digest(jar) != jar_digest:
         raise ValueError('TLC artifact hash mismatch')
     tree_before = upstream_tree_inventory(upstream)
@@ -601,7 +612,7 @@ def check(matching, mismatch, mismatch_fixture, timeout, timeout_fixture, output
         raise ValueError('Java version probe failed')
     verify_upstream_tree(upstream, tree_before)
     source_contract = run_source_trace_contract(upstream, jar, jar_digest, output,
-                                                rust_version=rust_version, tree_before=tree_before)
+                                                rust_version=rust_version, tree_before=tree_before, offline=offline)
     for row in source_contract['verdicts']:
         print(f"PASS {row['name']}: {row['disposition']} ({row['trace_rows']} trace rows, {row['duration_seconds']:.3f}s)",
               flush=True)

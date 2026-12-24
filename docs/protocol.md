@@ -269,9 +269,12 @@ configuration agreed or a cryptographic checksum valid.
 The [`arbitrary_bytes` case](../tests/unit/test_protocol_codec.gd) adds a
 fixed-seed deterministic corpus of short, header-shaped, length-edge and
 INPUT-shaped packets under bounded limits. Every decode returns a typed code,
-accepted packets re-encode byte-identically, rejected results own no payload,
-and rejected samples leave a running `FortressInputEndpoint` unchanged. The
-Rust libFuzzer wrapper remains a development-only tooling obligation (#30/#34).
+accepted packets re-encode byte-identically, and rejected results own no
+payload. Real `FortressInputEndpoint` samples cover malformed bytes plus
+codec-valid INPUT envelopes refused for wrong slots, wrong connection,
+unsupported status or conflicting history; every refusal leaves endpoint
+state, outbox, events and transitions unchanged. The Rust libFuzzer wrapper
+remains a development-only tooling obligation (#30/#34).
 
 ## Bounded parsing
 

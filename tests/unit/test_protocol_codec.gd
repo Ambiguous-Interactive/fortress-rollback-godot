@@ -408,8 +408,10 @@ func _arbitrary_bytes(context: RefCounted) -> void:
 	# Upstream obligation map:
 	# - fuzz_message_parsing: arbitrary bytes decode without panic or unbounded allocation, and accepted
 	#   messages re-encode; every raw/protocol-shaped packet below decodes and accepted bytes round-trip.
-	# - fuzz_protocol_input_packet: arbitrary start/ack/status/data wire fields reach input admission with
-	#   bounded history and clean rejection; INPUT-shaped bodies plus atomic endpoint rejection cover it.
+	# - fuzz_protocol_input_packet: arbitrary raw/INPUT-shaped bodies cover decode refusal, and codec-valid
+	#   INPUT envelopes exercise wrong-slot, wrong-connection, unsupported-status and conflict admission
+	#   refusals without state mutation; broader accepted-field history bounds stay in the endpoint and
+	#   mixed-transport suites.
 	const FUZZ_SEED: int = 1701
 	var source: FuzzSource = FuzzSource.new(FUZZ_SEED)
 	var limits: Types.Limits = Types.Limits.new()

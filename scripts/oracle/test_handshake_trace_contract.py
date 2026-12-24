@@ -2,7 +2,6 @@
 import hashlib
 import os
 from pathlib import Path
-import signal
 import subprocess
 import tempfile
 import unittest
@@ -36,36 +35,6 @@ def build_upstream(root):
     jar = root / 'tlc2tools.jar'
     jar.write_bytes(b'pinned TLC jar bytes')
     return upstream, jar, hashlib.sha256(jar.read_bytes()).hexdigest()
-
-
-class FakePopen:
-    def __init__(self, args, stdout='', stderr='', returncode=0, *, on_communicate=None,
-                 timeout_output=None, timeout_error=None):
-        self.args = args
-        self.pid = 43210
-        self.stdout = stdout
-        self.stderr = stderr
-        self.returncode = returncode
-        self.on_communicate = on_communicate
-        self.timeout_output = timeout_output
-        self.timeout_error = timeout_error
-        self.communicate_timeouts = []
-        self.killed = False
-
-    def communicate(self, timeout=None):
-        self.communicate_timeouts.append(timeout)
-        if len(self.communicate_timeouts) == 1 and self.timeout_output is not None:
-            raise subprocess.TimeoutExpired(self.args, timeout, output=self.timeout_output, stderr=self.timeout_error)
-        if self.on_communicate is not None:
-            callback, self.on_communicate = self.on_communicate, None
-            callback()
-        return self.stdout, self.stderr
-
-    def poll(self):
-        return None
-
-    def kill(self):
-        self.killed = True
 
 
 class SourceTraceVerdictTests(unittest.TestCase):
@@ -156,6 +125,23 @@ class SourceTraceInvocationTests(unittest.TestCase):
     evidence; fails_when=the invocation selects explicit traces, leaks network
     access, skips the runtime producer toolchain pin, or misses receipt evidence."""
 
+    @staticmethod
+    def scripted(outcomes):
+        calls = []
+        pending = iter(outcomes)
+
+        def run(command, environment, log, timeout, *, cwd=None):
+            calls.append({'command': command, 'environment': environment, 'log': log,
+                          'timeout': timeout, 'cwd': cwd})
+            outcome = next(pending)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            if callable(outcome):
+                return outcome(command, environment, log, timeout, cwd)
+            return outcome
+
+        return run, calls
+
     def test_default_manifest_invocation_and_evidence(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -163,24 +149,27 @@ class SourceTraceInvocationTests(unittest.TestCase):
             output = root / 'output'
             output.mkdir()
             transcript = manifest_transcript()
-            process = FakePopen(['python3'], stdout=transcript)
-            with patch.object(formal.subprocess, 'Popen', return_value=process) as popen:
+            run_split, calls = self.scripted([(0, '', ''), (0, transcript, '')])
+            with patch.object(formal.owned_process, 'run_split', side_effect=run_split):
                 evidence = formal.run_source_trace_contract(
-                    upstream, jar, jar_digest, output, rust_version='1.99.1')
-            command = popen.call_args.args[0]
-            kwargs = popen.call_args.kwargs
+                    upstream, jar, jar_digest, output, rust_version='1.99.1', offline=True)
+            self.assertEqual(len(calls), 2)
+            fetch_call, checker_call = calls
+            cargo = Path(formal.rust_environment()['CARGO_HOME']) / 'bin' / 'cargo'
+            self.assertEqual(fetch_call['command'], [
+                str(cargo), '+1.99.1', 'fetch', '--locked', '--manifest-path', str(upstream / 'Cargo.toml')])
+            self.assertEqual(fetch_call['log'], output / formal.TRACE_CONTRACT_FETCH_LOG)
+            self.assertEqual(fetch_call['timeout'], 600)
+            self.assertEqual(checker_call['cwd'], Path(formal.__file__).resolve().parents[2])
+            command = checker_call['command']
+            environment = checker_call['environment']
             checker = upstream / formal.TRACE_CONTRACT_CHECKER
             self.assertEqual(command, ['python3', str(checker), '--jar', str(jar), '--verbose'])
             self.assertEqual(command[2:], ['--jar', str(jar), '--verbose'])
             self.assertFalse(any(str(upstream / 'specs/tla/traces') in argument for argument in command))
             self.assertFalse(any(argument.endswith('.ndjson') for argument in command))
-            self.assertEqual(kwargs['stdout'], subprocess.PIPE)
-            self.assertEqual(kwargs['stderr'], subprocess.PIPE)
-            self.assertTrue(kwargs['text'])
-            self.assertEqual(kwargs['encoding'], 'utf-8')
-            self.assertTrue(kwargs['start_new_session'])
-            self.assertEqual(process.communicate_timeouts, [300])
-            environment = kwargs['env']
+            self.assertEqual(checker_call['log'], output / formal.TRACE_CONTRACT_LOG)
+            self.assertEqual(checker_call['timeout'], 300)
             base = formal.rust_environment()
             for name in ('CARGO_HOME', 'RUSTUP_HOME', 'CARGO_TARGET_DIR'):
                 self.assertEqual(environment[name], base[name])
@@ -191,11 +180,14 @@ class SourceTraceInvocationTests(unittest.TestCase):
                              str(Path(environment['CARGO_HOME']) / 'bin'))
             log = output / formal.TRACE_CONTRACT_LOG
             self.assertEqual(log.read_text(encoding='utf-8'), transcript)
+            fetch_log = output / formal.TRACE_CONTRACT_FETCH_LOG
             self.assertEqual(evidence['manifest'], 'default')
             self.assertEqual(evidence['checker_name'], formal.TRACE_CONTRACT_CHECKER)
             self.assertEqual(evidence['checker_sha256'], hashlib.sha256(checker.read_bytes()).hexdigest())
             self.assertEqual(evidence['log_name'], formal.TRACE_CONTRACT_LOG)
             self.assertEqual(evidence['log_sha256'], hashlib.sha256(log.read_bytes()).hexdigest())
+            self.assertEqual(evidence['fetch_log_name'], formal.TRACE_CONTRACT_FETCH_LOG)
+            self.assertEqual(evidence['fetch_log_sha256'], hashlib.sha256(fetch_log.read_bytes()).hexdigest())
             self.assertEqual(set(evidence['source_trace_fixtures']), set(formal.SOURCE_TRACE_FIXTURES))
             traces = upstream / 'specs/tla/traces/sync-handshake-v1'
             for filename, (trace, expect) in formal.SOURCE_TRACE_FIXTURES.items():
@@ -206,6 +198,27 @@ class SourceTraceInvocationTests(unittest.TestCase):
             self.assertEqual(set(evidence['model_sha256']), set(formal.TRACE_CONTRACT_MODELS))
             self.assertTrue(evidence['tree_unchanged'])
             self.assertEqual(len(evidence['upstream_tree_sha256']), 64)
+
+    def test_online_contract_clears_offline_override_and_prefetch_failure_fails_closed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            upstream, jar, jar_digest = build_upstream(root)
+            output = root / 'output'
+            output.mkdir()
+            transcript = manifest_transcript()
+            run_split, calls = self.scripted([(0, '', ''), (0, transcript, '')])
+            with patch.dict(os.environ, {'CARGO_NET_OFFLINE': 'true'}):
+                with patch.object(formal.owned_process, 'run_split', side_effect=run_split):
+                    formal.run_source_trace_contract(
+                        upstream, jar, jar_digest, output, rust_version='1.99.1', offline=False)
+            self.assertNotIn('CARGO_NET_OFFLINE', calls[0]['environment'])
+            self.assertNotIn('CARGO_NET_OFFLINE', calls[1]['environment'])
+            failed, failed_calls = self.scripted([(1, '', 'missing crate')])
+            with patch.object(formal.owned_process, 'run_split', side_effect=failed):
+                with self.assertRaisesRegex(ValueError, 'upstream trace crate pre-fetch failed \\(1\\)'):
+                    formal.run_source_trace_contract(upstream, jar, jar_digest, output, rust_version='1.99.1')
+            self.assertEqual(len(failed_calls), 1)
+            self.assertEqual((output / formal.TRACE_CONTRACT_FETCH_LOG).read_text(encoding='utf-8'), 'missing crate')
 
     def test_pinned_tree_mutations_or_leftovers_fail_the_run(self):
         mutations = {
@@ -225,10 +238,18 @@ class SourceTraceInvocationTests(unittest.TestCase):
                 output = root / 'output'
                 output.mkdir()
                 transcript = manifest_transcript()
-                process = FakePopen(['python3'], stdout=transcript, on_communicate=lambda: mutate(upstream))
-                with patch.object(formal.subprocess, 'Popen', return_value=process):
+
+                def run_after_mutation(command, environment, log, timeout, cwd):
+                    if log.name == formal.TRACE_CONTRACT_FETCH_LOG:
+                        return 0, '', ''
+                    mutate(upstream)
+                    return 0, transcript, ''
+
+                run_split, calls = self.scripted([run_after_mutation, run_after_mutation])
+                with patch.object(formal.owned_process, 'run_split', side_effect=run_split):
                     with self.assertRaisesRegex(ValueError, 'evidence identity changed: pinned upstream tree'):
                         formal.run_source_trace_contract(upstream, jar, jar_digest, output, rust_version='1.99.1')
+                self.assertEqual(len(calls), 2)
 
     def test_timeout_and_start_failures_write_owned_diagnostic_logs(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -236,26 +257,34 @@ class SourceTraceInvocationTests(unittest.TestCase):
             upstream, jar, jar_digest = build_upstream(root)
             output = root / 'output'
             output.mkdir()
-            process = FakePopen(['python3'], stdout='tail output\n', stderr='tail error\n',
-                                timeout_output='partial output\n', timeout_error='partial error\n')
-            with patch.object(formal.os, 'killpg') as killpg, \
-                    patch.object(formal.subprocess, 'Popen', return_value=process):
-                with self.assertRaisesRegex(ValueError, 'timed out'):
+            expired = subprocess.TimeoutExpired(['python3'], 300, output='partial output\nTIMEOUT: owned\n')
+            run_split, _ = self.scripted([(0, '', ''), expired])
+            with patch.object(formal.owned_process, 'run_split', side_effect=run_split):
+                with self.assertRaisesRegex(ValueError, 'formal trace contract checker timed out'):
                     formal.run_source_trace_contract(upstream, jar, jar_digest, output, rust_version='1.99.1')
-            killpg.assert_called_once_with(process.pid, signal.SIGKILL)
             log = output / formal.TRACE_CONTRACT_LOG
-            for text in ('partial output', 'partial error', 'tail output', 'tail error', 'TIMEOUT'):
-                self.assertIn(text, log.read_text(encoding='utf-8'))
-            fallback = FakePopen(['python3'], timeout_output='partial output\n', timeout_error='')
-            with patch.object(formal.os, 'killpg', side_effect=ProcessLookupError), \
-                    patch.object(formal.subprocess, 'Popen', return_value=fallback):
-                with self.assertRaisesRegex(ValueError, 'timed out'):
+            self.assertIn('TIMEOUT', log.read_text(encoding='utf-8'))
+
+            def timeout_writes_owned_log(command, environment, log_path, timeout, cwd):
+                log_path.write_text('partial output\nstderr\nTIMEOUT: owned runner\n', encoding='utf-8')
+                raise subprocess.TimeoutExpired(command, timeout, output='owned output')
+
+            run_split, _ = self.scripted([(0, '', ''), timeout_writes_owned_log])
+            with patch.object(formal.owned_process, 'run_split', side_effect=run_split):
+                with self.assertRaisesRegex(ValueError, 'formal trace contract checker timed out'):
                     formal.run_source_trace_contract(upstream, jar, jar_digest, output, rust_version='1.99.1')
-            self.assertTrue(fallback.killed)
-            with patch.object(formal.subprocess, 'Popen', side_effect=OSError('missing cargo')):
-                with self.assertRaisesRegex(ValueError, 'could not start'):
+            self.assertEqual(log.read_text(encoding='utf-8'), 'partial output\nstderr\nTIMEOUT: owned runner\n')
+            run_split, _ = self.scripted([(0, '', ''), OSError('missing cargo')])
+            with patch.object(formal.owned_process, 'run_split', side_effect=run_split):
+                with self.assertRaisesRegex(ValueError, 'formal trace contract checker could not start'):
                     formal.run_source_trace_contract(upstream, jar, jar_digest, output, rust_version='1.99.1')
             self.assertIn('TOOL_FAILURE: missing cargo', log.read_text(encoding='utf-8'))
+            run_split, _ = self.scripted([OSError('missing cargo')])
+            with patch.object(formal.owned_process, 'run_split', side_effect=run_split):
+                with self.assertRaisesRegex(ValueError, 'formal trace crate pre-fetch could not start'):
+                    formal.run_source_trace_contract(upstream, jar, jar_digest, output, rust_version='1.99.1')
+            fetch_log = output / formal.TRACE_CONTRACT_FETCH_LOG
+            self.assertIn('TOOL_FAILURE: missing cargo', fetch_log.read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

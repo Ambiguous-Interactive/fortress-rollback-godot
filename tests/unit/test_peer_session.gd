@@ -994,11 +994,7 @@ func _bounded_soak(context: RefCounted) -> void:
 	context.equal(counters.lost > 0 and counters.lost < counters.delivered / 4, true, "mild loss dropped encoded packets")
 	context.equal(counters.duplicated > 0 and counters.duplicated < counters.delivered / 4, true, "mild duplication repeated encoded packets")
 	context.equal(counters.reordered > 0 and counters.reordered < counters.delivered / 4, true, "variable delay reordered encoded packets")
-	context.equal(
-		counters.immutable_checks >= RETAINED_RECHECK * COUNT * (FRAMES / CHECKPOINT_FRAMES - 1),
-		true,
-		"retained confirmed history rechecked across every checkpoint wrap",
-	)
+	context.equal(counters.retained_rechecks, RETAINED_RECHECK * COUNT * (FRAMES / CHECKPOINT_FRAMES - 1), "retained confirmed history rechecked across every checkpoint wrap")
 	context.equal(counters.sealed_loads, 0, "confirmed frontier never loads a sealed snapshot")
 	context.equal(counters.network_interrupted > 0, true, "silence windows publish bounded lifecycle interruption")
 	context.equal(counters.network_resumed > 0, true, "delivery resumes lifecycle after silence")
@@ -1017,6 +1013,7 @@ func _bounded_soak(context: RefCounted) -> void:
 	context.equal(counters.max_checksum_local <= CHECKSUM_CAP, true, "checksum local storage stays bounded")
 	context.equal(counters.max_checksum_local == CHECKSUM_CAP, true, "checksum local ring reaches capacity and evicts")
 	context.equal(counters.max_checksum_remote <= CHECKSUM_CAP, true, "checksum remote storage stays bounded")
+	context.equal(counters.max_checksum_remote > 0, true, "checksum remote storage observed reports")
 	context.equal(counters.max_plan <= MAX_PLAN, true, "callback plan high-water stays bounded")
 	context.equal(counters.max_plan > 0, true, "callback plan high-water was observed")
 	context.equal(counters.ticks <= FRAMES * 2, true, "endurance schedule completes within bounded ticks")
@@ -1092,6 +1089,7 @@ class SoakCounters:
 	var max_checksum_remote: int = 0
 	var max_plan: int = 0
 	var immutable_checks: int = 0
+	var retained_rechecks: int = 0
 	var sealed_loads: int = 0
 	var network_interrupted: int = 0
 	var network_resumed: int = 0
@@ -1210,7 +1208,7 @@ func _soak_drain_observations(
 				if actual != prior or actual != reference_rows[frame]:
 					context.bytes_equal(actual, reference_rows[frame], frame, "retained confirmed history peer=%d" % index)
 					return false
-				counters.immutable_checks += 1
+				counters.retained_rechecks += 1
 			counters.recheck_rows[index] = { }
 			counters.recheck_checkpoint[index] = -1
 		if drain_queues:

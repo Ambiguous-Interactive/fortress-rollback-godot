@@ -4018,26 +4018,31 @@ runtime behavior:
 
 - **Upstream handshake trace-contract manifest.** `handshake_formal.py::run_source_trace_contract`
   invokes the pinned `scripts/verification/verify-sync-handshake-traces.py` in
-  default-manifest mode with the verified TLC jar and pinned offline Rust
-  producer. It requires exit 0, empty stderr, exactly eight bound verdicts and
-  unchanged upstream-tree bytes, then records checker, fixture, model,
-  transcript and tree digests under `formal.source_trace_contract`. On both
-  pinned engines the source verdicts are `matching` 18, `mismatch` 4,
-  `timeout` 4 and `duplicate-reply-decrement` rejected 18 rows; the ephemeral
-  runtime verdicts are `runtime-matching` 17, `runtime-mismatch` 7,
-  `runtime-timeout` 6 and `runtime-duplicate-reply-decrement` rejected 17 rows.
-  `test_handshake_trace_contract.py` pins 18 parser/invocation/tree-mutation
-  controls. Fair-liveness companions and whole-protocol refinement remain
-  deferred or divergent.
+  default-manifest mode with the verified TLC jar and pinned Rust producer.
+  It first fetches the locked upstream test-target crate closure through
+  `owned_process.run_split` (`source-trace-fetch.log`), then runs the checker
+  through the same owned runner with the requested offline or online Cargo
+  environment; timeout terminates Cargo/TLC descendants. It requires exit 0,
+  empty stderr, exactly eight bound verdicts and unchanged upstream-tree bytes,
+  then records checker, fixture, model, checker/fetch transcript and tree
+  digests under `formal.source_trace_contract`. On both pinned engines the
+  source verdicts are `matching` 18, `mismatch` 4, `timeout` 4 and
+  `duplicate-reply-decrement` rejected 18 rows; the ephemeral runtime verdicts
+  are `runtime-matching` 17, `runtime-mismatch` 7, `runtime-timeout` 6 and
+  `runtime-duplicate-reply-decrement` rejected 17 rows.
+  `test_handshake_trace_contract.py` pins 9 focused parser/invocation/pre-fetch/
+  tree-mutation test methods. Fair-liveness companions and whole-protocol
+  refinement remain deferred or divergent.
 - **Bounded long-run soak.** `test_peer_session.gd::bounded_soak` runs a real
   two-peer encoded mesh for 2048 fixed-time frames (16 full 128-row queue
   wraps), crosses four 32-tick silence windows with bounded recovery, applies
   deterministic mild loss/duplication/reordering, and checks canonical state
   against independent original-input reference history at every 512-frame
-  checkpoint and 24 retained confirmed-row rechecks. High-water assertions cover
-  pending output, endpoint receive history, local/remote checksum maps, fixed
+  checkpoint plus a dedicated counter pinning all 24 retained confirmed-row
+  rechecks. High-water assertions cover pending output, endpoint receive
+  history, local/remote checksum maps (with observed remote reports), fixed
   snapshot slots, callback plans, event/transition/outbox drains and in-flight
-  transport. It passes 452 assertions per repetition on Godot 4.3 and 4.7.2;
+  transport. It passes 453 assertions per repetition on Godot 4.3 and 4.7.2;
   targeted checksum-cap, received-cap and confirmed-ring mutants fail named
   assertions. The exact 4,000,000-frame/live-heap and hot-join soak remains
   deferred with #24/#43 and #13.
@@ -4046,18 +4051,23 @@ runtime behavior:
   and INPUT-shaped packets under bounded limits. Every decode returns a typed
   code, accepted messages re-encode byte-identically, rejected packets own no
   payload and change no caller bytes, and real `FortressInputEndpoint` samples
-  fail atomically. It passes 3,526 assertions per repetition on both pins; a
-  packet-cap `+1` mutant fails the named `LIMIT_EXCEEDED` reachability check.
-  The Rust libFuzzer wrapper remains tooling-only.
+  fail atomically for malformed bytes and codec-valid INPUT envelopes with
+  wrong slots, wrong connection, unsupported status or conflicting history. It
+  passes 3,552 assertions per repetition on both pins; a packet-cap `+1`
+  mutant fails the named `LIMIT_EXCEEDED` reachability check. The Rust
+  libFuzzer wrapper remains tooling-only.
 - **Mixed transport mesh.** `test_peer_lifecycle.gd::mixed_transport_mesh`
   runs a four-peer seeded mesh with distinct directed reliable-delay and
-  unreliable-loss links, Hold/Block/Heal events and production retries. It
-  observes real retransmit-delay, loss, duplication, reordering, hold and block
-  traffic, compares checkpoint/final canonical state with an independent
-  original-input reference, and checks queue/history bounds and eviction. It
-  passes 13,381 assertions per repetition on both pins; an endpoint
-  received-history trim `+64` mutant fails nine bounds assertions. Exact
-  upstream corpus schedules and trace hashes remain unclaimed.
+  unreliable-loss links, a changing input sampler, Hold/Block/Heal events and
+  production retries. It observes real retransmit-delay, loss, duplication,
+  reordering, hold and block traffic, reports pending rollback in both fault
+  windows, executes real rollbacks/resimulations, preserves reliable-link
+  ordering and compares checkpoint/final canonical state with an independent
+  original-input reference. All remote endpoints are checked for queue/history
+  bounds, retained recent frames and old-frame eviction. It passes 13,439
+  assertions per repetition on both pins; an endpoint received-history trim
+  `+64` mutant fails nine bounds assertions. Exact upstream corpus schedules
+  and trace hashes remain unclaimed.
 
 ## Remaining B2 requirements
 
