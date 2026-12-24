@@ -937,6 +937,7 @@ class MixedLinkNet:
 	var state: int = 0
 	var now: int = 0
 	var seq: int = 0
+	var copy_seq: int = 0
 	var healed: bool = false
 	var links: Dictionary = { }
 	var inflight: Array[Dictionary] = []
@@ -1005,11 +1006,27 @@ class MixedLinkNet:
 		return "reliable" if link.reliable else "unreliable"
 
 
-	func _schedule(link: Dictionary, bytes: PackedByteArray, deliver_at: int, tag: String) -> void:
+	func _next_datagram_seq() -> int:
 		seq += 1
+		return seq
+
+
+	func _schedule(link: Dictionary, bytes: PackedByteArray, deliver_at: int, tag: String, datagram_seq: int) -> void:
+		copy_seq += 1
 		if bool(link.reliable):
 			link.last_reliable_delivery_at = maxi(int(link.last_reliable_delivery_at), deliver_at)
-		inflight.append({ "deliver_at": deliver_at, "seq": seq, "from": int(link.from), "to": int(link.to), "key": str(link.key), "class": tag, "bytes": bytes.duplicate() })
+		inflight.append(
+			{
+				"deliver_at": deliver_at,
+				"seq": datagram_seq,
+				"copy_seq": copy_seq,
+				"from": int(link.from),
+				"to": int(link.to),
+				"key": str(link.key),
+				"class": tag,
+				"bytes": bytes.duplicate(),
+			}
+		)
 		if inflight.size() > int(stats.max_inflight):
 			stats.max_inflight = inflight.size()
 
@@ -1021,7 +1038,7 @@ class MixedLinkNet:
 		var released: Array = link.held
 		link.held = []
 		for bytes: PackedByteArray in released:
-			_schedule(link, bytes, now, tag)
+			_schedule(link, bytes, now, tag, _next_datagram_seq())
 
 
 	func _record_withheld(target: Dictionary, bytes: PackedByteArray) -> void:
@@ -1076,7 +1093,7 @@ class MixedLinkNet:
 			return
 		if link.clean:
 			var clean_at: int = maxi(now, int(link.last_reliable_delivery_at)) if bool(link.reliable) else now
-			_schedule(link, bytes, clean_at, "clean")
+			_schedule(link, bytes, clean_at, "clean", _next_datagram_seq())
 			return
 		if link.reliable:
 			# Mirror the pinned schedule's reliable class (drop_rate 1.0 with a
@@ -1087,7 +1104,7 @@ class MixedLinkNet:
 			if int(link.retransmit_until) < deadline:
 				link.retransmit_until = deadline
 			var deliver_at: int = maxi(now + RELIABLE_BASE_DELAY_US, int(link.retransmit_until))
-			_schedule(link, bytes, deliver_at, "reliable")
+			_schedule(link, bytes, deliver_at, "reliable", _next_datagram_seq())
 			return
 		# Mirror the pinned schedule's unreliable class: 2% policy loss, 1%
 		# duplication, 25 ms base delay and 0..10 ms per-copy jitter.
@@ -1098,10 +1115,11 @@ class MixedLinkNet:
 		if _roll(10000) < DUP_PER_10000:
 			copies = 2
 			stats.unreliable_duplicates += 1
+		var datagram_seq: int = _next_datagram_seq()
 		for _copy: int in range(copies):
 			var jitter_ms: int = _roll(UNRELIABLE_JITTER_MS + 1)
 			var deliver_at: int = now + UNRELIABLE_BASE_DELAY_US + jitter_ms * 1000
-			_schedule(link, bytes, deliver_at, "unreliable")
+			_schedule(link, bytes, deliver_at, "unreliable", datagram_seq)
 
 
 	func pump(context: RefCounted, peers: Array, fixture: RefCounted, now_us: int) -> void:
@@ -1110,7 +1128,9 @@ class MixedLinkNet:
 			func(first: Dictionary, second: Dictionary) -> bool:
 				if int(first.deliver_at) != int(second.deliver_at):
 					return int(first.deliver_at) < int(second.deliver_at)
-				return int(first.seq) < int(second.seq),
+				if int(first.seq) != int(second.seq):
+					return int(first.seq) < int(second.seq)
+				return int(first.copy_seq) < int(second.copy_seq),
 		)
 		while not inflight.is_empty() and int(inflight[0].deliver_at) <= now:
 			var delivery: Dictionary = inflight.pop_front()

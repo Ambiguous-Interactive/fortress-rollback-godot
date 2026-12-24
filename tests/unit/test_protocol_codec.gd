@@ -445,6 +445,7 @@ func _arbitrary_bytes(context: RefCounted) -> void:
 			declared = 0xffffffff
 		corpus.append(_envelope(kind, body, version, flags, declared))
 	var malformed_lengths: Array[Dictionary] = []
+	var malformed_input_samples: Array[PackedByteArray] = []
 	for kind: int in [Types.Kind.SYNC_REQUEST, Types.Kind.INPUT, Types.Kind.INPUT_ACK, Types.Kind.KEEP_ALIVE]:
 		for mode: int in [1, 2, 3]:
 			var length_body: PackedByteArray = source.bytes(16 + source.below(16))
@@ -452,6 +453,8 @@ func _arbitrary_bytes(context: RefCounted) -> void:
 			var length_packet: PackedByteArray = _envelope(kind, length_body, Codec.VERSION, 0, length_declared)
 			corpus.append(length_packet)
 			malformed_lengths.append({ "kind": kind, "mode": mode, "packet": length_packet })
+			if kind == Types.Kind.INPUT:
+				malformed_input_samples.append(length_packet)
 	for count: int in range(32):
 		corpus.append(_envelope(Types.Kind.INPUT, source.bytes(source.below(160))))
 	for kind: int in range(Types.Kind.SYNC_REQUEST, Types.Kind.FLOOR_REPLY + 1):
@@ -488,7 +491,7 @@ func _arbitrary_bytes(context: RefCounted) -> void:
 	var seen: Dictionary = { }
 	var accepted: int = 0
 	var rejected: int = 0
-	var endpoint_samples: Array[PackedByteArray] = []
+	var endpoint_raw_samples: Array[PackedByteArray] = []
 	for packet: PackedByteArray in corpus:
 		var snapshot: PackedByteArray = packet.duplicate()
 		var decoded: Types.Result = Codec.decode(packet, limits)
@@ -510,8 +513,8 @@ func _arbitrary_bytes(context: RefCounted) -> void:
 			rejected += 1
 			context.equal(decoded.message == null, true, "rejected decode owns no message")
 			context.equal(decoded.bytes.is_empty(), true, "rejected decode owns no bytes")
-			if decoded.code == Types.Code.INVALID_PACKET and endpoint_samples.size() < 24 and packet.size() <= 256:
-				endpoint_samples.append(packet.duplicate())
+			if decoded.code == Types.Code.INVALID_PACKET and endpoint_raw_samples.size() < 24 and packet.size() <= 256:
+				endpoint_raw_samples.append(packet.duplicate())
 	context.equal(accepted > 0, true, "corpus decodes accepted packets")
 	context.equal(rejected > 0, true, "corpus decodes rejected packets")
 	for sample: Dictionary in malformed_lengths:
@@ -521,6 +524,10 @@ func _arbitrary_bytes(context: RefCounted) -> void:
 			true,
 			"supported-version malformed length mode %d kind %d refused" % [int(sample.mode), int(sample.kind)],
 		)
+	context.equal(malformed_input_samples.size(), 3, "supported-version malformed INPUT bodies cover every length mode")
+	var endpoint_samples: Array[PackedByteArray] = []
+	endpoint_samples.append_array(endpoint_raw_samples)
+	endpoint_samples.append_array(malformed_input_samples)
 	for expected_code: int in [Types.Code.OK, Types.Code.INVALID_PACKET, Types.Code.UNSUPPORTED_VERSION, Types.Code.UNSUPPORTED_KIND, Types.Code.LIMIT_EXCEEDED]:
 		context.equal(seen.has(expected_code), true, "corpus reaches decode code %d" % expected_code)
 	var identity_limits: Types.Limits = Types.Limits.new()
@@ -556,13 +563,22 @@ func _arbitrary_bytes(context: RefCounted) -> void:
 	endpoint.drain_outbox()
 	context.equal(endpoint.status().get("state", ""), "running", "arbitrary-byte endpoint is running")
 	var before: String = JSON.stringify(endpoint.status(), "", true)
+	var malformed_input_keys: Dictionary = { }
+	for packet: PackedByteArray in malformed_input_samples:
+		malformed_input_keys[packet.hex_encode()] = true
+	var endpoint_malformed_inputs: int = 0
 	for sample: PackedByteArray in endpoint_samples:
+		var calls_before: int = endpoint_sink.calls
 		context.equal(endpoint.receive(sample, endpoint_fixture._id(2), 2), EndpointTypes.Code.INVALID_PACKET, "endpoint rejects malformed sample")
+		context.equal(endpoint_sink.calls, calls_before, "rejected malformed sample never reaches input sink")
 		context.equal(JSON.stringify(endpoint.status(), "", true), before, "rejected sample leaves endpoint status unchanged")
 		context.equal(endpoint.drain_outbox().is_empty(), true, "rejected sample queues no output")
 		context.equal(endpoint.drain_events().is_empty(), true, "rejected sample publishes no event")
 		context.equal(endpoint.drain_transitions().is_empty(), true, "rejected sample records no transition")
-	context.equal(endpoint_samples.size() > 0, true, "endpoint rejection samples exercised")
+		if malformed_input_keys.has(sample.hex_encode()):
+			endpoint_malformed_inputs += 1
+	context.equal(endpoint_raw_samples.size() > 0, true, "raw endpoint rejection samples exercised")
+	context.equal(endpoint_malformed_inputs, 3, "supported-version malformed INPUT envelopes reach endpoint refusal checks")
 	var admission_limits: Types.Limits = Types.Limits.new()
 	admission_limits.max_packet_bytes = 512
 	admission_limits.player_count = 2
@@ -582,7 +598,9 @@ func _arbitrary_bytes(context: RefCounted) -> void:
 		var sample_packet: PackedByteArray = endpoint_fixture._encode(row.message)
 		context.equal(Codec.decode(sample_packet, admission_limits).code, Types.Code.OK, "decoded INPUT admission sample: " + str(row.label))
 		var admission_before: String = JSON.stringify(endpoint.status(), "", true)
+		var admission_sink_calls: int = endpoint_sink.calls
 		context.equal(endpoint.receive(sample_packet, endpoint_fixture._id(2), admission_time), int(row.code), "decoded INPUT admission refused: " + str(row.label))
+		context.equal(endpoint_sink.calls, admission_sink_calls, "decoded INPUT refusal never reaches input sink: " + str(row.label))
 		context.equal(JSON.stringify(endpoint.status(), "", true), admission_before, "decoded INPUT refusal leaves state unchanged: " + str(row.label))
 		context.equal(endpoint.drain_outbox().is_empty(), true, "decoded INPUT refusal queues no output: " + str(row.label))
 		context.equal(endpoint.drain_events().is_empty(), true, "decoded INPUT refusal publishes no event: " + str(row.label))
@@ -591,13 +609,16 @@ func _arbitrary_bytes(context: RefCounted) -> void:
 	var accepted_input: PackedByteArray = endpoint_fixture._encode(endpoint_fixture._input(0, PackedByteArray([7])))
 	context.equal(Codec.decode(accepted_input, admission_limits).code, Types.Code.OK, "decoded accepted INPUT sample")
 	context.equal(endpoint.receive(accepted_input, endpoint_fixture._id(2), admission_time), EndpointTypes.Code.OK, "valid decoded INPUT admitted")
+	context.equal(endpoint_sink.calls, 1, "valid decoded INPUT reaches the registered input sink exactly once")
 	endpoint.drain_outbox()
 	endpoint.drain_events()
 	endpoint.drain_transitions()
 	var conflict_before: String = JSON.stringify(endpoint.status(), "", true)
+	var conflict_sink_calls: int = endpoint_sink.calls
 	var conflict_input: PackedByteArray = endpoint_fixture._encode(endpoint_fixture._input(0, PackedByteArray([8])))
 	context.equal(Codec.decode(conflict_input, admission_limits).code, Types.Code.OK, "decoded conflicting INPUT sample")
 	context.equal(endpoint.receive(conflict_input, endpoint_fixture._id(2), admission_time + 1), EndpointTypes.Code.CONFLICT, "decoded conflicting INPUT refused")
+	context.equal(endpoint_sink.calls, conflict_sink_calls, "conflicting INPUT refusal never reaches input sink")
 	context.equal(JSON.stringify(endpoint.status(), "", true), conflict_before, "conflicting INPUT refusal leaves state unchanged")
 	context.equal(endpoint.drain_outbox().is_empty(), true, "conflicting INPUT refusal queues no output")
 	context.equal(endpoint.drain_events().is_empty(), true, "conflicting INPUT refusal publishes no event")

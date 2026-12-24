@@ -4054,11 +4054,13 @@ runtime behavior:
   and INPUT-shaped packets under bounded limits. Every decode returns a typed
   code, accepted messages re-encode byte-identically, rejected packets own no
   payload and change no caller bytes, and real `FortressInputEndpoint` samples
-  fail atomically for malformed bytes and codec-valid INPUT envelopes with
-  wrong slots, wrong connection, unsupported status or conflicting history,
-  and explicit supported-version/supported-kind/zero-flags envelopes exercise
-  every malformed declared-length mode. It passes 3,588 assertions per
-  repetition on both pins; a packet-cap `+1` mutant fails the named
+  fail atomically for malformed bytes (including separately selected
+  supported-version malformed INPUT envelopes) and codec-valid INPUT envelopes
+  with wrong slots, wrong connection, unsupported status or conflicting
+  history, without invoking the registered input sink beyond the one admitted
+  frame; explicit supported-version/supported-kind/zero-flags envelopes
+  exercise every malformed declared-length mode. It passes 3,637 assertions
+  per repetition on both pins; a packet-cap `+1` mutant fails the named
   `LIMIT_EXCEEDED` reachability check. The Rust libFuzzer wrapper remains
   tooling-only.
 - **Mixed transport mesh.** `test_peer_lifecycle.gd::mixed_transport_mesh`
