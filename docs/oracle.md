@@ -326,6 +326,40 @@ assumes the scripted release and one actual row per slot per turn after release.
 Network transport, indefinite loss and delay changes are outside this bound.
 The pinned TLC trace checks above retain their own configuration.
 
+## Bounded pacing and aggregation models
+
+[`pacing_formal.py`](../scripts/oracle/pacing_formal.py) checks actual Godot
+pacing observations against the pinned `TimeSync.tla` and
+`FrameAdvantageAggregation.tla` models and executes the pinned aggregation
+configuration directly.
+
+```sh
+python3 scripts/oracle/pacing_formal.py --offline --godot "$editor" --output "$out"
+```
+
+The unmodified `FrameAdvantageAggregation.tla`/`.cfg` pair completes with
+900,877 states generated, 26,244 distinct states, zero queued and exit 0. A
+controlled fold mutant that removes the `handleConnected` guard so disconnected
+endpoints contribute is rejected with exit 12 and exactly
+`Error: Invariant FoldMatchesMaxSemantic is violated.` (471 generated, 230
+distinct, 215 queued), with no parse or tool error. The receipt records the
+module, config, mutant and log digests. Python tests in
+[`scripts/oracle/test_pacing_formal.py`](../scripts/oracle/test_pacing_formal.py)
+cover the strict outcome parser, mutant anchor and mocked run sequence.
+
+The observed runtime check projects one five-player, two-remote schedule
+(handles [2,3] and [4]; estimates -16..16, window 2) through
+`PacingObservedTrace.tla`, which instances the pinned fold and checks
+`FoldMatchesMaxSemantic`. TLC consumes 69 transitions (70 distinct states,
+zero queued); the floor-negative, include-retired and early-recommendation
+controls reject at transitions 1, 68 and 65. The adapter's `NULL_REC=0` and
+held `lastRecommendation=0` are outside the configured 3..16 emittable
+recommendation range; the adapter checks the advice threshold and cooldown.
+Bounds: the model abstracts windows to averages, allows per-handle partial
+disconnection not exercised by Godot's whole-endpoint retirement, and the
+runtime trace does not replay the model's own `SetAverage`, `SetConnectedCount`
+or `RecommendWait` transitions. Nightly runs the check on Godot 4.3 and 4.7.2.
+
 ## Registered upstream controls
 
 `docs/reference/INVENTORY.md#formal-and-allocation-applicability` registers four

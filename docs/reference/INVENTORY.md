@@ -507,6 +507,8 @@ done
 
 The following runs use the committed [TLC jar](../../scripts/oracle/tools/tla2tools-94d0c507.jar)
 and unmodified source models/configurations in a disposable directory.
+`pacing_formal.py` also executes the pinned `FrameAdvantageAggregation.tla`/`.cfg`
+pair and its fold mutant in scratch on both editor pins.
 
 ```sh
 for model in TimeSync FrameAdvantageAggregation; do
@@ -517,13 +519,14 @@ done
 | Model | Bounds and result | Limits of the runtime correspondence |
 | --- | --- | --- |
 | [TimeSync](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/specs/tla/TimeSync.cfg) | Two independent endpoints, window 2, max frame 3, advantage -1 to 1. TLC reported 104,976 distinct states, 0 queued, and no errors. | The configuration checks invariants and leaves the convergence property disabled. TLC's `(-3) \div 4` is -1. Rust and Godot signed division truncate toward zero. Exact negative fractional averages need a different projection. |
-| [FrameAdvantageAggregation](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/specs/tla/FrameAdvantageAggregation.cfg) | Three abstract remotes, one with two handles, advantage -4 to 4, recommendation threshold 3. TLC reported 26,244 distinct states, 0 queued, and no errors. Replacing the model's zero fallback with `RawAggregate` was rejected with exit 12 at `FoldMatchesMaxSemantic`. | The model allows a subset of an endpoint's handles to disconnect independently. Godot retires the endpoint as a unit in this witness. The model abstracts each window to an average and does not model the recommendation cooldown. |
+| [FrameAdvantageAggregation](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/specs/tla/FrameAdvantageAggregation.cfg) | Three abstract remotes, one with two handles, advantage -4 to 4, recommendation threshold 3. TLC reported 26,244 distinct states, 0 queued, exit 0. `pacing_formal.py` rejects a fold mutant that includes disconnected endpoints with exit 12 at `FoldMatchesMaxSemantic` and no parse/tool error. | The model allows a subset of an endpoint's handles to disconnect independently. Godot retires the endpoint as a unit in this witness. The model abstracts each window to an average and does not model the recommendation cooldown. The runtime trace projects the pinned fold but not the model's own `Next` relation or three-remote/partial-handle states. |
 
 The four upstream model files above describe the bounded source-side checks.
 The observed Godot pacing check uses the pinned window domain and sum from
 `TimeSync.tla` and the pinned fold from `FrameAdvantageAggregation.tla`. Its
 [adapter](../../scripts/oracle/tla/PacingObservedTrace.tla) adds signed
-truncation, whole-endpoint retirement and the strict recommendation cooldown.
+truncation, whole-endpoint retirement and the strict recommendation cooldown;
+it instances the pinned fold to check `FoldMatchesMaxSemantic` on observed rows.
 
 Run the check with Java 17 on Godot 4.3 and 4.7.2, using a distinct output path
 for each version.
@@ -553,6 +556,25 @@ departures finish at simulation frame 66. The final two-slot departure leaves
 the retired endpoint's cached average at three, while both session gauges
 immediately report zero. The solo step advances to frame 67.
 
+The same launcher executes the unmodified aggregation model/config in scratch:
+900,877 states generated, 26,244 distinct states, 0 queued, exit 0. The
+disconnected-inclusion fold mutant (`handleConnected` guard removed) is
+rejected with exit 12 and exactly `Error: Invariant FoldMatchesMaxSemantic is
+violated.` (471 generated, 230 distinct, 215 queued), with no parse or tool
+error. The receipt records the module, config, mutant and log digests. Python
+tests in `scripts/oracle/test_pacing_formal.py` pin the strict outcome parser,
+mutant anchor and mocked run sequence.
+
+The runtime projection has two remotes: handles [2,3] (one two-handle endpoint)
+and [4], from the five-player ownership [0,0,1,1,2]. The adapter's `NULL_REC=0`
+and held `lastRecommendation=0` are outside the configured 3..16 emittable
+recommendation range, so the sentinel mapping satisfies the pinned model
+assumption; the adapter checks the advice threshold and cooldown while the
+positive configuration checks `RecommendationPositive`. The observed trace
+exercises the multi-handle max fold, signed truncation and disconnected-endpoint
+exclusion, but not partial-handle disconnection or the model's `SetAverage`,
+`SetConnectedCount` and `RecommendWait` transitions.
+
 | TLC trace on each editor pin | Result |
 | --- | --- |
 | Observed runtime | 69 transitions consumed, 70 distinct states, zero left on queue |
@@ -562,8 +584,9 @@ immediately report zero. The solo step advances to frame 67.
 
 The runner compares two fresh Godot processes on each pin. TLC follows one
 indexed schedule with no fairness assumptions or branching search beyond the
-observed schedule. The receipt binds the trace, checks, model files and tools
-to the run. This check covers the pacing projection of this schedule.
+observed schedule. The receipt binds the trace, checks, aggregation model
+files, mutant and tools to the run. This check covers the pacing projection of
+this schedule.
 
 ## Frame records, event drains and checksum health
 
@@ -3962,12 +3985,25 @@ Concrete verification added in this slice:
   cut, byte round-trip, callback and expert playback, and rewrite controls
   (137 failures from a cut-row replay mutant). `docs/oracle-replay.md` records
   the witness and `scripts/reference/ownership_probes.py` includes its case.
+- `tests/unit/test_peer_session.gd::max_width_record_replay` (379 assertions)
+  runs a real two-peer 65536-byte input session with a 131200-byte packet cap,
+  input delay 1, an 8-frame prediction window and bounded 16 MiB queue/storage
+  limits. It verifies handshake/config agreement, withheld and reordered actual
+  inputs that force a real rollback, every confirmed frame against an
+  independent original-input reference, terminal capture, byte-identical v6
+  re-encode and callback/expert playback canonical state equality. A
+  `MAX_INPUT_WIDTH` 65535 mutant failed config validation/configure assertions;
+  a production replay row mutation failed 60 named input-preservation assertions
+  per run. This pins the width-65536 P2P recording/replay boundary for #34/#45
+  on the deterministic Linux fixture.
 
 Limits: the exact Rust D14 fixture, exact 16,384-step/PeerStall schedule,
 mixed reliable-delay/unreliable-loss mesh classes, automatic coordinator
 failover, hot join, browser/mobile packaging and long-run memory soak remain
 explicit deferred or divergent limits owned by their issues; no release
-coverage certification is claimed.
+coverage certification is claimed. The maximum-width case is a bounded
+two-peer local fixture; browser/native build replay comparison and 2-8-peer
+scale/long-run qualification stay open under #34/#45.
 
 ## Remaining B2 requirements
 

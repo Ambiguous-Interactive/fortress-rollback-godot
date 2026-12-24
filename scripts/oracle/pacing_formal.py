@@ -5,12 +5,13 @@ import json
 from pathlib import Path
 
 from contract import fields, integer
+from formal_controls import outcome as tlc_outcome, summary as tlc_summary
 from launch import CACHE, ROOT, digest, executable_fingerprint, execute, git_identity, load_manifest, require_unchanged, sources
 from engine_path import resolve_engine
 from receipt_arguments import OwnedReceiptParser
 from source_wire import decode_trace
 from tlc_artifact import ARTIFACT, ensure_jar
-from tlc_trace import check_trace
+from tlc_trace import check_trace, run_model
 
 
 MODEL = ROOT / 'scripts/oracle/tla/PacingObservedTrace.tla'
@@ -22,6 +23,19 @@ THRESHOLD = 3
 COOLDOWN = 60
 FIRST_ADVICE = 4
 BOUNDARY = FIRST_ADVICE + COOLDOWN
+AGGREGATION_MODULE = 'FrameAdvantageAggregation.tla'
+AGGREGATION_CONFIG = 'FrameAdvantageAggregation.cfg'
+AGGREGATION_INVARIANT = 'FoldMatchesMaxSemantic'
+MUTANT_COUNTEREXAMPLE = f'Error: Invariant {AGGREGATION_INVARIANT} is violated.'
+FOLD_BEFORE = '''FoldHandlesOf(e, k, acc) ==
+    IF k = 0 THEN acc
+    ELSE LET handleConnected == k <= connectedCount[e]
+             acc2 == IF handleConnected THEN MaxI(acc, avg[e]) ELSE acc
+         IN FoldHandlesOf(e, k - 1, acc2)'''
+FOLD_AFTER = '''FoldHandlesOf(e, k, acc) ==
+    IF k = 0 THEN acc
+    ELSE LET acc2 == MaxI(acc, avg[e])
+         IN FoldHandlesOf(e, k - 1, acc2)'''
 
 CONFIG = f'''INIT TraceInit
 NEXT TraceNext
@@ -90,6 +104,58 @@ def tla(value):
     return json.dumps(value)
 
 
+def aggregation_mutant(source):
+    """Include disconnected endpoints in the pinned fold; fail if the anchor moved."""
+    if source.count(FOLD_BEFORE) != 1:
+        raise ValueError('pinned aggregation fold no longer matches the controlled mutant anchor')
+    return source.replace(FOLD_BEFORE, FOLD_AFTER)
+
+
+def model_outcome(returncode, log, label, *, expected):
+    """Read one pinned-model TLC run strictly, with its complete state counts."""
+    if any(marker in log for marker in ('TIMEOUT:', 'TOOL_FAILURE:')):
+        raise ValueError(f'{label}: TLC timeout or tool failure marker present')
+    parsed = tlc_outcome(returncode, log, label, expected=expected)
+    counts = tlc_summary(log, label)
+    if counts['distinct'] == 0:
+        raise ValueError(f'{label}: TLC explored no states')
+    if counts['generated'] < counts['distinct']:
+        raise ValueError(f'{label}: TLC distinct states exceed generated states')
+    result = {'exit_code': parsed['returncode'], 'generated_states': counts['generated'],
+              'distinct_states': counts['distinct'], 'queued_states': counts['queued']}
+    if expected is not None:
+        result['counterexample'] = parsed['counterexample']
+    return result
+
+
+def check_aggregation_model(upstream, directory, jar):
+    """Run the pinned aggregation model+config positively and a fold mutant."""
+    module, config = upstream / AGGREGATION_MODULE, upstream / AGGREGATION_CONFIG
+    if not module.is_file() or not config.is_file():
+        raise ValueError('pinned aggregation model or configuration missing from verified tree')
+    source, configuration = module.read_bytes(), config.read_bytes()
+    mutated = aggregation_mutant(source.decode('utf-8')).encode('utf-8')
+    positive, mutant = directory / 'positive', directory / 'mutant'
+    for path in (positive, mutant):
+        path.mkdir(parents=True, exist_ok=True)
+    stem = Path(AGGREGATION_MODULE).stem
+    (positive / AGGREGATION_MODULE).write_bytes(source)
+    (positive / AGGREGATION_CONFIG).write_bytes(configuration)
+    returncode, log = run_model(positive, jar, stem)
+    verified = model_outcome(returncode, log, 'aggregation-model:positive', expected=None)
+    (mutant / AGGREGATION_MODULE).write_bytes(mutated)
+    (mutant / AGGREGATION_CONFIG).write_bytes(configuration)
+    returncode, log = run_model(mutant, jar, stem)
+    rejected = model_outcome(returncode, log, 'aggregation-model:mutant', expected=MUTANT_COUNTEREXAMPLE)
+    return {
+        'module': AGGREGATION_MODULE, 'config': AGGREGATION_CONFIG, 'invariant': AGGREGATION_INVARIANT,
+        'module_sha256': digest(positive / AGGREGATION_MODULE), 'config_sha256': digest(positive / AGGREGATION_CONFIG),
+        'mutant_sha256': digest(mutant / AGGREGATION_MODULE),
+        'positive': verified, 'mutant': rejected,
+        'positive_log_sha256': digest(positive / 'tlc.log'), 'mutant_log_sha256': digest(mutant / 'tlc.log'),
+    }
+
+
 def check(rows, directory, jar, upstream, *, rejected_at=None):
     entries = ',\n    '.join(map(tla, rows))
     module = f'---- MODULE PacingObservedRows ----\nEXTENDS Integers\nRows == <<\n    {entries}\n>>\n====\n'
@@ -150,7 +216,8 @@ def run(args):
     paths = sorted({MODEL, ROOT / 'tests/unit/test_peer_session.gd', ROOT / 'docs/reference/pins.json', ROOT / 'project.godot',
                     *(ROOT / 'addons/fortress_rollback').rglob('*.gd'), *(ROOT / 'tests/oracle').glob('*.gd'),
                     *(ROOT / 'tests/runner').glob('*.gd'), *(ROOT / 'scripts/oracle').glob('*.py'),
-                    *(ROOT / 'scripts/reference').glob('*.py'), jar, upstream / 'TimeSync.tla', upstream / 'FrameAdvantageAggregation.tla'})
+                    *(ROOT / 'scripts/reference').glob('*.py'), jar, upstream / 'TimeSync.tla',
+                    upstream / AGGREGATION_MODULE, upstream / AGGREGATION_CONFIG})
     hashes = {str(path.relative_to(ROOT)): digest(path) for path in paths}
     command = [str(engine), '--headless', '--path', str(ROOT), '--script', f'res://{OBSERVER}']
     first, second = (parse_godot(*execute(command, args.output / f'godot-{repeat}.log')) for repeat in (1, 2))
@@ -159,6 +226,9 @@ def run(args):
     trace.write_text(json.dumps(first, indent=2) + '\n')
     observed = check(first, args.output / 'observed', jar, upstream)
     negative = {name: check(rows, args.output / name, jar, upstream, rejected_at=index) for name, index, rows in controls(first)}
+    aggregation = check_aggregation_model(upstream, args.output / 'aggregation-model', jar)
+    print(f"aggregation model: {aggregation['positive']['distinct_states']} distinct states, "
+          f"mutant rejected at {aggregation['invariant']}", flush=True)
     version, _ = execute([str(engine), '--version'], args.output / 'engine-version.log')
     java, java_stderr = execute(['java', '-version'], args.output / 'java-version.log')
     require_unchanged('pacing model sources', hashes, {str(path.relative_to(ROOT)): digest(path) for path in paths})
@@ -168,7 +238,7 @@ def run(args):
         'format': 1, 'passed': True, 'complete': True, **identity, 'upstream_revision': fortress['revision'],
         'engine': version.strip(), 'engine_sha256': engine_identity['sha256'], 'java': (java + java_stderr).strip(),
         'source_sha256': hashes, 'godot_trace_sha256': digest(trace), 'fresh_processes': 2,
-        'observed': observed, 'controls': negative,
+        'observed': observed, 'controls': negative, 'aggregation_model': aggregation,
     }, indent=2) + '\n')
 
 
