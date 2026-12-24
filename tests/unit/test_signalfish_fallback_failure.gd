@@ -27,6 +27,7 @@ func cases() -> PackedStringArray:
 			"relay_return_direct_receipts",
 			"local_service_gap",
 			"quality_proof_age",
+			"probe_loss_retry",
 		]
 	)
 
@@ -46,6 +47,10 @@ func run_case(name: String, context: RefCounted) -> void:
 		return
 	if name == "quality_proof_age":
 		_quality_proof_age(context)
+		context.finish()
+		return
+	if name == "probe_loss_retry":
+		_probe_loss_retry(context)
 		context.finish()
 		return
 	if name == "blocked_relay_return":
@@ -293,6 +298,74 @@ func _proof_report(token: PackedByteArray) -> PackedByteArray:
 	report.resize(PCodec.HEADER_BYTES + 2)
 	report.append_array(token)
 	return report
+
+
+# Value: protects=silent-channel proof retry liveness; fails_when=a lost direct probe reply blocks
+# restoration for a full silence window after a fresh report arrived, or a retry extends the proof anchor;
+# why_new=a wide-mesh relayed page waited a full silence window per unanswered direct probe;
+# seam=production poll path
+func _probe_loss_retry(context: RefCounted) -> void:
+	for mode: String in ["within_window", "raced_reply", "stale_reply"]:
+		var fixture: Dictionary = _proof_fixture(context)
+		var fallback: F = fixture.fallback
+		var direct: ProofDirect = fixture.direct
+		var uuid: String = M.V
+		context.equal(fallback.poll(0).code, F.Code.OK, "arm the direct receive watch")
+		context.equal(fallback.poll(100).code, F.Code.OK, "a local service gap selects silent relay")
+		context.equal(fallback.status().relay_peers, [uuid], "resume holds relay for the fixed peer")
+		var first_token: PackedByteArray = PackedByteArray([1])
+		first_token.resize(16)
+		var second_token: PackedByteArray = PackedByteArray([2])
+		second_token.resize(16)
+		var first: U.P.Packet = U.P.Packet.new(fixture.membership.identity(uuid), _proof_report(first_token))
+		context.equal(fallback.enqueue_batch([first]), F.Code.OK, "own the first quality report")
+		context.equal(fallback.poll(120).code, F.Code.OK, "first report stays on relay")
+		context.equal(fixture.client.sent.size(), 1, "relay carried the first ordinary report")
+		var second: U.P.Packet = U.P.Packet.new(fixture.membership.identity(uuid), _proof_report(second_token))
+		context.equal(fallback.enqueue_batch([second]), F.Code.OK, "own the direct probe report")
+		context.equal(fallback.poll(140).code, F.Code.OK, "second report probes the original channel")
+		context.equal(direct.probe_packets_sent, 1, "the initial report used one direct probe")
+		var third_token: PackedByteArray = PackedByteArray([3])
+		third_token.resize(16)
+		var third: U.P.Packet = U.P.Packet.new(fixture.membership.identity(uuid), _proof_report(third_token))
+		context.equal(fallback.enqueue_batch([third]), F.Code.OK, "own another quality report while the probe is pending")
+		if mode == "raced_reply":
+			direct.deliver_reply(second_token, 160)
+		context.equal(fallback.poll(160).code, F.Code.OK, "service the pending report")
+		context.equal(direct.probe_packets_sent, 2, "a lost direct probe is retried before the silence window expires")
+		context.equal(fixture.client.sent.size(), 2, "ordinary reports continue over relay during the retry")
+		if direct.probe_packets.size() >= 2:
+			var retried: PackedByteArray = PCodec.quality_token(direct.probe_packets[direct.probe_packets.size() - 1], PTypes.Kind.QUALITY_REPORT)
+			context.equal(retried, second_token, "the retry resends the outstanding probe token")
+		if mode == "within_window":
+			direct.deliver_reply(second_token, 170)
+			context.equal(fallback.poll(180).code, F.Code.OK, "receipt poll processes the reply")
+			context.equal(fallback.status().relay_peers, [uuid], "reply receipt alone does not promote")
+			context.equal(fallback.poll(200).code, F.Code.OK, "promotion poll follows the ready grace")
+			context.equal(fallback.status().relay_peers, [], "the retried probe restores within the original proof window")
+		elif mode == "raced_reply":
+			context.equal(fallback._silent_channels[uuid].token.is_empty(), true, "a reply received with the retry retires the outstanding token")
+			context.equal(fallback._silent_channels[uuid].confirmed_at >= 0, true, "the raced reply records its quality proof")
+			context.equal(fallback.poll(180).code, F.Code.OK, "promotion poll follows the raced reply")
+			context.equal(fallback.status().relay_peers, [], "a retried probe racing its reply restores direct")
+		else:
+			direct.deliver_reply(second_token, 250)
+			context.equal(fallback.poll(260).code, F.Code.OK, "a reply after the original dispatch window is stale")
+			context.equal(fallback.status().relay_peers, [uuid], "a retry does not extend the original proof freshness anchor")
+			var fourth_token: PackedByteArray = PackedByteArray([4])
+			fourth_token.resize(16)
+			var fourth: U.P.Packet = U.P.Packet.new(fixture.membership.identity(uuid), _proof_report(fourth_token))
+			context.equal(fallback.enqueue_batch([fourth]), F.Code.OK, "own a report after the retry window expired")
+			context.equal(fallback.poll(270).code, F.Code.OK, "service the fresh probe report")
+			context.equal(direct.probe_packets_sent, 3, "an expired token is replaced by a fresh direct probe")
+			if direct.probe_packets.size() >= 3:
+				var fresh: PackedByteArray = PCodec.quality_token(direct.probe_packets[direct.probe_packets.size() - 1], PTypes.Kind.QUALITY_REPORT)
+				context.equal(fresh, fourth_token, "the replacement probe carries the new report token")
+			direct.deliver_reply(fourth_token, 280)
+			context.equal(fallback.poll(290).code, F.Code.OK, "receipt poll processes the fresh reply")
+			context.equal(fallback.poll(300).code, F.Code.OK, "promotion poll follows the fresh proof")
+			context.equal(fallback.status().relay_peers, [], "the fresh probe restores direct after retry expiry")
+		U.new().destroy(fixture)
 
 
 # Value: protects=the paused page's own post-resume route; fails_when=a buffered direct receipt makes the
@@ -546,6 +619,7 @@ class ProofDirect:
 	var primary_sends: int = 0
 	var probe_sends: int = 0
 	var probe_packets_sent: int = 0
+	var probe_packets: Array[PackedByteArray] = []
 	var drained: bool = true
 
 
@@ -581,6 +655,8 @@ class ProofDirect:
 	func enqueue_probe_batch(packets: Array[U.P.Packet]) -> int:
 		probe_sends += packets.size()
 		probe_packets_sent += packets.size()
+		for packet: U.P.Packet in packets:
+			probe_packets.append(packet.bytes.duplicate())
 		return U.Direct.Code.OK
 
 

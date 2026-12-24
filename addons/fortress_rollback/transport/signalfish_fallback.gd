@@ -32,6 +32,9 @@ class SilentRoute:
 	var token: PackedByteArray = PackedByteArray()
 	var sent_at: int = -1
 	var confirmed_at: int = -1
+	# The outstanding direct probe packet and its dispatch time anchor.
+	var retry_to: PackedByteArray = PackedByteArray()
+	var retry_bytes: PackedByteArray = PackedByteArray()
 
 
 	func _init(instance_id: int) -> void:
@@ -525,12 +528,22 @@ func _queue_relay_or_probe(uuid: String, packet: Peer.Packet, readiness: int, no
 	if silent == null or readiness != Code.OK or _direct.channel_instance_id(uuid) != silent.channel:
 		return _relay.enqueue_batch([packet])
 	var report: PackedByteArray = Codec.quality_token(packet.bytes, Protocol.Kind.QUALITY_REPORT)
-	var waiting: bool = not silent.token.is_empty() and now_us - silent.sent_at < _options.direct_silence_us
-	if not report.is_empty() and silent.report_on_relay and not waiting and silent.sent_at != now_us:
+	var pending: bool = not silent.token.is_empty() and now_us - silent.sent_at < _options.direct_silence_us
+	if not report.is_empty() and pending and not silent.retry_bytes.is_empty():
+		# Retry the outstanding report while ordinary reports keep flowing over relay. The
+		# original dispatch time remains the proof freshness anchor.
+		probes.append(Peer.Packet.new(silent.retry_to.duplicate(), silent.retry_bytes.duplicate()))
+		var retry_code: int = _relay.enqueue_batch([packet])
+		if retry_code == Code.OK:
+			silent.report_on_relay = true
+		return retry_code
+	if not report.is_empty() and silent.report_on_relay and not pending and silent.sent_at != now_us:
 		# A matching reply can prove the outbound direction only if this report never uses relay.
 		silent.report_on_relay = false
 		silent.token.clear()
 		silent.sent_at = now_us
+		silent.retry_to = packet.to.duplicate()
+		silent.retry_bytes = packet.bytes.duplicate()
 		probes.append(packet)
 		return Code.OK
 	var code: int = _relay.enqueue_batch([packet])
@@ -543,6 +556,7 @@ func _queue_relay_or_probe(uuid: String, packet: Peer.Packet, readiness: int, no
 
 
 func _observe_probes(now_us: int, probes: Array[Peer.Packet], sent: int, observed_clear_us: int) -> void:
+	var accepted: Dictionary = { }
 	for uuid: String in _silent_channels:
 		var silent: SilentRoute = _silent_channels[uuid]
 		if not silent.token.is_empty() and now_us - silent.sent_at < _options.direct_silence_us \
@@ -550,13 +564,19 @@ func _observe_probes(now_us: int, probes: Array[Peer.Packet], sent: int, observe
 			# The reply arrived after the last drained direct poll and after the probe was sent.
 			# Anchor freshness at that lower bound so a delayed poll cannot extend a stale proof.
 			silent.confirmed_at = maxi(observed_clear_us, silent.sent_at)
+			accepted[uuid] = silent.token.duplicate()
 			silent.token.clear()
+			silent.retry_to.clear()
+			silent.retry_bytes.clear()
 	for index: int in sent:
 		var probe: Peer.Packet = probes[index]
 		var uuid: String = _membership.uuid_for_remote_identity(probe.to)
 		var silent: SilentRoute = _silent_channels[uuid]
 		var report: PackedByteArray = Codec.quality_token(probe.bytes, Protocol.Kind.QUALITY_REPORT)
-		if not report.is_empty() and _direct.sent_channel_instance_id(uuid) == silent.channel:
+		if (
+			not report.is_empty() and silent.token.is_empty() and _direct.sent_channel_instance_id(uuid) == silent.channel \
+					and accepted.get(uuid) != report
+		):
 			silent.token = report
 			silent.sent_at = now_us
 
