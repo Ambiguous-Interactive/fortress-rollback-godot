@@ -78,7 +78,19 @@ class Message:
 	var token: PackedByteArray = PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
 	var min_compat_version: int = 1
 	var features: int = 0
-	var config: Config = Config.new()
+	# The default configuration is materialized on first access so packets
+	# that do not carry one skip constructing it.
+	var _config: Variant = null
+	var _config_set: bool = false
+	var config: Config:
+		get:
+			if not _config_set:
+				_config = Config.new()
+				_config_set = true
+			return _config
+		set(value):
+			_config = value
+			_config_set = true
 	var config_digest: PackedByteArray = PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0])
 	var max_packet_bytes: int = 65536
 	var start_frame: int = 0

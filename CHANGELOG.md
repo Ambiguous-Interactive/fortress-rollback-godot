@@ -185,6 +185,8 @@
 
 ### Improved
 
+- **Protocol codec workload**: Reduce INPUT packet encode and decode time by 29–34% without changing canonical bytes or checksums. [Measurements](docs/experiments/session-hot-path-performance.md#protocol-codec-decode-and-lazy-message-configuration)
+
 - **Session input rows**: Reduce per-frame input-row and driver work without changing canonical checksums. [Measurements](docs/experiments/session-hot-path-performance.md#session-input-row-and-driver-overhead)
 
 - Export short confirmed replay prefixes faster on Godot 4.3 and 4.4 when a much larger input buffer is retained. [Measurements](docs/experiments/session-hot-path-performance.md#exporting-a-short-finalized-replay-prefix)

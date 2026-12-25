@@ -50,27 +50,32 @@ static func decode(packet: Variant, limits: Variant) -> T.Result:
 		return T.Result.new(T.Code.LIMIT_EXCEEDED)
 	if packet.size() < HEADER_BYTES:
 		return T.Result.new(T.Code.INVALID_PACKET)
-	var reader: Reader = Reader.new(packet)
-	if reader.take(4) != PackedByteArray(MAGIC):
+	if packet[0] != MAGIC[0] or packet[1] != MAGIC[1] or packet[2] != MAGIC[2] or packet[3] != MAGIC[3]:
 		return T.Result.new(T.Code.INVALID_PACKET)
-	if reader.number(2) != VERSION:
+	if packet.decode_u16(4) != VERSION:
 		return T.Result.new(T.Code.UNSUPPORTED_VERSION)
-	var message: T.Message = T.Message.new()
-	message.kind = reader.number(1)
-	if message.kind < T.Kind.SYNC_REQUEST or message.kind > T.Kind.DROP_BARRIER:
+	var kind: int = packet.decode_u8(6)
+	if kind < T.Kind.SYNC_REQUEST or kind > T.Kind.DROP_BARRIER:
 		return T.Result.new(T.Code.UNSUPPORTED_KIND)
-	if reader.number(1) != 0:
+	if packet.decode_u8(7) != 0:
 		return T.Result.new(T.Code.INVALID_PACKET)
-	message.session_id = reader.take(16)
-	message.sender_id = reader.take(8)
-	message.connection_id = reader.take(8)
-	if reader.number(4) != reader.stream.get_available_bytes():
+	var message: T.Message = T.Message.new()
+	message.kind = kind
+	message.session_id = packet.slice(8, 24)
+	message.sender_id = packet.slice(24, 32)
+	message.connection_id = packet.slice(32, 40)
+	if packet.decode_u32(40) != packet.size() - HEADER_BYTES:
 		return T.Result.new(T.Code.INVALID_PACKET)
 	if not V.identity(message, limits):
 		return T.Result.new(T.Code.IDENTITY_MISMATCH)
-	_read_body(reader, message, limits)
-	if not reader.valid or reader.stream.get_available_bytes() != 0 or V.body_size(message, limits) < 0:
-		return T.Result.new(T.Code.INVALID_PACKET)
+	if message.kind == T.Kind.INPUT:
+		if _read_input(packet, HEADER_BYTES, message, limits) != packet.size():
+			return T.Result.new(T.Code.INVALID_PACKET)
+	else:
+		var reader: Reader = Reader.new(packet, true, HEADER_BYTES)
+		_read_body(reader, message, limits)
+		if not reader.valid or reader.remaining() != 0 or V.body_size(message, limits) < 0:
+			return T.Result.new(T.Code.INVALID_PACKET)
 	var result: T.Result = T.Result.new()
 	result.message = message
 	return result
@@ -232,8 +237,6 @@ static func _read_body(reader: Reader, message: T.Message, limits: T.Limits) -> 
 			message.config = _read_config(reader)
 			message.config_digest = reader.take(8)
 			message.max_packet_bytes = reader.number(4)
-		T.Kind.INPUT:
-			_read_input(reader, message, limits)
 		T.Kind.INPUT_ACK:
 			message.ack_frame = reader.number(4, true)
 		T.Kind.QUALITY_REPORT:
@@ -289,33 +292,61 @@ static func _read_body(reader: Reader, message: T.Message, limits: T.Limits) -> 
 			message.participants_digest = reader.number(8)
 
 
-static func _read_input(reader: Reader, message: T.Message, limits: T.Limits) -> void:
-	message.start_frame = reader.number(4, true)
-	message.ack_frame = reader.number(4, true)
-	message.frame_count = reader.number(2)
-	var count: int = reader.number(1)
-	if count < 1 or count > limits.player_count or message.frame_count < 1 or message.frame_count > limits.max_input_frames:
-		reader.valid = false
-		return
-	message.players = reader.take(count)
-	if reader.number(1) != limits.player_count:
-		reader.valid = false
-		return
-	for index: int in range(limits.player_count):
+## Parse the hot INPUT body directly from the packet. Header counts and frame
+## domains, player content, status fields, exact status count and declared byte
+## count are validated before status records or payload bytes are copied. The
+## player slice is bounded by the configured roster size. Returns the next
+## offset, or -1.
+static func _read_input(packet: PackedByteArray, offset: int, message: T.Message, limits: T.Limits) -> int:
+	var size: int = packet.size()
+	if offset + 11 > size:
+		return -1
+	var start_frame: int = packet.decode_s32(offset)
+	var ack_frame: int = packet.decode_s32(offset + 4)
+	var frame_count: int = packet.decode_u16(offset + 8)
+	var count: int = packet.decode_u8(offset + 10)
+	offset += 11
+	if not V.input_header_valid(start_frame, ack_frame, frame_count, count, limits):
+		return -1
+	if offset + count > size:
+		return -1
+	var players: PackedByteArray = packet.slice(offset, offset + count)
+	if not V.input_players_valid(players, limits):
+		return -1
+	offset += count
+	if offset >= size or packet.decode_u8(offset) != limits.player_count:
+		return -1
+	offset += 1
+	var slots: int = limits.player_count
+	if offset + slots * 7 + 4 > size:
+		return -1
+	var status_start: int = offset
+	for index: int in range(slots):
+		var status_offset: int = status_start + index * 7
+		if packet.decode_u8(status_offset) > 1:
+			return -1
+		if not V.input_status_valid(packet.decode_s32(status_offset + 1), packet.decode_u16(status_offset + 5)):
+			return -1
+	offset = status_start + slots * 7
+	var byte_count: int = packet.decode_u32(offset)
+	offset += 4
+	if byte_count != frame_count * count * limits.input_width or offset + byte_count != size:
+		return -1
+	var statuses: Array[T.Status] = []
+	for index: int in range(slots):
+		var status_offset: int = status_start + index * 7
 		var status: T.Status = T.Status.new()
-		var flag: int = reader.number(1)
-		if flag > 1:
-			reader.valid = false
-			return
-		status.disconnected = flag == 1
-		status.last_frame = reader.number(4, true)
-		status.epoch = reader.number(2)
-		message.statuses.append(status)
-	var byte_count: int = reader.number(4)
-	if byte_count != message.frame_count * count * limits.input_width:
-		reader.valid = false
-		return
-	message.data = reader.take(byte_count)
+		status.disconnected = packet.decode_u8(status_offset) == 1
+		status.last_frame = packet.decode_s32(status_offset + 1)
+		status.epoch = packet.decode_u16(status_offset + 5)
+		statuses.append(status)
+	message.start_frame = start_frame
+	message.ack_frame = ack_frame
+	message.frame_count = frame_count
+	message.players = players
+	message.statuses = statuses
+	message.data = packet.slice(offset, size)
+	return size
 
 
 ## Decode the bytes a caller just encoded. A failed encode has no canonical
