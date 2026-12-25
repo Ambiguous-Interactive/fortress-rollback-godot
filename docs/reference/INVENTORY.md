@@ -718,9 +718,9 @@ v6 keepalive, not v2.
 
 | Pinned boundary | Citation | Godot witness and divergence |
 | --- | --- | --- |
-| Bounded length prefixes | `read_usize` rejects u64 above usize (`636-646`); `ensure_length_within_remaining` rejects a `checked_mul` footprint above the saturating remaining bytes before reservation (`697-714`) | The local reader rejects every primitive and slice against remaining bytes (`protocol_reader.gd:13-34`); counts are compared with configured bounds before allocation (`protocol_validation.gd:62-147`) |
-| Input body | u64 status count bounded by 7-byte entries, then start/ack/`u64` byte count (`772-821`) | Local first validates start non-null, ack nullable, frame count, strictly increasing players, exact status count, frame domain and exact `frames * players * width` data (`protocol_validation.gd:74-93`) |
-| Floor/status/drop vectors | Floors 4 bytes each (`823-844`); prepare targets 4 and participants 2 (`909-951`); report receipts 10 (`966-1001`); backfill bytes via `take_bytes` (`1003-1029`); abort targets 4 (`1820-1827`) | Local checks seed counts before copying and validates nullable frames, exact floor cardinality, strictly increasing in-range target slots and the 4096-byte payload cap in `body_size` (`protocol_validation.gd:100-162`) |
+| Bounded length prefixes | `read_usize` rejects u64 above usize (`636-646`); `ensure_length_within_remaining` rejects a `checked_mul` footprint above the saturating remaining bytes before reservation (`697-714`) | The local reader rejects every primitive and slice against remaining bytes (`protocol_reader.gd:16-49`); counts are compared with configured bounds before allocation (`protocol_validation.gd:62-170`) |
+| Input body | u64 status count bounded by 7-byte entries, then start/ack/`u64` byte count (`772-821`) | Local first validates start non-null, ack nullable, frame count, strictly increasing players, exact status count, frame domain and exact `frames * players * width` data through shared predicates (`protocol_validation.gd:74-77,134-170`) |
+| Floor/status/drop vectors | Floors 4 bytes each (`823-844`); prepare targets 4 and participants 2 (`909-951`); report receipts 10 (`966-1001`); backfill bytes via `take_bytes` (`1003-1029`); abort targets 4 (`1820-1827`) | Local checks seed counts before copying and validates nullable frames, exact floor cardinality, strictly increasing in-range target slots and the 4096-byte payload cap in `body_size` (`protocol_validation.gd:100-131,134-170`) |
 | Snapshot vectors | State bytes 1, bridge inputs 1, bridge statuses 7, certified dropped 2, basis events 8 with a 64-event hard cap; canonical sorted unique basis with non-null nonnegative floors and slot <= u16 (`1067-1233`; `messages.rs:345,358-394`) | Snapshot and hot-join kinds are deferred and rejected by the local fixed-roster codec, so this remains a source-observed exclusion rather than a local field parser |
 | Frame domain | `read_frame` accepts every nonnegative i32 through `i32::MAX`, plus only `Frame::NULL` (-1) for a nullable field (`605-618`); status, floor, drop and basis-floor fields are nullable, checksum and basis-event floors are not (`660-668`, `823-844`, `966-1029`, `1811-1815`, `1166`, `1187-1192`, `1755-1759`) | Local `frame` matches the same domain (`protocol_validation.gd:7-8`), but the codec enforces roster/cardinality at decode time; pinned `Input.start_frame`/`ack_frame` are raw `read_i32` with no decode sign check (`772-821`), so local non-null start is stricter |
 | Boolean and scalar widths | Booleans only 0/1 (`624-634`); fixed little-endian u16/u32/u64/i16/i32/u128 reads (`579-624`); hot-join handles/counts are bounded to u16 (`649-658`) | Local `protocol_reader.gd` is little-endian fixed width and rejects short reads; `protocol_validation.gd:11-50` bounds every configured scalar |
@@ -734,7 +734,7 @@ The local FRGP v3 codec is a reviewed intentional divergence. `protocol_codec.gd
 checks type, limits, packet cap, minimum header, magic, version, kind, flags, declared body length,
 expected identity, body validity and exact consumption, returning `INVALID_TYPE`,
 `INVALID_LIMITS`, `LIMIT_EXCEEDED`, `INVALID_PACKET`, `UNSUPPORTED_VERSION`, `UNSUPPORTED_KIND` or
-`IDENTITY_MISMATCH`; `protocol_validation.gd:62-147` owns the per-kind geometry. A lifecycle-enabled
+`IDENTITY_MISMATCH`; `protocol_validation.gd:62-170` owns the per-kind geometry. A lifecycle-enabled
 endpoint maps any decode failure to `INVALID_PACKET` before state, outbox, events or
 transitions change (`input_endpoint.gd:166-176`). The local format is not the pinned bincode layout, does not accept
 a v6 packet, has no diagnostic classifier or stream framer, and deliberately validates roster and
@@ -790,15 +790,18 @@ rejection, first non-null selection, null detection, empty input and extreme fra
 These are harness proofs, not executed runtime receipts.
 
 The GDScript wire contract is fixed-width: one `limits.input_width` record per remote
-slot, concatenated for each frame. `protocol_codec.gd::_read_input` requires
-`byte_count == frame_count * players.size() * limits.input_width`, players
-1..`limits.player_count`, frame_count 1..`limits.max_input_frames`, and statuses count
-exactly `limits.player_count`. `protocol_validation.gd::body_size` for `INPUT`
-rechecks the aggregate data length, strictly increasing in-range players,
-`start_frame + frame_count - 1 <= 2147483647`, and a nullable ack frame.
-`input_endpoint.gd::_receive_frames` requires the exact remote roster, slices each
-frame at `remote_slots * input_width`, rejects whole-packet conflicts, stages only
-contiguous new frames and bounds retained history.
+slot, concatenated for each frame. `protocol_codec.gd::_read_input` validates the
+shared `protocol_validation.gd` INPUT geometry: `input_header_valid` checks frame
+and player counts, frame domains, `start_frame + frame_count - 1 <= 2147483647` and
+a nullable ack before the bounded player slice; `input_players_valid` and
+`input_status_valid` check player content and status ranges. Exact status count
+(`limits.player_count`) and
+`byte_count == frame_count * players.size() * limits.input_width` are checked
+before status records or data are copied. `protocol_validation.gd::input_valid`
+composes the same predicates for encode sizing. `input_endpoint.gd::_receive_frames`
+requires the exact remote roster, slices each frame at `remote_slots * input_width`,
+rejects whole-packet conflicts, stages only contiguous new frames and bounds retained
+history.
 
 The local representation is a reviewed divergence. The pinned `InputBytes`
 boundary stores equal-width serialized records: each present player's encoded
@@ -831,11 +834,10 @@ with six data bytes, a structurally consistent 88-byte zero-player packet, three
 statuses, a short byte count, an appended packet whose header body length is 54, a
 96-byte truncated packet whose header body length is 52, an ack frame of -2, a
 status flag of 2, a first status last_frame of -2, `max_input_frames=1`, and
-`player_count=2` with three named players. `_read_input` and `body_size` duplicate
-the zero-frame and zero-player lower bounds; `_read_input` rejects first on the
-unmutated path, and a single-file lower-bound mutant is still rejected by the other
-layer. The structurally consistent packets exercise the intended guards without an
-incidental arithmetic mismatch. A wrong roster and a missing remote slot return
+`player_count=2` with three named players. `_read_input` and `body_size` share the
+`input_header_valid` lower bounds through `protocol_validation.gd`, so both decode
+and encode reject those shapes. The structurally consistent packets exercise the
+intended guards without an incidental arithmetic mismatch. A wrong roster and a missing remote slot return
 `INVALID_PACKET` without
 a sink call or ACK; a duplicate batch is idempotent; a conflicting batch rejects the
 whole packet and leaves a pending local frame and its piggyback ACK untouched. The
@@ -907,8 +909,9 @@ invalid ACK frame with `INVALID_PACKET` before `_ack` runs. The local endpoint
 has no test-only ACK classification counter or violation observer; one exact
 `receive_input` transition and one cumulative ACK expose the accepted path.
 Local raw fixed-width rows have no RLE/delta decode, decoded-byte budget or
-per-player serialization decode failure. Frame overflow is rejected by
-`protocol_validation.gd::body_size` before endpoint admission. Conflict
+per-player serialization decode failure. Frame overflow is rejected by the
+shared `protocol_validation.gd::input_header_valid` geometry before endpoint
+admission. Conflict
 rejection refuses the whole packet and preserves ACK and gossip; connected
 gossip is monotone maximum, and disconnected or epoch statuses remain
 unsupported. A non-lifecycle capacity refusal returns `BACKPRESSURE` and
@@ -1037,9 +1040,9 @@ sends raw fixed-width rows with no XOR delta/RLE, no `last_acked_input` byte
 reference width, no decoded-byte budget, no 64 MiB cap, no
 `MAX_DELTA_DECODED_FRAMES`, no per-player serialized decode failure, no
 pre/post-compression metrics and no violation observer.
-`protocol_codec.gd::_read_input` accepts only exact raw aggregate
-`byte_count == frame_count * players.size() * input_width`;
-`protocol_validation.gd::body_size` rechecks it and `max_packet_bytes`
+`protocol_codec.gd::_read_input` checks the exact raw aggregate
+`byte_count == frame_count * players.size() * input_width` before copying data,
+using the shared `protocol_validation.gd` geometry; `max_packet_bytes`
 (44..1048576) bounds the packet before decode. `configure` checks
 `max_packet_bytes >= overhead + max(local_width, remote_width)` with
 `overhead = 60 + max(local_slots, remote_slots) + 7 * player_count`, plus

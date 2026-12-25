@@ -141,8 +141,8 @@ declared workloads.
 
 ## Regression budget
 
-On the reference host, a steady frame with a 4 KiB state costs about 31 to 54
-microseconds for 2 and 4 players and about 61 to 80 microseconds for 8 players,
+On the reference host, a steady frame with a 4 KiB state costs about 31 to 56
+microseconds for 2 and 4 players and about 61 to 82 microseconds for 8 players,
 with an observed spread of up to about 30 percent of the median. A change that
 raises the steady p50 above twice the measured median on the same hardware is
 worth investigating. The snapshot-read p50 target is under twice the measured
@@ -923,4 +923,79 @@ and `4150103641047209673` for snapshot write and read). The measured work
 reduction is specific to this host and these disclosed workloads; it does not
 claim total allocation counts, browser frame timing or release-tier budget
 compliance.
+
+## Protocol codec decode and lazy message configuration
+
+A per-packet profile on Godot 4.7.2 showed that decoding an INPUT packet cost
+three to five times more than encoding it. At 2, 4 and 8 players, `decode()`
+took 19.1, 22.5 and 29.0 microseconds per packet while `encode()` took 6.0, 6.7
+and 8.3 microseconds. The split identified the dominant work:
+
+- `Message.new()` cost 5.2 microseconds, including 1.4 microseconds to build
+  the default `Config` that an INPUT message never uses.
+- Reading the fixed header through `StreamPeerBuffer` cost 2.9 microseconds,
+  including a full-packet duplicate in `Reader.new()` and a second copy in
+  `Reader.take()`.
+- `protocol_validation.body_size()` cost 1.9 to 3.3 microseconds after the body
+  reader already validated the same INPUT geometry.
+- Each public `Status` object cost about 0.45 microseconds; the per-slot status
+  records remain part of the public message shape.
+
+The candidate makes three changes:
+
+- `protocol_codec.gd::decode()` reads the fixed header with native
+  `PackedByteArray` reads and owns the identity slices. For INPUT it parses the
+  body directly with the shared `protocol_validation.gd` predicates:
+  `input_header_valid` checks frame and player counts, frame domains and
+  start-frame overflow before the bounded player slice; `input_players_valid`
+  and `input_status_valid` check player content and status ranges. Exact status
+  count and wire byte count are checked before status records or data are
+  copied; `input_valid()` composes the same predicates for `body_size()`. Other
+  message kinds continue through the generic reader and `body_size()`.
+- `protocol_reader.gd` reads and slices a `PackedByteArray` directly instead
+  of duplicating the packet into `StreamPeerBuffer`. Its optional `owned` and
+  `start_offset` arguments let the generic body path start after the parsed
+  header without a second copy; default construction still duplicates caller
+  bytes.
+- `protocol_types.gd::Message.config` materializes its default `Config` on
+  first access. Fresh messages and explicit replacements keep the same
+  independent default values, and packets that do not use a configuration
+  skip constructing it.
+
+Run the existing benchmark against baseline `10cd0ac8` and the candidate on
+both pinned editors. Each entry below is the median of three fresh process p50
+or p95 values collected with `taskset -c 4` on the shared Linux ARM64 host,
+alternating baseline and candidate order between pairs. Each process measures
+15 samples of 400 frames per roster.
+
+```sh
+taskset -c 4 "$editor" --headless --path "$checkout" --script scripts/benchmark_session_hot_path.gd
+```
+
+Codec workload (encode plus decode), microseconds per packet (baseline → candidate):
+
+| Engine | Players | p50 | p95 |
+| --- | ---: | ---: | ---: |
+| 4.7.2 | 2 | 26.7 → 17.7 | 27.7 → 18.4 |
+| 4.7.2 | 4 | 29.9 → 21.1 | 31.2 → 21.5 |
+| 4.7.2 | 8 | 39.9 → 27.2 | 41.1 → 27.8 |
+| 4.3 | 2 | 31.5 → 20.9 | 32.7 → 21.8 |
+| 4.3 | 4 | 35.3 → 23.7 | 37.0 → 24.7 |
+| 4.3 | 8 | 47.3 → 32.1 | 49.4 → 33.6 |
+
+The codec p50 fell 29–34 percent on both pins. The steady, rollback and driver
+workloads stayed within shared-host noise around the baseline: for example,
+4.7.2 steady p50 was 30.6 → 30.7, 39.8 → 41.3 and 60.1 → 62.3 microseconds for
+2/4/8 players, and 4.7.2 rollback p50 was 48.4 → 47.8, 61.7 → 62.4 and 89.8 →
+90.5. Every codec, steady, rollback, driver and snapshot sample matched the
+published canonical checksums on both pins.
+
+`test_protocol_codec.gd` passes on both pins, including golden, truncation,
+malformed, ownership, hostile-byte and arbitrary-byte cases. New assertions pin
+the INPUT start-frame overflow boundary and independent lazy default values.
+The measured work reduction is specific to native single-threaded decoding of
+the disclosed standard packet shapes; it does not claim total allocation
+counts, client simulation cost or browser frame timing. The per-slot `Status`
+objects still allocate per decoded message, and the generic non-INPUT body path
+still uses the validation estimator.
 

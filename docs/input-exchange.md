@@ -106,14 +106,15 @@ by default.
 The input packet body concatenates fixed-width rows: one `limits.input_width`
 record per remote slot for each frame. The `INPUT` body declares the start frame,
 nullable ACK, frame count, ascending remote slot list, one status per roster slot,
-byte count and data. `protocol_codec.gd::_read_input` accepts only
-`byte_count == frame_count * players.size() * limits.input_width`,
-1..`limits.player_count` named players, 1..`limits.max_input_frames` frames and
-exactly `limits.player_count` statuses. `protocol_validation.gd::body_size` for
-`INPUT` rechecks the aggregate length, strictly increasing in-range players, the
-start-frame overflow bound and the nullable ACK. A malformed shape is
-`INVALID_MESSAGE` at encode and `INVALID_PACKET` at decode; neither path writes a
-packet or retains bytes.
+byte count and data. `protocol_codec.gd::_read_input` validates the shared
+`protocol_validation.gd` INPUT geometry: `input_header_valid` checks frame and
+player counts, frame domains, start-frame overflow and nullable ACK before the
+bounded player slice; `input_players_valid` and `input_status_valid` check player
+content and status ranges. Exact status count and
+`byte_count == frame_count * players.size() * limits.input_width` are checked
+before status records or data are copied. The body-size estimator uses the same
+`input_valid` predicate. A malformed shape is `INVALID_MESSAGE` at encode and
+`INVALID_PACKET` at decode; neither path writes a packet or retains bytes.
 
 `input_endpoint.gd::_receive_frames` then requires `message.players` to equal the
 remote endpoint's exact roster, slices frame `i` from
@@ -234,8 +235,9 @@ Reviewed differences:
   classification counter or violation observer; one exact `receive_input`
   transition and one cumulative ACK expose the accepted path.
 - Local raw fixed-width rows have no RLE/delta decode, decoded-byte budget or
-  per-player serialization decode failure. Frame overflow is rejected by
-  `protocol_validation.gd::body_size` before endpoint admission. Conflict
+  per-player serialization decode failure. Frame overflow is rejected by the
+  shared `protocol_validation.gd::input_header_valid` geometry before endpoint
+  admission. Conflict
   rejection rejects the whole packet and preserves ACK and gossip; connected
   gossip is monotone maximum, and disconnected or epoch statuses remain
   unsupported. A non-lifecycle capacity refusal returns `BACKPRESSURE` and

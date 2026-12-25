@@ -3,6 +3,7 @@ extends RefCounted
 # Value: protects=untrusted packet bounds and canonical fields; fails_when=wire drift or malformed bytes accepted; why_new=first protocol codec; seam=none
 const Codec = preload("res://addons/fortress_rollback/protocol/protocol_codec.gd")
 const Types = preload("res://addons/fortress_rollback/protocol/protocol_types.gd")
+const ProtocolReader = preload("res://addons/fortress_rollback/protocol/protocol_reader.gd")
 const Endpoint = preload("res://addons/fortress_rollback/protocol/input_endpoint.gd")
 const EndpointTypes = preload("res://addons/fortress_rollback/protocol/input_endpoint_types.gd")
 const LifecycleTypes = preload("res://addons/fortress_rollback/protocol/lifecycle_types.gd")
@@ -313,6 +314,43 @@ func _ownership(context: RefCounted) -> void:
 	decoded.message.data.fill(9)
 	decoded.message.statuses[0].epoch = 2
 	context.bytes_equal(Codec.encode(second.message, limits).bytes, original, 0, "decodes share no mutable fields")
+	var fresh: Types.Message = Types.Message.new()
+	var other: Types.Message = Types.Message.new()
+	context.equal(fresh.token.size(), 16, "fresh message token default")
+	context.equal(fresh.config_digest.size(), 8, "fresh message digest default")
+	context.equal(fresh.checksum.size(), 16, "fresh message checksum default")
+	context.equal(fresh.floors.is_empty(), true, "fresh message floors default")
+	context.equal(fresh.bytes.is_empty(), true, "fresh message bytes default")
+	fresh.token[0] = 7
+	fresh.config.player_count = 3
+	context.equal(other.token[0], 0, "message token defaults are independent")
+	context.equal(other.config.player_count, 2, "message config defaults are independent")
+	other.token = PackedByteArray()
+	context.equal(other.token.is_empty(), true, "explicit empty token assignment is preserved")
+	other.checksum = PackedByteArray()
+	context.equal(other.checksum.is_empty(), true, "explicit empty checksum assignment is preserved")
+	other.floors = PackedInt32Array([4])
+	context.equal(other.floors, PackedInt32Array([4]), "assigned floors replace the lazy default")
+	other.config = null
+	context.equal(other.config == null, true, "explicit null config assignment is preserved")
+	var untouched: Types.Message = Types.Message.new()
+	untouched.config = null
+	context.equal(untouched.config == null, true, "explicit null config on untouched message is preserved")
+	var reader_source: PackedByteArray = PackedByteArray([1, 2, 3, 4])
+	var reader: RefCounted = ProtocolReader.new(reader_source)
+	reader_source.fill(9)
+	context.equal(reader.take(2), PackedByteArray([1, 2]), "reader default construction owns caller bytes")
+	var reader_second: RefCounted = ProtocolReader.new(PackedByteArray([5, 6, 7, 8]))
+	var first_take: PackedByteArray = reader_second.take(2)
+	var second_take: PackedByteArray = reader_second.take(2)
+	first_take.fill(0)
+	context.equal(second_take, PackedByteArray([7, 8]), "reader takes own independent byte arrays")
+	var negative_offset: RefCounted = ProtocolReader.new(PackedByteArray([1, 2]), false, -1)
+	context.equal(negative_offset.valid, false, "reader rejects a negative start offset")
+	context.equal(negative_offset.remaining(), 0, "invalid reader reports no remaining bytes")
+	var failed_reader: RefCounted = ProtocolReader.new(PackedByteArray([1, 2]))
+	context.equal(failed_reader.take(3).is_empty(), true, "reader rejects a short take")
+	context.equal(failed_reader.remaining(), 0, "failed reader reports no remaining bytes")
 
 
 func _semantics(context: RefCounted) -> void:
@@ -915,6 +953,7 @@ func _frame_domain(context: RefCounted) -> void:
 	var checksum: PackedByteArray = _fixtures().packets["7"].hex_decode()
 	var rows: Array[Dictionary] = []
 	rows.append(_decode_row(_mutated_packet(input, 44, PackedByteArray([255, 255, 255, 255])), limits, Types.Code.INVALID_PACKET, "input start -1"))
+	rows.append(_decode_row(_mutated_packet(input, 44, PackedByteArray([255, 255, 255, 127])), limits, Types.Code.INVALID_PACKET, "input start max two frames"))
 	rows.append(_decode_row(input, limits, Types.Code.OK, "input ack -1 accepted"))
 	rows.append(_decode_row(_mutated_packet(input, 48, PackedByteArray([254, 255, 255, 255])), limits, Types.Code.INVALID_PACKET, "input ack -2"))
 	rows.append(_decode_row(_mutated_packet(input, 59, PackedByteArray([254, 255, 255, 255])), limits, Types.Code.INVALID_PACKET, "status frame -2"))

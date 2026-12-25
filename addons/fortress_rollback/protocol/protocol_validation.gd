@@ -72,23 +72,7 @@ static func body_size(message: T.Message, bounds: T.Limits) -> int:
 				return -1
 			return 33 + CONFIG_FIXED_BYTES + message.config.input_width + message.config.player_count * 8
 		T.Kind.INPUT:
-			if not frame(message.start_frame, false) or not frame(message.ack_frame):
-				return -1
-			if message.frame_count < 1 or message.frame_count > bounds.max_input_frames:
-				return -1
-			if message.start_frame > 2147483647 - (message.frame_count - 1):
-				return -1
-			if message.players.is_empty() or message.players.size() > bounds.player_count or message.statuses.size() != bounds.player_count:
-				return -1
-			var previous: int = -1
-			for player: int in message.players:
-				if player <= previous or player >= bounds.player_count:
-					return -1
-				previous = player
-			for status: T.Status in message.statuses:
-				if status == null or not frame(status.last_frame) or status.epoch < 0 or status.epoch > 65535:
-					return -1
-			if message.data.size() != message.frame_count * message.players.size() * bounds.input_width:
+			if not input_valid(message, bounds):
 				return -1
 			return 16 + message.players.size() + message.statuses.size() * 7 + message.data.size()
 		T.Kind.INPUT_ACK:
@@ -145,6 +129,45 @@ static func body_size(message: T.Message, bounds: T.Limits) -> int:
 				return -1
 			return T.BARRIER_BODY_BYTES + message.data.size() + message.bytes.size()
 	return -1
+
+
+static func input_header_valid(start_frame: int, ack_frame: int, frame_count: int, player_count: int, bounds: T.Limits) -> bool:
+	if not frame(start_frame, false) or not frame(ack_frame):
+		return false
+	if frame_count < 1 or frame_count > bounds.max_input_frames:
+		return false
+	if start_frame > 2147483647 - (frame_count - 1):
+		return false
+	return player_count >= 1 and player_count <= bounds.player_count
+
+
+static func input_players_valid(players: PackedByteArray, bounds: T.Limits) -> bool:
+	if players.is_empty() or players.size() > bounds.player_count:
+		return false
+	var previous: int = -1
+	for player: int in players:
+		if player <= previous or player >= bounds.player_count:
+			return false
+		previous = player
+	return true
+
+
+static func input_status_valid(last_frame: int, epoch: int) -> bool:
+	return frame(last_frame) and epoch >= 0 and epoch <= 65535
+
+
+## INPUT geometry shared by the body-size estimator and the direct decoder.
+static func input_valid(message: T.Message, bounds: T.Limits) -> bool:
+	if not input_header_valid(message.start_frame, message.ack_frame, message.frame_count, message.players.size(), bounds):
+		return false
+	if message.statuses.size() != bounds.player_count or not input_players_valid(message.players, bounds):
+		return false
+	for status: T.Status in message.statuses:
+		if status == null or not input_status_valid(status.last_frame, status.epoch):
+			return false
+	if message.data.size() != message.frame_count * message.players.size() * bounds.input_width:
+		return false
+	return true
 
 
 ## The barrier's target list: a bounded count of strictly increasing slots, each with its era.

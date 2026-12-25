@@ -1,34 +1,49 @@
 class_name FortressProtocolReader
 extends RefCounted
 
-var stream: StreamPeerBuffer = StreamPeerBuffer.new()
 var valid: bool = true
+var _bytes: PackedByteArray
+var _offset: int = 0
 
 
-func _init(bytes: PackedByteArray) -> void:
-	stream.big_endian = false
-	stream.data_array = bytes.duplicate()
+func _init(bytes: PackedByteArray, owned: bool = false, start_offset: int = 0) -> void:
+	_bytes = bytes if owned else bytes.duplicate()
+	_offset = start_offset
+	if _offset < 0 or _offset > _bytes.size():
+		valid = false
+
+
+func remaining() -> int:
+	if not valid or _offset < 0 or _offset > _bytes.size():
+		return 0
+	return _bytes.size() - _offset
 
 
 func take(width: int) -> PackedByteArray:
-	if not valid or width < 0 or width > stream.get_available_bytes():
+	if not valid or width < 0 or width > remaining():
 		valid = false
 		return PackedByteArray()
-	return stream.get_data(width)[1].duplicate()
+	var result: PackedByteArray = _bytes.slice(_offset, _offset + width)
+	_offset += width
+	return result
 
 
 func number(width: int, signed_value: bool = false) -> int:
-	if not valid or width > stream.get_available_bytes():
+	if not valid or width > remaining():
 		valid = false
 		return 0
+	var value: int = 0
 	match width:
 		1:
-			return stream.get_u8()
+			value = _bytes.decode_u8(_offset)
 		2:
-			return stream.get_16() if signed_value else stream.get_u16()
+			value = _bytes.decode_s16(_offset) if signed_value else _bytes.decode_u16(_offset)
 		4:
-			return stream.get_32() if signed_value else stream.get_u32()
+			value = _bytes.decode_s32(_offset) if signed_value else _bytes.decode_u32(_offset)
 		8:
-			return stream.get_64() if signed_value else stream.get_u64()
-	valid = false
-	return 0
+			value = _bytes.decode_s64(_offset) if signed_value else _bytes.decode_u64(_offset)
+		_:
+			valid = false
+			return 0
+	_offset += width
+	return value
