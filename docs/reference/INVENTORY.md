@@ -4336,6 +4336,21 @@ changing production runtime behavior:
   refinement, coverage receipts or release coverage. Those families and
   related decisions remain deferred for their recorded limits (#13, #20, #48).
 
+## Session 809 multi-cut drop replay evidence
+
+`tests/unit/test_replay_drop.gd::two_cut_drops` (258 assertions per repeat)
+records a real three-player session whose remote slots 1 and 2 freeze at
+certified cuts 2 and 4 with distinct retained and certified values. Repair
+through the earliest cut publishes both disconnected tails without overwriting
+slot 1's earlier frozen tail; terminal capture after the last freeze
+round-trips byte-identically as version 6. Callback and expert playback match
+independent canonical state at every boundary and count all eight pre-input
+checksums plus the captured terminal checksum; slot-one and slot-two tail
+input/status rewrites stop at boundaries 3/4 and 5/6 with
+`input_digest`/`state_checksum`. The case is registered in
+`scripts/reference/ownership_probes.py` and mapped by the parity ledger's
+dropped replay/status `port_test_ids`; native/browser parity remains unclaimed.
+
 ## Remaining B2 requirements
 
 Issue 13 stays open for executed coverage and the explicit deferred gaps. The

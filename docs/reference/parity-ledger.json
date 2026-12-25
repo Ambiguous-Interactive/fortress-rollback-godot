@@ -1005,7 +1005,8 @@
         "res://tests/unit/test_replay_callbacks.gd::failure_kinds",
         "res://tests/unit/test_replay_terminal.gd::terminal_validation",
         "res://tests/unit/test_replay_validation.gd::paused_parity",
-        "res://tests/unit/test_replay_drop.gd::retained_freeze"
+        "res://tests/unit/test_replay_drop.gd::retained_freeze",
+        "res://tests/unit/test_replay_drop.gd::two_cut_drops"
       ],
       "rationale": "Pinned docs/replay.md:28-52,56-200,204-256,281-304 specifies recording confirmed inputs, playback/checksum validation, replay decode bounds and recover_confirmed_inputs finalization. Godot carries these obligations through FortressReplay/FortressReplayPlayer and the FRRP v4-v6 format in docs/integration.md, mapped to test_replay.gd::records_corrected_match, ::golden, ::rejects_malformed_files, ::status_integrity, test_replay_callbacks.gd::failure_kinds, test_replay_terminal.gd::terminal_validation, test_replay_validation.gd::paused_parity and test_replay_drop.gd::retained_freeze.",
       "review": {
@@ -8048,6 +8049,7 @@
             "res://tests/unit/test_peer_replay_capture.gd::capture_guards",
             "res://tests/unit/test_replay_drop.gd::retained_freeze",
             "res://tests/unit/test_replay_drop.gd::certified_freeze",
+            "res://tests/unit/test_replay_drop.gd::two_cut_drops",
             "res://tests/unit/test_peer_session.gd::max_width_record_replay"
           ],
           "rationale": "Pinned tests/sessions/replay_recording.rs (633 lines; SHA-256 c061fe1d4f0778bc2919fef44ae314bbcaf64ed2070c84847332bb3f9bbb9f2e) checks corrected replay playback, correction bursts without desync reports, recovery finalization of withheld frames, withheld-row non-invention and prediction-matching rows (tests at 165-561). Local replay cases pin corrected-row playback, changed-rule detection, checksum/boundary settlement, terminal/recovery capture, drop freeze/certified states and capture guards; scripts/oracle/replay_launch.py compares actual upstream and production Godot replay behavior. Broader remote/browser replay qualification remains deferred under #45. The max_width_record_replay case records a real corrected two-peer maximum-width session with withheld/reordered inputs and replays it through callback and expert playback.",
@@ -9239,7 +9241,8 @@
         "res://tests/unit/test_replay_callbacks.gd::failure_kinds",
         "res://tests/unit/test_replay_terminal.gd::terminal_validation",
         "res://tests/unit/test_replay_validation.gd::paused_parity",
-        "res://tests/unit/test_replay_drop.gd::retained_freeze"
+        "res://tests/unit/test_replay_drop.gd::retained_freeze",
+        "res://tests/unit/test_replay_drop.gd::two_cut_drops"
       ],
       "rationale": "Pinned wiki/Replay.md:28-52,56-121,123-204,206-258,284-307 mirrors docs/replay.md with wiki links and specifies recording/playback, validation and recover_confirmed_inputs finalization. Godot maps these obligations through FortressReplay/FortressReplayPlayer and FRRP v4-v6 in docs/integration.md to test_replay.gd::records_corrected_match, ::golden, ::rejects_malformed_files, ::status_integrity, test_replay_callbacks.gd::failure_kinds, test_replay_terminal.gd::terminal_validation, test_replay_validation.gd::paused_parity and test_replay_drop.gd::retained_freeze.",
       "review": {
