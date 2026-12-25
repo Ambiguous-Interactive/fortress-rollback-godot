@@ -96,12 +96,15 @@ class HotPathScorecardTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "checksum"):
             hot_path_scorecard.parse_report(json.dumps(report))
 
-    def test_boolean_or_nonpositive_checksum_fails_closed(self) -> None:
-        for value in (True, 0, -1, 1.5):
+    def test_invalid_checksum_fails_closed(self) -> None:
+        for value in (True, -1, 1.5):
             report = copy.deepcopy(_report())
             report["reports"][0]["steady"]["checksum"] = value
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "checksum"):
                 hot_path_scorecard.parse_report(json.dumps(report))
+        report = copy.deepcopy(_report())
+        report["reports"][0]["steady"]["checksum"] = 0
+        self.assertEqual(hot_path_scorecard.parse_report(json.dumps(report))["reports"][0]["steady"]["checksum"], 0)
 
     def test_unordered_percentiles_fail_closed(self) -> None:
         for entry in ("snapshot", "snapshot_read"):
