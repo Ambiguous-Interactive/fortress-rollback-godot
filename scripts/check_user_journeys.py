@@ -29,10 +29,12 @@ LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SKIP_LINK_PREFIXES = ("http://", "https://", "mailto:")
 URL_RE = re.compile(r"(?:https?|mailto):[^\s`]+")
 TARGET_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*):(?!=)", re.MULTILINE)
-# Common English words after "make" in prose are not command targets.
+# Common English words after "make" in unbackticked prose are not command
+# targets. Backticked commands are always validated against the Makefile.
 MAKE_PROSE_WORDS = frozenset({
     "a", "an", "the", "this", "that", "these", "those", "it", "them",
-    "sure", "sense",
+    "sure", "sense", "progress", "change", "changes", "room", "space",
+    "work", "use", "way", "ways", "both", "all", "one", "more", "less",
 })
 FENCE_RE = re.compile(r"^(`{3,}|~{3,})(.*)$")
 

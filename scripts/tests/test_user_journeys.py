@@ -136,13 +136,13 @@ class JourneyScorecardTest(unittest.TestCase):
             encoding="utf-8",
         )
         self._write(self._rows())
-        with (self.root / "docs" / "user-journeys.md").open("a", encoding="utf-8") as handle:
-            handle.write("\nSee [second](guide.md#guide-1) and [first](guide.md#guide).\n")
+        document = self.root / "docs" / "user-journeys.md"
+        base = document.read_text(encoding="utf-8")
+        document.write_text(base + "\nSee [second](guide.md#guide-1) and [first](guide.md#guide).\n", encoding="utf-8")
         self.assertEqual(check_user_journeys.check(self.root), [])
         for anchor in ("hidden", "fourhidden"):
             with self.subTest(anchor=anchor):
-                original = (self.root / "docs" / "user-journeys.md").read_text(encoding="utf-8")
-                (self.root / "docs" / "user-journeys.md").write_text(original + f"\nSee [bad](guide.md#{anchor}).\n", encoding="utf-8")
+                document.write_text(base + f"\nSee [bad](guide.md#{anchor}).\n", encoding="utf-8")
                 errors = check_user_journeys.check(self.root)
                 self.assertTrue(any("broken anchor" in error for error in errors), errors)
 
@@ -151,6 +151,11 @@ class JourneyScorecardTest(unittest.TestCase):
         rows[0] = (
             rows[0][0], rows[0][1], "make sure this works",
             "`tests/unit/example.gd`, https://example.invalid/tests/unit/missing.gd", rows[0][4],
+        )
+        self._write(rows)
+        self.assertEqual(check_user_journeys.check(self.root), [])
+        rows[0] = (
+            rows[0][0], rows[0][1], "make progress and make changes to make work", rows[0][3], rows[0][4],
         )
         self._write(rows)
         self.assertEqual(check_user_journeys.check(self.root), [])
