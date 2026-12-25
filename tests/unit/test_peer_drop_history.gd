@@ -27,6 +27,7 @@ func cases() -> PackedStringArray:
 			"conflicting_frozen_backfill",
 			"last_survivor_receipts",
 			"released_cut_refused",
+			"freeze_validation_edges",
 		]
 	)
 
@@ -40,6 +41,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_released_cut_refused(context, certified)
 	elif name == "pending_drop_holds_gossip_confirmation":
 		_pending_drop_holds_gossip_confirmation(context)
+	elif name == "freeze_validation_edges":
+		_freeze_validation_edges(context)
 	elif name in ["matching_frozen_backfill", "conflicting_frozen_backfill"]:
 		_frozen_backfill(context, name == "conflicting_frozen_backfill")
 	elif name in ["unequal_exposed_frontiers", "missing_actual_rows", "pending_repair_raised_cut"]:
@@ -203,6 +206,159 @@ func _frozen_backfill(context: RefCounted, conflict: bool) -> void:
 		var shared: int = mini(mesh.peers[0].status().confirmed_frame, mesh.peers[1].status().confirmed_frame) - 1
 		context.equal(shared > 8, true, "the matching control continues beyond the agreed cut")
 		context.equal(_state_at(mesh.games[0], shared), _state_at(mesh.games[1], shared), "the matching control preserves canonical survivor state")
+
+
+# Value: protects=public freeze validation and replay tail ownership; fails_when=a refusal mutates state, BUSY freezes, or a refreeze rewrites the replay tail;
+# why_new=session freeze edges had no focused assertions for invalid width, future cuts, BUSY or replay-tail preservation; seam=none
+func _freeze_validation_edges(context: RefCounted) -> void:
+	_freeze_validation_refusals(context)
+	_freeze_certified_replay(context)
+
+
+func _freeze_validation_refusals(context: RefCounted) -> void:
+	var config: Config = Config.new()
+	config.sync_test = false
+	config.check_distance = 0
+	config.local_players = PackedInt32Array([0])
+	config.input_width = 2
+	config.neutral_input = PackedByteArray([0, 0])
+	config.max_prediction_frames = 4
+	config.queue_capacity = 8
+	config.max_snapshot_bytes = 8
+	config.replay_max_frames = 0
+	config.storage_budget_bytes = 65536
+	var session: Session = Session.new()
+	context.equal(session.configure(config), Types.Code.OK, "configure the freeze refusal session")
+	_advance_freeze_pair(context, session, 0, PackedByteArray([1, 1]), "refusal advance")
+	context.equal(session.submit_local_input(0, 1, PackedByteArray([21, 31])).code, Types.Code.OK, "stage the second local sample")
+	var predicted: Types.Result = session.begin_advance()
+	_complete_freeze_batch(context, session, predicted, "predicted advance")
+	context.equal(session.receive_input(1, 1, PackedByteArray([9, 9])).code, Types.Code.OK, "late remote input creates a pending correction")
+	context.equal(session.status().pending_rollback_frame, 1, "the refusal fixture holds a pending correction")
+	context.equal(session.status().confirmed_frame, 1, "the refusal fixture exposes frame one")
+
+	for player: int in [-1, 0, 2]:
+		var player_label: String = "player %d" % player
+		_expect_freeze_refused(context, session, session.validate_player_freeze(player, 1), Types.Code.INVALID_PLAYER, player_label + " validate_player_freeze")
+		_expect_freeze_refused(
+			context,
+			session,
+			session.freeze_player_with_value(player, 1, PackedByteArray([5, 5])),
+			Types.Code.INVALID_PLAYER,
+			player_label + " freeze_player_with_value",
+		)
+
+	var wrong_widths: Array[PackedByteArray] = [PackedByteArray(), PackedByteArray([1]), PackedByteArray([1, 2, 3])]
+	for bytes: PackedByteArray in wrong_widths:
+		var width_label: String = "width %d" % bytes.size()
+		_expect_freeze_refused(context, session, session.freeze_player_with_value(1, 1, bytes), Types.Code.INPUT_WIDTH, width_label + " certified freeze")
+
+	context.equal(session.validate_player_freeze(1, 2), Types.Code.OK, "future cut preflight defers receipt history to the queue")
+	_expect_freeze_refused(
+		context,
+		session,
+		session.freeze_player_with_value(1, 2, PackedByteArray([5, 5])),
+		Types.Code.HISTORY_UNAVAILABLE,
+		"future unreceived cut certified freeze",
+	)
+	_expect_freeze_refused(context, session, session.validate_player_freeze(1, 0), Types.Code.INVALID_FRAME, "below confirmed floor preflight")
+	_expect_freeze_refused(context, session, session.freeze_player_with_value(1, 0, PackedByteArray([5, 5])), Types.Code.INVALID_FRAME, "below confirmed floor certified freeze")
+	for frame: int in [-1, Queue.FRAME_MAX + 1]:
+		var frame_label: String = "frame %d" % frame
+		_expect_freeze_refused(context, session, session.validate_player_freeze(1, frame), Types.Code.INVALID_FRAME, frame_label + " preflight")
+		_expect_freeze_refused(context, session, session.freeze_player_with_value(1, frame, PackedByteArray([5, 5])), Types.Code.INVALID_FRAME, frame_label + " certified freeze")
+
+	var opened: Types.Result = session.begin_recovery()
+	context.equal(opened.code, Types.Code.READY, "open the active recovery request")
+	context.equal(session.validate_player_freeze(1, 1), Types.Code.BUSY, "active request makes freeze preflight BUSY")
+	context.equal(session.freeze_player_with_value(1, 1, PackedByteArray([5, 5])), Types.Code.BUSY, "active request makes certified freeze BUSY")
+	context.equal(session.frozen_frame(1), -1, "BUSY certified freeze leaves the slot unfrozen")
+	context.equal(session.status().pending_rollback_frame, 1, "BUSY certified freeze preserves the pending rollback")
+	context.equal(session.retained_input_range(1), PackedInt64Array([0, 1]), "BUSY certified freeze preserves the retained interval")
+	context.bytes_equal(session.retained_input(1, 0), PackedByteArray([1, 1]), 0, "BUSY certified freeze preserves row zero")
+	context.bytes_equal(session.retained_input(1, 1), PackedByteArray([9, 9]), 1, "BUSY certified freeze preserves row one")
+	_complete_freeze_batch(context, session, opened, "recovery")
+	context.equal(session.status().pending_rollback_frame, -1, "completed recovery clears the pending correction")
+	context.equal(session.freeze_player_with_value(1, 1, PackedByteArray([5, 5])), Types.Code.OK, "BUSY refusal leaves a later certified freeze accepted")
+	context.equal(session.frozen_frame(1), 1, "later freeze records the certified cut")
+
+
+func _expect_freeze_refused(context: RefCounted, session: Session, code: int, expected: int, label: String) -> void:
+	context.equal(code, expected, label + " refusal code")
+	context.equal(session.frozen_frame(1), -1, label + " leaves the slot unfrozen")
+	context.equal(session.status().pending_rollback_frame, 1, label + " preserves the pending rollback")
+	context.equal(session.retained_input_range(1), PackedInt64Array([0, 1]), label + " preserves the retained interval")
+	context.bytes_equal(session.retained_input(1, 0), PackedByteArray([1, 1]), 0, label + " preserves row zero")
+	context.bytes_equal(session.retained_input(1, 1), PackedByteArray([9, 9]), 1, label + " preserves row one")
+
+
+func _freeze_certified_replay(context: RefCounted) -> void:
+	var config: Config = Config.new()
+	config.sync_test = false
+	config.check_distance = 0
+	config.local_players = PackedInt32Array([0])
+	config.input_width = 2
+	config.neutral_input = PackedByteArray([0, 0])
+	config.max_prediction_frames = 4
+	config.queue_capacity = 8
+	config.max_snapshot_bytes = 8
+	config.replay_max_frames = 8
+	config.storage_budget_bytes = 1048576
+	var session: Session = Session.new()
+	context.equal(session.configure(config), Types.Code.OK, "configure the certified replay session")
+	context.equal(session.set_confirmation_limit(-1).code, Types.Code.OK, "enable mesh confirmation for the replay session")
+	for frame: int in range(4):
+		_advance_freeze_pair(context, session, frame, PackedByteArray([frame + 1, frame + 1]), "replay advance %d" % frame)
+		if frame == 1:
+			context.equal(session.set_confirmation_limit(1).code, Types.Code.OK, "hold public confirmation at the cut")
+	var certified: PackedByteArray = PackedByteArray([42, 42])
+	context.equal(session.freeze_player_with_value(1, 1, certified), Types.Code.OK, "certified freeze installs the first cut value")
+	context.equal(session.frozen_frame(1), 1, "certified freeze records the agreed cut")
+	context.equal(session.status().pending_rollback_frame, 2, "certified freeze requires tail repair")
+	context.equal(session.set_confirmation_limit(3).code, Types.Code.OK, "survivors agree the final confirmation frontier")
+	context.equal(session.replay().frame_count(), 2, "unrepaired replay tail stays behind the cut")
+	context.equal(session.freeze_player_with_value(1, 2, PackedByteArray([99, 99])), Types.Code.OK, "idempotent certified freeze accepts another frame and value")
+	context.equal(session.frozen_frame(1), 1, "idempotent certified freeze preserves the first cut")
+	context.equal(session.status().pending_rollback_frame, 2, "idempotent certified freeze preserves the pending repair")
+	var opened: Types.Result = session.begin_recovery()
+	_complete_freeze_batch(context, session, opened, "certified replay recovery")
+	context.equal(session.status().pending_rollback_frame, -1, "recovery clears the certified freeze repair")
+	context.equal(session.status().current_frame, 4, "recovery preserves the simulated prefix")
+	context.equal(session.frozen_frame(1), 1, "recovery preserves the frozen cut")
+	var recording: RefCounted = session.replay()
+	context.equal(recording.frame_count(), 4, "recovery publishes the repaired replay tail")
+	for frame: int in range(4):
+		var row: Types.FrameInputs = recording.inputs(frame)
+		context.equal(row != null, true, "repaired replay row exists")
+		if row == null:
+			continue
+		var expected: PackedByteArray = PackedByteArray([frame + 1, frame + 1]) if frame <= 1 else certified
+		context.bytes_equal(row.read(1).bytes, expected, frame, "replay row keeps original cut bytes and the first certified tail")
+		context.equal(row.read(1).status, Queue.Status.CONFIRMED if frame <= 1 else Queue.Status.DISCONNECTED, "replay row reports the certified disconnect boundary")
+
+
+func _advance_freeze_pair(context: RefCounted, session: Session, frame: int, remote: PackedByteArray, label: String) -> void:
+	context.equal(session.receive_input(1, frame, remote).code, Types.Code.OK, label + " receives remote input")
+	context.equal(session.submit_local_input(0, frame, PackedByteArray([20 + frame, 30 + frame])).code, Types.Code.OK, label + " submits local input")
+	var opened: Types.Result = session.begin_advance()
+	_complete_freeze_batch(context, session, opened, label)
+
+
+func _complete_freeze_batch(context: RefCounted, session: Session, opened: Types.Result, label: String) -> void:
+	context.equal(opened.code, Types.Code.READY, label + " opens the batch")
+	if opened.code != Types.Code.READY:
+		return
+	var request: RefCounted = opened.batch.next_request()
+	while request != null:
+		var checksum: PackedByteArray = PackedByteArray()
+		if request.kind == Types.Kind.SAVE:
+			request.writer.write_bytes(PackedByteArray([request.frame]))
+			checksum.resize(16)
+		elif request.kind == Types.Kind.LOAD:
+			var read: RefCounted = request.reader.read_bytes(1)
+			context.equal(read.code, request.reader.Code.OK, label + " reads the saved snapshot")
+		context.equal(session.complete_request(request.batch_id, request.request_id, true, checksum).code, Types.Code.OK, label + " completes the request")
+		request = opened.batch.next_request()
 
 
 func _rejected_freeze(context: RefCounted, certified: bool) -> void:

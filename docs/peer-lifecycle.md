@@ -403,6 +403,21 @@ and their rollback floor separately, alongside exact retained actual intervals.
 The raised cut must cover every frontier and retain every needed row; otherwise
 the match ends instead of rewriting a survivor's confirmed history.
 
+The `freeze_validation_edges` case in `test_peer_drop_history.gd` pins the
+public `Session.freeze_player_with_value` and `validate_player_freeze` edges.
+Local or out-of-range players return `INVALID_PLAYER`; wrong widths return
+`INPUT_WIDTH`; a future unreceived cut returns
+`HISTORY_UNAVAILABLE`; cuts below `confirmed_freeze_floor` and invalid frames
+return `INVALID_FRAME`. Every refusal keeps `frozen_frame` at -1, the pending
+rollback and retained inputs intact. An active recovery batch returns `BUSY`
+without freezing. After a certified freeze, an idempotent second call with
+another frame and value returns `OK` and preserves the first cut and value;
+recovery rewrites the replay tail to that first value with confirmed rows
+through the cut and disconnected rows after it. On Godot 4.3 and 4.7.2 at seed
+1701 the case passes 180 assertions per repeat in two fresh processes per
+invocation. Three targeted production mutants (removed width check, removed
+frozen-slot guard, wrong history error mapping) each failed a named assertion.
+
 The Godot tier backfills missing actual ranges when one survivor retains the
 whole required interval for every target. Missing donor history, capacity failure,
 conflicting overlap or expiry ends the match without a local-frontier fallback.

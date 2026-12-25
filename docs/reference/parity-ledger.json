@@ -1005,7 +1005,8 @@
         "res://tests/unit/test_replay_callbacks.gd::failure_kinds",
         "res://tests/unit/test_replay_terminal.gd::terminal_validation",
         "res://tests/unit/test_replay_validation.gd::paused_parity",
-        "res://tests/unit/test_replay_drop.gd::retained_freeze"
+        "res://tests/unit/test_replay_drop.gd::retained_freeze",
+        "res://tests/unit/test_replay_drop.gd::two_cut_drops"
       ],
       "rationale": "Pinned docs/replay.md:28-52,56-200,204-256,281-304 specifies recording confirmed inputs, playback/checksum validation, replay decode bounds and recover_confirmed_inputs finalization. Godot carries these obligations through FortressReplay/FortressReplayPlayer and the FRRP v4-v6 format in docs/integration.md, mapped to test_replay.gd::records_corrected_match, ::golden, ::rejects_malformed_files, ::status_integrity, test_replay_callbacks.gd::failure_kinds, test_replay_terminal.gd::terminal_validation, test_replay_validation.gd::paused_parity and test_replay_drop.gd::retained_freeze.",
       "review": {
@@ -2023,15 +2024,27 @@
       "status": "intentional-divergence"
     },
     "fortress:specs/tla/ChecksumBasis_BasisBlind.cfg": {
-      "applicability": "deferred",
-      "port_test_ids": [],
-      "rationale": "An archived negative control must violate NoPermanentFalseNegative. The source basis token differs from the Godot basis layout. A comparable false-negative control stays an open port obligation.",
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_lifecycle.gd::healthy_exchange",
+        "res://tests/unit/test_peer_lifecycle.gd::real_desync",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_conflict",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_future",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_invalid",
+        "res://tests/unit/test_peer_lifecycle.gd::stale_checksum",
+        "res://tests/unit/test_peer_lifecycle.gd::checksum_capacity",
+        "res://tests/unit/test_peer_lifecycle.gd::minimum_mesh_checksums",
+        "res://tests/unit/test_input_endpoint.gd::checksum_report_retention",
+        "scripts/oracle/test_formal_controls.py::RegistryTests.test_every_documented_control_is_executed_with_its_documented_property",
+        "scripts/oracle/test_formal_controls.py::OutcomeTests.test_registered_counterexample_is_required_verbatim"
+      ],
+      "rationale": "formal_controls.py executes the pinned ChecksumBasis_BasisBlind.cfg against ChecksumBasis.tla as a registered negative control; TLC reproduced the exact NoPermanentFalseNegative invariant counterexample (exit 12) while the positive companion ChecksumBasis.cfg exhausted 689,917 generated / 57,493 distinct states with zero queued. The Godot FRGP v3 checksum report deliberately has no basis-token accumulator or wire field (peer_checksums.gd; protocol_types.gd); FortressPeerChecksums retains bounded per-peer 16-byte reports by frame and terminates on invalid, future, conflicting, capacity or mismatching reports, pinned by the listed lifecycle and endpoint cases. Basis-aware folding is intentionally absent, so the source token lattice and basis-blind control are upstream verification evidence only.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
-        "reviewer": "Codex",
+        "reviewer": "OpenCode",
         "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
       },
-      "status": "deferred"
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/ChecksumBasis_Witness.cfg": {
       "applicability": "divergent",
@@ -2173,15 +2186,25 @@
       "status": "intentional-divergence"
     },
     "fortress:specs/tla/CoordinatedPeerDrop_ImmediateMin.cfg": {
-      "applicability": "deferred",
-      "port_test_ids": [],
-      "rationale": "An archived negative control must violate ConfirmedHistoryImmutable when the cut is chosen from the immediate minimum receipt. Bind the corresponding Godot cut-selection sensitivity separately.",
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop_survivors.gd::agreed_frame",
+        "res://tests/unit/test_peer_drop_survivors.gd::one_history",
+        "res://tests/unit/test_peer_drop_history.gd::pending_repair_raised_cut",
+        "res://tests/unit/test_peer_drop_history.gd::unequal_exposed_frontiers",
+        "res://tests/unit/test_peer_drop_barrier.gd::conflicting_certificate",
+        "res://tests/unit/test_peer_drop_commit.gd::drained_commit_pins_the_frontier",
+        "res://tests/unit/test_peer_drop_commit.gd::refused_checksum_pins_the_frontier",
+        "scripts/oracle/test_formal_controls.py::RegistryTests.test_every_documented_control_is_executed_with_its_documented_property",
+        "scripts/oracle/test_formal_controls.py::OutcomeTests.test_registered_counterexample_is_required_verbatim"
+      ],
+      "rationale": "formal_controls.py executes the pinned CoordinatedPeerDrop_ImmediateMin.cfg against CoordinatedPeerDrop.tla as a registered negative control; TLC reproduced the exact ConfirmedHistoryImmutable invariant counterexample (exit 12) while the positive companion CoordinatedPeerDrop.cfg exhausted 4,848 generated / 1,896 distinct states with zero queued. The Godot barrier does not select a cut from the immediate minimum receipt: it requires an all-survivor certificate, an authorized coordinator and certifying retained history, raises the cut from certified receipts and commits irreversibly (peer_drop_barrier.gd; docs/peer-lifecycle.md). The listed survivor, history, barrier and commit cases pin agreed cut, retained history, receipt-raised cut, conflict refusal and committed-frontier behavior; the minimum-receipt control remains upstream verification evidence only.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
-        "reviewer": "Codex",
+        "reviewer": "OpenCode",
         "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
       },
-      "status": "deferred"
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/CoordinatedReadyDigest.cfg": {
       "applicability": "divergent",
@@ -2214,15 +2237,22 @@
       "status": "intentional-divergence"
     },
     "fortress:specs/tla/CoordinatedReadyDigest_ProvisionalCounts.cfg": {
-      "applicability": "deferred",
-      "port_test_ids": [],
-      "rationale": "An archived negative control must violate LockedDigestAuthorized when counting a provisional digest. The supported Godot Ready/certificate correspondence still needs explicit mapping.",
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_peer_drop_barrier.gd::conflicting_certificate",
+        "res://tests/unit/test_peer_drop_barrier.gd::unreported_window_certificate_is_refused",
+        "res://tests/unit/test_peer_drop_commit.gd::contradictory_ready_digest",
+        "res://tests/unit/test_peer_drop_commit.gd::contradictory_ready_cut",
+        "scripts/oracle/test_formal_controls.py::RegistryTests.test_every_documented_control_is_executed_with_its_documented_property",
+        "scripts/oracle/test_formal_controls.py::OutcomeTests.test_registered_counterexample_is_required_verbatim"
+      ],
+      "rationale": "formal_controls.py executes the pinned CoordinatedReadyDigest_ProvisionalCounts.cfg against CoordinatedReadyDigest.tla as a registered negative control; TLC reproduced the exact LockedDigestAuthorized invariant counterexample (exit 12) while the positive companion CoordinatedReadyDigest.cfg exhausted 890,032 generated / 120,516 distinct states with zero queued. The Godot barrier has no provisional Ready typestate: it requires a prior inventory answer, verifies retained history and rejects conflicting or unauthorized READY/COMMIT bodies (peer_drop_barrier.gd). The listed barrier and commit cases pin unreported-window refusal, conflicting-certificate refusal and contradictory Ready cut/digest refusal; the provisional-counts optimization is intentionally absent, a stricter local divergence.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
-        "reviewer": "Codex",
+        "reviewer": "OpenCode",
         "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
       },
-      "status": "deferred"
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/CoordinatedReadyDigest_ProvisionalCountsSafety.cfg": {
       "applicability": "divergent",
@@ -2710,7 +2740,8 @@
         "res://tests/unit/test_peer_drop_survivors.gd::agreed_frame",
         "res://tests/unit/test_peer_drop_history.gd::unequal_exposed_frontiers",
         "res://tests/unit/test_input_queue.gd::frozen_delay",
-        "res://tests/unit/test_input_queue.gd::released_freeze_cut"
+        "res://tests/unit/test_input_queue.gd::released_freeze_cut",
+        "res://tests/unit/test_input_queue.gd::certified_freeze"
       ],
       "rationale": "Positive FreezeConvergence configuration checks survivors converging a dropped slot down to a global-min frame. Godot converges earlier: the coordinated barrier waits for a certified all-survivor cut before freezing and InputQueue.freeze_at/freeze_with_value require retained or certified history (peer_drop_barrier.gd; test_peer_drop_survivors.gd; test_input_queue.gd). The stronger barrier/pre-freeze requirement is the reviewed local divergence; the stalled-freeze convergence path is not claimed.",
       "review": {
@@ -2726,8 +2757,10 @@
         "res://tests/unit/test_peer_drop_survivors.gd::agreed_frame",
         "res://tests/unit/test_peer_drop_survivors.gd::one_history",
         "res://tests/unit/test_peer_drop_history.gd::pending_repair_raised_cut",
+        "res://tests/unit/test_peer_drop_history.gd::freeze_validation_edges",
         "res://tests/unit/test_input_queue.gd::frozen_delay",
-        "res://tests/unit/test_input_queue.gd::released_freeze_cut"
+        "res://tests/unit/test_input_queue.gd::released_freeze_cut",
+        "res://tests/unit/test_input_queue.gd::certified_freeze"
       ],
       "rationale": "Pinned FreezeConvergence model lets survivors freeze at different local frames and re-roll down a gossip minimum. The Godot peer instead commits one certified all-survivor cut and installs the agreed/certified frozen value (peer_drop_barrier.gd; peer_drop_history.gd; test_peer_drop_survivors.gd::one_history), while freeze_at requires an exact retained cut and freeze_with_value requires a received certified cut (test_input_queue.gd). This is a stricter intentional divergence; the source staggered-convergence path is not exercised.",
       "review": {
@@ -2740,7 +2773,7 @@
     "fortress:specs/tla/InputQueue.cfg": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "The positive bounded queue configuration checks SafetyInvariant. The runtime projection must explicitly account for the freeze and model-only states outside currently mapped queue behavior.",
+      "rationale": "The positive bounded queue configuration checks SafetyInvariant. formal_controls.py executes InputQueue.cfg against InputQueue.tla as a registered direct positive model: TLC exited 0 with 1,067,942 generated states, 56,540 distinct states and zero queued. The runtime projection must still explicitly account for the freeze and model-only states outside currently mapped queue behavior.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
         "reviewer": "Codex",
@@ -2751,7 +2784,7 @@
     "fortress:specs/tla/InputQueue.tla": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "The model covers bounded slots, prediction, reclaim and frozen values. The existing queue projection is narrower than the file and still needs release receipt binding.",
+      "rationale": "The model covers bounded slots, prediction, reclaim and frozen values. formal_controls.py executes InputQueue.cfg against InputQueue.tla directly (1,067,942 generated states, 56,540 distinct states, zero queued, exit 0), but the existing queue projection is narrower than the file and still needs release receipt binding.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
         "reviewer": "Codex",
@@ -2885,7 +2918,7 @@
     "fortress:specs/tla/Rollback.cfg": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "The positive bounded rollback configuration checks SafetyInvariant. The runtime projection and unsupported commands require a reviewed correspondence before whole-family coverage.",
+      "rationale": "The positive bounded rollback configuration checks SafetyInvariant. formal_controls.py executes Rollback.cfg against Rollback.tla as a registered direct positive model: TLC exited 0 with 29,226,602 generated states, 1,796,835 distinct states and zero queued. The runtime projection and unsupported commands still require a reviewed correspondence before whole-family coverage.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
         "reviewer": "Codex",
@@ -2896,7 +2929,7 @@
     "fortress:specs/tla/Rollback.tla": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "The model covers saved state availability, ordered rewind and bounded prediction. The existing rollback projection is narrower than the file and still needs release receipt binding.",
+      "rationale": "The model covers saved state availability, ordered rewind and bounded prediction. formal_controls.py executes Rollback.cfg against Rollback.tla directly (29,226,602 generated states, 1,796,835 distinct states, zero queued, exit 0), but the existing rollback projection is narrower than the file and still needs release receipt binding.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
         "reviewer": "Codex",
@@ -3090,20 +3123,31 @@
       "status": "intentional-divergence"
     },
     "fortress:specs/tla/SyncHandshakeV1_HandlersDisabled.cfg": {
-      "applicability": "deferred",
-      "port_test_ids": [],
-      "rationale": "An archived negative control must produce the EventuallyBothSynced temporal counterexample under fair delivery. Preserve it independently from a passing matching trace.",
+      "applicability": "divergent",
+      "port_test_ids": [
+        "res://tests/unit/test_handshake.gd::roundtrips",
+        "res://tests/unit/test_handshake.gd::echoes",
+        "res://tests/unit/test_handshake.gd::trace_schema",
+        "res://tests/unit/test_handshake.gd::mismatch",
+        "res://tests/unit/test_handshake.gd::timers",
+        "res://tests/unit/test_peer_session.gd::request_mismatch",
+        "res://tests/unit/test_peer_session.gd::reply_mismatch",
+        "res://tests/unit/test_peer_session.gd::handshake_fair_delivery",
+        "scripts/oracle/test_formal_controls.py::RegistryTests.test_every_documented_control_is_executed_with_its_documented_property",
+        "scripts/oracle/test_formal_controls.py::OutcomeTests.test_registered_counterexample_is_required_verbatim"
+      ],
+      "rationale": "formal_controls.py executes the pinned SyncHandshakeV1_HandlersDisabled.cfg against SyncHandshakeV1.tla as a registered negative control; TLC reproduced the exact EventuallyBothSynced temporal counterexample (exit 13) while the positive companion SyncHandshakeV1Fair.cfg exhausted 129,028 generated / 46,224 distinct states with zero queued. The Godot handshake implements handlers rather than disabling them: the bounded projection pins matching, sticky mismatch and timeout transitions plus duplicate-reply and event-counter rejection, and test_peer_session.gd::handshake_fair_delivery adds a bounded fair-delivery retry/loss witness with oriented sticky mismatch. The disabled-handler control is upstream verification evidence only; a fair-liveness refinement and release coverage remain deferred.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#formal-and-allocation-applicability",
-        "reviewer": "Codex",
+        "reviewer": "OpenCode",
         "revision": "25e8020d1a5fd40c4f16b37f97b5ec5329a8566d"
       },
-      "status": "deferred"
+      "status": "intentional-divergence"
     },
     "fortress:specs/tla/TimeSync.cfg": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "The bounded configuration checks two isolated peer windows of length two up to frame three and advantages of magnitude at most one. It leaves convergence disabled. The Godot witness exercises selected window cases independently.",
+      "rationale": "The bounded configuration checks two isolated peer windows of length two up to frame three and advantages of magnitude at most one. It leaves convergence disabled. formal_controls.py executes TimeSync.cfg against TimeSync.tla as a registered direct positive model: TLC exited 0 with 7,978,177 generated states, 104,976 distinct states and zero queued. The Godot witness still exercises selected window cases independently, and the signed truncation limit on TimeSync.tla remains.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#scoped-pacing-and-network-statistics-audit",
         "reviewer": "Codex",
@@ -3114,7 +3158,7 @@
     "fortress:specs/tla/TimeSync.tla": {
       "applicability": "deferred",
       "port_test_ids": [],
-      "rationale": "Window shape, bounded averages and repeatability apply to Godot. TLC integer division floors negative fractions, while the pinned runtime and Godot truncate toward zero. The source model is not an exact signed runtime projection.",
+      "rationale": "Window shape, bounded averages and repeatability apply to Godot. formal_controls.py executes TimeSync.cfg against TimeSync.tla as a direct positive model: TLC exited 0 with 7,978,177 generated states, 104,976 distinct states and zero queued. TLC integer division floors negative fractions, while the pinned runtime and Godot truncate toward zero, so the source model is not an exact signed runtime projection and the family stays deferred.",
       "review": {
         "evidence": "docs/reference/INVENTORY.md#scoped-pacing-and-network-statistics-audit",
         "reviewer": "Codex",
@@ -7954,6 +7998,7 @@
             "res://tests/unit/test_peer_drop_history.gd::missing_actual_rows",
             "res://tests/unit/test_peer_drop_history.gd::pending_repair_raised_cut",
             "res://tests/unit/test_peer_drop_history.gd::last_survivor_receipts",
+            "res://tests/unit/test_peer_drop_history.gd::freeze_validation_edges",
             "res://tests/unit/test_peer_drop_survivors.gd::agreed_frame",
             "res://tests/unit/test_peer_drop_survivors.gd::one_history",
             "res://tests/unit/test_driver_drop_parity.gd::confirmed_departure",
@@ -8008,7 +8053,9 @@
             "res://tests/unit/test_peer_replay_capture.gd::capture_guards",
             "res://tests/unit/test_replay_drop.gd::retained_freeze",
             "res://tests/unit/test_replay_drop.gd::certified_freeze",
-            "res://tests/unit/test_peer_session.gd::max_width_record_replay"
+            "res://tests/unit/test_replay_drop.gd::two_cut_drops",
+            "res://tests/unit/test_peer_session.gd::max_width_record_replay",
+            "res://tests/unit/test_peer_drop_history.gd::freeze_validation_edges"
           ],
           "rationale": "Pinned tests/sessions/replay_recording.rs (633 lines; SHA-256 c061fe1d4f0778bc2919fef44ae314bbcaf64ed2070c84847332bb3f9bbb9f2e) checks corrected replay playback, correction bursts without desync reports, recovery finalization of withheld frames, withheld-row non-invention and prediction-matching rows (tests at 165-561). Local replay cases pin corrected-row playback, changed-rule detection, checksum/boundary settlement, terminal/recovery capture, drop freeze/certified states and capture guards; scripts/oracle/replay_launch.py compares actual upstream and production Godot replay behavior. Broader remote/browser replay qualification remains deferred under #45. The max_width_record_replay case records a real corrected two-peer maximum-width session with withheld/reordered inputs and replays it through callback and expert playback.",
           "review": {
@@ -9199,7 +9246,8 @@
         "res://tests/unit/test_replay_callbacks.gd::failure_kinds",
         "res://tests/unit/test_replay_terminal.gd::terminal_validation",
         "res://tests/unit/test_replay_validation.gd::paused_parity",
-        "res://tests/unit/test_replay_drop.gd::retained_freeze"
+        "res://tests/unit/test_replay_drop.gd::retained_freeze",
+        "res://tests/unit/test_replay_drop.gd::two_cut_drops"
       ],
       "rationale": "Pinned wiki/Replay.md:28-52,56-121,123-204,206-258,284-307 mirrors docs/replay.md with wiki links and specifies recording/playback, validation and recover_confirmed_inputs finalization. Godot maps these obligations through FortressReplay/FortressReplayPlayer and FRRP v4-v6 in docs/integration.md to test_replay.gd::records_corrected_match, ::golden, ::rejects_malformed_files, ::status_integrity, test_replay_callbacks.gd::failure_kinds, test_replay_terminal.gd::terminal_validation, test_replay_validation.gd::paused_parity and test_replay_drop.gd::retained_freeze.",
       "review": {

@@ -131,10 +131,22 @@ Native/browser gameplay replay evidence remains in the
 The ownership witness also runs `test_replay_drop.gd` on both pinned native
 engines and their exported Chromium builds. It records changing inputs, freezes
 a departed slot below a receipt-staged tail, repairs predicted or actual rows,
-then serializes and decodes the finalized version-5 recording. Callback and
-expert playback must match every original status-sensitive canonical boundary;
-the complete native and browser records must be identical. A failed repair
-must keep its uncorrected tail private.
+then serializes and decodes the finalized version-5 or captured version-6
+recording. Callback and expert playback must match every original
+status-sensitive canonical boundary; the complete native and browser records
+must be identical. A failed repair must keep its uncorrected tail private.
+
+`two_cut_drops` (258 assertions per repeat) records a three-player session:
+local slot 0 stays confirmed while remote slots 1 and 2 freeze at certified
+cuts 2 and 4 with distinct retained and certified values. Repair through the
+earliest cut must publish both disconnected tails without overwriting slot 1's
+earlier frozen tail. Terminal capture after the last freeze must round-trip
+byte-identically as version 6, and callback plus expert playback must match
+independent canonical state at every boundary while validating every pre-input
+and terminal checksum. Tail input rewrites without a rebuilt digest must stop
+with `input_digest` at boundaries 3 and 5; status rewrites with rebuilt digests
+must stop with `state_checksum` at boundaries 4 and 6. Slot 1's corruption must
+fail before slot 2's tail begins.
 
 These cases qualify Godot playback of finalized disconnected statuses. They do
 not establish upstream status-sensitive recording parity. The ownership runner

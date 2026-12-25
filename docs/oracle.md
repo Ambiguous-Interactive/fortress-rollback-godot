@@ -383,11 +383,13 @@ companion proves the jar reached a complete state graph instead of dying during
 analysis. A companion that reaches no states at all (an unsatisfiable `Init`
 prints a normal clean completion over zero states) is rejected as vacuous rather
 than counted as exhausted. The launcher requires the registered property to be
-the run's only violation line, at column zero, with its own TLC exit code (12 for
-an invariant, 13 for a temporal property), and no parse, analysis, clean-completion,
-tool-failure or timeout line. A requirement that merely has to appear somewhere
-would let a second, unrelated failure — or the expected text quoted inside
-another case's counterexample dump — satisfy it. Every registered module,
+the run's only column-zero violation, with its own TLC exit code (12 for an
+invariant, 13 for a temporal property), and no parse, analysis,
+clean-completion, tool-failure or timeout line. Any other column-zero `Error:`
+line fails closed except TLC's counterexample banner. A requirement that merely
+has to appear somewhere would let
+a second, unrelated failure — or the expected text quoted inside another
+case's counterexample dump — satisfy it. Every registered module,
 configuration and positive model must also match the reviewed digest in
 `docs/reference/parity-ledger.json#inventory.files`; a neutralized `FIX_MODE`
 that still fails its property would otherwise pass. That binding catches an
@@ -398,17 +400,31 @@ gate rather than passing silently. The
 pinned `specs/tla` tree is copied to scratch first, so TLC's `_TTrace_`
 exploration artefacts never touch the verified upstream sources.
 
-The launcher also verifies the registered positive fair-delivery model
-`SyncHandshakeV1Mismatch.cfg` against `SyncHandshakeV1.tla` in its own output
-and metadir directory. It must exit 0 with a clean completion, no violation,
-zero queued states and a non-empty state graph; parse, tool, timeout, violation
-and zero-state outcomes fail closed. The verified run generated 8,508 states
-with 4,320 distinct states and zero queued states. The receipt records the
-model's `verified` verdict, exit code, distinct state count and config, module
-and transcript digests under `positive_models`. Deterministic tests in
+The launcher also verifies four registered positive models, each against its
+own pinned module in its own output directory and metadir:
+
+| Positive model | Module | Bounds and checks | Verified TLC result |
+| --- | --- | --- | --- |
+| `SyncHandshakeV1Mismatch.cfg` | `SyncHandshakeV1.tla` | Fair delivery, two peers, mismatching config, max network 2. | Exit 0; 8,508 generated, 4,320 distinct, zero queued. |
+| `TimeSync.cfg` | `TimeSync.tla` | Two isolated peer windows, window 2, max frame 3, advantage -1 to 1; convergence property disabled. | Exit 0; 7,978,177 generated, 104,976 distinct, zero queued. |
+| `InputQueue.cfg` | `InputQueue.tla` | Queue length 3, max frame 4; `SafetyInvariant`. | Exit 0; 1,067,942 generated, 56,540 distinct, zero queued. |
+| `Rollback.cfg` | `Rollback.tla` | Max prediction 1, max frame 3, two players; `SafetyInvariant`; liveness disabled. | Exit 0; 29,226,602 generated, 1,796,835 distinct, zero queued. |
+
+Every positive model must exit 0 with a clean completion, no column-zero
+`Error:` line, zero queued states and a non-empty distinct state graph; parse,
+tool, timeout, violation, unclassified error, nonzero-exit and zero-state
+outcomes fail closed. Early-stop negative-control state counts vary with TLC
+worker order and are not fixed expectations. Each model binds
+its reviewed config and module digests from
+`docs/reference/parity-ledger.json#inventory.files` and follows the same
+metadir and fail-closed outcome rules as the controls and their companions. The
+receipt records each model's `verified`
+verdict, exit code, distinct state count and config, module and transcript
+digests under `positive_models`. Deterministic tests in
 `scripts/oracle/test_formal_controls.py` pin the registration, reviewed digest
-binding, unique metadir, missing or mutated input refusal before TLC starts, and
-the fail-closed outcomes without invoking Java.
+binding, unique output directories and metadirs, missing or mutated input
+refusal before TLC starts for every model, and the fail-closed outcomes without
+invoking Java.
 
 The check runs in the Nightly model job on both pins, like the other pinned
 model checks. It is not part of `make test-oracle`: that tier is the fast,

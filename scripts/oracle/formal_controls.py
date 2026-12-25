@@ -9,9 +9,8 @@ TLC jar and fails unless TLC reports exactly the registered counterexample.
 
 A control cannot pass by crashing: every entry also model-checks its positive
 companion to the complete state graph, so a parse error, wrong jar or exhausted
-heap fails every case instead of masquerading as a rejection. The registered
-positive fair-delivery mismatch model is checked separately for a clean
-complete non-empty graph.
+heap fails every case instead of masquerading as a rejection. Separate
+registered positive models must also complete a clean, non-empty state graph.
 """
 import json
 from pathlib import Path
@@ -44,11 +43,15 @@ CONTROLS = (
      'positive': 'CoordinatedReadyDigest.cfg'},
 )
 
-# Positive fair-delivery models that must verify without a counterexample. A
-# clean, non-empty, fully exhausted state graph proves the configuration's
-# temporal property rather than only replaying a bounded trace.
+# Positive models that must verify without a counterexample. A clean, non-empty,
+# fully exhausted state graph proves each bounded configuration rather than only
+# replaying a trace. Standalone models run against their base module, not a
+# wrapper filename.
 POSITIVE_MODELS = (
     {'config': 'SyncHandshakeV1Mismatch.cfg', 'module': 'SyncHandshakeV1.tla'},
+    {'config': 'TimeSync.cfg', 'module': 'TimeSync.tla'},
+    {'config': 'InputQueue.cfg', 'module': 'InputQueue.tla'},
+    {'config': 'Rollback.cfg', 'module': 'Rollback.tla'},
 )
 
 COMPLETE = 'Model checking completed. No error has been found.'
@@ -59,6 +62,12 @@ COMPLETION = re.compile(r'^Model checking completed\. No error has been found\.$
 SUMMARY = re.compile(r'^([0-9][0-9,]*) states generated, ([0-9][0-9,]*) distinct states found, ([0-9][0-9,]*) states left on queue\.\s*$',
                      re.MULTILINE)
 VIOLATION = re.compile(r'^(Error: (?:Temporal property|Invariant) \w+ (?:is|was) violated\.)$', re.MULTILINE)
+ERROR_LINE = re.compile(r'^Error:.*$', re.MULTILINE)
+# TLC prints one of these column-zero banners before dumping a violation trace.
+COUNTEREXAMPLE_BANNER = re.compile(
+    r'^Error: (?:The behavior up to this point is:|The following behavior constitutes a counter-example:)$',
+    re.MULTILINE,
+)
 
 
 def summary(log, label):
@@ -81,25 +90,30 @@ def outcome(returncode, log, label, *, expected):
 
     `returncode` 12 is an invariant violation and 13 a temporal-property
     violation; TLC exits 0 only when the whole state graph is clean. An
-    expected counterexample must be the run's *only* violation, printed at the
-    start of its own line, with the matching exit code; the log must not
-    contain a parse or analysis failure. Requiring exactly one violation keeps a
-    second, unrelated failure (or the expected text quoted inside another case's
-    counterexample dump) from satisfying the expectation. A positive companion
-    must have verified and left exactly zero states queued: a violation
-    legitimately stops the breadth-first search early, so only the companion
-    proves the model was exercisable.
+    expected counterexample must be the run's *only* column-zero violation,
+    printed at the start of its own line, with the matching exit code; the log
+    must not contain a parse or analysis failure or any other column-zero
+    `Error:` line except TLC's counterexample banner. Requiring exactly one
+    violation keeps a second, unrelated failure (or the expected text quoted
+    inside another case's counterexample dump) from satisfying the expectation.
+    A positive companion must have verified and left exactly zero states
+    queued: a violation legitimately stops the breadth-first search early, so
+    only the companion proves the model was exercisable. The same rules apply
+    to each standalone registered positive model.
     """
     if 'Parsing or semantic analysis failed' in log or 'TLC threw' in log:
         raise ValueError(f'{label}: TLC failed to analyse the pinned module')
     if 'TIMEOUT:' in log or 'TOOL_FAILURE:' in log:
         raise ValueError(f'{label}: TLC tool or timeout failure')
     violations = VIOLATION.findall(log)
+    error_lines = ERROR_LINE.findall(log)
     if expected is None:
         if returncode != 0 or not COMPLETION.search(log):
             raise ValueError(f'{label}: positive companion did not verify')
         if violations:
             raise ValueError(f'{label}: positive companion reported a violation: {violations}')
+        if error_lines:
+            raise ValueError(f'{label}: positive companion reported an error: {error_lines}')
         counts = summary(log, label)
         if counts['queued'] != 0:
             raise ValueError(f'{label}: positive companion did not exhaust the state graph')
@@ -117,6 +131,10 @@ def outcome(returncode, log, label, *, expected):
         # registered expectation that differs from it.
         if violations != [expected]:
             raise ValueError(f'{label}: expected exactly one violation {expected!r}, found {violations}')
+        unexpected = [line for line in error_lines
+                      if line != expected and not COUNTEREXAMPLE_BANNER.fullmatch(line)]
+        if unexpected:
+            raise ValueError(f'{label}: expected only the registered column-zero error line {expected!r}, found {unexpected}')
         kind = 'Temporal property' if expected.startswith('Error: Temporal property') else 'Invariant'
         if returncode != (13 if kind == 'Temporal property' else 12):
             raise ValueError(f'{label}: reported {kind} violation with an unexpected exit code')
@@ -171,15 +189,23 @@ def reviewed_digests(names):
 
 
 def check(output, jar, manifest, *, offline):
-    """Run every registered control and its non-vacuity companion.
+    """Run every registered control, its non-vacuity companion and positive models.
 
     TLC writes exploration artefacts next to the module it runs, so each case
     executes a scratch copy of the pinned `specs/tla` modules; the verified
-    upstream tree stays byte-identical.
+    upstream tree stays byte-identical. Every control and standalone positive
+    model owns its own output directory and metadir.
     """
     tree = sources(manifest, offline=offline)['fortress'] / 'specs/tla'
     names = {control[key] for control in CONTROLS for key in ('module', 'config', 'positive')}
     names.update(model[key] for model in POSITIVE_MODELS for key in ('module', 'config'))
+    output_directories = [control['config'].removesuffix('.cfg') for control in CONTROLS]
+    output_directories += [model['config'].removesuffix('.cfg') for model in POSITIVE_MODELS]
+    if len(output_directories) != len(set(output_directories)):
+        raise ValueError('registered configs share an output directory')
+    metadirs = output_directories + [control['positive'].removesuffix('.cfg') for control in CONTROLS]
+    if len(metadirs) != len(set(metadirs)):
+        raise ValueError('registered configs share a metadir')
     reviewed = reviewed_digests(names)
     missing_inputs = sorted(name for name in names if not (tree / name).is_file())
     if missing_inputs:
