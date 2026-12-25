@@ -57,6 +57,8 @@ onboarding-smoke:
 ## Refresh onboarding and hot-path scorecard receipts on a pinned engine
 product-scorecard:
 	@mkdir -p .cache/reference/results
+	@printf '{"passed": false, "failure": "in_progress"}\n' > .cache/reference/results/onboarding-smoke.json
+	@printf '{"passed": false, "failure": "in_progress"}\n' > .cache/reference/results/hot-path-scorecard.json
 	$(PY) scripts/reference/onboarding_smoke.py --godot $(GODOT) --output .cache/reference/results/onboarding-smoke.json
 	$(PY) scripts/reference/hot_path_scorecard.py --godot $(GODOT) --output .cache/reference/results/hot-path-scorecard.json
 

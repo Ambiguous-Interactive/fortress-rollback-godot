@@ -89,12 +89,39 @@ class JourneyScorecardTest(unittest.TestCase):
         errors = check_user_journeys.check(self.root)
         self.assertTrue(any("requires a gap issue" in error for error in errors), errors)
 
+    def test_rejects_unbackticked_evidence_path(self) -> None:
+        rows = self._rows()
+        rows[0] = (rows[0][0], rows[0][1], rows[0][2], "tests/unit/missing.gd", rows[0][4])
+        self._write(rows)
+        errors = check_user_journeys.check(self.root)
+        self.assertTrue(any("missing file" in error for error in errors), errors)
+
+    def test_rejects_unbackticked_make_target(self) -> None:
+        rows = self._rows()
+        rows[0] = (rows[0][0], rows[0][1], "make missing-target", rows[0][3], rows[0][4])
+        self._write(rows)
+        errors = check_user_journeys.check(self.root)
+        self.assertTrue(any("missing make target" in error for error in errors), errors)
+
     def test_rejects_broken_markdown_link(self) -> None:
         self._write(self._rows())
         with (self.root / "docs" / "user-journeys.md").open("a", encoding="utf-8") as handle:
             handle.write("\nSee [missing](missing.md).\n")
         errors = check_user_journeys.check(self.root)
         self.assertTrue(any("broken link" in error for error in errors), errors)
+
+    def test_rejects_broken_markdown_anchor(self) -> None:
+        self._write(self._rows())
+        with (self.root / "docs" / "user-journeys.md").open("a", encoding="utf-8") as handle:
+            handle.write("\nSee [missing](guide.md#missing-section).\n")
+        errors = check_user_journeys.check(self.root)
+        self.assertTrue(any("broken anchor" in error for error in errors), errors)
+
+    def test_accepts_existing_markdown_anchor(self) -> None:
+        self._write(self._rows())
+        with (self.root / "docs" / "user-journeys.md").open("a", encoding="utf-8") as handle:
+            handle.write("\nSee [guide](guide.md#guide).\n")
+        self.assertEqual(check_user_journeys.check(self.root), [])
 
     def test_repository_scorecard_is_valid(self) -> None:
         self.assertEqual(check_user_journeys.check(REPO), [])

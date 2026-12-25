@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -59,6 +61,36 @@ class ProductHealthTest(unittest.TestCase):
         self.assertEqual(report["health"], "ok")
         self.assertEqual(report["runtime_changes"], 1)
         self.assertEqual(report["verification_only_changes"], 0)
+
+
+class MergeHistoryTest(unittest.TestCase):
+    def test_merge_commit_paths_come_from_first_parent(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+
+            def git(*args: str) -> None:
+                subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True)
+
+            git("init", "-q")
+            git("config", "user.email", "test@example.com")
+            git("config", "user.name", "Test")
+            (repo / "base.txt").write_text("base\n", encoding="utf-8")
+            git("add", "base.txt")
+            git("commit", "-q", "-m", "base")
+            git("checkout", "-q", "-b", "feature")
+            (repo / "addons").mkdir()
+            (repo / "addons" / "test.gd").write_text("extends RefCounted\n", encoding="utf-8")
+            git("add", "addons/test.gd")
+            git("commit", "-q", "-m", "runtime change")
+            git("checkout", "-q", "-")
+            (repo / "other.txt").write_text("other\n", encoding="utf-8")
+            git("add", "other.txt")
+            git("commit", "-q", "-m", "main change")
+            git("merge", "--no-ff", "-q", "feature", "-m", "merge feature")
+            report = product_health.summarize(product_health.load_commits(repo, 1))
+            self.assertEqual(report["commits"][0]["subject"], "merge feature")
+            self.assertIn("addons/test.gd", report["commits"][0]["files"])
+            self.assertEqual(report["health"], "ok")
 
 
 if __name__ == "__main__":

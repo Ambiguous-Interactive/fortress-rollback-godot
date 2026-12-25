@@ -22,7 +22,6 @@ REQUIRED_JOURNEYS = (
 )
 STATUSES = ("ready", "partial", "planned")
 COLUMNS = ("Journey", "Status", "Try it", "Acceptance evidence", "Gap owner")
-FILE_RE = re.compile(r"^(?:res://)?(?:tests|scripts|docs|examples|addons|experiments)/[A-Za-z0-9_./-]+\.(?:gd|py|md|tscn|json|sh|cjs|yml|yaml|txt)$")
 PATH_IN_TEXT_RE = re.compile(r"(?:res://)?(?:tests|scripts|docs|examples|addons|experiments)/[A-Za-z0-9_./-]+\.(?:gd|py|md|tscn|json|sh|cjs|yml|yaml|txt)")
 MAKE_RE = re.compile(r"\bmake\s+([a-z][a-z0-9-]*)")
 ISSUE_RE = re.compile(r"#\d+")
@@ -48,12 +47,26 @@ def _make_targets(root: Path) -> set[str]:
 
 def _path_errors(root: Path, journey: str, text: str) -> list[str]:
     errors = []
-    for token in re.findall(r"`([^`]+)`", text):
-        for path in PATH_IN_TEXT_RE.findall(token):
-            relative = path.removeprefix("res://")
-            if not (root / relative).is_file():
-                errors.append(f"{journey}: missing file {path}")
+    for path in PATH_IN_TEXT_RE.findall(text):
+        relative = path.removeprefix("res://")
+        if not (root / relative).is_file():
+            errors.append(f"{journey}: missing file {path}")
     return errors
+
+
+def _slug(heading: str) -> str:
+    text = re.sub(r"[`*]", "", heading).strip().lower()
+    text = re.sub(r"[^\w\s-]", "", text)
+    return re.sub(r"\s+", "-", text)
+
+
+def _md_anchors(path: Path) -> set[str]:
+    anchors = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = re.match(r"^#{1,6}\s+(.+?)\s*$", line)
+        if match:
+            anchors.add(_slug(match.group(1)))
+    return anchors
 
 
 def check(root: Path) -> list[str]:
@@ -109,10 +122,9 @@ def check(root: Path) -> list[str]:
         if not row["Acceptance evidence"].strip():
             errors.append(f"{journey}: missing acceptance evidence")
         errors.extend(_path_errors(root, journey, row_text))
-        for token in re.findall(r"`([^`]+)`", row_text):
-            for target in MAKE_RE.findall(token):
-                if target not in targets:
-                    errors.append(f"{journey}: missing make target {target}")
+        for target in MAKE_RE.findall(row_text):
+            if target not in targets:
+                errors.append(f"{journey}: missing make target {target}")
         if status == "ready":
             evidence_paths = [path.removeprefix("res://") for path in PATH_IN_TEXT_RE.findall(row["Acceptance evidence"])]
             if not any(path.startswith(("tests/", "scripts/")) for path in evidence_paths):
@@ -136,9 +148,13 @@ def check(root: Path) -> list[str]:
         target = match.group(1)
         if target.startswith(SKIP_LINK_PREFIXES):
             continue
-        relative = target.split("#", 1)[0]
-        if relative and not (document.parent / relative).resolve().exists():
+        relative, _, anchor = target.partition("#")
+        resolved = (document.parent / relative).resolve() if relative else document
+        if not resolved.exists():
             errors.append(f"broken link -> {target}")
+            continue
+        if anchor and resolved.suffix.lower() == ".md" and anchor not in _md_anchors(resolved):
+            errors.append(f"broken anchor -> {target}")
     return errors
 
 

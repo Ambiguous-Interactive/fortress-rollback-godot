@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 import tempfile
@@ -32,14 +33,21 @@ def _report() -> dict:
     }
 
 
-def _engine(directory: Path, mode: str) -> Path:
-    script = directory / f"fake-benchmark-{mode}"
-    invalid = json.dumps(_report()).replace('"reports"', '"wrong"') if mode == "invalid" else json.dumps(_report())
-    if mode == "exit":
-        body = "print('failed')\nraise SystemExit(1)\n"
-    else:
-        body = f"print('Godot Engine v4.7.2.stable.official.ed1daf0bf')\nprint({invalid!r})\n"
-    script.write_text("#!/usr/bin/env python3\n" + body, encoding="utf-8")
+def _engine(directory: Path, report: object) -> Path:
+    script = directory / f"fake-benchmark-{abs(hash(json.dumps(report, sort_keys=True)))}"
+    script.write_text(
+        "#!/usr/bin/env python3\n"
+        "print('Godot Engine v4.7.2.stable.official.ed1daf0bf')\n"
+        f"print({json.dumps(report)!r})\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return script
+
+
+def _failing_engine(directory: Path) -> Path:
+    script = directory / "fake-benchmark-exit"
+    script.write_text("#!/usr/bin/env python3\nprint('failed')\nraise SystemExit(1)\n", encoding="utf-8")
     script.chmod(0o755)
     return script
 
@@ -52,30 +60,57 @@ class HotPathScorecardTest(unittest.TestCase):
 
     def test_valid_benchmark_writes_receipt_and_summary(self) -> None:
         output = self.root / "scorecard.json"
-        summary = hot_path_scorecard.run(ROOT, _engine(self.root, "valid"), output=output)
+        summary = hot_path_scorecard.run(ROOT, _engine(self.root, _report()), output=output)
         self.assertTrue(summary["passed"])
         self.assertEqual(summary["engine"], "4.7.2-stable (official)")
-        self.assertEqual(summary["workloads"]["8"]["rollback"], 12)
+        self.assertEqual(summary["snapshot"]["p95_us"], 14)
+        self.assertEqual(summary["snapshot"]["checksum"], 1)
+        self.assertEqual(summary["workloads"]["8"]["rollback"], {"p50_us": 12, "p95_us": 14, "p99_us": 15, "checksum": 1})
         receipt = json.loads(output.read_text(encoding="utf-8"))
         self.assertTrue(receipt["passed"])
         self.assertEqual(receipt["report"]["samples"], 15)
 
+    def test_missing_p95_fails_closed(self) -> None:
+        report = _report()
+        del report["snapshot"]["p95_us"]
+        with self.assertRaisesRegex(ValueError, "p95_us"):
+            hot_path_scorecard.parse_report(json.dumps(report))
+
+    def test_boolean_or_nonpositive_metric_fails_closed(self) -> None:
+        for value in (True, 0, -1, 1.5):
+            report = copy.deepcopy(_report())
+            report["reports"][2]["rollback"]["p50_us"] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "p50_us"):
+                hot_path_scorecard.parse_report(json.dumps(report))
+
+    def test_missing_checksum_fails_closed(self) -> None:
+        report = _report()
+        del report["snapshot_read"]["checksum"]
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            hot_path_scorecard.parse_report(json.dumps(report))
+
     def test_invalid_report_fails_closed(self) -> None:
-        with self.assertRaisesRegex(ValueError, "missing required keys"):
-            hot_path_scorecard.run(ROOT, _engine(self.root, "invalid"))
+        report = _report()
+        report["reports"] = report["reports"][:2]
+        output = self.root / "invalid.json"
+        with self.assertRaisesRegex(ValueError, "2, 4 and 8"):
+            hot_path_scorecard.run(ROOT, _engine(self.root, report), output=output)
+        self.assertFalse(json.loads(output.read_text(encoding="utf-8"))["passed"])
 
     def test_nonzero_exit_fails_closed(self) -> None:
         with self.assertRaisesRegex(ValueError, "failed"):
-            hot_path_scorecard.run(ROOT, _engine(self.root, "exit"))
+            hot_path_scorecard.run(ROOT, _failing_engine(self.root))
 
     def test_failure_supersedes_prior_success_receipt(self) -> None:
         output = self.root / "scorecard.json"
         output.write_text(json.dumps({"passed": True}) + "\n", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "missing required keys"):
-            hot_path_scorecard.run(ROOT, _engine(self.root, "invalid"), output=output)
+        report = _report()
+        del report["snapshot"]["p95_us"]
+        with self.assertRaisesRegex(ValueError, "p95_us"):
+            hot_path_scorecard.run(ROOT, _engine(self.root, report), output=output)
         receipt = json.loads(output.read_text(encoding="utf-8"))
         self.assertFalse(receipt["passed"])
-        self.assertIn("missing required keys", receipt["failure"])
+        self.assertIn("p95_us", receipt["failure"])
 
 
 if __name__ == "__main__":

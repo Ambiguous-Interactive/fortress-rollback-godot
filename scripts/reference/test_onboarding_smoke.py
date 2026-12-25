@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import onboarding_smoke
 
@@ -80,6 +82,30 @@ class FakeEngineOnboardingTest(unittest.TestCase):
             onboarding_smoke.run(ROOT, fake_engine(self.root, "error"), output=receipt)
         self.assertFalse(json.loads(receipt.read_text(encoding="utf-8"))["passed"])
 
+    def test_failure_supersedes_prior_success_receipt(self) -> None:
+        receipt = self.root / "stale.json"
+        receipt.write_text(json.dumps({"passed": True}) + "\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "engine error"):
+            onboarding_smoke.run(ROOT, fake_engine(self.root, "error"), output=receipt)
+        stored = json.loads(receipt.read_text(encoding="utf-8"))
+        self.assertFalse(stored["passed"])
+        self.assertIn("engine error", stored["failure"])
+
+    def test_bare_engine_name_resolves_on_path(self) -> None:
+        engine = fake_engine(self.root, "pass")
+        with mock.patch.dict(os.environ, {"PATH": f"{self.root}{os.pathsep}{os.environ.get('PATH', '')}"}):
+            report = onboarding_smoke.run(ROOT, engine.name)
+        self.assertTrue(report["passed"])
+
+    def test_product_scorecard_target_preinvalidates_both_receipts(self) -> None:
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        start = makefile.index("product-scorecard:")
+        end = makefile.index("\n\n", start)
+        block = makefile[start:end]
+        self.assertGreaterEqual(block.count('"failure": "in_progress"'), 2)
+        self.assertLess(block.index("onboarding-smoke.json"), block.index("onboarding_smoke.py"))
+        self.assertLess(block.index("hot-path-scorecard.json"), block.index("hot_path_scorecard.py"))
+
     def test_missing_marker_fails_closed(self) -> None:
         receipt = self.root / "missing.json"
         with self.assertRaisesRegex(ValueError, "marker"):
@@ -107,7 +133,7 @@ class RealGodotOnboardingTest(unittest.TestCase):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--godot", type=Path)
+    parser.add_argument("--godot")
     args, remaining = parser.parse_known_args()
-    GODOT = args.godot.resolve() if args.godot else None
+    GODOT = args.godot if args.godot else None
     unittest.main(argv=[__file__, *remaining])

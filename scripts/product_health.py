@@ -100,7 +100,10 @@ def summarize(commits: list[dict]) -> dict:
 def load_commits(root: Path, count: int) -> list[dict]:
     if count <= 0:
         raise ValueError("count must be positive")
-    command = ["git", "-C", str(root), "log", f"-n{count}", "--format=%x1e%H%x1f%s%x1f%ad", "--date=short", "--name-only"]
+    command = [
+        "git", "-C", str(root), "log", f"-n{count}", "--diff-merges=first-parent",
+        "--format=%x1e%H%x1f%s%x1f%ad", "--date=short", "--name-only",
+    ]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise ValueError(result.stderr.strip() or "git log failed")

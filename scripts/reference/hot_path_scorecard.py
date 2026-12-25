@@ -22,6 +22,21 @@ REQUIRED_KEYS = {"engine", "state_bytes", "frames", "samples", "window", "snapsh
 WORKLOADS = ("steady", "rollback", "codec", "driver", "driver_local")
 
 
+def _positive_int(value: object) -> bool:
+    return type(value) is int and value > 0
+
+
+def _metric(entry: object, name: str) -> dict:
+    if not isinstance(entry, dict):
+        raise ValueError(f"benchmark report missing metric for {name}")
+    for field in ("p50_us", "p95_us", "p99_us"):
+        if not _positive_int(entry.get(field)):
+            raise ValueError(f"benchmark report missing valid {field} for {name}")
+    if type(entry.get("checksum")) is not int:
+        raise ValueError(f"benchmark report missing checksum for {name}")
+    return entry
+
+
 def parse_report(output: str) -> dict:
     start = output.find("{")
     if start < 0:
@@ -32,18 +47,21 @@ def parse_report(output: str) -> dict:
     if not isinstance(report["engine"], str) or not report["engine"]:
         raise ValueError("benchmark report is missing the engine string")
     for name in ("snapshot", "snapshot_read"):
-        entry = report[name]
-        if not isinstance(entry, dict) or not isinstance(entry.get("p50_us"), int):
-            raise ValueError(f"benchmark report missing p50 for {name}")
+        _metric(report.get(name), name)
     reports = report["reports"]
-    if not isinstance(reports, list) or sorted(entry.get("players") for entry in reports) != [2, 4, 8]:
+    if not isinstance(reports, list) or any(not isinstance(entry, dict) for entry in reports):
+        raise ValueError("benchmark report reports must be a list of objects")
+    players = [entry.get("players") for entry in reports]
+    if any(type(value) is not int for value in players) or sorted(players) != [2, 4, 8]:
         raise ValueError("benchmark report must cover players 2, 4 and 8")
     for entry in reports:
         for workload in WORKLOADS:
-            value = entry.get(workload)
-            if not isinstance(value, dict) or not isinstance(value.get("p50_us"), int):
-                raise ValueError(f"benchmark report missing p50 for {entry.get('players')}-player {workload}")
+            _metric(entry.get(workload), f"{entry['players']}-player {workload}")
     return report
+
+
+def _metric_summary(entry: dict) -> dict:
+    return {field: entry[field] for field in ("p50_us", "p95_us", "p99_us", "checksum")}
 
 
 def summarize(report: dict, duration_ms: int) -> dict:
@@ -51,10 +69,10 @@ def summarize(report: dict, duration_ms: int) -> dict:
         "passed": True,
         "engine": report["engine"],
         "duration_ms": duration_ms,
-        "snapshot_p50_us": report["snapshot"]["p50_us"],
-        "snapshot_read_p50_us": report["snapshot_read"]["p50_us"],
+        "snapshot": _metric_summary(report["snapshot"]),
+        "snapshot_read": _metric_summary(report["snapshot_read"]),
         "workloads": {
-            str(entry["players"]): {workload: entry[workload]["p50_us"] for workload in WORKLOADS}
+            str(entry["players"]): {workload: _metric_summary(entry[workload]) for workload in WORKLOADS}
             for entry in report["reports"]
         },
     }
@@ -72,7 +90,7 @@ def run(root: Path, godot: Path | str, output: Path | None = None) -> dict:
     _write_receipt(output, {"passed": False, "failure": "in_progress"})
     try:
         engine = resolve_engine(godot)
-        command = [str(engine), "--headless", "--path", str(root), "--script", str(BENCHMARK)]
+        command = [str(engine), "--headless", "--path", str(root), "--script", f"res://{BENCHMARK.as_posix()}"]
         started = time.monotonic()
         process = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=240, check=False)
         output_text = (process.stdout or "") + (process.stderr or "")
