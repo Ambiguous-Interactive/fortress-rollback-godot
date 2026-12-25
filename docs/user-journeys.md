@@ -50,7 +50,7 @@ acceptance checks, not replacements for the full unit suites.
 
 | Engine | Commands | Runtime files | Total files | Smoke duration |
 | --- | ---: | ---: | ---: | ---: |
-| Godot 4.3 | 2 | 107 | 132 | 4712 ms |
+| Godot 4.3 | 2 | 107 | 132 | 4651 ms |
 | Godot 4.7.2 | 2 | 107 | 132 | 3098 ms |
 
 The durations above were measured on 2026-12-25 in the devcontainer; they are
@@ -64,8 +64,8 @@ current published baseline is host-specific and was measured on 2026-12-25:
 
 | Engine | Steady p50 us (2 / 4 / 8) | Rollback p50 us (2 / 4 / 8) |
 | --- | --- | --- |
-| Godot 4.7.2 | 30.7 / 39.4 / 60.6 | 47.8 / 61.2 / 89.4 |
-| Godot 4.3 | 43.0 / 54.4 / 79.6 | 70.2 / 83.7 / 119.0 |
+| Godot 4.7.2 | 29.8 / 40.9 / 61.3 | 46.9 / 62.5 / 90.5 |
+| Godot 4.3 | 42.8 / 54.3 / 79.0 | 69.2 / 83.9 / 117.8 |
 
 `make product-scorecard GODOT=/path/to/godot` refreshes the onboarding and
 hot-path JSON receipts under `.cache/reference/results/`. The qualification

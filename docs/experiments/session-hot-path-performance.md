@@ -894,28 +894,28 @@ Steady frames, microseconds per frame (baseline → candidate):
 
 | Engine | 2 players p50 | 4 players p50 | 8 players p50 | 2 players p95 | 4 players p95 | 8 players p95 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 4.7.2 | 35.8 → 30.7 | 50.2 → 39.4 | 79.9 → 60.6 | 38.9 → 32.4 | 52.5 → 41.8 | 80.8 → 65.3 |
-| 4.3 | 49.6 → 43.0 | 66.3 → 54.4 | 99.3 → 79.6 | 51.0 → 44.6 | 68.6 → 56.1 | 101.7 → 84.3 |
+| 4.7.2 | 35.8 → 29.8 | 50.2 → 40.9 | 79.9 → 61.3 | 38.9 → 30.2 | 52.5 → 43.1 | 80.8 → 63.9 |
+| 4.3 | 49.6 → 42.8 | 66.3 → 54.3 | 99.3 → 79.0 | 51.0 → 44.8 | 68.6 → 57.6 | 101.7 → 81.7 |
 
 Maximum rollback, microseconds per frame (baseline → candidate):
 
 | Engine | 2 players p50 | 4 players p50 | 8 players p50 | 2 players p95 | 4 players p95 | 8 players p95 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 4.7.2 | 55.5 → 47.8 | 76.2 → 61.2 | 118.2 → 89.4 | 57.4 → 50.3 | 80.6 → 65.1 | 120.8 → 95.3 |
-| 4.3 | 77.5 → 70.2 | 100.9 → 83.7 | 146.3 → 119.0 | 81.1 → 72.1 | 104.6 → 89.7 | 150.7 → 122.4 |
+| 4.7.2 | 55.5 → 46.9 | 76.2 → 62.5 | 118.2 → 90.5 | 57.4 → 48.7 | 80.6 → 64.5 | 120.8 → 94.8 |
+| 4.3 | 77.5 → 69.2 | 100.9 → 83.9 | 146.3 → 117.8 | 81.1 → 72.0 | 104.6 → 87.1 | 150.7 → 120.1 |
 
 The public driver paid the repeated status and roster scans as well. Its measured
 p50 per frame improved as follows (baseline → candidate):
 
 | Engine | Driver 2 | Driver 4 | Driver 8 | Driver local 2 | Driver local 4 | Driver local 8 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 4.7.2 | 45.2 → 34.3 | 60.5 → 41.8 | 86.8 → 62.4 | 49.5 → 36.1 | 64.6 → 47.4 | 93.2 → 63.7 |
-| 4.3 | 60.4 → 48.1 | 76.3 → 58.2 | 106.1 → 77.1 | 65.4 → 49.3 | 83.3 → 60.8 | 112.9 → 81.5 |
+| 4.7.2 | 45.2 → 34.1 | 60.5 → 44.5 | 86.8 → 62.3 | 49.5 → 38.2 | 64.6 → 45.2 | 93.2 → 63.5 |
+| 4.3 | 60.4 → 48.6 | 76.3 → 58.7 | 106.1 → 76.9 | 65.4 → 49.6 | 83.3 → 59.4 | 112.9 → 82.1 |
 
 The codec and snapshot workloads did not change within noise: codec p50 was
-(4.7.2: 26.8 → 26.1, 31.5 → 30.8, 40.2 → 39.0; 4.3: 31.3 → 30.6, 36.4 → 35.2,
-47.2 → 45.8 microseconds for 2/4/8 players), and the 4 KiB snapshot write and
-read p50 stayed at about 3.0 and 4.2 microseconds on 4.7.2 and 10.1 and 11.2 on
+(4.7.2: 26.8 → 25.6, 31.5 → 29.5, 40.2 → 37.9; 4.3: 31.3 → 30.0, 36.4 → 35.2,
+47.2 → 44.8 microseconds for 2/4/8 players), and the 4 KiB snapshot write and
+read p50 stayed at about 3.0 and 4.2 microseconds on 4.7.2 and 9.9 and 11.3 on
 4.3. Every benchmark sample matched the published canonical checksums
 (`1276642125363926553`, `193693954048565353`, `167760427949277961` for steady;
 `804470947006420549`, `8216305103245225058`, `7771464832153107854` for rollback;

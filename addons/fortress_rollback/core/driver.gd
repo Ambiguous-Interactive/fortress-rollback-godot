@@ -524,6 +524,8 @@ func _finish(code: int, before: int, completed_status: Types.Status = null) -> S
 		# A handler may cancel future work after this operation already completed.
 		if _native_backend == null:
 			if _session != null:
+				# Match status()'s side effects after end-of-step handlers can advance confirmation.
+				_session._touch_exposed_confirmed()
 				result.reason = _session._reason
 				result.failure_frame = _session._failure_frame
 				result.failure_kind = _session._failure_kind
