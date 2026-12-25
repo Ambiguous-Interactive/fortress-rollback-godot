@@ -4,6 +4,11 @@ This report records the native and browser baselines for
 [issue 24](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/24)
 and the copy optimizations selected by the earlier comparisons for
 [issue 43](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/43).
+The [developer journey scorecard](../user-journeys.md#performance-scorecard)
+publishes the current p50 table and refresh cadence. Run
+`make product-scorecard GODOT=<editor>` to refresh the onboarding and hot-path
+JSON receipts; the nightly model job records the same scorecard on both pinned
+engines.
 It covers steady-frame and rollback costs, snapshot save and load, request
 and event storage, transport, and codec work. The
 [input queue study](input-queue-performance.md) records the separate

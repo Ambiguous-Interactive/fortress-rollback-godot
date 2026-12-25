@@ -34,13 +34,14 @@ until a skill is activated, so keep bodies focused and link to
 | Path | Purpose |
 | --- | --- |
 | `GOAL.md` | Session contract: objective, quality bar, review and delivery rules. |
+| `docs/user-journeys.md` | Product scorecard: developer journeys, acceptance evidence and gap owners. |
 | `.llm/` | Canonical AI-agent harness (this folder). Source of truth. |
 | `.llm/context.md` | This file. The one document every agent must read. |
 | `.llm/skills/` | Agent Skills (SKILL.md standard), one directory per skill. |
 | `.llm/skills/index.md` | GENERATED index. Never edit by hand. |
 | `.llm/code-samples/` | Reviewed GDScript snippets referenced by skills. |
 | `.llm/research/` | Data-backed research notes that justify harness/port decisions. |
-| `.llm/knowledge/` | Distilled operational facts (gotchas/trivia) with evidence + verify dates — contract in [README](./knowledge/README.md). |
+| `.llm/knowledge/` | Distilled operational facts (gotchas/trivia) with evidence + verify dates — contract in [README](./knowledge/README.md). Product outcome rules and audit-drift evidence: [product-outcomes](./knowledge/product-outcomes.md). |
 | `.llm/retrospectives/` | Post-work retrospective artifacts and historical summaries — browse [artifacts](./retrospectives/). |
 | `.llm/templates/` | Authoring templates (e.g. new skill skeleton). |
 | `.claude/skills/` | GENERATED discovery stubs for Claude Code. |
@@ -88,6 +89,10 @@ until a skill is activated, so keep bodies focused and link to
 10. **Never weaken the check that judges a change.** A change may not modify
     the test, lint rule, gate or fixture that proves it; fix the check
     separately, with evidence.
+11. **Outcomes over activity.** Start from a supported developer journey,
+    reproducible defect or measured bottleneck; verification-only or
+    ledger-only work is supporting work, never an empty-queue fallback (see
+    [GOAL.md](../GOAL.md) and [developer journeys](../docs/user-journeys.md)).
 
 ## Session delivery and copy
 
@@ -131,6 +136,10 @@ across repository source files. File line-count caps remain separate.
 | Validate skills + pointers + links | `python3 scripts/llm/lint_llm_instructions.py` |
 | Run only suites affected by your changes (fastest loop) | `make test-changed` |
 | Pre-push minimum: harness checks + changed suites | `make gate` |
+| Validate developer journey scorecard | `make check-journeys` |
+| Run clean-project onboarding smoke | `make onboarding-smoke GODOT=/path/to/godot` |
+| Refresh onboarding and hot-path scorecard receipts | `make product-scorecard GODOT=/path/to/godot` |
+| Review the last ten merges for product impact | `make product-health` |
 | Run the game/tests headless | `godot --headless --path .` |
 | Report cache and scratch growth | `make disk` |
 | Report reclaimable caches and scratch | `make prune` |
@@ -148,9 +157,10 @@ Never copy the whole working tree -- a bare `shutil.copytree` also copies
 `.cache/`, and one session wrote 627 GB that way. Use
 `make scratch SCRATCH=<name>`. Never let a build tree land in a per-run
 output directory; the Rust oracles share one revision-keyed target tree
-instead. Report growth with `make prune` and reclaim it with
+instead. Report growth with `make disk` and `make prune`, and reclaim it with
 `make prune-apply`; the pruner never removes a path that a tracked file
-names. Full procedure:
+names. Keep `progress/` artifacts bounded to the session log and named receipts.
+Full procedure:
 [workspace hygiene](./skills/workspace-hygiene/SKILL.md).
 
 ## The .llm Harness (Architecture)

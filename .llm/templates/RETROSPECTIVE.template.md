@@ -39,4 +39,4 @@ skill; tooling gaps -> `scripts/tests/` first (red), then `scripts/llm/`
 ## Outcome
 
 - State: `findings-acted` | `waived — <reason>` | `no-findings`
-- Follow-ups: <explicitly deferred items, or "none">
+- Follow-ups: <linked issues only, not a task list for the next session, or "none">

@@ -51,3 +51,5 @@ evidence. Facts without evidence do not get in (curation gate).
   structure check misses, compiling every script after a rewrite, layout gotchas
 - [plan-hygiene.md](./plan-hygiene.md) — why root `PLAN.md` is capped and
   what belongs in issues, docs, retrospectives and `progress/` instead
+- [product-outcomes.md](./product-outcomes.md) — audit-drift evidence, the
+  outcome-first session contract, journey scorecard and product-health checks

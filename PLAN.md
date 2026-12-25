@@ -108,11 +108,11 @@ milestone gates, not blanket locks.
 ## Open work
 
 GitHub issue state is authoritative. Every open task is reachable from the epic
-checklists; the table names only the active acceptance threads. A task that is
-already implemented but awaiting closure evidence still belongs to its issue.
+checklists; the table names only active outcome threads, not completed history.
 
 | Track | Remaining outcome | Issues |
 | --- | --- | --- |
+| Developer journeys | Close the highest-priority gap in the [product scorecard](docs/user-journeys.md); keep onboarding and measured performance current | [#43](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/43), [#44](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/44), [#444](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/444) |
 | Native backend | Qualify live transports and packages, then retire covered runtime paths | [#444](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/444), [#452](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/452) |
 | Coordinated drop | Qualify [confirmed-history protection](docs/peer-lifecycle.md#the-coordinated-drop) and satisfy the release, model and simulated-peer prerequisites | [#48](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/48) |
 | Replay and recording | Qualify recording and replay for supported release using the [source and browser witnesses](docs/oracle-replay.md) | [#45](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/45) |
@@ -121,18 +121,16 @@ already implemented but awaiting closure evidence still belongs to its issue.
 | Native browser compatibility | Qualify the [native browser matrix](docs/native-browser-matrix.md) on the release candidate, including direct-link replacement, and run Safari on physical Apple devices. | [#39](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/39), [#75](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/75), [#457](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/457) |
 | Native relay | Capture exact carriers on a naturally expired direction. Bound each observed receive stage using its own [capture coverage and clock interval](docs/native-backend-migration.md). | [#561](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/561), [#498](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/498), [#542](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/542) |
 | Legacy browser lifecycle | Preserve the original peer and channels through ICE restart. Qualify suspension and expiry across supported browsers. | [#37](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/37), [#38](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/38), [#638](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/638) |
-| Verification | Finish [sync-test](docs/session.md#sync-test-behavior-and-verification), expert API, initial P2P and [bounded model qualification](docs/oracle.md) | [#28](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/28), [#29](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/29), [#34](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/34), [#20](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20) |
-| Release evidence | Finish the [pinned source audit](docs/reference/INVENTORY.md) and certify executed [release evidence](docs/reference/README.md#coverage-certification) on both pins | [#13](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13), [#15](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/15), [#44](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/44) |
+| Verification | Finish [bounded model qualification](docs/oracle.md) and the remaining simulated-peer release profiles | [#34](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/34), [#20](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/20) |
+| Release evidence | Certify executed [release evidence](docs/reference/README.md#coverage-certification) on both pins | [#15](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/15), [#44](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/44) |
 | Hot join | Reserved-slot admission and safe session reactivation | [#50](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/50) |
-| Performance | Measure hot-path optimizations against canonical state using the [native and browser baselines](docs/experiments/session-hot-path-performance.md) | [#43](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/43) |
+| Performance | Optimize measured hot paths against canonical state using the [product scorecard](docs/user-journeys.md#performance-scorecard) and [baselines](docs/experiments/session-hot-path-performance.md) | [#43](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/43) |
 | Development feedback | Measure PR and merge-queue latency and runner cost | [#451](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/451) |
 | Maintenance | Drift review and upgrades, review availability, browser job time | [#53](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/53), [#148](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/148), [#276](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/276), [#387](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/387), [#388](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/388), [#389](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/389) |
 
-Drift carriers #387–#389 report upstream observations. A source pin advancement
-ships with [archive-bound review decisions](docs/reference/README.md#observation-and-advancement)
-and passes grouped oracle qualification.
-The [five-endpoint coordinator silence oracle](docs/oracle-p2p.md#coordinator-silence-on-the-version-6-candidate)
-records the availability difference for the archive-bound review.
+Drift carriers #387–#389 report upstream observations; a source pin advancement
+ships with [archive-bound review decisions](docs/reference/README.md#observation-and-advancement),
+passes grouped oracle qualification, and records the [five-endpoint coordinator silence oracle](docs/oracle-p2p.md#coordinator-silence-on-the-version-6-candidate).
 The supported surface and explicit exclusions are in [docs/supported.md](docs/supported.md).
 
 ## Where truth lives
@@ -141,6 +139,7 @@ The supported surface and explicit exclusions are in [docs/supported.md](docs/su
 | --- | --- |
 | Scope, priorities, milestone map | This file |
 | Task detail, dependencies, status, acceptance evidence | GitHub [#2](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/2) and epics #3–#11 |
+| Developer-visible journeys and acceptance grade | [docs/user-journeys.md](docs/user-journeys.md) |
 | Interface, frame/time, ownership contracts | [docs/contracts.md](docs/contracts.md), [docs/session.md](docs/session.md) |
 | Protocol, handshake, peers, queues | [docs/protocol.md](docs/protocol.md), [docs/handshake.md](docs/handshake.md), [docs/peer-session.md](docs/peer-session.md), [docs/input-queue.md](docs/input-queue.md), [docs/input-exchange.md](docs/input-exchange.md) |
 | Verification, evidence and performance claims | [docs/verification-policy.md](docs/verification-policy.md) |
@@ -160,12 +159,14 @@ translation.
 
 ## Session loop and plan hygiene
 
-1. State the hypothesis, observable contract and upstream evidence.
+1. State the `Developer/player impact:`, user journey or named gate, hypothesis,
+   observable contract and upstream evidence.
 2. Demonstrate a meaningful failing case or negative control.
 3. Implement the smallest complete change and run independent/differential checks.
 4. Refactor or optimize only while preserving equivalence evidence.
 5. Record commands, versions, seeds, measurements, limits and conclusions in the
-   issue and session log; close only after acceptance passes.
+   issue and session log; reconcile checkboxes, close outcome-complete issues
+   and close only after acceptance passes.
 
 Use [verification-policy](docs/verification-policy.md) for evidence fields and
 [ship-session](.llm/skills/ship-session/SKILL.md) for delivery. Copy follows

@@ -66,6 +66,10 @@ class RetrospectiveLoopTest(unittest.TestCase):
                 needle, self.skill_text, f"skill must route to {needle}"
             )
 
+    def test_skill_does_not_turn_retrospective_into_a_task_queue(self):
+        self.assertIn("not a task queue", self.skill_text)
+        self.assertIn("../../../docs/user-journeys.md", self.skill_text)
+
     def test_template_exists_and_points_at_stores(self):
         self.assertTrue(TEMPLATE.is_file(), "retrospective template is missing")
         text = TEMPLATE.read_text(encoding="utf-8")

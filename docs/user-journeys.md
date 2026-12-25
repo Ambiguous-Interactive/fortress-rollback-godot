@@ -1,0 +1,87 @@
+# Developer journeys and product scorecard
+
+This is the product scorecard for the Godot integration. Each journey is a
+developer-visible outcome. Status is `ready` (works today in this checkout),
+`partial` (some supported surfaces remain), or `planned`. The check
+`python3 scripts/check_user_journeys.py` verifies every evidence path and
+`make` target in this file, and `make test-llm` runs it against the repository.
+
+| Journey | Status | Try it | Acceptance evidence | Gap owner |
+| --- | --- | --- | --- | --- |
+| Offline sync-test | ready | `godot --path . res://examples/offline/offline.tscn` | `tests/unit/test_offline_example.gd`, `tests/unit/test_offline_scene_controls.gd`, `make onboarding-smoke` | — |
+| Effects integration example | ready | `godot --path . res://examples/integration/integration.tscn` | `docs/integration.md`, `tests/unit/test_integration_example.gd`, `make onboarding-smoke` | — |
+| In-process peer session | ready | `godot --path . res://examples/peer/peer.tscn` | `docs/peer-example.md`, `tests/unit/test_peer_example.gd`, `tests/unit/test_peer_example_lifecycle.gd`, `make onboarding-smoke` | — |
+| Browser online room | partial | `docs/online-example.md` | `tests/unit/test_online_example.gd`, `scripts/reference/online_example_probe.py`, `scripts/reference/browser/webrtc.cjs` | #38, #39, #75, #612, #638 |
+| Record and play replay | ready | `docs/online-example.md` | `docs/integration.md`, `tests/unit/test_replay.gd`, `tests/unit/test_replay_expert.gd`, `tests/unit/test_replay_drop.gd` | #45 (release matrix) |
+| Spectator playback | ready | `godot --path . res://examples/spectator/spectator.tscn` | `docs/spectators.md`, `tests/unit/test_spectator_session.gd`, `tests/unit/test_spectator_demo.gd` | #47 (live networking excluded) |
+| Diagnostics and desync artifacts | ready | `docs/diagnostic-reproduction.md` | `tests/unit/test_diagnostic_trace.gd`, `tests/unit/test_diagnostic_viewer.gd`, `tests/unit/test_online_diagnostics.gd`, `scripts/reference/diagnostic_json_probe.gd` | — |
+| Native backend | partial | `docs/native-backend-migration.md` | `scripts/qualify_native_sync.gd`, `scripts/reference/ownership_probes.py`, `experiments/gdextension/README.md` | #444 |
+
+## How sessions use this scorecard
+
+- Select the highest-priority gap in a `ready`/`partial` journey, a
+  reproducible defect, or a named release gate from the
+  [session queue rules](verification-policy.md#session-queue-and-discovery).
+- Record `Developer/player impact:` in the session log and PR. If a session
+  cannot name one, it must unblock a named journey or gate, or stop and report
+  the blocker; verification bookkeeping is not a fallback.
+- Update a row only with executed evidence: link the acceptance test or script
+  and the issue that owns the gap. Never mark a journey `ready` without a
+  `tests/` or `scripts/` acceptance path.
+
+## Onboarding baseline
+
+The documented clean-project flow copies only runtime addon files plus the
+offline, integration, and peer examples, imports them headlessly, and runs the
+integration loop. It needs no Rust toolchain, tests, scripts, or native
+extension. Run it on either pinned engine:
+
+```sh
+make onboarding-smoke GODOT=/path/to/godot
+make product-scorecard GODOT=/path/to/godot
+```
+
+`make onboarding-smoke` stages the project, runs two engine commands
+(`--editor --import` then the headless smoke), and reports JSON with
+`commands: 2`, file counts and `duration_ms`. The duration is a host-specific
+observation, not a test threshold. Both pinned engines run the same smoke in
+the qualification matrix and the nightly model job. These are fresh-project
+acceptance checks, not replacements for the full unit suites.
+
+| Engine | Commands | Runtime files | Total files | Smoke duration |
+| --- | ---: | ---: | ---: | ---: |
+| Godot 4.3 | 2 | 107 | 132 | 4366 ms |
+| Godot 4.7.2 | 2 | 107 | 132 | 3065 ms |
+
+The durations above were measured on 2026-12-25 in the devcontainer; they are
+host-specific observations, not a CI threshold.
+
+## Performance scorecard
+
+[Session hot-path measurements](experiments/session-hot-path-performance.md)
+own the commands, workload shapes, checksums and published numbers. The
+current published baseline is host-specific and was measured on 2026-12-02:
+
+| Engine | Steady p50 us (2 / 4 / 8) | Rollback p50 us (2 / 4 / 8) |
+| --- | --- | --- |
+| Godot 4.7.2 | 31.7 / 44.6 / 68.5 | 51.7 / 67.2 / 99.8 |
+| Godot 4.3 | 69.3 / 62.7 / 88.2 | 118.1 / 98.5 / 133.4 |
+
+`make product-scorecard GODOT=/path/to/godot` refreshes the onboarding and
+hot-path JSON receipts under `.cache/reference/results/`. The qualification
+matrix and nightly `models` job both run the onboarding smoke and hot-path
+scorecard on the two pinned engines. Any measured optimization updates the
+report, this table and issue #43 with the same canonical checksums.
+
+## Product health review
+
+Every ten merges, or after five consecutive runtime-free merges, run:
+
+```sh
+make product-health
+```
+
+The command reads the last ten merged commits and classifies changed paths.
+`health: replan` means no recent merge changed shipped behavior or a
+user-facing surface: pause feature and verification selection, then re-plan
+scope with the repository owner instead of landing another audit PR.
