@@ -87,6 +87,17 @@ func _copy(context: RefCounted) -> void:
 			destination.fill(99)
 			context.equal(view.read(player).bytes[0], 3 if player == 0 else 7, "destination never edits authoritative inputs")
 		context.equal(view.read(1).status, 1, "owned read retains input status")
+	var source: PackedByteArray = PackedByteArray([4, 5])
+	var statuses: PackedInt32Array = PackedInt32Array([Queue.Status.CONFIRMED, Queue.Status.DISCONNECTED])
+	var owned: RefCounted = Types.FrameInputs.new([source, source.duplicate()], statuses)
+	source.fill(9)
+	statuses.fill(9)
+	context.bytes_equal(owned.read(0).bytes, PackedByteArray([4, 5]), 0, "constructor input bytes are owned")
+	context.equal(owned.input_status(0), Queue.Status.CONFIRMED, "constructor statuses are owned")
+	var aliased: PackedByteArray = owned._bytes[0]
+	context.equal(owned.read_into(0, aliased), Types.Code.OK, "aliased destination width matches")
+	context.bytes_equal(aliased, PackedByteArray([4, 5]), 0, "aliased destination restores exact sample")
+	context.bytes_equal(owned.read(0).bytes, PackedByteArray([4, 5]), 0, "aliased destination preserves view sample")
 
 
 func _validation(context: RefCounted) -> void:
@@ -192,6 +203,10 @@ func _malformed_statuses(context: RefCounted) -> void:
 	for status: int in [-2147483648, -1, 4, 2147483647]:
 		malformed.append(PackedInt32Array([status, Queue.Status.CONFIRMED]))
 		malformed.append(PackedInt32Array([Queue.Status.CONFIRMED, status]))
+	var mutated: RefCounted = Types.FrameInputs.new([PackedByteArray([1]), PackedByteArray([2])], PackedInt32Array([Queue.Status.CONFIRMED, Queue.Status.CONFIRMED]))
+	mutated._statuses[0] = 99
+	context.equal(mutated.read(0).code, Types.Code.INVALID_CONFIGURATION, "status mutation after construction is rejected")
+	context.equal(mutated.input_status(0), -1, "status mutation returns no applied status")
 	for statuses: PackedInt32Array in malformed:
 		var view: RefCounted = Types.FrameInputs.new([PackedByteArray([1]), PackedByteArray([2])], statuses)
 		for player: int in range(2):

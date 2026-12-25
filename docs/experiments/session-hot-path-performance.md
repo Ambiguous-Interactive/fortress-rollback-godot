@@ -141,8 +141,8 @@ declared workloads.
 
 ## Regression budget
 
-On the reference host, a steady frame with a 4 KiB state costs about 32 to 45
-microseconds for 2 and 4 players and about 68 to 88 microseconds for 8 players,
+On the reference host, a steady frame with a 4 KiB state costs about 31 to 54
+microseconds for 2 and 4 players and about 61 to 80 microseconds for 8 players,
 with an observed spread of up to about 30 percent of the median. A change that
 raises the steady p50 above twice the measured median on the same hardware is
 worth investigating. The snapshot-read p50 target is under twice the measured
@@ -852,3 +852,75 @@ Godot 4.7.2 increased the 8 MiB prefix median in a separate 128-row trial
 from 41,016 to 483,863 µs per 200 calls.
 [Godot 4.4 source](https://github.com/godotengine/godot/blob/4.4-stable/core/templates/cowdata.h)
 · [Godot 4.5 source](https://github.com/godotengine/godot/blob/4.5-stable/core/templates/cowdata.h)
+
+## Session input-row and driver overhead
+
+A profile of the steady, rollback, driver and codec workloads showed that the
+per-frame input row paid for repeated work. The session built each `ADVANCE` row
+by allocating an owned `FortressInputQueue.Result` for every player, copying each
+sample into it, then copying every sample again into the new view. Local slot
+membership scanned the `local_players` array. The driver also allocated complete
+status snapshots to read the current frame, reason and counters, and scanned
+every slot for local membership on each step. Callback input reads copied
+reusable destinations one interpreted byte at a time.
+
+The candidate keeps the same ownership rules at the boundaries:
+
+- The session reads queue lookup results into a fresh row without an intermediate
+  owned `FortressInputQueue.Result`, then passes that row to the public
+  `FortressFrameInputs` constructor, which still owns a copied sample and status
+  row. Public queue methods still return owned results.
+- Internal queue code-only add and retained-range helpers avoid owned `Result`
+  wrappers on the session path while public queue methods keep the same return
+  values and ownership.
+- The session stores its local-slot bitmask; the driver uses the session's
+  scalar fields and local mask and records the same exposed confirmed frontier
+  that `status()` records.
+- `FortressFrameInputs.read_into()` copies a reusable destination with native
+  operations, duplicating the sample first so an aliased destination still
+  restores the exact width and bytes.
+
+Run the existing benchmark against baseline `0a145e0c` and the candidate on both
+pinned editors. Each entry below is the median of three fresh process p50 values
+collected with `taskset -c 4` on the shared Linux ARM64 host; each process runs
+15 samples of 400 frames per roster. Alternate checkout order between runs to
+reduce order bias.
+
+```sh
+taskset -c 4 "$editor" --headless --path "$checkout" --script scripts/benchmark_session_hot_path.gd
+```
+
+Steady frames, microseconds per frame (baseline → candidate):
+
+| Engine | 2 players p50 | 4 players p50 | 8 players p50 | 2 players p95 | 4 players p95 | 8 players p95 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 4.7.2 | 35.8 → 29.8 | 50.2 → 40.9 | 79.9 → 61.3 | 38.9 → 30.2 | 52.5 → 43.1 | 80.8 → 63.9 |
+| 4.3 | 49.6 → 42.8 | 66.3 → 54.3 | 99.3 → 79.0 | 51.0 → 44.8 | 68.6 → 57.6 | 101.7 → 81.7 |
+
+Maximum rollback, microseconds per frame (baseline → candidate):
+
+| Engine | 2 players p50 | 4 players p50 | 8 players p50 | 2 players p95 | 4 players p95 | 8 players p95 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 4.7.2 | 55.5 → 46.9 | 76.2 → 62.5 | 118.2 → 90.5 | 57.4 → 48.7 | 80.6 → 64.5 | 120.8 → 94.8 |
+| 4.3 | 77.5 → 69.2 | 100.9 → 83.9 | 146.3 → 117.8 | 81.1 → 72.0 | 104.6 → 87.1 | 150.7 → 120.1 |
+
+The public driver paid the repeated status and roster scans as well. Its measured
+p50 per frame improved as follows (baseline → candidate):
+
+| Engine | Driver 2 | Driver 4 | Driver 8 | Driver local 2 | Driver local 4 | Driver local 8 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 4.7.2 | 45.2 → 34.1 | 60.5 → 44.5 | 86.8 → 62.3 | 49.5 → 38.2 | 64.6 → 45.2 | 93.2 → 63.5 |
+| 4.3 | 60.4 → 48.6 | 76.3 → 58.7 | 106.1 → 76.9 | 65.4 → 49.6 | 83.3 → 59.4 | 112.9 → 82.1 |
+
+The codec and snapshot workloads did not change within noise: codec p50 was
+(4.7.2: 26.8 → 25.6, 31.5 → 29.5, 40.2 → 37.9; 4.3: 31.3 → 30.0, 36.4 → 35.2,
+47.2 → 44.8 microseconds for 2/4/8 players), and the 4 KiB snapshot write and
+read p50 stayed at about 3.0 and 4.2 microseconds on 4.7.2 and 9.9 and 11.3 on
+4.3. Every benchmark sample matched the published canonical checksums
+(`1276642125363926553`, `193693954048565353`, `167760427949277961` for steady;
+`804470947006420549`, `8216305103245225058`, `7771464832153107854` for rollback;
+and `4150103641047209673` for snapshot write and read). The measured work
+reduction is specific to this host and these disclosed workloads; it does not
+claim total allocation counts, browser frame timing or release-tier budget
+compliance.
+

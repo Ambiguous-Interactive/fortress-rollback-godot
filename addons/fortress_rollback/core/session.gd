@@ -13,6 +13,7 @@ const Lifecycle = Types.Lifecycle # gdlint-ignore constant-name
 
 var _config: Config
 var _queues: Array[Queue] = []
+var _local_mask: int = 0
 var _history: History
 var _samples: Array[PackedByteArray] = []
 var _received: PackedInt64Array = PackedInt64Array()
@@ -77,6 +78,9 @@ func configure(config: Config) -> int:
 			return Code.INVALID_CONFIGURATION
 		queues.append(queue)
 	_config = config.owned_copy()
+	_local_mask = 0
+	for player: int in _config.local_players:
+		_local_mask |= 1 << player
 	_history = history
 	_queues = queues
 	_samples.resize(config.player_count)
@@ -130,7 +134,7 @@ func validate_local_input(player: int, sample_frame: int, bytes: PackedByteArray
 	var code: int = _mutation_code()
 	if code != Code.OK:
 		return code
-	if player < 0 or player >= _queues.size() or player not in _config.local_players:
+	if player < 0 or player >= _queues.size() or (_local_mask & (1 << player)) == 0:
 		return Code.INVALID_PLAYER
 	if sample_frame != _current:
 		return Code.INVALID_FRAME
@@ -152,13 +156,15 @@ func submit_local_input(player: int, sample_frame: int, bytes: PackedByteArray) 
 		var repeated: Types.Result = Types.Result.new(Code.OK)
 		repeated.value = _received[player]
 		return repeated
-	var result: Queue.Result = _queues[player].add_input_with_reclaim_floor(sample_frame, bytes, _floor())
-	if result.code != Queue.Code.OK:
+	var queue: Queue = _queues[player]
+	var delay: int = queue.frame_delay()
+	var input_code: int = queue._add_input_code(sample_frame, bytes, _floor())
+	if input_code != Queue.Code.OK:
 		return Types.Result.new(Code.INPUT_FAILED)
 	_samples[player] = bytes.duplicate()
-	_received[player] = result.frame
+	_received[player] = queue._frozen_frame if queue._frozen else sample_frame + delay
 	var submitted: Types.Result = Types.Result.new(Code.OK)
-	submitted.value = result.frame
+	submitted.value = _received[player]
 	return submitted
 
 
@@ -168,9 +174,10 @@ func receive_input(player: int, frame: int, bytes: PackedByteArray) -> Types.Res
 	var code: int = _mutation_code()
 	if code != Code.OK:
 		return Types.Result.new(code)
-	if player < 0 or player >= _queues.size() or player in _config.local_players:
+	if player < 0 or player >= _queues.size() or (_local_mask & (1 << player)) != 0:
 		return Types.Result.new(Code.INVALID_PLAYER)
-	if frame < 0 or frame > Queue.FRAME_MAX or frame < _floor():
+	var floor: int = _floor()
+	if frame < 0 or frame > Queue.FRAME_MAX or frame < floor:
 		return Types.Result.new(Code.INVALID_FRAME)
 	if bytes.size() != _config.input_width:
 		return Types.Result.new(Code.INPUT_WIDTH)
@@ -184,10 +191,11 @@ func receive_input(player: int, frame: int, bytes: PackedByteArray) -> Types.Res
 	if frame != _received[player] + 1 and not (_received[player] == -1 and frame == expected):
 		return Types.Result.new(Code.INVALID_FRAME)
 	# Input delay applies to local samples, not already scheduled remote frames.
-	var result: Queue.Result = _queues[player].add_input_with_reclaim_floor(frame - _queues[player].frame_delay(), bytes, _floor())
-	if result.code != Queue.Code.OK:
+	var queue: Queue = _queues[player]
+	var input_code: int = queue._add_input_code(frame - queue.frame_delay(), bytes, floor)
+	if input_code != Queue.Code.OK:
 		return Types.Result.new(Code.INPUT_FAILED)
-	_received[player] = result.frame
+	_received[player] = queue._frozen_frame if queue._frozen else frame
 	return Types.Result.new(Code.OK)
 
 
@@ -197,7 +205,7 @@ func validate_missing_backfill(player: int, start: int, inputs: Array[PackedByte
 	var code: int = _mutation_code()
 	if code != Code.OK:
 		return code
-	if player < 0 or player >= _queues.size() or player in _config.local_players:
+	if player < 0 or player >= _queues.size() or (_local_mask & (1 << player)) != 0:
 		return Code.INVALID_PLAYER
 	if _frozen_frames[player] != -1:
 		return Code.UNSUPPORTED
@@ -252,7 +260,7 @@ func _pack_scheduled_local_inputs(local_players: PackedInt32Array) -> PackedByte
 func _scheduled_local_input_code(player: int) -> int:
 	if _config == null:
 		return Code.NOT_CONFIGURED
-	if player < 0 or player >= _queues.size() or player not in _config.local_players:
+	if player < 0 or player >= _queues.size() or (_local_mask & (1 << player)) == 0:
 		return Code.INVALID_PLAYER
 	return Code.MISSING_LOCAL_INPUT if _samples[player].is_empty() else Code.OK
 
@@ -264,7 +272,7 @@ func neutral_input() -> PackedByteArray:
 
 ## Local delay now in effect, or -1 for an unconfigured session or a slot that is not local.
 func input_delay(player: int) -> int:
-	if _config == null or player < 0 or player >= _queues.size() or player not in _config.local_players:
+	if _config == null or player < 0 or player >= _queues.size() or (_local_mask & (1 << player)) == 0:
 		return -1
 	return _queues[player].frame_delay()
 
@@ -276,7 +284,7 @@ func set_remote_start(player: int, start: int) -> Types.Result:
 	var code: int = _mutation_code()
 	if code != Code.OK:
 		return Types.Result.new(code)
-	if _config == null or player < 0 or player >= _queues.size() or player in _config.local_players:
+	if _config == null or player < 0 or player >= _queues.size() or (_local_mask & (1 << player)) != 0:
 		return Types.Result.new(Code.INVALID_PLAYER)
 	if start < 0 or start >= _config.queue_capacity:
 		return Types.Result.new(Code.INVALID_CONFIGURATION)
@@ -295,7 +303,7 @@ func set_input_delay(player: int, delay: int) -> Types.Result:
 	var code: int = _mutation_code()
 	if code != Code.OK:
 		return Types.Result.new(code)
-	if player < 0 or player >= _queues.size() or player not in _config.local_players:
+	if player < 0 or player >= _queues.size() or (_local_mask & (1 << player)) == 0:
 		return Types.Result.new(Code.INVALID_PLAYER)
 	var maximum: int = _config.queue_capacity - maxi(_config.max_prediction_frames, _config.check_distance) - 2
 	if delay < 0 or delay > maximum:
@@ -368,7 +376,7 @@ func validate_player_freeze(player: int, frame: int) -> int:
 	var code: int = _mutation_code()
 	if code != Code.OK:
 		return code
-	if player < 0 or player >= _queues.size() or player in _config.local_players:
+	if player < 0 or player >= _queues.size() or (_local_mask & (1 << player)) != 0:
 		return Code.INVALID_PLAYER
 	if _frozen_frames[player] != -1:
 		return Code.OK
@@ -393,7 +401,7 @@ func rollback_floor() -> int:
 
 ## Owned actual bytes a local player scheduled for a retained frame, or empty when unavailable.
 func retained_local_input(player: int, frame: int) -> PackedByteArray:
-	if _config == null or player < 0 or player >= _queues.size() or player not in _config.local_players:
+	if _config == null or player < 0 or player >= _queues.size() or (_local_mask & (1 << player)) == 0:
 		return PackedByteArray()
 	var retained: Queue.Result = _queues[player].retained_confirmed_input(frame)
 	return retained.bytes.duplicate() if retained.code == Queue.Code.OK else PackedByteArray()
@@ -562,7 +570,7 @@ func _begin_advance(allow_advance: bool, admission_confirmed: int) -> Types.Resu
 		if _current - rollback > _config.max_prediction_frames or not _history.has_snapshot(rollback):
 			return _fatal(Code.HISTORY_UNAVAILABLE, rollback, Kind.LOAD)
 		for player: int in range(_queues.size()):
-			if _received[player] >= rollback and _queues[player].retained_confirmed_input(rollback).code != Queue.Code.OK:
+			if _received[player] >= rollback and _queues[player]._retained_confirmed_code(rollback) != Queue.Code.OK:
 				return _fatal(Code.HISTORY_UNAVAILABLE, rollback, Kind.LOAD)
 		if _config.sync_test and _config.check_distance == 1:
 			# A one-frame rewind has no intermediate SAVE to compare.
@@ -631,14 +639,18 @@ func _complete_request_code(batch_id: int, request_id: int, callback_ok: bool, c
 		elif kind == Kind.ADVANCE:
 			_trace.advance(frame, _inputs)
 	if kind == Kind.LOAD:
-		_statistics.rollback_count = _increment(_statistics.rollback_count)
+		if _statistics.rollback_count < 9223372036854775807:
+			_statistics.rollback_count += 1
 		_statistics.last_rollback_depth = _current - frame
-		_statistics.max_rollback_depth = maxi(_statistics.max_rollback_depth, _current - frame)
+		if _current - frame > _statistics.max_rollback_depth:
+			_statistics.max_rollback_depth = _current - frame
 	elif kind == Kind.ADVANCE:
 		if frame < _current:
-			_statistics.resimulated_frames = _increment(_statistics.resimulated_frames)
+			if _statistics.resimulated_frames < 9223372036854775807:
+				_statistics.resimulated_frames += 1
 		else:
-			_statistics.advanced_frames = _increment(_statistics.advanced_frames)
+			if _statistics.advanced_frames < 9223372036854775807:
+				_statistics.advanced_frames += 1
 	if kind == Kind.SAVE and _config.sync_test:
 		if not _originals.has(frame):
 			_originals[frame] = _history.inspect(frame)
@@ -685,9 +697,9 @@ func status() -> Types.Status:
 func _pending_rollback_frame() -> int:
 	var pending: int = _repair_frame
 	for queue: Queue in _queues:
-		var incorrect: int = queue.first_incorrect_frame()
-		if incorrect >= 0:
-			pending = incorrect if pending == -1 else mini(pending, incorrect)
+		var incorrect: int = queue._first_incorrect
+		if incorrect >= 0 and (pending == -1 or incorrect < pending):
+			pending = incorrect
 	return pending
 
 
@@ -821,14 +833,15 @@ func _next_request(batch_id: int) -> Types.Request:
 		request.reader = _reader
 	else:
 		var input_bytes: Array[PackedByteArray] = []
+		input_bytes.resize(_queues.size())
 		var input_statuses: PackedInt32Array = PackedInt32Array()
+		input_statuses.resize(_queues.size())
 		for player: int in range(_queues.size()):
-			var input: Queue.Result = _queues[player].input(step.y)
-			if input.code != Queue.Code.OK:
+			var input_code: int = _queues[player]._read_input_into(step.y, input_bytes, input_statuses, player)
+			if input_code != Queue.Code.OK:
 				_fatal(Code.HISTORY_UNAVAILABLE, step.y, step.x)
 				return null
-			input_bytes.append(input.bytes)
-			input_statuses.append(_input_status(player, step.y, input.status))
+			input_statuses[player] = _input_status(player, step.y, input_statuses[player])
 		_inputs = Types.FrameInputs.new(input_bytes, input_statuses)
 		request.inputs = _inputs
 	_active = request
@@ -874,7 +887,19 @@ func _can_advance(confirmed: int) -> bool:
 
 
 func _confirmed() -> int:
-	return mini(_receipt_minimum(), _confirmation_limit) if _has_confirmation_limit else _receipt_minimum()
+	var receipt: int = _receipt_minimum()
+	if not _has_confirmation_limit:
+		return receipt
+	return receipt if receipt < _confirmation_limit else _confirmation_limit
+
+
+## Records the confirmed frontier a status observation exposes without allocating a status object.
+func _touch_exposed_confirmed() -> void:
+	if _config == null:
+		return
+	var confirmed: int = _confirmed()
+	if confirmed > _exposed_confirmed_high_water:
+		_exposed_confirmed_high_water = confirmed
 
 
 func _receipt_minimum() -> int:
@@ -885,7 +910,9 @@ func _receipt_minimum() -> int:
 			# A dropped slot no longer holds the confirmed frontier back.
 			continue
 		open_slot = true
-		confirmed = mini(confirmed, _received[index])
+		var received: int = _received[index]
+		if received < confirmed:
+			confirmed = received
 	return confirmed if open_slot else _current
 
 

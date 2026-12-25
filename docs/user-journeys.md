@@ -50,8 +50,8 @@ acceptance checks, not replacements for the full unit suites.
 
 | Engine | Commands | Runtime files | Total files | Smoke duration |
 | --- | ---: | ---: | ---: | ---: |
-| Godot 4.3 | 2 | 107 | 132 | 4366 ms |
-| Godot 4.7.2 | 2 | 107 | 132 | 3065 ms |
+| Godot 4.3 | 2 | 107 | 132 | 4651 ms |
+| Godot 4.7.2 | 2 | 107 | 132 | 3098 ms |
 
 The durations above were measured on 2026-12-25 in the devcontainer; they are
 host-specific observations, not a CI threshold.
@@ -60,12 +60,12 @@ host-specific observations, not a CI threshold.
 
 [Session hot-path measurements](experiments/session-hot-path-performance.md)
 own the commands, workload shapes, checksums and published numbers. The
-current published baseline is host-specific and was measured on 2026-12-02:
+current published baseline is host-specific and was measured on 2026-12-25:
 
 | Engine | Steady p50 us (2 / 4 / 8) | Rollback p50 us (2 / 4 / 8) |
 | --- | --- | --- |
-| Godot 4.7.2 | 31.7 / 44.6 / 68.5 | 51.7 / 67.2 / 99.8 |
-| Godot 4.3 | 69.3 / 62.7 / 88.2 | 118.1 / 98.5 / 133.4 |
+| Godot 4.7.2 | 29.8 / 40.9 / 61.3 | 46.9 / 62.5 / 90.5 |
+| Godot 4.3 | 42.8 / 54.3 / 79.0 | 69.2 / 83.9 / 117.8 |
 
 `make product-scorecard GODOT=/path/to/godot` refreshes the onboarding and
 hot-path JSON receipts under `.cache/reference/results/`. The qualification

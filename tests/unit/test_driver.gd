@@ -19,6 +19,18 @@ class AcknowledgementCountingSession:
 		return result
 
 
+class EndNotificationInputSession:
+	extends Session
+	var inject_on_end: bool = true
+
+
+	func _end_driver_notification() -> void:
+		super._end_driver_notification()
+		if inject_on_end:
+			inject_on_end = false
+			receive_input(1, 0, PackedByteArray([0]))
+
+
 class Game:
 	extends RefCounted
 	var value: int = 0
@@ -435,6 +447,21 @@ func _notifications(context: RefCounted) -> void:
 	context.equal(busy_driver.step(0, _samples(0)).code, Types.Code.BUSY, "external batch rejects driver")
 	context.equal(busy_notices.size(), 0, "no completion for someone else's batch")
 	busy_session.terminate()
+	var notification_session: EndNotificationInputSession = EndNotificationInputSession.new()
+	var notification_config: Config = Config.new()
+	notification_config.sync_test = false
+	notification_config.local_players = PackedInt32Array([0])
+	notification_config.check_distance = 0
+	notification_config.max_prediction_frames = 2
+	notification_config.queue_capacity = 6
+	notification_config.history_slots = 3
+	notification_config.max_snapshot_bytes = 8
+	notification_config.storage_budget_bytes = 65536
+	context.equal(notification_session.configure(notification_config), Types.Code.OK, "post-notification session configured")
+	var notification_driver: Driver = Driver.new(notification_session, Game.new())
+	context.equal(notification_driver.step(0, [Driver.LocalInput.new(0, 0, PackedByteArray([1]))]).code, Types.Code.OK, "step completes before notification delivery")
+	context.equal(notification_session.received_frames()[1], 0, "notification handler delivered remote input")
+	context.equal(notification_session._exposed_confirmed_high_water, 0, "post-notification confirmation is exposed")
 
 
 # Value: protects=rejected driver sample lists permit corrected retries; fails_when=valid prefix commits before invalid tail; why_new=validation covers one sample only; seam=none

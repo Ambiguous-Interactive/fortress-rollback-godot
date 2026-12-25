@@ -147,26 +147,36 @@ func add_input_with_reclaim_floor(sample_frame: int, bytes: PackedByteArray, rec
 
 
 func _add_input(sample_frame: int, bytes: PackedByteArray, reclaim_floor: int) -> Result:
-	if _capacity == 0:
-		return Result.new(Code.NOT_CONFIGURED)
-	if not _valid_frame(sample_frame) or _delay > FRAME_MAX - sample_frame:
-		return Result.new(Code.FRAME_RANGE)
-	if bytes.size() != _neutral.size():
-		return Result.new(Code.INPUT_WIDTH)
+	var code: int = _add_input_code(sample_frame, bytes, reclaim_floor)
+	if code != Code.OK:
+		return Result.new(code)
 	if _frozen:
 		# A dropped slot stops accepting inputs; the frozen value keeps every survivor aligned.
 		return Result.new(Code.OK, _frozen_frame)
+	return Result.new(Code.OK, sample_frame + _delay)
+
+
+## Code-only add path for the session hot path; public add_input() owns its Result.
+func _add_input_code(sample_frame: int, bytes: PackedByteArray, reclaim_floor: int) -> int:
+	if _capacity == 0:
+		return Code.NOT_CONFIGURED
+	if not _valid_frame(sample_frame) or _delay > FRAME_MAX - sample_frame:
+		return Code.FRAME_RANGE
+	if bytes.size() != _neutral.size():
+		return Code.INPUT_WIDTH
+	if _frozen:
+		return Code.OK
 	var scheduled: int = sample_frame + _delay
 	if _last_added != -1 and scheduled != _last_added + 1:
-		return Result.new(Code.OUT_OF_ORDER)
+		return Code.OUT_OF_ORDER
 	var required: int = scheduled - _last_added
 	var code: int = _append_check(required, reclaim_floor)
 	if code != Code.OK:
-		return Result.new(code)
+		return code
 	while _last_added + 1 < scheduled:
 		_append(_last_added + 1, _neutral, reclaim_floor)
 	_append(scheduled, bytes, reclaim_floor)
-	return Result.new(Code.OK, scheduled)
+	return Code.OK
 
 
 ## Validate an immutable retained overlap followed by a sequential missing suffix.
@@ -210,26 +220,45 @@ func install_missing_backfill(start: int, inputs: Array[PackedByteArray], reclai
 ## Return actual input outside prediction episodes, or frozen repeat-latest bytes.
 ## Mismatch refuses all reads until reset_prediction; confirmed_input remains available.
 func input(frame: int) -> Result:
+	var out_bytes: Array[PackedByteArray] = [PackedByteArray()]
+	var out_statuses: PackedInt32Array = PackedInt32Array([Status.NONE])
+	var code: int = _read_input_into(frame, out_bytes, out_statuses, 0)
+	if code != Code.OK:
+		return Result.new(code)
+	return Result.new(Code.OK, frame, out_bytes[0], out_statuses[0])
+
+
+## Shared lookup for the session hot path: reads the immutable sample snapshot without an owned copy.
+## Public input() copies the snapshot into its returned Result; callers must not mutate out_bytes.
+func _read_input_into(frame: int, out_bytes: Array[PackedByteArray], out_statuses: PackedInt32Array, slot: int) -> int:
 	if _capacity == 0:
-		return Result.new(Code.NOT_CONFIGURED)
+		return Code.NOT_CONFIGURED
 	if not _valid_frame(frame):
-		return Result.new(Code.FRAME_RANGE)
+		return Code.FRAME_RANGE
 	if _first_incorrect != -1:
-		return Result.new(Code.PREDICTION_MISMATCH)
+		return Code.PREDICTION_MISMATCH
 	# Rust records this request even if the frame predates the logical tail.
 	_last_requested = frame
 	if _frozen and frame > _frozen_frame:
-		return Result.new(Code.OK, frame, _last_actual, Status.DISCONNECTED)
+		out_bytes[slot] = _last_actual
+		out_statuses[slot] = Status.DISCONNECTED
+		return Code.OK
 	if frame == _reclaimed_frame:
-		return Result.new(Code.OK, frame, _reclaimed_bytes, Status.CONFIRMED)
+		out_bytes[slot] = _reclaimed_bytes
+		out_statuses[slot] = Status.CONFIRMED
+		return Code.OK
 	if frame < _tail_frame:
-		return Result.new(Code.BEFORE_RETAINED)
+		return Code.BEFORE_RETAINED
 	if _prediction_frame == -1:
 		if _length > 0 and frame <= _last_added:
-			return Result.new(Code.OK, frame, _slots[frame % _capacity], Status.CONFIRMED)
+			out_bytes[slot] = _slots[frame % _capacity]
+			out_statuses[slot] = Status.CONFIRMED
+			return Code.OK
 		_prediction_frame = _last_added + 1
 		_prediction_bytes = _last_actual.duplicate()
-	return Result.new(Code.OK, frame, _prediction_bytes, Status.PREDICTED)
+	out_bytes[slot] = _prediction_bytes
+	out_statuses[slot] = Status.PREDICTED
+	return Code.OK
 
 
 ## Inspect a physical confirmed frame tag, including logically discarded slots.
@@ -249,18 +278,32 @@ func confirmed_input(frame: int) -> Result:
 ## Recovery accepts only the contiguous retained interval, excluding stale physical tags.
 ## Unlike input(), this exact actual lookup does not change prediction or request bookkeeping.
 func retained_confirmed_input(frame: int) -> Result:
+	var code: int = _retained_confirmed_code(frame)
+	if code != Code.OK:
+		return Result.new(code)
+	if frame == _reclaimed_frame:
+		return Result.new(Code.OK, frame, _reclaimed_bytes, Status.CONFIRMED)
+	return Result.new(Code.OK, frame, _slots[frame % _capacity], Status.CONFIRMED)
+
+
+## Code-only retained range check for the session hot path.
+func _retained_confirmed_code(frame: int) -> int:
 	if _capacity == 0:
-		return Result.new(Code.NOT_CONFIGURED)
+		return Code.NOT_CONFIGURED
 	if not _valid_frame(frame):
-		return Result.new(Code.FRAME_RANGE)
+		return Code.FRAME_RANGE
 	var first: int = _tail_frame
 	if _reclaimed_frame != -1 and _reclaimed_frame + 1 == _tail_frame:
 		first = _reclaimed_frame
 	if _length == 0 or frame < first:
-		return Result.new(Code.BEFORE_RETAINED)
+		return Code.BEFORE_RETAINED
 	if frame > _last_added:
-		return Result.new(Code.NO_CONFIRMED_INPUT)
-	return confirmed_input(frame)
+		return Code.NO_CONFIRMED_INPUT
+	if frame == _reclaimed_frame:
+		return Code.OK
+	if _frames[frame % _capacity] != frame:
+		return Code.NO_CONFIRMED_INPUT
+	return Code.OK
 
 
 ## Exact contiguous logical actual interval, excluding stale physical tags and predictions.

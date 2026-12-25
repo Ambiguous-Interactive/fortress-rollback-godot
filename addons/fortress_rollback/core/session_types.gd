@@ -197,8 +197,9 @@ class FrameInputs:
 		var sample: PackedByteArray = _bytes[player]
 		if destination.size() != sample.size():
 			return Code.INPUT_WIDTH
-		for index: int in destination.size():
-			destination[index] = sample[index]
+		var copy: PackedByteArray = sample.duplicate()
+		destination.clear()
+		destination.append_array(copy)
 		return Code.OK
 
 
