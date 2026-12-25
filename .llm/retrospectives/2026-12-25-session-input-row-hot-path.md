@@ -22,7 +22,7 @@
 | --- | --- | --- | --- |
 | 1 | Recorded the allocation/scans-over-copies finding and its measured evidence. | `.llm/knowledge/gdscript-runtime.md` | `make lint-llm`, `make test-llm` |
 | 2 | Recorded the ownership-boundary and validation-cache lessons in the session retrospective and pinned them with regression assertions. | `.llm/retrospectives/2026-12-25-session-input-row-hot-path.md`, `tests/unit/test_frame_inputs.gd`, `tests/unit/test_session.gd`, `tests/unit/test_snapshot_history.gd` | `make gate`, delta adversarial re-review |
-| 3 | Refreshed both-pin product scorecard numbers and onboarding durations; updated the regression budget lower bound after the optimization. | `docs/user-journeys.md`, `docs/experiments/session-hot-path-performance.md` | `make product-scorecard GODOT=<4.3|4.7.2>`, `make check-journeys` |
+| 3 | Refreshed both-pin product scorecard numbers and onboarding durations; updated the regression budget lower bound after the optimization. | `docs/user-journeys.md`, `docs/experiments/session-hot-path-performance.md` | `make product-scorecard GODOT=<4.3>` and `GODOT=<4.7.2>`, `make check-journeys` |
 
 ## Prune Ledger
 
