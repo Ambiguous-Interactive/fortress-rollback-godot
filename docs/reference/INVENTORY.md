@@ -116,7 +116,11 @@ and ring wrap in both queue implementations.
 
 The [pinned frozen-queue audit](../input-queue.md#pinned-frozen-queue-applicability)
 binds the frozen delay no-op and transactional retained-cut lookup to separate
-Godot queue cases. An expert session case checks the rollback floor independently.
+Godot queue cases. `certified_freeze` adds direct certified-value coverage for
+`freeze_with_value`, `simulated_input` and `retained_simulated_input`. An
+expert session case checks the rollback floor independently, and
+`test_peer_drop_history.gd::freeze_validation_edges` pins the public session
+freeze validation edges and replay tail.
 
 The [strategy audit](../input-queue.md#prediction-strategy-applicability)
 records executable repeat-last coverage and reviewed applicability for blank
@@ -4350,6 +4354,59 @@ input/status rewrites stop at boundaries 3/4 and 5/6 with
 `input_digest`/`state_checksum`. The case is registered in
 `scripts/reference/ownership_probes.py` and mapped by the parity ledger's
 dropped replay/status `port_test_ids`; native/browser parity remains unclaimed.
+
+## Session 809 certified freeze evidence
+
+Session 809 adds direct deterministic coverage for the certified frozen-input
+contract without production changes or new coverage receipts:
+
+- `tests/unit/test_input_queue.gd::certified_freeze` passes 301 assertions per
+  repeat on both pinned editors at seed 1701. It covers every refusal
+  (`NOT_CONFIGURED`, invalid frames, wrong widths and an unreceived cut)
+  preserving the correction marker and retained interval; accepted certified
+  cuts after discard and ring wrap where `freeze_at` refuses; caller byte
+  ownership; disconnected `input`, `simulated_input` and
+  `retained_simulated_input` past the cut with retained actual semantics and
+  the raw/retained confirmed distinction through the cut; idempotent second
+  freeze; frozen add/backfill behavior; and correction-marker preservation and
+  minimization. Four `input_queue.gd` mutants failed named assertions
+  (`empty width refusal code`, `unreceived cut refusal code`,
+  `later raw row simulated_input disconnected status`,
+  `last added past the cut sets the correction marker`); files were restored
+  clean.
+- `tests/unit/test_peer_drop_history.gd::freeze_validation_edges` passes 186
+  assertions per repeat on both pinned editors at seed 1701. It covers
+  `INVALID_PLAYER` for local and out-of-range players, `INPUT_WIDTH` for wrong
+  widths including an empty array payload, `HISTORY_UNAVAILABLE` for an
+  unreceived cut, `INVALID_FRAME` below `confirmed_freeze_floor` and for
+  invalid frames, refusal atomicity for `frozen_frame`, pending rollback and
+  retained inputs, `BUSY` during an active recovery batch, idempotent second
+  certified freeze preserving the first cut/value, and replay-tail recovery
+  with confirmed rows through the cut and disconnected rows after it. Three
+  `session.gd` mutants failed named assertions
+  (`width 0 certified freeze refusal code`,
+  `idempotent certified freeze accepts another frame and value`,
+  `future unreceived cut certified freeze refusal code`); files were restored
+  clean.
+- The focused two-suite run reports `passed: true` on Godot 4.3 and 4.7.2 at
+  seed 1701 with `--verify-inventory` and `--jobs 1`: 24 cases and 19,677
+  assertions per repeat in each of two fresh processes per invocation
+  (`test_input_queue.gd`: 13 cases, 2,117 assertions; `test_peer_drop_history.gd`:
+  11 cases, 17,560 assertions). Both cases are declared in
+  `scripts/reference/ownership_probes.py`. Ledger mappings add only
+  `certified_freeze` to `FreezeConvergence.cfg`/`FreezeConvergence.tla` and
+  `freeze_validation_edges` to `replay-recording-recovery` and
+  `graceful-drop-continue-fail-closed`; no decisions or statuses change and
+  `semantic_audit_complete` stays false.
+
+```sh
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.3/Godot_v4.3-stable_linux.arm64 \
+  --verify-inventory --suite res://tests/unit/test_input_queue.gd \
+  --suite res://tests/unit/test_peer_drop_history.gd --seed 1701 --jobs 1
+python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.7.2/Godot_v4.7.2-stable_linux.arm64 \
+  --verify-inventory --suite res://tests/unit/test_input_queue.gd \
+  --suite res://tests/unit/test_peer_drop_history.gd --seed 1701 --jobs 1
+```
 
 ## Remaining B2 requirements
 

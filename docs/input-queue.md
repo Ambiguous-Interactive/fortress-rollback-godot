@@ -232,6 +232,21 @@ freeze APIs when the first affected frame precedes the rollback floor. It
 also verifies that a certified cut at the last simulated frame can continue
 after the ring releases its cut row.
 
+The `certified_freeze` case pins the certified frozen-input contract directly.
+It checks every `freeze_with_value` refusal (`NOT_CONFIGURED`, `FRAME_RANGE`,
+`INPUT_WIDTH` and `NO_CONFIRMED_INPUT`) preserves the correction marker and
+retained interval. It accepts a certified cut whose row was discarded or
+overwritten by ring wrap, where `freeze_at` refuses, and verifies caller byte
+ownership. After freezing, `input`, `simulated_input` and
+`retained_simulated_input` report `DISCONNECTED` with the certified value past
+the cut, while `confirmed_input` and `retained_confirmed_input` keep raw and
+retained actual lookup distinct. The case also pins the idempotent second
+freeze, frozen add/backfill behavior and correction-marker preservation or
+minimization. On Godot 4.3 and 4.7.2 at seed 1701 it passes 301 assertions per
+repeat in two fresh processes per invocation. Four targeted production mutants
+(removed width check, removed cut check, skipped disconnected status in
+`simulated_input`, skipped correction marker) each failed a named assertion.
+
 ## Prediction strategy applicability
 
 The [pinned strategy module](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/src/input_queue/prediction.rs#L67)

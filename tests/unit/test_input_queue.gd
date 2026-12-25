@@ -20,6 +20,7 @@ func cases() -> PackedStringArray:
 			"reclaim_delay",
 			"frozen_delay",
 			"released_freeze_cut",
+			"certified_freeze",
 		]
 	)
 
@@ -50,6 +51,8 @@ func run_case(name: String, context: RefCounted) -> void:
 			_frozen_delay(context)
 		"released_freeze_cut":
 			_released_freeze_cut(context)
+		"certified_freeze":
+			_certified_freeze(context)
 	context.finish()
 
 
@@ -115,6 +118,231 @@ func _released_freeze_cut(context: RefCounted) -> void:
 	queue.reset_prediction()
 	context.equal(queue.input(3).status, Queue.Status.DISCONNECTED, "the accepted cut disconnects the slot")
 	context.equal(queue.input(3).bytes, PackedByteArray([9]), "the disconnected row repeats the retained cut")
+
+
+# Value: protects=the certified frozen-input contract; fails_when=freeze_with_value accepts bad input, loses ownership, or the frozen tail disagrees;
+# why_new=no unit case called freeze_with_value, simulated_input or retained_simulated_input; seam=none
+func _certified_freeze(context: RefCounted) -> void:
+	_certified_freeze_refusals(context)
+	_certified_freeze_retained_cut(context)
+	_certified_freeze_released_cut(context)
+	_certified_freeze_wrapped_cut(context)
+	_certified_freeze_marker(context)
+
+
+func _certified_refusal_queue() -> Queue:
+	var queue: Queue = Queue.new()
+	queue.configure(4, PackedByteArray([0, 0]))
+	queue.add_input(0, PackedByteArray([7, 7]))
+	queue.input(2)
+	queue.add_input(1, PackedByteArray([8, 8]))
+	queue.add_input(2, PackedByteArray([9, 9]))
+	queue.add_input(3, PackedByteArray([10, 10]))
+	queue.discard_confirmed_frames(1)
+	return queue
+
+
+func _certified_freeze_refusals(context: RefCounted) -> void:
+	var unconfigured: Queue = Queue.new()
+	context.equal(unconfigured.freeze_with_value(0, PackedByteArray([1])), Queue.Code.NOT_CONFIGURED, "unconfigured certified freeze is refused")
+	context.equal(unconfigured.first_incorrect_frame(), -1, "unconfigured refusal preserves the correction marker")
+	context.equal(unconfigured.retained_frame_range(), PackedInt64Array(), "unconfigured refusal keeps the retained interval empty")
+	context.equal(unconfigured.simulated_input(0).code, Queue.Code.NOT_CONFIGURED, "unconfigured refusal leaves the queue unfrozen")
+	context.equal(unconfigured.configure(4, PackedByteArray([0, 0])), Queue.Code.OK, "configure after the unconfigured refusal")
+	context.equal(unconfigured.input(0).status, Queue.Status.PREDICTED, "unconfigured refusal leaves a normal queue")
+
+	var rows: Array[Dictionary] = [
+		{ "label": "negative frame", "frame": -1, "bytes": PackedByteArray([5, 5]), "expected": Queue.Code.FRAME_RANGE },
+		{ "label": "frame past maximum", "frame": Queue.FRAME_MAX + 1, "bytes": PackedByteArray([5, 5]), "expected": Queue.Code.FRAME_RANGE },
+		{ "label": "empty width", "frame": 2, "bytes": PackedByteArray(), "expected": Queue.Code.INPUT_WIDTH },
+		{ "label": "short width", "frame": 2, "bytes": PackedByteArray([5]), "expected": Queue.Code.INPUT_WIDTH },
+		{ "label": "long width", "frame": 2, "bytes": PackedByteArray([5, 5, 5]), "expected": Queue.Code.INPUT_WIDTH },
+		{ "label": "unreceived cut", "frame": 4, "bytes": PackedByteArray([5, 5]), "expected": Queue.Code.NO_CONFIRMED_INPUT },
+	]
+	for row: Dictionary in rows:
+		var label: String = row["label"]
+		var queue: Queue = _certified_refusal_queue()
+		context.equal(queue.first_incorrect_frame(), 1, label + " fixture has a pending correction")
+		context.equal(queue.retained_frame_range(), PackedInt64Array([1, 3]), label + " fixture retains frames one through three")
+		var bytes: PackedByteArray = row["bytes"]
+		var code: int = queue.freeze_with_value(row["frame"], bytes)
+		context.equal(code, row["expected"], label + " refusal code")
+		context.equal(queue.first_incorrect_frame(), 1, label + " refusal preserves the correction marker")
+		context.equal(queue.retained_frame_range(), PackedInt64Array([1, 3]), label + " refusal preserves the retained interval")
+		for frame: int in range(1, 4):
+			context.bytes_equal(queue.retained_confirmed_input(frame).bytes, PackedByteArray([frame + 7, frame + 7]), frame, label + " refusal preserves retained row")
+		var accepted: int = queue.freeze_with_value(2, PackedByteArray([99, 99]))
+		context.equal(accepted, Queue.Code.OK, label + " refusal leaves a later valid freeze accepted")
+		context.equal(queue.retained_simulated_input(3).status, Queue.Status.DISCONNECTED, label + " accepted freeze disconnects the next frame")
+		context.bytes_equal(queue.retained_simulated_input(3).bytes, PackedByteArray([99, 99]), 3, label + " accepted freeze stores the sentinel value")
+		context.equal(queue.retained_simulated_input(2).status, Queue.Status.CONFIRMED, label + " accepted freeze keeps the cut frame confirmed")
+		context.bytes_equal(queue.retained_simulated_input(2).bytes, PackedByteArray([9, 9]), 2, label + " accepted freeze keeps the cut frame actual bytes")
+
+
+func _certified_freeze_retained_cut(context: RefCounted) -> void:
+	var queue: Queue = Queue.new()
+	context.equal(queue.configure(4, PackedByteArray([0, 0])), Queue.Code.OK, "configure the retained certified cut queue")
+	for frame: int in range(4):
+		context.equal(queue.add_input(frame, PackedByteArray([frame + 7, frame + 7])).frame, frame, "accept the retained actual row")
+	var certified: PackedByteArray = PackedByteArray([42, 42])
+	context.equal(queue.freeze_with_value(2, certified), Queue.Code.OK, "freeze at a retained row with the certified tail value")
+	context.equal(queue.first_incorrect_frame(), 3, "freezing before the latest added row marks the first affected frame")
+	certified[0] = 99
+	for frame: int in range(3):
+		var actual: PackedByteArray = PackedByteArray([frame + 7, frame + 7])
+		_expect_confirmed(context, queue.confirmed_input(frame), frame, actual, "retained cut confirmed_input")
+		_expect_confirmed(context, queue.retained_confirmed_input(frame), frame, actual, "retained cut retained_confirmed_input")
+		_expect_confirmed(context, queue.simulated_input(frame), frame, actual, "retained cut simulated_input")
+		_expect_confirmed(context, queue.retained_simulated_input(frame), frame, actual, "retained cut retained_simulated_input")
+	_expect_confirmed(context, queue.confirmed_input(3), 3, PackedByteArray([10, 10]), "later raw row confirmed_input")
+	_expect_confirmed(context, queue.retained_confirmed_input(3), 3, PackedByteArray([10, 10]), "later raw row retained_confirmed_input")
+	_expect_disconnected(context, queue.simulated_input(3), 3, PackedByteArray([42, 42]), "later raw row simulated_input disconnected")
+	_expect_disconnected(context, queue.retained_simulated_input(3), 3, PackedByteArray([42, 42]), "later raw row retained_simulated_input disconnected")
+	context.equal(queue.confirmed_input(4).code, Queue.Code.NO_CONFIRMED_INPUT, "future raw row confirmed_input refused")
+	context.equal(queue.retained_confirmed_input(4).code, Queue.Code.NO_CONFIRMED_INPUT, "future raw row retained_confirmed_input refused")
+	_expect_disconnected(context, queue.simulated_input(4), 4, PackedByteArray([42, 42]), "future frame simulated_input disconnected")
+	_expect_disconnected(context, queue.retained_simulated_input(4), 4, PackedByteArray([42, 42]), "future frame retained_simulated_input disconnected")
+	context.equal(queue.freeze_with_value(0, PackedByteArray([77, 77])), Queue.Code.OK, "second certified freeze is idempotent")
+	context.equal(queue.first_incorrect_frame(), 3, "idempotent second freeze preserves the correction marker")
+	_expect_disconnected(context, queue.retained_simulated_input(4), 4, PackedByteArray([42, 42]), "second freeze keeps the first certified value")
+	queue.reset_prediction()
+	_expect_disconnected(context, queue.input(3), 3, PackedByteArray([42, 42]), "frozen input past the cut reports disconnected")
+	_expect_confirmed(context, queue.input(2), 2, PackedByteArray([9, 9]), "frozen input at the cut keeps actual history")
+	var ignored: Queue.Result = queue.add_input(4, PackedByteArray([55, 55]))
+	context.equal(ignored.code, Queue.Code.OK, "frozen add_input is ignored")
+	context.equal(ignored.frame, 2, "frozen add_input reports the frozen frame")
+	context.equal(queue.add_input(4, PackedByteArray([55])).code, Queue.Code.INPUT_WIDTH, "frozen add_input still validates width")
+	context.equal(queue.add_input(-1, PackedByteArray([55, 55])).code, Queue.Code.FRAME_RANGE, "frozen add_input still validates frame")
+	var backfill: Array[PackedByteArray] = [PackedByteArray([55, 55])]
+	context.equal(queue.validate_missing_backfill(4, backfill, 0), Queue.Code.OUT_OF_ORDER, "frozen validate_missing_backfill refuses rows")
+	context.equal(queue.install_missing_backfill(4, backfill, 0), Queue.Code.OUT_OF_ORDER, "frozen install_missing_backfill refuses rows")
+	var empty: Array[PackedByteArray] = []
+	context.equal(queue.validate_missing_backfill(4, empty, 0), Queue.Code.OK, "frozen validate_missing_backfill accepts an empty chunk")
+	context.equal(queue.install_missing_backfill(4, empty, 0), Queue.Code.OK, "frozen install_missing_backfill ignores an empty chunk")
+	context.equal(queue.retained_frame_range(), PackedInt64Array([0, 3]), "frozen backfill and add preserve the retained interval")
+	context.equal(queue.confirmed_input(4).code, Queue.Code.NO_CONFIRMED_INPUT, "frozen add_input and backfill append no row")
+	_expect_disconnected(context, queue.simulated_input(4), 4, PackedByteArray([42, 42]), "ignored add preserves the certified tail")
+
+
+func _certified_freeze_released_cut(context: RefCounted) -> void:
+	var queue: Queue = Queue.new()
+	context.equal(queue.configure(4, PackedByteArray([0, 0])), Queue.Code.OK, "configure the released certified cut queue")
+	for frame: int in range(3):
+		context.equal(queue.add_input(frame, PackedByteArray([frame + 7, frame + 7])).frame, frame, "accept the pre-release actual row")
+	context.equal(queue.discard_confirmed_frames(2), Queue.Code.OK, "release rows before the certified cut")
+	context.equal(queue.retained_frame_range(), PackedInt64Array([2, 2]), "discard leaves only the newest retained row")
+	context.equal(queue.freeze_at(1), Queue.Code.NO_CONFIRMED_INPUT, "freeze_at still refuses the released cut")
+	context.equal(queue.first_incorrect_frame(), -1, "refused freeze_at preserves the correction marker")
+	var certified: PackedByteArray = PackedByteArray([42, 42])
+	context.equal(queue.freeze_with_value(1, certified), Queue.Code.OK, "certified freeze accepts the released cut")
+	context.equal(queue.first_incorrect_frame(), 2, "released certified freeze marks the first affected frame")
+	certified[0] = 99
+	context.equal(queue.confirmed_input(1).code, Queue.Code.OK, "released cut raw lookup still sees the stale tag")
+	_expect_confirmed(context, queue.confirmed_input(1), 1, PackedByteArray([8, 8]), "released cut confirmed_input keeps the physical tag")
+	context.equal(queue.retained_confirmed_input(1).code, Queue.Code.BEFORE_RETAINED, "released cut retained_confirmed_input refuses the stale tag")
+	_expect_confirmed(context, queue.simulated_input(1), 1, PackedByteArray([8, 8]), "released cut simulated_input keeps the physical cut tag")
+	context.equal(queue.retained_simulated_input(1).code, Queue.Code.BEFORE_RETAINED, "released cut retained_simulated_input refuses the stale tag")
+	_expect_confirmed(context, queue.confirmed_input(2), 2, PackedByteArray([9, 9]), "released cut later raw row confirmed_input")
+	_expect_confirmed(context, queue.retained_confirmed_input(2), 2, PackedByteArray([9, 9]), "released cut later raw row retained_confirmed_input")
+	_expect_disconnected(context, queue.simulated_input(2), 2, PackedByteArray([42, 42]), "released cut later row simulated_input disconnected")
+	_expect_disconnected(context, queue.retained_simulated_input(2), 2, PackedByteArray([42, 42]), "released cut later row retained_simulated_input disconnected")
+	_expect_disconnected(context, queue.simulated_input(3), 3, PackedByteArray([42, 42]), "released cut future simulated_input disconnected")
+	_expect_disconnected(context, queue.retained_simulated_input(3), 3, PackedByteArray([42, 42]), "released cut future retained_simulated_input disconnected")
+	context.equal(queue.freeze_with_value(2, PackedByteArray([77, 77])), Queue.Code.OK, "released cut second freeze is idempotent")
+	context.equal(queue.first_incorrect_frame(), 2, "released cut second freeze preserves the correction marker")
+	_expect_disconnected(context, queue.retained_simulated_input(2), 2, PackedByteArray([42, 42]), "released cut second freeze keeps the first value")
+	_expect_confirmed(context, queue.confirmed_input(2), 2, PackedByteArray([9, 9]), "released cut second freeze keeps raw history")
+	queue.reset_prediction()
+	context.equal(queue.input(1).code, Queue.Code.BEFORE_RETAINED, "frozen input at a released cut refuses the stale tag")
+	_expect_disconnected(context, queue.input(2), 2, PackedByteArray([42, 42]), "frozen input past the released cut reports disconnected")
+	_expect_disconnected(context, queue.input(3), 3, PackedByteArray([42, 42]), "frozen future input reports disconnected")
+
+
+func _certified_freeze_wrapped_cut(context: RefCounted) -> void:
+	var queue: Queue = Queue.new()
+	context.equal(queue.configure(3, PackedByteArray([0, 0])), Queue.Code.OK, "configure the wrapped certified cut queue")
+	for frame: int in range(3):
+		context.equal(queue.add_input(frame, PackedByteArray([frame + 7, frame + 7])).frame, frame, "accept the initial ring row")
+	context.equal(queue.discard_confirmed_frames(1), Queue.Code.OK, "release the slot to wrap")
+	context.equal(queue.add_input(3, PackedByteArray([10, 10])).frame, 3, "wrap the ring over the cut row")
+	context.equal(queue.retained_frame_range(), PackedInt64Array([1, 3]), "the wrapped cut is not retained")
+	context.equal(queue.confirmed_input(0).code, Queue.Code.NO_CONFIRMED_INPUT, "the wrapped cut tag is overwritten")
+	context.equal(queue.freeze_at(0), Queue.Code.NO_CONFIRMED_INPUT, "freeze_at refuses a wrapped-away cut")
+	context.equal(queue.first_incorrect_frame(), -1, "wrapped freeze_at refusal preserves the correction marker")
+	context.equal(queue.freeze_with_value(0, PackedByteArray([42, 42])), Queue.Code.OK, "certified freeze accepts a wrapped-away cut")
+	context.equal(queue.retained_confirmed_input(0).code, Queue.Code.BEFORE_RETAINED, "wrapped cut retained_confirmed_input refuses the cut")
+	context.equal(queue.retained_simulated_input(0).code, Queue.Code.BEFORE_RETAINED, "wrapped cut retained_simulated_input refuses the cut")
+	context.equal(queue.simulated_input(0).code, Queue.Code.NO_CONFIRMED_INPUT, "wrapped cut simulated_input uses raw lookup")
+	for frame: int in range(1, 4):
+		var actual: PackedByteArray = PackedByteArray([frame + 7, frame + 7])
+		_expect_confirmed(context, queue.confirmed_input(frame), frame, actual, "wrapped later raw row confirmed_input")
+		_expect_confirmed(context, queue.retained_confirmed_input(frame), frame, actual, "wrapped later raw row retained_confirmed_input")
+		_expect_disconnected(context, queue.simulated_input(frame), frame, PackedByteArray([42, 42]), "wrapped later row simulated_input disconnected")
+		_expect_disconnected(context, queue.retained_simulated_input(frame), frame, PackedByteArray([42, 42]), "wrapped later row retained_simulated_input disconnected")
+	queue.reset_prediction()
+	context.equal(queue.input(0).code, Queue.Code.BEFORE_RETAINED, "frozen input below the wrapped retained bound refused")
+	for frame: int in range(1, 4):
+		_expect_disconnected(context, queue.input(frame), frame, PackedByteArray([42, 42]), "frozen input past the wrapped cut disconnected")
+
+
+func _certified_freeze_marker(context: RefCounted) -> void:
+	var rows: Array[Dictionary] = [
+		{ "label": "last added past the cut", "cut": 1, "last_added": 2, "last_requested": -1, "existing": -1, "expected": 2 },
+		{ "label": "last requested past the cut", "cut": 1, "last_added": 1, "last_requested": 2, "existing": -1, "expected": 2 },
+		{ "label": "requests only reach the cut", "cut": 1, "last_added": 1, "last_requested": 1, "existing": -1, "expected": -1 },
+		{ "label": "earlier pending correction preserved", "cut": 1, "last_added": 2, "last_requested": 2, "existing": 1, "expected": 1 },
+		{ "label": "later pending correction minimized", "cut": 1, "last_added": 4, "last_requested": 4, "existing": 4, "expected": 2 },
+		{ "label": "pending correction at the cut preserved", "cut": 1, "last_added": 1, "last_requested": 1, "existing": 1, "expected": 1 },
+	]
+	for row: Dictionary in rows:
+		var label: String = row["label"]
+		var queue: Queue = _certified_marker_queue(row)
+		context.equal(queue.first_incorrect_frame(), row["existing"], label + " fixture establishes its correction")
+		context.equal(queue.freeze_with_value(row["cut"], PackedByteArray([42, 42])), Queue.Code.OK, label + " freeze succeeds")
+		context.equal(queue.first_incorrect_frame(), row["expected"], label + " sets the correction marker")
+
+
+func _certified_marker_queue(row: Dictionary) -> Queue:
+	var last_added: int = row["last_added"]
+	var last_requested: int = row["last_requested"]
+	var existing: int = row["existing"]
+	var queue: Queue = Queue.new()
+	queue.configure(8, PackedByteArray([0, 0]))
+	if existing == 4:
+		queue.add_input(0, PackedByteArray([7, 7]))
+		queue.input(4)
+		for frame: int in range(1, 4):
+			queue.add_input(frame, PackedByteArray([7, 7]))
+		queue.add_input(4, PackedByteArray([8, 8]))
+		return queue
+	if existing == 1 and last_added == 2:
+		queue.add_input(0, PackedByteArray([7, 7]))
+		queue.input(2)
+		queue.add_input(1, PackedByteArray([8, 8]))
+		queue.add_input(2, PackedByteArray([9, 9]))
+		return queue
+	if existing == 1:
+		queue.add_input(0, PackedByteArray([7, 7]))
+		queue.input(1)
+		queue.add_input(1, PackedByteArray([8, 8]))
+		return queue
+	for frame: int in range(last_added + 1):
+		queue.add_input(frame, PackedByteArray([frame + 7, frame + 7]))
+	if last_requested >= 0:
+		queue.input(last_requested)
+	return queue
+
+
+func _expect_confirmed(context: RefCounted, result: Queue.Result, frame: int, expected: PackedByteArray, label: String) -> void:
+	context.equal(result.code, Queue.Code.OK, label + " code")
+	context.equal(result.status, Queue.Status.CONFIRMED, label + " status")
+	context.bytes_equal(result.bytes, expected, frame, label + " bytes")
+
+
+func _expect_disconnected(context: RefCounted, result: Queue.Result, frame: int, expected: PackedByteArray, label: String) -> void:
+	context.equal(result.code, Queue.Code.OK, label + " code")
+	context.equal(result.status, Queue.Status.DISCONNECTED, label + " status")
+	context.bytes_equal(result.bytes, expected, frame, label + " bytes")
 
 
 # Value: protects=accepted delayed bytes and next frame; fails_when=a resend replaces bytes or advances the queue; why_new=validation checks return codes; seam=none

@@ -2740,7 +2740,8 @@
         "res://tests/unit/test_peer_drop_survivors.gd::agreed_frame",
         "res://tests/unit/test_peer_drop_history.gd::unequal_exposed_frontiers",
         "res://tests/unit/test_input_queue.gd::frozen_delay",
-        "res://tests/unit/test_input_queue.gd::released_freeze_cut"
+        "res://tests/unit/test_input_queue.gd::released_freeze_cut",
+        "res://tests/unit/test_input_queue.gd::certified_freeze"
       ],
       "rationale": "Positive FreezeConvergence configuration checks survivors converging a dropped slot down to a global-min frame. Godot converges earlier: the coordinated barrier waits for a certified all-survivor cut before freezing and InputQueue.freeze_at/freeze_with_value require retained or certified history (peer_drop_barrier.gd; test_peer_drop_survivors.gd; test_input_queue.gd). The stronger barrier/pre-freeze requirement is the reviewed local divergence; the stalled-freeze convergence path is not claimed.",
       "review": {
@@ -2756,8 +2757,10 @@
         "res://tests/unit/test_peer_drop_survivors.gd::agreed_frame",
         "res://tests/unit/test_peer_drop_survivors.gd::one_history",
         "res://tests/unit/test_peer_drop_history.gd::pending_repair_raised_cut",
+        "res://tests/unit/test_peer_drop_history.gd::freeze_validation_edges",
         "res://tests/unit/test_input_queue.gd::frozen_delay",
-        "res://tests/unit/test_input_queue.gd::released_freeze_cut"
+        "res://tests/unit/test_input_queue.gd::released_freeze_cut",
+        "res://tests/unit/test_input_queue.gd::certified_freeze"
       ],
       "rationale": "Pinned FreezeConvergence model lets survivors freeze at different local frames and re-roll down a gossip minimum. The Godot peer instead commits one certified all-survivor cut and installs the agreed/certified frozen value (peer_drop_barrier.gd; peer_drop_history.gd; test_peer_drop_survivors.gd::one_history), while freeze_at requires an exact retained cut and freeze_with_value requires a received certified cut (test_input_queue.gd). This is a stricter intentional divergence; the source staggered-convergence path is not exercised.",
       "review": {
@@ -7995,6 +7998,7 @@
             "res://tests/unit/test_peer_drop_history.gd::missing_actual_rows",
             "res://tests/unit/test_peer_drop_history.gd::pending_repair_raised_cut",
             "res://tests/unit/test_peer_drop_history.gd::last_survivor_receipts",
+            "res://tests/unit/test_peer_drop_history.gd::freeze_validation_edges",
             "res://tests/unit/test_peer_drop_survivors.gd::agreed_frame",
             "res://tests/unit/test_peer_drop_survivors.gd::one_history",
             "res://tests/unit/test_driver_drop_parity.gd::confirmed_departure",
@@ -8050,7 +8054,8 @@
             "res://tests/unit/test_replay_drop.gd::retained_freeze",
             "res://tests/unit/test_replay_drop.gd::certified_freeze",
             "res://tests/unit/test_replay_drop.gd::two_cut_drops",
-            "res://tests/unit/test_peer_session.gd::max_width_record_replay"
+            "res://tests/unit/test_peer_session.gd::max_width_record_replay",
+            "res://tests/unit/test_peer_drop_history.gd::freeze_validation_edges"
           ],
           "rationale": "Pinned tests/sessions/replay_recording.rs (633 lines; SHA-256 c061fe1d4f0778bc2919fef44ae314bbcaf64ed2070c84847332bb3f9bbb9f2e) checks corrected replay playback, correction bursts without desync reports, recovery finalization of withheld frames, withheld-row non-invention and prediction-matching rows (tests at 165-561). Local replay cases pin corrected-row playback, changed-rule detection, checksum/boundary settlement, terminal/recovery capture, drop freeze/certified states and capture guards; scripts/oracle/replay_launch.py compares actual upstream and production Godot replay behavior. Broader remote/browser replay qualification remains deferred under #45. The max_width_record_replay case records a real corrected two-peer maximum-width session with withheld/reordered inputs and replays it through callback and expert playback.",
           "review": {
