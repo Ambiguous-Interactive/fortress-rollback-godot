@@ -200,7 +200,9 @@ static func _accepts_view_class(view_class: StringName, method: String) -> bool:
 func step(now_us: int, local_inputs: Array[LocalInput]) -> StepResult:
 	if _native_backend != null:
 		return _native_unsupported()
-	var before: int = _session.status().current_frame if _session != null else 0
+	if _session != null:
+		_session._touch_exposed_confirmed()
+	var before: int = _session._current if _session != null else 0
 	return _step(now_us, local_inputs, true, before)
 
 
@@ -213,7 +215,9 @@ func step_local(now_us: int, local_inputs: Array[PackedByteArray]) -> StepResult
 			return _result(Types.Code.BUSY, before_native)
 		_is_stepping = true
 		return _finish(_native_backend._step(now_us, local_inputs), before_native)
-	var before: int = _session.status().current_frame if _session != null else 0
+	if _session != null:
+		_session._touch_exposed_confirmed()
+	var before: int = _session._current if _session != null else 0
 	if _is_stepping:
 		return _result(Types.Code.BUSY, before)
 	if _session == null or _game == null:
@@ -226,9 +230,10 @@ func step_local(now_us: int, local_inputs: Array[PackedByteArray]) -> StepResult
 	if code != Types.Code.OK:
 		_is_stepping = true
 		return _finish(code, before)
+	var local_mask: int = _session._local_mask
 	var local_count: int = 0
 	for player: int in range(_sample_indices.size()):
-		if _session.input_delay(player) >= 0:
+		if (local_mask & (1 << player)) != 0:
 			local_count += 1
 	if local_inputs.size() != local_count:
 		_is_stepping = true
@@ -237,7 +242,7 @@ func step_local(now_us: int, local_inputs: Array[PackedByteArray]) -> StepResult
 		_local_samples.append(LocalInput.new(0, 0, PackedByteArray()))
 	var index: int = 0
 	for player: int in range(_sample_indices.size()):
-		if _session.input_delay(player) < 0:
+		if (local_mask & (1 << player)) == 0:
 			continue
 		var sample: LocalInput = _local_samples[index]
 		sample.player = player
@@ -262,8 +267,10 @@ func step_local(now_us: int, local_inputs: Array[PackedByteArray]) -> StepResult
 func recover(now_us: int) -> StepResult:
 	if _native_backend != null:
 		return _native_unsupported()
+	if _session != null:
+		_session._touch_exposed_confirmed()
 	var empty: Array[LocalInput] = []
-	var before: int = _session.status().current_frame if _session != null else 0
+	var before: int = _session._current if _session != null else 0
 	return _step(now_us, empty, false, before)
 
 
@@ -272,7 +279,9 @@ func recover(now_us: int) -> StepResult:
 func capture_replay_boundary() -> StepResult:
 	if _native_backend != null:
 		return _native_unsupported()
-	var before: int = _session.status().current_frame if _session != null else 0
+	if _session != null:
+		_session._touch_exposed_confirmed()
+	var before: int = _session._current if _session != null else 0
 	if _is_stepping:
 		return _result(Types.Code.BUSY, before)
 	if _session == null or _game == null:
@@ -409,8 +418,9 @@ func _step(now_us: int, local_inputs: Array[LocalInput], allow_advance: bool, be
 			if prior_index != -1 and local_inputs[prior_index].bytes != sample.bytes:
 				return _finish(Types.Code.INPUT_ALREADY_SUBMITTED, before)
 			_sample_indices[sample.player] = index
+		var local_mask: int = _session._local_mask
 		for player: int in range(_sample_indices.size()):
-			if _sample_indices[player] != -1 or _session.input_delay(player) < 0:
+			if _sample_indices[player] != -1 or (local_mask & (1 << player)) == 0:
 				continue
 			if _session._scheduled_local_input_code(player) == Types.Code.MISSING_LOCAL_INPUT:
 				# No batch can open without this sample. Let the engine prioritize terminal exhaustion.
@@ -447,10 +457,9 @@ func _consume_requests(advance: Types.Result, before: int) -> StepResult:
 	while true:
 		var request: Types.Request = advance.batch.next_request()
 		if request == null:
-			var status: Types.Status = _session.status()
-			if status.lifecycle == Types.Lifecycle.TERMINATED:
-				code = status.reason
-			return _finish(code, before, status)
+			if _session._reason != Types.Code.OK:
+				code = _session._reason
+			return _finish(code, before)
 		# Capture identities before application callbacks can edit request metadata.
 		var batch_id: int = request.batch_id
 		var request_id: int = request.request_id
@@ -483,11 +492,19 @@ func _consume_requests(advance: Types.Result, before: int) -> StepResult:
 
 
 func _result(code: int, before: int, completed_status: Types.Status = null) -> StepResult:
+	if _native_backend == null:
+		var session_result: StepResult = StepResult.new(code, before, _session._current if _session != null else 0)
+		if _session != null:
+			_session._touch_exposed_confirmed()
+			# A stopped session keeps its own cause, so a client can tell a desync from a plain stop.
+			session_result.reason = _session._reason
+			session_result.failure_frame = _session._failure_frame
+			session_result.failure_kind = _session._failure_kind
+		return session_result
 	var status: Types.Status = completed_status
 	if status == null:
 		status = self.status()
 	var result: StepResult = StepResult.new(code, before, status.current_frame)
-	# A stopped session keeps its own cause, so a client can tell a desync from a plain stop.
 	result.reason = status.reason
 	result.failure_frame = status.failure_frame
 	result.failure_kind = status.failure_kind
@@ -505,9 +522,15 @@ func _finish(code: int, before: int, completed_status: Types.Status = null) -> S
 		if _session != null:
 			_session._end_driver_notification()
 		# A handler may cancel future work after this operation already completed.
-		var status: Types.Status = self.status()
-		result.reason = status.reason
-		result.failure_frame = status.failure_frame
-		result.failure_kind = status.failure_kind
+		if _native_backend == null:
+			if _session != null:
+				result.reason = _session._reason
+				result.failure_frame = _session._failure_frame
+				result.failure_kind = _session._failure_kind
+		else:
+			var status: Types.Status = self.status()
+			result.reason = status.reason
+			result.failure_frame = status.failure_frame
+			result.failure_kind = status.failure_kind
 	_is_stepping = false
 	return result

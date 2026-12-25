@@ -28,6 +28,12 @@ func _init(bytes: PackedByteArray = PackedByteArray(), is_live: bool = false) ->
 	_is_live = is_live
 
 
+## Internal view over an immutable history slot; the slot is replaced, never mutated.
+func _adopt_owned(bytes: PackedByteArray) -> void:
+	_bytes = bytes
+	_is_live = true
+
+
 func read_bytes(count: int) -> ReadResult:
 	var code: int = status()
 	if code != Code.OK:

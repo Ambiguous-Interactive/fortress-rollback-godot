@@ -47,3 +47,10 @@ func _expire() -> void:
 
 func _written_copy() -> PackedByteArray:
 	return _bytes.duplicate()
+
+
+## Transfer the written bytes to their permanent owner; the writer expires in the same caller.
+func _take_bytes() -> PackedByteArray:
+	var bytes: PackedByteArray = _bytes
+	_bytes = PackedByteArray()
+	return bytes

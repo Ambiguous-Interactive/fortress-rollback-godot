@@ -185,6 +185,8 @@
 
 ### Improved
 
+- **Session input rows**: Reduce per-frame input-row and driver work without changing canonical checksums. [Measurements](docs/experiments/session-hot-path-performance.md#session-input-row-and-driver-overhead)
+
 - Export short confirmed replay prefixes faster on Godot 4.3 and 4.4 when a much larger input buffer is retained. [Measurements](docs/experiments/session-hot-path-performance.md#exporting-a-short-finalized-replay-prefix)
 
 - Reduce rollback and replay capture work when the session retains large snapshots or recordings. [Measurements](docs/experiments/session-hot-path-performance.md#admission-with-retained-snapshots-and-recordings)
