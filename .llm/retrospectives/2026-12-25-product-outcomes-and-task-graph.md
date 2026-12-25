@@ -64,7 +64,8 @@
   scorecard missing from qualification; completed audit status in the PLAN
   map; Git-quoted and first-parent merge paths; unmerged-branch history and the
   newest-five replan rule; invalid benchmark workload metadata and mixed
-  stderr; onboarding scenes not started; and evidence path prefix validation.
+  stderr; onboarding scenes not started; evidence path prefix validation; and
+  unordered percentile validation.
 
 ## Outcome
 

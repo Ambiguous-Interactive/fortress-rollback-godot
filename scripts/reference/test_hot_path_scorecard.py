@@ -103,6 +103,13 @@ class HotPathScorecardTest(unittest.TestCase):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "checksum"):
                 hot_path_scorecard.parse_report(json.dumps(report))
 
+    def test_unordered_percentiles_fail_closed(self) -> None:
+        for entry in ("snapshot", "snapshot_read"):
+            report = copy.deepcopy(_report())
+            report[entry].update({"p50_us": 15, "p95_us": 14, "p99_us": 12})
+            with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, "unordered percentiles"):
+                hot_path_scorecard.parse_report(json.dumps(report))
+
     def test_invalid_workload_settings_fail_closed(self) -> None:
         for key in ("state_bytes", "frames", "samples", "window"):
             for value in (0, None, True):

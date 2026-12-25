@@ -34,6 +34,8 @@ def _metric(entry: object, name: str) -> dict:
     for field in ("p50_us", "p95_us", "p99_us"):
         if not _positive_int(entry.get(field)):
             raise ValueError(f"benchmark report missing valid {field} for {name}")
+    if not entry["p50_us"] <= entry["p95_us"] <= entry["p99_us"]:
+        raise ValueError(f"benchmark report has unordered percentiles for {name}")
     if not _positive_int(entry.get("checksum")):
         raise ValueError(f"benchmark report missing valid checksum for {name}")
     return entry
