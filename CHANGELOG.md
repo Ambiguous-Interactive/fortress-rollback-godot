@@ -185,7 +185,7 @@
 
 ### Improved
 
-- **Protocol codec decode**: Reduce input packet decode time by 29–34% without changing canonical bytes or checksums. [Measurements](docs/experiments/session-hot-path-performance.md#protocol-codec-decode-and-lazy-message-configuration)
+- **Protocol codec workload**: Reduce INPUT packet encode and decode time by 29–34% without changing canonical bytes or checksums. [Measurements](docs/experiments/session-hot-path-performance.md#protocol-codec-decode-and-lazy-message-configuration)
 
 - **Session input rows**: Reduce per-frame input-row and driver work without changing canonical checksums. [Measurements](docs/experiments/session-hot-path-performance.md#session-input-row-and-driver-overhead)
 
