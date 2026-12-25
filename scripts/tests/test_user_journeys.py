@@ -132,16 +132,19 @@ class JourneyScorecardTest(unittest.TestCase):
 
     def test_markdown_anchors_handle_duplicates_and_fenced_code(self) -> None:
         (self.root / "docs" / "guide.md").write_text(
-            "# Guide\n\n```text\n# Hidden\n```\n\n# Guide\n", encoding="utf-8"
+            "# Guide\n\n```text\n# Hidden\n```\n\n````md\n```\n# FourHidden\n```\n````\n\n# Guide\n",
+            encoding="utf-8",
         )
         self._write(self._rows())
         with (self.root / "docs" / "user-journeys.md").open("a", encoding="utf-8") as handle:
             handle.write("\nSee [second](guide.md#guide-1) and [first](guide.md#guide).\n")
         self.assertEqual(check_user_journeys.check(self.root), [])
-        with (self.root / "docs" / "user-journeys.md").open("a", encoding="utf-8") as handle:
-            handle.write("\nSee [hidden](guide.md#hidden).\n")
-        errors = check_user_journeys.check(self.root)
-        self.assertTrue(any("broken anchor" in error for error in errors), errors)
+        for anchor in ("hidden", "fourhidden"):
+            with self.subTest(anchor=anchor):
+                original = (self.root / "docs" / "user-journeys.md").read_text(encoding="utf-8")
+                (self.root / "docs" / "user-journeys.md").write_text(original + f"\nSee [bad](guide.md#{anchor}).\n", encoding="utf-8")
+                errors = check_user_journeys.check(self.root)
+                self.assertTrue(any("broken anchor" in error for error in errors), errors)
 
     def test_ignores_url_paths_and_make_prose(self) -> None:
         rows = self._rows()
@@ -151,6 +154,13 @@ class JourneyScorecardTest(unittest.TestCase):
         )
         self._write(rows)
         self.assertEqual(check_user_journeys.check(self.root), [])
+
+    def test_backticked_make_target_is_not_suppressed_by_prose_words(self) -> None:
+        rows = self._rows()
+        rows[0] = (rows[0][0], rows[0][1], "`make all`", rows[0][3], rows[0][4])
+        self._write(rows)
+        errors = check_user_journeys.check(self.root)
+        self.assertTrue(any("missing make target all" in error for error in errors), errors)
 
     def test_repository_scorecard_is_valid(self) -> None:
         self.assertEqual(check_user_journeys.check(REPO), [])

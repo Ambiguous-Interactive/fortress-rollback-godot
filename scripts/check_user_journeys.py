@@ -31,10 +31,10 @@ URL_RE = re.compile(r"(?:https?|mailto):[^\s`]+")
 TARGET_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*):(?!=)", re.MULTILINE)
 # Common English words after "make" in prose are not command targets.
 MAKE_PROSE_WORDS = frozenset({
-    "a", "an", "the", "this", "that", "these", "those", "it", "them", "sure",
-    "sense", "progress", "change", "changes", "room", "space", "work", "use",
-    "way", "ways", "both", "all", "one", "more", "less",
+    "a", "an", "the", "this", "that", "these", "those", "it", "them",
+    "sure", "sense",
 })
+FENCE_RE = re.compile(r"^(`{3,}|~{3,})(.*)$")
 
 
 def _normalize(cell: str) -> str:
@@ -73,13 +73,19 @@ def _slug(heading: str) -> str:
 
 def _md_anchors(path: Path) -> set[str]:
     anchors: set[str] = set()
-    fenced = False
+    fence_char = ""
+    fence_length = 0
     for line in path.read_text(encoding="utf-8").splitlines():
         stripped = line.lstrip()
-        if stripped.startswith(("```", "~~~")):
-            fenced = not fenced
+        fence = FENCE_RE.match(stripped)
+        if fence_char:
+            if fence and fence.group(1)[0] == fence_char and len(fence.group(1)) >= fence_length and not fence.group(2).strip():
+                fence_char = ""
+                fence_length = 0
             continue
-        if fenced:
+        if fence:
+            fence_char = fence.group(1)[0]
+            fence_length = len(fence.group(1))
             continue
         match = re.match(r"^#{1,6}\s+(.+?)\s*$", line)
         if not match:
@@ -92,6 +98,23 @@ def _md_anchors(path: Path) -> set[str]:
             suffix += 1
         anchors.add(candidate)
     return anchors
+
+
+def _make_errors(journey: str, text: str, targets: set[str]) -> list[str]:
+    errors = []
+    checked = set()
+    for token in re.findall(r"`([^`]+)`", text):
+        for target in MAKE_RE.findall(_strip_urls(token)):
+            checked.add(target)
+            if target not in targets:
+                errors.append(f"{journey}: missing make target {target}")
+    raw = re.sub(r"`[^`]*`", "", _strip_urls(text))
+    for target in MAKE_RE.findall(raw):
+        if target in MAKE_PROSE_WORDS or target in checked:
+            continue
+        if target not in targets:
+            errors.append(f"{journey}: missing make target {target}")
+    return errors
 
 
 def check(root: Path) -> list[str]:
@@ -147,11 +170,7 @@ def check(root: Path) -> list[str]:
         if not row["Acceptance evidence"].strip():
             errors.append(f"{journey}: missing acceptance evidence")
         errors.extend(_path_errors(root, journey, row_text))
-        for target in MAKE_RE.findall(_strip_urls(row_text)):
-            if target in MAKE_PROSE_WORDS:
-                continue
-            if target not in targets:
-                errors.append(f"{journey}: missing make target {target}")
+        errors.extend(_make_errors(journey, row_text, targets))
         if status == "ready":
             evidence_paths = [path.removeprefix("res://") for path in PATH_IN_TEXT_RE.findall(_strip_urls(row["Acceptance evidence"]))]
             if not any(path.startswith(("tests/", "scripts/")) for path in evidence_paths):
