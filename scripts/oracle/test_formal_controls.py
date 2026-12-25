@@ -208,17 +208,32 @@ class RegistryTests(unittest.TestCase):
 
 class OutcomeTests(unittest.TestCase):
     def test_registered_counterexample_is_required_verbatim(self):
+        for entry in formal_controls.CONTROLS:
+            expected = entry['counterexample']
+            exit_code = 13 if expected.startswith('Error: Temporal property') else 12
+            wrong_code = 12 if exit_code == 13 else 13
+            with self.subTest(config=entry['config']):
+                self.assertEqual(formal_controls.outcome(exit_code, log(expected), 'ok', expected=expected)['counterexample'], expected)
+                # A violation legitimately halts the search with states still queued.
+                self.assertEqual(formal_controls.outcome(exit_code, log(expected, queue=4), 'ok', expected=expected)['returncode'], exit_code)
+                banner = 'Error: The behavior up to this point is:'
+                self.assertEqual(formal_controls.outcome(exit_code, log(expected + '\n' + banner), 'banner', expected=expected)['returncode'], exit_code)
+                for log_text, code in ((log('Error: Temporal property SomethingElse was violated.'), exit_code),
+                                        (log('Error: Parsing or semantic analysis failed.\n' + expected), exit_code),
+                                        # The registered category needs its matching TLC exit code.
+                                        (log(expected), 0),
+                                        (log(expected), wrong_code)):
+                    with self.subTest(log=log_text.splitlines()[0], code=code), self.assertRaises(ValueError):
+                        formal_controls.outcome(code, log_text, 'bad', expected=expected)
+
+    def test_unclassified_column_zero_error_is_rejected(self):
         expected = formal_controls.CONTROLS[0]['counterexample']
-        self.assertEqual(formal_controls.outcome(13, log(expected), 'ok', expected=expected)['counterexample'], expected)
-        # A violation legitimately halts the search with states still queued.
-        self.assertEqual(formal_controls.outcome(13, log(expected, queue=4), 'ok', expected=expected)['returncode'], 13)
-        for log_text, code in ((log('Error: Temporal property SomethingElse was violated.'), 13),
-                                (log('Error: Parsing or semantic analysis failed.\n' + expected), 13),
-                                # A temporal-property violation must exit 13; exit 0 or 12 is a different verdict.
-                                (log(expected), 0),
-                                (log(expected), 12)):
-            with self.subTest(log=log_text.splitlines()[0], code=code), self.assertRaises(ValueError):
-                formal_controls.outcome(code, log_text, 'bad', expected=expected)
+        with self.assertRaisesRegex(ValueError, 'positive companion reported an error'):
+            formal_controls.outcome(0, log('Error: Deadlock reached.', complete=True), 'deadlock', expected=None)
+        with self.assertRaisesRegex(ValueError, 'registered column-zero error line'):
+            formal_controls.outcome(13, log(expected + '\nError: Deadlock reached.'), 'mixed', expected=expected)
+        with self.assertRaisesRegex(ValueError, 'registered column-zero error line'):
+            formal_controls.outcome(13, log(expected + '\nError: The behavior up to this point is:\nError: Deadlock reached.'), 'banner-plus-error', expected=expected)
 
     def test_a_control_that_stops_failing_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'expected exactly one violation'):
@@ -365,6 +380,7 @@ class OutcomeTests(unittest.TestCase):
         names = registered_names()
         bad_logs = (
             ('violation', log('Error: Invariant Something is violated.'), 0),
+            ('unclassified error', log('Error: Deadlock reached.', complete=True), 0),
             ('zero states', formal_controls.COMPLETE + '\n'
              '0 states generated, 0 distinct states found, 0 states left on queue.\n', 0),
             ('parse failure', log('Error: Parsing or semantic analysis failed.', complete=True), 0),

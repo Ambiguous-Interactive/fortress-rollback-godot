@@ -383,11 +383,13 @@ companion proves the jar reached a complete state graph instead of dying during
 analysis. A companion that reaches no states at all (an unsatisfiable `Init`
 prints a normal clean completion over zero states) is rejected as vacuous rather
 than counted as exhausted. The launcher requires the registered property to be
-the run's only violation line, at column zero, with its own TLC exit code (12 for
-an invariant, 13 for a temporal property), and no parse, analysis, clean-completion,
-tool-failure or timeout line. A requirement that merely has to appear somewhere
-would let a second, unrelated failure — or the expected text quoted inside
-another case's counterexample dump — satisfy it. Every registered module,
+the run's only column-zero violation, with its own TLC exit code (12 for an
+invariant, 13 for a temporal property), and no parse, analysis,
+clean-completion, tool-failure or timeout line. Any other column-zero `Error:`
+line fails closed except TLC's counterexample banner. A requirement that merely
+has to appear somewhere would let
+a second, unrelated failure — or the expected text quoted inside another
+case's counterexample dump — satisfy it. Every registered module,
 configuration and positive model must also match the reviewed digest in
 `docs/reference/parity-ledger.json#inventory.files`; a neutralized `FIX_MODE`
 that still fails its property would otherwise pass. That binding catches an
@@ -408,9 +410,11 @@ own pinned module in its own output directory and metadir:
 | `InputQueue.cfg` | `InputQueue.tla` | Queue length 3, max frame 4; `SafetyInvariant`. | Exit 0; 1,067,942 generated, 56,540 distinct, zero queued. |
 | `Rollback.cfg` | `Rollback.tla` | Max prediction 1, max frame 3, two players; `SafetyInvariant`; liveness disabled. | Exit 0; 29,226,602 generated, 1,796,835 distinct, zero queued. |
 
-Every positive model must exit 0 with a clean completion, no violation line,
-zero queued states and a non-empty distinct state graph; parse, tool, timeout,
-violation, nonzero-exit and zero-state outcomes fail closed. Each model binds
+Every positive model must exit 0 with a clean completion, no column-zero
+`Error:` line, zero queued states and a non-empty distinct state graph; parse,
+tool, timeout, violation, unclassified error, nonzero-exit and zero-state
+outcomes fail closed. Early-stop negative-control state counts vary with TLC
+worker order and are not fixed expectations. Each model binds
 its reviewed config and module digests from
 `docs/reference/parity-ledger.json#inventory.files` and follows the same
 metadir and fail-closed outcome rules as the controls and their companions. The

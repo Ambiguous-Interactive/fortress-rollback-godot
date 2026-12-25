@@ -3973,9 +3973,11 @@ models: `SyncHandshakeV1Mismatch.cfg` against `SyncHandshakeV1.tla`,
 `InputQueue.tla`, and `Rollback.cfg` against `Rollback.tla`. Each positive model
 runs with the pinned TLC jar in its own output directory and metadir, binds its
 config and module to reviewed digests in `docs/reference/parity-ledger.json`,
-and must exit 0 with a clean completion, no violation line, zero queued states
-and a non-empty distinct state count; parse, tool, timeout, nonzero-exit,
-violation and zero-state outcomes fail closed. The receipt records each model's
+and must exit 0 with a clean completion, no column-zero `Error:` line, zero
+queued states and a non-empty distinct state count; parse, tool, timeout,
+nonzero-exit, violation, unclassified-error and zero-state outcomes fail closed.
+Negative controls also reject any column-zero `Error:` line beyond the named
+violation and TLC's counterexample banner. The receipt records each model's
 `verified` verdict, exit code, distinct state count and config, module and
 transcript digests under `positive_models`.
 [Controls gate](../oracle.md#registered-upstream-controls).
@@ -4331,10 +4333,11 @@ changing production runtime behavior:
   `scripts/oracle/test_formal_controls.py` unittest identities. Deferred
   families fall from 49 to 45; `semantic_audit_complete` remains false.
 - **Unchanged controls and limits.** The four negative controls still
-  reproduced their named counterexamples (808/252, 591/249, 2,065/870 and
-  707/375 generated/distinct states, exit codes 13/12/12/12); their positive
-  companions exhausted 129,028/46,224, 689,917/57,493, 4,848/1,896 and
-  890,032/120,516 generated/distinct states with zero queued. The direct
+  reproduced their named counterexamples with exit codes 13/12/12/12; their
+  early-stop generated/distinct counts vary with TLC worker order and are not
+  fixed expectations. Their positive companions exhausted
+  129,028/46,224, 689,917/57,493, 4,848/1,896 and 890,032/120,516
+  generated/distinct states with zero queued. The direct
   `TimeSync`, `InputQueue` and `Rollback` model runs do not claim signed
   projection equivalence, runtime-projection completeness, fair-liveness
   refinement, coverage receipts or release coverage. Those families and
@@ -4374,10 +4377,10 @@ contract without production changes or new coverage receipts:
   `later raw row simulated_input disconnected status`,
   `last added past the cut sets the correction marker`); files were restored
   clean.
-- `tests/unit/test_peer_drop_history.gd::freeze_validation_edges` passes 186
+- `tests/unit/test_peer_drop_history.gd::freeze_validation_edges` passes 180
   assertions per repeat on both pinned editors at seed 1701. It covers
-  `INVALID_PLAYER` for local and out-of-range players, `INPUT_WIDTH` for wrong
-  widths including an empty array payload, `HISTORY_UNAVAILABLE` for an
+  `INVALID_PLAYER` for local and out-of-range players, `INPUT_WIDTH` for empty,
+  short and long packed inputs, `HISTORY_UNAVAILABLE` for an
   unreceived cut, `INVALID_FRAME` below `confirmed_freeze_floor` and for
   invalid frames, refusal atomicity for `frozen_frame`, pending rollback and
   retained inputs, `BUSY` during an active recovery batch, idempotent second
@@ -4389,15 +4392,18 @@ contract without production changes or new coverage receipts:
   `future unreceived cut certified freeze refusal code`); files were restored
   clean.
 - The focused two-suite run reports `passed: true` on Godot 4.3 and 4.7.2 at
-  seed 1701 with `--verify-inventory` and `--jobs 1`: 24 cases and 19,677
+  seed 1701 with `--verify-inventory` and `--jobs 1`: 24 cases and 19,671
   assertions per repeat in each of two fresh processes per invocation
   (`test_input_queue.gd`: 13 cases, 2,117 assertions; `test_peer_drop_history.gd`:
-  11 cases, 17,560 assertions). Both cases are declared in
-  `scripts/reference/ownership_probes.py`. Ledger mappings add only
-  `certified_freeze` to `FreezeConvergence.cfg`/`FreezeConvergence.tla` and
-  `freeze_validation_edges` to `replay-recording-recovery` and
-  `graceful-drop-continue-fail-closed`; no decisions or statuses change and
-  `semantic_audit_complete` stays false.
+  11 cases, 17,554 assertions). Both cases are declared in
+  `scripts/reference/ownership_probes.py`. This certified-freeze slice adds
+  ledger test-id mappings for `certified_freeze` in
+  `FreezeConvergence.cfg`/`FreezeConvergence.tla` and for
+  `freeze_validation_edges` in `FreezeConvergence.tla`,
+  `replay-recording-recovery` and `graceful-drop-continue-fail-closed`; it
+  changes no decision status itself. The formal slice above separately resolves
+  four archived negative-control configs, and `semantic_audit_complete` stays
+  false.
 
 ```sh
 python3 scripts/run_godot_tests.py --godot .cache/reference/editors/4.3/Godot_v4.3-stable_linux.arm64 \

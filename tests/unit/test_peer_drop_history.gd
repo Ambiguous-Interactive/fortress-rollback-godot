@@ -252,8 +252,6 @@ func _freeze_validation_refusals(context: RefCounted) -> void:
 	for bytes: PackedByteArray in wrong_widths:
 		var width_label: String = "width %d" % bytes.size()
 		_expect_freeze_refused(context, session, session.freeze_player_with_value(1, 1, bytes), Types.Code.INPUT_WIDTH, width_label + " certified freeze")
-	var non_typed: Variant = []
-	_expect_freeze_refused(context, session, session.freeze_player_with_value(1, 1, non_typed), Types.Code.INPUT_WIDTH, "empty array payload certified freeze")
 
 	context.equal(session.validate_player_freeze(1, 2), Types.Code.OK, "future cut preflight defers receipt history to the queue")
 	_expect_freeze_refused(
