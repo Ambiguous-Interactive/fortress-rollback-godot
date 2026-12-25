@@ -1,10 +1,10 @@
-"""Value: the four registered TLA+ controls stay bound to the inventory and fail closed.
+"""Value: the four registered TLA+ controls and positive models stay bound and fail closed.
 
 `docs/reference/INVENTORY.md` names each expected-failure configuration and the
 property it must break. The launcher reads that same table. These tests fail
 when the table drifts from the documented inventory, when a control stops
-naming its own counterexample, or when the verdict reader accepts the wrong
-kind of failure.
+naming its own counterexample, when a positive model stops its own check, or
+when the verdict reader accepts the wrong kind of failure.
 """
 import re
 from pathlib import Path
@@ -27,17 +27,20 @@ def registered_names():
     return names
 
 
-def fake_tlc(commands, *, model_log=None, model_code=0):
-    """A deterministic TLC substitute for the nine registered invocations.
+def fake_tlc(commands, *, model_log=None, model_code=0, model_config=None):
+    """A deterministic TLC substitute for every registered invocation.
 
     The real parser still reads each transcript, so only process execution is
     replaced. When supplied, `model_log`/`model_code` override the standalone
-    positive model's transcript to exercise its fail-closed outcomes.
+    positive model named by `model_config` (defaulting to the first registered
+    model) to exercise its fail-closed outcomes.
     """
+    if model_config is None and model_log is not None:
+        model_config = formal_controls.POSITIVE_MODELS[0]['config']
     def run(command, **kwargs):
         commands.append(list(command))
         name = Path(command[command.index('-config') + 1]).name
-        if name == 'SyncHandshakeV1Mismatch.cfg' and model_log is not None:
+        if name == model_config and model_log is not None:
             text, code = model_log, model_code
         else:
             negative = next((entry for entry in formal_controls.CONTROLS if entry['config'] == name), None)
@@ -92,18 +95,25 @@ class RegistryTests(unittest.TestCase):
                 self.assertTrue(entry['positive'].endswith('.cfg'))
                 self.assertTrue(entry['module'].endswith('.tla'))
 
-    def test_the_positive_mismatch_model_is_registered_against_its_base_module(self):
+    def test_positive_models_are_registered_against_their_base_modules(self):
+        expected = {
+            'SyncHandshakeV1Mismatch.cfg': 'SyncHandshakeV1.tla',
+            'TimeSync.cfg': 'TimeSync.tla',
+            'InputQueue.cfg': 'InputQueue.tla',
+            'Rollback.cfg': 'Rollback.tla',
+        }
         models = {entry['config']: entry['module'] for entry in formal_controls.POSITIVE_MODELS}
-        self.assertEqual(models.get('SyncHandshakeV1Mismatch.cfg'), 'SyncHandshakeV1.tla')
+        self.assertEqual(models, expected)
         self.assertEqual(len(formal_controls.POSITIVE_MODELS), len(models))
         for entry in formal_controls.POSITIVE_MODELS:
             with self.subTest(config=entry['config']):
                 self.assertTrue(entry['config'].endswith('.cfg'))
                 self.assertTrue(entry['module'].endswith('.tla'))
-        review = formal_controls.reviewed_digests({'SyncHandshakeV1Mismatch.cfg', 'SyncHandshakeV1.tla'})
-        for name, value in review.items():
-            with self.subTest(name=name):
-                self.assertRegex(value, r'^[0-9a-f]{64}$')
+        review = formal_controls.reviewed_digests(registered_names())
+        for expected_entry in formal_controls.POSITIVE_MODELS:
+            for key in ('config', 'module'):
+                with self.subTest(name=expected_entry[key]):
+                    self.assertRegex(review[expected_entry[key]], r'^[0-9a-f]{64}$')
 
     def test_registry_covers_each_module_once(self):
         # Two controls on one module would let a single positive companion cover
@@ -267,9 +277,9 @@ class OutcomeTests(unittest.TestCase):
                     formal_controls.check(Path(output), Path('/nonexistent.jar'), {'offline': True}, offline=True)
 
     def test_positive_model_gets_its_own_directories_and_receipt_row(self):
-        # The standalone positive model must run in its own output and metadir,
-        # bind to reviewed config and module digests, and record its verified
-        # verdict and distinct state count without disturbing the controls.
+        # Every standalone positive model must run in its own output directory
+        # and metadir, bind to reviewed config and module digests, and record its
+        # verified verdict and distinct state count without disturbing controls.
         from fetch import digest
         names = registered_names()
         with tempfile.TemporaryDirectory() as tree, tempfile.TemporaryDirectory() as output:
@@ -284,55 +294,71 @@ class OutcomeTests(unittest.TestCase):
                     patch.object(formal_controls.subprocess, 'run', side_effect=fake_tlc(commands)):
                 controls, models = formal_controls.check(
                     Path(output), Path('/nonexistent.jar'), {'offline': True}, offline=True)
-            log_digest = digest(Path(output) / 'SyncHandshakeV1Mismatch/tlc.log')
+            log_digests = {Path(entry['config']).stem: digest(Path(output) / Path(entry['config']).stem / 'tlc.log')
+                           for entry in formal_controls.POSITIVE_MODELS}
         self.assertEqual(len(controls), 4)
-        self.assertEqual(len(commands), 9)
+        self.assertEqual(len(models), 4)
+        # Eight control/companion invocations plus four standalone positive models.
+        self.assertEqual(len(commands), 12)
         metadirs = [command[command.index('-metadir') + 1] for command in commands]
         self.assertEqual(len(metadirs), len(set(metadirs)), 'every TLC run owns a unique metadir')
-        model_commands = [command for command in commands
-                          if command[command.index('-config') + 1].endswith('SyncHandshakeV1Mismatch.cfg')]
-        self.assertEqual(len(model_commands), 1)
-        command = model_commands[0]
-        self.assertEqual(command[-1], str(Path(output) / 'models/SyncHandshakeV1.tla'))
-        metadir = Path(command[command.index('-metadir') + 1])
-        self.assertEqual(metadir, Path(output) / 'SyncHandshakeV1Mismatch/SyncHandshakeV1Mismatch-states')
-        self.assertEqual(metadir.parent.parent, Path(output))
-        self.assertEqual(len(models), 1)
-        row = models[0]
-        self.assertEqual(row['config'], 'SyncHandshakeV1Mismatch.cfg')
-        self.assertEqual(row['module'], 'SyncHandshakeV1.tla')
-        self.assertEqual(row['verdict'], 'verified')
-        self.assertEqual(row['exit'], 0)
-        self.assertEqual(row['distinct_states'], 100)
-        self.assertEqual(row['config_sha256'], reviewed['SyncHandshakeV1Mismatch.cfg'])
-        self.assertEqual(row['module_sha256'], reviewed['SyncHandshakeV1.tla'])
-        self.assertRegex(row['log_sha256'], r'^[0-9a-f]{64}$')
-        self.assertEqual(row['log_sha256'], log_digest)
+        rows = {row['config']: row for row in models}
+        self.assertEqual(set(rows), {entry['config'] for entry in formal_controls.POSITIVE_MODELS})
+        model_directories = []
+        for entry in formal_controls.POSITIVE_MODELS:
+            config, module = entry['config'], entry['module']
+            with self.subTest(config=config):
+                model_commands = [command for command in commands
+                                  if Path(command[command.index('-config') + 1]).name == config]
+                self.assertEqual(len(model_commands), 1)
+                command = model_commands[0]
+                self.assertEqual(command[-1], str(Path(output) / 'models' / module))
+                stem = Path(config).stem
+                metadir = Path(command[command.index('-metadir') + 1])
+                self.assertEqual(metadir, Path(output) / stem / (stem + '-states'))
+                self.assertEqual(metadir.parent.parent, Path(output))
+                model_directories.append(metadir.parent)
+                row = rows[config]
+                self.assertEqual(row['module'], module)
+                self.assertEqual(row['verdict'], 'verified')
+                self.assertEqual(row['exit'], 0)
+                self.assertEqual(row['distinct_states'], 100)
+                self.assertEqual(row['config_sha256'], reviewed[config])
+                self.assertEqual(row['module_sha256'], reviewed[module])
+                self.assertRegex(row['log_sha256'], r'^[0-9a-f]{64}$')
+                self.assertEqual(row['log_sha256'], log_digests[stem])
+        self.assertEqual(len(model_directories), len(set(model_directories)),
+                         'every positive model owns a unique output directory')
 
     def test_mutated_or_missing_positive_model_fails_before_tlc(self):
         from fetch import digest
         names = registered_names()
-        for case in ('mutated', 'missing_config', 'missing_module'):
-            with self.subTest(case=case), tempfile.TemporaryDirectory() as tree, \
-                    tempfile.TemporaryDirectory() as output:
-                pinned = Path(tree) / 'specs/tla'
-                pinned.mkdir(parents=True)
-                absent = {'missing_config': 'SyncHandshakeV1Mismatch.cfg',
-                          'missing_module': 'SyncHandshakeV1.tla'}.get(case)
-                for name in names:
-                    if name != absent:
-                        (pinned / name).write_text(f'\\* synthetic {name}\n', encoding='utf-8')
-                reviewed = {name: digest(pinned / name) for name in names if name != absent}
-                if case == 'mutated':
-                    reviewed['SyncHandshakeV1Mismatch.cfg'] = '0' * 64
-                commands = []
-                with patch.object(formal_controls, 'reviewed_digests', return_value=reviewed), \
-                        patch.object(formal_controls, 'sources', return_value={'fortress': Path(tree)}), \
-                        patch.object(formal_controls.subprocess, 'run', side_effect=fake_tlc(commands)):
-                    expected = 'differs from the reviewed parity-ledger bytes' if case == 'mutated' else 'inputs missing'
-                    with self.assertRaisesRegex(ValueError, expected):
-                        formal_controls.check(Path(output), Path('/nonexistent.jar'), {'offline': True}, offline=True)
-                self.assertEqual(commands, [], 'refusal must happen before TLC starts')
+        for model in formal_controls.POSITIVE_MODELS:
+            for case in ('mutated_config', 'mutated_module', 'missing_config', 'missing_module'):
+                with self.subTest(config=model['config'], case=case), \
+                        tempfile.TemporaryDirectory() as tree, tempfile.TemporaryDirectory() as output:
+                    pinned = Path(tree) / 'specs/tla'
+                    pinned.mkdir(parents=True)
+                    absent = {'missing_config': model['config'],
+                              'missing_module': model['module']}.get(case)
+                    for name in names:
+                        if name != absent:
+                            (pinned / name).write_text(f'\\* synthetic {name}\n', encoding='utf-8')
+                    reviewed = {name: digest(pinned / name) for name in names if name != absent}
+                    if case == 'mutated_config':
+                        reviewed[model['config']] = '0' * 64
+                    elif case == 'mutated_module':
+                        reviewed[model['module']] = '0' * 64
+                    commands = []
+                    with patch.object(formal_controls, 'reviewed_digests', return_value=reviewed), \
+                            patch.object(formal_controls, 'sources', return_value={'fortress': Path(tree)}), \
+                            patch.object(formal_controls.subprocess, 'run', side_effect=fake_tlc(commands)):
+                        expected = ('differs from the reviewed parity-ledger bytes'
+                                    if case.startswith('mutated') else 'inputs missing')
+                        with self.assertRaisesRegex(ValueError, expected):
+                            formal_controls.check(Path(output), Path('/nonexistent.jar'),
+                                                  {'offline': True}, offline=True)
+                    self.assertEqual(commands, [], 'refusal must happen before TLC starts')
 
     def test_positive_model_fails_closed_on_bad_outcomes(self):
         from fetch import digest
@@ -346,21 +372,23 @@ class OutcomeTests(unittest.TestCase):
             ('timeout marker', log('', complete=True) + 'TIMEOUT: TLC exceeded its 900 second bound\n', 0),
             ('nonzero exit', log('', complete=True), 12),
         )
-        for label, text, code in bad_logs:
-            with self.subTest(label=label), tempfile.TemporaryDirectory() as tree, \
-                    tempfile.TemporaryDirectory() as output:
-                pinned = Path(tree) / 'specs/tla'
-                pinned.mkdir(parents=True)
-                for name in names:
-                    (pinned / name).write_text(f'\\* synthetic {name}\n', encoding='utf-8')
-                reviewed = {name: digest(pinned / name) for name in names}
-                commands = []
-                with patch.object(formal_controls, 'reviewed_digests', return_value=reviewed), \
-                        patch.object(formal_controls, 'sources', return_value={'fortress': Path(tree)}), \
-                        patch.object(formal_controls.subprocess, 'run',
-                                     side_effect=fake_tlc(commands, model_log=text, model_code=code)):
-                    with self.assertRaises(ValueError):
-                        formal_controls.check(Path(output), Path('/nonexistent.jar'), {'offline': True}, offline=True)
+        for model in formal_controls.POSITIVE_MODELS:
+            for label, text, code in bad_logs:
+                with self.subTest(config=model['config'], label=label), \
+                        tempfile.TemporaryDirectory() as tree, tempfile.TemporaryDirectory() as output:
+                    pinned = Path(tree) / 'specs/tla'
+                    pinned.mkdir(parents=True)
+                    for name in names:
+                        (pinned / name).write_text(f'\\* synthetic {name}\n', encoding='utf-8')
+                    reviewed = {name: digest(pinned / name) for name in names}
+                    commands = []
+                    with patch.object(formal_controls, 'reviewed_digests', return_value=reviewed), \
+                            patch.object(formal_controls, 'sources', return_value={'fortress': Path(tree)}), \
+                            patch.object(formal_controls.subprocess, 'run',
+                                         side_effect=fake_tlc(commands, model_log=text, model_code=code,
+                                                              model_config=model['config'])):
+                        with self.assertRaises(ValueError):
+                            formal_controls.check(Path(output), Path('/nonexistent.jar'), {'offline': True}, offline=True)
 
     def test_the_parity_ledger_binding_fails_closed(self):
         # An unknown registered name or a ledger without digests is a gate error,

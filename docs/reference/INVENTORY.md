@@ -4,7 +4,7 @@ The [parity ledger](parity-ledger.json) is a reproducible **source-family discov
 baseline and reviewed applicability record**, advancing [B2 / issue 13](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/13).
 All 401 classified source families carry a reviewed decision (see the
 [completed source applicability audit](#completed-source-applicability-audit));
-49 families remain explicitly deferred to owning issues and still block release.
+45 families remain explicitly deferred to owning issues and still block release.
 Executed port coverage is a separate gate: release certification requires
 passing receipts and coverage bundles, not ledger decisions alone.
 The pinned Fortress revision is `25e8020d1a5fd40c4f16b37f97b5ec5329a8566d`.
@@ -3811,8 +3811,11 @@ Formal models and configurations (`specs/tla`):
   but their pinned configurations now execute: `SyncHandshakeV1Fair.cfg` is
   the handlers-disabled positive companion and `formal_controls.py` verifies
   `SyncHandshakeV1Mismatch.cfg` against `SyncHandshakeV1.tla` over a non-empty
-  complete graph (session 808 below). The trace-contract README is excluded
-  documentation.
+  complete graph (session 808 below). Session 809 below also verifies the
+  pinned `TimeSync.cfg`, `InputQueue.cfg` and `Rollback.cfg` positive models
+  directly; those executions do not replace their narrower runtime projections
+  or resolve the fair-liveness, signed-truncation or unsupported-command
+  limits. The trace-contract README is excluded documentation.
   `SpectatorSession.tla` and `.cfg` run through
   `spectator_model.py`/`spectator_launch.py` with an unsafe advance mutant. The
   session-803 queue projection adds the idempotent refreeze row and
@@ -3950,7 +3953,8 @@ trace checks and specific expected counterexamples. [Verification manifest](http
 | Assets | Reusable contract and remaining qualification |
 | --- | --- |
 | `SyncHandshakeV1` configs and traces | The [Godot bounded projection](../oracle-handshake.md#bounded-model-projection) covers matching, sticky mismatch and timeout transitions plus duplicate-reply and event-counter reject controls. The [fair-delivery runtime witness](../oracle-handshake.md#fair-delivery-runtime-witness) pins bounded retry/loss completion and sticky oriented mismatch. `formal_controls.py` executes the handler-disabled, basis-blind, immediate-minimum and provisional-count controls with positive companions and verifies `SyncHandshakeV1Mismatch.cfg` over 4,320 distinct states (8,508 generated, zero queued). A fair-liveness refinement of the Godot implementation, transport fairness and release coverage remain deferred. |
-| `InputQueue`, `Rollback` | The [oracle](../oracle.md) projects shipped queue and rollback state into the pinned models, including the bounded retained-cut freeze repeat, idempotent refreeze and stale-value/refreeze/confirmed-value controls (`queue_formal.py`). Request ownership, freeze cuts missing from the ring, production correction-marker side effects and other conditions outside those projections still need their own matches. |
+| `InputQueue`, `Rollback` | The [oracle](../oracle.md) projects shipped queue and rollback state into the pinned models, including the bounded retained-cut freeze repeat, idempotent refreeze and stale-value/refreeze/confirmed-value controls (`queue_formal.py`). `formal_controls.py` also runs the pinned `InputQueue.cfg`/`InputQueue.tla` model directly (1,067,942 generated, 56,540 distinct, zero queued) and `Rollback.cfg`/`Rollback.tla` model (29,226,602 generated, 1,796,835 distinct, zero queued), both exit 0 with reviewed digests, own directories/metadirs and fail-closed outcomes (session 809 below). Direct bounded model checks do not add runtime projection coverage: request ownership, freeze cuts missing from the ring, production correction-marker side effects, unsupported commands and other conditions outside those projections still need their own matches. |
+| `TimeSync` config and model | The [pacing audit](#scoped-pacing-and-network-statistics-audit) records the pinned TimeSync bounds (`WINDOW_SIZE=2`, `MAX_FRAME=3`, `MAX_ADVANTAGE=1`, two isolated peers) and the signed-truncation divergence. `formal_controls.py` now verifies `TimeSync.cfg` against `TimeSync.tla` directly (7,978,177 generated, 104,976 distinct, zero queued, exit 0) with reviewed digests, its own directory/metadir and fail-closed outcomes (session 809 below). Convergence remains disabled; TLC floors negative division while Rust and Godot truncate toward zero, so the source model is not an exact signed runtime projection and the family stays deferred. |
 | `Concurrency` and the Loom crate | Rust `GameStateCell`, `SavedStates` and telemetry run under the Rust lock and thread scheduler. Godot's contract relies on single-owner request processing, coherent saved bytes and metadata, exact frame tags on ring reuse and owned diagnostics across drains. [Session ADR](../contracts.md), [Loom suites](https://github.com/wallstop/fortress-rollback/tree/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/loom-tests/tests). |
 | Solver verification and Kani | Solver classifications are part of source provenance. The Z3 runner uses handwritten relations and witnesses with no code-linked entries at this pin. Kani invokes bounded Rust harnesses, including frame arithmetic, index safety, protocol event transitions and decode bounds. Those outcomes require port-specific proofs or executable cases for supported paths. [Z3 classifications](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/docs/specs/verification-manifest.toml#L174-L251), [Kani entry points](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/scripts/verification/verify-kani.sh). |
 | Allocator integration contract | The warmed Rust suite checks both allocation operations and bytes with sensitivity controls. It distinguishes 2/4-player inline cases from the 16-player input spill and caps network send/receive and spectator paths independently. Godot must demonstrate its own bounded steady memory and costs in the applicable configurations. [Rust checks](https://github.com/wallstop/fortress-rollback/blob/25e8020d1a5fd40c4f16b37f97b5ec5329a8566d/tests/allocation_contract.rs#L615-L867), [R3](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/24). |
@@ -3959,11 +3963,18 @@ Four registered TLA+ controls are preserved with their named expected
 outcomes. `scripts/oracle/formal_controls.py` executes every row and requires
 that exact counterexample, with a positive companion on the same module
 proving the state graph is still exhaustible. A control that stops failing is a
-gate error, not a pass. The launcher also verifies the registered positive
-`SyncHandshakeV1Mismatch.cfg` fair-delivery model against `SyncHandshakeV1.tla`;
-it must complete cleanly over a non-empty graph and its verdict, state count and
-config, module and transcript digests are recorded under `positive_models` in
-the receipt. [Controls gate](../oracle.md#registered-upstream-controls).
+gate error, not a pass. The launcher also verifies four registered positive
+models: `SyncHandshakeV1Mismatch.cfg` against `SyncHandshakeV1.tla`,
+`TimeSync.cfg` against `TimeSync.tla`, `InputQueue.cfg` against
+`InputQueue.tla`, and `Rollback.cfg` against `Rollback.tla`. Each positive model
+runs with the pinned TLC jar in its own output directory and metadir, binds its
+config and module to reviewed digests in `docs/reference/parity-ledger.json`,
+and must exit 0 with a clean completion, no violation line, zero queued states
+and a non-empty distinct state count; parse, tool, timeout, nonzero-exit,
+violation and zero-state outcomes fail closed. The receipt records each model's
+`verified` verdict, exit code, distinct state count and config, module and
+transcript digests under `positive_models`.
+[Controls gate](../oracle.md#registered-upstream-controls).
 
 | Archived configuration | Expected counterexample |
 | --- | --- |
@@ -3991,8 +4002,9 @@ additional intentional divergences (200 total), 112 additional exclusions
 families name their owning issues (#20, #24, #25, #27, #30, #31, #33, #34, #42,
 #48, #49, #50) and still block release coverage certification, so
 `semantic_audit_complete` stays false. Session 806 later reclassified the six
-handshake trace-contract families as intentional divergences, leaving 49
-deferred families.
+handshake trace-contract families as intentional divergences. Session 809
+resolved four archived negative-control configurations as intentional
+divergences, leaving 45 deferred families.
 
 - Documentation and policy (`docs/`, `wiki/`, `README.md`, `CHANGELOG.md`):
   39 families reviewed. `docs/getting-started.md`, `wiki/Getting-Started.md`,
@@ -4278,6 +4290,52 @@ packaging, native/browser replay comparison and release coverage certification
 remain explicit deferred or divergent limits owned by their issues
 (#13/#24/#27/#34/#45); `semantic_audit_complete` stays false.
 
+## Session 809 formal evidence
+
+Session 809 extends executed pinned TLA+ positive-model evidence without
+changing production runtime behavior:
+
+- **Four direct positive model checks.** `scripts/oracle/formal_controls.py`
+  keeps the four registered negative controls unchanged and keeps
+  `SyncHandshakeV1Mismatch.cfg` registered. It adds direct positive models for
+  `TimeSync.cfg`/`TimeSync.tla`, `InputQueue.cfg`/`InputQueue.tla` and
+  `Rollback.cfg`/`Rollback.tla`. Every positive model runs with the verified TLC
+  jar in its own output directory and metadir, binds reviewed config and module
+  digests from `docs/reference/parity-ledger.json`, and requires exit 0, clean
+  completion, no violations, zero queued states and a non-empty distinct state
+  count. Missing or mutated config or module inputs refuse before TLC starts;
+  parse, tool, timeout, nonzero-exit, violation and zero-state outcomes fail
+  closed for every model. The offline gate exited 0 with 4 registered
+  counterexamples reproduced and 4 positive models verified.
+
+| Positive model | Bounds and checks | TLC result |
+| --- | --- | --- |
+| `SyncHandshakeV1Mismatch.cfg` (`SyncHandshakeV1.tla`) | Fair delivery, two peers, mismatching config, max network 2. | Exit 0; 8,508 generated, 4,320 distinct, zero queued. |
+| `TimeSync.cfg` (`TimeSync.tla`) | Two isolated peer windows, window 2, max frame 3, advantage -1 to 1; convergence property disabled. | Exit 0; 7,978,177 generated, 104,976 distinct, zero queued. |
+| `InputQueue.cfg` (`InputQueue.tla`) | Queue length 3, max frame 4; `SafetyInvariant`. | Exit 0; 1,067,942 generated, 56,540 distinct, zero queued. |
+| `Rollback.cfg` (`Rollback.tla`) | Max prediction 1, max frame 3, two players; `SafetyInvariant`; liveness disabled. | Exit 0; 29,226,602 generated, 1,796,835 distinct, zero queued. |
+
+- **Four archived negative-control decisions resolved.** The previously
+  deferred ledger configurations `SyncHandshakeV1_HandlersDisabled.cfg`,
+  `ChecksumBasis_BasisBlind.cfg`, `CoordinatedPeerDrop_ImmediateMin.cfg` and
+  `CoordinatedReadyDigest_ProvisionalCounts.cfg` now record
+  `intentional-divergence` status with `divergent` applicability. Each
+  rationale cites the pinned `formal_controls.py` execution against its module,
+  its named counterexample and positive companion, and the corresponding Godot
+  divergence or stronger behavior. Each maps existing Godot handshake, checksum,
+  survivor, history, barrier or commit cases plus
+  `scripts/oracle/test_formal_controls.py` unittest identities. Deferred
+  families fall from 49 to 45; `semantic_audit_complete` remains false.
+- **Unchanged controls and limits.** The four negative controls still
+  reproduced their named counterexamples (808/252, 591/249, 2,065/870 and
+  707/375 generated/distinct states, exit codes 13/12/12/12); their positive
+  companions exhausted 129,028/46,224, 689,917/57,493, 4,848/1,896 and
+  890,032/120,516 generated/distinct states with zero queued. The direct
+  `TimeSync`, `InputQueue` and `Rollback` model runs do not claim signed
+  projection equivalence, runtime-projection completeness, fair-liveness
+  refinement, coverage receipts or release coverage. Those families and
+  related decisions remain deferred for their recorded limits (#13, #20, #48).
+
 ## Remaining B2 requirements
 
 Issue 13 stays open for executed coverage and the explicit deferred gaps. The
@@ -4285,7 +4343,7 @@ applicability decisions are complete; no family remains `pending`. Remaining:
 
 - Bind supported scopes to executed coverage receipts with
   `coverage.py --release` on both pinned editors.
-- Resolve or formally classify the 49 `deferred` families owned by the linked
+- Resolve or formally classify the 45 `deferred` families owned by the linked
   issues (#20, #24, #25, #27, #30, #31, #33, #34, #42, #48, #49, #50).
 - Keep `semantic_audit_complete` false until deferred families and executed
   coverage receipts satisfy the release contract.
