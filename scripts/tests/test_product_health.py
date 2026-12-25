@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stderr
+import io
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -61,6 +64,28 @@ class ProductHealthTest(unittest.TestCase):
         self.assertEqual(report["health"], "ok")
         self.assertEqual(report["runtime_changes"], 1)
         self.assertEqual(report["verification_only_changes"], 0)
+
+    def test_malformed_files_and_headers_fail_closed(self) -> None:
+        for files in ("addons/fortress_rollback/core/driver.gd", None, [None], [""]):
+            with self.subTest(files=files), self.assertRaisesRegex(ValueError, "files"):
+                product_health.summarize([{"sha": "a", "subject": "x", "date": "2026-12-25", "files": files}])
+        with self.assertRaisesRegex(ValueError, "header"):
+            product_health.parse_log("\x1edeadbeef\x1f\x1f2026-12-25\naddons/x.gd\n")
+        with self.assertRaisesRegex(ValueError, "header"):
+            product_health.parse_log("\x1edeadbeef\x1fsubject\n")
+
+    def test_invalid_utf8_git_output_fails_closed(self) -> None:
+        completed = subprocess.CompletedProcess([], 0, stdout=b"\x1eabc\x1fsubject\x1f2026-12-25\naddons/x.gd\n\xff", stderr=b"")
+        with mock.patch.object(product_health.subprocess, "run", return_value=completed):
+            with self.assertRaisesRegex(ValueError, "UTF-8"):
+                product_health.load_commits(Path("."), 1)
+
+    def test_cli_reports_errors_without_traceback(self) -> None:
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            code = product_health.main(["--count", "0"])
+        self.assertEqual(code, 1)
+        self.assertIn("count must be positive", stderr.getvalue())
 
 
 class MergeHistoryTest(unittest.TestCase):

@@ -37,6 +37,11 @@ def _engine(directory: Path, report: object) -> Path:
     script = directory / f"fake-benchmark-{abs(hash(json.dumps(report, sort_keys=True)))}"
     script.write_text(
         "#!/usr/bin/env python3\n"
+        "import sys\n"
+        "args = sys.argv[1:]\n"
+        "if '--script' not in args or args[args.index('--script') + 1] != 'res://scripts/benchmark_session_hot_path.gd':\n"
+        "    print('ERROR: benchmark script is not rooted in the checkout')\n"
+        "    raise SystemExit(2)\n"
         "print('Godot Engine v4.7.2.stable.official.ed1daf0bf')\n"
         f"print({json.dumps(report)!r})\n",
         encoding="utf-8",
@@ -88,6 +93,13 @@ class HotPathScorecardTest(unittest.TestCase):
         del report["snapshot_read"]["checksum"]
         with self.assertRaisesRegex(ValueError, "checksum"):
             hot_path_scorecard.parse_report(json.dumps(report))
+
+    def test_boolean_or_nonpositive_checksum_fails_closed(self) -> None:
+        for value in (True, 0, -1, 1.5):
+            report = copy.deepcopy(_report())
+            report["reports"][0]["steady"]["checksum"] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "checksum"):
+                hot_path_scorecard.parse_report(json.dumps(report))
 
     def test_invalid_report_fails_closed(self) -> None:
         report = _report()

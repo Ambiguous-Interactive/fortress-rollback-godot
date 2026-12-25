@@ -26,8 +26,15 @@ PATH_IN_TEXT_RE = re.compile(r"(?:res://)?(?:tests|scripts|docs|examples|addons|
 MAKE_RE = re.compile(r"\bmake\s+([a-z][a-z0-9-]*)")
 ISSUE_RE = re.compile(r"#\d+")
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
-SKIP_LINK_PREFIXES = ("http://", "https://", "mailto:", "#")
+SKIP_LINK_PREFIXES = ("http://", "https://", "mailto:")
+URL_RE = re.compile(r"(?:https?|mailto):[^\s`]+")
 TARGET_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*):(?!=)", re.MULTILINE)
+# Common English words after "make" in prose are not command targets.
+MAKE_PROSE_WORDS = frozenset({
+    "a", "an", "the", "this", "that", "these", "those", "it", "them", "sure",
+    "sense", "progress", "change", "changes", "room", "space", "work", "use",
+    "way", "ways", "both", "all", "one", "more", "less",
+})
 
 
 def _normalize(cell: str) -> str:
@@ -45,9 +52,13 @@ def _make_targets(root: Path) -> set[str]:
     return set(TARGET_RE.findall(makefile.read_text(encoding="utf-8")))
 
 
+def _strip_urls(text: str) -> str:
+    return URL_RE.sub("", text)
+
+
 def _path_errors(root: Path, journey: str, text: str) -> list[str]:
     errors = []
-    for path in PATH_IN_TEXT_RE.findall(text):
+    for path in PATH_IN_TEXT_RE.findall(_strip_urls(text)):
         relative = path.removeprefix("res://")
         if not (root / relative).is_file():
             errors.append(f"{journey}: missing file {path}")
@@ -61,11 +72,25 @@ def _slug(heading: str) -> str:
 
 
 def _md_anchors(path: Path) -> set[str]:
-    anchors = set()
+    anchors: set[str] = set()
+    fenced = False
     for line in path.read_text(encoding="utf-8").splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith(("```", "~~~")):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
         match = re.match(r"^#{1,6}\s+(.+?)\s*$", line)
-        if match:
-            anchors.add(_slug(match.group(1)))
+        if not match:
+            continue
+        base = _slug(match.group(1))
+        candidate = base
+        suffix = 1
+        while candidate in anchors:
+            candidate = f"{base}-{suffix}"
+            suffix += 1
+        anchors.add(candidate)
     return anchors
 
 
@@ -122,11 +147,13 @@ def check(root: Path) -> list[str]:
         if not row["Acceptance evidence"].strip():
             errors.append(f"{journey}: missing acceptance evidence")
         errors.extend(_path_errors(root, journey, row_text))
-        for target in MAKE_RE.findall(row_text):
+        for target in MAKE_RE.findall(_strip_urls(row_text)):
+            if target in MAKE_PROSE_WORDS:
+                continue
             if target not in targets:
                 errors.append(f"{journey}: missing make target {target}")
         if status == "ready":
-            evidence_paths = [path.removeprefix("res://") for path in PATH_IN_TEXT_RE.findall(row["Acceptance evidence"])]
+            evidence_paths = [path.removeprefix("res://") for path in PATH_IN_TEXT_RE.findall(_strip_urls(row["Acceptance evidence"]))]
             if not any(path.startswith(("tests/", "scripts/")) for path in evidence_paths):
                 errors.append(f"{journey}: ready journey requires tests/ or scripts/ acceptance evidence")
         if status in ("partial", "planned") and not ISSUE_RE.search(row["Gap owner"]):

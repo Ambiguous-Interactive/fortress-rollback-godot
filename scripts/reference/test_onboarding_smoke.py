@@ -102,9 +102,12 @@ class FakeEngineOnboardingTest(unittest.TestCase):
         start = makefile.index("product-scorecard:")
         end = makefile.index("\n\n", start)
         block = makefile[start:end]
-        self.assertGreaterEqual(block.count('"failure": "in_progress"'), 2)
-        self.assertLess(block.index("onboarding-smoke.json"), block.index("onboarding_smoke.py"))
-        self.assertLess(block.index("hot-path-scorecard.json"), block.index("hot_path_scorecard.py"))
+        lines = block.splitlines()
+        invalidations = [index for index, line in enumerate(lines) if '"failure": "in_progress"' in line]
+        commands = [index for index, line in enumerate(lines) if "onboarding_smoke.py" in line or "hot_path_scorecard.py" in line]
+        self.assertGreaterEqual(len(invalidations), 2)
+        self.assertTrue(commands)
+        self.assertTrue(all(index < min(commands) for index in invalidations))
 
     def test_missing_marker_fails_closed(self) -> None:
         receipt = self.root / "missing.json"

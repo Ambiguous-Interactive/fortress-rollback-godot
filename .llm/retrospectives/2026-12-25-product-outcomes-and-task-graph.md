@@ -45,6 +45,21 @@
   `make test-reference`, `make check-journeys`, `make onboarding-smoke`,
   `make product-health`, `make gate`.
 
+## Review
+
+- Fresh-context adversarial review of the first PR head found six actionable
+  issues: incomplete hot-path metric validation; unbackticked path/target and
+  anchor gaps in the journey validator; merge runs classified as
+  verification-only; stale composite receipts; PATH engine names rejected in the
+  onboarding control; and a relative benchmark script path. All were fixed with
+  negative controls in commit `80fd64df`.
+- Delta adversarial review of `80fd64df` found eight actionable control gaps:
+  nonpositive checksum acceptance; same-document anchors skipped; duplicate or
+  fenced headings mishandled; malformed merge/file records misclassified or
+  crashing; uncaught invalid UTF-8 and CLI errors; an untested rooted benchmark
+  path; incomplete composite-receipt ordering control; and URL/prose false
+  positives. All were fixed with controls in the final fix commit before merge.
+
 ## Outcome
 
 - State: findings-acted (final PR, CI and review evidence in the session log).

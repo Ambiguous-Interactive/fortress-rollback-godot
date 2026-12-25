@@ -123,6 +123,35 @@ class JourneyScorecardTest(unittest.TestCase):
             handle.write("\nSee [guide](guide.md#guide).\n")
         self.assertEqual(check_user_journeys.check(self.root), [])
 
+    def test_rejects_same_document_broken_anchor(self) -> None:
+        self._write(self._rows())
+        with (self.root / "docs" / "user-journeys.md").open("a", encoding="utf-8") as handle:
+            handle.write("\nSee [missing](#missing).\n")
+        errors = check_user_journeys.check(self.root)
+        self.assertTrue(any("broken anchor" in error for error in errors), errors)
+
+    def test_markdown_anchors_handle_duplicates_and_fenced_code(self) -> None:
+        (self.root / "docs" / "guide.md").write_text(
+            "# Guide\n\n```text\n# Hidden\n```\n\n# Guide\n", encoding="utf-8"
+        )
+        self._write(self._rows())
+        with (self.root / "docs" / "user-journeys.md").open("a", encoding="utf-8") as handle:
+            handle.write("\nSee [second](guide.md#guide-1) and [first](guide.md#guide).\n")
+        self.assertEqual(check_user_journeys.check(self.root), [])
+        with (self.root / "docs" / "user-journeys.md").open("a", encoding="utf-8") as handle:
+            handle.write("\nSee [hidden](guide.md#hidden).\n")
+        errors = check_user_journeys.check(self.root)
+        self.assertTrue(any("broken anchor" in error for error in errors), errors)
+
+    def test_ignores_url_paths_and_make_prose(self) -> None:
+        rows = self._rows()
+        rows[0] = (
+            rows[0][0], rows[0][1], "make sure this works",
+            "`tests/unit/example.gd`, https://example.invalid/tests/unit/missing.gd", rows[0][4],
+        )
+        self._write(rows)
+        self.assertEqual(check_user_journeys.check(self.root), [])
+
     def test_repository_scorecard_is_valid(self) -> None:
         self.assertEqual(check_user_journeys.check(REPO), [])
 

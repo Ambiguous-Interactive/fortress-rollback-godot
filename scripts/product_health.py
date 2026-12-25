@@ -49,6 +49,8 @@ def is_user_document(path: str) -> bool:
 
 
 def classify(files: list[str]) -> dict[str, bool]:
+    if not isinstance(files, (list, tuple)) or any(not isinstance(path, str) or not path for path in files):
+        raise ValueError("commit files must be a list of nonempty paths")
     runtime = any(path.startswith(RUNTIME_PREFIXES) for path in files)
     user_visible = runtime or any(is_user_document(path) or path in SELF_CHECK_FILES for path in files)
     return {"runtime": runtime, "user_visible": user_visible, "verification_only": not user_visible}
@@ -61,9 +63,9 @@ def parse_log(text: str) -> list[dict]:
         if not lines or not lines[0].strip():
             continue
         fields = lines[0].split(FIELD_SEPARATOR)
-        if len(fields) != 3:
+        if len(fields) != 3 or any(not field.strip() for field in fields):
             raise ValueError(f"unexpected git log record header: {lines[0]!r}")
-        sha, subject, date = fields
+        sha, subject, date = (field.strip() for field in fields)
         files = [line.strip() for line in lines[1:] if line.strip()]
         commits.append({"sha": sha, "subject": subject, "date": date, "files": files})
     return commits
@@ -75,6 +77,8 @@ def summarize(commits: list[dict]) -> dict:
     user_visible_changes = 0
     verification_only_changes = 0
     for commit in commits:
+        if not isinstance(commit, dict):
+            raise ValueError("commit record must be an object")
         flags = classify(commit.get("files", []))
         item = {**commit, **flags}
         annotated.append(item)
@@ -104,10 +108,17 @@ def load_commits(root: Path, count: int) -> list[dict]:
         "git", "-C", str(root), "log", f"-n{count}", "--diff-merges=first-parent",
         "--format=%x1e%H%x1f%s%x1f%ad", "--date=short", "--name-only",
     ]
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    result = subprocess.run(command, capture_output=True, check=False)
+    stderr = result.stderr if isinstance(result.stderr, str) else (result.stderr or b"").decode("utf-8", errors="replace")
     if result.returncode != 0:
-        raise ValueError(result.stderr.strip() or "git log failed")
-    return parse_log(result.stdout)
+        raise ValueError(stderr.strip() or "git log failed")
+    stdout = result.stdout
+    if isinstance(stdout, bytes):
+        try:
+            stdout = stdout.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError("git log output is not valid UTF-8") from exc
+    return parse_log(stdout)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -116,7 +127,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--fail-on-replan", action="store_true", help="return 1 when no merge changed a user-facing surface")
     args = parser.parse_args(argv)
-    report = summarize(load_commits(args.root.resolve(), args.count))
+    try:
+        report = summarize(load_commits(args.root.resolve(), args.count))
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(f"[product-health] FAILED: {exc}", file=sys.stderr)
+        return 1
     print(json.dumps(report, indent=2, sort_keys=True))
     return 1 if args.fail_on_replan and report["health"] == "replan" else 0
 
