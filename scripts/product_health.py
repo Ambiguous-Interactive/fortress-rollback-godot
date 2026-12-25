@@ -35,11 +35,7 @@ USER_DOCUMENTS = frozenset({
     "docs/supported.md",
     "docs/user-journeys.md",
 })
-SELF_CHECK_FILES = {
-    "project.godot",
-    "scripts/reference/onboarding_smoke.py",
-    "scripts/benchmark_session_hot_path.gd",
-}
+SELF_CHECK_FILES = {"project.godot"}
 
 
 def is_user_document(path: str) -> bool:
@@ -56,6 +52,40 @@ def classify(files: list[str]) -> dict[str, bool]:
     return {"runtime": runtime, "user_visible": user_visible, "verification_only": not user_visible}
 
 
+def _decode_git_path(value: str) -> str:
+    if len(value) < 2 or value[0] != '"' or value[-1] != '"':
+        return value
+    body = value[1:-1]
+    output = bytearray()
+    index = 0
+    escapes = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+    while index < len(body):
+        char = body[index]
+        if char != "\\":
+            output.extend(char.encode("utf-8"))
+            index += 1
+            continue
+        index += 1
+        if index >= len(body):
+            raise ValueError("invalid quoted git path")
+        escape = body[index]
+        index += 1
+        if escape in escapes:
+            output.append(escapes[escape])
+        elif escape in "01234567":
+            digits = escape
+            while index < len(body) and len(digits) < 3 and body[index] in "01234567":
+                digits += body[index]
+                index += 1
+            output.append(int(digits, 8) & 255)
+        else:
+            raise ValueError(f"invalid quoted git path escape: {escape!r}")
+    try:
+        return output.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("quoted git path is not valid UTF-8") from exc
+
+
 def parse_log(text: str) -> list[dict]:
     commits = []
     for record in text.split(RECORD_SEPARATOR):
@@ -66,7 +96,7 @@ def parse_log(text: str) -> list[dict]:
         if len(fields) != 3 or any(not field.strip() for field in fields):
             raise ValueError(f"unexpected git log record header: {lines[0]!r}")
         sha, subject, date = (field.strip() for field in fields)
-        files = [line.strip() for line in lines[1:] if line.strip()]
+        files = [_decode_git_path(line.strip()) for line in lines[1:] if line.strip()]
         commits.append({"sha": sha, "subject": subject, "date": date, "files": files})
     return commits
 
@@ -85,28 +115,36 @@ def summarize(commits: list[dict]) -> dict:
         runtime_changes += int(flags["runtime"])
         user_visible_changes += int(flags["user_visible"])
         verification_only_changes += int(flags["verification_only"])
-    healthy = user_visible_changes > 0
+    newest_five = annotated[:5]
+    newest_five_visible = sum(int(commit["user_visible"]) for commit in newest_five)
+    healthy = user_visible_changes > 0 and newest_five_visible > 0
+    if user_visible_changes == 0:
+        reason = "no recent merge changed shipped behavior or a user-facing surface; pause feature and verification work and re-plan scope"
+    elif newest_five_visible == 0:
+        reason = "the newest five merges changed no shipped behavior or a user-facing surface; pause feature and verification work and re-plan scope"
+    else:
+        reason = "recent merges changed shipped behavior or a user-facing surface"
     return {
         "count": len(commits),
         "commits": annotated,
         "runtime_changes": runtime_changes,
         "user_visible_changes": user_visible_changes,
+        "newest_five_user_visible_changes": newest_five_visible,
         "verification_only_changes": verification_only_changes,
         "health": "ok" if healthy else "replan",
-        "reason": (
-            "recent merges changed shipped behavior or a user-facing surface"
-            if healthy
-            else "no recent merge changed shipped behavior or a user-facing surface; pause feature and verification work and re-plan scope"
-        ),
+        "reason": reason,
     }
 
 
-def load_commits(root: Path, count: int) -> list[dict]:
+def load_commits(root: Path, count: int, revision: str = "origin/main") -> list[dict]:
     if count <= 0:
         raise ValueError("count must be positive")
+    if not isinstance(revision, str) or not revision.strip() or revision.startswith("-"):
+        raise ValueError("revision must be a nonempty branch or commit name")
     command = [
-        "git", "-C", str(root), "log", f"-n{count}", "--diff-merges=first-parent",
-        "--format=%x1e%H%x1f%s%x1f%ad", "--date=short", "--name-only",
+        "git", "-C", str(root), "-c", "core.quotePath=false", "log", f"-n{count}",
+        "--diff-merges=first-parent", "--format=%x1e%H%x1f%s%x1f%ad", "--date=short",
+        "--name-only", revision, "--",
     ]
     result = subprocess.run(command, capture_output=True, check=False)
     stderr = result.stderr if isinstance(result.stderr, str) else (result.stderr or b"").decode("utf-8", errors="replace")
@@ -124,11 +162,12 @@ def load_commits(root: Path, count: int) -> list[dict]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--count", type=int, default=10, help="number of recent merged commits to inspect")
+    parser.add_argument("--ref", default="origin/main", help="merged-history ref to inspect (default: origin/main)")
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--fail-on-replan", action="store_true", help="return 1 when no merge changed a user-facing surface")
     args = parser.parse_args(argv)
     try:
-        report = summarize(load_commits(args.root.resolve(), args.count))
+        report = summarize(load_commits(args.root.resolve(), args.count, args.ref))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f"[product-health] FAILED: {exc}", file=sys.stderr)
         return 1

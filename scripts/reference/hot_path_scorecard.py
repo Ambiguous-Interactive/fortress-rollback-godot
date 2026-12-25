@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -20,6 +21,7 @@ from engine_path import resolve_engine  # noqa: E402
 BENCHMARK = Path("scripts/benchmark_session_hot_path.gd")
 REQUIRED_KEYS = {"engine", "state_bytes", "frames", "samples", "window", "snapshot", "snapshot_read", "reports"}
 WORKLOADS = ("steady", "rollback", "codec", "driver", "driver_local")
+ENGINE_ERROR = re.compile(r"^\s*(?:SCRIPT ERROR:|Parse Error:|Failed to load script)\s*(.*)$", re.MULTILINE)
 
 
 def _positive_int(value: object) -> bool:
@@ -41,11 +43,17 @@ def parse_report(output: str) -> dict:
     start = output.find("{")
     if start < 0:
         raise ValueError("benchmark output contains no JSON report")
-    report = json.loads(output[start:])
+    try:
+        report, _ = json.JSONDecoder().raw_decode(output[start:])
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"benchmark output is not valid JSON: {exc}") from exc
     if not isinstance(report, dict) or not REQUIRED_KEYS <= set(report):
         raise ValueError("benchmark report is missing required keys")
     if not isinstance(report["engine"], str) or not report["engine"]:
         raise ValueError("benchmark report is missing the engine string")
+    for key in ("state_bytes", "frames", "samples", "window"):
+        if not _positive_int(report.get(key)):
+            raise ValueError(f"benchmark report missing valid {key}")
     for name in ("snapshot", "snapshot_read"):
         _metric(report.get(name), name)
     reports = report["reports"]
@@ -93,12 +101,19 @@ def run(root: Path, godot: Path | str, output: Path | None = None) -> dict:
         command = [str(engine), "--headless", "--path", str(root), "--script", f"res://{BENCHMARK.as_posix()}"]
         started = time.monotonic()
         process = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=240, check=False)
-        output_text = (process.stdout or "") + (process.stderr or "")
+        stdout = process.stdout or ""
+        stderr = process.stderr or ""
         duration_ms = int((time.monotonic() - started) * 1000)
         if process.returncode != 0:
-            raise ValueError(f"hot-path benchmark failed (exit {process.returncode}): {' | '.join(output_text.strip().splitlines()[-5:])}")
-        report = parse_report(output_text)
+            tail = " | ".join((stdout + "\n" + stderr).strip().splitlines()[-5:])
+            raise ValueError(f"hot-path benchmark failed (exit {process.returncode}): {tail}")
+        engine_error = ENGINE_ERROR.search(stdout) or ENGINE_ERROR.search(stderr)
+        if engine_error:
+            raise ValueError(f"hot-path benchmark engine error: {engine_error.group(1).strip()}")
+        report = parse_report(stdout)
         receipt = {"passed": True, "duration_ms": duration_ms, "report": report}
+        if stderr.strip():
+            receipt["engine_stderr"] = stderr.strip()
         _write_receipt(output, receipt)
         return summarize(report, duration_ms)
     except Exception as exc:

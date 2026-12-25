@@ -68,9 +68,9 @@ current published baseline is host-specific and was measured on 2026-12-02:
 | Godot 4.3 | 69.3 / 62.7 / 88.2 | 118.1 / 98.5 / 133.4 |
 
 `make product-scorecard GODOT=/path/to/godot` refreshes the onboarding and
-hot-path JSON receipts under `.cache/reference/results/`. The nightly `models`
-job repeats both checks on both pinned engines and uploads
-`hot-path-scorecard-<version>.json`. Any measured optimization updates the
+hot-path JSON receipts under `.cache/reference/results/`. The qualification
+matrix and nightly `models` job both run the onboarding smoke and hot-path
+scorecard on the two pinned engines. Any measured optimization updates the
 report, this table and issue #43 with the same canonical checksums.
 
 ## Product health review

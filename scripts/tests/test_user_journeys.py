@@ -96,6 +96,13 @@ class JourneyScorecardTest(unittest.TestCase):
         errors = check_user_journeys.check(self.root)
         self.assertTrue(any("missing file" in error for error in errors), errors)
 
+    def test_rejects_nonexistent_prefix_with_valid_suffix(self) -> None:
+        rows = self._rows()
+        rows[0] = (rows[0][0], rows[0][1], rows[0][2], "`missing/tests/unit/example.gd`", rows[0][4])
+        self._write(rows)
+        errors = check_user_journeys.check(self.root)
+        self.assertTrue(any("missing file" in error for error in errors), errors)
+
     def test_rejects_unbackticked_make_target(self) -> None:
         rows = self._rows()
         rows[0] = (rows[0][0], rows[0][1], "make missing-target", rows[0][3], rows[0][4])

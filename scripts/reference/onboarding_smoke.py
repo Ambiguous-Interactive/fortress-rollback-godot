@@ -64,6 +64,14 @@ func _initialize() -> void:
 			print("FORTRESS_ONBOARDING_FAIL instantiate " + path)
 			quit(1)
 			return
+		root.add_child(node)
+		if not node.is_node_ready():
+			node.call("_ready")
+		if not _started(path, node):
+			print("FORTRESS_ONBOARDING_FAIL startup " + path)
+			quit(1)
+			return
+		root.remove_child(node)
 		node.free()
 	var loop: RefCounted = Loop.new(0)
 	if loop.start() != Types.Code.OK:
@@ -88,6 +96,23 @@ func _initialize() -> void:
 		return
 	print("FORTRESS_ONBOARDING_OK engine=%s frames=%d" % [Engine.get_version_info()["string"], FRAMES])
 	quit(0)
+
+
+func _started(path: String, node: Node) -> bool:
+	if path == "res://examples/offline/offline.tscn":
+		return node.get("_driver") != null and node.get_node_or_null("OfflineControls/Pause") != null
+	if path == "res://examples/integration/integration.tscn":
+		var demo: RefCounted = node.get("_demo") as RefCounted
+		if demo == null or demo.get("loop") == null:
+			return false
+		return int(node.get("_code")) == Types.Code.OK and node.get_node_or_null("MatchControls") != null
+	if path == "res://examples/peer/peer.tscn":
+		var match_state: RefCounted = node.get("_match") as RefCounted
+		if match_state == null:
+			return false
+		var sessions: Variant = match_state.get("sessions")
+		return sessions is Array and sessions.size() == 2 and int(match_state.get("failure")) == 0 and node.get_node_or_null("PeerControls") != null
+	return false
 """
 
 
@@ -146,7 +171,8 @@ def run(root: Path, godot: Path | str, output: Path | None = None) -> dict:
                 combined = (process.stdout or "") + (process.stderr or "")
                 outputs.append(combined)
                 if process.returncode != 0:
-                    _fail(output, f"clean-project command failed (exit {process.returncode}): {' '.join(command)}")
+                    tail = " | ".join(combined.strip().splitlines()[-5:])
+                    _fail(output, f"clean-project command failed (exit {process.returncode}): {tail}")
                 if ENGINE_ERROR.search(combined):
                     _fail(output, f"clean-project engine error: {ENGINE_ERROR.search(combined).group(1).strip()}")
             smoke_output = outputs[-1]

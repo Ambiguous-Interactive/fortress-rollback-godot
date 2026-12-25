@@ -652,9 +652,9 @@ xvfb-run() {
     def test_scorecards_run_on_both_pins_in_qualification_and_nightly(self):
         qualify = '\n'.join(job_blocks(active_lines(read(QUALIFY)))['godot'])
         nightly = '\n'.join(job_blocks(active_lines(read(NIGHTLY)))['models'])
-        self.assertIn('scripts/reference/onboarding_smoke.py', qualify)
-        self.assertIn('scripts/reference/onboarding_smoke.py', nightly)
-        self.assertIn('scripts/reference/hot_path_scorecard.py', nightly)
+        for scope in (qualify, nightly):
+            self.assertIn('scripts/reference/onboarding_smoke.py', scope)
+            self.assertIn('scripts/reference/hot_path_scorecard.py', scope)
 
     def test_handshake_formal_check_is_tier_scoped(self):
         launcher = read(HANDSHAKE)

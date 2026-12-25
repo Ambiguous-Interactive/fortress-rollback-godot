@@ -58,7 +58,13 @@
   fenced headings mishandled; malformed merge/file records misclassified or
   crashing; uncaught invalid UTF-8 and CLI errors; an untested rooted benchmark
   path; incomplete composite-receipt ordering control; and URL/prose false
-  positives. All were fixed with controls in the final fix commit before merge.
+  positives. All were fixed with controls before merge.
+- PR review (OpenAI Review and CodeRabbit) found and the final commit fixed:
+  verification-tool scripts counted as user-visible product progress; hot-path
+  scorecard missing from qualification; completed audit status in the PLAN
+  map; Git-quoted and first-parent merge paths; unmerged-branch history and the
+  newest-five replan rule; invalid benchmark workload metadata and mixed
+  stderr; onboarding scenes not started; and evidence path prefix validation.
 
 ## Outcome
 

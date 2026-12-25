@@ -22,7 +22,9 @@ REQUIRED_JOURNEYS = (
 )
 STATUSES = ("ready", "partial", "planned")
 COLUMNS = ("Journey", "Status", "Try it", "Acceptance evidence", "Gap owner")
-PATH_IN_TEXT_RE = re.compile(r"(?:res://)?(?:tests|scripts|docs|examples|addons|experiments)/[A-Za-z0-9_./-]+\.(?:gd|py|md|tscn|json|sh|cjs|yml|yaml|txt)")
+PATH_IN_TEXT_RE = re.compile(
+    r"(?<![A-Za-z0-9_./-])(?:res://)?[A-Za-z0-9_./-]+\.(?:gd|py|md|tscn|json|sh|cjs|yml|yaml|txt)(?![A-Za-z0-9_./-])"
+)
 MAKE_RE = re.compile(r"\bmake\s+([a-z][a-z0-9-]*)")
 ISSUE_RE = re.compile(r"#\d+")
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")

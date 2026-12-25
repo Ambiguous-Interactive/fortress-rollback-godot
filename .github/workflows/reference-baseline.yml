@@ -220,6 +220,7 @@ jobs:
           python3 scripts/reference/package_audit.py --godot "$editor" --output ".cache/reference/results/package-$version"
           python3 scripts/reference/test_package_audit.py --godot "$editor" -v
           python3 scripts/reference/onboarding_smoke.py --godot "$editor" --output ".cache/reference/results/onboarding-$version.json"
+          python3 scripts/reference/hot_path_scorecard.py --godot "$editor" --output ".cache/reference/results/hot-path-scorecard-$version.json"
           python3 scripts/reference/signalfish_probe.py --godot "$editor" --output ".cache/reference/results/signalfish-$version"
           python3 scripts/reference/test_godot_runner.py --godot "$editor" -v
           python3 scripts/reference/diagnostic_json.py --godot "$editor"

@@ -33,8 +33,8 @@ def _report() -> dict:
     }
 
 
-def _engine(directory: Path, report: object) -> Path:
-    script = directory / f"fake-benchmark-{abs(hash(json.dumps(report, sort_keys=True)))}"
+def _engine(directory: Path, report: object, stderr: str = "", error: str = "") -> Path:
+    script = directory / f"fake-benchmark-{abs(hash((json.dumps(report, sort_keys=True), stderr, error)))}"
     script.write_text(
         "#!/usr/bin/env python3\n"
         "import sys\n"
@@ -42,8 +42,10 @@ def _engine(directory: Path, report: object) -> Path:
         "if '--script' not in args or args[args.index('--script') + 1] != 'res://scripts/benchmark_session_hot_path.gd':\n"
         "    print('ERROR: benchmark script is not rooted in the checkout')\n"
         "    raise SystemExit(2)\n"
+        f"if {error!r}: print({error!r}, file=sys.stderr)\n"
         "print('Godot Engine v4.7.2.stable.official.ed1daf0bf')\n"
-        f"print({json.dumps(report)!r})\n",
+        f"print({json.dumps(report)!r})\n"
+        f"if {stderr!r}: print({stderr!r}, file=sys.stderr)\n",
         encoding="utf-8",
     )
     script.chmod(0o755)
@@ -100,6 +102,28 @@ class HotPathScorecardTest(unittest.TestCase):
             report["reports"][0]["steady"]["checksum"] = value
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "checksum"):
                 hot_path_scorecard.parse_report(json.dumps(report))
+
+    def test_invalid_workload_settings_fail_closed(self) -> None:
+        for key in ("state_bytes", "frames", "samples", "window"):
+            for value in (0, None, True):
+                report = copy.deepcopy(_report())
+                report[key] = value
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
+                    hot_path_scorecard.parse_report(json.dumps(report))
+
+    def test_stderr_warning_does_not_corrupt_report(self) -> None:
+        output = self.root / "warning.json"
+        summary = hot_path_scorecard.run(
+            ROOT, _engine(self.root, _report(), stderr="Godot warning: running as root"), output=output
+        )
+        self.assertTrue(summary["passed"])
+        receipt = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(receipt["engine_stderr"], "Godot warning: running as root")
+        self.assertTrue(receipt["report"]["reports"])
+
+    def test_engine_script_error_fails_closed(self) -> None:
+        with self.assertRaisesRegex(ValueError, "engine error"):
+            hot_path_scorecard.run(ROOT, _engine(self.root, _report(), error="SCRIPT ERROR: synthetic failure"))
 
     def test_invalid_report_fails_closed(self) -> None:
         report = _report()
