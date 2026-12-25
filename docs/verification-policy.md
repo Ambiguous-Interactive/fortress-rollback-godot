@@ -204,10 +204,51 @@ guarantee is bounded storage and no intentional steady-state growth. Claim
 zero allocations only for measured paths using instrumentation with a
 known-allocation positive control; flat memory alone is insufficient.
 
+The [developer scorecard](user-journeys.md#performance-scorecard) publishes the
+current p50 table and refresh command. Run the benchmark on both pinned engines
+at least every ten merged sessions while #43 is open and before any performance
+claim; the nightly model job records it continuously.
+
+## Product scorecard and session value
+
+[Developer journeys](user-journeys.md) is the product scorecard: local sync-test,
+effects integration, two-peer session, browser room, replay, spectator playback,
+diagnostics and the native backend. Each row names its acceptance evidence and
+gap owner; `scripts/check_user_journeys.py` validates the paths and `make`
+targets.
+
+Every session PR states its `Developer/player impact:` and the observable
+acceptance check. A supporting change that names no direct impact must name the
+supported-path defect or named release gate it unblocks. Source audits,
+parity-ledger bookkeeping, formal-model expansion, additional verification
+harnesses and documentation-only churn are not session goals when the queue is
+empty; they are supporting work for a defect or gate.
+
+While any `ready` journey has a concrete gap or a supported-path defect is open:
+
+- Prefer a change to shipped behavior, the public developer interface, examples,
+  onboarding or a measured performance result.
+- Keep runtime-free work bounded: each such PR names the defect or gate it
+  unblocks. Do not land two consecutive runtime-free sessions unless both name
+  a blocking gate or verified defect.
+- If five consecutive merged PRs or the last ten merges changed no shipped
+  behavior or user-facing surface, stop feature and verification selection.
+  Run `python3 scripts/product_health.py --count 10`, report `health: replan`
+  and re-plan scope with the owner before the next session.
+
+The scorecard is refreshed with executed evidence, not estimates.
+`make onboarding-smoke GODOT=<editor>` runs the documented clean-project addon
+plus examples flow; record its measured duration and command count in
+[developer journeys](user-journeys.md). `make product-scorecard GODOT=<editor>`
+refreshes the onboarding and hot-path JSON receipts. The nightly `models` job
+repeats both on both pinned engines. A performance change updates the scorecard
+table and #43.
+
 ## Session queue and discovery
 
 [The launch tracker](https://github.com/Ambiguous-Interactive/fortress-rollback-godot/issues/44)
-owns the ordered next tasks. The milestone tracks launch scope. GitHub sub-issues
+owns the ordered next tasks. [Developer journeys](user-journeys.md) owns the
+product outcomes and gaps. The milestone tracks launch scope. GitHub sub-issues
 group work, and blocked-by relationships record actual prerequisites.
 
 1. Check current main CI. Fix a reproducible red main first, then any verified
@@ -216,11 +257,22 @@ group work, and blocked-by relationships record actual prerequisites.
 2. Read the ordered issue links from top to bottom. Skip closed, superseded,
    blocked, and already-in-progress items. Verify live prerequisite state and record any
    blocker on its owning issue. Select one distinct outcome with an acceptance
-   check that fits a session. Split broad items into GitHub children when needed.
-3. Record the hypothesis, baseline or red case, and command and result for
-   acceptance. At merge, update the owning issue and launch queue. If the list
-   runs out, check the milestone for ready work and refresh the list. If none is
-   ready, report the blocking issues or the verified release candidate.
+   check that fits a session. If the queue has no ready item, select the highest
+   priority gap in [developer journeys](user-journeys.md) or split a blocking
+   epic into a session-sized GitHub child with bounded acceptance.
+3. Record the hypothesis, `Developer/player impact:`, baseline or red case, and
+   command and result for acceptance. At merge, update the owning issue and
+   launch queue. If the list runs out, check the milestone for ready work and
+   refresh the list.
+4. If no user-impactful slice is ready, stop and report the blocking issues or the
+   verified release candidate. Do not substitute a source audit, ledger edit,
+   formal-model expansion, or extra verification harness as filler.
+
+Only hard implementation prerequisites block selection. External-only gates
+(hosted browser rooms, physical devices, native relay captures) belong in
+separate qualification issues or explicit exclusions; they must not block
+unrelated journey or optimization work. Split broad epics rather than leaving
+one all-or-nothing acceptance gate that hides ready slices.
 
 | Priority | Use |
 | --- | --- |
@@ -260,6 +312,8 @@ candidate surface, archive and compatibility path to its evidence or gate.
 
 ## Release checklist
 
+- The [developer journeys](user-journeys.md) scorecard is current on both pinned
+  engines, and `python3 scripts/check_user_journeys.py` passes.
 - Every supported API/behavior has a mapped passing port test or reviewed
   applicability decision. Run the [coverage producer and verifier](reference/README.md#coverage-certification)
   with `--release` on each required engine bundle. Label experimental features
@@ -272,7 +326,8 @@ candidate surface, archive and compatibility path to its evidence or gate.
   performance environment and known exclusions are published.
 - Addon packaging contains only runtime files and required attribution;
   clean native/web installation works without Rust, model tools or reference
-  caches. Constructing a candidate does not authorize publishing a release.
+  caches, and `make onboarding-smoke GODOT=<editor>` passes on both pins.
+  Constructing a candidate does not authorize publishing a release.
 - Bind packages, browser and platform receipts, performance measurements, and
   coverage to the same candidate and pins. Reject missing or mismatched
   evidence. Require zero open critical or high issues that affect the
@@ -284,7 +339,12 @@ candidate surface, archive and compatibility path to its evidence or gate.
 ## Task closure checklist
 
 - Check each issue requirement against current files and exact executed gates.
-  Distinguish design publication from implementation and supported release claims.
+  Check boxes with evidence rather than leaving implemented requirements open,
+  and close the issue when its stated outcome passes. Move residual or
+  external-only scope into a linked follow-up issue; an epic's remaining
+  expansion is not a reason to keep completed implementation open.
+- Keep issue bodies current rather than append-only logs: the state that blocks
+  a dependency must reflect what is actually unfinished.
 - Record every evidence field above, with commands, negative-control diagnostics
   and scope limits; link the implementation PR and its final commit.
 - Resolve explicit prerequisites or record why closure remains blocked. Existing
@@ -293,6 +353,9 @@ candidate surface, archive and compatibility path to its evidence or gate.
   work and commit regenerated harness artifacts with their canonical sources.
 - Complete the required retrospective, resolve current-head CI and feedback,
   merge the session PR, and update the issue and parent checklist accurately.
+- Run `make disk` before ending; delete or reclaim bulky scratch and keep
+  machine-local `progress/` artifacts bounded to the session log and named
+  receipts.
 
 ## Current worked example
 

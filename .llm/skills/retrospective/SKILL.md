@@ -46,6 +46,14 @@ before the task is called done: `Retro: waived — <reason>` (e.g. "typo
 fix, nothing generalizable"). "No findings" is also a recorded outcome,
 not an omission. Unstated is not a state.
 
+## Task Boundary
+
+A retrospective records lessons and links follow-up work to GitHub issues. It is
+not a task queue: never write "next candidates" or an audit list for the next
+session. Task selection comes from
+[developer journeys](../../../docs/user-journeys.md), the launch queue and
+reproducible defects. Keep the artifact concise and do not add bulk evidence.
+
 ## The Loop
 
 ### 1. Evidence (data before vibes)

@@ -152,6 +152,21 @@ class RepoStateTest(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
 
+    def test_goal_keeps_the_product_outcome_contract(self):
+        text = collapsed(llm_paths.GOAL_PATH.read_text(encoding="utf-8"))
+        for phrase in (
+            "docs/user-journeys.md",
+            "Developer/player impact:",
+            "No audit fallback",
+            "never a fallback when the queue is empty",
+            "lessons only",
+            "scripts/product_health.py",
+            "make disk",
+            "stop and report the specific blockers",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
     def test_goal_keeps_the_quality_bar(self):
         text = collapsed(llm_paths.GOAL_PATH.read_text(encoding="utf-8"))
         for phrase in (

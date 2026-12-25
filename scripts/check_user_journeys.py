@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Validate the developer journey scorecard in docs/user-journeys.md."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+JOURNEYS = Path("docs/user-journeys.md")
+REQUIRED_JOURNEYS = (
+    "Offline sync-test",
+    "Effects integration example",
+    "In-process peer session",
+    "Browser online room",
+    "Record and play replay",
+    "Spectator playback",
+    "Diagnostics and desync artifacts",
+    "Native backend",
+)
+STATUSES = ("ready", "partial", "planned")
+COLUMNS = ("Journey", "Status", "Try it", "Acceptance evidence", "Gap owner")
+FILE_RE = re.compile(r"^(?:res://)?(?:tests|scripts|docs|examples|addons|experiments)/[A-Za-z0-9_./-]+\.(?:gd|py|md|tscn|json|sh|cjs|yml|yaml|txt)$")
+PATH_IN_TEXT_RE = re.compile(r"(?:res://)?(?:tests|scripts|docs|examples|addons|experiments)/[A-Za-z0-9_./-]+\.(?:gd|py|md|tscn|json|sh|cjs|yml|yaml|txt)")
+MAKE_RE = re.compile(r"\bmake\s+([a-z][a-z0-9-]*)")
+ISSUE_RE = re.compile(r"#\d+")
+LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+SKIP_LINK_PREFIXES = ("http://", "https://", "mailto:", "#")
+TARGET_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*):(?!=)", re.MULTILINE)
+
+
+def _normalize(cell: str) -> str:
+    return cell.strip().strip("*` ")
+
+
+def _cells(line: str) -> list[str]:
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def _make_targets(root: Path) -> set[str]:
+    makefile = root / "Makefile"
+    if not makefile.is_file():
+        return set()
+    return set(TARGET_RE.findall(makefile.read_text(encoding="utf-8")))
+
+
+def _path_errors(root: Path, journey: str, text: str) -> list[str]:
+    errors = []
+    for token in re.findall(r"`([^`]+)`", text):
+        for path in PATH_IN_TEXT_RE.findall(token):
+            relative = path.removeprefix("res://")
+            if not (root / relative).is_file():
+                errors.append(f"{journey}: missing file {path}")
+    return errors
+
+
+def check(root: Path) -> list[str]:
+    root = root.resolve()
+    document = root / JOURNEYS
+    if not document.is_file():
+        return [f"scorecard missing: {JOURNEYS}"]
+    text = document.read_text(encoding="utf-8")
+    errors: list[str] = []
+    if len([line for line in text.splitlines() if line.startswith("# ")]) != 1:
+        errors.append("scorecard must have exactly one H1")
+    lines = text.splitlines()
+    header: list[str] | None = None
+    rows: list[dict[str, str]] = []
+    table_done = False
+    for number, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            if header is not None and rows:
+                table_done = True
+            if table_done:
+                continue
+            continue
+        if table_done:
+            continue
+        cells = _cells(stripped)
+        if header is None:
+            header = cells
+            if tuple(header) != COLUMNS:
+                errors.append(f"line {number}: expected columns {', '.join(COLUMNS)}")
+                break
+            continue
+        if all(cell and set(cell) <= set("-: ") for cell in cells):
+            continue
+        if len(cells) != len(COLUMNS):
+            errors.append(f"line {number}: expected {len(COLUMNS)} columns, got {len(cells)}")
+            continue
+        rows.append(dict(zip(COLUMNS, cells)))
+    if header is None:
+        return errors + ["scorecard has no journey table"]
+
+    targets = _make_targets(root)
+    seen: dict[str, int] = {}
+    for row in rows:
+        journey = _normalize(row["Journey"])
+        seen[journey] = seen.get(journey, 0) + 1
+        status = _normalize(row["Status"]).lower()
+        row_text = " | ".join(row.values())
+        if status not in STATUSES:
+            errors.append(f"{journey}: invalid status {row['Status']!r}; expected one of {', '.join(STATUSES)}")
+        if not row["Try it"].strip():
+            errors.append(f"{journey}: missing entry point in 'Try it'")
+        if not row["Acceptance evidence"].strip():
+            errors.append(f"{journey}: missing acceptance evidence")
+        errors.extend(_path_errors(root, journey, row_text))
+        for token in re.findall(r"`([^`]+)`", row_text):
+            for target in MAKE_RE.findall(token):
+                if target not in targets:
+                    errors.append(f"{journey}: missing make target {target}")
+        if status == "ready":
+            evidence_paths = [path.removeprefix("res://") for path in PATH_IN_TEXT_RE.findall(row["Acceptance evidence"])]
+            if not any(path.startswith(("tests/", "scripts/")) for path in evidence_paths):
+                errors.append(f"{journey}: ready journey requires tests/ or scripts/ acceptance evidence")
+        if status in ("partial", "planned") and not ISSUE_RE.search(row["Gap owner"]):
+            errors.append(f"{journey}: {status} journey requires a gap issue in 'Gap owner'")
+        if not row["Gap owner"].strip():
+            errors.append(f"{journey}: missing gap owner (use an issue or '—')")
+
+    required = set(REQUIRED_JOURNEYS)
+    for journey in REQUIRED_JOURNEYS:
+        if seen.get(journey, 0) == 0:
+            errors.append(f"missing required journey: {journey}")
+    for journey, count in seen.items():
+        if count > 1:
+            errors.append(f"duplicate journey: {journey}")
+        if journey not in required:
+            errors.append(f"unknown journey (add it to REQUIRED_JOURNEYS): {journey}")
+
+    for match in LINK_RE.finditer(text):
+        target = match.group(1)
+        if target.startswith(SKIP_LINK_PREFIXES):
+            continue
+        relative = target.split("#", 1)[0]
+        if relative and not (document.parent / relative).resolve().exists():
+            errors.append(f"broken link -> {target}")
+    return errors
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", nargs="?", type=Path, default=ROOT)
+    args = parser.parse_args(argv)
+    errors = check(args.root)
+    if errors:
+        for error in errors:
+            print(f"[user-journeys] ERROR: {error}", file=sys.stderr)
+        print(f"[user-journeys] FAILED with {len(errors)} error(s)", file=sys.stderr)
+        return 1
+    print(f"[user-journeys] OK: {JOURNEYS} covers {len(REQUIRED_JOURNEYS)} required journeys")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

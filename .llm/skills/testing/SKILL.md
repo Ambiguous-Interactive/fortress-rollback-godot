@@ -217,8 +217,11 @@ are described in [infrastructure evidence](references/infrastructure.md#faster-l
 `.github/workflows/` runs harness self-tests (`make test-llm`), source widths
 (`make lint-source`), pinned reference baselines and minimum/current Godot
 runner controls. Runtime suites must be wired into CI when added; a test file
-or local receipt alone does not establish CI coverage. Cross-platform native
-and full browser matrices remain release gates in PLAN.md.
+or local receipt alone does not establish CI coverage. The clean-project
+onboarding smoke (`scripts/reference/onboarding_smoke.py`, unit controls in
+`scripts/reference/test_onboarding_smoke.py`) runs on both pins in the
+qualification and nightly model jobs. Cross-platform native and full browser
+matrices remain release gates in PLAN.md.
 Any test that cannot run headless must justify itself in review.
 
 Related: [determinism](../determinism/SKILL.md),

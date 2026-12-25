@@ -2,6 +2,7 @@
 .PHONY: hot-path-probes representation-probes lint-source format-gd lint-gd compile-gd hooks lint-llm test-llm
 .PHONY: test-reference reference-baseline llm-index llm-index-prune pre-commit suite-inventory
 .PHONY: godot-check test-godot test-focus test-changed gate prune prune-apply disk scratch
+.PHONY: onboarding-smoke product-scorecard product-health check-journeys
 
 PY ?= python3
 GODOT ?= godot
@@ -41,8 +42,27 @@ prune-apply:
 ## Report how much disk the machine-local caches and scratch occupy
 disk:
 	@echo "repository cache:"; du -sh .cache 2>/dev/null || true
+	@echo "session progress:"; du -sh progress 2>/dev/null || true
 	@echo "container scratch:"; du -sh /tmp 2>/dev/null || true
 	@echo "reclaimable:"; $(PY) scripts/prune_caches.py --scope workspace | head -n 1
+
+## Validate the developer journey scorecard in docs/user-journeys.md
+check-journeys:
+	$(PY) scripts/check_user_journeys.py
+
+## Run the clean-project onboarding smoke on a pinned engine
+onboarding-smoke:
+	$(PY) scripts/reference/onboarding_smoke.py --godot $(GODOT)
+
+## Refresh onboarding and hot-path scorecard receipts on a pinned engine
+product-scorecard:
+	@mkdir -p .cache/reference/results
+	$(PY) scripts/reference/onboarding_smoke.py --godot $(GODOT) --output .cache/reference/results/onboarding-smoke.json
+	$(PY) scripts/reference/hot_path_scorecard.py --godot $(GODOT) --output .cache/reference/results/hot-path-scorecard.json
+
+## Classify the last ten merged commits; health=replan pauses selection
+product-health:
+	$(PY) scripts/product_health.py --count $(or $(COUNT),10)
 
 ## Create a scratch copy of the working tree without its caches (scratch=<name>)
 scratch:

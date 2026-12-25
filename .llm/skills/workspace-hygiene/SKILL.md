@@ -32,6 +32,9 @@ per-run output directory.** Both cost a gigabyte-scale multiple per session.
 4. Evidence is what a tracked file names. `make prune` never removes a
    cited path; it removes everything else once it is older than the
    retention age.
+5. Keep `progress/` bounded to the current session log and named receipts.
+   Do not accumulate copied trees, exports or build logs there; run
+   `make disk` before ending and reclaim stale scratch.
 
 Cargo locks builds. A launcher's executable identity check spans the whole
 comparison. Run one Cargo-backed comparison wave at a time per canonical
@@ -75,7 +78,8 @@ megabytes instead of gigabytes.
 - [ ] No new copy of the working tree includes `.cache/`, `.git/`, or `.godot/`
 - [ ] No new build writes its target tree into a per-run output directory
 - [ ] Temporary output lives under `.cache/scratch/`, not in `/tmp`
-- [ ] `make prune` reports no unexplained growth before the session ends
+- [ ] `make disk` and `make prune` report no unexplained growth before the session ends
+- [ ] `progress/` holds only the session log and small named receipts
 - [ ] Every artifact worth keeping is named by a tracked file
 
 ## Related
