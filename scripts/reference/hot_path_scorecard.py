@@ -21,7 +21,7 @@ from engine_path import resolve_engine  # noqa: E402
 BENCHMARK = Path("scripts/benchmark_session_hot_path.gd")
 REQUIRED_KEYS = {"engine", "state_bytes", "frames", "samples", "window", "snapshot", "snapshot_read", "reports"}
 WORKLOADS = ("steady", "rollback", "codec", "driver", "driver_local")
-ENGINE_ERROR = re.compile(r"^\s*(?:SCRIPT ERROR:|Parse Error:|Failed to load script)\s*(.*)$", re.MULTILINE)
+ENGINE_ERROR = re.compile(r"^\s*(?:SCRIPT ERROR:|ERROR:|Parse Error:|Failed to load script)\s*(.*)$", re.MULTILINE)
 
 
 def _positive_int(value: object) -> bool:

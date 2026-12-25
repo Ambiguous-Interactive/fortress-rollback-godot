@@ -50,6 +50,7 @@ const SCENES: Array[String] = [
 	"res://examples/peer/peer.tscn",
 ]
 const FRAMES: int = 30
+const SCENE_TICKS: int = 120
 
 
 func _initialize() -> void:
@@ -69,6 +70,12 @@ func _initialize() -> void:
 			node.call("_ready")
 		if not _started(path, node):
 			print("FORTRESS_ONBOARDING_FAIL startup " + path)
+			quit(1)
+			return
+		for _tick: int in SCENE_TICKS:
+			node.call("_physics_process", 1.0 / 60.0)
+		if not _advanced(path, node):
+			print("FORTRESS_ONBOARDING_FAIL gameplay " + path)
 			quit(1)
 			return
 		root.remove_child(node)
@@ -112,6 +119,28 @@ func _started(path: String, node: Node) -> bool:
 			return false
 		var sessions: Variant = match_state.get("sessions")
 		return sessions is Array and sessions.size() == 2 and int(match_state.get("failure")) == 0 and node.get_node_or_null("PeerControls") != null
+	return false
+
+
+func _advanced(path: String, node: Node) -> bool:
+	if path == "res://examples/offline/offline.tscn":
+		var simulation: RefCounted = node.get("_simulation") as RefCounted
+		return simulation != null and int(simulation.get("frame")) > 0
+	if path == "res://examples/integration/integration.tscn":
+		var demo: RefCounted = node.get("_demo") as RefCounted
+		if demo == null:
+			return false
+		var loop: RefCounted = demo.get("loop") as RefCounted
+		if loop == null:
+			return false
+		var game: RefCounted = loop.get("game") as RefCounted
+		return game != null and int(game.get("frame")) > 0
+	if path == "res://examples/peer/peer.tscn":
+		var match_state: RefCounted = node.get("_match") as RefCounted
+		if match_state == null:
+			return false
+		var games: Variant = match_state.get("games")
+		return games is Array and games.size() == 2 and int(games[0].get("frame")) > 0 and int(games[1].get("frame")) > 0
 	return false
 """
 

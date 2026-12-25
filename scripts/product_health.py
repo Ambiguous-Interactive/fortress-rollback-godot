@@ -143,8 +143,8 @@ def load_commits(root: Path, count: int, revision: str = "origin/main") -> list[
         raise ValueError("revision must be a nonempty branch or commit name")
     command = [
         "git", "-C", str(root), "-c", "core.quotePath=false", "log", f"-n{count}",
-        "--diff-merges=first-parent", "--format=%x1e%H%x1f%s%x1f%ad", "--date=short",
-        "--name-only", revision, "--",
+        "--first-parent", "--diff-merges=first-parent", "--no-renames",
+        "--format=%x1e%H%x1f%s%x1f%ad", "--date=short", "--name-only", revision, "--",
     ]
     result = subprocess.run(command, capture_output=True, check=False)
     stderr = result.stderr if isinstance(result.stderr, str) else (result.stderr or b"").decode("utf-8", errors="replace")

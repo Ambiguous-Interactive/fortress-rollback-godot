@@ -121,6 +121,22 @@ def _make_errors(journey: str, text: str, targets: set[str]) -> list[str]:
     return errors
 
 
+def _fenced_lines(text: str):
+    fence_char = ""
+    fence_length = 0
+    for line in text.splitlines():
+        fence = FENCE_RE.match(line.lstrip())
+        if fence_char:
+            if fence and fence.group(1)[0] == fence_char and len(fence.group(1)) >= fence_length and not fence.group(2).strip():
+                fence_char = ""
+                fence_length = 0
+            else:
+                yield line
+        elif fence:
+            fence_char = fence.group(1)[0]
+            fence_length = len(fence.group(1))
+
+
 def check(root: Path) -> list[str]:
     root = root.resolve()
     document = root / JOURNEYS
@@ -205,6 +221,10 @@ def check(root: Path) -> list[str]:
             continue
         if anchor and resolved.suffix.lower() == ".md" and anchor not in _md_anchors(resolved):
             errors.append(f"broken anchor -> {target}")
+    for line in _fenced_lines(text):
+        for target in MAKE_RE.findall(_strip_urls(line)):
+            if target not in targets:
+                errors.append(f"fenced block: missing make target {target}")
     return errors
 
 

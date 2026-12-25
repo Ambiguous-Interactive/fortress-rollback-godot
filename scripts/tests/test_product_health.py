@@ -177,6 +177,45 @@ class MergeHistoryTest(unittest.TestCase):
         self.assertEqual(report["commits"][0]["files"], ["base.txt"])
         self.assertEqual(report["health"], "replan")
 
+    def test_side_branch_commits_are_not_counted_as_separate_merges(self) -> None:
+        repo = self.repo
+        main = _git(repo, "branch", "--show-current").strip()
+        (repo / "base.txt").write_text("base\n", encoding="utf-8")
+        self._commit("base.txt")
+        _git(repo, "checkout", "-q", "-b", "feature")
+        (repo / "addons").mkdir()
+        (repo / "addons" / "runtime.gd").write_text("extends RefCounted\n", encoding="utf-8")
+        self._commit("addons/runtime.gd")
+        (repo / "addons" / "runtime.gd").unlink()
+        self._commit("remove runtime")
+        (repo / "tests").mkdir()
+        (repo / "tests" / "new.gd").write_text("extends RefCounted\n", encoding="utf-8")
+        self._commit("tests/new.gd")
+        _git(repo, "checkout", "-q", main)
+        _git(repo, "merge", "--no-ff", "-q", "feature", "-m", "merge feature")
+        _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        report = product_health.summarize(product_health.load_commits(repo, 1))
+        self.assertEqual(report["commits"][0]["files"], ["tests/new.gd"])
+        self.assertEqual(report["runtime_changes"], 0)
+        self.assertEqual(report["health"], "replan")
+
+    def test_rename_out_of_addon_lists_the_deleted_runtime_file(self) -> None:
+        repo = self.repo
+        (repo / "addons").mkdir()
+        (repo / "addons" / "driver.gd").write_text("extends RefCounted\n", encoding="utf-8")
+        self._commit("addons/driver.gd")
+        _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        (repo / "tests" / "fixtures").mkdir(parents=True)
+        _git(repo, "mv", "addons/driver.gd", "tests/fixtures/driver.gd")
+        self._commit("move driver")
+        _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        report = product_health.summarize(product_health.load_commits(repo, 1))
+        files = report["commits"][0]["files"]
+        self.assertIn("addons/driver.gd", files)
+        self.assertIn("tests/fixtures/driver.gd", files)
+        self.assertEqual(report["runtime_changes"], 1)
+        self.assertEqual(report["health"], "ok")
+
 
 if __name__ == "__main__":
     unittest.main()

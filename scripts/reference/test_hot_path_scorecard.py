@@ -132,6 +132,10 @@ class HotPathScorecardTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "engine error"):
             hot_path_scorecard.run(ROOT, _engine(self.root, _report(), error="SCRIPT ERROR: synthetic failure"))
 
+    def test_ordinary_engine_error_fails_closed(self) -> None:
+        with self.assertRaisesRegex(ValueError, "engine error"):
+            hot_path_scorecard.run(ROOT, _engine(self.root, _report(), error="ERROR: synthetic runtime failure"))
+
     def test_invalid_report_fails_closed(self) -> None:
         report = _report()
         report["reports"] = report["reports"][:2]

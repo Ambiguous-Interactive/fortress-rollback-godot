@@ -174,6 +174,14 @@ class JourneyScorecardTest(unittest.TestCase):
         errors = check_user_journeys.check(self.root)
         self.assertTrue(any("missing make target all" in error for error in errors), errors)
 
+    def test_rejects_broken_make_command_in_fenced_block(self) -> None:
+        self._write(self._rows())
+        document = self.root / "docs" / "user-journeys.md"
+        with document.open("a", encoding="utf-8") as handle:
+            handle.write("\n```sh\nmake onboarding-smkoe\n```\n")
+        errors = check_user_journeys.check(self.root)
+        self.assertTrue(any("fenced block" in error and "onboarding-smkoe" in error for error in errors), errors)
+
     def test_repository_scorecard_is_valid(self) -> None:
         self.assertEqual(check_user_journeys.check(REPO), [])
 
