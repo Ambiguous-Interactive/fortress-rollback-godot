@@ -182,6 +182,30 @@ class JourneyScorecardTest(unittest.TestCase):
         errors = check_user_journeys.check(self.root)
         self.assertTrue(any("fenced block" in error and "onboarding-smkoe" in error for error in errors), errors)
 
+    def test_rejects_broken_inline_make_command(self) -> None:
+        self._write(self._rows())
+        with (self.root / "docs" / "user-journeys.md").open("a", encoding="utf-8") as handle:
+            handle.write("\nRun `make product-scorcard` to refresh.\n")
+        errors = check_user_journeys.check(self.root)
+        self.assertTrue(any("inline code" in error and "product-scorcard" in error for error in errors), errors)
+
+    def test_requires_separator_row(self) -> None:
+        lines = [
+            "# Developer journeys",
+            "",
+            "| Journey | Status | Try it | Acceptance evidence | Gap owner |",
+        ]
+        lines.extend("| " + " | ".join(row) + " |" for row in self._rows())
+        (self.root / "docs" / "user-journeys.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        errors = check_user_journeys.check(self.root)
+        self.assertTrue(any("separator row" in error for error in errors), errors)
+
+    def test_accepts_relative_markdown_link_in_row(self) -> None:
+        rows = self._rows()
+        rows[0] = (rows[0][0], rows[0][1], "[Guide](guide.md)", rows[0][3], rows[0][4])
+        self._write(rows)
+        self.assertEqual(check_user_journeys.check(self.root), [])
+
     def test_repository_scorecard_is_valid(self) -> None:
         self.assertEqual(check_user_journeys.check(REPO), [])
 

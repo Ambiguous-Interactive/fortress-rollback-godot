@@ -60,9 +60,13 @@ def _strip_urls(text: str) -> str:
     return URL_RE.sub("", text)
 
 
+def _strip_links(text: str) -> str:
+    return LINK_RE.sub("", text)
+
+
 def _path_errors(root: Path, journey: str, text: str) -> list[str]:
     errors = []
-    for path in PATH_IN_TEXT_RE.findall(_strip_urls(text)):
+    for path in PATH_IN_TEXT_RE.findall(_strip_links(_strip_urls(text))):
         relative = path.removeprefix("res://")
         if not (root / relative).is_file():
             errors.append(f"{journey}: missing file {path}")
@@ -106,15 +110,9 @@ def _md_anchors(path: Path) -> set[str]:
 
 def _make_errors(journey: str, text: str, targets: set[str]) -> list[str]:
     errors = []
-    checked = set()
-    for token in re.findall(r"`([^`]+)`", text):
-        for target in MAKE_RE.findall(_strip_urls(token)):
-            checked.add(target)
-            if target not in targets:
-                errors.append(f"{journey}: missing make target {target}")
-    raw = re.sub(r"`[^`]*`", "", _strip_urls(text))
+    raw = re.sub(r"`[^`]*`", "", _strip_links(_strip_urls(text)))
     for target in MAKE_RE.findall(raw):
-        if target in MAKE_PROSE_WORDS or target in checked:
+        if target in MAKE_PROSE_WORDS:
             continue
         if target not in targets:
             errors.append(f"{journey}: missing make target {target}")
@@ -137,6 +135,23 @@ def _fenced_lines(text: str):
             fence_length = len(fence.group(1))
 
 
+def _non_fenced_lines(text: str):
+    fence_char = ""
+    fence_length = 0
+    for line in text.splitlines():
+        fence = FENCE_RE.match(line.lstrip())
+        if fence_char:
+            if fence and fence.group(1)[0] == fence_char and len(fence.group(1)) >= fence_length and not fence.group(2).strip():
+                fence_char = ""
+                fence_length = 0
+            continue
+        if fence:
+            fence_char = fence.group(1)[0]
+            fence_length = len(fence.group(1))
+            continue
+        yield line
+
+
 def check(root: Path) -> list[str]:
     root = root.resolve()
     document = root / JOURNEYS
@@ -148,6 +163,7 @@ def check(root: Path) -> list[str]:
         errors.append("scorecard must have exactly one H1")
     lines = text.splitlines()
     header: list[str] | None = None
+    separator_seen = False
     rows: list[dict[str, str]] = []
     table_done = False
     for number, line in enumerate(lines, 1):
@@ -167,8 +183,12 @@ def check(root: Path) -> list[str]:
                 errors.append(f"line {number}: expected columns {', '.join(COLUMNS)}")
                 break
             continue
-        if all(cell and set(cell) <= set("-: ") for cell in cells):
-            continue
+        if not separator_seen:
+            if len(cells) == len(COLUMNS) and all(re.fullmatch(r":?-{3,}:?", cell.replace(" ", "")) for cell in cells):
+                separator_seen = True
+                continue
+            errors.append(f"line {number}: journey table must have a separator row after the header")
+            separator_seen = True
         if len(cells) != len(COLUMNS):
             errors.append(f"line {number}: expected {len(COLUMNS)} columns, got {len(cells)}")
             continue
@@ -192,7 +212,7 @@ def check(root: Path) -> list[str]:
         errors.extend(_path_errors(root, journey, row_text))
         errors.extend(_make_errors(journey, row_text, targets))
         if status == "ready":
-            evidence_paths = [path.removeprefix("res://") for path in PATH_IN_TEXT_RE.findall(_strip_urls(row["Acceptance evidence"]))]
+            evidence_paths = [path.removeprefix("res://") for path in PATH_IN_TEXT_RE.findall(_strip_links(_strip_urls(row["Acceptance evidence"])))]
             if not any(path.startswith(("tests/", "scripts/")) for path in evidence_paths):
                 errors.append(f"{journey}: ready journey requires tests/ or scripts/ acceptance evidence")
         if status in ("partial", "planned") and not ISSUE_RE.search(row["Gap owner"]):
@@ -225,6 +245,10 @@ def check(root: Path) -> list[str]:
         for target in MAKE_RE.findall(_strip_urls(line)):
             if target not in targets:
                 errors.append(f"fenced block: missing make target {target}")
+    for token in re.findall(r"`([^`]+)`", "\n".join(_non_fenced_lines(text))):
+        for target in MAKE_RE.findall(_strip_urls(token)):
+            if target not in targets:
+                errors.append(f"inline code: missing make target {target}")
     return errors
 
 

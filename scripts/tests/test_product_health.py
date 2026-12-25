@@ -34,6 +34,11 @@ class ProductHealthTest(unittest.TestCase):
             [{"sha": "abc123", "subject": "Fix rollback input", "date": "2026-12-25", "files": ["addons/a.gd", "tests/unit/a.gd"]}],
         )
 
+    def test_parse_log_keeps_unicode_line_separator_in_subject(self) -> None:
+        commits = product_health.parse_log(_record("abc", "Fix\u2028subject", "2026-12-25", ["addons/a.gd"]))
+        self.assertEqual(commits[0]["subject"], "Fix\u2028subject")
+        self.assertEqual(commits[0]["files"], ["addons/a.gd"])
+
     def test_decode_git_path_handles_quotes_and_octal(self) -> None:
         self.assertEqual(product_health._decode_git_path(r'"addons/caf\303\251.gd"'), "addons/café.gd")
         self.assertEqual(product_health._decode_git_path(r'"addons/a\tb.gd"'), "addons/a\tb.gd")

@@ -50,10 +50,14 @@ const SCENES: Array[String] = [
 	"res://examples/peer/peer.tscn",
 ]
 const FRAMES: int = 30
-const SCENE_TICKS: int = 120
+const SCENE_TICKS: int = 180
 
 
 func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
 	for path: String in SCENES:
 		var scene: PackedScene = load(path) as PackedScene
 		if scene == null:
@@ -66,15 +70,17 @@ func _initialize() -> void:
 			quit(1)
 			return
 		root.add_child(node)
-		if not node.is_node_ready():
-			node.call("_ready")
 		if not _started(path, node):
 			print("FORTRESS_ONBOARDING_FAIL startup " + path)
 			quit(1)
 			return
+		var advanced: bool = false
 		for _tick: int in SCENE_TICKS:
-			node.call("_physics_process", 1.0 / 60.0)
-		if not _advanced(path, node):
+			await physics_frame
+			if _advanced(path, node):
+				advanced = true
+				break
+		if not advanced:
 			print("FORTRESS_ONBOARDING_FAIL gameplay " + path)
 			quit(1)
 			return

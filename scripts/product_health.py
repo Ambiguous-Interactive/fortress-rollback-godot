@@ -89,7 +89,7 @@ def _decode_git_path(value: str) -> str:
 def parse_log(text: str) -> list[dict]:
     commits = []
     for record in text.split(RECORD_SEPARATOR):
-        lines = [line.rstrip("\r") for line in record.splitlines()]
+        lines = [line.rstrip("\r") for line in record.split("\n")]
         if not lines or not lines[0].strip():
             continue
         fields = lines[0].split(FIELD_SEPARATOR)

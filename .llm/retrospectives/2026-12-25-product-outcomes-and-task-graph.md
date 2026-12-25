@@ -66,7 +66,9 @@
   newest-five replan rule; invalid benchmark workload metadata and mixed
   stderr; onboarding scenes not started or exercised; evidence path prefix
   validation; unordered percentile validation; first-parent traversal and
-  rename detection; ordinary `ERROR:` detection; and fenced onboarding commands.
+  rename detection; ordinary `ERROR:` detection; fenced onboarding commands;
+  scene-tree lifecycle gameplay checks; journey table separator and relative
+  link handling; inline make commands; and U+2028 commit subjects.
 
 ## Outcome
 
