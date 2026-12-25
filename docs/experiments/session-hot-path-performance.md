@@ -141,8 +141,8 @@ declared workloads.
 
 ## Regression budget
 
-On the reference host, a steady frame with a 4 KiB state costs about 32 to 45
-microseconds for 2 and 4 players and about 68 to 88 microseconds for 8 players,
+On the reference host, a steady frame with a 4 KiB state costs about 31 to 54
+microseconds for 2 and 4 players and about 61 to 80 microseconds for 8 players,
 with an observed spread of up to about 30 percent of the median. A change that
 raises the steady p50 above twice the measured median on the same hardware is
 worth investigating. The snapshot-read p50 target is under twice the measured
@@ -856,32 +856,29 @@ from 41,016 to 483,863 µs per 200 calls.
 ## Session input-row and driver overhead
 
 A profile of the steady, rollback, driver and codec workloads showed that the
-per-frame input row paid for repeated work. `FortressFrameInputs` rechecked every
-status word on every `read()`, `read_into()` and `input_status()` call. The
-session built each `ADVANCE` row by allocating an owned `FortressInputQueue.Result`
-for every player, copying each sample into it, then copying every sample again
-into the new view. Local slot membership scanned the `local_players` array.
-The driver also allocated complete status snapshots to read the current frame,
-reason and counters, and scanned every slot for local membership on each step.
-Snapshot history copied the whole payload once when publishing a save and again
-when opening a load reader.
+per-frame input row paid for repeated work. The session built each `ADVANCE` row
+by allocating an owned `FortressInputQueue.Result` for every player, copying each
+sample into it, then copying every sample again into the new view. Local slot
+membership scanned the `local_players` array. The driver also allocated complete
+status snapshots to read the current frame, reason and counters, and scanned
+every slot for local membership on each step. Callback input reads copied
+reusable destinations one interpreted byte at a time.
 
-The candidate makes the same ownership rules explicit at the boundaries:
+The candidate keeps the same ownership rules at the boundaries:
 
-- `FortressFrameInputs` validates its status row once at construction. Public
-  `read()` still returns an owned `FortressInputResult`, and `read_into()` copies
-  into the caller-authored buffer in one native append.
-- The session reads immutable queue snapshots directly into a fresh row and
-  adopts that row without duplicating it. Queue slots are replaced, never
-  mutated, so the callback view still owns its lifetime and `expired` reads.
+- The session reads queue lookup results into a fresh row without an intermediate
+  owned `FortressInputQueue.Result`, then passes that row to the public
+  `FortressFrameInputs` constructor, which still owns a copied sample and status
+  row. Public queue methods still return owned results.
 - Internal queue code-only add and retained-range helpers avoid owned `Result`
-  wrappers while public queue methods still return owned copies.
+  wrappers on the session path while public queue methods keep the same return
+  values and ownership.
 - The session stores its local-slot bitmask; the driver uses the session's
   scalar fields and local mask and records the same exposed confirmed frontier
   that `status()` records.
-- History transfers the writer's completed buffer to its slot and lets the load
-  reader view the immutable slot; public writers and readers keep their existing
-  ownership rules.
+- `FortressFrameInputs.read_into()` copies a reusable destination with native
+  operations, duplicating the sample first so an aliased destination still
+  restores the exact width and bytes.
 
 Run the existing benchmark against baseline `0a145e0c` and the candidate on both
 pinned editors. Each entry below is the median of three fresh process p50 values
@@ -897,28 +894,28 @@ Steady frames, microseconds per frame (baseline → candidate):
 
 | Engine | 2 players p50 | 4 players p50 | 8 players p50 | 2 players p95 | 4 players p95 | 8 players p95 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 4.7.2 | 35.8 → 31.8 | 50.2 → 42.0 | 79.9 → 61.1 | 38.9 → 35.5 | 52.5 → 44.3 | 80.8 → 63.8 |
-| 4.3 | 49.6 → 44.9 | 66.3 → 55.7 | 99.3 → 79.1 | 51.0 → 46.0 | 68.6 → 57.8 | 101.7 → 82.0 |
+| 4.7.2 | 35.8 → 30.7 | 50.2 → 39.4 | 79.9 → 60.6 | 38.9 → 32.4 | 52.5 → 41.8 | 80.8 → 65.3 |
+| 4.3 | 49.6 → 43.0 | 66.3 → 54.4 | 99.3 → 79.6 | 51.0 → 44.6 | 68.6 → 56.1 | 101.7 → 84.3 |
 
 Maximum rollback, microseconds per frame (baseline → candidate):
 
 | Engine | 2 players p50 | 4 players p50 | 8 players p50 | 2 players p95 | 4 players p95 | 8 players p95 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 4.7.2 | 55.5 → 49.5 | 76.2 → 63.9 | 118.2 → 90.4 | 57.4 → 52.4 | 80.6 → 66.7 | 120.8 → 92.4 |
-| 4.3 | 77.5 → 71.1 | 100.9 → 86.9 | 146.3 → 119.8 | 81.1 → 74.7 | 104.6 → 89.1 | 150.7 → 129.2 |
+| 4.7.2 | 55.5 → 47.8 | 76.2 → 61.2 | 118.2 → 89.4 | 57.4 → 50.3 | 80.6 → 65.1 | 120.8 → 95.3 |
+| 4.3 | 77.5 → 70.2 | 100.9 → 83.7 | 146.3 → 119.0 | 81.1 → 72.1 | 104.6 → 89.7 | 150.7 → 122.4 |
 
 The public driver paid the repeated status and roster scans as well. Its measured
 p50 per frame improved as follows (baseline → candidate):
 
 | Engine | Driver 2 | Driver 4 | Driver 8 | Driver local 2 | Driver local 4 | Driver local 8 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 4.7.2 | 45.2 → 36.3 | 60.5 → 44.1 | 86.8 → 60.7 | 49.5 → 38.1 | 64.6 → 47.4 | 93.2 → 64.1 |
-| 4.3 | 60.4 → 49.1 | 76.3 → 58.7 | 106.1 → 77.9 | 65.4 → 51.5 | 83.3 → 62.2 | 112.9 → 81.4 |
+| 4.7.2 | 45.2 → 34.3 | 60.5 → 41.8 | 86.8 → 62.4 | 49.5 → 36.1 | 64.6 → 47.4 | 93.2 → 63.7 |
+| 4.3 | 60.4 → 48.1 | 76.3 → 58.2 | 106.1 → 77.1 | 65.4 → 49.3 | 83.3 → 60.8 | 112.9 → 81.5 |
 
-The codec and snapshot workloads did not change: codec p50 stayed within noise
-(4.7.2: 26.8 → 27.5, 31.5 → 31.2, 40.2 → 39.5; 4.3: 31.3 → 31.6, 36.4 → 36.4,
-47.2 → 47.2 microseconds for 2/4/8 players), and the 4 KiB snapshot write and
-read p50 stayed at about 3.1 and 4.5 microseconds on 4.7.2 and 10.1 and 11.5 on
+The codec and snapshot workloads did not change within noise: codec p50 was
+(4.7.2: 26.8 → 26.1, 31.5 → 30.8, 40.2 → 39.0; 4.3: 31.3 → 30.6, 36.4 → 35.2,
+47.2 → 45.8 microseconds for 2/4/8 players), and the 4 KiB snapshot write and
+read p50 stayed at about 3.0 and 4.2 microseconds on 4.7.2 and 10.1 and 11.2 on
 4.3. Every benchmark sample matched the published canonical checksums
 (`1276642125363926553`, `193693954048565353`, `167760427949277961` for steady;
 `804470947006420549`, `8216305103245225058`, `7771464832153107854` for rollback;

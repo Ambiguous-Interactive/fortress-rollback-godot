@@ -159,7 +159,6 @@ class FrameInputs:
 	extends RefCounted
 	var _bytes: Array[PackedByteArray] = []
 	var _statuses: PackedInt32Array = PackedInt32Array()
-	var _statuses_valid: bool = true
 	var _live: bool = true
 
 
@@ -167,25 +166,6 @@ class FrameInputs:
 		for bytes: PackedByteArray in input_bytes:
 			_bytes.append(bytes.duplicate())
 		_statuses = input_statuses.duplicate()
-		_statuses_valid = _statuses_valid_row()
-
-
-	## Internal construction from fresh immutable input snapshots; public callers keep owned copies.
-	static func _from_owned(input_bytes: Array[PackedByteArray], input_statuses: PackedInt32Array) -> FrameInputs:
-		var view: FrameInputs = FrameInputs.new()
-		view._bytes = input_bytes
-		view._statuses = input_statuses
-		view._statuses_valid = view._statuses_valid_row()
-		return view
-
-
-	func _statuses_valid_row() -> bool:
-		if _statuses.size() != _bytes.size():
-			return false
-		for status: int in _statuses:
-			if status < Queue.Status.NONE or status > Queue.Status.DISCONNECTED:
-				return false
-		return true
 
 
 	func read(player: int) -> InputResult:
@@ -217,8 +197,9 @@ class FrameInputs:
 		var sample: PackedByteArray = _bytes[player]
 		if destination.size() != sample.size():
 			return Code.INPUT_WIDTH
+		var copy: PackedByteArray = sample.duplicate()
 		destination.clear()
-		destination.append_array(sample)
+		destination.append_array(copy)
 		return Code.OK
 
 
@@ -227,8 +208,11 @@ class FrameInputs:
 			return Code.EXPIRED_VIEW
 		if player < 0 or player >= _bytes.size():
 			return Code.INVALID_PLAYER
-		if not _statuses_valid:
+		if _statuses.size() != _bytes.size():
 			return Code.INVALID_CONFIGURATION
+		for status: int in _statuses:
+			if status < Queue.Status.NONE or status > Queue.Status.DISCONNECTED:
+				return Code.INVALID_CONFIGURATION
 		return Code.OK
 
 

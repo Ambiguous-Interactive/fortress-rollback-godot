@@ -64,8 +64,8 @@ current published baseline is host-specific and was measured on 2026-12-25:
 
 | Engine | Steady p50 us (2 / 4 / 8) | Rollback p50 us (2 / 4 / 8) |
 | --- | --- | --- |
-| Godot 4.7.2 | 31.8 / 42.0 / 61.1 | 49.5 / 63.9 / 90.4 |
-| Godot 4.3 | 44.9 / 55.7 / 79.1 | 71.1 / 86.9 / 119.8 |
+| Godot 4.7.2 | 30.7 / 39.4 / 60.6 | 47.8 / 61.2 / 89.4 |
+| Godot 4.3 | 43.0 / 54.4 / 79.6 | 70.2 / 83.7 / 119.0 |
 
 `make product-scorecard GODOT=/path/to/godot` refreshes the onboarding and
 hot-path JSON receipts under `.cache/reference/results/`. The qualification

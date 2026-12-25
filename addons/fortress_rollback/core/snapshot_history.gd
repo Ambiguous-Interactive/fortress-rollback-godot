@@ -116,7 +116,7 @@ func finish_save(writer: Writer, callback_ok: bool, checksum: PackedByteArray = 
 		code = Code.CHECKSUM_WIDTH
 	if code == Code.OK:
 		var slot: Slot = _slots[_save_frame % _slots.size()]
-		slot.bytes = writer._take_bytes()
+		slot.bytes = writer._written_copy()
 		slot.checksum = checksum.duplicate() if _checksums_enabled else PackedByteArray()
 		slot.frame = _save_frame
 		slot.generation = _save_generation
@@ -132,8 +132,7 @@ func begin_load(frame: int, generation: int = -1) -> LoadRequest:
 	var slot: Slot = _slot_for(frame, generation)
 	if slot == null:
 		return LoadRequest.new(Code.HISTORY_UNAVAILABLE)
-	_reader = Reader.new()
-	_reader._adopt_owned(slot.bytes)
+	_reader = Reader.new(slot.bytes, true)
 	var result: LoadRequest = LoadRequest.new(Code.OK)
 	result.frame = frame
 	result.generation = slot.generation

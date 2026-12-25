@@ -148,6 +148,7 @@ func _ownership(context: RefCounted) -> void:
 	context.equal(load_request.checksum[15], 255, "owned checksum")
 	var result: RefCounted = load_request.reader.read_bytes(2)
 	result.bytes[0] = 77
+	load_request.reader._bytes[0] = 88
 	history.finish_load(load_request.reader, true)
 	context.equal(load_request.reader.read_bytes(0).code, History.Code.EXPIRED_VIEW, "retained reader")
 	context.equal(load_request.reader.position().code, History.Code.EXPIRED_VIEW, "expired reader cursor")

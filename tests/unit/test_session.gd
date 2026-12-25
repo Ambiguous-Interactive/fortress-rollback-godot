@@ -85,7 +85,9 @@ func run_case(name: String, context: RefCounted) -> void:
 				request.inputs.append(PackedByteArray([99]), 0)
 			context.equal(request.inputs.size().value, 2, "roster fixed during callback")
 			context.equal(request.inputs.read(2).code, Session.Code.INVALID_PLAYER, "no injected slot")
+			request.inputs._bytes[0][0] = 99
 			session.complete_request(request.batch_id, request.request_id, true)
+			context.bytes_equal(session.retained_input(0, 0), PackedByteArray([0]), 0, "request view bytes cannot edit queue history")
 			context.equal(request.inputs.has_method("append"), false, "retained view cannot allocate roster")
 			context.equal(request.inputs.size().code, Session.Code.EXPIRED_VIEW, "view expired")
 			context.equal(request.inputs.has_method("expire"), false, "expiration belongs to session")

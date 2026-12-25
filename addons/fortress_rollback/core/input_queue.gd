@@ -64,8 +64,6 @@ var _reclaimed_frame: int = -1
 var _reclaimed_bytes: PackedByteArray = PackedByteArray()
 var _frozen: bool = false
 var _frozen_frame: int = -1
-var _scratch_bytes: Array[PackedByteArray] = [PackedByteArray()]
-var _scratch_status: PackedInt32Array = PackedInt32Array([Status.NONE])
 
 
 ## Allocate fixed-width history. Invalid reconfiguration preserves existing state.
@@ -222,10 +220,12 @@ func install_missing_backfill(start: int, inputs: Array[PackedByteArray], reclai
 ## Return actual input outside prediction episodes, or frozen repeat-latest bytes.
 ## Mismatch refuses all reads until reset_prediction; confirmed_input remains available.
 func input(frame: int) -> Result:
-	var code: int = _read_input_into(frame, _scratch_bytes, _scratch_status, 0)
+	var out_bytes: Array[PackedByteArray] = [PackedByteArray()]
+	var out_statuses: PackedInt32Array = PackedInt32Array([Status.NONE])
+	var code: int = _read_input_into(frame, out_bytes, out_statuses, 0)
 	if code != Code.OK:
 		return Result.new(code)
-	return Result.new(Code.OK, frame, _scratch_bytes[0], _scratch_status[0])
+	return Result.new(Code.OK, frame, out_bytes[0], out_statuses[0])
 
 
 ## Shared lookup for the session hot path: reads the immutable sample snapshot without an owned copy.

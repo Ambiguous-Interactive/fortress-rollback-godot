@@ -842,7 +842,7 @@ func _next_request(batch_id: int) -> Types.Request:
 				_fatal(Code.HISTORY_UNAVAILABLE, step.y, step.x)
 				return null
 			input_statuses[player] = _input_status(player, step.y, input_statuses[player])
-		_inputs = Types.FrameInputs._from_owned(input_bytes, input_statuses)
+		_inputs = Types.FrameInputs.new(input_bytes, input_statuses)
 		request.inputs = _inputs
 	_active = request
 	return request
