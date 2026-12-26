@@ -24,38 +24,87 @@ from native_archive import validate_archive
 from package_addon import snapshot as runtime_snapshot
 
 
-def elf_library(architecture):
-    data = bytearray(64)
+def elf_library(architecture, *, android=False, osabi=0):
+    program_count = 3 if android else 2
+    program_offset = 64
+    payload_offset = program_offset + program_count * 56
+    note = b""
+    if android:
+        name = b"Android\x00"
+        description = (0x15).to_bytes(4, "little")
+        note = len(name).to_bytes(4, "little") + len(description).to_bytes(4, "little")
+        note += (1).to_bytes(4, "little") + name + description
+    dynamic_offset = payload_offset + len(note)
+    total = dynamic_offset + 16
+    data = bytearray(total)
     data[:4] = b"\x7fELF"
     data[4] = 2
     data[5] = 1
     data[6] = 1
+    data[7] = osabi
     data[16:18] = (3).to_bytes(2, "little")
     data[18:20] = native_archive.ELF_MACHINES[architecture].to_bytes(2, "little")
+    data[32:40] = program_offset.to_bytes(8, "little")
+    data[54:56] = (56).to_bytes(2, "little")
+    data[56:58] = program_count.to_bytes(2, "little")
+
+    def program(index, kind, flags, offset, file_size):
+        base = program_offset + index * 56
+        data[base:base + 4] = kind.to_bytes(4, "little")
+        data[base + 4:base + 8] = flags.to_bytes(4, "little")
+        data[base + 8:base + 16] = offset.to_bytes(8, "little")
+        data[base + 24:base + 32] = offset.to_bytes(8, "little")
+        data[base + 32:base + 40] = file_size.to_bytes(8, "little")
+        data[base + 40:base + 48] = file_size.to_bytes(8, "little")
+        data[base + 48:base + 56] = (0x1000).to_bytes(8, "little")
+
+    program(0, 1, 5, 0, total)
+    program(1, 2, 6, dynamic_offset, 16)
+    if android:
+        data[payload_offset:payload_offset + len(note)] = note
+        program(2, 4, 4, payload_offset, len(note))
     return bytes(data)
 
 
 def pe_library(architecture):
-    data = bytearray(0x60)
+    data = bytearray(513)
     data[:2] = b"MZ"
     data[0x3C:0x40] = (0x40).to_bytes(4, "little")
     data[0x40:0x44] = b"PE\0\0"
     data[0x44:0x46] = native_archive.PE_MACHINES[architecture].to_bytes(2, "little")
+    data[0x46:0x48] = (1).to_bytes(2, "little")
+    data[0x54:0x56] = (240).to_bytes(2, "little")
+    data[0x56:0x58] = (0x2022).to_bytes(2, "little")
     data[0x58:0x5A] = (0x20B).to_bytes(2, "little")
+    section = 0x40 + 24 + 240
+    data[section:section + 5] = b".text"
+    data[section + 8:section + 12] = (1).to_bytes(4, "little")
+    data[section + 12:section + 16] = (0x1000).to_bytes(4, "little")
+    data[section + 16:section + 20] = (1).to_bytes(4, "little")
+    data[section + 20:section + 24] = (512).to_bytes(4, "little")
+    data[section + 36:section + 40] = (0x60000020).to_bytes(4, "little")
     return bytes(data)
 
 
 def macho_thin(architecture, platform=1):
-    data = bytearray(56)
+    data = bytearray(128)
     data[:4] = native_archive.MACHO_THIN_MAGIC
     cpu = {name: value for value, name in native_archive.MACHO_CPU_TYPES.items()}[architecture]
     data[4:8] = cpu.to_bytes(4, "little")
     data[12:16] = (6).to_bytes(4, "little")
-    data[16:20] = (1).to_bytes(4, "little")
-    data[20:24] = (24).to_bytes(4, "little")
+    data[16:20] = (2).to_bytes(4, "little")
+    data[20:24] = (96).to_bytes(4, "little")
     data[32:36] = (0x32).to_bytes(4, "little")
     data[36:40] = (24).to_bytes(4, "little")
     data[40:44] = platform.to_bytes(4, "little")
+    segment = 56
+    data[segment:segment + 4] = (0x19).to_bytes(4, "little")
+    data[segment + 4:segment + 8] = (72).to_bytes(4, "little")
+    data[segment + 8:segment + 16] = b"__TEXT\0\0"
+    data[segment + 32:segment + 40] = (128).to_bytes(8, "little")
+    data[segment + 48:segment + 56] = (128).to_bytes(8, "little")
+    data[segment + 56:segment + 60] = (5).to_bytes(4, "little")
+    data[segment + 60:segment + 64] = (5).to_bytes(4, "little")
     return bytes(data)
 
 
@@ -73,8 +122,39 @@ def macho_fat(architectures, platform=1):
     return b"\xca\xfe\xba\xbe" + len(slices).to_bytes(4, "big") + bytes(entries + payload)
 
 
+def wasm_u32(value):
+    encoded = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        if value:
+            encoded.append(byte | 0x80)
+        else:
+            encoded.append(byte)
+            return bytes(encoded)
+
+
+def wasm_section(section_id, payload):
+    return bytes([section_id]) + wasm_u32(len(payload)) + payload
+
+
+def wasm_library(*, shared=False, memory=True, export=True, trailing=b""):
+    sections = [wasm_section(1, b"\x01\x60\x00\x00")]
+    if memory:
+        import_payload = b"\x01\x03env\x06memory\x02" + wasm_u32(2 if shared else 0) + b"\x01"
+        sections.append(wasm_section(2, import_payload))
+    sections.append(wasm_section(3, b"\x01\x00"))
+    if export:
+        name = b"gdext_rust_init"
+        sections.append(wasm_section(7, b"\x01" + wasm_u32(len(name)) + name + b"\x00\x00"))
+    sections.append(wasm_section(10, b"\x01\x02\x00\x0b"))
+    return b"\x00asm" + (1).to_bytes(4, "little") + b"".join(sections) + trailing
+
+
 def library_bytes(tag):
-    if tag.startswith(("linux.", "android.")):
+    if tag.startswith("android."):
+        return elf_library(tag.rsplit(".", 1)[1], android=True)
+    if tag.startswith("linux."):
         return elf_library(tag.rsplit(".", 1)[1])
     if tag.startswith("windows."):
         return pe_library(tag.rsplit(".", 1)[1])
@@ -83,7 +163,7 @@ def library_bytes(tag):
     if tag in ("macos.arm64", "macos.x86_64"):
         return macho_thin(tag.rsplit(".", 1)[1])
     if tag == "web.wasm32":
-        return b"\x00asm" + (1).to_bytes(4, "little")
+        return wasm_library()
     raise ValueError(tag)
 
 
@@ -205,6 +285,12 @@ class NativeArchiveTests(unittest.TestCase):
              linux, library_bytes("linux.arm64"), "architecture differs"),
             ("linux-junk", native_members(ROOT, "linux", "x86_64"), "linux", "x86_64",
              linux, b"not-elf", "format differs"),
+            ("linux-android", native_members(ROOT, "linux", "arm64"), "linux", "arm64",
+             linux, elf_library("arm64", android=True), "platform differs"),
+            ("linux-freebsd", native_members(ROOT, "linux", "arm64"), "linux", "arm64",
+             linux, elf_library("arm64", osabi=9), "platform differs"),
+            ("android-linux", native_members(ROOT, "android", "arm64"), "android", "arm64",
+             android_arm64, elf_library("arm64"), "platform differs"),
             ("windows-arm64", native_members(ROOT, "windows", "arm64"), "windows", "arm64",
              windows, library_bytes("windows.x86_64"), "architecture differs"),
             ("windows-junk", native_members(ROOT, "windows", "x86_64"), "windows", "x86_64",
@@ -233,6 +319,43 @@ class NativeArchiveTests(unittest.TestCase):
                 members[path] = data
                 with self.assertRaisesRegex(ValueError, message):
                     self.validate(members, target, architecture)
+
+    def test_library_structure_and_wasm_contract(self):
+        linux_path = "addons/fortress_native/libfortress_gdextension_experiment.so"
+        pe_path = "addons/fortress_native/fortress_gdextension_experiment.dll"
+        macho_path = "addons/fortress_native/libfortress_gdextension_experiment.dylib"
+        wasm_path = "addons/fortress_native/fortress_gdextension_experiment.wasm"
+        elf_header_only = bytearray(elf_library(ARCH))
+        elf_header_only[56:58] = b"\x00\x00"
+        elf_truncated = elf_library(ARCH)[:80]
+        pe_no_dll = bytearray(pe_library(ARCH))
+        pe_no_dll[0x56:0x58] = (0x0022).to_bytes(2, "little")
+        pe_no_sections = bytearray(pe_library(ARCH))
+        pe_no_sections[0x46:0x48] = b"\x00\x00"
+        pe_bad_section = bytearray(pe_library(ARCH))
+        pe_bad_section[0x40 + 24 + 240 + 20:0x40 + 24 + 240 + 24] = (513).to_bytes(4, "little")
+        macho_no_segment = bytearray(macho_thin(ARCH))
+        macho_no_segment[16:20] = (1).to_bytes(4, "little")
+        macho_no_segment[20:24] = (24).to_bytes(4, "little")
+        cases = (
+            ("elf-header-only", "linux", linux_path, bytes(elf_header_only), "format differs"),
+            ("elf-truncated", "linux", linux_path, elf_truncated, "format differs"),
+            ("pe-no-dll", "windows", pe_path, bytes(pe_no_dll), "format differs"),
+            ("pe-no-sections", "windows", pe_path, bytes(pe_no_sections), "format differs"),
+            ("pe-section-bounds", "windows", pe_path, bytes(pe_bad_section), "format differs"),
+            ("macho-no-segment", "macos", macho_path, bytes(macho_no_segment), "format differs"),
+            ("wasm-shared", "web", wasm_path, wasm_library(shared=True), "threaded"),
+            ("wasm-no-memory", "web", wasm_path, wasm_library(memory=False), "format differs"),
+            ("wasm-no-entry", "web", wasm_path, wasm_library(export=False), "format differs"),
+            ("wasm-trailing", "web", wasm_path, wasm_library(trailing=b"\x01"), "format differs"),
+            ("wasm-truncated", "web", wasm_path, wasm_library()[:-2], "format differs"),
+        )
+        for name, target, path, data, message in cases:
+            with self.subTest(case=name):
+                members = native_members(ROOT, target)
+                members[path] = data
+                with self.assertRaisesRegex(ValueError, message):
+                    self.validate(members, target)
 
     def test_xcframework_plist_metadata_is_validated(self):
         plist_path = "addons/fortress_native/fortress_gdextension_experiment.xcframework/Info.plist"
@@ -264,6 +387,7 @@ class NativeArchiveTests(unittest.TestCase):
         wrong_path[1]["LibraryPath"] = "other.dylib"
         cases = (
             ("unreadable", b"not a plist", "Info.plist is not readable"),
+            ("truncated-xml", b'<?xml version="1.0"?><plist version="1.0"><dict><key>AvailableLibraries</key>', "Info.plist is not readable"),
             ("package", ios_plist(package_type="OTHER"), "Info.plist format differs"),
             ("version", ios_plist(format_version="2.0"), "Info.plist format differs"),
             ("platform", ios_plist(libraries), "Info.plist platform differs"),
@@ -501,15 +625,17 @@ class NativeArchiveTests(unittest.TestCase):
             validate_archive(self.archive, root=ROOT, target="linux")
 
     def test_unsupported_zip_flags_fail(self):
-        write_archive(self.archive, native_members(ROOT))
-        data = bytearray(self.archive.read_bytes())
-        local = data.index(b"PK\x03\x04")
-        data[local + 6:local + 8] = (0x20).to_bytes(2, "little")
-        central = data.index(b"PK\x01\x02")
-        data[central + 8:central + 10] = (0x20).to_bytes(2, "little")
-        self.archive.write_bytes(bytes(data))
-        with self.assertRaisesRegex(ValueError, "unsupported ZIP flags"):
-            validate_archive(self.archive, root=ROOT, target="web", architecture=ARCH)
+        for flag in (0x8, 0x20, 0x40):
+            with self.subTest(flag=flag):
+                write_archive(self.archive, native_members(ROOT))
+                data = bytearray(self.archive.read_bytes())
+                local = data.index(b"PK\x03\x04")
+                data[local + 6:local + 8] = flag.to_bytes(2, "little")
+                central = data.index(b"PK\x01\x02")
+                data[central + 8:central + 10] = flag.to_bytes(2, "little")
+                self.archive.write_bytes(bytes(data))
+                with self.assertRaisesRegex(ValueError, "unsupported ZIP flags"):
+                    validate_archive(self.archive, root=ROOT, target="web", architecture=ARCH)
 
     def test_local_header_metadata_differs_fails(self):
         for defect, message in (
@@ -569,6 +695,44 @@ class NativeArchiveTests(unittest.TestCase):
         regular_file.write_text("not a directory", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "project must be an existing non-symlink directory"):
             native_archive.extract_files(regular_file, files)
+
+    def test_extract_rejects_junction_paths(self):
+        files = self.validate(native_members(ROOT, "linux"), "linux")
+        project = self.root / "junction-project"
+        outside = self.root / "junction-outside"
+        project.mkdir()
+        outside.mkdir()
+        addons = project / "addons"
+        addons.mkdir()
+        target = addons / "fortress_native"
+        target.mkdir()
+        with mock.patch.object(os.path, "isjunction", side_effect=lambda value: Path(value) == target):
+            with self.assertRaisesRegex(ValueError, "follows a symlink or junction"):
+                native_archive.extract_files(project, files, remove=(target,))
+        self.assertEqual(list(outside.iterdir()), [])
+        with mock.patch.object(os.path, "isjunction", side_effect=lambda value: Path(value) == project):
+            with self.assertRaisesRegex(ValueError, "project must be an existing non-symlink directory"):
+                native_archive.extract_files(project, files)
+
+    def test_extract_rechecks_symlinks_after_staging(self):
+        files = self.validate(native_members(ROOT, "linux"), "linux")
+        project = self.root / "racing-project"
+        outside = self.root / "racing-outside"
+        project.mkdir()
+        outside.mkdir()
+        (project / "addons").mkdir()
+        original = tempfile.TemporaryDirectory
+
+        def racing_temporary(*args, **kwargs):
+            (project / "addons").rmdir()
+            (project / "addons").symlink_to(outside, target_is_directory=True)
+            return original(*args, **kwargs)
+
+        if os.name == "posix" and hasattr(os, "O_NOFOLLOW"):
+            with mock.patch.object(tempfile, "TemporaryDirectory", side_effect=racing_temporary):
+                with self.assertRaisesRegex(ValueError, "follows a symlink"):
+                    native_archive.extract_files(project, files)
+            self.assertEqual(list(outside.iterdir()), [])
 
     def test_unicode_path_extra_field_fails(self):
         raw = b"../../evil_library"

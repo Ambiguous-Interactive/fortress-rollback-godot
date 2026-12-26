@@ -1,5 +1,6 @@
 """Validate prebuilt native addon archives before packaging or installation."""
 from pathlib import Path
+import errno
 import json
 import os
 import plistlib
@@ -11,6 +12,7 @@ import tempfile
 import tomllib
 import zipfile
 import zlib
+from xml.parsers.expat import ExpatError
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
@@ -137,8 +139,55 @@ def _validate_elf_library(data: bytes, tag: str, architecture: str) -> None:
         or int.from_bytes(data[16:18], "little") != 3
     ):
         raise ValueError(f"native archive library format differs: {tag}")
+    if data[7] not in (0, 3):
+        raise ValueError(f"native archive library platform differs: {tag}")
     if int.from_bytes(data[18:20], "little") != ELF_MACHINES[architecture]:
         raise ValueError(f"native archive library architecture differs: {tag}")
+    program_offset = int.from_bytes(data[32:40], "little")
+    program_size = int.from_bytes(data[54:56], "little")
+    program_count = int.from_bytes(data[56:58], "little")
+    if program_count == 0 or program_size != 56 or program_offset < 64 or program_offset + program_count * program_size > len(data):
+        raise ValueError(f"native archive library format differs: {tag}")
+    loadable = 0
+    dynamic = 0
+    android_note = False
+    for index in range(program_count):
+        header = program_offset + index * program_size
+        kind = int.from_bytes(data[header:header + 4], "little")
+        offset = int.from_bytes(data[header + 8:header + 16], "little")
+        file_size = int.from_bytes(data[header + 32:header + 40], "little")
+        if offset + file_size > len(data):
+            raise ValueError(f"native archive library format differs: {tag}")
+        if kind == 1 and file_size > 0:
+            loadable += 1
+        elif kind == 2 and file_size > 0:
+            dynamic += 1
+        elif kind == 4:
+            position = offset
+            end = offset + file_size
+            while position < end:
+                if position + 12 > end:
+                    raise ValueError(f"native archive library format differs: {tag}")
+                name_size = int.from_bytes(data[position:position + 4], "little")
+                desc_size = int.from_bytes(data[position + 4:position + 8], "little")
+                note_type = int.from_bytes(data[position + 8:position + 12], "little")
+                name_start = position + 12
+                name_end = name_start + name_size
+                desc_start = (name_end + 3) & ~3
+                desc_end = desc_start + desc_size
+                if name_end > end or desc_end > end:
+                    raise ValueError(f"native archive library format differs: {tag}")
+                if data[name_start:name_end].rstrip(b"\x00") == b"Android" and note_type == 1:
+                    android_note = True
+                position = (desc_end + 3) & ~3
+                if position > end:
+                    if desc_end != end:
+                        raise ValueError(f"native archive library format differs: {tag}")
+                    position = end
+    if loadable == 0 or dynamic == 0:
+        raise ValueError(f"native archive library format differs: {tag}")
+    if tag.startswith("android.") != android_note:
+        raise ValueError(f"native archive library platform differs: {tag}")
 
 
 def _validate_pe_library(data: bytes, tag: str, architecture: str) -> None:
@@ -147,10 +196,29 @@ def _validate_pe_library(data: bytes, tag: str, architecture: str) -> None:
     offset = int.from_bytes(data[0x3C:0x40], "little")
     if offset < 0x40 or offset + 26 > len(data) or data[offset:offset + 4] != b"PE\0\0":
         raise ValueError(f"native archive library format differs: {tag}")
+    sections = int.from_bytes(data[offset + 6:offset + 8], "little")
+    optional_size = int.from_bytes(data[offset + 20:offset + 22], "little")
+    characteristics = int.from_bytes(data[offset + 22:offset + 24], "little")
+    if sections == 0 or sections > 96 or optional_size < 240 or not characteristics & 0x2000:
+        raise ValueError(f"native archive library format differs: {tag}")
     if int.from_bytes(data[offset + 24:offset + 26], "little") != 0x20B:
         raise ValueError(f"native archive library format differs: {tag}")
     if int.from_bytes(data[offset + 4:offset + 6], "little") != PE_MACHINES[architecture]:
         raise ValueError(f"native archive library architecture differs: {tag}")
+    section_table = offset + 24 + optional_size
+    if section_table + sections * 40 > len(data):
+        raise ValueError(f"native archive library format differs: {tag}")
+    raw_sections = 0
+    for index in range(sections):
+        section = section_table + index * 40
+        raw_size = int.from_bytes(data[section + 16:section + 20], "little")
+        raw_pointer = int.from_bytes(data[section + 20:section + 24], "little")
+        if raw_size:
+            if raw_pointer == 0 or raw_pointer + raw_size > len(data):
+                raise ValueError(f"native archive library format differs: {tag}")
+            raw_sections += 1
+    if raw_sections == 0:
+        raise ValueError(f"native archive library format differs: {tag}")
 
 
 def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[str, int]:
@@ -170,6 +238,7 @@ def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[s
         raise ValueError(f"native archive library format differs: {tag}")
     offset = start + 32
     platforms: list[int] = []
+    loadable_segments = 0
     for _ in range(command_count):
         if offset + 8 > commands_end:
             raise ValueError(f"native archive library format differs: {tag}")
@@ -181,8 +250,20 @@ def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[s
             if size < 24:
                 raise ValueError(f"native archive library format differs: {tag}")
             platforms.append(int.from_bytes(data[offset + 8:offset + 12], "little"))
+        elif command == 0x19:
+            if size < 72:
+                raise ValueError(f"native archive library format differs: {tag}")
+            sections = int.from_bytes(data[offset + 64:offset + 68], "little")
+            if size < 72 + sections * 80:
+                raise ValueError(f"native archive library format differs: {tag}")
+            file_offset = int.from_bytes(data[offset + 40:offset + 48], "little")
+            file_size = int.from_bytes(data[offset + 48:offset + 56], "little")
+            if file_offset + file_size > end - start:
+                raise ValueError(f"native archive library format differs: {tag}")
+            if file_size > 0:
+                loadable_segments += 1
         offset += size
-    if offset != commands_end or len(platforms) != 1:
+    if offset != commands_end or len(platforms) != 1 or loadable_segments == 0:
         raise ValueError(f"native archive library format differs: {tag}")
     return architecture, platforms[0]
 
@@ -240,16 +321,153 @@ def _validate_library_content(tag: str, data: bytes) -> None:
     elif tag in ("macos.arm64", "macos.x86_64"):
         _validate_macho_library(data, tag, {tag.rsplit(".", 1)[1]}, exact=False, platform=MACHO_PLATFORMS["macos"])
     elif tag == "web.wasm32":
-        if len(data) < 8 or data[:4] != b"\x00asm" or int.from_bytes(data[4:8], "little") != 1:
-            raise ValueError(f"native archive library format differs: {tag}")
+        _validate_wasm_library(data, tag)
     else:
         raise ValueError(f"unsupported native library tag: {tag}")
+
+
+def _wasm_u32(data: bytes, offset: int, end: int, tag: str) -> tuple[int, int]:
+    value = 0
+    shift = 0
+    for _ in range(5):
+        if offset >= end:
+            raise ValueError(f"native archive library format differs: {tag}")
+        byte = data[offset]
+        offset += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            if value > 0xFFFFFFFF:
+                raise ValueError(f"native archive library format differs: {tag}")
+            return value, offset
+        shift += 7
+    raise ValueError(f"native archive library format differs: {tag}")
+
+
+def _wasm_limits(data: bytes, offset: int, end: int, tag: str, *, memory: bool) -> int:
+    flags, offset = _wasm_u32(data, offset, end, tag)
+    if memory and flags & 0x2:
+        raise ValueError(f"native archive library is threaded: {tag}")
+    if flags & ~(0x3 if memory else 0x1):
+        raise ValueError(f"native archive library format differs: {tag}")
+    _, offset = _wasm_u32(data, offset, end, tag)
+    if flags & 0x1:
+        _, offset = _wasm_u32(data, offset, end, tag)
+    return offset
+
+
+def _validate_wasm_library(data: bytes, tag: str) -> None:
+    if len(data) < 8 or data[:4] != b"\x00asm" or int.from_bytes(data[4:8], "little") != 1:
+        raise ValueError(f"native archive library format differs: {tag}")
+    order = {1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9, 12: 10, 10: 11, 11: 12}
+    offset = 8
+    last_order = 0
+    seen: set[int] = set()
+    memories = 0
+    has_entry = False
+    while offset < len(data):
+        section_id = data[offset]
+        offset += 1
+        if section_id not in order and section_id != 0:
+            raise ValueError(f"native archive library format differs: {tag}")
+        size, offset = _wasm_u32(data, offset, len(data), tag)
+        end = offset + size
+        if end > len(data):
+            raise ValueError(f"native archive library format differs: {tag}")
+        if section_id != 0:
+            if section_id in seen or order[section_id] <= last_order:
+                raise ValueError(f"native archive library format differs: {tag}")
+            seen.add(section_id)
+            last_order = order[section_id]
+        if section_id == 0:
+            name_size, position = _wasm_u32(data, offset, end, tag)
+            if position + name_size > end:
+                raise ValueError(f"native archive library format differs: {tag}")
+        elif section_id == 2:
+            count, position = _wasm_u32(data, offset, end, tag)
+            for _ in range(count):
+                length, position = _wasm_u32(data, position, end, tag)
+                position += length
+                if position > end:
+                    raise ValueError(f"native archive library format differs: {tag}")
+                length, position = _wasm_u32(data, position, end, tag)
+                position += length
+                if position > end or position >= end:
+                    raise ValueError(f"native archive library format differs: {tag}")
+                kind = data[position]
+                position += 1
+                if kind == 0:
+                    _, position = _wasm_u32(data, position, end, tag)
+                elif kind == 1:
+                    if position >= end:
+                        raise ValueError(f"native archive library format differs: {tag}")
+                    position = _wasm_limits(data, position + 1, end, tag, memory=False)
+                elif kind == 2:
+                    position = _wasm_limits(data, position, end, tag, memory=True)
+                    memories += 1
+                elif kind == 3:
+                    if position + 2 > end:
+                        raise ValueError(f"native archive library format differs: {tag}")
+                    position += 2
+                elif kind == 4:
+                    if position >= end:
+                        raise ValueError(f"native archive library format differs: {tag}")
+                    _, position = _wasm_u32(data, position + 1, end, tag)
+                else:
+                    raise ValueError(f"native archive library format differs: {tag}")
+            if position != end:
+                raise ValueError(f"native archive library format differs: {tag}")
+        elif section_id == 5:
+            count, position = _wasm_u32(data, offset, end, tag)
+            for _ in range(count):
+                position = _wasm_limits(data, position, end, tag, memory=True)
+                memories += 1
+            if position != end:
+                raise ValueError(f"native archive library format differs: {tag}")
+        elif section_id == 7:
+            count, position = _wasm_u32(data, offset, end, tag)
+            for _ in range(count):
+                length, position = _wasm_u32(data, position, end, tag)
+                if position + length > end:
+                    raise ValueError(f"native archive library format differs: {tag}")
+                name = data[position:position + length]
+                position += length
+                if position >= end:
+                    raise ValueError(f"native archive library format differs: {tag}")
+                kind = data[position]
+                position += 1
+                _, position = _wasm_u32(data, position, end, tag)
+                if name == b"gdext_rust_init" and kind == 0:
+                    has_entry = True
+            if position != end:
+                raise ValueError(f"native archive library format differs: {tag}")
+        elif section_id == 3:
+            count, position = _wasm_u32(data, offset, end, tag)
+            for _ in range(count):
+                _, position = _wasm_u32(data, position, end, tag)
+            if position != end:
+                raise ValueError(f"native archive library format differs: {tag}")
+        elif section_id in (8, 12):
+            _, position = _wasm_u32(data, offset, end, tag)
+            if position != end:
+                raise ValueError(f"native archive library format differs: {tag}")
+        elif section_id == 10:
+            count, position = _wasm_u32(data, offset, end, tag)
+            for _ in range(count):
+                body_size, position = _wasm_u32(data, position, end, tag)
+                position += body_size
+                if position > end:
+                    raise ValueError(f"native archive library format differs: {tag}")
+            if position != end:
+                raise ValueError(f"native archive library format differs: {tag}")
+        offset = end
+    if not seen or memories == 0 or not has_entry:
+        raise ValueError(f"native archive library format differs: {tag}")
 
 
 def _validate_xcframework_plist(data: bytes, tag: str) -> None:
     try:
         plist = plistlib.loads(data)
-    except (plistlib.InvalidFileException, ValueError, TypeError, OverflowError) as error:
+    except (plistlib.InvalidFileException, ValueError, TypeError, OverflowError, ExpatError) as error:
         raise ValueError(f"native archive xcframework Info.plist is not readable: {tag}") from error
     if (
         not isinstance(plist, dict)
@@ -296,13 +514,12 @@ def _local_header(stream, info: zipfile.ZipInfo) -> int:
         raise ValueError(f"native archive local header flags differ: {info.filename}")
     if int.from_bytes(header[8:10], "little") != info.compress_type:
         raise ValueError(f"native archive local header compression differs: {info.filename}")
-    if not info.flag_bits & 0x8:
-        if int.from_bytes(header[14:18], "little") != info.CRC:
-            raise ValueError(f"native archive local header CRC differs: {info.filename}")
-        if int.from_bytes(header[18:22], "little") != info.compress_size:
-            raise ValueError(f"native archive local header compressed size differs: {info.filename}")
-        if int.from_bytes(header[22:26], "little") != info.file_size:
-            raise ValueError(f"native archive local header uncompressed size differs: {info.filename}")
+    if int.from_bytes(header[14:18], "little") != info.CRC:
+        raise ValueError(f"native archive local header CRC differs: {info.filename}")
+    if int.from_bytes(header[18:22], "little") != info.compress_size:
+        raise ValueError(f"native archive local header compressed size differs: {info.filename}")
+    if int.from_bytes(header[22:26], "little") != info.file_size:
+        raise ValueError(f"native archive local header uncompressed size differs: {info.filename}")
     name_length = int.from_bytes(header[26:28], "little")
     extra_length = int.from_bytes(header[28:30], "little")
     name_bytes = stream.read(name_length)
@@ -317,7 +534,7 @@ def _local_header(stream, info: zipfile.ZipInfo) -> int:
 
 
 def _read_entry_data(stream, info: zipfile.ZipInfo, data_offset: int) -> bytes:
-    if info.flag_bits & 0x61:
+    if info.flag_bits & 0x69:
         raise ValueError(f"native archive entry has unsupported ZIP flags: {info.filename}")
     if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
         raise ValueError(f"native archive uses unsupported compression: {info.filename}")
@@ -347,7 +564,7 @@ def _read_entry_data(stream, info: zipfile.ZipInfo, data_offset: int) -> bytes:
 def _directory_is_empty(stream, info: zipfile.ZipInfo, data_offset: int) -> bool:
     if info.file_size != 0 or info.CRC != 0 or info.compress_size > 64:
         return False
-    if info.flag_bits & 0x61:
+    if info.flag_bits & 0x69:
         raise ValueError(f"native archive entry has unsupported ZIP flags: {info.filename}")
     if info.compress_type == zipfile.ZIP_STORED:
         return info.compress_size == 0
@@ -418,14 +635,21 @@ def _read_archive(archive_path: Path) -> tuple[dict[str, bytes], set[str]]:
             raise ValueError(f"native archive is not readable: {archive_path}") from error
 
 
+def _is_link(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    isjunction = getattr(os.path, "isjunction", None)
+    return bool(isjunction is not None and isjunction(path))
+
+
 def _check_symlink_components(project: Path, relative: Path) -> None:
     if not relative.parts or any(part in ("", ".", "..") for part in relative.parts):
         raise ValueError(f"unsafe native archive extraction path: {relative}")
     current = project
     for part in relative.parts:
         current = current / part
-        if current.is_symlink():
-            raise ValueError(f"native archive extraction path follows a symlink: {relative}")
+        if _is_link(current):
+            raise ValueError(f"native archive extraction path follows a symlink or junction: {relative}")
 
 
 def _project_relative(project: Path, path: Path) -> Path:
@@ -437,10 +661,78 @@ def _project_relative(project: Path, path: Path) -> Path:
         raise ValueError(f"native archive extraction path is outside the project: {path}") from error
 
 
+def _open_directory_chain(root_fd: int, parts: tuple[str, ...], *, create: bool) -> int:
+    current = os.dup(root_fd)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        for part in parts:
+            try:
+                next_fd = os.open(part, flags, dir_fd=current)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                try:
+                    os.mkdir(part, 0o755, dir_fd=current)
+                except FileExistsError:
+                    pass
+                try:
+                    next_fd = os.open(part, flags, dir_fd=current)
+                except OSError as error:
+                    if error.errno in (errno.ELOOP, errno.ENOTDIR):
+                        raise ValueError(f"native archive extraction path follows a symlink or junction: {part}") from error
+                    raise
+            except OSError as error:
+                if error.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise ValueError(f"native archive extraction path follows a symlink or junction: {part}") from error
+                raise
+            os.close(current)
+            current = next_fd
+        return current
+    except Exception:
+        os.close(current)
+        raise
+
+
+def _extract_with_directory_fds(project: Path, files: dict[str, bytes], removals: list[Path], stage: Path) -> None:
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    project_fd = os.open(project, flags)
+    try:
+        stage_fd = os.open(stage, flags)
+        try:
+            for index, relative in enumerate(removals):
+                try:
+                    parent_fd = _open_directory_chain(project_fd, relative.parts[:-1], create=False)
+                except FileNotFoundError:
+                    continue
+                try:
+                    try:
+                        os.lstat(relative.parts[-1], dir_fd=parent_fd)
+                    except FileNotFoundError:
+                        continue
+                    os.rename(relative.parts[-1], f".fortress-removed-{index}", src_dir_fd=parent_fd, dst_dir_fd=stage_fd)
+                finally:
+                    os.close(parent_fd)
+            for name in files:
+                relative = Path(name)
+                parent_fd = _open_directory_chain(project_fd, relative.parts[:-1], create=True)
+                try:
+                    os.replace(stage / name, relative.parts[-1], dst_dir_fd=parent_fd)
+                finally:
+                    os.close(parent_fd)
+        finally:
+            os.close(stage_fd)
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise ValueError(f"native archive extraction path follows a symlink or junction: {project}") from error
+        raise
+    finally:
+        os.close(project_fd)
+
+
 def extract_files(project: Path, files: dict[str, bytes], *, remove: tuple[Path, ...] = ()) -> None:
     """Stage validated bytes, then replace destinations without reopening the archive."""
     project = Path(project)
-    if project.is_symlink() or not project.is_dir():
+    if _is_link(project) or not project.is_dir():
         raise ValueError(f"native archive project must be an existing non-symlink directory: {project}")
     relative_removals = [_project_relative(project, Path(item)) for item in remove]
     for name in files:
@@ -453,18 +745,21 @@ def extract_files(project: Path, files: dict[str, bytes], *, remove: tuple[Path,
             destination = stage / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(data)
-        for relative in relative_removals:
-            target = project / relative
-            if target.is_symlink():
-                target.unlink()
-            elif target.is_dir():
-                shutil.rmtree(target)
-            elif target.exists():
-                target.unlink()
-        for name in files:
-            destination = project / name
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(stage / name, destination)
+        if os.name == "posix" and hasattr(os, "O_NOFOLLOW"):
+            _extract_with_directory_fds(project, files, relative_removals, stage)
+        else:
+            for relative in relative_removals:
+                target = project / relative
+                if target.is_symlink():
+                    target.unlink()
+                elif target.is_dir():
+                    shutil.rmtree(target)
+                elif target.exists():
+                    target.unlink()
+            for name in files:
+                destination = project / name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(stage / name, destination)
 
 
 def _validate_target_libraries(target: str, tags: set[str], architecture: str | None) -> None:
