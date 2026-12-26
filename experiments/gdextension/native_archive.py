@@ -514,7 +514,8 @@ def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[s
                 raise ValueError(f"native archive library format differs: {tag}")
             if file_size > 0:
                 loadable_segments += 1
-            if init_prot & 4 and vmsize > 0:
+            executable = bool(init_prot & 4 and vmsize > 0)
+            if executable:
                 if vmaddr > 0xFFFFFFFFFFFFFFFF - vmsize:
                     raise ValueError(f"native archive library format differs: {tag}")
                 if image_base is None:
@@ -524,11 +525,12 @@ def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[s
                 section = sections_start + index * 80
                 flags = int.from_bytes(data[section + 64:section + 68], "little")
                 section_type = flags & 0xFF
-                if flags & 0x80000400 and section_type not in (1, 0xC, 0x12):
+                if executable and flags & 0x80000400 and section_type not in (1, 0xC, 0x12):
                     section_addr = int.from_bytes(data[section + 32:section + 40], "little")
                     section_size = int.from_bytes(data[section + 40:section + 48], "little")
                     section_offset = int.from_bytes(data[section + 48:section + 52], "little")
-                    if (section_size == 0 or section_offset + section_size > file_size
+                    if (section_size == 0 or section_offset < file_offset
+                            or section_offset + section_size > file_offset + file_size
                             or section_addr < vmaddr or section_addr + section_size > vmaddr + vmsize):
                         raise ValueError(f"native archive library format differs: {tag}")
                     executable_ranges.append((section_addr, section_addr + section_size))
@@ -903,9 +905,9 @@ def _validate_wasm_library(data: bytes, tag: str) -> None:
                     3: (imported_globals, defined_globals),
                     4: (imported_tags, 0),
                 }[kind]
-                if not imported <= index_value < imported + defined:
+                if not 0 <= index_value < imported + defined:
                     raise ValueError(f"native archive library format differs: {tag}")
-                if name == b"gdext_rust_init" and kind == 0:
+                if name == b"gdext_rust_init" and kind == 0 and index_value >= imported:
                     has_entry = True
             if position != end:
                 raise ValueError(f"native archive library format differs: {tag}")

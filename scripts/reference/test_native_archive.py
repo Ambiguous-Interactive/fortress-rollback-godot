@@ -605,6 +605,9 @@ class NativeArchiveTests(unittest.TestCase):
                 members[path] = data
                 with self.assertRaisesRegex(ValueError, message):
                     self.validate(members, target)
+        members = native_members(ROOT, "web")
+        members[wasm_path] = wasm_library(imported_function=True, entry_index=1, extra_export_index=0)
+        self.validate(members, "web")
 
     def test_host_os_mismatch_fails(self):
         members = native_members(ROOT, "web", "x86_64", host="macos")
