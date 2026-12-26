@@ -63,11 +63,11 @@ CONTROLS = {
     'confirmed-prefix': Control(
         'Session callback input projection during resimulation',
         'core/session.gd',
-        'input_statuses[player] = _input_status(player, step.y, input_statuses[player])',
-        'var corrected_remote: bool = step.y < _current and input_statuses[player] == Queue.Status.CONFIRMED and (_local_mask & (1 << player)) == 0\n'
+        'inputs._statuses[player] = _input_status(player, step.y, inputs._statuses[player])',
+        'var corrected_remote: bool = step.y < _current and inputs._statuses[player] == Queue.Status.CONFIRMED and (_local_mask & (1 << player)) == 0\n'
         '\t\t\tif corrected_remote:\n'
-        '\t\t\t\tinput_bytes[player] = _config.neutral_input\n'
-        '\t\t\tinput_statuses[player] = _input_status(player, step.y, input_statuses[player])',
+        '\t\t\t\tinputs._bytes[player] = _config.neutral_input\n'
+        '\t\t\tinputs._statuses[player] = _input_status(player, step.y, inputs._statuses[player])',
         (step(2), step(3, 1), deliver(4, 0), step(5, 1)),
         'submitted confirmed prefix frame 0 slot 0',
     ),

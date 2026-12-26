@@ -999,3 +999,99 @@ counts, client simulation cost or browser frame timing. The per-slot `Status`
 objects still allocate per decoded message, and the generic non-INPUT body path
 still uses the validation estimator.
 
+## Allocation separation and long-run memory control
+
+[`scripts/benchmark_session_memory.gd`](../../scripts/benchmark_session_memory.gd)
+measures live Godot-managed bytes and script objects for the standard session
+configuration. It separates the process baseline, library-owned retained
+storage, library live objects at callback boundaries, client callback
+allocations and transport/network work. The long-run section adds 8,192-frame
+2/4/8-player workloads with queue wrap, rollback corrections and periodic
+backpressure stalls. Run it on each pinned editor:
+
+```sh
+taskset -c 4 "$editor" --headless --path . --script scripts/benchmark_session_memory.gd
+```
+
+The script samples `OS.get_static_memory_usage()` and
+`Performance.get_monitor(Performance.OBJECT_COUNT)` at frame and callback
+boundaries. These are live counters, not cumulative allocation counters:
+allocations freed inside one call can be missed. The 8,192-frame schedule holds
+remote delivery for twelve attempts every 256 frames, so each roster records
+155 `PREDICTION_STALL` results and 1,024 rollbacks across 8,347 attempts while
+wrapping the 128-row queue 64 times. It fails closed when a checksum, sample
+count, control, exact step/stall/rollback count, seven-frame maximum rollback
+depth or first-to-last live byte or object count changes.
+
+The memory control retains 1 MiB and requires the live counter to show its
+growth and release. The object control retains 256 `RefCounted` objects and
+requires the object counter to show all 256 allocations and releases. A final
+control drives `AllocationMeter` itself through library and client regions and
+requires 256 objects in each; it measured 256/256 objects and 105,960/138,728
+live bytes on Godot 4.7.2 and 256/256 objects and 106,576/106,576 bytes on
+Godot 4.3. A nested-library control allocates 256 objects through
+`library_begin`/`library_end` plus 8 client objects and requires the meter to
+report 256 library objects, 8 client objects and positive bytes for both.
+
+| Engine | Process baseline live bytes / objects | Process peak before / after | 1 MiB control growth / release | 256-object control growth / release |
+| --- | ---: | ---: | ---: | ---: |
+| Godot 4.7.2 | 37,720,659 / 1,540 | 49,790,661 / 49,790,661 B | 1,048,608 / 1,048,608 B | 256 / 256 |
+| Godot 4.3 | 29,811,319 / 1,408 | 40,289,568 / 40,289,568 B | 1,048,592 / 1,048,592 B | 256 / 256 |
+
+Absolute live bytes include the process baseline and can vary between process
+launches; the equal first/last checks and positive controls are the assertions.
+The process baseline includes the engine and script; it is not charged to the
+library. Below, retained bytes and objects are the live growth from a fresh
+game state to the configured session and driver. `Required payload bytes` is
+the session's payload reservation; measured retained storage also includes
+GDScript container and script-object metadata and stays far below the
+configured 16 MiB `storage_budget_bytes`. Callback columns report the largest
+live delta above the pre-step baseline for library objects or bytes and client
+callback objects or bytes. `SAVE` and `LOAD` measure the whole callback while
+nested writer/reader calls are classified as library work, so their client
+delta is not an empty placeholder. `reuse` callbacks use `read_into()` and one
+preallocated `SaveResult`; `owned` callbacks use `FrameInputs.read()` and keep
+each player's `InputResult` during the callback.
+
+| Engine | Players | Retained bytes / objects | Required payload bytes | `step` reuse library obj / B | `step` owned client obj / B | `step_local` reuse library obj / B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Godot 4.7.2 | 2 | 42,526 / 17 | 84,742 | 5 / 9,032 | 2 / 2,168 | 6 / 10,188 |
+| Godot 4.7.2 | 4 | 63,262 / 19 | 87,060 | 5 / 9,152 | 4 / 4,336 | 6 / 10,308 |
+| Godot 4.7.2 | 8 | 104,662 / 23 | 91,696 | 5 / 9,392 | 8 / 8,672 | 6 / 10,548 |
+| Godot 4.3 | 2 | 46,105 / 17 | 84,742 | 4 / 8,372 | 2 / 2,480 | 5 / 9,656 |
+| Godot 4.3 | 4 | 69,089 / 19 | 87,060 | 4 / 8,508 | 4 / 4,824 | 5 / 9,792 |
+| Godot 4.3 | 8 | 115,057 / 23 | 91,696 | 4 / 8,780 | 8 / 9,512 | 5 / 10,064 |
+
+The reuse client delta was zero script objects at sampled callback boundaries on both
+engines. Godot 4.3 reported 144–336 live bytes at the callback boundary from temporary
+packed buffers; Godot 4.7.2 reported zero live bytes there. Owned callbacks retained one
+input result per player and 2,168–9,512 bytes, which is the client-visible cost of
+`FrameInputs.read()`. The rollback path adds a `LOAD` callback and measured
+9,368–9,728 library bytes on Godot 4.7.2 and 9,880–10,288 on Godot 4.3 for
+`step`, with the same zero observed reuse client delta. These values separate
+client simulation and library calls from the process baseline; network
+transport allocations belong to the live transport workloads reported
+elsewhere, not to these local-session paths.
+
+The long-run rows below are two fresh-session repeats on each pinned engine.
+Every row advanced 8,192 frames with 155 stalls and 1,024 rollbacks. All rows
+ended with the same live bytes and object count as their first frame sample,
+and every checksum matched on both engines. Intermediate samples dipped by
+1,380 bytes on Godot 4.7.2 and 1,580 bytes on Godot 4.3, and by one object
+below the stable first/last object count.
+
+| Engine | Players | Checksum | Queue wraps | First = last live bytes | Intermediate min-bytes spread | First = last objects |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Godot 4.7.2 | 2 | `7234891169802284745` | 64 | 37,885,801–37,887,953 | 1,380 B | 1,563 |
+| Godot 4.7.2 | 4 | `7108489827279775362` | 64 | 37,919,529–37,921,497 | 1,380 B | 1,565 |
+| Godot 4.7.2 | 8 | `7812114716214249382` | 64 | 37,982,425–37,984,369 | 1,380 B | 1,569 |
+| Godot 4.3 | 2 | `7234891169802284745` | 64 | 29,975,926–29,977,950 | 1,580 B | 1,431 |
+| Godot 4.3 | 4 | `7108489827279775362` | 64 | 30,007,390–30,009,366 | 1,580 B | 1,433 |
+| Godot 4.3 | 8 | `7812114716214249382` | 64 | 30,066,078–30,067,990 | 1,580 B | 1,437 |
+
+The existing shared-host timing budget remains unchanged: investigate a steady
+p50 above twice the measured median on the same hardware, and do not turn
+host-specific microseconds into a portable CI pass/fail threshold. The long-run
+bytes and object counts, known-allocation controls, rollback/stall counts and
+checksums are deterministic fail-closed script checks on the pinned engines.
+

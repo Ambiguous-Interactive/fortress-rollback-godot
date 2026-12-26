@@ -206,8 +206,8 @@ known-allocation positive control; flat memory alone is insufficient.
 
 The [developer scorecard](user-journeys.md#performance-scorecard) publishes the
 current p50 table and refresh command. Run the benchmark on both pinned engines
-at least every ten merged sessions while #43 is open and before any performance
-claim; the nightly model job records it continuously.
+before any performance claim and on the published scorecard cadence; the
+nightly model job records it continuously.
 
 ## Product scorecard and session value
 

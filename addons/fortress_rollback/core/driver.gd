@@ -429,7 +429,8 @@ func _step(now_us: int, local_inputs: Array[LocalInput], allow_advance: bool, be
 		code = _session._recovery_code()
 		if code != Types.Code.OK:
 			return _finish(code, before)
-	code = _session.poll(now_us).code
+	var built_in_session: bool = _session.get_script() == Session
+	code = _session._poll_time_code(now_us) if built_in_session else _session.poll(now_us).code
 	if code != Types.Code.OK:
 		return _finish(code, before)
 	if allow_advance:
@@ -437,7 +438,8 @@ func _step(now_us: int, local_inputs: Array[LocalInput], allow_advance: bool, be
 			if index == -1:
 				continue
 			var sample: LocalInput = local_inputs[index]
-			code = _session.submit_local_input(sample.player, sample.sample_frame, sample.bytes).code
+			code = _session._submit_local_input_code(sample.player, sample.sample_frame, sample.bytes) if built_in_session \
+					else _session.submit_local_input(sample.player, sample.sample_frame, sample.bytes).code
 			if code != Types.Code.OK:
 				return _finish(code, before)
 	var advance: Types.Result = _session.begin_advance() if allow_advance else _session.begin_recovery()

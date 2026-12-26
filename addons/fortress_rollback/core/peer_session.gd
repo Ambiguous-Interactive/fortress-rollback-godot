@@ -379,12 +379,13 @@ func _step(now_us: Variant, local_inputs: Variant) -> Driver.StepResult:
 
 
 func _begin_core_requests(now_us: int, forward: bool, admission_confirmed: int = -1) -> Types.Result:
-	var polled: Types.Result = _core.poll(now_us)
-	if polled.code != Types.Code.OK:
-		return polled
+	var polled: int = _core._poll_time_code(now_us)
+	if polled != Types.Code.OK:
+		return Types.Result.new(polled)
 	if _checksums.interval > 0 and _config.max_prediction_frames > 0:
 		# Upstream records the pre-submission fold at this simulation boundary.
-		_request_checksum_confirmation = mini(_core.status().current_frame, admission_confirmed if forward else _core._confirmed())
+		_core._touch_exposed_confirmed()
+		_request_checksum_confirmation = mini(_core._current, admission_confirmed if forward else _core._confirmed())
 	return _core._begin_advance(true, admission_confirmed) if forward else _core.begin_recovery()
 
 
@@ -478,10 +479,10 @@ func _prepare_step(now_us: Variant, local_inputs: Variant) -> Types.Result:
 	var admission_confirmed: int = _core._confirmed()
 	_busy = true
 	for sample: Driver.LocalInput in local_inputs:
-		var result: Types.Result = _core.submit_local_input(sample.player, sample.sample_frame, sample.bytes)
-		if result.code != Types.Code.OK:
+		var submitted_code: int = _core._submit_local_input_code(sample.player, sample.sample_frame, sample.bytes)
+		if submitted_code != Types.Code.OK:
 			_busy = false
-			return Types.Result.new(result.code)
+			return Types.Result.new(submitted_code)
 	var statuses: Array[T.Status] = _statuses()
 	var scheduled: int = statuses[_config.local_players[0]].last_frame
 	var data: PackedByteArray = _core._pack_scheduled_local_inputs(_config.local_players)
@@ -992,7 +993,7 @@ func _accept_remote(frame: int, bytes: PackedByteArray, slots: PackedInt32Array,
 		_bound_starts[index] = true
 	for position: int in range(slots.size()):
 		var offset: int = position * _config.input_width
-		var code: int = _core.receive_input(slots[position], frame, bytes.slice(offset, offset + _config.input_width)).code
+		var code: int = _core._receive_input_code(slots[position], frame, bytes.slice(offset, offset + _config.input_width))
 		if code != Types.Code.OK:
 			_core.terminate(Types.Code.PROTOCOL_FAILED)
 			return code

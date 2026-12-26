@@ -156,8 +156,9 @@ Constructed `FrameInputs` require exactly one status per sample, using `Queue.St
 `CONFIRMED`, `PREDICTED` or `DISCONNECTED`. A missing, extra or unknown status invalidates
 the entire row. Both read APIs return `INVALID_CONFIGURATION` for invalid status rows
 and preserve a reusable destination.
-The reusable path avoids result wrappers and copies bytes in GDScript. It helps small inputs;
-wide samples can be faster with `read()`. This is not a whole-frame allocation guarantee.
+The reusable path avoids result wrappers with native buffer operations. It helps small inputs;
+for wide snapshots, `read_bytes(count)` returns a `ReadResult` whose `bytes` field contains the
+owned slice, so check `result.code` before using `bytes`. This is not a whole-frame allocation guarantee.
 
 ### Snapshots
 
@@ -180,10 +181,12 @@ for both read APIs. An empty destination succeeds on a live, error-free reader, 
 Both APIs share the cursor, so you can mix reusable field reads with `read_bytes(count)`.
 Validate the complete snapshot before publishing restored state, as with `read_bytes`.
 
-The reusable copy loops in GDScript and helps small fields; native `read_bytes()` can be much
-faster for wide snapshots. Packed-array copy-on-write can still allocate when scratch storage
-is shared. This API avoids the result wrapper, without promising allocation-free restoration.
-Scratch bytes are overwritten before use and must not become authoritative simulation state.
+The reusable copy uses native buffer operations rather than an interpreted per-byte loop.
+`read_bytes(count)` returns a `ReadResult` whose `bytes` field contains the owned slice;
+check `result.code` before using `bytes`. Packed-array copy-on-write can still allocate when
+scratch storage is shared. This API avoids the result wrapper, without promising
+allocation-free restoration. Scratch bytes are overwritten before use and must not become
+authoritative simulation state.
 
 ### Simulation
 
