@@ -3,6 +3,7 @@ extends "res://scripts/benchmark_session_hot_path.gd"
 const MEMORY_SAMPLES: int = 3
 const MEMORY_CONTROL_BYTES: int = 1024 * 1024
 const ALLOCATION_CONTROL_OBJECTS: int = 256
+const ALLOCATION_CONTROL_CLIENT_OBJECTS: int = 8
 const LONG_RUN_FRAMES: int = 8192
 const LONG_RUN_REPEATS: int = 2
 const LONG_RUN_HOLD_EVERY: int = 256
@@ -300,7 +301,30 @@ func _allocation_control() -> Dictionary:
 	if measured.library_objects != ALLOCATION_CONTROL_OBJECTS or measured.client_objects != ALLOCATION_CONTROL_OBJECTS or measured.client_bytes <= 0:
 		push_error("AllocationMeter missed retained allocations: %s" % [str(measured)])
 		return { }
-	return { "objects": ALLOCATION_CONTROL_OBJECTS, "growth": held - before, "release": held - released, "meter": measured }
+	var nested: AllocationMeter = AllocationMeter.new()
+	nested.begin_frame()
+	nested.callback_begin()
+	nested.library_begin()
+	var nested_library: Array[RefCounted] = []
+	for _index: int in range(ALLOCATION_CONTROL_OBJECTS):
+		nested_library.append(RefCounted.new())
+	nested.library_end()
+	var nested_client: Array[RefCounted] = []
+	for _index: int in range(ALLOCATION_CONTROL_CLIENT_OBJECTS):
+		nested_client.append(RefCounted.new())
+	nested.callback_end()
+	var nested_report: Dictionary = nested.report()
+	nested_library.clear()
+	nested_client.clear()
+	if (
+		nested_report.library_objects != ALLOCATION_CONTROL_OBJECTS \
+				or nested_report.library_bytes <= 0 \
+				or nested_report.client_objects != ALLOCATION_CONTROL_CLIENT_OBJECTS \
+				or nested_report.client_bytes <= 0
+	):
+		push_error("AllocationMeter misclassified nested library work: %s" % [str(nested_report)])
+		return { }
+	return { "objects": ALLOCATION_CONTROL_OBJECTS, "growth": held - before, "release": held - released, "meter": measured, "nested": nested_report }
 
 
 func _append_profile(profile: String, rows: Array[Dictionary]) -> bool:

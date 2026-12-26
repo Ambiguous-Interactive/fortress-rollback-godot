@@ -31,6 +31,7 @@
 - Long-run checks now require exact 8,347 steps, 155 prediction stalls, 1,024 rollbacks and seven-frame maximum rollback depth, in addition to frame count and checksums.
 - `AllocationMeter` has an in-band library/client 256-object control and `SAVE`/`LOAD` measure the whole callback while nested writer/reader calls are classified as library work.
 - Retained memory excludes the benchmark's own `AllocationMeter`, lowering the published retained counts by one object and the meter's bytes.
+- Delta re-review found the nested library classification needed its own positive control; `_allocation_control` now drives `library_begin`/`library_end` around 256 library objects plus 8 client objects and requires 256/8 objects with positive bytes, failing closed when the meter classification is broken.
 
 ## Prune Ledger
 
