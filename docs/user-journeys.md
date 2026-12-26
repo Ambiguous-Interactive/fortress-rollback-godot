@@ -15,7 +15,7 @@ developer-visible outcome. Status is `ready` (works today in this checkout),
 | Record and play replay | ready | `docs/online-example.md` | `docs/integration.md`, `tests/unit/test_replay.gd`, `tests/unit/test_replay_expert.gd`, `tests/unit/test_replay_drop.gd` | #45 (release matrix) |
 | Spectator playback | ready | `godot --path . res://examples/spectator/spectator.tscn` | `docs/spectators.md`, `tests/unit/test_spectator_session.gd`, `tests/unit/test_spectator_demo.gd` | #47 (live networking excluded) |
 | Diagnostics and desync artifacts | ready | `docs/diagnostic-reproduction.md` | `tests/unit/test_diagnostic_trace.gd`, `tests/unit/test_diagnostic_viewer.gd`, `tests/unit/test_online_diagnostics.gd`, `scripts/reference/diagnostic_json_probe.gd` | — |
-| Native backend | partial | `docs/native-backend-migration.md` | `scripts/qualify_native_sync.gd`, `scripts/qualify_native_offline.gd`, `scripts/reference/ownership_probes.py`, `experiments/gdextension/README.md` | #444 |
+| Native backend | partial | `docs/native-backend-migration.md` | `scripts/qualify_native_sync.gd`, `scripts/qualify_native_offline.gd`, `scripts/reference/ownership_probes.py`, `scripts/reference/test_native_archive.py`, `experiments/gdextension/README.md` | #444 |
 
 ## How sessions use this scorecard
 

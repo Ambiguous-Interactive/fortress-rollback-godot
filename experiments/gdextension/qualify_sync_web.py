@@ -31,7 +31,7 @@ LOGS = ("version.log", "import.log", "export.log", "browser.log")
 
 def stage(project, archive, template):
     project.mkdir()
-    install_addon(project, archive)
+    installed = install_addon(project, archive)
     (project / "scripts").mkdir()
     shutil.copyfile(ROOT / "scripts/native_sync_scenarios.gd", project / "scripts/native_sync_scenarios.gd")
     offline = project / "examples/offline"
@@ -49,6 +49,7 @@ def stage(project, archive, template):
         'include_filter=""\nexclude_filter=""\n'
         '[preset.0.options]\nvariant/extensions_support=true\nvariant/thread_support=false\n'
         f'custom_template/release="{template.as_posix()}"\n', encoding="utf-8")
+    return installed
 
 
 def validate(result, *, version, editor, browser, module, revision):
@@ -109,8 +110,6 @@ def qualify(args):
     if inputs["pins"] != hashlib.sha256(manifest_bytes).hexdigest() or inputs["registry"] != pins["browser"]["browser_registry_sha256"]:
         raise ValueError("Web sync pin manifest or Playwright registry differs from the verified inputs")
     addon_module = str(Path(EXTENSION).parent / MODULE)
-    with zipfile.ZipFile(addon) as archive:
-        module_sha = hashlib.sha256(archive.read(addon_module)).hexdigest()
     revision = pins["sources"]["fortress"]["revision"]
     with tempfile.TemporaryDirectory(prefix="native-sync-", dir=output) as temporary:
         root = Path(temporary)
@@ -129,7 +128,8 @@ def qualify(args):
         inputs["template"] = digest(template)
         project, export = root / "game", root / "web"
         export.mkdir()
-        stage(project, addon, template)
+        installed = stage(project, addon, template)
+        module_sha = hashlib.sha256(installed[addon_module]).hexdigest()
         authored = {entry.name: entry for entry in project.iterdir() if entry.name != ".godot"}
         before = inventory(authored)
         version = run([str(editor), "--version"], env, output / "version.log").strip()

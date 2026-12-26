@@ -1,6 +1,5 @@
 """Install a binary addon in a fresh project and run an actual release export."""
 import argparse
-import json
 import os
 import platform
 import shutil
@@ -11,6 +10,7 @@ import zipfile
 from pathlib import Path
 
 import mobile
+from native_archive import extract_files, validate_archive
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -39,10 +39,25 @@ def prepared_editor(version):
     return SCRATCH / "editors" / version / executable
 
 
+def _write_archive(archive_path, files) -> None:
+    archive_path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{archive_path.name}.", dir=archive_path.parent)
+    try:
+        with os.fdopen(descriptor, "wb") as output, zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name in sorted(files):
+                info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = 0o100644 << 16
+                info.create_system = 3
+                archive.writestr(info, files[name])
+        os.replace(temporary, archive_path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
 def install_package(project, archive_path, target):
     addon = project / "addons/fortress_native"
-    pin = json.loads((ROOT / "docs/reference/pins.json").read_text())["sources"]["fortress"]
-    shutil.copy(CACHE / pin["root"] / "LICENSE-MIT", addon / "Fortress-LICENSE-MIT.txt")
+    shutil.copy(ROOT / "docs/reference/licenses/fortress-LICENSE-MIT", addon / "Fortress-LICENSE-MIT.txt")
     manifest = addon / "fortress.template"
     native = CACHE / "target/gdextension"
     libraries = {f"{HOST}.{ARCH}": native / "release" / LIB}
@@ -69,14 +84,17 @@ def install_package(project, archive_path, target):
         entries.append(f'{tag} = "res://{resource}"')
     (addon / "fortress.gdextension").write_text(manifest.read_text() + "\n".join(entries) + "\n")
     manifest.unlink()
-    with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
-        for resource, data in runtime_snapshot(ROOT).items():
-            archive.writestr(resource, data)
-        for file in sorted(addon.rglob("*")):
-            archive.write(file, file.relative_to(project))
-    shutil.rmtree(addon)
-    with zipfile.ZipFile(archive_path) as archive:
-        archive.extractall(project)
+    files = dict(runtime_snapshot(ROOT))
+    for file in sorted(addon.rglob("*")):
+        if file.is_file():
+            files[file.relative_to(project).as_posix()] = file.read_bytes()
+    _write_archive(archive_path, files)
+    try:
+        validated = validate_archive(archive_path, root=ROOT, target=target, architecture=ARCH, host=HOST)
+    except Exception:
+        archive_path.unlink(missing_ok=True)
+        raise
+    extract_files(project, validated, remove=(addon,))
 
 
 def main():
