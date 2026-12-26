@@ -171,39 +171,55 @@ def macho_export_trie(symbol):
     return prefix + encoded + b"\x02\x00\x00\x00"
 
 
-def macho_thin(architecture, platform=1, symbol=b"_gdext_rust_init"):
+def macho_thin(architecture, platform=1, symbol=b"_gdext_rust_init", version_min=None, conflict=False):
     trie = macho_export_trie(symbol)
-    header_end = 32 + 24 + 72 + 48
+    commands = []
+    if version_min is None:
+        commands.append((0x32, 24, platform.to_bytes(4, "little") + b"\x00" * 12))
+    else:
+        commands.append((version_min, 16, (0x000A0000).to_bytes(4, "little") + (0x00120500).to_bytes(4, "little")))
+    if conflict:
+        commands.append((0x24, 16, (0x000A0000).to_bytes(4, "little") + (0x00120500).to_bytes(4, "little")))
+    commands.append((0x19, 72, None))
+    commands.append((0x80000022, 48, None))
+    command_bytes = sum(size for _, size, _ in commands)
+    header_end = 32 + command_bytes
     total = header_end + len(trie)
     data = bytearray(total)
     data[:4] = native_archive.MACHO_THIN_MAGIC
     cpu = {name: value for value, name in native_archive.MACHO_CPU_TYPES.items()}[architecture]
     data[4:8] = cpu.to_bytes(4, "little")
     data[12:16] = (6).to_bytes(4, "little")
-    data[16:20] = (3).to_bytes(4, "little")
-    data[20:24] = (24 + 72 + 48).to_bytes(4, "little")
-    data[32:36] = (0x32).to_bytes(4, "little")
-    data[36:40] = (24).to_bytes(4, "little")
-    data[40:44] = platform.to_bytes(4, "little")
-    segment = 56
-    data[segment:segment + 4] = (0x19).to_bytes(4, "little")
-    data[segment + 4:segment + 8] = (72).to_bytes(4, "little")
-    data[segment + 8:segment + 16] = b"__TEXT\0\0"
-    data[segment + 32:segment + 40] = total.to_bytes(8, "little")
-    data[segment + 48:segment + 56] = total.to_bytes(8, "little")
-    data[segment + 56:segment + 60] = (5).to_bytes(4, "little")
-    data[segment + 60:segment + 64] = (5).to_bytes(4, "little")
-    info = segment + 72
-    data[info:info + 4] = (0x80000022).to_bytes(4, "little")
-    data[info + 4:info + 8] = (48).to_bytes(4, "little")
-    data[info + 40:info + 44] = header_end.to_bytes(4, "little")
-    data[info + 44:info + 48] = len(trie).to_bytes(4, "little")
+    data[16:20] = len(commands).to_bytes(4, "little")
+    data[20:24] = command_bytes.to_bytes(4, "little")
+    offset = 32
+    for command, size, payload in commands:
+        data[offset:offset + 4] = command.to_bytes(4, "little")
+        data[offset + 4:offset + 8] = size.to_bytes(4, "little")
+        if payload is not None:
+            data[offset + 8:offset + 8 + len(payload)] = payload
+        if command == 0x19:
+            segment = offset
+            data[segment + 8:segment + 16] = b"__TEXT\0\0"
+            data[segment + 32:segment + 40] = total.to_bytes(8, "little")
+            data[segment + 48:segment + 56] = total.to_bytes(8, "little")
+            data[segment + 56:segment + 60] = (5).to_bytes(4, "little")
+            data[segment + 60:segment + 64] = (5).to_bytes(4, "little")
+        elif command == 0x80000022:
+            data[offset + 40:offset + 44] = header_end.to_bytes(4, "little")
+            data[offset + 44:offset + 48] = len(trie).to_bytes(4, "little")
+        offset += size
     data[header_end:] = trie
     return bytes(data)
 
 
-def macho_fat(architectures, platform=1, symbol=b"_gdext_rust_init"):
-    slices = [(architecture, macho_thin(architecture, platform, symbol)) for architecture in architectures]
+def macho_fat(architectures, platform=1, symbol=b"_gdext_rust_init", version_min=None, conflict=False):
+    if version_min is None or isinstance(version_min, int):
+        version_min = (version_min,) * len(architectures)
+    slices = [
+        (architecture, macho_thin(architecture, platform, symbol, version_min=legacy, conflict=conflict))
+        for architecture, legacy in zip(architectures, version_min)
+    ]
     entries = bytearray()
     payload = bytearray()
     offset = 8 + 20 * len(slices)
@@ -296,12 +312,12 @@ def ios_plist(libraries=None, package_type="XFWK", format_version="1.0"):
     }, fmt=plistlib.FMT_XML)
 
 
-def ios_library_bytes(relative, *, symbol=b"_gdext_rust_init"):
+def ios_library_bytes(relative, *, symbol=b"_gdext_rust_init", version_min=None):
     if relative == "Info.plist":
         return ios_plist()
     if relative.startswith("ios-arm64-simulator/"):
-        return macho_thin("arm64", platform=native_archive.MACHO_PLATFORMS["ios-simulator"], symbol=symbol)
-    return macho_thin("arm64", platform=native_archive.MACHO_PLATFORMS["ios"], symbol=symbol)
+        return macho_thin("arm64", platform=native_archive.MACHO_PLATFORMS["ios-simulator"], symbol=symbol, version_min=version_min)
+    return macho_thin("arm64", platform=native_archive.MACHO_PLATFORMS["ios"], symbol=symbol, version_min=version_min)
 
 
 def native_members(root=ROOT, target="web", architecture=ARCH, host=HOST):
@@ -441,6 +457,34 @@ class NativeArchiveTests(unittest.TestCase):
                 members[path] = data
                 with self.assertRaisesRegex(ValueError, message):
                     self.validate(members, target, architecture)
+
+    def test_legacy_macho_platform_commands(self):
+        macos_path = "addons/fortress_native/libfortress_gdextension_experiment.dylib"
+        ios_device = "addons/fortress_native/fortress_gdextension_experiment.xcframework/ios-arm64/libfortress_gdextension_experiment.dylib"
+        members = native_members(ROOT, "macos")
+        members[macos_path] = macho_fat(("arm64", "x86_64"), version_min=(None, 0x24))
+        self.validate(members, "macos")
+        members = native_members(ROOT, "ios")
+        members[ios_device] = macho_thin("arm64", version_min=0x25)
+        self.validate(members, "ios")
+        cases = (
+            ("macos-ios-version", "macos", macos_path, macho_fat(("arm64", "x86_64"), version_min=0x25), "platform differs"),
+            ("ios-macos-version", "ios", ios_device, macho_thin("arm64", version_min=0x24), "platform differs"),
+            ("mixed-platform-commands", "macos", macos_path, macho_fat(("arm64", "x86_64"), conflict=True), "format differs"),
+            ("duplicate-legacy-platform", "macos", macos_path, macho_fat(("arm64", "x86_64"), version_min=0x24, conflict=True), "format differs"),
+        )
+        for name, target, path, data, message in cases:
+            with self.subTest(case=name):
+                members = native_members(ROOT, target)
+                members[path] = data
+                with self.assertRaisesRegex(ValueError, message):
+                    self.validate(members, target)
+        truncated = bytearray(macho_thin("arm64", version_min=0x24))
+        truncated[36:40] = (8).to_bytes(4, "little")
+        members = native_members(ROOT, "macos")
+        members[macos_path] = bytes(truncated)
+        with self.assertRaisesRegex(ValueError, "format differs"):
+            self.validate(members, "macos")
 
     def test_library_structure_and_wasm_contract(self):
         linux_path = "addons/fortress_native/libfortress_gdextension_experiment.so"

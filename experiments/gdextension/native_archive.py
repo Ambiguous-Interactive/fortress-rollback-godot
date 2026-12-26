@@ -62,6 +62,7 @@ MACHO_FAT_FORMATS = {
     b"\xbf\xba\xfe\xca": ("little", 32, True),
 }
 MACHO_PLATFORMS = {"macos": 1, "ios": 2, "ios-simulator": 7}
+MACHO_VERSION_MIN_PLATFORMS = {0x24: 1, 0x25: 2, 0x2F: 3, 0x30: 4}
 IOS_DYLIB = "libfortress_gdextension_experiment.dylib"
 MANIFEST_SECTION = re.compile(r"^\[([A-Za-z0-9_.-]+)\]$")
 MANIFEST_ENTRY = re.compile(r'^([A-Za-z0-9_.-]+)[ \t\x0b\x0c]*=[ \t\x0b\x0c]*"([^"\\]*)"[ \t\x0b\x0c]*(?:;.*)?$')
@@ -467,6 +468,10 @@ def _macho_thin_metadata(data: bytes, start: int, end: int, tag: str) -> tuple[s
             if size < 24:
                 raise ValueError(f"native archive library format differs: {tag}")
             platforms.append(int.from_bytes(data[offset + 8:offset + 12], "little"))
+        elif command in MACHO_VERSION_MIN_PLATFORMS:
+            if size < 16:
+                raise ValueError(f"native archive library format differs: {tag}")
+            platforms.append(MACHO_VERSION_MIN_PLATFORMS[command])
         elif command == 0x19:
             if size < 72:
                 raise ValueError(f"native archive library format differs: {tag}")
