@@ -5,6 +5,7 @@ extends SceneTree
 const Scene = preload("res://examples/offline/offline.tscn")
 const Driver = preload("res://addons/fortress_rollback/core/driver.gd")
 const Simulation = preload("res://examples/offline/simulation.gd")
+const Presentation = preload("res://examples/offline/presentation.gd")
 const Types = preload("res://addons/fortress_rollback/core/session_types.gd")
 const FRAMES: int = 64
 
@@ -35,21 +36,37 @@ func _initialize() -> void:
 		_fail("native backend is not visible")
 		return
 	var native_driver: RefCounted = scene._driver
+	var native_reference: Simulation = Simulation.new(2, Driver.Native.INPUT_BYTES)
+	var byte_reference: Simulation = Simulation.new()
+	var native_presentation: Presentation = Presentation.new()
+	var byte_presentation: Presentation = Presentation.new()
+	var native_row: Array[PackedByteArray] = [PackedByteArray([0, 0, 0, 0]), PackedByteArray([0, 0, 0, 0])]
+	var byte_row: Array[PackedByteArray] = [PackedByteArray([0]), PackedByteArray([0])]
+	var statuses: PackedInt32Array = PackedInt32Array([Types.Queue.Status.CONFIRMED, Types.Queue.Status.CONFIRMED])
+	var native_inputs: Types.FrameInputs = Types.FrameInputs.new(native_row, statuses)
+	var byte_inputs: Types.FrameInputs = Types.FrameInputs.new(byte_row, statuses)
 	scene._toggle_pause()
-	for _frame: int in FRAMES:
+	for frame: int in FRAMES:
 		scene._step_match()
 		if scene._code != Types.Code.OK:
-			_fail("native step failed with code %d" % scene._code)
+			_fail("native step failed at frame %d with code %d" % [frame, scene._code])
+			return
+		if not native_reference.simulate_frame(frame, native_inputs) or not byte_reference.simulate_frame(frame, byte_inputs):
+			_fail("reference simulation failed at frame %d" % frame)
+			return
+		native_presentation.reconcile(native_reference)
+		byte_presentation.reconcile(byte_reference)
+		if scene._simulation.canonical_bytes() != native_reference.canonical_bytes():
+			_fail("native example canonical state differs at frame %d" % (frame + 1))
+			return
+		if scene._simulation.canonical_bytes() != byte_reference.canonical_bytes():
+			_fail("native and one-byte canonical states differ at frame %d" % (frame + 1))
+			return
+		if scene._presentation.pulse_count != native_presentation.pulse_count or scene._presentation.pulse_count != byte_presentation.pulse_count:
+			_fail("native and one-byte pulse ledgers differ at frame %d" % (frame + 1))
 			return
 	var status: Types.Status = native_driver.status()
 	var stats: Types.Statistics = native_driver.statistics()
-	var reference: Simulation = Simulation.new(2, Driver.Native.INPUT_BYTES)
-	var zero: PackedByteArray = PackedByteArray([0, 0, 0, 0])
-	for frame: int in FRAMES:
-		var inputs: Types.FrameInputs = Types.FrameInputs.new([zero.duplicate(), zero.duplicate()], PackedInt32Array([Types.Queue.Status.CONFIRMED, Types.Queue.Status.CONFIRMED]))
-		if not reference.simulate_frame(frame, inputs):
-			_fail("reference simulation failed at frame %d" % frame)
-			return
 	if status.current_frame != FRAMES or status.confirmed_frame != FRAMES - 1 or status.lifecycle != Types.Lifecycle.RUNNING:
 		_fail("native sync-test frontier differs: frame=%d confirmed=%d" % [status.current_frame, status.confirmed_frame])
 		return
@@ -58,9 +75,6 @@ func _initialize() -> void:
 		return
 	if stats.resimulated_frames != 2 * stats.rollback_count:
 		_fail("native resimulated frame count differs: %d" % stats.resimulated_frames)
-		return
-	if scene._simulation.canonical_bytes() != reference.canonical_bytes():
-		_fail("native example canonical state differs after 64 frames")
 		return
 	if scene._presentation.pulse_count != 8:
 		_fail("native example pulse count differs: %d" % scene._presentation.pulse_count)

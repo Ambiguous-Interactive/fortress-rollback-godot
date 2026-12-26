@@ -75,8 +75,9 @@ Corrupt or truncated snapshots fail without changing simulation state.
 Positive check distance repeatedly restores eight frames and verifies resimulation.
 Check distance zero would disable these save/load checks.
 The optional native sync-test uses four-byte input rows and upstream check
-distance two. The example encodes the same buttons into both input widths and
-compares the resulting canonical state and cosmetic pulse ledger.
+distance two. The qualification advances native, four-byte and one-byte
+references frame by frame and compares canonical state and pulse counts after
+every step.
 
 `current_frame` is the next input frame: saving frame F stores `S(F)`;
 simulating input F produces `S(F+1)`. Sample both local players using that frame.
