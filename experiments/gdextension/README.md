@@ -56,6 +56,7 @@ python3 experiments/gdextension/platform_test.py 4.7.2 linux
 ```
 
 Results, including the installable `addon.zip`, `qualification.json` and the Linux `benchmark.json`, appear under `.cache/native-experiment/<version>/<target>/`.
+The Linux driver qualification also runs `scripts/qualify_native_offline.gd` in the clean project, which switches `examples/offline` to the installed native sync-test, compares 64 canonical frames and returns to GDScript.
 The [qualification workflow](../../.github/workflows/gdextension-experiment.yml) uploads these files by editor version and export target.
 Rust build artifacts share `.cache/reference/target/gdextension/`. Release builds and a normal Godot import each contribute to the first-run cost.
 The build verifies the archived paths and file bytes at the Fortress dependency path before assigning the native profile.

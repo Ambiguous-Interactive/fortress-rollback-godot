@@ -51,9 +51,10 @@ def qualify_driver(binary, addon):
         peer_script = "qualify_native_driver.gd"
         sync_script = "qualify_native_sync.gd"
         event_script = "qualify_native_p2p_events.gd"
+        offline_script = "qualify_native_offline.gd"
         (project / "scripts").mkdir()
         shutil.copyfile(ROOT / "scripts/native_sync_scenarios.gd", project / "scripts/native_sync_scenarios.gd")
-        for script in (peer_script, sync_script, event_script):
+        for script in (peer_script, sync_script, event_script, offline_script):
             shutil.copyfile(ROOT / "scripts" / script, project / script)
         command = [str(binary), "--headless", "--path", str(project)]
         subprocess.run(command + ["--editor", "--import", "--quit"], check=True, timeout=120)
@@ -85,12 +86,20 @@ def qualify_driver(binary, addon):
         print(events.stdout, end="")
         if events.returncode != 0 or events.stderr:
             raise RuntimeError(f"native P2P event test failed: {events.stderr}")
+        offline = subprocess.run(command + ["--script", offline_script], capture_output=True, text=True, timeout=60)
+        print(offline.stdout, end="")
+        if offline.returncode != 0 or offline.stderr:
+            raise RuntimeError(f"native offline example failed: {offline.stderr}")
+        offline_evidence = [line for line in offline.stdout.splitlines() if line.startswith("Native offline example: ")]
+        if len(offline_evidence) != 3 or offline_evidence[-1] != "Native offline example: pass" or "rollbacks=" not in offline_evidence[0]:
+            raise RuntimeError(f"incomplete native offline evidence: {offline_evidence}")
         return {
             "layouts": [line for line in result.stdout.splitlines() if line.startswith("Native driver slots=")],
             "negative_control": diagnostic,
             "sync_test": sync_evidence,
             "p2p_cases": [line.removeprefix("Native P2P case: ") for line in (result.stdout + events.stdout).splitlines()
                           if line.startswith("Native P2P case: ")],
+            "offline_example": offline_evidence,
         }
 
 

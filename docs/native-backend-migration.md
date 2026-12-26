@@ -58,6 +58,10 @@ The binding hashes saved bytes inside upstream Fortress. A mismatch stops the
 driver with `DESYNC` and the earliest mismatched frame reported by upstream. A
 failed game callback gives `CALLBACK_FAILED` with the callback frame and kind.
 Older addon binaries that lack the mismatch query return `UNSUPPORTED` at setup.
+The [offline sync-test example](offline-example.md) offers an opt-in native
+backend control when a compatible addon is installed. It keeps GDScript as
+the default, uses four-byte rows and check distance two for native playback,
+and falls back to GDScript when the installed binding lacks the sync-test API.
 
 The installed Linux package witness runs each roster twice with the same 48
 input rows. It compares saved and completed state bytes against uninterrupted

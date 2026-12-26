@@ -4,6 +4,8 @@
 
 ### Added
 
+- Add an opt-in native sync-test backend to the offline example when a compatible native addon is installed. [Offline guide](docs/offline-example.md)
+
 - Resume an online match while a replay finish is waiting for remote inputs. [Recording guide](docs/online-example.md#record-and-download-a-replay)
 
 - Add a relay-to-mesh request for GDScript WebRTC rooms with a compatible SignalFish server. [Online guide](docs/online-example.md#request-mesh-promotion)

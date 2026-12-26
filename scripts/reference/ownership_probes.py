@@ -306,7 +306,7 @@ EXPECTED['res://tests/unit/test_example_scene_exit.gd'] = {'retained_handles', '
 EXPECTED['res://tests/unit/test_integration_restart.gd'] = {'restart_lifetime', 'restart_rejections', 'restart_callbacks'}
 EXPECTED['res://tests/unit/test_peer_scene_controls.gd'] = {'pointer_controls', 'owned_controls', 'stopped_controls', 'inspection', 'focus_pause', 'suggested_delay'}
 EXPECTED['res://tests/unit/test_spectator_host_step.gd'] = {'host_step', 'host_step_ownership', 'host_failure_feedback', 'focus_pause'}
-EXPECTED['res://tests/unit/test_offline_scene_controls.gd'] = {'inspection', 'ownership', 'focus_pause'}
+EXPECTED['res://tests/unit/test_offline_scene_controls.gd'] = {'inspection', 'ownership', 'focus_pause', 'backend_control'}
 EXPECTED_COUNT = sum(len(cases) for cases in EXPECTED.values())
 FILES = [
     'tests/runner/scenario_runner.gd', 'tests/runner/test_context.gd', 'tests/runner/run_tests.gd',
